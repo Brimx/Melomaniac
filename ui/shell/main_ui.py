@@ -1615,10 +1615,12 @@ class PlaylistManagerUI:
         Descargas lee el formato por defecto en su constructor, así que hay
         que refrescarla para que un cambio en Config se vea al volver.
         """
-        from ui.shell.nav_rail import apply_rail_texture
+        from ui.shell.nav_rail import apply_bg_texture
 
-        apply_rail_texture(self._rail_header_box)
-        safe_update(self._rail_header_box)
+        bg_layer = getattr(self, "_bg_texture_layer", None)
+        apply_bg_texture(bg_layer)
+        if bg_layer is not None:
+            safe_update(bg_layer)
         for panel in getattr(self, "_module_panels", []):
             if panel is getattr(self, "_panel_config", None):
                 continue

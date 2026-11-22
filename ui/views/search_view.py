@@ -82,7 +82,7 @@ class SearchView(ft.Container):
         on_load_in_gestion: Optional[Callable[[list[Track], str, str], None]] = None,
         on_open_downloads: Optional[Callable[[], None]] = None,
     ) -> None:
-        super().__init__(expand=True, bgcolor=BG_LIST)
+        super().__init__(expand=True, bgcolor=ft.Colors.TRANSPARENT)
         self._page_ref = page
         self.app_state = app_state
         self.library_state = library_state

@@ -803,7 +803,7 @@ class PlayerBar(ft.Container):
         return build_playable_track(path_val)
 
     def _persist_playback_state(self, *, sync: bool = False) -> None:
-        if not bool(getattr(settings_store, "get_resume_on_open", lambda: False)()):
+        if not bool(getattr(settings_store, "get_resume_on_open", lambda: True)()):
             return
         cur = self.queue.current
         if cur is None:
@@ -886,8 +886,8 @@ class PlayerBar(ft.Container):
         self._persist_task = self._track_task(loop.create_task(_run_bg()))
 
     def restore_last_playback(self) -> bool:
-        """Restaura la última pista y posición en pausa si ``resume_on_open`` está activo."""
-        if not bool(getattr(settings_store, "get_resume_on_open", lambda: False)()):
+        """Restaura la última pista, cola y posición en pausa si ``resume_on_open`` está activo."""
+        if not bool(getattr(settings_store, "get_resume_on_open", lambda: True)()):
             return False
         getter = getattr(settings_store, "get_last_playback", None)
         saved = getter() if callable(getter) else {}

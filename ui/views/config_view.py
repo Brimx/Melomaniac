@@ -146,7 +146,7 @@ class ConfigView(ft.Container):
         library_state=None,
         on_open_wizard=None,
     ) -> None:
-        super().__init__(expand=True, bgcolor=BG_LIST, on_size_change=self._on_size_change)
+        super().__init__(expand=True, bgcolor=ft.Colors.TRANSPARENT, on_size_change=self._on_size_change)
         self._page_ref = page
         self._on_change = on_change
         self._on_welcome = on_welcome

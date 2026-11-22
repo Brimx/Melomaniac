@@ -58,7 +58,7 @@ _VALID_QUEUE_TABS = ("cola", "letra")
 _VALID_QUEUE_MODES = ("push", "overlay")
 _VALID_LYRICS_PROVIDERS = ("lrclib", "local", "off")
 VALID_THEMES = ("sala", "bermellon", "matcha", "valvula", "glicina", "hielo", "washi")
-_VALID_BG_TEXTURES = ("grid", "sei", "none")
+_VALID_BG_TEXTURES = ("sei", "none")
 _VALID_LIBRARY_SORT_ORDERS = ("recent", "az", "za")
 
 
@@ -297,8 +297,8 @@ def set_fade_seconds(seconds: int) -> None:
 
 
 def get_resume_on_open() -> bool:
-    """Si debe recordarse la última pista y posición al abrir (por defecto False)."""
-    return _get_bool(_KEY_RESUME_ON_OPEN, False)
+    """Si debe recordarse la última pista, cola y posición en pausa al abrir (por defecto True)."""
+    return _get_bool(_KEY_RESUME_ON_OPEN, True)
 
 
 def set_resume_on_open(enabled: bool) -> None:
@@ -599,7 +599,7 @@ def set_theme(theme_id: str) -> None:
 
 
 def get_bg_texture() -> str:
-    """Textura de fondo elegida ('grid', 'sei' o 'none')."""
+    """Textura de fondo elegida ('sei' o 'none')."""
     return _get_choice(_KEY_BG_TEXTURE, "none", _VALID_BG_TEXTURES)
 
 

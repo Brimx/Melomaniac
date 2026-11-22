@@ -781,14 +781,13 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
         show_selected_icon=False,
         on_change=view._on_texture_change,
         segments=[
-            ft.Segment(value="grid", label="Rejilla", disabled=True),
             ft.Segment(value="sei", label="Seigaiha"),
             ft.Segment(value="none", label="Ninguna"),
         ],
     )
     fondo_card = cfg_card(
         "Fondo",
-        "Elige una textura para la cabecera de la barra lateral.",
+        "Aplica una textura sutil de fondo en la interfaz.",
         [
             cfg_row(
                 "Textura",

@@ -1415,24 +1415,40 @@ class LayoutController:
             fit=ft.StackFit.EXPAND,
         )
 
-        # Layout principal: rail flotante + módulo + cola lateral por empuje, y reproductor abajo.
+        from ui.shell.nav_rail import apply_bg_texture
+
+        ui._bg_texture_layer = ft.Container(
+            expand=True,
+            opacity=0.14,
+            ignore_interactions=True,
+        )
+        apply_bg_texture(ui._bg_texture_layer)
+
+        # Layout principal: textura sutil de fondo + rail flotante + módulo + cola lateral por empuje, y reproductor abajo.
         ui.root = ft.Container(
-            content=ft.Column(
+            content=ft.Stack(
                 controls=[
-                    ft.Row(
+                    ui._bg_texture_layer,
+                    ft.Column(
                         controls=[
-                            ui._nav_rail,
-                            ui._module_stack,
-                            ui.player_queue,
+                            ft.Row(
+                                controls=[
+                                    ui._nav_rail,
+                                    ui._module_stack,
+                                    ui.player_queue,
+                                ],
+                                spacing=SPACE_0,
+                                expand=True,
+                                vertical_alignment=ft.CrossAxisAlignment.STRETCH,
+                            ),
+                            ui.player_bar,
                         ],
                         spacing=SPACE_0,
                         expand=True,
-                        vertical_alignment=ft.CrossAxisAlignment.STRETCH,
                     ),
-                    ui.player_bar,
                 ],
-                spacing=SPACE_0,
                 expand=True,
+                fit=ft.StackFit.EXPAND,
             ),
             bgcolor=BG_LIST,
             expand=True,

@@ -79,7 +79,7 @@ class LibraryView(ft.Container):
     def __init__(self, page: ft.Page, library_state: LibraryState, service,
                  app_state=None, on_open_downloads=None, on_open_gestion=None,
                  player_bar=None, on_open_wizard=None):
-        super().__init__(expand=True, bgcolor=BG_LIST)
+        super().__init__(expand=True, bgcolor=ft.Colors.TRANSPARENT)
         self._on_open_gestion = on_open_gestion
         self._on_open_wizard = on_open_wizard
         self._page_ref = page

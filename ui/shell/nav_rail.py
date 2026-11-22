@@ -74,8 +74,18 @@ def _seigaiha_image() -> ft.DecorationImage:
     return ft.DecorationImage(src=tile.read_bytes(), fit=ft.BoxFit.NONE, repeat=ft.ImageRepeat.REPEAT)
 
 
+def apply_bg_texture(layer: ft.Container | None) -> None:
+    """Aplica o quita la textura Seigaiha de fondo global con opacidad baja."""
+    if layer is None:
+        return
+    enabled = settings_store.get_bg_texture() == "sei"
+    layer.image = _seigaiha_image() if enabled else None
+    layer.visible = enabled
+
+
 def apply_rail_texture(header: ft.Container) -> None:
-    header.image = _seigaiha_image() if settings_store.get_bg_texture() == "sei" else None
+    """Compatibilidad: la textura ya no se pinta en la cabecera del rail."""
+    header.image = None
 
 
 def _read_rail_collapsed(page: ft.Page | None) -> bool:
@@ -486,8 +496,6 @@ def build_nav_rail(ui) -> None:
         ),
         alignment=ft.Alignment.CENTER if ui._rail_collapsed else ft.Alignment.CENTER_LEFT,
     )
-
-    apply_rail_texture(ui._rail_header_box)
 
     rail_items = [
         _rail_item(v_idx, mod_idx, lbl, ico, sel)

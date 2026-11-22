@@ -135,7 +135,7 @@ class HomeView(ft.Container):
         on_open_playlist: Optional[Callable[[PlaylistSummary], None]] = None,
         on_open_wizard: Optional[Callable[[Optional[str]], None]] = None,
     ) -> None:
-        super().__init__(expand=True, bgcolor=BG_LIST)
+        super().__init__(expand=True, bgcolor=ft.Colors.TRANSPARENT)
         self._page_ref = page
         self.app_state = app_state
         self.library_state = library_state
