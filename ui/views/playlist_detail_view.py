@@ -1566,8 +1566,57 @@ class PlaylistDetailView(ft.Container):
             library_state=getattr(self, "library_state", None),
         )
 
+    def _edit_track_metadata(self, track: Track) -> None:
+        if not self._has_disk_file(track):
+            notify(self._page_ref, "Archivo no encontrado en disco", kind="error")
+            return
+        from ui.dialogs.metadata_editor import open_metadata_editor_dialog
+
+        open_metadata_editor_dialog(
+            self._page_ref,
+            track,
+            on_saved=self._on_track_metadata_saved,
+            service=self.service,
+        )
+
+    def _on_track_metadata_saved(self, track: Track) -> None:
+        """Invalida el índice local del archivo editado y refresca las filas visibles."""
+        path = str(getattr(track, "source_path", "") or "")
+        if path:
+            async def _invalidate_index() -> None:
+                try:
+                    from services.local_index import save_shared_index, shared_index
+
+                    def _drop() -> None:
+                        shared_index().drop(path)
+                        save_shared_index()
+
+                    await asyncio.to_thread(_drop)
+                except Exception:
+                    pass
+
+            try:
+                self._page_ref.run_task(_invalidate_index)
+            except Exception:
+                spawn_task(_invalidate_index())
+
+        if not self._unmounted and not self._loading:
+            self._render_visible_tracks(update_ui=True)
+
     def _track_context_actions(self, track: Track, index: int, action_icon: ft.Control | None = None) -> list[ContextMenuAction]:
-        return build_track_context_actions(self, track, index, action_icon)
+        actions = build_track_context_actions(self, track, index, action_icon)
+        if self._has_disk_file(track):
+            edit_action = ContextMenuAction(
+                "Editar metadatos…",
+                icon=PIcons.PENCIL_SIMPLE,
+                on_click=lambda: self._edit_track_metadata(track),
+            )
+            insert_at = next(
+                (i + 1 for i, act in enumerate(actions) if act.label == "Mostrar en carpeta"),
+                len(actions),
+            )
+            actions.insert(insert_at, edit_action)
+        return actions
 
     def _stream_single_track(self, track: Track) -> None:
         """Reproduce una pista remota por streaming con la playlist completa en la cola."""

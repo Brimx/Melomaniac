@@ -113,7 +113,7 @@ def _step_library(view: "OnboardingView") -> list[ft.Control]:
         _feature(PIcons.DOWNLOAD_SIMPLE, "Descargas",
                  "Cola con yt-dlp en MP3, FLAC, M4A, Opus u OGG desde coincidencias en YouTube."),
         _feature(PIcons.IMAGE, "Portadas y metadatos",
-                 "Resuelve portadas por álbum o ISRC (iTunes, Deezer, MusicBrainz) y permite recalcularlas en Config."),
+                 "Resuelve portadas por álbum o ISRC (iTunes, Deezer, MusicBrainz), edita metadatos, portadas y letras en tus archivos locales o recalcula portadas en Config."),
     ]
 
 
