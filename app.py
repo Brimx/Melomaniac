@@ -66,11 +66,16 @@ async def run_startup_update_check(page: ft.Page) -> bool:
         return False
     try:
         from services.update_flow import check_update
+        from services.updater import SYSTEM_CHANNELS, Channel
         from ui.components.widgets import notify
         from ui.dialogs.update_dialog import open_update_dialog
 
         plan = await check_update(timeout_sec=4.0)
         if plan.checked and plan.has_update:
+            channel = getattr(plan, "channel", None)
+            is_manual_channel = channel in SYSTEM_CHANNELS or channel is Channel.SOURCE
+            if getattr(plan, "signed", None) is False and not is_manual_channel:
+                return False
             action_lbl = "Actualizar" if plan.can_auto_update else "Ver"
             notify(
                 page,

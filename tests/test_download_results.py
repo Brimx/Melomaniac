@@ -535,5 +535,157 @@ class DownloadQueueLifecycleTest(unittest.TestCase):
         asyncio.run(_run())
 
 
+class Ola4AudioAndSettingsTest(unittest.TestCase):
+    """Pruebas de Ola 4: sidecar por pista, streaming sin FFmpeg y settings_store."""
+
+    def test_opus_wav_sidecar_uses_per_track_stem_not_shared_cover_jpg(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            p1 = root / "Artist A - Track One.opus"
+            p2 = root / "Artist B - Track Two.wav"
+            p3 = root / "Artist C - Track Three.mp3"
+            for p in (p1, p2, p3):
+                p.write_bytes(b"audio")
+
+            downloader._write_sidecar_if_needed(p1, b"\xff\xd8\xffcover1")
+            downloader._write_sidecar_if_needed(p2, b"\xff\xd8\xffcover2")
+            downloader._write_sidecar_if_needed(p3, b"\xff\xd8\xffcover3")
+
+            self.assertFalse((root / "cover.jpg").exists())
+            self.assertEqual((root / "Artist A - Track One.jpg").read_bytes(), b"\xff\xd8\xffcover1")
+            self.assertEqual((root / "Artist B - Track Two.jpg").read_bytes(), b"\xff\xd8\xffcover2")
+            self.assertFalse((root / "Artist C - Track Three.jpg").exists())
+
+    def test_stream_without_ffmpeg_prefers_audio_only_and_rejects_video(self) -> None:
+        download_search.clear_stream_cache()
+        seen_formats: list[str] = []
+
+        class _VideoThenAudioYDL:
+            def __init__(self, opts):
+                seen_formats.append(str(opts.get("format") or ""))
+                self._clients = opts["extractor_args"]["youtube"]["player_client"]
+                self.cookiejar = None
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def extract_info(self, url, download=True):
+                if "android_vr" not in self._clients:
+                    return {
+                        "url": "https://cdn.example/itag18.mp4",
+                        "ext": "mp4",
+                        "vcodec": "avc1.42001E",
+                        "acodec": "mp4a.40.2",
+                        "duration": 180,
+                    }
+                return {
+                    "url": "https://cdn.example/audio140.m4a",
+                    "ext": "m4a",
+                    "vcodec": "none",
+                    "acodec": "mp4a.40.2",
+                    "duration": 180,
+                }
+
+        tr = Track(
+            id="yt_noff",
+            name="Audio Only",
+            artist="Artist",
+            album="",
+            duration="3:00",
+            img_url="",
+            platform="YouTube Music",
+            source_url="https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        )
+        with (
+            mock.patch("engine.download_search.shutil.which", return_value=None),
+            mock.patch("engine.download_search.yt_dlp.YoutubeDL", _VideoThenAudioYDL),
+            mock.patch("engine.download_search._load_cookie_jar", return_value=None),
+            mock.patch("engine.download_search._verify_stream_url", return_value=True),
+            self.assertLogs("engine.download_search", level="WARNING") as logs,
+        ):
+            res = download_search.resolve_stream_info(tr)
+
+        self.assertEqual(res["url"], "https://cdn.example/audio140.m4a")
+        self.assertTrue(all("/18/" not in f for f in seen_formats))
+        self.assertTrue(any("FFmpeg" in msg for msg in logs.output))
+        download_search.clear_stream_cache()
+
+        class _VideoOnlyYDL:
+            def __init__(self, opts):
+                self.cookiejar = None
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def extract_info(self, url, download=True):
+                return {
+                    "url": "https://cdn.example/only18.mp4",
+                    "ext": "mp4",
+                    "vcodec": "avc1.42001E",
+                    "acodec": "mp4a.40.2",
+                    "duration": 180,
+                }
+
+        with (
+            mock.patch("engine.download_search.shutil.which", return_value=None),
+            mock.patch("engine.download_search.yt_dlp.YoutubeDL", _VideoOnlyYDL),
+            mock.patch("engine.download_search._load_cookie_jar", return_value=None),
+            mock.patch("engine.download_search._verify_stream_url", return_value=True),
+            self.assertLogs("engine.download_search", level="WARNING"),
+        ):
+            res_fail = download_search.resolve_stream_info(tr, force_refresh=True)
+
+        self.assertEqual(res_fail["url"], "")
+        self.assertIn("FFmpeg", res_fail["error"])
+        download_search.clear_stream_cache()
+
+    def test_settings_store_fade_float_strings_and_unknown_format_warning(self) -> None:
+        import json
+        import tempfile
+        from services import settings_store
+
+        with tempfile.TemporaryDirectory() as tmp:
+            settings_file = Path(tmp) / "settings.json"
+            with (
+                mock.patch.object(settings_store, "SETTINGS_JSON", settings_file),
+                mock.patch.object(
+                    settings_store,
+                    "ensure_config_dir",
+                    lambda: settings_file.parent.mkdir(parents=True, exist_ok=True),
+                ),
+                mock.patch.object(settings_store, "_CACHE", None),
+            ):
+                settings_file.write_text(json.dumps({"fade_seconds": "2.0"}), encoding="utf-8")
+                self.assertEqual(settings_store.get_fade_seconds(), 2)
+
+                settings_file.write_text(json.dumps({"fade_seconds": "1.6"}), encoding="utf-8")
+                self.assertEqual(settings_store.get_fade_seconds(), 2)
+
+                settings_file.write_text(json.dumps({"fade_seconds": "nan"}), encoding="utf-8")
+                self.assertEqual(settings_store.get_fade_seconds(), 0)
+
+                settings_file.write_text(json.dumps({"fade_seconds": True}), encoding="utf-8")
+                self.assertEqual(settings_store.get_fade_seconds(), 0)
+
+                settings_file.write_text(json.dumps({"download_format": "aac_invalid"}), encoding="utf-8")
+                with self.assertLogs("services.settings_store", level="WARNING") as logs:
+                    fmt = settings_store.get_download_format()
+                self.assertEqual(fmt, "mp3")
+                self.assertTrue(any("aac_invalid" in m for m in logs.output))
+
+                with self.assertLogs("services.settings_store", level="WARNING") as logs_set:
+                    settings_store.set_download_format("ogg_unknown")
+                self.assertEqual(settings_store.get_download_format(), "mp3")
+                self.assertTrue(any("ogg_unknown" in m for m in logs_set.output))
+
+
 if __name__ == "__main__":
     unittest.main()

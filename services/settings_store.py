@@ -10,6 +10,8 @@ módulo para el resto de ajustes. Nunca guarda credenciales.
 from __future__ import annotations
 
 import json
+import logging
+import math
 import os
 import threading
 import time
@@ -17,6 +19,8 @@ from pathlib import Path
 from typing import Any, Callable
 
 from services.authentication import SETTINGS_JSON, ensure_config_dir
+
+logger = logging.getLogger(__name__)
 
 _KEY_DOWNLOAD_DIR = "download_dir"
 _KEY_LOCAL_FOLDERS = "local_folders"
@@ -282,9 +286,12 @@ def _coerce_fade_seconds(raw: Any) -> int:
     if isinstance(raw, bool):
         return 0
     try:
-        val = int(raw)
+        num = float(raw)
     except (TypeError, ValueError):
         return 0
+    if not math.isfinite(num):
+        return 0
+    val = int(round(num))
     return val if val in (0, 1, 2, 3) else 0
 
 
@@ -405,18 +412,37 @@ def get_download_format() -> str:
     """Formato de audio por defecto para Descargas."""
     from core.config import AUDIO_FORMATS, DEFAULT_AUDIO_FORMAT
 
-    raw = str(load_settings().get(_KEY_DOWNLOAD_FORMAT) or "").lower()
-    return raw if raw in AUDIO_FORMATS else DEFAULT_AUDIO_FORMAT
+    raw = str(load_settings().get(_KEY_DOWNLOAD_FORMAT) or "").strip().lower()
+    if not raw:
+        return DEFAULT_AUDIO_FORMAT
+    if raw in AUDIO_FORMATS:
+        return raw
+    logger.warning(
+        "Formato de descarga desconocido %r en ajustes; usando '%s'",
+        raw,
+        DEFAULT_AUDIO_FORMAT,
+    )
+    return DEFAULT_AUDIO_FORMAT
 
 
 def set_download_format(fmt: str) -> None:
     """Persiste el formato de audio por defecto; un valor inválido cae al default."""
     from core.config import AUDIO_FORMATS, DEFAULT_AUDIO_FORMAT
 
-    value = str(fmt or "").lower()
+    value = str(fmt or "").strip().lower()
+    if value in AUDIO_FORMATS:
+        chosen = value
+    else:
+        if value:
+            logger.warning(
+                "Formato de descarga desconocido %r; usando '%s'",
+                value,
+                DEFAULT_AUDIO_FORMAT,
+            )
+        chosen = DEFAULT_AUDIO_FORMAT
     with _LOCK:
         data = load_settings()
-        data[_KEY_DOWNLOAD_FORMAT] = value if value in AUDIO_FORMATS else DEFAULT_AUDIO_FORMAT
+        data[_KEY_DOWNLOAD_FORMAT] = chosen
         save_settings(data)
 
 

@@ -23,14 +23,30 @@ from services.updater import SYSTEM_CHANNELS, Channel, detect_channel
 logger = logging.getLogger(__name__)
 
 
-def parse_semver(version_str: str) -> Tuple[int, ...]:
-    """Convierte una cadena tipo 'v4.9.0' o '4.10.0-rc1' en tupla numérica (4, 9, 0)."""
-    cleaned = version_str.strip().lstrip("vV")
-    match = re.match(r"^(\d+)(?:\.(\d+))?(?:\.(\d+))?", cleaned)
+def parse_semver(version_str: str) -> Tuple[Any, ...]:
+    """Convierte una cadena SemVer en tupla comparable respetando pre-releases.
+
+    Las versiones estables ordenan siempre por encima de cualquier pre-release
+    del mismo ``major.minor.patch`` (p. ej. ``4.13.0-rc1 < 4.13.0``).
+    """
+    cleaned = str(version_str or "").strip().lstrip("vV").split("+", 1)[0]
+    match = re.match(r"^(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?", cleaned)
     if not match:
-        return (0, 0, 0)
-    parts = match.groups()
-    return tuple(int(p or 0) for p in parts)
+        return (0, 0, 0, 0, ())
+    major = int(match.group(1) or 0)
+    minor = int(match.group(2) or 0)
+    patch = int(match.group(3) or 0)
+    prerelease = match.group(4)
+    if not prerelease:
+        return (major, minor, patch, 1, ())
+    tokens: list[tuple[int, Any]] = []
+    for part in prerelease.split("."):
+        for sub in re.findall(r"\d+|[A-Za-z-]+", part):
+            if sub.isdigit():
+                tokens.append((0, int(sub)))
+            else:
+                tokens.append((1, sub.lower()))
+    return (major, minor, patch, 0, tuple(tokens))
 
 
 @dataclass(frozen=True)

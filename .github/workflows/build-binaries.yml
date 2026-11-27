@@ -74,6 +74,51 @@ jobs:
             dist-release/*.rpm
             dist-release/*.pkg.tar.zst
 
+  test-packages:
+    name: Test packages (${{ matrix.name }})
+    needs: [build-linux]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: debian
+            image: debian:stable-slim
+          - name: fedora
+            image: fedora:latest
+          - name: arch
+            image: archlinux:latest
+    container: ${{ matrix.image }}
+    steps:
+      - name: Download Linux artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-binaries
+          path: pkg
+
+      - name: Install and verify
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "${{ matrix.name }}" in
+            debian)
+              apt-get update
+              apt-get install -y ./pkg/*.deb
+              ;;
+            fedora)
+              dnf install -y ./pkg/*.rpm
+              ;;
+            arch)
+              pacman -Sy --noconfirm
+              pacman -U --noconfirm ./pkg/*.pkg.tar.zst
+              ;;
+          esac
+          test -x /usr/bin/melomaniac
+          test -x /opt/melomaniac/Melomaniac
+          missing=$(ldd /opt/melomaniac/Melomaniac | grep -c "not found" || true)
+          echo "librerías faltantes: $missing"
+          test "$missing" -eq 0
+
   build-windows:
     name: Build Windows (Setup.exe & portable .zip)
     runs-on: windows-latest
@@ -123,6 +168,8 @@ jobs:
           PY
 
       - name: Build Windows folder with Flet pack
+        env:
+          FLET_DESKTOP_FLAVOR: full
         run: |
           python -m flet_cli.cli pack app.py --onedir --name Melomaniac --add-data "resources;resources" --hidden-import "mutagen" -y --pyinstaller-build-args="--collect-data=ytmusicapi"
 
@@ -235,8 +282,41 @@ jobs:
           fi
           python3 scripts/build_update_metadata.py $ARGS
 
+      - name: Verify update metadata signature
+        env:
+          HAS_MINISIGN_KEY: ${{ secrets.MINISIGN_SECRET_KEY != '' }}
+        run: |
+          if [ ! -f dist-release/latest.json ]; then
+            echo "error: falta dist-release/latest.json" >&2
+            exit 1
+          fi
+          if [ -f dist-release/latest.json.minisig ]; then
+            minisign -Vm dist-release/latest.json -p resources/minisign.pub -x dist-release/latest.json.minisig
+          elif [ "$HAS_MINISIGN_KEY" = "true" ]; then
+            echo "error: MINISIGN_SECRET_KEY está configurado pero falta dist-release/latest.json.minisig" >&2
+            exit 1
+          else
+            echo "aviso: latest.json sin firma (.minisig ausente porque no hay MINISIGN_SECRET_KEY)"
+          fi
+
       - name: Upload assets to release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release upload ${{ env.TARGET_TAG }} dist-release/* --clobber
+          shopt -s nullglob
+          ASSETS=()
+          for f in dist-release/*; do
+            base=$(basename "$f")
+            if [ "$base" = "latest.json" ] || [ "$base" = "latest.json.minisig" ]; then
+              continue
+            fi
+            ASSETS+=("$f")
+          done
+          if [ "${#ASSETS[@]}" -gt 0 ]; then
+            gh release upload "${{ env.TARGET_TAG }}" "${ASSETS[@]}" --clobber
+          fi
+          # Subir .minisig antes que latest.json para no exponer un latest.json huérfano sin firma
+          if [ -f dist-release/latest.json.minisig ]; then
+            gh release upload "${{ env.TARGET_TAG }}" dist-release/latest.json.minisig --clobber
+          fi
+          gh release upload "${{ env.TARGET_TAG }}" dist-release/latest.json --clobber

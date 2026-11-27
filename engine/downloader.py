@@ -834,24 +834,32 @@ def _apply_lyrics(
 
 
 def _write_sidecar_if_needed(audio_path: Path, artwork: bytes | None) -> None:
-    """Deja ``cover.jpg`` junto al audio en los formatos que no la incrustan.
+    """Deja un sidecar ``<stem>.jpg`` junto al audio en formatos sin portada embebida.
 
     Opus no admite ``add_picture`` en mutagen y muchos reproductores ignoran
-    el APIC de WAV; el sidecar es la única forma fiable de que la vean.
+    el APIC de WAV. Usar ``<stem>.jpg`` por pista evita sobrescribir un
+    ``cover.jpg`` compartido en carpetas planas de descargas (donde
+    ``engine/parsers.py`` aplicaría ese ``cover.jpg`` a todas las pistas).
     """
     if not artwork:
         return
     fmt = audio_path.suffix.lower().lstrip(".")
     try:
-        from engine.audio_metadata import SIDECAR_COVER_FORMATS, write_cover_sidecar
+        from engine.audio_metadata import SIDECAR_COVER_FORMATS
     except ImportError:
         return
     if fmt not in SIDECAR_COVER_FORMATS:
         return
+    sidecar = audio_path.with_suffix(".jpg")
+    tmp = audio_path.with_suffix(f".{os.getpid()}.jpg.tmp")
     try:
-        write_cover_sidecar(str(audio_path), artwork)
-    except Exception:
-        pass
+        tmp.write_bytes(artwork)
+        os.replace(tmp, sidecar)
+    except OSError:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def _read_artwork(produced_files: list[Path]) -> bytes | None:

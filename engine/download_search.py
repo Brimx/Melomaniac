@@ -8,6 +8,7 @@ a un hilo.
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import re
 import shutil
@@ -31,6 +32,16 @@ from core.config import (
     YTDLP_STREAM_PLAYER_CLIENTS,
 )
 
+
+logger = logging.getLogger(__name__)
+
+# Selector estricto de solo audio cuando falta FFmpeg para remuxear contenedores con vídeo (p. ej. itag 18).
+_AUDIO_ONLY_STREAM_FORMAT_SELECTOR: str = (
+    "ba[ext=m4a][protocol^=http][protocol!=http_dash_segments]/"
+    "ba[ext=webm][protocol^=http][protocol!=http_dash_segments]/"
+    "ba[protocol^=http][protocol!=http_dash_segments]/"
+    "bestaudio"
+)
 
 _STREAM_CACHE_TTL_S: float = 30 * 60.0
 _STREAM_CACHE_MAX: int = 200
@@ -411,31 +422,43 @@ def _verify_stream_url(
         return False
 
 
-def _extract_stream_url(info: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+def _extract_stream_url(
+    info: dict[str, Any], *, allow_video: bool = True
+) -> tuple[str, dict[str, Any]]:
     """Extrae URL y metadatos del mejor flujo de audio disponible en ``info``."""
     direct_url = str(info.get("url") or "").strip()
     if direct_url:
-        return direct_url, info
+        direct_vcodec = str(info.get("vcodec") or "none").strip().lower()
+        if allow_video or direct_vcodec in ("none", ""):
+            return direct_url, info
 
     req_fmts = [
         f for f in (info.get("requested_formats") or [])
         if isinstance(f, dict) and f.get("url") and (f.get("acodec") or "none") != "none"
     ]
     if req_fmts:
-        chosen = req_fmts[0]
-        return str(chosen.get("url") or "").strip(), chosen
+        audio_req = [f for f in req_fmts if (f.get("vcodec") or "none") == "none"]
+        pool_req = audio_req if (audio_req or not allow_video) else req_fmts
+        if pool_req:
+            chosen = pool_req[0]
+            return str(chosen.get("url") or "").strip(), chosen
 
     fmts = [
         f for f in (info.get("formats") or [])
         if isinstance(f, dict) and f.get("url") and (f.get("acodec") or "none") != "none"
     ]
     if not fmts:
-        return "", info
+        return (direct_url, info) if (direct_url and allow_video) else ("", info)
 
     audio_only = [f for f in fmts if (f.get("vcodec") or "none") == "none"]
     http_audio = [f for f in audio_only if str(f.get("protocol") or "").lower() in ("http", "https")]
-    http_any = [f for f in fmts if str(f.get("protocol") or "").lower() in ("http", "https")]
-    pool = http_audio or audio_only or http_any or fmts
+    if not allow_video:
+        pool = http_audio or audio_only
+        if not pool:
+            return "", info
+    else:
+        http_any = [f for f in fmts if str(f.get("protocol") or "").lower() in ("http", "https")]
+        pool = http_audio or audio_only or http_any or fmts
     chosen = max(pool, key=lambda f: float(f.get("abr") or f.get("tbr") or 0.0))
     return str(chosen.get("url") or "").strip(), chosen
 
@@ -463,12 +486,14 @@ def _resolve_watch_url(
 ) -> tuple[dict[str, Any] | None, str, bool]:
     """Intenta resolver un ``watch_url`` probando clientes y sin cookies primero."""
     last_error = ""
+    has_ffmpeg = bool(shutil.which("ffmpeg"))
+    fmt_selector = YTDLP_STREAM_FORMAT_SELECTOR if has_ffmpeg else _AUDIO_ONLY_STREAM_FORMAT_SELECTOR
     for clients, cookie_jar in _stream_strategies(jar):
         opts: dict[str, Any] = {
             "quiet": True,
             "no_warnings": True,
             "noplaylist": True,
-            "format": YTDLP_STREAM_FORMAT_SELECTOR,
+            "format": fmt_selector,
             "socket_timeout": timeout_s,
             "extractor_args": {"youtube": {"player_client": clients}},
         }
@@ -492,9 +517,16 @@ def _resolve_watch_url(
             if cand_dur > 0 and not _accept_result(track, cand_title, cand_dur):
                 return None, "Ningún candidato verificado coincide con la pista", True
 
-        stream_url, chosen = _extract_stream_url(info)
+        stream_url, chosen = _extract_stream_url(info, allow_video=has_ffmpeg)
         if not stream_url:
-            last_error = "No se encontró flujo de audio reproducible"
+            if not has_ffmpeg and str(info.get("vcodec") or "none").strip().lower() not in ("none", ""):
+                logger.warning(
+                    "Flujo con pista de vídeo descartado para %s: FFmpeg no está disponible para extraer solo audio",
+                    watch_url,
+                )
+                last_error = "FFmpeg no está disponible para extraer audio de un flujo con vídeo"
+            else:
+                last_error = "No se encontró flujo de audio reproducible"
             continue
         if not _verify_stream_url(stream_url):
             last_error = "URL de streaming rechazada o inaccesible"
@@ -507,10 +539,24 @@ def _resolve_watch_url(
         final_url = stream_url
         final_ext = str(chosen.get("ext") or info.get("ext") or "mp4").lower()
         if vcodec not in ("none", ""):
+            if not has_ffmpeg:
+                logger.warning(
+                    "Stream con pista de vídeo (%s) descartado para %s: FFmpeg no está disponible",
+                    vcodec,
+                    watch_url,
+                )
+                last_error = "FFmpeg no está disponible para extraer audio de un flujo con vídeo"
+                continue
             remuxed = _remux_audio_only(stream_url, cache_key or watch_url, timeout_s=timeout_s)
             if remuxed:
                 final_url = remuxed
                 final_ext = "m4a"
+            else:
+                logger.warning(
+                    "No se pudo remuxear solo audio con FFmpeg para %s (vcodec=%s)",
+                    watch_url,
+                    vcodec,
+                )
 
         duration_s = float(info.get("duration") or 0.0)
         duration_ms = (
