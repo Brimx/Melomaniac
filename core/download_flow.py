@@ -41,6 +41,46 @@ def build_lyrics_download_options() -> dict:
         return {}
 
 
+def summarize_download_groups(items: list[dict]) -> list[dict]:
+    """Agrupa los ítems de descarga por ``(playlist_name, platform)`` en orden.
+
+    Cada grupo expone conteos separados por estado (``running``, ``queued``,
+    ``paused``, ``done``, ``skipped``, ``failed``) para que la vista muestre
+    playlists en descarga como unidad y separe activos de completados.
+    """
+    groups: dict[tuple[str, str], dict] = {}
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        pl_name = str(item.get("playlist_name") or "").strip()
+        plat = str(item.get("platform") or "").strip()
+        key = (pl_name, plat)
+        grp = groups.get(key)
+        if grp is None:
+            grp = {
+                "playlist_name": pl_name,
+                "platform": plat,
+                "label": pl_name or "Pistas individuales",
+                "total": 0,
+                "running": 0,
+                "queued": 0,
+                "paused": 0,
+                "done": 0,
+                "skipped": 0,
+                "failed": 0,
+                "items": [],
+            }
+            groups[key] = grp
+        grp["total"] += 1
+        st = str(item.get("status") or "queued")
+        if st in ("running", "queued", "paused", "done", "skipped", "failed"):
+            grp[st] += 1
+        else:
+            grp["queued"] += 1
+        grp["items"].append(item)
+    return list(groups.values())
+
+
 class DownloadRunner:
     """Descargas con yt-dlp: cola, pausa, reintentos y manifiesto."""
 
@@ -140,6 +180,10 @@ class DownloadRunner:
                 "status": "queued",
                 "percent": 0.0,
                 "error": "",
+                "playlist_name": playlist_name or "",
+                "platform": platform or getattr(t, "platform", "") or "",
+                "format": fmt,
+                "path": "",
             }
             session["items"][tid] = item
             self._state.download_items.append(item)
@@ -670,6 +714,7 @@ class DownloadRunner:
                     ):
                         async with lock:
                             item["status"], item["percent"] = "skipped", 100.0
+                            item["path"] = track.source_path or ""
                             for alias in session["alias_tracks"].get(id(track), ()):
                                 alias.source_path = track.source_path
                             self._state.download_skipped.append(
@@ -740,9 +785,11 @@ class DownloadRunner:
                             }
                             if getattr(result, "skipped", False):
                                 item["status"], item["percent"] = "skipped", 100.0
+                                item["path"] = result.path or ""
                                 self._state.download_skipped.append(entry)
                             else:
                                 item["status"], item["percent"] = "done", 100.0
+                                item["path"] = result.path or ""
                                 self._state.download_done.append(entry)
                             # Otros objetos ``Track`` de la misma canción (el
                             # detalle recargado) reciben también el archivo.

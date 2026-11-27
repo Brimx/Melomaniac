@@ -132,7 +132,7 @@ class DownloadsView(ft.Container):
         self._count_text = app_text("", size=11, color=TEXT_MUTED, font_family=FONT_TEXT)
 
         self._start_btn = _primary_btn(
-            "Descargar seleccionadas", PIcons.DOWNLOAD_SIMPLE, self._on_start, width=220
+            "Descargar", PIcons.DOWNLOAD_SIMPLE, self._on_start, width=160
         )
         self._start_btn.disabled = True
         self._pause_btn = _ghost_btn(
@@ -224,7 +224,17 @@ class DownloadsView(ft.Container):
             ),
         )
 
-        # estado A: cola activa colapsable ("Siguientes")
+        # estado A: trabajos/playlists en descarga + cola activa + completados de la sesión
+        self._jobs_col = ft.Column(spacing=SPACE_2, tight=True)
+        self._jobs_section = ft.Column(
+            controls=[
+                section_label("PLAYLISTS Y TRABAJOS EN DESCARGA"),
+                self._jobs_col,
+            ],
+            spacing=SPACE_2,
+            visible=False,
+        )
+
         self._queue_list = ft.ListView(expand=True, spacing=SPACE_0, padding=SPACE_0)
         self._queue_count_text = app_text("0", size=FS_META, color=TEXT_MUTED, font_family=mono_family("regular"))
         self._queue_caret = app_icon(PIcons.CARET_DOWN, size=14, color=TEXT_PRIMARY)
@@ -235,7 +245,7 @@ class DownloadsView(ft.Container):
             content=ft.Row(
                 controls=[
                     self._queue_caret,
-                    app_text("Siguientes", size=14, color=TEXT_PRIMARY, font_family=FONT_HEADLINE_BOLD),
+                    app_text("En curso y siguientes", size=14, color=TEXT_PRIMARY, font_family=FONT_HEADLINE_BOLD),
                     self._queue_count_text,
                 ],
                 spacing=SPACE_2,
@@ -243,8 +253,36 @@ class DownloadsView(ft.Container):
                 tight=True,
             ),
         )
+        self._session_done_list = ft.Column(spacing=SPACE_0, tight=True)
+        self._session_done_count = app_text("0", size=FS_META, color=SUCCESS, font_family=mono_family("regular"))
+        self._session_done_caret = app_icon(PIcons.CARET_DOWN, size=14, color=TEXT_PRIMARY)
+        self._session_done_header = ft.Container(
+            ink=True,
+            padding=ft.Padding.symmetric(vertical=SPACE_1),
+            on_click=lambda _e: self._toggle_group("session_done"),
+            content=ft.Row(
+                controls=[
+                    self._session_done_caret,
+                    app_text("Completadas en esta sesión", size=14, color=TEXT_PRIMARY, font_family=FONT_HEADLINE_BOLD),
+                    self._session_done_count,
+                ],
+                spacing=SPACE_2,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                tight=True,
+            ),
+        )
+        self._session_done_section = ft.Column(
+            controls=[self._session_done_header, self._session_done_list],
+            spacing=SPACE_1,
+            visible=False,
+        )
         self._queue_section = ft.Column(
-            controls=[self._queue_header, self._queue_list],
+            controls=[
+                self._jobs_section,
+                self._queue_header,
+                self._queue_list,
+                self._session_done_section,
+            ],
             spacing=SPACE_2, expand=True, visible=False,
         )
 
@@ -286,13 +324,13 @@ class DownloadsView(ft.Container):
         )
         self._history_section = ft.Column(controls=[
             ft.Row(controls=[
-                section_label("HISTORIAL EN LA CARPETA"),
+                section_label("RESUMEN DE LA SESIÓN"),
                 ft.Container(expand=True),
                 self._play_all_btn,
                 self._index_btn,
             ], spacing=SPACE_2, vertical_alignment=ft.CrossAxisAlignment.CENTER),
             self._results_panel,
-            self._history_stack,
+            self._history_empty,
         ], spacing=SPACE_2, expand=True)
 
         header = ft.Row(
@@ -478,6 +516,9 @@ class DownloadsView(ft.Container):
         if key == "queue":
             self._queue_list.visible = not collapsed
             self._queue_caret.value = PIcons.CARET_RIGHT if collapsed else PIcons.CARET_DOWN
+        elif key == "session_done":
+            self._session_done_list.visible = not collapsed
+            self._session_done_caret.value = PIcons.CARET_RIGHT if collapsed else PIcons.CARET_DOWN
         else:
             col_map = {
                 "done": self._done_col,
@@ -524,14 +565,27 @@ class DownloadsView(ft.Container):
         self._queue_count_text.value = str(len(items))
 
     def _sync_queue(self) -> None:
-        for item, bar, pct, icon in self._item_widgets:
+        from core.download_flow import summarize_download_groups
+
+        active_count = 0
+        done_rows: list[ft.Control] = []
+        items_all = [item for item, _bar, _pct, _icon in self._item_widgets]
+
+        for idx, (item, bar, pct, icon) in enumerate(self._item_widgets):
             status = item["status"]
+            row_ctrl = self._queue_list.controls[idx] if idx < len(self._queue_list.controls) else None
+            is_finished = status in ("done", "skipped")
+            if row_ctrl is not None:
+                row_ctrl.visible = not is_finished
+            if not is_finished:
+                active_count += 1
             if status == "done":
                 bar.visible = False
                 bar.value, bar.color = 1, SUCCESS
                 pct.value = "listo"
                 icon.value, icon.color = PIcons.CHECK_CIRCLE, SUCCESS
                 icon.font_family = FONT_PHOSPHOR_FILL
+                done_rows.append(self._build_session_done_row(item))
             elif status == "paused":
                 bar.visible = True
                 bar.color = TEXT_MUTED
@@ -551,6 +605,7 @@ class DownloadsView(ft.Container):
                 pct.value = "omitida"
                 icon.value, icon.color = PIcons.SKIP_FORWARD, TEXT_MUTED
                 icon.font_family = FONT_PHOSPHOR
+                done_rows.append(self._build_session_done_row(item))
             elif status == "running":
                 bar.visible = True
                 bar.color = ACCENT
@@ -563,6 +618,107 @@ class DownloadsView(ft.Container):
                 bar.value, pct.value = 0, "en cola"
                 icon.value, icon.color = PIcons.CLOCK, TEXT_MUTED
                 icon.font_family = FONT_PHOSPHOR
+
+        self._queue_count_text.value = str(active_count)
+        self._session_done_count.value = str(len(done_rows))
+        self._session_done_list.controls = done_rows
+        self._session_done_section.visible = bool(done_rows)
+        self._session_done_list.visible = "session_done" not in self._collapsed_groups
+
+        groups = summarize_download_groups(items_all)
+        show_groups = any(g["playlist_name"] for g in groups) or len(groups) > 1
+        self._jobs_section.visible = show_groups
+        if show_groups:
+            self._jobs_col.controls = [self._build_job_group_card(g) for g in groups]
+
+    def _build_job_group_card(self, grp: dict) -> ft.Container:
+        total = max(1, int(grp.get("total") or 0))
+        finished = int(grp.get("done") or 0) + int(grp.get("skipped") or 0)
+        failed = int(grp.get("failed") or 0)
+        running = int(grp.get("running") or 0)
+        pending = int(grp.get("queued") or 0) + int(grp.get("paused") or 0)
+        plat = str(grp.get("platform") or "")
+        title = str(grp.get("label") or "Pistas individuales")
+        parts = [f"{finished}/{total} completadas"]
+        if running:
+            parts.append(f"{running} descargando")
+        if pending:
+            parts.append(f"{pending} pendientes")
+        if failed:
+            parts.append(f"{failed} fallidas")
+        return ft.Container(
+            bgcolor=BG_PANEL,
+            border=ft.Border.all(0.8, BORDER_MUTED),
+            border_radius=RADIUS_SHARP,
+            padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_2),
+            content=ft.Column(
+                controls=[
+                    ft.Row(
+                        controls=[
+                            app_icon(PIcons.PLAYLIST if grp.get("playlist_name") else PIcons.MUSIC_NOTES, size=16, color=ACCENT),
+                            app_text(title, size=13, color=TEXT_PRIMARY, font_family=FONT_HEADLINE_BOLD, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS, expand=True),
+                            status_chip(plat, kind="neutral") if plat else ft.Container(),
+                        ],
+                        spacing=SPACE_2,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                    ft.ProgressBar(
+                        value=min(1.0, (finished + failed) / total),
+                        height=3,
+                        color=SUCCESS if finished == total else ACCENT,
+                        bgcolor=BORDER_MUTED,
+                        border_radius=RADIUS_SHARP,
+                    ),
+                    app_text(" · ".join(parts), size=FS_META, color=TEXT_MUTED, font_family=mono_family("light")),
+                ],
+                spacing=SPACE_1,
+                tight=True,
+            ),
+        )
+
+    def _build_session_done_row(self, item: dict) -> ft.Container:
+        is_skipped = item.get("status") == "skipped"
+        path = str(item.get("path") or "")
+        pl_name = str(item.get("playlist_name") or "")
+        play_btn = app_icon_button(
+            PIcons.PLAY,
+            size=16,
+            icon_color=TEXT_MUTED,
+            hover_color_icon=ACCENT,
+            tooltip="Reproducir",
+            on_click=lambda _e, p=path: self._play_path(p),
+            width=28,
+            height=28,
+        )
+        play_btn.visible = bool(path)
+        meta = f"{pl_name} · " if pl_name else ""
+        meta += "omitida" if is_skipped else "listo"
+        return ft.Container(
+            border=ft.Border.only(bottom=ft.BorderSide(1, BORDER_ROW)),
+            padding=ft.Padding.symmetric(horizontal=SPACE_2, vertical=SPACE_1),
+            content=ft.Row(
+                controls=[
+                    app_icon(
+                        PIcons.SKIP_FORWARD if is_skipped else PIcons.CHECK_CIRCLE,
+                        size=16,
+                        color=TEXT_MUTED if is_skipped else SUCCESS,
+                    ),
+                    app_text(
+                        str(item.get("title") or ""),
+                        size=12,
+                        color=TEXT_PRIMARY,
+                        font_family=FONT_TEXT,
+                        max_lines=1,
+                        overflow=ft.TextOverflow.ELLIPSIS,
+                        expand=True,
+                    ),
+                    app_text(meta, size=FS_META, color=TEXT_MUTED, font_family=mono_family("light")),
+                    play_btn,
+                ],
+                spacing=SPACE_2,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+        )
 
     # ── refresco ───────────────────────────────────────────────────────
 
@@ -775,6 +931,7 @@ class DownloadsView(ft.Container):
         pistas correctas no debe pagar el ruido de tres títulos vacíos.
         """
         self._results_panel.visible = bool(done or skipped or failed or missing)
+        self._history_empty.visible = not self._results_panel.visible
         if not self._results_panel.visible:
             return
 
