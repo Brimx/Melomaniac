@@ -168,3 +168,64 @@ ONBOARDING_DISC_SPECS = (
     (1.00, -0.04, 0.46, 0.17, 1.1, True),
     (-0.02, 1.03, 0.40, 0.13, 0.7, False),
 )
+
+# Paletas oscuras alternativas (fuente: melomaniac-ui-demo/tools/make_themes.py).
+# Se aplican al importar tokens al arrancar; el cambio en Config aplica al reiniciar.
+DARK_THEME_OVERRIDES: dict[str, dict[str, str]] = {
+    "bermellon": {
+        "ACCENT": "#FFF0614E", "ACCENT_HOVER": "#FFFF7B69", "ACCENT_DIM": "#FFB83F2F", "ACCENT_HALO": "#FF5C2B24",
+        "BG_DEEP": "#FF0A0605", "BG_PANEL": "#FF110A08", "BG_SURFACE": "#FF1A1210", "SIDEBAR_BG": "#FF150E0C",
+        "BG_LIST": "#FF201714", "BG_INPUT": "#FF201714", "BG_HOVER": "#FF2A1E1A", "CHIP_BG": "#FF2A1E1A",
+        "SKELETON_DARK": "#FF150E0C", "BG_INSET": "#FF0A0605",
+        "BORDER_LIGHT": "#FF4D3C36", "BORDER_CONTROL": "#FF6A534B", "BORDER_MUTED": "#FF382B27", "BORDER_ROW": "#FF2B211E",
+        "TEXT_PRIMARY": "#FFFBF1EC", "TEXT_MUTED": "#FFA4918A", "SHADOW_INK": "#FF8C2A22", "SHADOW_INK_2": "#FF3C1410",
+    },
+    "matcha": {
+        "ACCENT": "#FF7CCB8C", "ACCENT_HOVER": "#FF9ADBA7", "ACCENT_DIM": "#FF4E9A60", "ACCENT_HALO": "#FF254A33",
+        "BG_DEEP": "#FF040806", "BG_PANEL": "#FF09100B", "BG_SURFACE": "#FF0F1812", "SIDEBAR_BG": "#FF0B130D",
+        "BG_LIST": "#FF15211A", "BG_INPUT": "#FF15211A", "BG_HOVER": "#FF1C2B22", "CHIP_BG": "#FF1C2B22",
+        "SKELETON_DARK": "#FF0B130D", "BG_INSET": "#FF040806",
+        "BORDER_LIGHT": "#FF3F5446", "BORDER_CONTROL": "#FF567360", "BORDER_MUTED": "#FF2B3D32", "BORDER_ROW": "#FF22312A",
+        "TEXT_PRIMARY": "#FFF0F8F2", "TEXT_MUTED": "#FF8A9E90", "SHADOW_INK": "#FF2D6B45", "SHADOW_INK_2": "#FF0E2A1A",
+    },
+    "valvula": {
+        "ACCENT": "#FFF2A93B", "ACCENT_HOVER": "#FFFFBE5C", "ACCENT_DIM": "#FFB77A18", "ACCENT_HALO": "#FF5A3E14",
+        "BG_DEEP": "#FF090603", "BG_PANEL": "#FF110B06", "BG_SURFACE": "#FF1A1109", "SIDEBAR_BG": "#FF140D07",
+        "BG_LIST": "#FF21160C", "BG_INPUT": "#FF21160C", "BG_HOVER": "#FF2C1E11", "CHIP_BG": "#FF2C1E11",
+        "SKELETON_DARK": "#FF140D07", "BG_INSET": "#FF090603",
+        "BORDER_LIGHT": "#FF5A4630", "BORDER_CONTROL": "#FF765D41", "BORDER_MUTED": "#FF3A2C1D", "BORDER_ROW": "#FF2F2418",
+        "TEXT_PRIMARY": "#FFFFF6E8", "TEXT_MUTED": "#FFA8977F", "SHADOW_INK": "#FF8A5410", "SHADOW_INK_2": "#FF2E1A06",
+    },
+    "glicina": {
+        "ACCENT": "#FFA78BFA", "ACCENT_HOVER": "#FFBFA8FF", "ACCENT_DIM": "#FF6E52C4", "ACCENT_HALO": "#FF3A2D63",
+        "BG_DEEP": "#FF06040A", "BG_PANEL": "#FF0E0A14", "BG_SURFACE": "#FF151020", "SIDEBAR_BG": "#FF110C19",
+        "BG_LIST": "#FF1C1529", "BG_INPUT": "#FF1C1529", "BG_HOVER": "#FF271D38", "CHIP_BG": "#FF271D38",
+        "SKELETON_DARK": "#FF110C19", "BG_INSET": "#FF06040A",
+        "BORDER_LIGHT": "#FF51466C", "BORDER_CONTROL": "#FF6D5F8F", "BORDER_MUTED": "#FF352C48", "BORDER_ROW": "#FF2B2340",
+        "TEXT_PRIMARY": "#FFF5F1FF", "TEXT_MUTED": "#FF9A93AD", "SHADOW_INK": "#FF4B33A0", "SHADOW_INK_2": "#FF1D1245",
+    },
+    "hielo": {
+        "ACCENT": "#FF5CC8D7", "ACCENT_HOVER": "#FF82DAE6", "ACCENT_DIM": "#FF2F8E9C", "ACCENT_HALO": "#FF1F4650",
+        "BG_DEEP": "#FF03080A", "BG_PANEL": "#FF081116", "BG_SURFACE": "#FF0E1A21", "SIDEBAR_BG": "#FF0A141A",
+        "BG_LIST": "#FF12222B", "BG_INPUT": "#FF12222B", "BG_HOVER": "#FF192E3A", "CHIP_BG": "#FF192E3A",
+        "SKELETON_DARK": "#FF0A141A", "BG_INSET": "#FF03080A",
+        "BORDER_LIGHT": "#FF3F5866", "BORDER_CONTROL": "#FF57788A", "BORDER_MUTED": "#FF2A3F4B", "BORDER_ROW": "#FF213440",
+        "TEXT_PRIMARY": "#FFEEF9FC", "TEXT_MUTED": "#FF86A0AB", "SHADOW_INK": "#FF1E6F7D", "SHADOW_INK_2": "#FF0A2B33",
+    },
+}
+
+
+def apply_theme_tokens(theme_id: str) -> str:
+    """Aplica el override de paleta oscura sobre los tokens del módulo."""
+    overrides = DARK_THEME_OVERRIDES.get(str(theme_id or "").strip().lower())
+    if overrides:
+        globals().update(overrides)
+        return str(theme_id).strip().lower()
+    return "sala"
+
+
+try:
+    from services.settings_store import get_theme as _get_saved_theme
+    ACTIVE_THEME = apply_theme_tokens(_get_saved_theme())
+except Exception:
+    ACTIVE_THEME = "sala"

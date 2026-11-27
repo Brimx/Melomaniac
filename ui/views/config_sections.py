@@ -720,7 +720,7 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
     theme_tiles: list[ft.Control] = []
     view._theme_tiles = {}
     for th in THEMES:
-        is_implemented = th["id"] == "sala"
+        is_implemented = th["id"] in ("sala", "bermellon", "matcha", "valvula", "glicina", "hielo")
         tile_controls: list[ft.Control] = [
             ft.Row(
                 controls=[
@@ -775,7 +775,7 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
 
     tema_card = cfg_card(
         "Tema",
-        "Solo «Sala de escucha» está activo actualmente; el resto de paletas quedan como roadmap.",
+        "Los seis temas oscuros están activos (el cambio aplica al reiniciar); Washi queda pendiente.",
         [view._theme_group],
     )
 
