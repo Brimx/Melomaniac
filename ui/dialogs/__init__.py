@@ -7,6 +7,7 @@ from ui.dialogs.playlist_meta_dialog import PlaylistMetaDialog, PlaylistMetaResu
 from ui.dialogs.recovery_panel import AlternativeSearchPanel, RecoveryCandidate
 from ui.dialogs.transfer_dialog import execute_new_playlist_transfer, open_transfer_dialog
 from ui.dialogs.transfer_report import TransferReportDialog
+from ui.dialogs.update_dialog import open_update_dialog
 
 __all__ = [
     "AlternativeSearchPanel",
@@ -19,4 +20,5 @@ __all__ = [
     "open_feedback_dialog",
     "open_merge_dialog",
     "open_transfer_dialog",
+    "open_update_dialog",
 ]

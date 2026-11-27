@@ -65,16 +65,18 @@ async def run_startup_update_check(page: ft.Page) -> bool:
     if not bool(getattr(settings_store, "get_check_updates_on_start", lambda: False)()):
         return False
     try:
-        from services.update_checker import check_for_updates
-        from ui.components.widgets import notify, open_external
+        from services.update_flow import check_update
+        from ui.components.widgets import notify
+        from ui.dialogs.update_dialog import open_update_dialog
 
-        info = await check_for_updates(timeout_sec=4.0)
-        if info.checked and info.has_update:
+        plan = await check_update(timeout_sec=4.0)
+        if plan.checked and plan.has_update:
+            action_lbl = "Actualizar" if plan.can_auto_update else "Ver"
             notify(
                 page,
-                f"Nueva versión v{info.latest_version} disponible",
-                action="Ver",
-                on_action=lambda _e, url=info.release_url: open_external(page, url),
+                f"Nueva versión v{plan.latest_version} disponible",
+                action=action_lbl,
+                on_action=lambda _e, p=plan: open_update_dialog(page, p),
             )
             return True
     except Exception:

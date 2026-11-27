@@ -65,6 +65,20 @@ SYSTEM_CHANNELS = frozenset(
 )
 
 
+def resolve_install_root(exe: Path | None = None) -> Path:
+    """Devuelve la raíz de instalación real.
+
+    Si el ejecutable corre bajo ``<root>/versions/<ver>/``, sube dos niveles
+    cuando ``<root>/current.json`` existe para apuntar a ``<root>``.
+    """
+    base = Path(exe or sys.executable).resolve().parent
+    if base.parent.name == "versions":
+        candidate = base.parent.parent
+        if (candidate / MANIFEST_FILE).is_file() or (candidate / "install_channel").is_file():
+            return candidate
+    return base
+
+
 def detect_channel(env: dict | None = None, exe: Path | None = None,
                    root: Path | None = None) -> Channel:
     """Detecta cómo está instalada la app.
@@ -80,7 +94,7 @@ def detect_channel(env: dict | None = None, exe: Path | None = None,
     if Path("/.flatpak-info").exists():
         return Channel.FLATPAK
 
-    base = Path(root) if root is not None else Path(exe or sys.executable).resolve().parent
+    base = Path(root) if root is not None else resolve_install_root(exe)
     marker = base / "install_channel"
     if marker.is_file():
         try:
@@ -94,6 +108,76 @@ def detect_channel(env: dict | None = None, exe: Path | None = None,
     if not getattr(sys, "frozen", False):
         return Channel.SOURCE
     return Channel.PORTABLE
+
+
+def resolve_launcher_path(root: Path, *, appimage_path: Path | None = None) -> Path | None:
+    """Devuelve la ruta al lanzador estable que debe relanzarse tras actualizar."""
+    if appimage_path is not None and appimage_path.is_file():
+        return appimage_path
+    names = ("Melomaniac.exe", "melomaniac.exe") if os.name == "nt" else ("Melomaniac", "melomaniac")
+    for name in names:
+        candidate = root / name
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def relaunch_app(root: Path | None = None, *, appimage_path: Path | None = None) -> bool:
+    """Lanza la aplicación de forma desacoplada para activar la nueva versión."""
+    target: Path | None = None
+    if appimage_path is not None:
+        target = appimage_path if appimage_path.is_file() else None
+    elif root is not None:
+        target = resolve_launcher_path(root)
+    if target is None:
+        return False
+
+    try:
+        if os.name == "nt":
+            creationflags = (
+                getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
+                | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+            )
+            subprocess.Popen(
+                [str(target)],
+                cwd=str(target.parent),
+                creationflags=creationflags,
+                close_fds=True,
+            )
+        else:
+            subprocess.Popen(
+                [str(target)],
+                cwd=str(target.parent),
+                start_new_session=True,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                close_fds=True,
+            )
+        return True
+    except OSError:
+        return False
+
+
+def launch_elevated_windows(executable: Path, args: list[str] | None = None) -> bool:
+    """Solicita elevación UAC en Windows vía ``ShellExecuteW('runas')``."""
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes
+
+        params = subprocess.list2cmdline(args or [])
+        rc = ctypes.windll.shell32.ShellExecuteW(
+            None,
+            "runas",
+            str(executable),
+            params,
+            str(executable.parent),
+            1,
+        )
+        return int(rc) > 32
+    except Exception:
+        return False
 
 
 def policy_for(channel: Channel) -> Policy:

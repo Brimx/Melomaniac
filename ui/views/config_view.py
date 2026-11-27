@@ -19,7 +19,7 @@ from typing import Any, Callable
 import flet as ft
 
 from core.config import PLATFORM_ORDER
-from services import browser_session, desktop_integration, settings_store, update_checker
+from services import browser_session, desktop_integration, settings_store, update_checker, update_flow
 from services.authentication import (
     PreFlightResult,
     SEARCH_CACHE_JSON,
@@ -1285,41 +1285,66 @@ class ConfigView(ft.Container):
         self._update_check_btn.disabled = True
         safe_update(self._update_check_btn)
         try:
-            info = await update_checker.check_for_updates()
-            self._render_update_result(info)
+            plan = await update_flow.check_update()
+            self._render_update_result(plan)
         finally:
             set_button_text(self._update_check_btn, "Comprobar")
             self._update_check_btn.disabled = False
             safe_update(self._update_check_btn)
 
-    def _render_update_result(self, info: update_checker.UpdateInfo) -> None:
+    def _render_update_result(self, plan: update_flow.UpdatePlan) -> None:
         if self._update_result_col is None:
             return
+        from ui.dialogs.update_dialog import open_update_dialog
+
         ctrls: list[ft.Control] = []
-        if not info.checked:
+        if not plan.checked:
             ctrls.append(
                 app_text(
-                    f"No se pudo comprobar: {info.error_message or info.instructions}",
+                    f"No se pudo comprobar: {plan.error_message or plan.instructions}",
                     size=11, color=WARNING, font_family=FONT_TEXT,
                 )
             )
-        elif info.has_update:
+        elif plan.has_update:
+            size_txt = update_flow.format_bytes(plan.effective_download_size)
+            mode_txt = ""
+            if plan.can_auto_update:
+                mode_kind = "delta" if plan.uses_delta else "completa"
+                mode_txt = f" · {mode_kind} ({size_txt})" if size_txt else f" · {mode_kind}"
+            sig_txt = "Firma verificada" if plan.signed else "Sin firma · descarga manual"
+
+            if plan.can_auto_update:
+                primary_action = _primary_btn(
+                    "Actualizar ahora",
+                    PIcons.DOWNLOAD_SIMPLE,
+                    lambda _, p=plan: open_update_dialog(self._page_ref, p),
+                    width=190,
+                    height=34,
+                )
+            else:
+                primary_action = _primary_btn(
+                    "Abrir descarga",
+                    PIcons.DOWNLOAD_SIMPLE,
+                    lambda _, p=plan: open_external(self._page_ref, p.asset_url or p.notes_url),
+                    width=190,
+                    height=34,
+                )
+
             ctrls.extend([
                 app_text(
-                    f"¡Nueva versión disponible: v{info.latest_version}!",
+                    f"¡Nueva versión disponible: v{plan.latest_version}! ({plan.channel_label}{mode_txt})",
                     size=12, color=SUCCESS, font_family=FONT_HEADLINE,
                 ),
-                app_text(info.instructions, size=11, color=TEXT_PRIMARY, font_family=FONT_TEXT),
+                app_text(
+                    f"{sig_txt} · {plan.instructions}",
+                    size=11, color=TEXT_PRIMARY, font_family=FONT_TEXT,
+                ),
                 ft.Row(
                     controls=[
-                        _primary_btn(
-                            "Descargar actualización", PIcons.DOWNLOAD_SIMPLE,
-                            lambda _: open_external(self._page_ref, info.download_url or info.release_url),
-                            width=210, height=34,
-                        ),
+                        primary_action,
                         _ghost_btn(
                             "Ver notas de release", PIcons.ARROW_SQUARE_OUT,
-                            lambda _: open_external(self._page_ref, info.release_url),
+                            lambda _, p=plan: open_external(self._page_ref, p.notes_url or p.asset_url),
                             width=180, height=34,
                         ),
                     ],
@@ -1331,10 +1356,10 @@ class ConfigView(ft.Container):
         else:
             ctrls.extend([
                 app_text(
-                    f"✓ Estás usando la versión más reciente (v{info.current_version}).",
+                    f"✓ Estás usando la versión más reciente (v{plan.current_version} · {plan.channel_label}).",
                     size=11, color=SUCCESS, font_family=FONT_TEXT,
                 ),
-                app_text(info.instructions, size=11, color=TEXT_MUTED, font_family=FONT_TEXT),
+                app_text(plan.instructions, size=11, color=TEXT_MUTED, font_family=FONT_TEXT),
             ])
         self._update_result_col.controls = ctrls
         safe_update(self._update_result_col)

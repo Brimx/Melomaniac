@@ -1,0 +1,832 @@
+"""
+services/update_flow.py — Orquestador de actualizaciones firmadas y delta
+═════════════════════════════════════════════════════════════════════════
+Conecta ``services/updater.py`` con los assets publicados en GitHub Releases:
+
+1. Descarga ``latest.json`` + ``latest.json.minisig`` desde
+   ``releases/latest/download/`` (sin consumir cuota de la API de GitHub).
+2. Verifica la firma Ed25519/minisign contra ``resources/minisign.pub``.
+   Regla de seguridad: sin firma válida, la política se degrada a ``NOTIFY``.
+3. Detecta el canal de instalación, si hay layout versionado y si se requiere
+   elevación (UAC en Windows).
+4. Descarga el parche delta (con fallback automático a descarga completa),
+   verifica SHA-256, construye ``staging``, hace ``commit`` + ``prune`` y deja
+   listo el relanzamiento.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import zipfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable
+
+import httpx
+
+from core.config import (
+    APP_VERSION,
+    REPO_URL,
+    UPDATE_DOWNLOAD_TIMEOUT,
+    UPDATE_HTTP_TIMEOUT,
+    UPDATE_LATEST_SIG_URL,
+    UPDATE_LATEST_URL,
+)
+from services.update_checker import check_for_updates, parse_semver
+from services.updater import (
+    Channel,
+    MANIFEST_FILE,
+    Policy,
+    apply_delta,
+    apply_full,
+    commit,
+    current_version,
+    detect_channel,
+    launch_elevated_windows,
+    load_manifest,
+    policy_for,
+    prune,
+    relaunch_app,
+    requires_elevation,
+    resolve_install_root,
+    resolve_launcher_path,
+    sha256_file,
+    verify_minisign,
+    verify_tree,
+)
+
+CHANNEL_LABELS: dict[Channel, str] = {
+    Channel.APPIMAGE: "Linux · AppImage",
+    Channel.TARBALL: "Linux · Paquete versionado",
+    Channel.PORTABLE: "Portable",
+    Channel.INNO: "Windows · Instalador",
+    Channel.SOURCE: "Código fuente",
+    Channel.AUR: "Arch · AUR",
+    Channel.APT: "Debian/Ubuntu · APT",
+    Channel.DNF: "Fedora · DNF",
+    Channel.FLATPAK: "Flatpak",
+    Channel.SNAP: "Snap",
+}
+
+
+@dataclass(frozen=True)
+class UpdateProgress:
+    """Instantánea de progreso durante descarga y aplicación."""
+
+    phase: str  # "downloading" | "verifying" | "applying" | "ready" | "error"
+    message: str
+    downloaded_bytes: int = 0
+    total_bytes: int = 0
+
+    @property
+    def fraction(self) -> float | None:
+        if self.total_bytes > 0:
+            return min(1.0, max(0.0, self.downloaded_bytes / self.total_bytes))
+        return None
+
+
+@dataclass(frozen=True)
+class UpdatePlan:
+    """Plan resuelto tras comprobar ``latest.json`` + firma + canal local."""
+
+    checked: bool
+    has_update: bool
+    current_version: str
+    latest_version: str
+    channel: Channel
+    policy: Policy
+    signed: bool
+    can_auto_update: bool
+    uses_delta: bool
+    needs_elevation: bool
+    install_root: Path | None
+    has_versioned_layout: bool
+    platform_key: str
+    asset_url: str
+    asset_sha256: str
+    asset_size: int
+    manifest_url: str = ""
+    delta_url: str = ""
+    delta_json_url: str = ""
+    delta_sha256: str = ""
+    delta_size: int = 0
+    setup_fallback_url: str = ""
+    setup_fallback_sha256: str = ""
+    notes_url: str = ""
+    instructions: str = ""
+    error_message: str | None = None
+
+    @property
+    def effective_download_size(self) -> int:
+        if self.uses_delta and self.delta_size > 0:
+            return self.delta_size
+        return self.asset_size
+
+    @property
+    def channel_label(self) -> str:
+        return CHANNEL_LABELS.get(self.channel, self.channel.value)
+
+
+@dataclass(frozen=True)
+class ApplyResult:
+    """Resultado de descargar y aplicar una actualización."""
+
+    ok: bool
+    requires_restart: bool = False
+    used_delta: bool = False
+    elevated_started: bool = False
+    launcher_path: Path | None = None
+    error: str = ""
+    cancelled: bool = False
+
+
+def format_bytes(size: int) -> str:
+    """Formatea un tamaño en bytes de forma legible (KB / MB)."""
+    if size <= 0:
+        return ""
+    if size < 1024:
+        return f"{size} B"
+    if size < 1024 * 1024:
+        return f"{size / 1024:.0f} KB"
+    return f"{size / (1024 * 1024):.1f} MB"
+
+
+def resolve_pubkey_path() -> Path | None:
+    """Localiza ``resources/minisign.pub`` tanto en desarrollo como empaquetado."""
+    candidates: list[Path] = []
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(Path(meipass) / "resources" / "minisign.pub")
+    candidates.append(Path(__file__).resolve().parent.parent / "resources" / "minisign.pub")
+    try:
+        candidates.append(Path(sys.executable).resolve().parent / "resources" / "minisign.pub")
+    except Exception:
+        pass
+    for path in candidates:
+        if path.is_file():
+            return path
+    return None
+
+
+def _select_platform_key(channel: Channel, has_versioned_layout: bool) -> str:
+    is_win = sys.platform == "win32"
+    if channel is Channel.APPIMAGE:
+        return "linux-x86_64-appimage"
+    if channel is Channel.INNO and not has_versioned_layout:
+        return "windows-x86_64-setup"
+    if is_win or channel in (Channel.INNO,):
+        return "windows-x86_64"
+    return "linux-x86_64"
+
+
+def _instructions_for(
+    channel: Channel,
+    *,
+    has_update: bool,
+    latest_version: str,
+    signed: bool,
+    can_auto_update: bool,
+    uses_delta: bool,
+    needs_elevation: bool,
+) -> str:
+    if not has_update:
+        return "Estás usando la versión más reciente de Melomaniac."
+    if channel is Channel.AUR:
+        return (
+            f"Versión v{latest_version} disponible. Actualiza desde tu gestor AUR "
+            "(por ejemplo: paru -Syu o yay -Syu)."
+        )
+    if channel is Channel.APT:
+        return f"Versión v{latest_version} disponible. Descarga e instala el paquete .deb más reciente."
+    if channel in (Channel.DNF, Channel.FLATPAK, Channel.SNAP):
+        return (
+            f"Versión v{latest_version} disponible. Actualiza Melomaniac usando el "
+            "gestor de paquetes de tu sistema."
+        )
+    if channel is Channel.SOURCE:
+        return (
+            f"Versión v{latest_version} disponible. Para actualizar desde código fuente ejecuta:\n"
+            "git pull && uv pip install -r requirements.txt"
+        )
+    if not signed:
+        return (
+            f"Versión v{latest_version} disponible, pero no se pudo verificar la firma digital. "
+            "Por seguridad, descárgala manualmente desde GitHub Releases."
+        )
+    if can_auto_update:
+        mode = "parche diferencial (delta)" if uses_delta else "paquete completo"
+        uac = " Se solicitarán permisos de administrador (UAC)." if needs_elevation else ""
+        return f"Lista para instalar v{latest_version} mediante {mode}.{uac}"
+    return f"Versión v{latest_version} disponible en GitHub Releases."
+
+
+def _headers() -> dict[str, str]:
+    return {
+        "User-Agent": f"Melomaniac/{APP_VERSION} ({REPO_URL})",
+        "Accept": "application/json, application/octet-stream",
+    }
+
+
+def _fallback_plan_from_legacy(
+    legacy_info: Any,
+    channel: Channel,
+    install_root: Path | None,
+    has_versioned_layout: bool,
+) -> UpdatePlan:
+    return UpdatePlan(
+        checked=bool(legacy_info.checked),
+        has_update=bool(legacy_info.has_update),
+        current_version=str(legacy_info.current_version),
+        latest_version=str(legacy_info.latest_version),
+        channel=channel,
+        policy=Policy.NOTIFY,
+        signed=False,
+        can_auto_update=False,
+        uses_delta=False,
+        needs_elevation=False,
+        install_root=install_root,
+        has_versioned_layout=has_versioned_layout,
+        platform_key="",
+        asset_url=str(legacy_info.download_url or legacy_info.release_url or f"{REPO_URL}/releases"),
+        asset_sha256="",
+        asset_size=0,
+        notes_url=str(legacy_info.release_url or f"{REPO_URL}/releases"),
+        instructions=str(legacy_info.instructions or ""),
+        error_message=legacy_info.error_message,
+    )
+
+
+async def check_update(
+    *,
+    timeout_sec: float = UPDATE_HTTP_TIMEOUT,
+    latest_url: str = UPDATE_LATEST_URL,
+    sig_url: str = UPDATE_LATEST_SIG_URL,
+    pubkey_path: Path | None = None,
+    install_root: Path | None = None,
+    channel: Channel | None = None,
+    current_ver: str | None = None,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> UpdatePlan:
+    """Consulta ``latest.json`` + ``.minisig``, verifica firma y resuelve la política."""
+    root = install_root if install_root is not None else resolve_install_root()
+    detected_channel = channel if channel is not None else detect_channel(root=root)
+    base_policy = policy_for(detected_channel)
+    has_versioned_layout = (root / MANIFEST_FILE).is_file() and (root / "versions").is_dir()
+    active_ver = current_ver or (current_version(root) if has_versioned_layout else None) or APP_VERSION
+    pub = pubkey_path if pubkey_path is not None else resolve_pubkey_path()
+
+    try:
+        async with httpx.AsyncClient(
+            timeout=timeout_sec,
+            follow_redirects=True,
+            headers=_headers(),
+            transport=transport,
+        ) as client:
+            resp = await client.get(latest_url)
+            if resp.status_code == 404:
+                # Releases anteriores a la publicación de latest.json: fallback solo aviso
+                if transport is None:
+                    legacy = await check_for_updates(timeout_sec=timeout_sec)
+                    return _fallback_plan_from_legacy(
+                        legacy, detected_channel, root, has_versioned_layout
+                    )
+                return UpdatePlan(
+                    checked=True,
+                    has_update=False,
+                    current_version=active_ver,
+                    latest_version=active_ver,
+                    channel=detected_channel,
+                    policy=Policy.NOTIFY,
+                    signed=False,
+                    can_auto_update=False,
+                    uses_delta=False,
+                    needs_elevation=False,
+                    install_root=root,
+                    has_versioned_layout=has_versioned_layout,
+                    platform_key="",
+                    asset_url=f"{REPO_URL}/releases",
+                    asset_sha256="",
+                    asset_size=0,
+                    notes_url=f"{REPO_URL}/releases",
+                    instructions="No hay metadatos de actualización publicados aún.",
+                )
+
+            if not resp.is_success:
+                return UpdatePlan(
+                    checked=False,
+                    has_update=False,
+                    current_version=active_ver,
+                    latest_version=active_ver,
+                    channel=detected_channel,
+                    policy=Policy.NOTIFY,
+                    signed=False,
+                    can_auto_update=False,
+                    uses_delta=False,
+                    needs_elevation=False,
+                    install_root=root,
+                    has_versioned_layout=has_versioned_layout,
+                    platform_key="",
+                    asset_url=f"{REPO_URL}/releases",
+                    asset_sha256="",
+                    asset_size=0,
+                    notes_url=f"{REPO_URL}/releases",
+                    instructions="No se pudo consultar el servidor de actualizaciones.",
+                    error_message=f"HTTP {resp.status_code}",
+                )
+
+            raw_latest = resp.content
+            data: dict[str, Any] = json.loads(raw_latest.decode("utf-8"))
+
+            # Verificar firma minisign obligatoria para auto-actualización
+            signed = False
+            if pub is not None and pub.is_file():
+                sig_resp = await client.get(sig_url)
+                if sig_resp.is_success:
+                    with tempfile.TemporaryDirectory(prefix="melomaniac-sig-") as tmp_dir:
+                        msg_file = Path(tmp_dir) / "latest.json"
+                        sig_file = Path(tmp_dir) / "latest.json.minisig"
+                        msg_file.write_bytes(raw_latest)
+                        sig_file.write_bytes(sig_resp.content)
+                        try:
+                            signed = await asyncio.to_thread(
+                                verify_minisign, pub, msg_file, sig_file
+                            )
+                        except Exception:
+                            signed = False
+
+    except httpx.TimeoutException:
+        return UpdatePlan(
+            checked=False,
+            has_update=False,
+            current_version=active_ver,
+            latest_version=active_ver,
+            channel=detected_channel,
+            policy=Policy.NOTIFY,
+            signed=False,
+            can_auto_update=False,
+            uses_delta=False,
+            needs_elevation=False,
+            install_root=root,
+            has_versioned_layout=has_versioned_layout,
+            platform_key="",
+            asset_url=f"{REPO_URL}/releases",
+            asset_sha256="",
+            asset_size=0,
+            notes_url=f"{REPO_URL}/releases",
+            instructions="Tiempo de espera agotado al consultar actualizaciones.",
+            error_message="Timeout de red",
+        )
+    except Exception as exc:
+        return UpdatePlan(
+            checked=False,
+            has_update=False,
+            current_version=active_ver,
+            latest_version=active_ver,
+            channel=detected_channel,
+            policy=Policy.NOTIFY,
+            signed=False,
+            can_auto_update=False,
+            uses_delta=False,
+            needs_elevation=False,
+            install_root=root,
+            has_versioned_layout=has_versioned_layout,
+            platform_key="",
+            asset_url=f"{REPO_URL}/releases",
+            asset_sha256="",
+            asset_size=0,
+            notes_url=f"{REPO_URL}/releases",
+            instructions="No se pudo conectar con GitHub Releases.",
+            error_message=str(exc),
+        )
+
+    latest_ver = str(data.get("version") or "").strip().lstrip("vV") or active_ver
+    has_update = parse_semver(latest_ver) > parse_semver(active_ver)
+    notes_url = str(data.get("notes_url") or "").strip() or f"{REPO_URL}/releases/tag/v{latest_ver}"
+
+    platforms: dict[str, Any] = data.get("platforms") or {}
+    plat_key = _select_platform_key(detected_channel, has_versioned_layout)
+    entry: dict[str, Any] = platforms.get(plat_key) or {}
+    setup_entry: dict[str, Any] = platforms.get("windows-x86_64-setup") or {}
+
+    asset_url = str(entry.get("url") or "")
+    asset_sha256 = str(entry.get("sha256") or "")
+    asset_size = int(entry.get("size") or 0)
+
+    base_download_url = asset_url.rsplit("/", 1)[0] if "/" in asset_url else ""
+    manifest_name = str(entry.get("manifest") or "")
+    manifest_url = f"{base_download_url}/{manifest_name}" if (base_download_url and manifest_name) else ""
+
+    delta_info = entry.get("delta") if isinstance(entry.get("delta"), dict) else None
+    delta_url = ""
+    delta_json_url = ""
+    delta_sha256 = ""
+    delta_size = 0
+    uses_delta = False
+
+    if (
+        has_versioned_layout
+        and delta_info is not None
+        and str(delta_info.get("from") or "").lstrip("vV") == active_ver.lstrip("vV")
+        and (root / "versions" / active_ver).is_dir()
+        and shutil.which("zstd") is not None
+        and manifest_url
+    ):
+        delta_url = str(delta_info.get("url") or "")
+        delta_asset = str(delta_info.get("asset") or "")
+        delta_sha256 = str(delta_info.get("sha256") or "")
+        delta_size = int(delta_info.get("size") or 0)
+        if delta_url and delta_asset.endswith(".zip") and base_download_url:
+            delta_json_name = delta_asset[:-4] + ".json"
+            delta_json_url = f"{base_download_url}/{delta_json_name}"
+            uses_delta = True
+
+    # Sin firma válida → degradación obligatoria a NOTIFY
+    effective_policy = base_policy if signed else Policy.NOTIFY
+
+    can_auto_update = (
+        has_update
+        and signed
+        and effective_policy in (Policy.REPLACE_FILE, Policy.SILENT_REINSTALL)
+        and bool(asset_url and asset_sha256)
+    )
+
+    needs_elev = False
+    if can_auto_update and os.name == "nt":
+        if detected_channel is Channel.INNO or has_versioned_layout:
+            needs_elev = requires_elevation(root)
+
+    # En Windows sin permiso de escritura sobre Program Files, el Setup.exe es la vía elevada
+    if can_auto_update and needs_elev and not setup_entry.get("url") and detected_channel is not Channel.INNO:
+        can_auto_update = False
+        effective_policy = Policy.NOTIFY
+
+    instructions = _instructions_for(
+        detected_channel,
+        has_update=has_update,
+        latest_version=latest_ver,
+        signed=signed,
+        can_auto_update=can_auto_update,
+        uses_delta=uses_delta,
+        needs_elevation=needs_elev,
+    )
+
+    return UpdatePlan(
+        checked=True,
+        has_update=has_update,
+        current_version=active_ver,
+        latest_version=latest_ver,
+        channel=detected_channel,
+        policy=effective_policy,
+        signed=signed,
+        can_auto_update=can_auto_update,
+        uses_delta=uses_delta,
+        needs_elevation=needs_elev,
+        install_root=root,
+        has_versioned_layout=has_versioned_layout,
+        platform_key=plat_key,
+        asset_url=asset_url or notes_url,
+        asset_sha256=asset_sha256,
+        asset_size=asset_size,
+        manifest_url=manifest_url,
+        delta_url=delta_url,
+        delta_json_url=delta_json_url,
+        delta_sha256=delta_sha256,
+        delta_size=delta_size,
+        setup_fallback_url=str(setup_entry.get("url") or ""),
+        setup_fallback_sha256=str(setup_entry.get("sha256") or ""),
+        notes_url=notes_url,
+        instructions=instructions,
+    )
+
+
+async def _download_file(
+    client: httpx.AsyncClient,
+    url: str,
+    dest: Path,
+    *,
+    expected_size: int = 0,
+    on_progress: Callable[[UpdateProgress], None] | None = None,
+    phase_label: str = "Descargando actualización…",
+    cancel_event: asyncio.Event | None = None,
+) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    async with client.stream("GET", url) as resp:
+        resp.raise_for_status()
+        total = int(resp.headers.get("content-length") or expected_size or 0)
+        downloaded = 0
+        with dest.open("wb") as fh:
+            async for chunk in resp.aiter_bytes(chunk_size=1 << 16):
+                if cancel_event is not None and cancel_event.is_set():
+                    raise asyncio.CancelledError("Descarga cancelada por el usuario")
+                fh.write(chunk)
+                downloaded += len(chunk)
+                if on_progress is not None:
+                    on_progress(
+                        UpdateProgress(
+                            phase="downloading",
+                            message=phase_label,
+                            downloaded_bytes=downloaded,
+                            total_bytes=total,
+                        )
+                    )
+
+
+def _extract_archive_to_staging(archive: Path, staging: Path, target_version: str) -> None:
+    """Extrae un .tar.gz o .zip en ``staging``, resolviendo si trae ``versions/<ver>/``."""
+    with tempfile.TemporaryDirectory(prefix="melomaniac-extract-") as tmp_dir:
+        tmp = Path(tmp_dir)
+        if archive.name.endswith(".zip"):
+            with zipfile.ZipFile(archive) as zf:
+                zf.extractall(tmp)
+        else:
+            import tarfile
+
+            with tarfile.open(archive) as tf:
+                tf.extractall(tmp, filter="data")
+
+        entries = [p for p in tmp.iterdir() if p.is_dir()]
+        root = entries[0] if len(entries) == 1 else tmp
+        inner = root / "versions" / target_version
+        source_tree = inner if inner.is_dir() else root
+
+        if staging.exists():
+            shutil.rmtree(staging)
+        staging.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(source_tree, staging, symlinks=True)
+
+
+async def download_and_apply(
+    plan: UpdatePlan,
+    *,
+    on_progress: Callable[[UpdateProgress], None] | None = None,
+    cancel_event: asyncio.Event | None = None,
+    timeout_sec: float = UPDATE_DOWNLOAD_TIMEOUT,
+    transport: httpx.AsyncBaseTransport | None = None,
+    appimage_path: Path | None = None,
+) -> ApplyResult:
+    """Descarga, verifica y aplica la actualización descrita por ``plan``."""
+    if not plan.can_auto_update or not plan.signed:
+        return ApplyResult(
+            ok=False,
+            error="Esta instalación no admite actualización automática o el release no está firmado.",
+        )
+
+    def _emit(phase: str, message: str, done: int = 0, total: int = 0) -> None:
+        if on_progress is not None:
+            on_progress(UpdateProgress(phase=phase, message=message, downloaded_bytes=done, total_bytes=total))
+
+    try:
+        async with httpx.AsyncClient(
+            timeout=timeout_sec,
+            follow_redirects=True,
+            headers=_headers(),
+            transport=transport,
+        ) as client:
+            # 1. Windows por máquina / Inno clásico: Setup.exe silencioso
+            if (
+                plan.policy is Policy.SILENT_REINSTALL
+                or (plan.needs_elevation and plan.setup_fallback_url)
+            ):
+                setup_url = (
+                    plan.asset_url
+                    if plan.policy is Policy.SILENT_REINSTALL
+                    else plan.setup_fallback_url
+                )
+                setup_sha = (
+                    plan.asset_sha256
+                    if plan.policy is Policy.SILENT_REINSTALL
+                    else plan.setup_fallback_sha256
+                )
+                tmp_dir = Path(tempfile.mkdtemp(prefix="melomaniac-setup-"))
+                setup_file = tmp_dir / f"Melomaniac-v{plan.latest_version}-Setup.exe"
+                await _download_file(
+                    client,
+                    setup_url,
+                    setup_file,
+                    expected_size=plan.asset_size,
+                    on_progress=on_progress,
+                    phase_label="Descargando instalador…",
+                    cancel_event=cancel_event,
+                )
+                _emit("verifying", "Verificando integridad (SHA-256)…")
+                actual_sha = await asyncio.to_thread(sha256_file, setup_file)
+                if setup_sha and actual_sha != setup_sha:
+                    setup_file.unlink(missing_ok=True)
+                    return ApplyResult(ok=False, error="El instalador descargado no coincide con el SHA-256 firmado.")
+
+                _emit("applying", "Iniciando instalador silencioso…")
+                if plan.needs_elevation:
+                    ok = await asyncio.to_thread(launch_elevated_windows, setup_file, ["/SILENT"])
+                    if not ok:
+                        return ApplyResult(
+                            ok=False,
+                            error="No se concedieron permisos de administrador (UAC) para instalar.",
+                        )
+                    _emit("ready", "Instalador iniciado en modo elevado.")
+                    return ApplyResult(ok=True, requires_restart=True, elevated_started=True)
+
+                subprocess.Popen([str(setup_file), "/SILENT"], cwd=str(tmp_dir))
+                _emit("ready", "Instalador iniciado.")
+                return ApplyResult(ok=True, requires_restart=True, elevated_started=False)
+
+            # 2. AppImage: descarga al lado y reemplazo atómico
+            if plan.channel is Channel.APPIMAGE:
+                target_ai = appimage_path
+                if target_ai is None:
+                    raw_env = os.environ.get("APPIMAGE")
+                    target_ai = Path(raw_env).expanduser().resolve() if raw_env else None
+                if target_ai is None or not target_ai.is_file():
+                    return ApplyResult(ok=False, error="No se localizó el archivo .AppImage actual.")
+
+                tmp_ai = target_ai.parent / f".{target_ai.name}.update.tmp"
+                try:
+                    await _download_file(
+                        client,
+                        plan.asset_url,
+                        tmp_ai,
+                        expected_size=plan.asset_size,
+                        on_progress=on_progress,
+                        phase_label="Descargando nuevo AppImage…",
+                        cancel_event=cancel_event,
+                    )
+                    _emit("verifying", "Verificando integridad (SHA-256)…")
+                    actual_sha = await asyncio.to_thread(sha256_file, tmp_ai)
+                    if actual_sha != plan.asset_sha256:
+                        tmp_ai.unlink(missing_ok=True)
+                        return ApplyResult(ok=False, error="El AppImage descargado no coincide con el SHA-256 firmado.")
+
+                    _emit("applying", "Reemplazando AppImage…")
+                    tmp_ai.chmod(tmp_ai.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+                    os.replace(tmp_ai, target_ai)
+                except Exception:
+                    tmp_ai.unlink(missing_ok=True)
+                    raise
+
+                _emit("ready", f"v{plan.latest_version} instalada. Reinicia para aplicar.")
+                return ApplyResult(ok=True, requires_restart=True, launcher_path=target_ai)
+
+            # 3. Layout versionado (TARBALL / PORTABLE / INNO híbrido por usuario)
+            root = plan.install_root
+            if root is None:
+                return ApplyResult(ok=False, error="No se encontró la carpeta de instalación.")
+
+            updates_dir = root / "updates"
+            updates_dir.mkdir(parents=True, exist_ok=True)
+            manifest_path = updates_dir / f"manifest-{plan.latest_version}.json"
+
+            if plan.manifest_url:
+                await _download_file(
+                    client,
+                    plan.manifest_url,
+                    manifest_path,
+                    phase_label="Descargando manifiesto…",
+                    cancel_event=cancel_event,
+                )
+
+            staging: Path | None = None
+            used_delta = False
+
+            # 3a. Intento delta
+            if plan.uses_delta and plan.delta_url and plan.delta_json_url and manifest_path.is_file():
+                delta_zip = updates_dir / f"delta-{plan.current_version}-{plan.latest_version}.zip"
+                delta_json_path = updates_dir / f"delta-{plan.current_version}-{plan.latest_version}.json"
+                payload_dir = updates_dir / f"payload-{plan.latest_version}"
+                try:
+                    await _download_file(
+                        client,
+                        plan.delta_json_url,
+                        delta_json_path,
+                        phase_label="Descargando índice delta…",
+                        cancel_event=cancel_event,
+                    )
+                    await _download_file(
+                        client,
+                        plan.delta_url,
+                        delta_zip,
+                        expected_size=plan.delta_size,
+                        on_progress=on_progress,
+                        phase_label="Descargando parche delta…",
+                        cancel_event=cancel_event,
+                    )
+                    _emit("verifying", "Verificando parche delta (SHA-256)…")
+                    actual_delta_sha = await asyncio.to_thread(sha256_file, delta_zip)
+                    if actual_delta_sha != plan.delta_sha256:
+                        raise ValueError("SHA-256 del delta inválido")
+
+                    _emit("applying", "Aplicando parche delta y verificando archivos…")
+
+                    def _run_delta() -> Path:
+                        if payload_dir.exists():
+                            shutil.rmtree(payload_dir)
+                        payload_dir.mkdir(parents=True, exist_ok=True)
+                        with zipfile.ZipFile(delta_zip) as zf:
+                            zf.extractall(payload_dir)
+                        manifest_data = load_manifest(manifest_path)
+                        delta_data = json.loads(delta_json_path.read_text(encoding="utf-8"))
+                        return apply_delta(root, plan.current_version, manifest_data, delta_data, payload_dir)
+
+                    staging = await asyncio.to_thread(_run_delta)
+                    used_delta = True
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    # Fallback limpio a descarga completa
+                    staging = None
+                    used_delta = False
+                finally:
+                    delta_zip.unlink(missing_ok=True)
+                    delta_json_path.unlink(missing_ok=True)
+                    shutil.rmtree(payload_dir, ignore_errors=True)
+
+            # 3b. Descarga completa (directa o fallback de delta)
+            if staging is None:
+                ext = ".zip" if plan.asset_url.endswith(".zip") else ".tar.gz"
+                archive_path = updates_dir / f"full-{plan.latest_version}{ext}"
+                try:
+                    await _download_file(
+                        client,
+                        plan.asset_url,
+                        archive_path,
+                        expected_size=plan.asset_size,
+                        on_progress=on_progress,
+                        phase_label="Descargando paquete completo…",
+                        cancel_event=cancel_event,
+                    )
+                    _emit("verifying", "Verificando integridad del paquete (SHA-256)…")
+                    actual_full_sha = await asyncio.to_thread(sha256_file, archive_path)
+                    if actual_full_sha != plan.asset_sha256:
+                        return ApplyResult(
+                            ok=False,
+                            error="El paquete descargado no coincide con el SHA-256 firmado.",
+                        )
+
+                    _emit("applying", "Extrayendo y verificando versión nueva…")
+                    staging_dir = updates_dir / f"staging-{plan.latest_version}"
+
+                    def _run_full() -> Path:
+                        if plan.has_versioned_layout:
+                            _extract_archive_to_staging(archive_path, staging_dir, plan.latest_version)
+                            if manifest_path.is_file():
+                                problems = verify_tree(staging_dir, load_manifest(manifest_path))
+                                if problems:
+                                    shutil.rmtree(staging_dir, ignore_errors=True)
+                                    raise ValueError(
+                                        f"El paquete extraído no coincide con el manifiesto ({len(problems)} diferencias)."
+                                    )
+                            return staging_dir
+                        return apply_full(archive_path, root, plan.latest_version)
+
+                    staging = await asyncio.to_thread(_run_full)
+                finally:
+                    archive_path.unlink(missing_ok=True)
+
+            # 3c. Commit atómico + poda
+            _emit("applying", "Activando nueva versión…")
+
+            def _finalize() -> None:
+                if plan.has_versioned_layout and staging is not None:
+                    if not manifest_path.is_file():
+                        manifest_path.write_text(
+                            json.dumps({"version": plan.latest_version, "files": {}}),
+                            encoding="utf-8",
+                        )
+                    commit(root, staging, plan.latest_version, manifest_path)
+                    prune(root, keep=2)
+                manifest_path.unlink(missing_ok=True)
+
+            await asyncio.to_thread(_finalize)
+            launcher = resolve_launcher_path(root)
+            _emit("ready", f"v{plan.latest_version} lista. Reinicia para aplicar.")
+            return ApplyResult(
+                ok=True,
+                requires_restart=True,
+                used_delta=used_delta,
+                launcher_path=launcher,
+            )
+
+    except asyncio.CancelledError:
+        return ApplyResult(ok=False, cancelled=True, error="Actualización cancelada.")
+    except httpx.HTTPError as exc:
+        return ApplyResult(ok=False, error=f"Error de red durante la descarga: {exc}")
+    except Exception as exc:
+        return ApplyResult(ok=False, error=f"No se pudo aplicar la actualización: {exc}")
+
+
+__all__ = [
+    "CHANNEL_LABELS",
+    "ApplyResult",
+    "UpdatePlan",
+    "UpdateProgress",
+    "check_update",
+    "download_and_apply",
+    "format_bytes",
+    "relaunch_app",
+    "resolve_pubkey_path",
+]

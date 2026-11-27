@@ -15,6 +15,12 @@ RELEASES_API_URL: str = "https://api.github.com/repos/Brimx/Melomaniac/releases/
 REPO_ISSUES_NEW_URL: str = f"{REPO_URL}/issues/new"
 REPO_DISCUSSIONS_URL: str = f"{REPO_URL}/discussions"
 
+# ── Actualizaciones (manifiesto firmado con minisign + delta) ────────
+UPDATE_LATEST_URL: str = f"{REPO_URL}/releases/latest/download/latest.json"
+UPDATE_LATEST_SIG_URL: str = f"{REPO_URL}/releases/latest/download/latest.json.minisig"
+UPDATE_HTTP_TIMEOUT: float = 8.0
+UPDATE_DOWNLOAD_TIMEOUT: float = 300.0
+
 # ── Feedback in-app (Worker Cloudflare + PoW) ────────────────────────
 FEEDBACK_API_URL: str = "https://melomaniac-feedback.brimx.workers.dev"
 FEEDBACK_HTTP_TIMEOUT: float = 15.0
