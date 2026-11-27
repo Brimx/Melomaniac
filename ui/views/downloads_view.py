@@ -92,8 +92,10 @@ class DownloadsView(ft.Container):
         self._was_running = False
         self._queue_started_at: float | None = None
         self._queue_eta_total: int = 0
-        self._items_key: int = -1
+        self._items_key: tuple[int, int] = (-1, -1)
         self._item_widgets: list[tuple[dict, ft.ProgressBar, ft.Text, ft.Icon]] = []
+        self._session_done_sig: tuple = ()
+        self._jobs_sig: tuple = ()
         self._history_dir = ""
         self._history_paths: list[str] = []
         self._results_sig: tuple | None = None
@@ -316,7 +318,7 @@ class DownloadsView(ft.Container):
             self._done_col,
             self._failed_col,
             self._missing_col,
-        ], spacing=SPACE_3, visible=False)
+        ], spacing=SPACE_3, expand=True, scroll=ft.ScrollMode.AUTO, visible=False)
         self._history_stack = ft.Column(
             controls=[self._history_list, self._history_empty],
             expand=True,
@@ -330,7 +332,7 @@ class DownloadsView(ft.Container):
                 self._index_btn,
             ], spacing=SPACE_2, vertical_alignment=ft.CrossAxisAlignment.CENTER),
             self._results_panel,
-            self._history_empty,
+            self._history_stack,
         ], spacing=SPACE_2, expand=True)
 
         header = ft.Row(
@@ -491,8 +493,7 @@ class DownloadsView(ft.Container):
         )
         self._play_all_btn.disabled = not self._history_paths
         self._history_list.controls = [self._history_row(*r) for r in rows]
-        self._history_empty.visible = not rows
-        self._history_list.visible = bool(rows)
+        self._sync_history_visibility()
         try:
             self._play_all_btn.update()
             self._history_section.update()
@@ -501,6 +502,14 @@ class DownloadsView(ft.Container):
                 self.update()
             except Exception:
                 pass
+
+    def _sync_history_visibility(self) -> None:
+        """Única fuente de verdad para visibilidad de resultados, historial y estado vacío."""
+        has_results = bool(self._results_panel.visible)
+        has_history = bool(self._history_list.controls)
+        self._history_stack.visible = not has_results
+        self._history_list.visible = (not has_results) and has_history
+        self._history_empty.visible = (not has_results) and (not has_history)
 
     def _history_row(self, path: str, name: str, ext: str, size: int, mtime: float) -> ft.Container:
         return build_history_row(path, name, ext, size, mtime, on_play=self._play_path)
@@ -540,6 +549,8 @@ class DownloadsView(ft.Container):
 
     def _rebuild_queue(self, items: list[dict]) -> None:
         self._item_widgets = []
+        self._session_done_sig = ()
+        self._jobs_sig = ()
         rows: list[ft.Control] = []
         for item in items:
             bar = ft.ProgressBar(value=0, color=ACCENT, bgcolor=BORDER_MUTED, height=2, border_radius=RADIUS_SHARP, visible=False)
@@ -568,7 +579,7 @@ class DownloadsView(ft.Container):
         from core.download_flow import summarize_download_groups
 
         active_count = 0
-        done_rows: list[ft.Control] = []
+        done_items: list[dict] = []
         items_all = [item for item, _bar, _pct, _icon in self._item_widgets]
 
         for idx, (item, bar, pct, icon) in enumerate(self._item_widgets):
@@ -585,7 +596,7 @@ class DownloadsView(ft.Container):
                 pct.value = "listo"
                 icon.value, icon.color = PIcons.CHECK_CIRCLE, SUCCESS
                 icon.font_family = FONT_PHOSPHOR_FILL
-                done_rows.append(self._build_session_done_row(item))
+                done_items.append(item)
             elif status == "paused":
                 bar.visible = True
                 bar.color = TEXT_MUTED
@@ -605,7 +616,7 @@ class DownloadsView(ft.Container):
                 pct.value = "omitida"
                 icon.value, icon.color = PIcons.SKIP_FORWARD, TEXT_MUTED
                 icon.font_family = FONT_PHOSPHOR
-                done_rows.append(self._build_session_done_row(item))
+                done_items.append(item)
             elif status == "running":
                 bar.visible = True
                 bar.color = ACCENT
@@ -620,16 +631,40 @@ class DownloadsView(ft.Container):
                 icon.font_family = FONT_PHOSPHOR
 
         self._queue_count_text.value = str(active_count)
-        self._session_done_count.value = str(len(done_rows))
-        self._session_done_list.controls = done_rows
-        self._session_done_section.visible = bool(done_rows)
+        self._session_done_count.value = str(len(done_items))
+        done_sig = tuple(
+            (id(it), it.get("status"), it.get("path"), it.get("title"), it.get("playlist_name"))
+            for it in done_items
+        )
+        if done_sig != self._session_done_sig:
+            self._session_done_sig = done_sig
+            self._session_done_list.controls = [
+                self._build_session_done_row(it) for it in done_items
+            ]
+        self._session_done_section.visible = bool(done_items)
         self._session_done_list.visible = "session_done" not in self._collapsed_groups
 
         groups = summarize_download_groups(items_all)
         show_groups = any(g["playlist_name"] for g in groups) or len(groups) > 1
         self._jobs_section.visible = show_groups
         if show_groups:
-            self._jobs_col.controls = [self._build_job_group_card(g) for g in groups]
+            jobs_sig = tuple(
+                (
+                    g["playlist_name"],
+                    g["platform"],
+                    g["total"],
+                    g["running"],
+                    g["queued"],
+                    g["paused"],
+                    g["done"],
+                    g["skipped"],
+                    g["failed"],
+                )
+                for g in groups
+            )
+            if jobs_sig != self._jobs_sig:
+                self._jobs_sig = jobs_sig
+                self._jobs_col.controls = [self._build_job_group_card(g) for g in groups]
 
     def _build_job_group_card(self, grp: dict) -> ft.Container:
         total = max(1, int(grp.get("total") or 0))
@@ -887,8 +922,9 @@ class DownloadsView(ft.Container):
         self._history_section.visible = not show_queue
         items = st.download_items
         if show_queue:
-            if id(items) != self._items_key:
-                self._items_key = id(items)
+            items_key = (id(items), len(items))
+            if items_key != self._items_key:
+                self._items_key = items_key
                 self._rebuild_queue(items)
             self._sync_queue()
 
@@ -931,7 +967,7 @@ class DownloadsView(ft.Container):
         pistas correctas no debe pagar el ruido de tres títulos vacíos.
         """
         self._results_panel.visible = bool(done or skipped or failed or missing)
-        self._history_empty.visible = not self._results_panel.visible
+        self._sync_history_visibility()
         if not self._results_panel.visible:
             return
 
@@ -955,7 +991,7 @@ class DownloadsView(ft.Container):
         for r in done_rows:
             r.visible = not done_collapsed
         self._done_col.controls = (
-            [self._group_label("Completadas", len(finished), group_key="done")] if finished else []
+            [self._group_label("Completadas en esta sesión", len(finished), group_key="done")] if finished else []
         ) + done_rows
 
         retry_all_btn = (

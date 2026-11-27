@@ -6,10 +6,13 @@ Coordinador de descargas compuesto por `AppState` (core/state.py).
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import time
 
 from core.models import Track, TransferState
+
+_LOG = logging.getLogger(__name__)
 
 
 def build_lyrics_download_options() -> dict:
@@ -76,6 +79,7 @@ def summarize_download_groups(items: list[dict]) -> list[dict]:
         if st in ("running", "queued", "paused", "done", "skipped", "failed"):
             grp[st] += 1
         else:
+            _LOG.warning("Estado de descarga desconocido %r; mapeado a 'queued'", st)
             grp["queued"] += 1
         grp["items"].append(item)
     return list(groups.values())
@@ -627,9 +631,21 @@ class DownloadRunner:
         lyrics_opts = build_lyrics_download_options()
 
         local_folders_arg: tuple[str, ...] = ()
+        default_dl_dir = ""
+        skip_existing = True
         try:
             from services import settings_store
-            local_folders_arg = tuple(settings_store.get_local_folders())
+
+            def _read_session_settings() -> tuple[tuple[str, ...], str, bool]:
+                return (
+                    tuple(settings_store.get_local_folders()),
+                    str(settings_store.get_download_dir() or ""),
+                    bool(settings_store.get_download_skip_existing()),
+                )
+
+            local_folders_arg, default_dl_dir, skip_existing = await asyncio.to_thread(
+                _read_session_settings
+            )
         except Exception:
             pass
 
@@ -686,20 +702,19 @@ class DownloadRunner:
                             self._state._download_pending_tracks.append(track)
                         return
                     want_ext = job_fmt.lower().lstrip(".")
-                    if not job_pinned_video_id and not (
+                    if skip_existing and not job_pinned_video_id and not (
                         track.source_path
                         and os.path.isfile(track.source_path)
                         and os.path.splitext(track.source_path)[1].lower().lstrip(".") == want_ext
                     ):
                         try:
-                            from services import settings_store
                             from services.local_index import match_tracks_against_library
 
                             await asyncio.to_thread(
                                 match_tracks_against_library,
                                 [track],
-                                download_dir=job_dl_dir_arg or settings_store.get_download_dir(),
-                                local_folders=local_folders_arg or settings_store.get_local_folders(),
+                                download_dir=job_dl_dir_arg or default_dl_dir,
+                                local_folders=local_folders_arg,
                                 playlist_name=job_playlist_name,
                                 platform=job_platform,
                                 preferred_ext=want_ext,
@@ -707,7 +722,8 @@ class DownloadRunner:
                         except Exception:
                             pass
                     if (
-                        not job_pinned_video_id
+                        skip_existing
+                        and not job_pinned_video_id
                         and track.source_path
                         and os.path.isfile(track.source_path)
                         and os.path.splitext(track.source_path)[1].lower().lstrip(".") == want_ext
@@ -735,11 +751,6 @@ class DownloadRunner:
                         item["status"] = "running"
                         self._state.download_current = f"{track.artist} — {track.name}"[:80]
                         self._state.notify()
-                    try:
-                        from services import settings_store as _settings_store
-                        skip_existing = _settings_store.get_download_skip_existing()
-                    except Exception:
-                        skip_existing = True
                     try:
                         result = await asyncio.to_thread(
                             download_audio,
