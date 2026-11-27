@@ -9,11 +9,15 @@ UI y aplicando redacción local preventiva antes de previsualizar o enviar.
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 import hashlib
 import locale
+import math
 import os
 import platform
 import re
+import threading
 from dataclasses import dataclass
 from typing import Any, Sequence
 from urllib.parse import urlencode
@@ -55,15 +59,25 @@ _REDACT_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
     # Cookies sensibles de Spotify / YouTube si aparecieran en logs
     (re.compile(r"\b(sp_dc|sp_key|SAPISID|__Secure-3PAPISID)=([^;\s]+)"), rf"\1={_MASK}"),
     # Rutas con nombre de usuario
+    (re.compile(r"(/var/home/)[^/\s\\]+"), rf"\1{_MASK}"),
     (re.compile(r"(/home/)[^/\s\\]+"), rf"\1{_MASK}"),
+    (re.compile(r"(/run/media/)[^/\s\\]+"), rf"\1{_MASK}"),
+    (re.compile(r"(/media/)[^/\s\\]+"), rf"\1{_MASK}"),
     (re.compile(r"(/Users/)[^/\s\\]+"), rf"\1{_MASK}"),
     (re.compile(r"([A-Za-z]:[\\/]Users[\\/])[^\\/\s]+"), rf"\1{_MASK}"),
     # Emails
     (re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"), _MASK),
 )
 
-_MAX_ALLOWED_DIFFICULTY = 26
+_MAX_ALLOWED_DIFFICULTY = 22
+_DEFAULT_POW_MAX_ITERATIONS = 20_000_000
+_POW_CANCEL_CHECK_MASK = 4095  # Comprueba cancel_event cada 4096 iteraciones
 _MAX_ISSUE_URL_BODY_CHARS = 3500
+_MAX_ISSUE_URL_TOTAL_CHARS = 6000
+
+
+class PowCancelledError(RuntimeError):
+    """Se lanza cuando la resolución de PoW se cancela mediante ``cancel_event``."""
 
 
 @dataclass
@@ -216,7 +230,8 @@ def solve_pow(
     challenge: str,
     difficulty: int,
     *,
-    max_iterations: int = 10_000_000,
+    max_iterations: int = _DEFAULT_POW_MAX_ITERATIONS,
+    cancel_event: threading.Event | None = None,
 ) -> str:
     """Encuentra un ``nonce`` string tal que ``sha256(challenge + ':' + nonce)`` cumpla ``difficulty``."""
     if not challenge or not isinstance(challenge, str):
@@ -226,6 +241,8 @@ def solve_pow(
 
     base = hashlib.sha256(f"{challenge}:".encode("utf-8"))
     for i in range(max_iterations):
+        if cancel_event is not None and (i & _POW_CANCEL_CHECK_MASK) == 0 and cancel_event.is_set():
+            raise PowCancelledError("Verificación PoW cancelada")
         nonce = str(i)
         h = base.copy()
         h.update(nonce.encode("ascii"))
@@ -305,16 +322,37 @@ def build_github_issue_url(
     body = format_fallback_report(
         safe_tipo, safe_msg, contexto, include_context=include_context
     )
-    if len(body) > _MAX_ISSUE_URL_BODY_CHARS:
-        body = body[:_MAX_ISSUE_URL_BODY_CHARS] + "\n\n_(Recortado por límite de URL; usa «Copiar informe» para el texto completo.)_"
-    params = urlencode(
-        {
-            "title": title,
-            "body": body,
-            "labels": f"from-app,{safe_tipo}",
-        }
+    labels = f"from-app,{safe_tipo}"
+    trunc_notice = (
+        "\n\n_(Recortado por límite de URL; usa «Copiar informe» para el texto completo.)_"
     )
-    return f"{REPO_ISSUES_NEW_URL}?{params}"
+
+    def _encode_url(body_text: str) -> str:
+        params = urlencode(
+            {
+                "title": title,
+                "body": body_text,
+                "labels": labels,
+            }
+        )
+        return f"{REPO_ISSUES_NEW_URL}?{params}"
+
+    full_url = _encode_url(body)
+    if len(body) <= _MAX_ISSUE_URL_BODY_CHARS and len(full_url) <= _MAX_ISSUE_URL_TOTAL_CHARS:
+        return full_url
+
+    lo = 0
+    hi = min(len(body), _MAX_ISSUE_URL_BODY_CHARS)
+    best = _encode_url(trunc_notice.lstrip())
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        candidate = _encode_url(body[:mid] + trunc_notice)
+        if len(candidate) <= _MAX_ISSUE_URL_TOTAL_CHARS:
+            best = candidate
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    return best
 
 
 def _build_headers() -> dict[str, str]:
@@ -339,10 +377,19 @@ def _parse_retry_after(resp: httpx.Response) -> int | None:
     raw = resp.headers.get("retry-after")
     if not raw:
         return None
+    text = raw.strip()
     try:
-        val = int(raw.strip())
+        val = int(text)
         return val if val > 0 else None
     except ValueError:
+        pass
+    try:
+        dt = parsedate_to_datetime(text)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        delta = (dt - datetime.now(timezone.utc)).total_seconds()
+        return math.ceil(delta) if delta > 0 else None
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -355,6 +402,7 @@ async def submit_feedback(
     api_url: str = FEEDBACK_API_URL,
     timeout: float = FEEDBACK_HTTP_TIMEOUT,
     transport: httpx.AsyncBaseTransport | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> FeedbackResult:
     """Solicita challenge PoW, lo resuelve en segundo plano y envía el reporte al Worker."""
     if tipo not in FEEDBACK_TYPES:
@@ -372,8 +420,12 @@ async def submit_feedback(
             error=f"El mensaje supera el máximo de {FEEDBACK_MAX_MESSAGE_CHARS} caracteres.",
         )
 
+    if cancel_event is not None and cancel_event.is_set():
+        return FeedbackResult(ok=False, error="Envío cancelado.")
+
     base_url = api_url.rstrip("/")
     headers = _build_headers()
+    post_started = False
 
     try:
         async with httpx.AsyncClient(
@@ -407,12 +459,22 @@ async def submit_feedback(
 
             # 2. Resolver PoW fuera del hilo UI
             try:
-                nonce = await asyncio.to_thread(solve_pow, challenge, difficulty)
+                nonce = await asyncio.to_thread(
+                    solve_pow,
+                    challenge,
+                    difficulty,
+                    cancel_event=cancel_event,
+                )
+            except PowCancelledError:
+                return FeedbackResult(ok=False, error="Envío cancelado.")
             except Exception as exc:
                 return FeedbackResult(
                     ok=False,
                     error=f"No se pudo completar la verificación anti-spam: {exc}",
                 )
+
+            if cancel_event is not None and cancel_event.is_set():
+                return FeedbackResult(ok=False, error="Envío cancelado.")
 
             # 3. Enviar reporte
             payload: dict[str, Any] = {
@@ -424,6 +486,7 @@ async def submit_feedback(
             if include_context and contexto is not None:
                 payload["contexto"] = contexto.to_payload()
 
+            post_started = True
             post_resp = await client.post(f"{base_url}/feedback", json=payload)
 
             if post_resp.status_code == 200:
@@ -464,6 +527,14 @@ async def submit_feedback(
             )
 
     except httpx.TimeoutException:
+        if post_started:
+            return FeedbackResult(
+                ok=False,
+                error=(
+                    "El servidor tardó demasiado en responder al enviar; el reporte pudo haberse "
+                    "registrado. Revisa antes de reintentar o usa «Copiar informe»."
+                ),
+            )
         return FeedbackResult(
             ok=False,
             error="El servidor tardó demasiado en responder. Usa «Copiar informe» o reintenta.",
@@ -487,6 +558,7 @@ __all__ = [
     "REPO_ISSUES_NEW_URL",
     "FeedbackContext",
     "FeedbackResult",
+    "PowCancelledError",
     "build_github_issue_url",
     "collect_context",
     "detect_install_channel",

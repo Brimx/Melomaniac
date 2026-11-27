@@ -14,15 +14,15 @@ from typing import Any, Callable, Sequence
 import flet as ft
 
 from core.config import (
-    FEEDBACK_MAX_LAST_ACTION_CHARS,
-    FEEDBACK_MAX_LOG_CHARS,
     FEEDBACK_MAX_MESSAGE_CHARS,
     FEEDBACK_MIN_MESSAGE_CHARS,
     REPO_DISCUSSIONS_URL,
 )
 from services.feedback_client import (
+    FEEDBACK_TYPES,
     FEEDBACK_TYPE_LABELS,
     FeedbackContext,
+    FeedbackResult,
     build_github_issue_url,
     collect_context,
     format_fallback_report,
@@ -55,12 +55,12 @@ from ui.theme.tokens import (
     ERROR_COL,
     FS_META,
     FS_SM,
+    ON_ACCENT,
     RADIUS_SHARP,
     RADIUS_SM,
     SPACE_1,
     SPACE_2,
     SPACE_3,
-    SPACE_4,
     SUCCESS,
     TEXT_MUTED,
     TEXT_PRIMARY,
@@ -87,6 +87,29 @@ def _ensure_clipboard(page: ft.Page) -> ft.Clipboard:
     return clip
 
 
+def _has_open_modal_dialog(page: ft.Page) -> bool:
+    """Devuelve True si ya existe otro diálogo modal abierto en ``page``."""
+    update_dlg = getattr(page, "_update_dialog_active", None)
+    if update_dlg is not None and bool(getattr(update_dlg, "open", False)):
+        return True
+    overlay = getattr(page, "overlay", None)
+    if isinstance(overlay, (list, tuple)):
+        for ctrl in overlay:
+            if isinstance(ctrl, ft.AlertDialog) and bool(getattr(ctrl, "open", False)):
+                return True
+    page_dlg = getattr(page, "dialog", None)
+    if isinstance(page_dlg, ft.AlertDialog) and bool(getattr(page_dlg, "open", False)):
+        return True
+    return False
+
+
+def _set_page_attr(page: ft.Page, name: str, value: Any) -> None:
+    try:
+        setattr(page, name, value)
+    except Exception:
+        pass
+
+
 def open_feedback_dialog(
     page: ft.Page,
     *,
@@ -99,23 +122,57 @@ def open_feedback_dialog(
     if active_dlg is not None and bool(getattr(active_dlg, "open", False)):
         return active_dlg
 
+    if _has_open_modal_dialog(page):
+        return None
+
     ctx = collect_context(log_lines=log_lines, last_action=last_action)
     selected_tipo: list[str] = ["bug"]
-    sending: list[bool] = [False]
     sent_ok: list[bool] = [False]
     preview_open: list[bool] = [False]
 
-    # ── Controles del formulario ───────────────────────────────────────
-    tipo_seg = ft.SegmentedButton(
-        selected=["bug"],
-        allow_multiple_selection=False,
-        allow_empty_selection=False,
-        show_selected_icon=False,
-        segments=[
-            ft.Segment(value="bug", label=FEEDBACK_TYPE_LABELS["bug"]),
-            ft.Segment(value="idea", label=FEEDBACK_TYPE_LABELS["idea"]),
-            ft.Segment(value="question", label=FEEDBACK_TYPE_LABELS["question"]),
-        ],
+    # ── Selector compacto de tipo (3 chips con tokens OLED, sin pills) ─
+    chip_containers: dict[str, ft.Container] = {}
+    chip_labels: dict[str, ft.Text] = {}
+
+    def _style_tipo_chips() -> None:
+        current = selected_tipo[0]
+        for key, box in chip_containers.items():
+            is_active = key == current
+            box.bgcolor = ACCENT if is_active else BG_INSET
+            box.border = ft.Border.all(1, ACCENT if is_active else BORDER_CONTROL)
+            chip_labels[key].color = ON_ACCENT if is_active else TEXT_MUTED
+
+    def _on_select_tipo(key: str) -> None:
+        if key not in FEEDBACK_TYPE_LABELS or key == selected_tipo[0]:
+            return
+        selected_tipo[0] = key
+        _style_tipo_chips()
+        safe_update(tipo_row)
+
+    for key in FEEDBACK_TYPES:
+        lbl = app_text(
+            FEEDBACK_TYPE_LABELS[key],
+            size=FS_SM,
+            color=TEXT_MUTED,
+            font_family=FONT_HEADLINE,
+        )
+        chip_labels[key] = lbl
+        chip_containers[key] = ft.Container(
+            content=lbl,
+            alignment=ft.Alignment.CENTER,
+            bgcolor=BG_INSET,
+            border=ft.Border.all(1, BORDER_CONTROL),
+            border_radius=RADIUS_SHARP,
+            padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_2),
+            ink=True,
+            expand=True,
+            on_click=lambda _e, k=key: _on_select_tipo(k),
+        )
+
+    _style_tipo_chips()
+    tipo_row = ft.Row(
+        controls=[chip_containers[k] for k in FEEDBACK_TYPES],
+        spacing=SPACE_2,
     )
 
     msg_field = app_text_field(
@@ -141,7 +198,7 @@ def open_feedback_dialog(
     # ── Consentimiento y previsualización editable ─────────────────────
     include_ctx_cb = ft.Checkbox(
         label="Adjuntar diagnóstico técnico (entorno y log reciente)",
-        value=True,
+        value=False,
         active_color=ACCENT,
         label_style=ft.TextStyle(color=TEXT_PRIMARY, size=FS_SM, font_family=FONT_TEXT),
     )
@@ -183,8 +240,9 @@ def open_feedback_dialog(
                 last_action_field,
                 log_preview_field,
                 app_text(
-                    "Privacidad: tokens, cookies, rutas de usuario y correos se ocultan automáticamente. "
-                    "Nunca se envían credenciales ni playlists.",
+                    "Privacidad: tokens, cookies, rutas de usuario y correos se ocultan "
+                    "automáticamente. El log reciente puede contener nombres de pistas o "
+                    "playlists; revísalo en esta previsualización antes de enviarlo.",
                     size=FS_META,
                     color=TEXT_MUTED,
                 ),
@@ -195,6 +253,7 @@ def open_feedback_dialog(
     )
 
     toggle_preview_btn = ft.TextButton(
+        disabled=True,
         content=ft.Row(
             controls=[
                 app_icon(PIcons.CARET_RIGHT, size=14, color=TEXT_MUTED),
@@ -235,8 +294,8 @@ def open_feedback_dialog(
             arch=ctx.arch,
             canal=ctx.canal,
             idioma=ctx.idioma,
-            log_tail=(log_preview_field.value or "")[:FEEDBACK_MAX_LOG_CHARS],
-            ultima_accion=(last_action_field.value or "")[:FEEDBACK_MAX_LAST_ACTION_CHARS],
+            log_tail=log_preview_field.value or "",
+            ultima_accion=last_action_field.value or "",
         )
 
     def _set_status(
@@ -282,6 +341,24 @@ def open_feedback_dialog(
         status_box.visible = True
         safe_update(status_box)
 
+    def _apply_result(res: FeedbackResult) -> None:
+        if res.ok:
+            sent_ok[0] = True
+            num_str = f" #{res.issue_number}" if res.issue_number is not None else ""
+            if res.duplicate:
+                msg_ok = f"Este reporte ya existía (Issue{num_str})."
+            else:
+                msg_ok = f"¡Gracias! Reporte registrado (Issue{num_str})."
+            _set_status("success", msg_ok, issue_url=res.issue_url)
+            set_button_text(submit_btn, "Enviado", icon=PIcons.CHECK)
+            submit_btn.disabled = True
+            safe_update(submit_btn)
+        else:
+            _set_status("error", res.error or "No se pudo enviar el reporte.")
+            set_button_text(submit_btn, "Reintentar", icon=PIcons.ARROWS_CLOCKWISE)
+            submit_btn.disabled = False
+            safe_update(submit_btn)
+
     def _update_counter(_e: Any = None) -> None:
         text = (msg_field.value or "").strip()
         length = len(text)
@@ -297,12 +374,10 @@ def open_feedback_dialog(
         counter_text.color = col
         safe_update(counter_text)
 
-    def _on_tipo_change(e: Any) -> None:
-        sel = getattr(e.control, "selected", None)
-        if sel:
-            first = next(iter(sel), "bug")
-            if first in FEEDBACK_TYPE_LABELS:
-                selected_tipo[0] = first
+    def _sync_preview_caret() -> None:
+        row = toggle_preview_btn.content
+        if isinstance(row, ft.Row) and row.controls:
+            row.controls[0].value = PIcons.CARET_DOWN if preview_open[0] else PIcons.CARET_RIGHT
 
     def _on_include_ctx_change(_e: Any) -> None:
         enabled = bool(include_ctx_cb.value)
@@ -314,11 +389,6 @@ def open_feedback_dialog(
         safe_update(toggle_preview_btn)
         safe_update(preview_panel)
 
-    def _sync_preview_caret() -> None:
-        row = toggle_preview_btn.content
-        if isinstance(row, ft.Row) and row.controls:
-            row.controls[0].value = PIcons.CARET_DOWN if preview_open[0] else PIcons.CARET_RIGHT
-
     def _on_toggle_preview(_e: Any) -> None:
         preview_open[0] = not preview_open[0]
         preview_panel.visible = preview_open[0]
@@ -326,7 +396,6 @@ def open_feedback_dialog(
         safe_update(toggle_preview_btn)
         safe_update(preview_panel)
 
-    tipo_seg.on_change = _on_tipo_change
     msg_field.on_change = _update_counter
     include_ctx_cb.on_change = _on_include_ctx_change
     toggle_preview_btn.on_click = _on_toggle_preview
@@ -362,6 +431,14 @@ def open_feedback_dialog(
     def _on_open_discussions(_e: Any) -> None:
         open_external(page, REPO_DISCUSSIONS_URL)
 
+    open_gh_btn = _ghost_btn(
+        "Abrir en GitHub",
+        PIcons.ARROW_SQUARE_OUT,
+        _on_open_github_issue,
+        height=32,
+    )
+    open_gh_btn.tooltip = "Abre un borrador de issue público en GitHub en tu navegador"
+
     fallback_bar = ft.Container(
         bgcolor=BG_LIST,
         border=ft.Border.all(1, BORDER_MUTED),
@@ -370,19 +447,14 @@ def open_feedback_dialog(
         content=ft.Column(
             controls=[
                 app_text(
-                    "Alternativas manuales (sin depender del servidor):",
+                    "Alternativas manuales (sin depender del servidor; «Abrir en GitHub» abre un borrador público):",
                     size=FS_META,
                     color=TEXT_MUTED,
                 ),
                 ft.Row(
                     controls=[
                         _ghost_btn("Copiar informe", PIcons.EXPORT, _on_copy_report, height=32),
-                        _ghost_btn(
-                            "Abrir en GitHub",
-                            PIcons.ARROW_SQUARE_OUT,
-                            _on_open_github_issue,
-                            height=32,
-                        ),
+                        open_gh_btn,
                         _ghost_btn(
                             "Discussions",
                             PIcons.GLOBE,
@@ -399,22 +471,21 @@ def open_feedback_dialog(
         ),
     )
 
-    # ── Envío al Worker ────────────────────────────────────────────────
+    # ── Envío al Worker y estado compartido en page ────────────────────
     dlg_ref: list[ft.AlertDialog | None] = [None]
 
-    def _clear_active() -> None:
+    def _detach_dialog(_e: Any = None) -> None:
         if getattr(page, "_feedback_dialog_active", None) is dlg_ref[0]:
-            try:
-                setattr(page, "_feedback_dialog_active", None)
-            except Exception:
-                pass
+            _set_page_attr(page, "_feedback_dialog_active", None)
+        if getattr(page, "_feedback_on_done", None) is _apply_result:
+            _set_page_attr(page, "_feedback_on_done", None)
 
     def _on_close(_e: Any = None) -> None:
-        _clear_active()
+        _detach_dialog()
         close_dialog(page, dlg_ref[0])
 
     def _on_submit(_e: Any) -> None:
-        if sending[0] or sent_ok[0]:
+        if bool(getattr(page, "_feedback_sending", False)) or sent_ok[0]:
             return
         raw_msg = (msg_field.value or "").strip()
         if len(raw_msg) < FEEDBACK_MIN_MESSAGE_CHARS:
@@ -430,7 +501,9 @@ def open_feedback_dialog(
             )
             return
 
-        sending[0] = True
+        _set_page_attr(page, "_feedback_sending", True)
+        _set_page_attr(page, "_feedback_last_result", None)
+        _set_page_attr(page, "_feedback_result_pending", False)
         submit_btn.disabled = True
         set_button_text(submit_btn, "Enviando…")
         safe_update(submit_btn)
@@ -449,29 +522,22 @@ def open_feedback_dialog(
                     include_context=include_snap,
                 )
             finally:
-                sending[0] = False
+                _set_page_attr(page, "_feedback_sending", False)
 
-            if res.ok:
-                sent_ok[0] = True
+            _set_page_attr(page, "_feedback_last_result", res)
+            if res.ok and callable(on_log):
                 num_str = f" #{res.issue_number}" if res.issue_number is not None else ""
-                if res.duplicate:
-                    msg_ok = f"Este reporte ya existía (Issue{num_str})."
-                else:
-                    msg_ok = f"¡Gracias! Reporte registrado (Issue{num_str})."
-                _set_status("success", msg_ok, issue_url=res.issue_url)
-                set_button_text(submit_btn, "Enviado", icon=PIcons.CHECK)
-                submit_btn.disabled = True
-                safe_update(submit_btn)
-                if callable(on_log):
-                    try:
-                        on_log(f"[INFO] Feedback enviado correctamente{num_str}.")
-                    except Exception:
-                        pass
+                try:
+                    on_log(f"[INFO] Feedback enviado correctamente{num_str}.")
+                except Exception:
+                    pass
+
+            cb = getattr(page, "_feedback_on_done", None)
+            if callable(cb):
+                _set_page_attr(page, "_feedback_result_pending", False)
+                cb(res)
             else:
-                _set_status("error", res.error or "No se pudo enviar el reporte.")
-                set_button_text(submit_btn, "Reintentar", icon=PIcons.ARROWS_CLOCKWISE)
-                submit_btn.disabled = False
-                safe_update(submit_btn)
+                _set_page_attr(page, "_feedback_result_pending", True)
 
         spawn_task(_send())
 
@@ -483,6 +549,18 @@ def open_feedback_dialog(
     )
     close_btn = dialog_action("Cerrar", _on_close, kind="muted")
 
+    # Restaurar estado si ya hay un envío en curso o un resultado pendiente
+    _set_page_attr(page, "_feedback_on_done", _apply_result)
+    if bool(getattr(page, "_feedback_sending", False)):
+        submit_btn.disabled = True
+        set_button_text(submit_btn, "Enviando…")
+        _set_status("loading", "Completando verificación y enviando reporte…")
+    elif bool(getattr(page, "_feedback_result_pending", False)):
+        pending_res = getattr(page, "_feedback_last_result", None)
+        _set_page_attr(page, "_feedback_result_pending", False)
+        if isinstance(pending_res, FeedbackResult):
+            _apply_result(pending_res)
+
     # ── Cuerpo scrollable del diálogo ──────────────────────────────────
     body_col = ft.Column(
         controls=[
@@ -491,7 +569,7 @@ def open_feedback_dialog(
                 size=FS_SM,
                 color=TEXT_MUTED,
             ),
-            tipo_seg,
+            tipo_row,
             msg_field,
             ft.Row(
                 controls=[
@@ -532,14 +610,10 @@ def open_feedback_dialog(
         icon=PIcons.QUESTION,
         radius=RADIUS_SM,
     )
-    dlg.on_dismiss = lambda _e: _clear_active()
+    dlg.on_dismiss = _detach_dialog
     dlg_ref[0] = dlg
 
-    try:
-        setattr(page, "_feedback_dialog_active", dlg)
-    except Exception:
-        pass
-
+    _set_page_attr(page, "_feedback_dialog_active", dlg)
     show_dialog(page, dlg)
     return dlg
 

@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+from email.utils import format_datetime
 import hashlib
 import json
+import threading
 import types
 import unittest
 from urllib.parse import parse_qs, urlparse
 
+import flet as ft
 import httpx
 
 from core.config import (
@@ -17,6 +21,8 @@ from core.config import (
 )
 from services.feedback_client import (
     FeedbackContext,
+    PowCancelledError,
+    _parse_retry_after,
     build_github_issue_url,
     collect_context,
     format_fallback_report,
@@ -50,6 +56,31 @@ class RedactAndContextTests(unittest.TestCase):
         self.assertIn("/Users/[redactado]/Audio", cleaned)
         self.assertIn("C:\\Users\\[redactado]\\Docs", cleaned)
         self.assertIn("Bearer [redactado]", cleaned)
+
+    def test_redact_text_masks_run_media_media_and_var_home(self) -> None:
+        raw = (
+            "USB en /run/media/santi/DiscoExterno/album.flac\n"
+            "Montaje en /media/ana/Musica/tema.mp3\n"
+            "Silverblue en /var/home/luis/Descargas/lista.m3u8"
+        )
+        cleaned = redact_text(raw)
+        self.assertNotIn("santi", cleaned)
+        self.assertNotIn("ana", cleaned)
+        self.assertNotIn("luis", cleaned)
+        self.assertIn("/run/media/[redactado]/DiscoExterno/album.flac", cleaned)
+        self.assertIn("/media/[redactado]/Musica/tema.mp3", cleaned)
+        self.assertIn("/var/home/[redactado]/Descargas/lista.m3u8", cleaned)
+
+    def test_build_github_issue_url_respects_encoded_limit_for_cyrillic_and_cjk(self) -> None:
+        cyrillic_msg = "Ошибка воспроизведения " + ("Кириллица " * 250)
+        url_cyr = build_github_issue_url("bug", cyrillic_msg, None, include_context=False)
+        self.assertLessEqual(len(url_cyr), 6000)
+        self.assertIn("Recortado", parse_qs(urlparse(url_cyr).query)["body"][0])
+
+        cjk_msg = "再生エラー " + ("日本語テスト漢字" * 200)
+        url_cjk = build_github_issue_url("bug", cjk_msg, None, include_context=False)
+        self.assertLessEqual(len(url_cjk), 6000)
+        self.assertIn("Recortado", parse_qs(urlparse(url_cjk).query)["body"][0])
 
     def test_collect_context_respects_worker_limits(self) -> None:
         long_lines = [f"[INFO] línea {i} /home/alice/file.mp3 " + ("x" * 120) for i in range(60)]
@@ -98,6 +129,12 @@ class PowTests(unittest.TestCase):
             solve_pow("abc.def", 0)
         with self.assertRaises(ValueError):
             solve_pow("abc.def", 40)
+
+    def test_solve_pow_cancels_cleanly_via_event(self) -> None:
+        cancel = threading.Event()
+        cancel.set()
+        with self.assertRaises(PowCancelledError):
+            solve_pow("cancel.test", 22, cancel_event=cancel)
 
 
 class SubmitFeedbackTests(unittest.IsolatedAsyncioTestCase):
@@ -220,6 +257,72 @@ class SubmitFeedbackTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(res.ok)
         self.assertIn("Copiar informe", res.error)
 
+    async def test_parse_retry_after_http_date_and_429(self) -> None:
+        future_dt = datetime.now(timezone.utc) + timedelta(seconds=90)
+        future_hdr = format_datetime(future_dt, usegmt=True)
+        resp_future = httpx.Response(429, headers={"retry-after": future_hdr})
+        parsed = _parse_retry_after(resp_future)
+        self.assertIsNotNone(parsed)
+        assert parsed is not None
+        self.assertGreaterEqual(parsed, 80)
+        self.assertLessEqual(parsed, 95)
+
+        past_dt = datetime.now(timezone.utc) - timedelta(seconds=30)
+        resp_past = httpx.Response(429, headers={"retry-after": format_datetime(past_dt, usegmt=True)})
+        self.assertIsNone(_parse_retry_after(resp_past))
+
+        def handler_429_date(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/challenge":
+                return httpx.Response(200, json={"challenge": "c5.sig", "difficulty": 6})
+            return httpx.Response(
+                429,
+                headers={"retry-after": future_hdr},
+                json={"error": "demasiadas solicitudes"},
+            )
+
+        res = await submit_feedback(
+            "bug",
+            "Error reproducible con fecha HTTP en Retry-After",
+            transport=httpx.MockTransport(handler_429_date),
+        )
+        self.assertFalse(res.ok)
+        self.assertEqual(res.status_code, 429)
+        self.assertIsNotNone(res.retry_after)
+
+    async def test_submit_post_timeout_warns_possible_registration(self) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/challenge":
+                return httpx.Response(200, json={"challenge": "c6.sig", "difficulty": 6})
+            raise httpx.ReadTimeout("timeout en post", request=request)
+
+        res = await submit_feedback(
+            "bug",
+            "Mensaje suficientemente largo para probar timeout en POST",
+            transport=httpx.MockTransport(handler),
+        )
+        self.assertFalse(res.ok)
+        self.assertIn("pudo haberse registrado", res.error)
+
+    async def test_submit_respects_cancel_event(self) -> None:
+        cancel = threading.Event()
+        cancel.set()
+        called = False
+
+        def handler(_request: httpx.Request) -> httpx.Response:
+            nonlocal called
+            called = True
+            return httpx.Response(500)
+
+        res = await submit_feedback(
+            "bug",
+            "Mensaje suficientemente largo para probar cancelación",
+            transport=httpx.MockTransport(handler),
+            cancel_event=cancel,
+        )
+        self.assertFalse(res.ok)
+        self.assertFalse(called)
+        self.assertIn("cancelado", res.error.lower())
+
 
 class KeymapF2Tests(unittest.TestCase):
     def test_f2_shortcut_matches_even_inside_input(self) -> None:
@@ -235,6 +338,25 @@ class KeymapF2Tests(unittest.TestCase):
 
 
 class FeedbackDialogSmokeTests(unittest.TestCase):
+    @staticmethod
+    def _walk_controls(ctrl: object) -> list[object]:
+        found: list[object] = []
+        if ctrl is None:
+            return found
+        found.append(ctrl)
+        content = getattr(ctrl, "content", None)
+        if content is not None:
+            found.extend(FeedbackDialogSmokeTests._walk_controls(content))
+        controls = getattr(ctrl, "controls", None)
+        if isinstance(controls, (list, tuple)):
+            for child in controls:
+                found.extend(FeedbackDialogSmokeTests._walk_controls(child))
+        actions = getattr(ctrl, "actions", None)
+        if isinstance(actions, (list, tuple)):
+            for act in actions:
+                found.extend(FeedbackDialogSmokeTests._walk_controls(act))
+        return found
+
     def test_open_feedback_dialog_constructs_and_deduplicates(self) -> None:
         from ui.dialogs.feedback_dialog import open_feedback_dialog
 
@@ -254,6 +376,67 @@ class FeedbackDialogSmokeTests(unittest.TestCase):
         self.assertIsNotNone(dlg1)
         self.assertIs(dlg1, dlg2)
         self.assertEqual(len(shown), 1)
+
+    def test_feedback_dialog_checkbox_unchecked_by_default(self) -> None:
+        from ui.dialogs.feedback_dialog import open_feedback_dialog
+
+        page = types.SimpleNamespace(
+            services=[],
+            overlay=[],
+            show_dialog=lambda d: setattr(d, "open", True),
+            update=lambda: None,
+        )
+        dlg = open_feedback_dialog(page, log_lines=["[INFO] linea"], last_action="Acción")
+        self.assertIsNotNone(dlg)
+        checkboxes = [c for c in self._walk_controls(dlg) if isinstance(c, ft.Checkbox)]
+        self.assertEqual(len(checkboxes), 1)
+        self.assertFalse(checkboxes[0].value)
+
+    def test_feedback_dialog_does_not_open_over_other_modal(self) -> None:
+        from ui.dialogs.feedback_dialog import open_feedback_dialog
+
+        other_dlg = ft.AlertDialog(open=True)
+        page = types.SimpleNamespace(
+            services=[],
+            overlay=[other_dlg],
+            show_dialog=lambda d: setattr(d, "open", True),
+            update=lambda: None,
+        )
+        self.assertIsNone(open_feedback_dialog(page, log_lines=[], last_action=""))
+
+        page_update = types.SimpleNamespace(
+            services=[],
+            overlay=[],
+            _update_dialog_active=ft.AlertDialog(open=True),
+            show_dialog=lambda d: setattr(d, "open", True),
+            update=lambda: None,
+        )
+        self.assertIsNone(open_feedback_dialog(page_update, log_lines=[], last_action=""))
+
+    def test_feedback_dialog_blocks_double_submit_across_reopen(self) -> None:
+        from ui.dialogs.feedback_dialog import open_feedback_dialog
+
+        page = types.SimpleNamespace(
+            services=[],
+            overlay=[],
+            _feedback_sending=True,
+            show_dialog=lambda d: setattr(d, "open", True),
+            update=lambda: None,
+        )
+        dlg = open_feedback_dialog(page, log_lines=[], last_action="")
+        self.assertIsNotNone(dlg)
+        assert dlg is not None
+        submit_btn = dlg.actions[-1]
+        self.assertTrue(submit_btn.disabled)
+
+        # Cerrar y reabrir mientras sigue enviando mantiene el bloqueo
+        dlg.open = False
+        dlg.on_dismiss(None)
+        dlg2 = open_feedback_dialog(page, log_lines=[], last_action="")
+        self.assertIsNotNone(dlg2)
+        assert dlg2 is not None
+        self.assertIsNot(dlg, dlg2)
+        self.assertTrue(dlg2.actions[-1].disabled)
 
 
 if __name__ == "__main__":

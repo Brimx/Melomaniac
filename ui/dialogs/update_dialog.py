@@ -9,6 +9,7 @@ aviso UAC si aplica, barra de progreso cancelable y reinicio para aplicar.
 from __future__ import annotations
 
 import asyncio
+import time
 from typing import Any, Callable
 
 import flet as ft
@@ -34,7 +35,7 @@ from ui.components.widgets import (
     show_dialog,
     spawn_task,
 )
-from ui.theme.fonts import FONT_HEADLINE, FONT_TEXT, mono_family
+from ui.theme.fonts import FONT_HEADLINE, mono_family
 from ui.theme.icons import PIcons, app_icon
 from ui.theme.tokens import (
     ACCENT,
@@ -58,6 +59,8 @@ from ui.theme.tokens import (
 )
 
 _DIALOG_WIDTH = 500
+_DIALOG_MAX_H = 520
+_PROGRESS_THROTTLE_S = 0.1
 
 
 def _badge(label: str, color: str) -> ft.Container:
@@ -68,6 +71,25 @@ def _badge(label: str, color: str) -> ft.Container:
         padding=ft.Padding.symmetric(horizontal=SPACE_2, vertical=SPACE_1),
         content=app_text(label, size=FS_META, color=color, font_family=mono_family("light")),
     )
+
+
+def _get_update_state(page: ft.Page) -> dict[str, Any]:
+    state = getattr(page, "_update_state", None)
+    if isinstance(state, dict):
+        return state
+    state = {
+        "running": False,
+        "cancel_event": asyncio.Event(),
+        "last_result": None,
+        "last_progress": None,
+        "on_progress": None,
+        "on_done": None,
+    }
+    try:
+        setattr(page, "_update_state", state)
+    except Exception:
+        pass
+    return state
 
 
 def open_update_dialog(
@@ -81,10 +103,10 @@ def open_update_dialog(
     if active_dlg is not None and bool(getattr(active_dlg, "open", False)):
         return active_dlg
 
-    cancel_event = asyncio.Event()
-    running: list[bool] = [False]
-    last_result: list[ApplyResult | None] = [None]
+    state = _get_update_state(page)
     dlg_ref: list[ft.AlertDialog | None] = [None]
+    last_ui_ts: list[float] = [0.0]
+    last_phase: list[str] = [""]
 
     # ── Badges de resumen ──────────────────────────────────────────────
     badges: list[ft.Control] = [_badge(plan.channel_label, TEXT_MUTED)]
@@ -207,11 +229,30 @@ def open_update_dialog(
             except Exception:
                 pass
 
-    def _close(_e: Any = None) -> None:
-        if running[0]:
-            cancel_event.set()
-        _clear_active()
-        close_dialog(page, dlg_ref[0])
+    def _render_progress(prog: UpdateProgress, *, force: bool = False) -> None:
+        now = time.monotonic()
+        phase_changed = prog.phase != last_phase[0]
+        completed = prog.total_bytes > 0 and prog.downloaded_bytes >= prog.total_bytes
+        if not force and not phase_changed and not completed and (now - last_ui_ts[0]) < _PROGRESS_THROTTLE_S:
+            return
+        last_ui_ts[0] = now
+        last_phase[0] = prog.phase
+        progress_msg.value = prog.message
+        if prog.total_bytes > 0:
+            progress_bar.value = prog.fraction
+            progress_bytes.value = (
+                f"{format_bytes(prog.downloaded_bytes)} / {format_bytes(prog.total_bytes)}"
+            )
+        elif prog.downloaded_bytes > 0:
+            progress_bar.value = None
+            progress_bytes.value = format_bytes(prog.downloaded_bytes)
+        else:
+            progress_bar.value = None
+            progress_bytes.value = ""
+        safe_update(progress_box)
+
+    def _on_progress_ui(prog: UpdateProgress) -> None:
+        _render_progress(prog)
 
     def _set_actions(actions: list[ft.Control]) -> None:
         dlg = dlg_ref[0]
@@ -231,29 +272,25 @@ def open_update_dialog(
         result_box.visible = True
         safe_update(result_box)
 
-    def _on_progress(prog: UpdateProgress) -> None:
-        progress_msg.value = prog.message
-        if prog.total_bytes > 0:
-            progress_bar.value = prog.fraction
-            progress_bytes.value = (
-                f"{format_bytes(prog.downloaded_bytes)} / {format_bytes(prog.total_bytes)}"
-            )
-        elif prog.downloaded_bytes > 0:
-            progress_bar.value = None
-            progress_bytes.value = format_bytes(prog.downloaded_bytes)
-        else:
-            progress_bar.value = None
-            progress_bytes.value = ""
-        safe_update(progress_box)
+    def _handle_dismiss(_e: Any = None) -> None:
+        if state.get("on_progress") is _on_progress_ui:
+            state["on_progress"] = None
+        if state.get("on_done") is _apply_result_ui:
+            state["on_done"] = None
+        _clear_active()
+
+    def _close(_e: Any = None) -> None:
+        _handle_dismiss()
+        close_dialog(page, dlg_ref[0])
 
     def _on_restart(_e: Any = None) -> None:
-        res = last_result[0]
-        if res is not None and not res.elevated_started:
+        res = state.get("last_result")
+        if isinstance(res, ApplyResult) and not res.elevated_started:
             relaunch_app(
                 plan.install_root,
                 appimage_path=res.launcher_path if plan.channel.value == "appimage" else None,
             )
-        _clear_active()
+        _handle_dismiss()
         close_dialog(page, dlg_ref[0])
         if callable(on_restart):
             on_restart()
@@ -268,11 +305,55 @@ def open_update_dialog(
             except Exception:
                 pass
 
+    def _actions_for_result(res: ApplyResult) -> list[ft.Control]:
+        if res.ok:
+            return [
+                dialog_action("Más tarde", _close, kind="muted"),
+                _primary_btn("Reiniciar ahora", PIcons.ARROWS_CLOCKWISE, _on_restart, height=36),
+            ]
+        if res.cancelled:
+            return [
+                dialog_action("Cerrar", _close, kind="muted"),
+                _primary_btn("Actualizar ahora", PIcons.DOWNLOAD_SIMPLE, _on_start_update, height=36),
+            ]
+        return [
+            dialog_action("Cerrar", _close, kind="muted"),
+            _ghost_btn(
+                "Abrir en GitHub",
+                PIcons.ARROW_SQUARE_OUT,
+                lambda _ev: open_external(page, plan.notes_url or plan.asset_url),
+                height=34,
+            ),
+            _primary_btn("Reintentar", PIcons.ARROWS_CLOCKWISE, _on_start_update, height=36),
+        ]
+
+    def _apply_result_ui(res: ApplyResult, *, update_actions: bool = True) -> None:
+        progress_box.visible = False
+        safe_update(progress_box)
+
+        if res.ok:
+            suffix = " (delta)" if res.used_delta else ""
+            if res.elevated_started:
+                msg = f"Instalador de v{plan.latest_version} iniciado. Cierra la app si te lo solicita."
+            else:
+                msg = f"v{plan.latest_version} lista{suffix}. Reinicia Melomaniac para aplicarla."
+            _show_result(True, msg)
+        elif not res.cancelled:
+            _show_result(False, res.error or "No se pudo aplicar la actualización.")
+
+        if update_actions:
+            _set_actions(_actions_for_result(res))
+
     def _on_start_update(_e: Any = None) -> None:
-        if running[0]:
+        if state["running"]:
             return
-        cancel_event.clear()
-        running[0] = True
+        cancel_ev: asyncio.Event = state["cancel_event"]
+        cancel_ev.clear()
+        state["running"] = True
+        state["last_result"] = None
+        state["last_progress"] = None
+        last_ui_ts[0] = 0.0
+        last_phase[0] = ""
         result_box.visible = False
         safe_update(result_box)
         progress_box.visible = True
@@ -282,55 +363,31 @@ def open_update_dialog(
         safe_update(progress_box)
 
         _set_actions([
-            dialog_action("Cancelar", lambda _ev: cancel_event.set(), kind="danger"),
+            dialog_action("Cancelar", lambda _ev: cancel_ev.set(), kind="danger"),
         ])
+
+        def _dispatch_progress(prog: UpdateProgress) -> None:
+            state["last_progress"] = prog
+            cb = state.get("on_progress")
+            if callable(cb):
+                cb(prog)
 
         async def _run() -> None:
             try:
                 res = await download_and_apply(
                     plan,
-                    on_progress=_on_progress,
-                    cancel_event=cancel_event,
+                    on_progress=_dispatch_progress,
+                    cancel_event=cancel_ev,
                 )
             finally:
-                running[0] = False
+                state["running"] = False
 
-            last_result[0] = res
-            progress_box.visible = False
-            safe_update(progress_box)
-
-            if res.ok:
-                suffix = " (delta)" if res.used_delta else ""
-                if res.elevated_started:
-                    msg = f"Instalador de v{plan.latest_version} iniciado. Cierra la app si te lo solicita."
-                else:
-                    msg = f"v{plan.latest_version} lista{suffix}. Reinicia Melomaniac para aplicarla."
-                _show_result(True, msg)
-                _set_actions([
-                    dialog_action("Más tarde", _close, kind="muted"),
-                    _primary_btn("Reiniciar ahora", PIcons.ARROWS_CLOCKWISE, _on_restart, height=36),
-                ])
-                return
-
+            state["last_result"] = res
             if res.cancelled:
                 notify(page, "Actualización cancelada.", kind="info")
-                _set_actions([
-                    dialog_action("Cerrar", _close, kind="muted"),
-                    _primary_btn("Actualizar ahora", PIcons.DOWNLOAD_SIMPLE, _on_start_update, height=36),
-                ])
-                return
-
-            _show_result(False, res.error or "No se pudo aplicar la actualización.")
-            _set_actions([
-                dialog_action("Cerrar", _close, kind="muted"),
-                _ghost_btn(
-                    "Abrir en GitHub",
-                    PIcons.ARROW_SQUARE_OUT,
-                    lambda _ev: open_external(page, plan.notes_url or plan.asset_url),
-                    height=34,
-                ),
-                _primary_btn("Reintentar", PIcons.ARROWS_CLOCKWISE, _on_start_update, height=36),
-            ])
+            cb_done = state.get("on_done")
+            if callable(cb_done):
+                cb_done(res)
 
         spawn_task(_run())
 
@@ -363,10 +420,35 @@ def open_update_dialog(
         ],
         spacing=SPACE_3,
         tight=True,
+        scroll=ft.ScrollMode.AUTO,
     )
 
-    if plan.can_auto_update:
+    body_wrap = ft.Container(
+        content=body_col,
+        max_height=_DIALOG_MAX_H,
+    )
+
+    # ── Enlazar callbacks y restaurar estado compartido si aplica ──────
+    state["on_progress"] = _on_progress_ui
+    state["on_done"] = _apply_result_ui
+
+    cancel_ev: asyncio.Event = state["cancel_event"]
+    prev_result = state.get("last_result")
+    if state["running"]:
+        progress_box.visible = True
+        prev_prog = state.get("last_progress")
+        if isinstance(prev_prog, UpdateProgress):
+            _render_progress(prev_prog, force=True)
+        else:
+            progress_msg.value = "Descargando actualización…"
         initial_actions: list[ft.Control] = [
+            dialog_action("Cancelar", lambda _ev: cancel_ev.set(), kind="danger"),
+        ]
+    elif isinstance(prev_result, ApplyResult) and not prev_result.cancelled:
+        _apply_result_ui(prev_result, update_actions=False)
+        initial_actions = _actions_for_result(prev_result)
+    elif plan.can_auto_update:
+        initial_actions = [
             dialog_action("Más tarde", _close, kind="muted"),
             _primary_btn("Actualizar ahora", PIcons.DOWNLOAD_SIMPLE, _on_start_update, height=36),
         ]
@@ -376,20 +458,20 @@ def open_update_dialog(
             _primary_btn(
                 "Abrir en GitHub",
                 PIcons.ARROW_SQUARE_OUT,
-                lambda _e: open_external(page, plan.asset_url or plan.notes_url),
+                lambda _ev: open_external(page, plan.asset_url or plan.notes_url),
                 height=36,
             ),
         ]
 
     dlg = app_dialog(
         title="Actualización disponible",
-        content=body_col,
+        content=body_wrap,
         actions=initial_actions,
         width=_DIALOG_WIDTH,
         icon=PIcons.DOWNLOAD_SIMPLE,
         radius=RADIUS_SM,
     )
-    dlg.on_dismiss = lambda _e: _clear_active()
+    dlg.on_dismiss = _handle_dismiss
     dlg_ref[0] = dlg
 
     try:
