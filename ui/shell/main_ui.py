@@ -551,6 +551,9 @@ class PlaylistManagerUI:
         for platform, cb in state.cb.items():
             cb.subscribe(lambda is_open, rem, p=platform: self._on_circuit_change(p, is_open, rem))
         def _on_resize(_):
+            from ui.components.widgets import sync_ui_scale_viewport
+
+            scale_factor = sync_ui_scale_viewport(self.page)
             self._telemetry.sync_mode()
             try:
                 if hasattr(self, "_sync_rail_breakpoint"):
@@ -560,7 +563,7 @@ class PlaylistManagerUI:
                         or 0
                     )
                     if page_w > 0:
-                        self._sync_rail_breakpoint(page_w)
+                        self._sync_rail_breakpoint(page_w / max(0.5, scale_factor))
                 self._sync_skeleton_count()
                 self._sync_dual_view(self.state)
             except Exception:
@@ -575,6 +578,10 @@ class PlaylistManagerUI:
         
         async def _initial_sync():
             await asyncio.sleep(0.15)
+            from ui.components.widgets import sync_ui_scale_viewport
+            sync_ui_scale_viewport(self.page)
+            if getattr(self, "player_bar", None) is not None:
+                self.player_bar._sync_ui()
             self._inject_config_dependencies()
             if (
                 self.on_show_welcome is not None

@@ -407,6 +407,40 @@ def _rescale_control_tree(roots: list[Any], font_scale: int, ui_scale: int = 100
     return updated
 
 
+def sync_ui_scale_viewport(page: ft.Page | None, ui_scale: int | None = None) -> float:
+    """Ajusta el contenedor raíz ``page._ui_scale_host`` con viewport compensado ``w/s × h/s``.
+
+    Escala toda la interfaz en GPU con ``ft.Scale(scale=s, alignment=TOP_LEFT)`` cuando
+    ``s != 1.0`` y vuelve a layout nativo sin transformación en ``100 %``.
+    """
+    factor = ui_scale_factor(ui_scale)
+    if page is None:
+        return factor
+    host = getattr(page, "_ui_scale_host", None)
+    if host is None:
+        return factor
+    if abs(factor - 1.0) < 0.005:
+        host.scale = None
+        host.width = None
+        host.height = None
+        host.left = 0
+        host.right = 0
+        host.top = 0
+        host.bottom = 0
+        return 1.0
+    win = getattr(page, "window", None)
+    pw = float(getattr(page, "width", 0) or getattr(win, "width", 0) or 1200)
+    ph = float(getattr(page, "height", 0) or getattr(win, "height", 0) or 650)
+    host.left = 0
+    host.top = 0
+    host.right = None
+    host.bottom = None
+    host.width = max(320.0, pw / factor)
+    host.height = max(240.0, ph / factor)
+    host.scale = ft.Scale(scale=factor, alignment=ft.Alignment.TOP_LEFT)
+    return factor
+
+
 def apply_accessibility_theme(page: ft.Page | None) -> None:
     """Reaplica el tema de accesibilidad y las escalas de interfaz/texto en vivo sobre ``page``."""
     if page is None:
@@ -416,6 +450,9 @@ def apply_accessibility_theme(page: ft.Page | None) -> None:
     theme = build_accessibility_theme()
     page.theme = theme
     page.dark_theme = theme
+    has_viewport_scale = getattr(page, "_ui_scale_host", None) is not None
+    if has_viewport_scale:
+        sync_ui_scale_viewport(page)
     roots: list[Any] = []
     if isinstance(getattr(page, "controls", None), list):
         roots.extend(page.controls)
@@ -425,7 +462,7 @@ def apply_accessibility_theme(page: ft.Page | None) -> None:
         _rescale_control_tree(
             roots,
             settings_store.get_font_scale(),
-            settings_store.get_ui_scale(),
+            100 if has_viewport_scale else settings_store.get_ui_scale(),
         )
     safe_update(page)
 

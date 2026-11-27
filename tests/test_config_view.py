@@ -272,6 +272,27 @@ class ConfigViewTests(unittest.TestCase):
         self.assertFalse(settings_store.get_lyrics_embed_tags())
         self.assertFalse(view._mp4_lyrics_dd.disabled)
 
+    def test_ui_scale_viewport_compensates_dimensions_and_resets_at_100(self) -> None:
+        from ui.components.widgets import sync_ui_scale_viewport
+
+        page = _mock_page(1200)
+        page.height = 800
+        host = ft.Container(left=0, right=0, top=0, bottom=0)
+        page._ui_scale_host = host
+
+        factor = sync_ui_scale_viewport(page, 125)
+        self.assertAlmostEqual(factor, 1.25)
+        self.assertAlmostEqual(host.width, 960.0)
+        self.assertAlmostEqual(host.height, 640.0)
+        self.assertIsInstance(host.scale, ft.Scale)
+        self.assertAlmostEqual(host.scale.scale, 1.25)
+
+        factor_reset = sync_ui_scale_viewport(page, 100)
+        self.assertAlmostEqual(factor_reset, 1.0)
+        self.assertIsNone(host.scale)
+        self.assertIsNone(host.width)
+        self.assertEqual(host.right, 0)
+
 
 class ConfigViewAsyncTests(unittest.IsolatedAsyncioTestCase):
     """Verifica confirmaciones asíncronas (quitar carpeta local)."""

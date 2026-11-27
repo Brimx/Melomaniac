@@ -70,6 +70,7 @@ from ui.player.bar_layout import build_player_bar_layout
 from ui.player.player_mpris import MprisController
 
 _TICKER_INTERVAL_S = 0.25
+_CAVA_INTERVAL_S = 1.0 / 12.0
 _POSITION_BACKSTEP_MS = 1500
 _DEFAULT_TRACK_WIDTH = 240.0
 _POS_LOG_ENV = "MELOMANIAC_AUDIO_POS_LOG"
@@ -133,6 +134,8 @@ class PlayerBar(ft.Container):
         self._last_thumb_url: str | None = None
         self._ambient_cache: dict[str, tuple[str, str] | None] = {}
         self._ambient_gen: int = 0
+        self._ambient_loaded_url: str | None = None
+        self._ambient_playing: bool | None = None
         self._listeners: list[Callable[[], None]] = []
         self._pos_listeners: list[Callable[[int, int], None]] = []
         self._last_notified_pos: tuple[int, int] = (-1, -1)
@@ -162,6 +165,8 @@ class PlayerBar(ft.Container):
         self._scrubbing: bool = False
         self._scrub_ms: int = 0
         self._ticker_task: asyncio.Task | None = None
+        self._cava_task: asyncio.Task | None = None
+        self._cava_phase: float = 0.0
         self._fade_task: asyncio.Task | None = None
         self._xfade_audio: fta.Audio | None = None
         self._crossfade_triggered: bool = False
@@ -1612,6 +1617,7 @@ class PlayerBar(ft.Container):
     # ── ticker de 250 ms independiente del plugin ──────────────────────
 
     def _ensure_ticker(self) -> None:
+        self._sync_cava_state()
         if self._disposed:
             return
         if self._ticker_task is not None and not self._ticker_task.done():
@@ -1625,6 +1631,63 @@ class PlayerBar(ft.Container):
         if self._ticker_task is not None and not self._ticker_task.done():
             self._ticker_task.cancel()
         self._ticker_task = None
+        self._stop_cava()
+
+    def _cava_can_animate(self) -> bool:
+        if self._disposed or self._audio_state != fta.AudioState.PLAYING:
+            return False
+        if bool(getattr(settings_store, "get_reduce_motion", lambda: False)()):
+            return False
+        vl = getattr(self, "_viz_left", None)
+        vr = getattr(self, "_viz_right", None)
+        return bool((vl is not None and vl.visible) or (vr is not None and vr.visible))
+
+    def _sync_cava_state(self) -> None:
+        if self._cava_can_animate():
+            if self._cava_task is None or self._cava_task.done():
+                try:
+                    self._cava_task = self._track_task(
+                        asyncio.get_running_loop().create_task(self._cava_loop())
+                    )
+                except RuntimeError:
+                    run_task = getattr(self._page_ref, "run_task", None)
+                    if callable(run_task):
+                        try:
+                            run_task(self._cava_loop)
+                        except Exception:
+                            pass
+        else:
+            self._stop_cava()
+
+    def _stop_cava(self) -> None:
+        if self._cava_task is not None and not self._cava_task.done():
+            self._cava_task.cancel()
+        self._cava_task = None
+        has_track = self.queue.current is not None
+        for viz in (getattr(self, "_viz_left", None), getattr(self, "_viz_right", None)):
+            if viz is not None and viz.visible:
+                viz.set_resting(active=has_track)
+                try:
+                    viz.update()
+                except Exception:
+                    pass
+
+    async def _cava_loop(self) -> None:
+        try:
+            while self._cava_can_animate():
+                self._cava_phase += _CAVA_INTERVAL_S * 1.8
+                for viz in (getattr(self, "_viz_left", None), getattr(self, "_viz_right", None)):
+                    if viz is not None and viz.visible:
+                        viz.step(self._cava_phase, playing=True)
+                        try:
+                            viz.update()
+                        except Exception:
+                            pass
+                await asyncio.sleep(_CAVA_INTERVAL_S)
+        except asyncio.CancelledError:
+            pass
+        finally:
+            self._cava_task = None
 
     async def _ticker_loop(self) -> None:
         try:
@@ -1717,7 +1780,14 @@ class PlayerBar(ft.Container):
         except Exception:
             pass
 
-    def _apply_bar_ambient(self, pair: tuple[str, str] | None, *, has_track: bool) -> None:
+    def _apply_bar_ambient(
+        self,
+        pair: tuple[str, str] | None,
+        *,
+        has_track: bool,
+        playing: bool = False,
+        update_now: bool = True,
+    ) -> None:
         wash = getattr(self, "_ambient_wash", None)
         if wash is None:
             return
@@ -1725,27 +1795,28 @@ class PlayerBar(ft.Container):
         if not has_track or not enabled:
             wash.opacity = 0.0
             wash.gradient = None
-            try:
-                wash.update()
-            except Exception:
-                pass
+            if update_now:
+                try:
+                    wash.update()
+                except Exception:
+                    pass
             return
         from ui.theme.tokens import is_light_theme
 
         light = is_light_theme()
         if pair is not None:
             c1, c2 = pair
-            a1, a2 = (0.20, 0.08) if light else (0.30, 0.12)
+            a1, a2 = (0.28, 0.12) if light else (0.45, 0.20)
             colors = [
                 ft.Colors.with_opacity(a1, c1),
                 ft.Colors.with_opacity(a2, c2),
                 ft.Colors.TRANSPARENT,
             ]
         else:
-            a1 = 0.11 if light else 0.16
+            a1 = 0.16 if light else 0.26
             colors = [
                 ft.Colors.with_opacity(a1, ACCENT),
-                ft.Colors.with_opacity(a1 * 0.4, ACCENT),
+                ft.Colors.with_opacity(a1 * 0.45, ACCENT),
                 ft.Colors.TRANSPARENT,
             ]
         wash.gradient = ft.LinearGradient(
@@ -1754,25 +1825,48 @@ class PlayerBar(ft.Container):
             colors=colors,
             stops=[0.0, 0.55, 1.0],
         )
-        wash.opacity = 1.0
-        try:
-            wash.update()
-        except Exception:
-            pass
+        wash.opacity = 1.0 if playing else 0.45
+        for viz in (getattr(self, "_viz_left", None), getattr(self, "_viz_right", None)):
+            if viz is not None:
+                viz.set_palette(pair)
+                if update_now and viz.visible:
+                    try:
+                        viz.update()
+                    except Exception:
+                        pass
+        if update_now:
+            try:
+                wash.update()
+            except Exception:
+                pass
 
-    def _refresh_bar_ambient(self, img_url: str, *, has_track: bool) -> None:
-        self._ambient_gen += 1
-        gen = self._ambient_gen
+    def _refresh_bar_ambient(self, img_url: str, *, has_track: bool, playing: bool) -> None:
+        self._ambient_playing = playing
         enabled = bool(getattr(settings_store, "get_scene_ambient_bg", lambda: True)())
         if not has_track or not enabled:
-            self._apply_bar_ambient(None, has_track=False)
+            self._ambient_gen += 1
+            self._ambient_loaded_url = None
+            self._apply_bar_ambient(None, has_track=False, playing=False, update_now=False)
             return
         if not img_url:
-            self._apply_bar_ambient(None, has_track=True)
+            self._ambient_gen += 1
+            self._ambient_loaded_url = ""
+            self._apply_bar_ambient(None, has_track=True, playing=playing, update_now=False)
             return
         if img_url in self._ambient_cache:
-            self._apply_bar_ambient(self._ambient_cache[img_url], has_track=True)
+            self._ambient_loaded_url = img_url
+            self._apply_bar_ambient(
+                self._ambient_cache[img_url],
+                has_track=True,
+                playing=playing,
+                update_now=False,
+            )
             return
+
+        # Aplica un tinte inmediato con el acento mientras se extraen los dominantes
+        self._apply_bar_ambient(None, has_track=True, playing=playing, update_now=False)
+        self._ambient_gen += 1
+        gen = self._ambient_gen
 
         async def _load() -> None:
             def _worker() -> tuple[str, str] | None:
@@ -1781,13 +1875,19 @@ class PlayerBar(ft.Container):
                 cover_src = _resolve_local_cover(img_url)
                 if cover_src is None:
                     return None
-                return extract_ambient_pair(cover_src)
+                return extract_ambient_pair(cover_src, max_y=0.28)
 
             pair = await asyncio.to_thread(_worker)
             if gen != self._ambient_gen or self._disposed:
                 return
             self._ambient_cache[img_url] = pair
-            self._apply_bar_ambient(pair, has_track=True)
+            self._ambient_loaded_url = img_url
+            self._apply_bar_ambient(
+                pair,
+                has_track=self.queue.current is not None,
+                playing=self._audio_state == fta.AudioState.PLAYING,
+                update_now=True,
+            )
 
         try:
             asyncio.get_running_loop().create_task(_load())
@@ -1820,7 +1920,8 @@ class PlayerBar(ft.Container):
                 self._thumb_box.content = _thumb_content_for(
                     img_url, box=PLAYER_THUMB_SIZE, icon_size=18
                 )
-                self._refresh_bar_ambient(img_url, has_track=True)
+            if img_url != self._ambient_loaded_url or playing != self._ambient_playing:
+                self._refresh_bar_ambient(img_url, has_track=True, playing=playing)
             if is_stream:
                 self._badge_box.visible = False
             else:
@@ -1839,7 +1940,8 @@ class PlayerBar(ft.Container):
                 self._thumb_box.content = _thumb_content_for(
                     "", box=PLAYER_THUMB_SIZE, icon_size=18
                 )
-                self._refresh_bar_ambient("", has_track=False)
+            if self._ambient_loaded_url is not None or self._ambient_playing is not False:
+                self._refresh_bar_ambient("", has_track=False, playing=False)
             self._badge_txt.value = "—"
             self._badge_box.tooltip = "Formato real del archivo"
             self._badge_box.visible = False

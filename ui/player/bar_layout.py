@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import math
 from types import SimpleNamespace
 from typing import Callable
 
 import flet as ft
+import flet.canvas as cv
 
 from ui.components.song_row import _thumb_content_for
 from ui.components.widgets import app_text, safe_update
@@ -13,6 +15,7 @@ from ui.theme.fonts import FONT_HEADLINE_BOLD, FONT_TEXT, mono_family
 from ui.theme.icons import PIcons, app_icon, app_icon_button
 from ui.theme.tokens import (
     ACCENT,
+    ACCENT_DIM,
     BG_DEEP,
     BG_HOVER,
     BG_SURFACE,
@@ -151,6 +154,129 @@ def _build_now_playing_section(bar) -> tuple[ft.Stack, ft.Container]:
     return bar._thumb_wrap, meta_col
 
 
+_VIZ_HEIGHT = 34.0
+_VIZ_BAR_W = 3.0
+_VIZ_GAP = 4.0
+_VIZ_MIN_WIDTH = 56.0
+_VIZ_MAX_BARS = 24
+
+
+class BarCavaVisualizer(ft.Container):
+    """Visualizador ligero tipo CAVA sobre un único ``ft.canvas.Canvas``."""
+
+    def __init__(self, *, mirror: bool = False) -> None:
+        self._mirror = mirror
+        self._avail_w: float = 0.0
+        self._bar_count: int = 0
+        self._levels: list[float] = []
+        self._colors: tuple[str, str] = (ACCENT, ACCENT_DIM)
+        self._active: bool = False
+        self._canvas = cv.Canvas(
+            shapes=[],
+            height=_VIZ_HEIGHT,
+            expand=True,
+        )
+        super().__init__(
+            content=self._canvas,
+            height=_VIZ_HEIGHT,
+            expand=True,
+            visible=False,
+            alignment=ft.Alignment.CENTER,
+            ignore_interactions=True,
+        )
+
+    def set_width(self, width: float) -> bool:
+        """Actualiza visibilidad y número de barras según ancho disponible."""
+        w = max(0.0, float(width))
+        show = w >= _VIZ_MIN_WIDTH
+        changed = (show != self.visible) or abs(w - self._avail_w) >= 6.0
+        self._avail_w = w
+        self.visible = show
+        if not show:
+            self._bar_count = 0
+            self._levels = []
+            self._canvas.shapes = []
+            return changed
+        step = _VIZ_BAR_W + _VIZ_GAP
+        count = max(6, min(_VIZ_MAX_BARS, int((w - 8.0) // step)))
+        if count != self._bar_count:
+            self._bar_count = count
+            self._levels = [0.08] * count
+        if changed:
+            self._rebuild_shapes()
+        return changed
+
+    def set_palette(self, pair: tuple[str, str] | None) -> None:
+        if pair is not None:
+            self._colors = pair
+        else:
+            self._colors = (ACCENT, ACCENT_DIM)
+        if self.visible and self._bar_count > 0:
+            self._rebuild_shapes()
+
+    def set_resting(self, *, active: bool = False) -> None:
+        """Coloca las barras en reposo (0 fps) al pausar o detener."""
+        self._active = active
+        if not self.visible or self._bar_count <= 0:
+            return
+        self._levels = [0.10 if active else 0.06] * self._bar_count
+        self._rebuild_shapes()
+
+    def step(self, phase: float, *, playing: bool) -> None:
+        """Avanza un frame suave estilo CAVA (ataque rápido, decaimiento suave)."""
+        self._active = playing
+        if not self.visible or self._bar_count <= 0:
+            return
+        n = self._bar_count
+        if len(self._levels) != n:
+            self._levels = [0.08] * n
+        for i in range(n):
+            idx = (n - 1 - i) if self._mirror else i
+            pos = idx / max(1, n - 1)
+            # Envolvente más energética cerca del bloque central, más suave hacia afuera
+            envelope = 0.35 + 0.65 * math.sin(pos * math.pi * 0.85 + 0.15)
+            wave = (
+                0.45 * math.sin(phase * 3.1 + idx * 0.62)
+                + 0.32 * math.sin(phase * 5.3 - idx * 0.91)
+                + 0.23 * math.cos(phase * 7.7 + idx * 1.28)
+            )
+            target = max(0.08, min(0.96, (0.48 + 0.44 * wave) * envelope)) if playing else 0.08
+            prev = self._levels[i]
+            # Ataque rápido, gravedad más lenta al caer (sensación CAVA)
+            alpha = 0.55 if target > prev else 0.24
+            self._levels[i] = prev + (target - prev) * alpha
+        self._rebuild_shapes()
+
+    def _rebuild_shapes(self) -> None:
+        n = self._bar_count
+        if n <= 0 or self._avail_w <= 0:
+            self._canvas.shapes = []
+            return
+        step = _VIZ_BAR_W + _VIZ_GAP
+        total_w = n * _VIZ_BAR_W + (n - 1) * _VIZ_GAP
+        x0 = max(0.0, (self._avail_w - total_w) / 2.0)
+        c1, c2 = self._colors
+        base_alpha = 0.62 if self._active else 0.24
+        shapes: list[cv.Rect] = []
+        for i, lvl in enumerate(self._levels):
+            h = max(3.0, lvl * (_VIZ_HEIGHT - 4.0))
+            y = _VIZ_HEIGHT - h
+            x = x0 + i * step
+            use_primary = (i % 2 == 0) if not self._mirror else (i % 2 == 1)
+            col = ft.Colors.with_opacity(base_alpha, c1 if use_primary else c2)
+            shapes.append(
+                cv.Rect(
+                    x=x,
+                    y=y,
+                    width=_VIZ_BAR_W,
+                    height=h,
+                    border_radius=RADIUS_NONE,
+                    paint=ft.Paint(color=col, style=ft.PaintingStyle.FILL),
+                )
+            )
+        self._canvas.shapes = shapes
+
+
 def _build_transport_and_progress_section(bar, *, default_track_width: float = 240.0) -> None:
     # [🔀 ⏮ ▶/⏸ ⏭ 🔁]
     bar._shuffle_btn = app_icon_button(
@@ -276,6 +402,9 @@ def _build_transport_and_progress_section(bar, *, default_track_width: float = 2
         alignment=ft.Alignment.CENTER,
     )
 
+    bar._viz_left = BarCavaVisualizer(mirror=False)
+    bar._viz_right = BarCavaVisualizer(mirror=True)
+
     def _on_center_host_resize(e: ft.LayoutSizeChangeEvent) -> None:
         try:
             avail = float(getattr(e, "width", 0.0) or 0.0)
@@ -284,12 +413,27 @@ def _build_transport_and_progress_section(bar, *, default_track_width: float = 2
         if avail <= 0:
             return
         target_w = min(avail, float(PLAYER_CENTER_MAX_W))
+        changed = False
         if bar._center_slot.width != target_w:
             bar._center_slot.width = target_w
-            safe_update(bar._center_slot)
+            changed = True
+        side_w = max(0.0, (avail - target_w - (2.0 * SPACE_3)) / 2.0)
+        c_left = bar._viz_left.set_width(side_w)
+        c_right = bar._viz_right.set_width(side_w)
+        if changed or c_left or c_right:
+            safe_update(bar._center_host)
+            sync_cava = getattr(bar, "_sync_cava_state", None)
+            if callable(sync_cava):
+                sync_cava()
 
     bar._center_host = ft.Container(
-        content=bar._center_slot,
+        content=ft.Row(
+            controls=[bar._viz_left, bar._center_slot, bar._viz_right],
+            spacing=SPACE_3,
+            alignment=ft.MainAxisAlignment.CENTER,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            expand=True,
+        ),
         expand=True,
         alignment=ft.Alignment.CENTER,
         on_size_change=_on_center_host_resize,
@@ -529,7 +673,7 @@ def _assemble_bar_row(
         left=0,
         top=0,
         bottom=0,
-        width=400,
+        width=440,
         opacity=0.0,
         ignore_interactions=True,
         animate_opacity=ft.Animation(MOTION_PANEL_MS, ft.AnimationCurve.EASE_IN_OUT),
@@ -549,8 +693,11 @@ def _assemble_bar_row(
             bar._ambient_wash,
             ft.Container(
                 content=bar_row,
+                left=0,
+                right=0,
+                top=0,
+                bottom=0,
                 padding=ft.Padding.symmetric(horizontal=SPACE_4, vertical=SPACE_2),
-                expand=True,
             ),
         ],
         expand=True,

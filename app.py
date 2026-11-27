@@ -218,8 +218,24 @@ async def main(page: ft.Page) -> None:
 
         # Pila raíz: la app y, encima, la bienvenida (primera ejecución o
         # reabierta desde Config). Al cerrar se retira el overlay.
+        from ui.components.widgets import sync_ui_scale_viewport
+
         root_stack = ft.Stack([ui.root], expand=True, fit=ft.StackFit.EXPAND)
-        page.add(root_stack)
+        scale_host = ft.Container(
+            content=root_stack,
+            left=0,
+            right=0,
+            top=0,
+            bottom=0,
+        )
+        page._ui_scale_host = scale_host  # type: ignore[attr-defined]
+        sync_ui_scale_viewport(page)
+        viewport_host = ft.Stack(
+            [scale_host],
+            expand=True,
+            clip_behavior=ft.ClipBehavior.HARD_EDGE,
+        )
+        page.add(viewport_host)
 
         def show_onboarding() -> None:
             from ui.setup.onboarding import OnboardingView

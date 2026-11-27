@@ -175,7 +175,11 @@ def _decode_data_uri(data_uri: str) -> bytes | None:
         return None
 
 
-def extract_ambient_pair(image: str | Path | bytes) -> tuple[str, str] | None:
+def extract_ambient_pair(
+    image: str | Path | bytes,
+    *,
+    max_y: float = _OLED_MAX_Y,
+) -> tuple[str, str] | None:
     """Extrae 2 colores dominantes con mayor separación de tono y tope OLED.
 
     Acepta una ruta local o los bytes de una portada (el caso de las pistas
@@ -227,8 +231,8 @@ def extract_ambient_pair(image: str | Path | bytes) -> tuple[str, str] | None:
                 best_pair = (c1, c2)
 
     return (
-        cap_oled_luminance(best_pair[0]),
-        cap_oled_luminance(best_pair[1]),
+        cap_oled_luminance(best_pair[0], max_y=max_y),
+        cap_oled_luminance(best_pair[1], max_y=max_y),
     )
 
 
