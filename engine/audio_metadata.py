@@ -78,6 +78,7 @@ def read_audio_metadata(path: str) -> dict[str, Any]:
         "album": ("TALB", "©alb", "ALBUM", "album"),
         "album_artist": ("TPE2", "aART", "ALBUMARTIST", "albumartist"),
         "date": ("TDRC", "©day", "DATE", "date"),
+        "genre": ("TCON", "©gen", "GENRE", "genre"),
         "track_number": ("TRCK", "trkn", "TRACKNUMBER", "tracknumber"),
         "isrc": ("TSRC", "ISRC", "isrc", "----:com.apple.iTunes:ISRC"),
     }
@@ -251,13 +252,15 @@ def write_audio_metadata(
     path: str,
     metadata: dict[str, Any],
     artwork: bytes | None = None,
+    *,
+    clear_empty: bool = False,
 ) -> bool:
     """Actualiza tags disponibles; devuelve False para formatos no soportados."""
     if not path or not os.path.isfile(path) or not metadata:
         return False
     try:
         from mutagen import File as MutagenFile
-        from mutagen.id3 import APIC, ID3, TALB, TDRC, TIT2, TPE1, TPE2, TRCK, TSRC
+        from mutagen.id3 import APIC, ID3, TALB, TCON, TDRC, TIT2, TPE1, TPE2, TRCK, TSRC
         from mutagen.mp4 import MP4, MP4Cover
         from mutagen.flac import Picture
     except ImportError:
@@ -278,45 +281,58 @@ def write_audio_metadata(
         tags = audio if is_id3_file else audio.tags
         values = {
             "title": "title", "artist": "artist", "album": "album",
-            "album_artist": "album_artist", "date": "date",
+            "album_artist": "album_artist", "date": "date", "genre": "genre",
             "track_number": "track_number", "isrc": "isrc",
         }
+
+        def _norm_value(field: str, raw: Any) -> str:
+            text = "" if raw is None else str(raw).strip()
+            if field == "isrc" and text:
+                return _normalize_isrc(text) or ""
+            return text
 
         if isinstance(tags, ID3):
             frame_types = {
                 "title": TIT2, "artist": TPE1, "album": TALB,
-                "album_artist": TPE2, "date": TDRC, "track_number": TRCK,
-                "isrc": TSRC,
+                "album_artist": TPE2, "date": TDRC, "genre": TCON,
+                "track_number": TRCK, "isrc": TSRC,
             }
             for field, frame_type in frame_types.items():
-                value = metadata.get(values[field])
-                if value:
-                    if field == "isrc":
-                        value = _normalize_isrc(str(value))
-                    if value:
-                        tags.setall(frame_type.__name__, [frame_type(encoding=3, text=[str(value)])])
+                src_key = values[field]
+                if src_key not in metadata:
+                    continue
+                norm = _norm_value(field, metadata[src_key])
+                if norm:
+                    tags.setall(frame_type.__name__, [frame_type(encoding=3, text=[norm])])
+                elif clear_empty:
+                    tags.delall(frame_type.__name__)
             if artwork:
                 tags.delall("APIC")
                 tags.add(APIC(encoding=3, mime="image/jpeg", type=3, desc="Cover", data=artwork))
         elif isinstance(audio, MP4):
             mp4_values = {
                 "title": "©nam", "artist": "©ART", "album": "©alb",
-                "album_artist": "aART", "date": "©day",
+                "album_artist": "aART", "date": "©day", "genre": "©gen",
                 "isrc": "----:com.apple.iTunes:ISRC",
             }
             for field, key in mp4_values.items():
-                value = metadata.get(values[field])
-                if value:
-                    if field == "isrc":
-                        value = _normalize_isrc(str(value))
-                    if value:
-                        tags[key] = [str(value)] if field != "isrc" else [str(value).encode()]
-            track_number = metadata.get("track_number")
-            if track_number:
-                try:
-                    tags["trkn"] = [(int(str(track_number).split("/", 1)[0]), 0)]
-                except (TypeError, ValueError):
-                    pass
+                src_key = values[field]
+                if src_key not in metadata:
+                    continue
+                norm = _norm_value(field, metadata[src_key])
+                if norm:
+                    tags[key] = [norm] if field != "isrc" else [norm.encode()]
+                elif clear_empty:
+                    tags.pop(key, None)
+            if "track_number" in metadata:
+                norm_tn = _norm_value("track_number", metadata["track_number"])
+                if norm_tn:
+                    try:
+                        tags["trkn"] = [(int(norm_tn.split("/", 1)[0]), 0)]
+                    except (TypeError, ValueError):
+                        pass
+                elif clear_empty:
+                    tags.pop("trkn", None)
             if artwork:
                 tags["covr"] = [MP4Cover(artwork, imageformat=MP4Cover.FORMAT_JPEG)]
         else:
@@ -324,16 +340,18 @@ def write_audio_metadata(
             # permite guardar la portada como Picture.
             generic_keys = {
                 "title": "title", "artist": "artist", "album": "album",
-                "album_artist": "albumartist", "date": "date",
+                "album_artist": "albumartist", "date": "date", "genre": "genre",
                 "track_number": "tracknumber", "isrc": "isrc",
             }
             for field, key in generic_keys.items():
-                value = metadata.get(values[field])
-                if value:
-                    if field == "isrc":
-                        value = _normalize_isrc(str(value))
-                    if value:
-                        tags[key] = [str(value)]
+                src_key = values[field]
+                if src_key not in metadata:
+                    continue
+                norm = _norm_value(field, metadata[src_key])
+                if norm:
+                    tags[key] = [norm]
+                elif clear_empty:
+                    tags.pop(key, None)
             if artwork and hasattr(audio, "add_picture"):
                 picture = Picture()
                 picture.type = 3
@@ -444,11 +462,13 @@ def write_lyrics(
     plain_text: str = "",
     synced_lines: list[tuple[int, str]] | None = None,
     lrc_text: str = "",
+    mp4_lyrics_mode: str = "lrc",
+    clear: bool = False,
 ) -> bool:
     """Escribe letras embebidas (USLT/SYLT en ID3, LYRICS/UNSYNCEDLYRICS en Vorbis/FLAC, ©lyr en MP4)."""
     if not path or not os.path.isfile(path):
         return False
-    if not plain_text and not synced_lines and not lrc_text:
+    if not clear and not plain_text and not synced_lines and not lrc_text:
         return False
     try:
         from mutagen import File as MutagenFile
@@ -472,16 +492,30 @@ def write_lyrics(
             audio.add_tags()
         tags = audio if is_id3_file else audio.tags
 
+        if clear:
+            if isinstance(tags, ID3):
+                tags.delall("USLT")
+                tags.delall("SYLT")
+            elif isinstance(audio, MP4):
+                tags.pop("©lyr", None)
+            else:
+                tags.pop("LYRICS", None)
+                tags.pop("UNSYNCEDLYRICS", None)
+            audio.save()
+            return True
+
         if isinstance(tags, ID3):
+            if synced_lines and not plain_text:
+                plain_text = "\n".join(str(txt) for _, txt in synced_lines if str(txt).strip())
             if plain_text:
                 tags.delall("USLT")
-                tags.add(USLT(encoding=3, lang="eng", desc="", text=plain_text))
+                tags.add(USLT(encoding=3, lang="XXX", desc="", text=plain_text))
             if synced_lines:
                 tags.delall("SYLT")
                 tags.add(
                     SYLT(
                         encoding=3,
-                        lang="eng",
+                        lang="XXX",
                         format=2,
                         type=1,
                         desc="",
@@ -489,7 +523,8 @@ def write_lyrics(
                     )
                 )
         elif isinstance(audio, MP4):
-            text = lrc_text or plain_text
+            mode = str(mp4_lyrics_mode or "lrc").strip().lower()
+            text = (plain_text or lrc_text) if mode == "plain" else (lrc_text or plain_text)
             if text:
                 tags["©lyr"] = [text]
         else:
@@ -513,6 +548,7 @@ def write_track_metadata(track: Any, path: str | None = None, artwork: bytes | N
         "artist": getattr(track, "artist", ""),
         "album": getattr(track, "album", ""),
         "album_artist": getattr(track, "album_artist", ""),
+        "genre": getattr(track, "genre", ""),
         "track_number": getattr(track, "track_number", ""),
         "date": getattr(track, "release_date", ""),
         "isrc": getattr(track, "isrc", ""),

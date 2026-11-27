@@ -78,6 +78,7 @@ class SettingsStoreConfigTests(unittest.TestCase):
         self.assertEqual(settings_store.get_lyrics_provider(), "lrclib")
         self.assertFalse(settings_store.get_lyrics_save_lrc())
         self.assertFalse(settings_store.get_lyrics_embed_tags())
+        self.assertEqual(settings_store.get_lyrics_mp4_mode(), "lrc")
         self.assertTrue(settings_store.get_scene_show_disc())
         self.assertTrue(settings_store.get_scene_ambient_bg())
         self.assertFalse(settings_store.get_reduce_motion())
@@ -88,6 +89,7 @@ class SettingsStoreConfigTests(unittest.TestCase):
         settings_store.set_lyrics_provider("local")
         settings_store.set_lyrics_save_lrc(True)
         settings_store.set_lyrics_embed_tags(True)
+        settings_store.set_lyrics_mp4_mode("plain")
         settings_store.set_scene_show_disc(False)
         settings_store.set_scene_ambient_bg(False)
         settings_store.set_reduce_motion(True)
@@ -99,6 +101,9 @@ class SettingsStoreConfigTests(unittest.TestCase):
         self.assertEqual(settings_store.get_lyrics_provider(), "local")
         self.assertTrue(settings_store.get_lyrics_save_lrc())
         self.assertTrue(settings_store.get_lyrics_embed_tags())
+        self.assertEqual(settings_store.get_lyrics_mp4_mode(), "plain")
+        settings_store.set_lyrics_mp4_mode("invalid")
+        self.assertEqual(settings_store.get_lyrics_mp4_mode(), "lrc")
         self.assertFalse(settings_store.get_scene_show_disc())
         self.assertFalse(settings_store.get_scene_ambient_bg())
         self.assertTrue(settings_store.get_reduce_motion())
@@ -233,6 +238,26 @@ class ConfigViewTests(unittest.TestCase):
             self.assertGreaterEqual(on_change.call_count, 4)
         finally:
             reload_theme_live(None, "sala")
+
+    def test_descargas_mp4_lyrics_dropdown_toggles_with_embed_switch(self) -> None:
+        on_change = MagicMock()
+        view = ConfigView(_mock_page(1280), on_change=on_change)
+        view.select_section("descargas", update=False)
+
+        self.assertIsNotNone(view._mp4_lyrics_dd)
+        self.assertTrue(view._mp4_lyrics_dd.disabled)
+        self.assertEqual(view._mp4_lyrics_dd.value, "lrc")
+
+        view._on_embed_lyrics_change(SimpleNamespace(control=SimpleNamespace(value=True)))
+        self.assertTrue(settings_store.get_lyrics_embed_tags())
+        self.assertFalse(view._mp4_lyrics_dd.disabled)
+
+        view._on_lyrics_mp4_mode_change(SimpleNamespace(control=SimpleNamespace(value="plain")))
+        self.assertEqual(settings_store.get_lyrics_mp4_mode(), "plain")
+
+        view._on_embed_lyrics_change(SimpleNamespace(control=SimpleNamespace(value=False)))
+        self.assertFalse(settings_store.get_lyrics_embed_tags())
+        self.assertTrue(view._mp4_lyrics_dd.disabled)
 
 
 class ConfigViewAsyncTests(unittest.IsolatedAsyncioTestCase):

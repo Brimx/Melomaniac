@@ -39,6 +39,7 @@ _KEY_LYRICS_ENABLED = "lyrics_enabled"
 _KEY_LYRICS_PROVIDER = "lyrics_provider"
 _KEY_LYRICS_SAVE_LRC = "lyrics_save_lrc"
 _KEY_LYRICS_EMBED_TAGS = "lyrics_embed_tags"
+_KEY_LYRICS_MP4_MODE = "lyrics_mp4_mode"
 _KEY_SCENE_SHOW_DISC = "scene_show_disc"
 _KEY_SCENE_AMBIENT_BG = "scene_ambient_bg"
 _KEY_SCENE_RIGHT_OPEN = "scene_right_panel_open"
@@ -64,6 +65,7 @@ _VALID_REPEAT = ("off", "all", "one")
 _VALID_QUEUE_TABS = ("cola", "letra")
 _VALID_QUEUE_MODES = ("push", "overlay")
 _VALID_LYRICS_PROVIDERS = ("lrclib", "local", "off")
+_VALID_LYRICS_MP4_MODES = ("lrc", "plain")
 VALID_THEMES = ("sala", "bermellon", "matcha", "valvula", "glicina", "hielo", "washi")
 _VALID_BG_TEXTURES = ("sei", "none")
 _VALID_LIBRARY_SORT_ORDERS = ("recent", "az", "za")
@@ -564,6 +566,16 @@ def get_lyrics_embed_tags() -> bool:
 def set_lyrics_embed_tags(enabled: bool) -> None:
     """Persiste si las descargas incrustan la letra en tags del audio."""
     _set_bool(_KEY_LYRICS_EMBED_TAGS, enabled)
+
+
+def get_lyrics_mp4_mode() -> str:
+    """Formato de letra embebida en M4A/MP4 ('lrc' o 'plain'; por defecto 'lrc')."""
+    return _get_choice(_KEY_LYRICS_MP4_MODE, "lrc", _VALID_LYRICS_MP4_MODES)
+
+
+def set_lyrics_mp4_mode(mode: str) -> None:
+    """Persiste el formato de letra embebida en M4A/MP4 ('lrc' o 'plain')."""
+    _set_choice(_KEY_LYRICS_MP4_MODE, mode, "lrc", _VALID_LYRICS_MP4_MODES)
 
 
 def get_scene_show_disc() -> bool:

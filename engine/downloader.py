@@ -498,6 +498,7 @@ def _attempt_download(
     lyrics_fetcher: Optional[Callable[[Any], Any]] = None,
     save_lrc: bool = False,
     embed_lyrics: bool = False,
+    mp4_lyrics_mode: str = "lrc",
 ) -> DownloadResult:
     """Ejecuta un intento de descarga con o sin sesión autenticada.
 
@@ -569,6 +570,7 @@ def _attempt_download(
         lyrics_fetcher,
         save_lrc=save_lrc,
         embed_lyrics=embed_lyrics,
+        mp4_lyrics_mode=mp4_lyrics_mode,
     )
     _cleanup_temp_files(temp_stem)
 
@@ -596,6 +598,7 @@ def download_audio(
     lyrics_fetcher: Optional[Callable[[Any], Any]] = None,
     save_lrc: bool = False,
     embed_lyrics: bool = False,
+    mp4_lyrics_mode: str = "lrc",
 ) -> DownloadResult:
     """Descarga el audio de una pista y devuelve la ruta final.
 
@@ -688,6 +691,7 @@ def download_audio(
             lyrics_fetcher=lyrics_fetcher,
             save_lrc=save_lrc,
             embed_lyrics=embed_lyrics,
+            mp4_lyrics_mode=mp4_lyrics_mode,
         )
         if not result.ok and result.code == DOWNLOAD_PAUSED:
             # Reintentar con cookies reiniciaría la descarga: la pausa manda.
@@ -707,6 +711,7 @@ def download_audio(
                 lyrics_fetcher=lyrics_fetcher,
                 save_lrc=save_lrc,
                 embed_lyrics=embed_lyrics,
+                mp4_lyrics_mode=mp4_lyrics_mode,
             )
             if retry.ok:
                 result = retry
@@ -763,6 +768,7 @@ def _apply_playlist_metadata(track: Any, audio_path: Path, artwork: bytes | None
         "artist": artist,
         "album": str(getattr(track, "album", "") or ""),
         "album_artist": album_artist,
+        "genre": str(getattr(track, "genre", "") or ""),
         "track_number": getattr(track, "track_number", "") or "",
         "date": str(getattr(track, "release_date", "") or ""),
         "isrc": str(getattr(track, "isrc", "") or ""),
@@ -790,6 +796,7 @@ def _apply_lyrics(
     *,
     save_lrc: bool,
     embed_lyrics: bool,
+    mp4_lyrics_mode: str = "lrc",
 ) -> None:
     """Guarda .lrc sidecar y/o tags embebidos sin fallar la descarga si no hay letra."""
     if not (save_lrc or embed_lyrics) or lyrics_fetcher is None:
@@ -804,6 +811,8 @@ def _apply_lyrics(
     raw_lines = getattr(lyrics, "lines", None) or []
     plain_text = str(getattr(lyrics, "plain_text", "") or "").strip()
     synced_pairs = [(int(item.time_ms), str(item.text)) for item in raw_lines] if raw_lines else []
+    if not plain_text and synced_pairs:
+        plain_text = "\n".join(txt for _, txt in synced_pairs if txt.strip())
     lrc_text = lyrics.to_lrc() if hasattr(lyrics, "to_lrc") else _format_lrc_pairs(synced_pairs)
 
     if save_lrc and (lrc_text or plain_text):
@@ -828,6 +837,7 @@ def _apply_lyrics(
                 plain_text=plain_text,
                 synced_lines=synced_pairs or None,
                 lrc_text=lrc_text,
+                mp4_lyrics_mode=mp4_lyrics_mode,
             )
         except Exception:
             pass

@@ -149,6 +149,95 @@ class TestLocalAndEmbeddedLyrics(unittest.TestCase):
                 self.assertEqual(read_back["lrc"], "[00:01.00]Synced line")
                 self.assertEqual(read_back["plain"], "Plain text")
 
+    @unittest.skipUnless(HAS_MUTAGEN, "mutagen requerido")
+    def test_id3_lang_xxx_plain_fallback_and_clear(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            mp3 = Path(tmp) / "song.mp3"
+            ID3().save(str(mp3))
+            ok = write_lyrics(
+                str(mp3),
+                plain_text="",
+                synced_lines=[(1000, "Primera"), (2500, "Segunda")],
+            )
+            self.assertTrue(ok)
+            tags = ID3(str(mp3))
+            uslt = tags.getall("USLT")
+            sylt = tags.getall("SYLT")
+            self.assertEqual(len(uslt), 1)
+            self.assertEqual(len(sylt), 1)
+            self.assertEqual(uslt[0].lang, "XXX")
+            self.assertEqual(sylt[0].lang, "XXX")
+            self.assertEqual(uslt[0].text, "Primera\nSegunda")
+
+            cleared = write_lyrics(str(mp3), clear=True)
+            self.assertTrue(cleared)
+            tags_after = ID3(str(mp3))
+            self.assertEqual(tags_after.getall("USLT"), [])
+            self.assertEqual(tags_after.getall("SYLT"), [])
+
+    @unittest.skipUnless(HAS_MUTAGEN, "mutagen requerido")
+    def test_mp4_lyrics_mode_lrc_plain_and_clear(self) -> None:
+        from mutagen.mp4 import MP4
+
+        class FakeMP4(MP4):
+            def __init__(self) -> None:
+                self.tags: dict[str, list[str]] = {}
+                self.saved = False
+
+            def save(self) -> None:
+                self.saved = True
+
+        fake = FakeMP4()
+        with tempfile.TemporaryDirectory() as tmp:
+            m4a = Path(tmp) / "song.m4a"
+            m4a.write_bytes(b"ftypM4A ")
+            with patch("mutagen.File", return_value=fake):
+                ok_lrc = write_lyrics(
+                    str(m4a),
+                    plain_text="Linea 1",
+                    lrc_text="[00:01.00]Linea 1\n",
+                    mp4_lyrics_mode="lrc",
+                )
+                self.assertTrue(ok_lrc)
+                self.assertEqual(fake.tags["©lyr"], ["[00:01.00]Linea 1\n"])
+
+                ok_plain = write_lyrics(
+                    str(m4a),
+                    plain_text="Linea 1",
+                    lrc_text="[00:01.00]Linea 1\n",
+                    mp4_lyrics_mode="plain",
+                )
+                self.assertTrue(ok_plain)
+                self.assertEqual(fake.tags["©lyr"], ["Linea 1"])
+
+                ok_clear = write_lyrics(str(m4a), clear=True)
+                self.assertTrue(ok_clear)
+                self.assertNotIn("©lyr", fake.tags)
+
+    def test_vorbis_flac_clear_lyrics(self) -> None:
+        class FakeVorbisAudio:
+            def __init__(self) -> None:
+                self.tags: dict[str, list[str]] = {
+                    "LYRICS": ["[00:01.00]A"],
+                    "UNSYNCEDLYRICS": ["A"],
+                    "TITLE": ["Keep"],
+                }
+                self.saved = False
+
+            def save(self) -> None:
+                self.saved = True
+
+        fake = FakeVorbisAudio()
+        with tempfile.TemporaryDirectory() as tmp:
+            flac = Path(tmp) / "song.flac"
+            flac.write_bytes(b"fLaC")
+            with patch("mutagen.File", return_value=fake):
+                self.assertTrue(write_lyrics(str(flac), clear=True))
+                self.assertTrue(fake.saved)
+                self.assertNotIn("LYRICS", fake.tags)
+                self.assertNotIn("UNSYNCEDLYRICS", fake.tags)
+                self.assertEqual(fake.tags["TITLE"], ["Keep"])
+
 
 class TestLrclibFetchAndCache(unittest.TestCase):
     def setUp(self) -> None:
@@ -254,6 +343,29 @@ class TestDownloaderOptInLyrics(unittest.TestCase):
                 embed_lyrics=True,
             )
             self.assertFalse(mp3.with_suffix(".lrc").exists())
+
+    def test_apply_lyrics_derives_plain_and_forwards_mp4_mode(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            m4a = Path(tmp) / "song.m4a"
+            m4a.write_bytes(b"ftypM4A ")
+            lyrics = LyricsResult(
+                lines=[LyricLine(1000, "Uno"), LyricLine(2000, "Dos")],
+                plain_text="",
+                synced=True,
+            )
+            with patch("engine.audio_metadata.write_lyrics", return_value=True) as mock_wl:
+                _apply_lyrics(
+                    SimpleNamespace(name="Song", artist="Artist"),
+                    m4a,
+                    lambda _t: lyrics,
+                    save_lrc=False,
+                    embed_lyrics=True,
+                    mp4_lyrics_mode="plain",
+                )
+                mock_wl.assert_called_once()
+                _, kwargs = mock_wl.call_args
+                self.assertEqual(kwargs["plain_text"], "Uno\nDos")
+                self.assertEqual(kwargs["mp4_lyrics_mode"], "plain")
 
 
 if __name__ == "__main__":

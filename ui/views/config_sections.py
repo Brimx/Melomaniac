@@ -473,10 +473,19 @@ def build_descargas_section(view: Any) -> list[ft.Control]:
         value=settings_store.get_lyrics_save_lrc(),
         on_change=lambda e: view._persist_bool(settings_store.set_lyrics_save_lrc, e.control.value),
     )
+    embed_enabled = settings_store.get_lyrics_embed_tags()
     embed_lyrics_sw = app_switch(
-        value=settings_store.get_lyrics_embed_tags(),
-        on_change=lambda e: view._persist_bool(settings_store.set_lyrics_embed_tags, e.control.value),
+        value=embed_enabled,
+        on_change=view._on_embed_lyrics_change,
     )
+    view._mp4_lyrics_dd = organize_dropdown(
+        [("lrc", "Sincronizada (LRC)"), ("plain", "Texto plano (Apple Music)")],
+        settings_store.get_lyrics_mp4_mode(),
+        "Formato M4A",
+        width=210,
+        on_select=view._on_lyrics_mp4_mode_change,
+    )
+    view._mp4_lyrics_dd.disabled = not embed_enabled
 
     archivo_card = cfg_card(
         "Archivo",
@@ -508,6 +517,11 @@ def build_descargas_section(view: Any) -> list[ft.Control]:
                 "Incrustar letra en etiquetas",
                 "Escribe USLT/SYLT (MP3) o LYRICS (FLAC/M4A) dentro del archivo.",
                 embed_lyrics_sw,
+            ),
+            cfg_row(
+                "Formato de letra en M4A",
+                "Sincronizada (LRC) para reproductores modernos; Texto plano para Apple Music/iTunes.",
+                view._mp4_lyrics_dd,
             ),
         ],
     )

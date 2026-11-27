@@ -39,7 +39,13 @@ def build_lyrics_download_options() -> dict:
                 allow_network=True,
             )
 
-        return {"lyrics_fetcher": _fetch, "save_lrc": save_lrc, "embed_lyrics": embed}
+        mp4_lyrics_mode = settings_store.get_lyrics_mp4_mode()
+        return {
+            "lyrics_fetcher": _fetch,
+            "save_lrc": save_lrc,
+            "embed_lyrics": embed,
+            "mp4_lyrics_mode": mp4_lyrics_mode,
+        }
     except Exception:  # noqa: BLE001 - las letras nunca bloquean la cola
         return {}
 
