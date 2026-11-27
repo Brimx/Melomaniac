@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Melomaniac
+GenericName=Gestor y reproductor musical
+Comment=Gestor y reproductor de música para plataformas de streaming y biblioteca local
+Exec=melomaniac %U
+Icon=melomaniac
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+StartupWMClass=Melomaniac

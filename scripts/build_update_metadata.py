@@ -46,6 +46,9 @@ PLATFORMS = {
 # assets completos sin árbol (solo URL, sha256 y tamaño)
 FULL_ASSETS = {
     "linux-x86_64-appimage": "*-x86_64.AppImage",
+    "linux-x86_64-deb": "*-amd64.deb",
+    "linux-x86_64-rpm": "*-x86_64.rpm",
+    "linux-x86_64-pacman": "*-x86_64.pkg.tar.zst",
     "windows-x86_64-setup": "*-windows-x64-Setup.exe",
 }
 

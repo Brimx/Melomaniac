@@ -53,6 +53,16 @@ jobs:
         run: |
           python scripts/build_linux.py --version ${{ env.VERSION }}
 
+      - name: Install nfpm
+        run: |
+          curl -sL https://github.com/goreleaser/nfpm/releases/download/v2.49.0/nfpm_2.49.0_Linux_x86_64.tar.gz \
+            | sudo tar xz -C /usr/local/bin nfpm
+          nfpm --version
+
+      - name: Build system packages (deb, rpm, pacman)
+        run: |
+          python scripts/build_packages.py --tree dist/Melomaniac --version ${{ env.VERSION }} --out-dir dist-release
+
       - name: Upload Linux artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -60,6 +70,9 @@ jobs:
           path: |
             dist-release/*.AppImage
             dist-release/*.tar.gz
+            dist-release/*.deb
+            dist-release/*.rpm
+            dist-release/*.pkg.tar.zst
 
   build-windows:
     name: Build Windows (Setup.exe & portable .zip)
