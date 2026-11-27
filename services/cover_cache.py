@@ -10,6 +10,7 @@ import hashlib
 import json
 import mimetypes
 import os
+import threading
 import time
 from pathlib import Path
 from typing import Optional
@@ -22,6 +23,8 @@ from services.authentication import CONFIG_DIR, ensure_config_dir
 
 CACHE_DIR = CONFIG_DIR / "cover_cache"
 INDEX_JSON = CACHE_DIR / "index.json"
+
+_LOCK = threading.RLock()
 
 # El índice se lee una vez por mtime/tamaño: `cached_path_for_url` se llama por
 # cada miniatura y releer el JSON completo en cada fila es O(n) por fila.
@@ -43,42 +46,54 @@ MIME_EXT = {
 
 def _index_load() -> dict:
     global _INDEX_MEMO
-    path = Path(INDEX_JSON)
-    try:
-        st = path.stat()
-    except OSError:
-        _INDEX_MEMO = None
-        return {}
-    memo = _INDEX_MEMO
-    if (
-        memo is not None
-        and memo[0] == path
-        and memo[1] == st.st_mtime_ns
-        and memo[2] == st.st_size
-    ):
-        return memo[3]
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-        idx = raw if isinstance(raw, dict) else {}
-    except Exception:
-        idx = {}
-    _INDEX_MEMO = (path, st.st_mtime_ns, st.st_size, idx)
-    return idx
+    with _LOCK:
+        path = Path(INDEX_JSON)
+        try:
+            st = path.stat()
+        except OSError:
+            _INDEX_MEMO = None
+            return {}
+        memo = _INDEX_MEMO
+        if (
+            memo is not None
+            and memo[0] == path
+            and memo[1] == st.st_mtime_ns
+            and memo[2] == st.st_size
+        ):
+            return dict(memo[3])
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            idx = raw if isinstance(raw, dict) else {}
+        except Exception:
+            idx = {}
+        _INDEX_MEMO = (path, st.st_mtime_ns, st.st_size, idx)
+        return dict(idx)
 
 
 def _index_save(idx: dict) -> None:
-    ensure_config_dir()
-    CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    tmp = INDEX_JSON.with_suffix(".tmp")
-    try:
-        tmp.write_text(json.dumps(idx, ensure_ascii=False, indent=2), encoding="utf-8")
-        os.replace(tmp, INDEX_JSON)
-    except Exception:
+    global _INDEX_MEMO
+    with _LOCK:
+        ensure_config_dir()
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = INDEX_JSON.with_suffix(".tmp")
         try:
-            if tmp.exists():
-                tmp.unlink()
+            serialized = json.dumps(idx, ensure_ascii=False, indent=2)
+            with open(tmp, "w", encoding="utf-8") as fh:
+                fh.write(serialized)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp, INDEX_JSON)
+            try:
+                st = Path(INDEX_JSON).stat()
+                _INDEX_MEMO = (Path(INDEX_JSON), st.st_mtime_ns, st.st_size, dict(idx))
+            except OSError:
+                _INDEX_MEMO = None
         except Exception:
-            pass
+            try:
+                if tmp.exists():
+                    tmp.unlink()
+            except Exception:
+                pass
 
 
 def _hash_url(url: str) -> str:
@@ -171,13 +186,14 @@ def set_album_cover(album_key: str, local_path: Path | str, *, source: str = "")
     path = Path(local_path)
     if not path.exists():
         return
-    idx = _index_load()
-    idx[_album_index_key(album_key)] = {
-        "local_path": str(path),
-        "source": source,
-        "cached_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-    }
-    _index_save(idx)
+    with _LOCK:
+        idx = _index_load()
+        idx[_album_index_key(album_key)] = {
+            "local_path": str(path),
+            "source": source,
+            "cached_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        }
+        _index_save(idx)
 
 
 def download_image_to(
@@ -259,18 +275,17 @@ def ensure_cached(url: str, session: Optional[requests.Session] = None) -> Optio
     except OSError:
         total = 0
     mime = mimetypes.guess_type(final_path.name)[0] or "image/jpeg"
-    # actualiza índice. Solo se escribe la clave hash: `cached_path_for_url`
-    # sigue aceptando la clave-URL de índices legacy, pero duplicar cada
-    # entrada al escribir duplicaba el tamaño del índice sin ganar lookup.
-    idx = _index_load()
-    idx[h] = {
-        "url": url,
-        "local_path": str(final_path),
-        "mime": mime,
-        "size": total,
-        "cached_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-    }
-    _index_save(idx)
+    # actualiza índice bajo lock para no competir con prune_cover_cache.
+    with _LOCK:
+        idx = _index_load()
+        idx[h] = {
+            "url": url,
+            "local_path": str(final_path),
+            "mime": mime,
+            "size": total,
+            "cached_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        }
+        _index_save(idx)
     return final_path
 
 
@@ -286,70 +301,68 @@ def prune_cover_cache(
     Devuelve la cantidad de entradas eliminadas.
     """
     global _INDEX_MEMO
-    if not CACHE_DIR.exists():
-        return 0
-    idx = dict(_index_load())
-    if not idx:
-        return 0
+    with _LOCK:
+        if not CACHE_DIR.exists():
+            return 0
+        idx = _index_load()
+        if not idx:
+            return 0
 
-    removed = 0
-    live: list[tuple[str, str, Path, int]] = []
-    referenced_paths: set[Path] = set()
+        removed = 0
+        live: list[tuple[str, str, Path, int]] = []
 
-    for key, entry in list(idx.items()):
-        if not isinstance(entry, dict):
+        for key, entry in list(idx.items()):
+            if not isinstance(entry, dict):
+                idx.pop(key, None)
+                removed += 1
+                continue
+            raw_path = entry.get("local_path") or entry.get("path") or ""
+            if not raw_path:
+                idx.pop(key, None)
+                removed += 1
+                continue
+            path = Path(raw_path) if Path(raw_path).is_absolute() else CACHE_DIR / Path(raw_path).name
+            try:
+                st = path.stat()
+            except OSError:
+                idx.pop(key, None)
+                removed += 1
+                continue
+            cached_at = str(entry.get("cached_at") or "")
+            live.append((cached_at, key, path, st.st_size))
+
+        # Ordena de más antiguo a más reciente por cached_at (ISO8601 ordenable).
+        live.sort(key=lambda item: item[0])
+        total_bytes = sum(item[3] for item in live)
+        keep_count = len(live)
+
+        evicted_paths: list[Path] = []
+        for _ts, key, path, size in live:
+            if keep_count <= max_entries and total_bytes <= max_bytes:
+                break
             idx.pop(key, None)
+            keep_count -= 1
+            total_bytes -= size
             removed += 1
-            continue
-        raw_path = entry.get("local_path") or entry.get("path") or ""
-        if not raw_path:
-            idx.pop(key, None)
-            removed += 1
-            continue
-        path = Path(raw_path) if Path(raw_path).is_absolute() else CACHE_DIR / Path(raw_path).name
-        try:
-            st = path.stat()
-        except OSError:
-            idx.pop(key, None)
-            removed += 1
-            continue
-        cached_at = str(entry.get("cached_at") or "")
-        live.append((cached_at, key, path, st.st_size))
-        referenced_paths.add(path)
+            evicted_paths.append(path)
 
-    # Ordena de más antiguo a más reciente por cached_at (ISO8601 ordenable).
-    live.sort(key=lambda item: item[0])
-    total_bytes = sum(item[3] for item in live)
-    keep_count = len(live)
+        if evicted_paths:
+            still_referenced = set()
+            for entry in idx.values():
+                if isinstance(entry, dict):
+                    rp = entry.get("local_path") or entry.get("path") or ""
+                    if rp:
+                        still_referenced.add(
+                            Path(rp) if Path(rp).is_absolute() else CACHE_DIR / Path(rp).name
+                        )
+            for path in evicted_paths:
+                if path not in still_referenced:
+                    try:
+                        path.unlink(missing_ok=True)
+                    except OSError:
+                        pass
 
-    evicted_paths: list[Path] = []
-    for _ts, key, path, size in live:
-        if keep_count <= max_entries and total_bytes <= max_bytes:
-            break
-        idx.pop(key, None)
-        keep_count -= 1
-        total_bytes -= size
-        removed += 1
-        evicted_paths.append(path)
-
-    if evicted_paths:
-        still_referenced = set()
-        for entry in idx.values():
-            if isinstance(entry, dict):
-                rp = entry.get("local_path") or entry.get("path") or ""
-                if rp:
-                    still_referenced.add(
-                        Path(rp) if Path(rp).is_absolute() else CACHE_DIR / Path(rp).name
-                    )
-        for path in evicted_paths:
-            if path not in still_referenced:
-                try:
-                    path.unlink(missing_ok=True)
-                except OSError:
-                    pass
-
-    if removed > 0:
-        _index_save(idx)
-        _INDEX_MEMO = None
-        _DATA_URI_MEMO.clear()
-    return removed
+        if removed > 0:
+            _index_save(idx)
+            _DATA_URI_MEMO.clear()
+        return removed

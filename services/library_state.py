@@ -434,6 +434,12 @@ class LibraryState:
             snap.error = ""
             self._snapshots[platform] = snap
             save_library(self._snapshots)
+            try:
+                from services import favorites_store
+
+                favorites_store.refresh_favorite_playlists(items)
+            except Exception:
+                pass
         except RateLimitError as e:
             # conserva catálogo válido y marca STALE
             snap.error = f"Rate limit {e.retry_after}s"

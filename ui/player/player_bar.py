@@ -337,13 +337,21 @@ class PlayerBar(ft.Container):
                 cur,
                 source_path="" if getattr(cur, "is_stream", False) else (cur.path or ""),
             )
+        except Exception as exc:
+            try:
+                notify(self._page_ref, f"No se pudo actualizar Favoritos: {exc}", kind="err")
+            except Exception:
+                pass
+            self._sync_ui()
+            return
+        self._sync_ui()
+        try:
             notify(
                 self._page_ref,
                 f"Añadida a Favoritos: {cur.title}" if marked else f"Quitada de Favoritos: {cur.title}",
             )
         except Exception:
-            return
-        self._sync_ui()
+            pass
 
     def seek_to(self, target_ms: int) -> None:
         """Salta a ``target_ms`` si hay pista cargada con duración conocida."""

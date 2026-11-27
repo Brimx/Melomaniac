@@ -46,8 +46,7 @@ from services.circuit_breaker import CircuitBreaker
 from ui.setup.auth_manager import AuthManager
 from ui.theme.fonts import FONT_TEXT, build_font_registry
 from ui.shell.main_ui import PlaylistManagerUI
-from ui.theme.tokens import BG_LIST, ACCENT, BG_SURFACE, TEXT_PRIMARY
-from ui.components.widgets import build_input_decoration_theme
+from ui.theme.tokens import BG_LIST
 
 # Fuentes locales (IBM Plex Sans variable)
 ASSETS_DIR = Path(__file__).resolve().parent / "resources"
@@ -177,8 +176,8 @@ async def main(page: ft.Page) -> None:
             try:
                 from services.cover_cache import prune_cover_cache
                 await asyncio.to_thread(prune_cover_cache)
-            except Exception:
-                pass
+            except Exception as exc:
+                state.log(f"[WARN] Poda de caché de portadas falló: {exc}")
 
         page.run_task(_bg_prune_cover_cache)
         # inyección tardía library_state -> service (respeta capas)

@@ -32,21 +32,29 @@ def _summary_to_dict(s: PlaylistSummary) -> dict:
     }
 
 
+def _safe_int(val, default: int = 0) -> int:
+    try:
+        return int(val)
+    except (TypeError, ValueError):
+        return default
+
+
 def _summary_from_dict(d: dict, platform_fallback: str = "") -> PlaylistSummary:
+    raw_tc = d.get("track_count")
+    if raw_tc is not None:
+        track_count: int | None = _safe_int(raw_tc, 0)
+    else:
+        track_count = None if "track_count" in d else 0
     return PlaylistSummary(
         platform=d.get("platform") or platform_fallback,
         id=str(d.get("id") or ""),
         name=str(d.get("name") or "Playlist"),
         description=str(d.get("description") or ""),
-        track_count=(
-            int(d["track_count"])
-            if d.get("track_count") is not None
-            else (None if "track_count" in d else 0)
-        ),
+        track_count=track_count,
         cover_urls=list(d.get("cover_urls") or ([d["cover_url"]] if d.get("cover_url") else [])),
         external_url=str(d.get("external_url") or d.get("url") or ""),
         synced_at=str(d.get("synced_at") or ""),
-        total_duration_ms=max(0, int(d.get("total_duration_ms") or 0)),
+        total_duration_ms=max(0, _safe_int(d.get("total_duration_ms") or 0, 0)),
     )
 
 

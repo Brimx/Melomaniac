@@ -111,15 +111,24 @@ class LibraryView(ft.Container):
         self.library_state.subscribe(lambda: self._refresh())
         if self.app_state is not None and hasattr(self.app_state, "subscribe"):
             self.app_state.subscribe(self._on_app_state_changed)
+        self._on_fav_changed = self._refresh
         try:
             from services import favorites_store
-            favorites_store.subscribe(lambda: self._refresh())
+            favorites_store.subscribe(self._on_fav_changed)
         except Exception:
             pass
         if self._platform and self._platform != LOCAL_LIBRARY_LABEL:
             self.library_state.select_platform(self._platform)
         else:
             self._refresh()
+
+    def dispose(self) -> None:
+        """Libera suscripciones globales para evitar fugas al reconstruir la vista."""
+        try:
+            from services import favorites_store
+            favorites_store.unsubscribe(self._on_fav_changed)
+        except Exception:
+            pass
 
     def _build(self) -> None:
         # selector plataforma (tab_underline compacto)
@@ -456,11 +465,12 @@ class LibraryView(ft.Container):
             out = [s for s in out if q in str(getattr(s, "name", "") or "").casefold()]
         if "fav" in self._active_filters:
             from services import favorites_store
+            fav_keys = favorites_store.favorite_playlist_keys()
             out = [
                 s for s in out
-                if favorites_store.is_favorite_playlist(
+                if favorites_store.playlist_favorite_key(
                     getattr(s, "platform", ""), getattr(s, "id", "")
-                )
+                ) in fav_keys
             ]
         if "any" in self._active_filters:
             out = [s for s in out if (getattr(s, "track_count", None) or 0) > 0]
@@ -586,11 +596,18 @@ class LibraryView(ft.Container):
         subtitle_line2: str | None = None,
         on_save_manifest=None,
         on_remove_manifest=None,
+        fav_keys: set[tuple[str, str]] | None = None,
     ) -> ft.Container:
         """Envuelve la tarjeta con ancho fijo (160 px) para reflow sin resize."""
         from services import favorites_store
 
-        is_fav = favorites_store.is_favorite_playlist(summary.platform, summary.id)
+        if fav_keys is not None:
+            is_fav = (
+                favorites_store.playlist_favorite_key(summary.platform, summary.id)
+                in fav_keys
+            )
+        else:
+            is_fav = favorites_store.is_favorite_playlist(summary.platform, summary.id)
         card = PlaylistCard(
             summary,
             state=state,
@@ -960,12 +977,16 @@ class LibraryView(ft.Container):
         self._result_count_text.value = (
             f"{len(filtered)} resultado" if len(filtered) == 1 else f"{len(filtered)} resultados"
         )
+        from services import favorites_store
+
+        fav_keys = favorites_store.favorite_playlist_keys()
         can_save = hasattr(self.library_state, "import_summary_as_manifest")
         self._grid_row.controls = [
             self._wrap_card(
                 summ,
                 state,
                 on_save_manifest=(lambda _e, s=summ: self._save_remote_as_manifest(s)) if can_save else None,
+                fav_keys=fav_keys,
             )
             for summ in filtered
         ]
@@ -988,6 +1009,7 @@ class LibraryView(ft.Container):
                                 summ,
                                 state,
                                 on_save_manifest=(lambda _e, s=summ: self._save_remote_as_manifest(s)) if can_save else None,
+                                fav_keys=fav_keys,
                             )
                             for summ in recents
                         ],
@@ -1052,6 +1074,9 @@ class LibraryView(ft.Container):
         f_dl = self._filter_and_sort_items(downloaded, is_local=True)
         f_folders = self._filter_and_sort_items(folders, is_local=True)
 
+        from services import favorites_store
+
+        fav_keys = favorites_store.favorite_playlist_keys()
         playlist_cards: list[ft.Control] = [
             self._wrap_card(
                 summ,
@@ -1059,6 +1084,7 @@ class LibraryView(ft.Container):
                 obi_label="IMPORTADA",
                 subtitle_line2="Importada · sin audio",
                 on_remove_manifest=lambda _e, s=summ: self._remove_manifest(s),
+                fav_keys=fav_keys,
             )
             for summ in f_imp
         ] + [
@@ -1075,6 +1101,7 @@ class LibraryView(ft.Container):
                     if hasattr(self.library_state, "remove_downloaded_playlist")
                     else None
                 ),
+                fav_keys=fav_keys,
             )
             for summ in f_dl
         ]
@@ -1085,6 +1112,7 @@ class LibraryView(ft.Container):
                 LibraryLoadState.READY,
                 obi_label="LOCAL",
                 subtitle_line2="Carpeta local",
+                fav_keys=fav_keys,
             )
             for summ in f_folders
         ]

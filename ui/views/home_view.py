@@ -165,6 +165,14 @@ class HomeView(ft.Container):
         self.set_library_state(self.library_state)
         self.set_player_bar(self.player_bar)
 
+    def dispose(self) -> None:
+        """Libera suscripciones globales para evitar fugas al reconstruir la vista."""
+        try:
+            from services import favorites_store
+            favorites_store.unsubscribe(self._on_external_change)
+        except Exception:
+            pass
+
     def set_library_state(self, library_state: Any) -> None:
         if library_state is self._subscribed_lib:
             return
