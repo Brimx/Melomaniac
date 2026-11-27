@@ -58,6 +58,7 @@ from ui.theme.tokens import (
     FS_META, RADIUS_NONE, RADIUS_SHARP, RADIUS_SM, HANKO, BG_INSET,
     SPACE_0, SPACE_1, SPACE_2, SPACE_3, SPACE_5,
     MOTION_HOVER_MS, MOTION_PRESS_MS,
+    reload_theme_live,
 )
 
 FONT = FONT_TEXT
@@ -155,8 +156,33 @@ def limit_label(shown: int, total: int) -> str:
     )
 
 
-def scaled_font_size(base_size: int | float, *, font_scale: int | None = None) -> int | float:
-    """Escala ``base_size`` según ``font_scale`` (90–130 %) preservando jerarquía."""
+def ui_scale_factor(ui_scale: int | None = None) -> float:
+    """Factor de escala general de interfaz (0.80–1.50) desde ``ui_scale``."""
+    if ui_scale is None:
+        try:
+            from services import settings_store
+            ui_scale = settings_store.get_ui_scale()
+        except Exception:
+            ui_scale = 100
+    return max(0.8, min(1.5, float(ui_scale) / 100.0))
+
+
+def scaled_height(base_height: int | float | None, *, ui_scale: int | None = None) -> int | float | None:
+    """Escala una altura base de control según ``ui_scale`` (80–150 %)."""
+    if base_height is None:
+        return None
+    factor = ui_scale_factor(ui_scale)
+    if factor == 1.0:
+        return base_height
+    return max(24, int(round(float(base_height) * factor)))
+
+
+def scaled_font_size(
+    base_size: int | float,
+    *,
+    font_scale: int | None = None,
+) -> int | float:
+    """Escala ``base_size`` según ``font_scale`` (90–130 %), independiente de ``ui_scale``."""
     if font_scale is None:
         try:
             from services import settings_store
@@ -167,8 +193,8 @@ def scaled_font_size(base_size: int | float, *, font_scale: int | None = None) -
         return base_size
     from ui.theme.tokens import FS_BODY, FS_SM
 
-    factor = max(0.8, min(1.5, float(font_scale) / 100.0))
-    scaled = round(float(base_size) * factor, 1)
+    font_factor = max(0.8, min(1.5, float(font_scale) / 100.0))
+    scaled = round(float(base_size) * font_factor, 1)
     if base_size <= FS_META:
         floor = float(FS_META)
     elif base_size <= FS_SM:
@@ -264,8 +290,17 @@ def input_border(
     }
 
 
-def build_input_decoration_theme(*, enhanced_focus: bool = False) -> ft.InputDecorationTheme:
+def build_input_decoration_theme(
+    *,
+    enhanced_focus: bool = False,
+    ui_scale: int | None = None,
+    font_scale: int | None = None,
+) -> ft.InputDecorationTheme:
     """Tema centralizado OLED para TextField/Dropdown (usado en app.py)."""
+    ui_factor = ui_scale_factor(ui_scale)
+    pad_h = max(8, int(round(12 * ui_factor)))
+    pad_v = max(4, int(round(8 * ui_factor)))
+    meta_sz = scaled_font_size(FS_META, font_scale=font_scale)
     return ft.InputDecorationTheme(
         border=input_border(
             BORDER_LIGHT,
@@ -277,10 +312,10 @@ def build_input_decoration_theme(*, enhanced_focus: bool = False) -> ft.InputDec
         filled=True,
         fill_color=BG_INPUT,
         dense=True,
-        content_padding=ft.Padding.symmetric(horizontal=12, vertical=8),
-        hint_style=ft.TextStyle(color=TEXT_MUTED, size=FS_META),
-        label_style=ft.TextStyle(color=TEXT_MUTED, size=FS_META, font_family=FONT_HEADLINE),
-        floating_label_style=ft.TextStyle(color=ACCENT, size=FS_META, font_family=FONT_HEADLINE),
+        content_padding=ft.Padding.symmetric(horizontal=pad_h, vertical=pad_v),
+        hint_style=ft.TextStyle(color=TEXT_MUTED, size=meta_sz),
+        label_style=ft.TextStyle(color=TEXT_MUTED, size=meta_sz, font_family=FONT_HEADLINE),
+        floating_label_style=ft.TextStyle(color=ACCENT, size=meta_sz, font_family=FONT_HEADLINE),
     )
 
 
@@ -309,7 +344,11 @@ def build_accessibility_theme() -> ft.Theme:
         focus_color=ft.Colors.with_opacity(0.32, ACCENT) if enhanced_focus else None,
         visual_density=density,
         material_tap_target_size=ft.MaterialTapTargetSize.SHRINK_WRAP,
-        input_decoration_theme=build_input_decoration_theme(enhanced_focus=enhanced_focus),
+        input_decoration_theme=build_input_decoration_theme(
+            enhanced_focus=enhanced_focus,
+            ui_scale=ui_scale,
+            font_scale=font_scale,
+        ),
         text_theme=ft.TextTheme(
             display_small=ft.TextStyle(size=_scaled(FS_DISPLAY), font_family=FONT_HEADLINE),
             headline_medium=ft.TextStyle(size=_scaled(FS_PAGE), font_family=FONT_HEADLINE),
@@ -329,8 +368,8 @@ def build_accessibility_theme() -> ft.Theme:
     )
 
 
-def _rescale_control_tree(roots: list[Any], font_scale: int) -> int:
-    """Reescala en vivo todos los controles ``app_text`` montados en el árbol."""
+def _rescale_control_tree(roots: list[Any], font_scale: int, ui_scale: int = 100) -> int:
+    """Reescala en vivo texto y alturas base de controles montados en el árbol."""
     updated = 0
     seen: set[int] = set()
     stack: list[Any] = list(roots)
@@ -348,6 +387,12 @@ def _rescale_control_tree(roots: list[Any], font_scale: int) -> int:
             if node.size != new_sz:
                 node.size = new_sz
                 updated += 1
+        base_h = getattr(node, "_base_height", None)
+        if base_h is not None and hasattr(node, "height"):
+            new_h = scaled_height(base_h, ui_scale=ui_scale)
+            if node.height != new_h:
+                node.height = new_h
+                updated += 1
         child = getattr(node, "content", None)
         if child is not None:
             stack.append(child)
@@ -364,7 +409,7 @@ def _rescale_control_tree(roots: list[Any], font_scale: int) -> int:
 
 
 def apply_accessibility_theme(page: ft.Page | None) -> None:
-    """Reaplica el tema de accesibilidad y la escala de texto en vivo sobre ``page``."""
+    """Reaplica el tema de accesibilidad y las escalas de interfaz/texto en vivo sobre ``page``."""
     if page is None:
         return
     from services import settings_store
@@ -378,7 +423,11 @@ def apply_accessibility_theme(page: ft.Page | None) -> None:
     if isinstance(getattr(page, "overlay", None), list):
         roots.extend(page.overlay)
     if roots:
-        _rescale_control_tree(roots, settings_store.get_font_scale())
+        _rescale_control_tree(
+            roots,
+            settings_store.get_font_scale(),
+            settings_store.get_ui_scale(),
+        )
     safe_update(page)
 
 
@@ -772,9 +821,10 @@ def _primary_btn(
         es suficientemente rápida para sentirse responsiva sin ser abrupta.
     """
     is_glyph = bool(icon and len(icon) == 1 and ord(icon) >= 0xE000)
+    lbl = app_text(text, size=13, color=ON_ACCENT, font_family=FONT_HEADLINE, opacity=1.0)
     if is_glyph:
         btn_content = ft.Row(
-            [app_icon(icon, size=18, color=ON_ACCENT), ft.Text(text, opacity=1.0, font_family=FONT_HEADLINE)],
+            [app_icon(icon, size=18, color=ON_ACCENT), lbl],
             alignment=ft.MainAxisAlignment.CENTER,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
             tight=True,
@@ -782,11 +832,12 @@ def _primary_btn(
         )
         btn_icon = None
     else:
-        btn_content = ft.Text(text, opacity=1.0, font_family=FONT_HEADLINE)
+        btn_content = lbl
         btn_icon = icon
 
-    pad_v = 6 if (height and height <= 34) else 12
-    return ft.Button(
+    pad_v = SPACE_0 if (height is not None and height <= 42) else SPACE_3
+    eff_height = scaled_height(height) if height is not None else None
+    btn = ft.Button(
         content=btn_content,
         icon=btn_icon,
         on_click=on_click,
@@ -811,9 +862,12 @@ def _primary_btn(
             animation_duration=MOTION_PRESS_MS,
         ),
         width=width,
-        height=height,
+        height=eff_height,
         disabled=disabled,
     )
+    if height is not None:
+        btn._base_height = height
+    return btn
 
 
 def _ghost_btn(text: str, icon: str | None, on_click, width=None, height=None, disabled: bool = False) -> ft.OutlinedButton:
@@ -851,9 +905,10 @@ def _ghost_btn(text: str, icon: str | None, on_click, width=None, height=None, d
         feedback claro sin ser intrusivo.
     """
     is_glyph = bool(icon and len(icon) == 1 and ord(icon) >= 0xE000)
+    lbl = app_text(text, size=13, color=TEXT_MUTED, font_family=FONT_HEADLINE, opacity=1.0)
     if is_glyph:
         btn_content = ft.Row(
-            [app_icon(icon, size=18, color=TEXT_MUTED), ft.Text(text, opacity=1.0, font_family=FONT_HEADLINE)],
+            [app_icon(icon, size=18, color=TEXT_MUTED), lbl],
             alignment=ft.MainAxisAlignment.CENTER,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
             tight=True,
@@ -861,11 +916,12 @@ def _ghost_btn(text: str, icon: str | None, on_click, width=None, height=None, d
         )
         btn_icon = None
     else:
-        btn_content = ft.Text(text, opacity=1.0, font_family=FONT_HEADLINE)
+        btn_content = lbl
         btn_icon = icon
 
-    pad_v = 6 if (height and height <= 34) else 12
-    return ft.OutlinedButton(
+    pad_v = SPACE_0 if (height is not None and height <= 42) else SPACE_3
+    eff_height = scaled_height(height) if height is not None else None
+    btn = ft.OutlinedButton(
         content=btn_content,
         icon=btn_icon,
         on_click=on_click,
@@ -884,8 +940,11 @@ def _ghost_btn(text: str, icon: str | None, on_click, width=None, height=None, d
             animation_duration=MOTION_PRESS_MS,
         ),
         width=width,
-        height=height,
+        height=eff_height,
     )
+    if height is not None:
+        btn._base_height = height
+    return btn
 
 
 def set_button_text(btn: ft.Control | None, text: str, *, icon: str | None = None) -> None:
@@ -1352,18 +1411,20 @@ class SegmentedToggle(ft.Container):
         self._text_size = text_size
         self._item_controls: dict[str, tuple[ft.Container, ft.Text]] = {}
         self._expand_items = bool(expand)
+        eff_height = int(scaled_height(height) or height)
 
         row_controls: list[ft.Control] = []
         for idx, (key, label) in enumerate(self._options):
-            txt = ft.Text(
+            txt = app_text(
                 label,
                 size=text_size,
+                color=TEXT_MUTED,
                 font_family=FONT_HEADLINE,
                 no_wrap=True,
             )
             seg = ft.Container(
                 content=txt,
-                height=height - 2,
+                height=eff_height - 2,
                 padding=ft.Padding.symmetric(horizontal=SPACE_3),
                 alignment=ft.Alignment.CENTER,
                 border_radius=RADIUS_NONE,
@@ -1372,9 +1433,10 @@ class SegmentedToggle(ft.Container):
                 animate=ft.Animation(MOTION_HOVER_MS, ft.AnimationCurve.EASE_OUT),
                 on_click=lambda _e, k=key: self._select(k, emit=True),
             )
+            seg._base_height = max(24, height - 2)
             self._item_controls[key] = (seg, txt)
             if idx > 0:
-                row_controls.append(ft.Container(width=1, height=height - 8, bgcolor=BORDER_MUTED))
+                row_controls.append(ft.Container(width=1, height=max(16, eff_height - 8), bgcolor=BORDER_MUTED))
             row_controls.append(seg)
 
         super().__init__(
@@ -1384,13 +1446,14 @@ class SegmentedToggle(ft.Container):
                 tight=not self._expand_items,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
-            height=height,
-            bgcolor=BG_SURFACE,
+            height=eff_height,
+            bgcolor=BG_INSET,
             border=ft.Border.all(0.8, BORDER_CONTROL),
             border_radius=RADIUS_SHARP,
             clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
             expand=expand,
         )
+        self._base_height = height
         self._apply_styles()
 
     @property
@@ -1416,8 +1479,12 @@ class SegmentedToggle(ft.Container):
     def _apply_styles(self) -> None:
         for key, (seg, txt) in self._item_controls.items():
             active = key == self._value
-            seg.bgcolor = ACCENT if active else ft.Colors.TRANSPARENT
-            txt.color = ON_ACCENT if active else TEXT_MUTED
+            seg.bgcolor = ACCENT_HALO if active else ft.Colors.TRANSPARENT
+            seg.border = ft.Border.only(
+                bottom=ft.BorderSide(2, ACCENT if active else ft.Colors.TRANSPARENT),
+            )
+            txt.color = TEXT_PRIMARY if active else TEXT_MUTED
+            txt.font_family = FONT_HEADLINE_BOLD if active else FONT_HEADLINE
 
     def _select(self, key: str, *, emit: bool) -> None:
         if key not in self._item_controls:
@@ -1431,6 +1498,26 @@ class SegmentedToggle(ft.Container):
                 self._on_change_cb(SimpleNamespace(control=self))
 
 
+def app_segmented_control(
+    options: Sequence[tuple[str, str]],
+    selected: str,
+    on_change: Callable | None = None,
+    *,
+    height: int = 34,
+    expand: bool = False,
+    text_size: int = 11,
+) -> SegmentedToggle:
+    """Control segmentado canónico (``RADIUS_SHARP``, ``BG_INSET``, sin pills Material)."""
+    return SegmentedToggle(
+        options,
+        selected,
+        on_change=on_change,
+        height=height,
+        expand=expand,
+        text_size=text_size,
+    )
+
+
 def app_segmented_toggle(
     options: Sequence[tuple[str, str]],
     value: str,
@@ -1440,8 +1527,8 @@ def app_segmented_toggle(
     expand: bool = False,
     text_size: int = 11,
 ) -> SegmentedToggle:
-    """Crea un control segmentado afilado (``RADIUS_SHARP``) sin estilo pill Material."""
-    return SegmentedToggle(
+    """Alias compatible de ``app_segmented_control``."""
+    return app_segmented_control(
         options,
         value,
         on_change=on_change,

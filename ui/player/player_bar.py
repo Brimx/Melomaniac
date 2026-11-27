@@ -363,6 +363,7 @@ class PlayerBar(ft.Container):
         else:
             self._pending_seek_ms = None
         self._position_ms = clamped
+        self._crossfade_triggered = False
         self._call_audio("seek", clamped)
         self._update_progress_visual(clamped)
         self._persist_playback_state()
@@ -1015,6 +1016,7 @@ class PlayerBar(ft.Container):
         self._position_ms = pos_ms
         self._pending_seek_ms = pos_ms
         self._duration_ms = dur_ms
+        self._crossfade_triggered = False
         self._audio_state = fta.AudioState.PAUSED
         self._ensure_audio(None if cur.is_stream else os.path.abspath(cur.path))
         self._sync_ui()
@@ -1064,6 +1066,7 @@ class PlayerBar(ft.Container):
         self._load_and_play_current(seek_ms=seek_ms, _is_retry=is_retry)
 
     def _load_and_play_current(self, *, seek_ms: int = 0, _is_retry: bool = False) -> None:
+        self._crossfade_triggered = False
         self._stream_req_seq += 1
         req_seq = self._stream_req_seq
         if not _is_retry:
@@ -1270,6 +1273,7 @@ class PlayerBar(ft.Container):
             return
         self._stream_req_seq += 1
         if self._position_ms > PlayQueue.RESTART_THRESHOLD_MS and self.queue.current is not None:
+            self._crossfade_triggered = False
             self._position_ms = 0
             if self._audio_state == fta.AudioState.PAUSED and self._pending_seek_ms is not None:
                 self._pending_seek_ms = 0
@@ -1295,6 +1299,7 @@ class PlayerBar(ft.Container):
         target = self.queue.prev(elapsed_ms=self._position_ms)
         if target is not None:
             if target is prev_cur:
+                self._crossfade_triggered = False
                 self._position_ms = 0
                 if self._audio_state == fta.AudioState.PAUSED and self._pending_seek_ms is not None:
                     self._pending_seek_ms = 0
@@ -1409,6 +1414,7 @@ class PlayerBar(ft.Container):
         else:
             self._pending_seek_ms = None
         self._position_ms = target_ms
+        self._crossfade_triggered = False
         self._call_audio("seek", target_ms)
         self._update_progress_visual(target_ms)
         self._persist_playback_state()
@@ -1439,6 +1445,7 @@ class PlayerBar(ft.Container):
         else:
             self._pending_seek_ms = None
         self._position_ms = target_ms
+        self._crossfade_triggered = False
         self._progress_fill.animate = ft.Animation(
             PLAYER_PROGRESS_ANIM_MS, ft.AnimationCurve.EASE_IN_OUT
         )
@@ -1578,6 +1585,7 @@ class PlayerBar(ft.Container):
         if state == fta.AudioState.COMPLETED:
             self._expected_playing_stream = None
             if self.queue.repeat == RepeatMode.ONE and self.queue.current is not None:
+                self._crossfade_triggered = False
                 self._position_ms = 0
                 self._audio_state = fta.AudioState.PLAYING
                 self._call_audio("play", 0)

@@ -21,6 +21,7 @@ from ui.components.widgets import (
     _ghost_btn,
     _primary_btn,
     AppSwitch,
+    app_segmented_control,
     app_switch,
     app_text,
     kicker,
@@ -32,9 +33,12 @@ from ui.shell.keymap import SHORTCUTS
 from ui.theme.fonts import FONT_HEADLINE, FONT_HEADLINE_BOLD, FONT_TEXT, mono_family
 from ui.theme.icons import PIcons, app_icon, app_icon_button
 from ui.theme.tokens import (
+    _BASE_THEME_TOKENS,
     ACCENT,
+    ACCENT_HALO,
     BG_DEEP,
     BG_HOVER,
+    BG_INSET,
     BG_LIST,
     BG_PANEL,
     BG_SURFACE,
@@ -44,6 +48,7 @@ from ui.theme.tokens import (
     BORDER_ROW,
     ERROR_COL,
     FS_META,
+    MOTION_HOVER_MS,
     MOTION_PANEL_MS,
     RADIUS_SHARP,
     RADIUS_SM,
@@ -79,7 +84,12 @@ THEMES: tuple[dict[str, Any], ...] = (
         "id": "sala",
         "name": "Sala de escucha",
         "note": "Índigo sobre negro. El original.",
-        "sw": (BG_DEEP, BG_LIST, ACCENT, TEXT_PRIMARY),
+        "sw": (
+            _BASE_THEME_TOKENS["BG_DEEP"],
+            _BASE_THEME_TOKENS["BG_LIST"],
+            _BASE_THEME_TOKENS["ACCENT"],
+            _BASE_THEME_TOKENS["TEXT_PRIMARY"],
+        ),
     },
     {
         "id": "bermellon",
@@ -320,16 +330,9 @@ def build_reproduccion_section(view: Any) -> list[ft.Control]:
         value=settings_store.get_lyrics_enabled(),
         on_change=lambda e: view._persist_bool(settings_store.set_lyrics_enabled, e.control.value),
     )
-    prov_seg = ft.SegmentedButton(
-        selected=[settings_store.get_lyrics_provider()],
-        allow_multiple_selection=False,
-        allow_empty_selection=False,
-        show_selected_icon=False,
-        segments=[
-            ft.Segment(value="lrclib", label="LRCLIB"),
-            ft.Segment(value="local", label="Solo local"),
-            ft.Segment(value="off", label="Apagado"),
-        ],
+    prov_seg = app_segmented_control(
+        [("lrclib", "LRCLIB"), ("local", "Solo local"), ("off", "Apagado")],
+        settings_store.get_lyrics_provider(),
         on_change=view._on_lyrics_provider_change,
     )
     disc_sw = app_switch(
@@ -393,8 +396,8 @@ def build_reproduccion_section(view: Any) -> list[ft.Control]:
         "",
         [
             cfg_row(
-                "Volumen inicial",
-                "Ajusta el nivel de salida del reproductor integrado.",
+                "Volumen de reproducción",
+                "Ajusta en vivo el nivel de salida del reproductor integrado.",
                 ft.Row(controls=[vol_slider, view._vol_label], spacing=SPACE_2, vertical_alignment=ft.CrossAxisAlignment.CENTER),
             ),
             cfg_row(
@@ -746,23 +749,40 @@ def build_accesibilidad_section(view: Any) -> list[ft.Control]:
 
 
 def build_apariencia_section(view: Any) -> list[ft.Control]:
-    """RadioGroup de temas con muestras estáticas, textura, enlace a movimiento y Próximamente."""
-    current_theme = settings_store.get_theme()
+    """Selector de temas con muestras, aplicación en vivo, textura y enlace a movimiento."""
+    active_theme = settings_store.get_theme()
+    selected_theme = getattr(view, "_selected_theme_id", None) or active_theme
     theme_tiles: list[ft.Control] = []
     view._theme_tiles = {}
     for th in THEMES:
-        is_implemented = th["id"] in ("sala", "bermellon", "matcha", "valvula", "glicina", "hielo")
+        tid = th["id"]
+        is_implemented = tid in ("sala", "bermellon", "matcha", "valvula", "glicina", "hielo")
+        is_selected = tid == selected_theme
+        is_active = tid == active_theme
+        header_controls: list[ft.Control] = [
+            ft.Radio(
+                value=tid,
+                label="",
+                active_color=ACCENT,
+                disabled=not is_implemented,
+            ),
+            app_text(
+                th["name"],
+                size=13,
+                color=TEXT_PRIMARY if is_implemented else TEXT_MUTED,
+                font_family=FONT_HEADLINE_BOLD,
+                expand=True,
+                no_wrap=True,
+                overflow=ft.TextOverflow.ELLIPSIS,
+            ),
+        ]
+        if is_active:
+            header_controls.append(status_chip("Activo", kind="accent"))
         tile_controls: list[ft.Control] = [
             ft.Row(
-                controls=[
-                    ft.Radio(
-                        value=th["id"],
-                        label=th["name"],
-                        active_color=ACCENT,
-                        disabled=not is_implemented,
-                    ),
-                ],
+                controls=header_controls,
                 spacing=SPACE_1,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
         ]
         if is_implemented:
@@ -770,8 +790,8 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
                 ft.Row(
                     controls=[
                         ft.Container(
-                            width=14, height=14, bgcolor=col,
-                            border=ft.Border.all(0.6, BORDER_LIGHT), border_radius=RADIUS_SHARP,
+                            width=16, height=16, bgcolor=col,
+                            border=ft.Border.all(0.8, BORDER_LIGHT), border_radius=RADIUS_SHARP,
                         )
                         for col in th["sw"]
                     ],
@@ -784,42 +804,56 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
             app_text(th["note"], size=FS_META, color=TEXT_MUTED, font_family=FONT_TEXT, max_lines=2)
         )
         tile = ft.Container(
-            width=220,
-            bgcolor=BG_LIST,
+            width=226,
+            bgcolor=ACCENT_HALO if (is_selected and is_implemented) else BG_INSET,
             border=ft.Border.all(
-                0.8,
-                ACCENT if th["id"] == current_theme else (BORDER_CONTROL if is_implemented else BORDER_MUTED),
+                1.5 if (is_selected and is_implemented) else 0.8,
+                ACCENT if (is_selected and is_implemented) else (BORDER_CONTROL if is_implemented else BORDER_MUTED),
             ),
             border_radius=RADIUS_SHARP,
-            padding=ft.Padding.symmetric(horizontal=10, vertical=10),
+            padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_2),
             opacity=1.0 if is_implemented else 0.65,
+            ink=is_implemented,
+            animate=ft.Animation(MOTION_HOVER_MS, ft.AnimationCurve.EASE_OUT),
+            on_click=(lambda _e, t=tid: view._on_theme_change(theme_id=t)) if is_implemented else None,
             content=ft.Column(controls=tile_controls, spacing=SPACE_2),
         )
         theme_tiles.append(tile)
-        view._theme_tiles[th["id"]] = tile
+        view._theme_tiles[tid] = tile
 
     view._theme_group = ft.RadioGroup(
-        value=current_theme,
+        value=selected_theme,
         on_change=view._on_theme_change,
         content=ft.Row(controls=theme_tiles, wrap=True, spacing=SPACE_3, run_spacing=SPACE_3),
     )
 
-    tema_card = cfg_card(
-        "Tema",
-        "Los seis temas oscuros están activos (el cambio aplica al reiniciar); Washi queda pendiente.",
-        [view._theme_group],
+    active_name = next((th["name"] for th in THEMES if th["id"] == active_theme), active_theme)
+    view._theme_apply_note = app_text(
+        f"Tema activo: {active_name}",
+        size=FS_META,
+        color=TEXT_MUTED,
+        font_family=mono_family("light"),
+    )
+    apply_row = ft.Row(
+        controls=[
+            _primary_btn("Aplicar tema", PIcons.CHECK, view._on_apply_theme, width=165, height=36),
+            view._theme_apply_note,
+        ],
+        spacing=SPACE_3,
+        wrap=True,
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
     )
 
-    tex_seg = ft.SegmentedButton(
-        selected=[settings_store.get_bg_texture()],
-        allow_multiple_selection=False,
-        allow_empty_selection=False,
-        show_selected_icon=False,
+    tema_card = cfg_card(
+        "Tema",
+        "Los seis temas oscuros se aplican en vivo sin reiniciar; Washi queda pendiente.",
+        [view._theme_group, apply_row],
+    )
+
+    tex_seg = app_segmented_control(
+        [("sei", "Seigaiha"), ("none", "Ninguna")],
+        settings_store.get_bg_texture(),
         on_change=view._on_texture_change,
-        segments=[
-            ft.Segment(value="sei", label="Seigaiha"),
-            ft.Segment(value="none", label="Ninguna"),
-        ],
     )
     fondo_card = cfg_card(
         "Fondo",

@@ -9,6 +9,7 @@ Importar desde aquí garantiza consistencia y evita drift.
 """
 
 import logging
+import sys
 
 _LOG = logging.getLogger(__name__)
 
@@ -138,6 +139,7 @@ PLAYER_BAR_H            = 72
 PLAYER_THUMB_SIZE       = 44
 PLAYER_PROGRESS_H       = 4
 PLAYER_PROGRESS_ANIM_MS = RAIL_ITEM_ANIM_MS
+PLAYER_CENTER_MAX_W     = 560
 PLAYER_QUEUE_W          = 340
 PLAYER_QUEUE_ANIM_MS    = RAIL_ANIM_MS
 
@@ -235,9 +237,8 @@ def apply_theme_tokens(theme_id: str) -> str:
 
     Restaura primero los valores base (``sala``) y valida que cada clave de
     override pertenezca a ``_BASE_THEME_TOKENS`` para evitar typos silenciosos.
-    Nota: afecta a los módulos que importan ``tokens`` después de llamarse;
-    los ``from ui.theme.tokens import ...`` previos mantienen su valor inicial.
     """
+    global ACTIVE_THEME
     tid = str(theme_id or "").strip().lower()
     globals().update(_BASE_THEME_TOKENS)
     overrides = DARK_THEME_OVERRIDES.get(tid)
@@ -246,10 +247,130 @@ def apply_theme_tokens(theme_id: str) -> str:
         if unknown:
             raise KeyError(f"Claves de tema desconocidas en {tid!r}: {', '.join(unknown)}")
         globals().update(overrides)
+        ACTIVE_THEME = tid
         return tid
+    ACTIVE_THEME = "sala"
     return "sala"
 
 
+def _remap_border_colors(border, color_map: dict[str, str]):
+    """Reemplaza colores de un ``ft.Border`` que coincidan con ``color_map``."""
+    import flet as ft
+
+    changed = False
+    sides = {}
+    for side_name in ("left", "top", "right", "bottom"):
+        side = getattr(border, side_name, None)
+        if side is not None and getattr(side, "color", None) in color_map:
+            sides[side_name] = ft.BorderSide(side.width, color_map[side.color])
+            changed = True
+        else:
+            sides[side_name] = side
+    if not changed:
+        return border
+    return ft.Border(**sides)
+
+
+def _recolor_control_tree(roots: list, color_map: dict[str, str]) -> int:
+    """Actualiza colores literales de tokens en controles ya montados."""
+    if not color_map:
+        return 0
+    import flet as ft
+
+    updated = 0
+    seen: set[int] = set()
+    stack = list(roots)
+    while stack:
+        node = stack.pop()
+        if node is None:
+            continue
+        nid = id(node)
+        if nid in seen:
+            continue
+        seen.add(nid)
+        for attr in ("bgcolor", "color", "active_color", "inactive_color", "shadow_color", "fill_color"):
+            try:
+                cur = getattr(node, attr, None)
+                if isinstance(cur, str) and cur in color_map:
+                    setattr(node, attr, color_map[cur])
+                    updated += 1
+            except Exception:
+                pass
+        try:
+            border = getattr(node, "border", None)
+            if isinstance(border, ft.Border):
+                new_border = _remap_border_colors(border, color_map)
+                if new_border is not border:
+                    node.border = new_border
+                    updated += 1
+        except Exception:
+            pass
+        for child_attr in ("content", "leading", "trailing", "title", "subtitle"):
+            child = getattr(node, child_attr, None)
+            if child is not None:
+                stack.append(child)
+        children = getattr(node, "controls", None)
+        if isinstance(children, (list, tuple)):
+            stack.extend(children)
+    return updated
+
+
+def reload_theme_live(page, theme_id: str) -> str:
+    """Aplica ``theme_id`` en vivo sobre tokens, módulos ``ui.*`` y la página activa.
+
+    1) Actualiza los tokens del módulo vía ``apply_theme_tokens(theme_id)``.
+    2) Propaga los nuevos valores de ``_THEME_TOKEN_KEYS`` a los módulos ya
+       importados bajo ``ui.*`` cuyo valor coincida con el del tema previo.
+    3) Actualiza ``page.bgcolor``, ``page.theme``, ``page.dark_theme``,
+       repinta controles ya montados y refresca la página.
+    """
+    old_tokens = {k: globals()[k] for k in _THEME_TOKEN_KEYS}
+    resolved = apply_theme_tokens(theme_id)
+    new_tokens = {k: globals()[k] for k in _THEME_TOKEN_KEYS}
+
+    for mod_name, mod in list(sys.modules.items()):
+        if mod is None or mod_name == __name__:
+            continue
+        if mod_name != "ui" and not mod_name.startswith("ui."):
+            continue
+        mod_dict = getattr(mod, "__dict__", None)
+        if not isinstance(mod_dict, dict):
+            continue
+        for key in _THEME_TOKEN_KEYS:
+            if key in mod_dict and mod_dict[key] == old_tokens[key]:
+                mod_dict[key] = new_tokens[key]
+
+    if page is not None:
+        from ui.components.widgets import build_accessibility_theme, safe_update
+
+        color_map = {
+            old_tokens[k]: new_tokens[k]
+            for k in _THEME_TOKEN_KEYS
+            if old_tokens[k] != new_tokens[k]
+        }
+        try:
+            page.bgcolor = BG_DEEP
+        except Exception:
+            pass
+        theme = build_accessibility_theme()
+        try:
+            page.theme = theme
+            page.dark_theme = theme
+        except Exception:
+            pass
+        roots: list = []
+        if isinstance(getattr(page, "controls", None), list):
+            roots.extend(page.controls)
+        if isinstance(getattr(page, "overlay", None), list):
+            roots.extend(page.overlay)
+        if roots and color_map:
+            _recolor_control_tree(roots, color_map)
+        safe_update(page)
+
+    return resolved
+
+
+ACTIVE_THEME = "sala"
 try:
     from services.settings_store import get_theme as _get_saved_theme
     ACTIVE_THEME = apply_theme_tokens(_get_saved_theme())

@@ -48,6 +48,7 @@ from ui.theme.tokens import (
     ACCENT,
     ACCENT_HALO,
     BG_HOVER,
+    BG_INSET,
     BG_LIST,
     BG_PANEL,
     BG_SURFACE,
@@ -146,6 +147,7 @@ class ConfigView(ft.Container):
         service=None,
         library_state=None,
         on_open_wizard=None,
+        player_bar=None,
     ) -> None:
         super().__init__(expand=True, bgcolor=ft.Colors.TRANSPARENT, on_size_change=self._on_size_change)
         self._page_ref = page
@@ -156,6 +158,7 @@ class ConfigView(ft.Container):
         self._service = service
         self._library_state = library_state
         self._on_open_wizard = on_open_wizard
+        self._player_bar = player_bar
 
         self._picker = ft.FilePicker()
         if hasattr(page, "services") and isinstance(page.services, list):
@@ -195,6 +198,8 @@ class ConfigView(ft.Container):
         self._cache_btn: ft.Control | None = None
         self._theme_group: ft.RadioGroup | None = None
         self._theme_tiles: dict[str, ft.Container] = {}
+        self._selected_theme_id: str = settings_store.get_theme()
+        self._theme_apply_note: ft.Text | None = None
         self._search_cache_text: ft.Text | None = None
         self._local_index_text: ft.Text | None = None
         self._history_text: ft.Text | None = None
@@ -225,6 +230,38 @@ class ConfigView(ft.Container):
     @service.setter
     def service(self, value) -> None:
         self._service = value
+
+    @property
+    def player_bar(self):
+        return self._find_player_bar()
+
+    @player_bar.setter
+    def player_bar(self, value) -> None:
+        self._player_bar = value
+
+    def _find_player_bar(self):
+        if self._player_bar is not None:
+            return self._player_bar
+        roots = list(getattr(self._page_ref, "controls", None) or [])
+        seen: set[int] = set()
+        while roots:
+            node = roots.pop()
+            if node is None:
+                continue
+            nid = id(node)
+            if nid in seen:
+                continue
+            seen.add(nid)
+            if callable(getattr(node, "set_volume_level", None)):
+                self._player_bar = node
+                return node
+            child = getattr(node, "content", None)
+            if child is not None:
+                roots.append(child)
+            children = getattr(node, "controls", None)
+            if isinstance(children, (list, tuple)):
+                roots.extend(children)
+        return None
 
     # ── Responsividad y estructura ─────────────────────────────────────
 
@@ -798,12 +835,24 @@ class ConfigView(ft.Container):
         if self._vol_label is not None:
             self._vol_label.value = f"{pct} %"
             safe_update(self._vol_label)
+        pb = self._find_player_bar()
+        if pb is not None:
+            try:
+                pb.set_volume_level(pct / 100.0, persist=False)
+            except Exception:
+                pass
 
     def _on_volume_commit(self, e=None) -> None:
         pct = max(0, min(100, int(round(float(getattr(e.control, "value", 0) or 0)))))
         if self._vol_label is not None:
             self._vol_label.value = f"{pct} %"
             safe_update(self._vol_label)
+        pb = self._find_player_bar()
+        if pb is not None:
+            try:
+                pb.set_volume_level(pct / 100.0, persist=True)
+            except Exception:
+                pass
         settings_store.set_volume(pct / 100.0)
         self._changed()
 
@@ -850,16 +899,44 @@ class ConfigView(ft.Container):
             settings_store.set_bg_texture(next(iter(e.control.selected)))
             self._changed()
 
-    def _on_theme_change(self, e=None) -> None:
-        val = str(getattr(e.control, "value", "sala") or "sala")
-        settings_store.set_theme(val)
+    def _on_theme_change(self, e=None, *, theme_id: str | None = None) -> None:
+        val = str(
+            theme_id
+            if theme_id is not None
+            else (getattr(e.control, "value", "sala") if e is not None else "sala")
+        ).strip().lower() or "sala"
+        self._selected_theme_id = val
+        if self._theme_group is not None and self._theme_group.value != val:
+            self._theme_group.value = val
         for tid, tile in self._theme_tiles.items():
-            tile.border = ft.Border.all(0.8, ACCENT if tid == val else BORDER_MUTED)
+            is_impl = tid in ("sala", "bermellon", "matcha", "valvula", "glicina", "hielo")
+            sel = tid == val and is_impl
+            tile.bgcolor = ACCENT_HALO if sel else BG_INSET
+            tile.border = ft.Border.all(
+                1.5 if sel else 0.8,
+                ACCENT if sel else (BORDER_CONTROL if is_impl else BORDER_MUTED),
+            )
         safe_update(self._theme_group)
         if val == "washi":
-            notify(self._page_ref, "Tema guardado · disponible próximamente")
-        else:
-            notify(self._page_ref, "Tema guardado · aplica al reiniciar la aplicación")
+            notify(self._page_ref, "Washi estará disponible próximamente")
+
+    def _on_apply_theme(self, e=None) -> None:
+        from ui.theme.tokens import reload_theme_live
+        from ui.views.config_sections import THEMES
+
+        val = (self._selected_theme_id or settings_store.get_theme() or "sala").strip().lower()
+        if val == "washi":
+            notify(self._page_ref, "Washi estará disponible próximamente")
+            return
+        settings_store.set_theme(val)
+        resolved = reload_theme_live(self._page_ref, val)
+        self._selected_theme_id = resolved
+        self._rebuild_shell_layout()
+        self._rebuild_active_section()
+        safe_update(self)
+        safe_update(self._page_ref)
+        name = next((th["name"] for th in THEMES if th["id"] == resolved), resolved)
+        notify(self._page_ref, f"Tema aplicado en vivo: {name}")
         self._changed()
 
     def _on_enhanced_focus_change(self, e=None) -> None:

@@ -22,6 +22,7 @@ from ui.theme.tokens import (
     FS_META,
     MOTION_HOVER_MS,
     OVERLAY_08,
+    PLAYER_CENTER_MAX_W,
     PLAYER_PROGRESS_ANIM_MS,
     PLAYER_PROGRESS_H,
     PLAYER_THUMB_SIZE,
@@ -118,6 +119,17 @@ def _build_now_playing_section(bar) -> tuple[ft.Stack, ft.Container]:
         ),
     )
 
+    # [favoritos junto a carátula/título]
+    bar._fav_btn = app_icon_button(
+        glyph=PIcons.HEART,
+        size=16,
+        icon_color=TEXT_MUTED,
+        tooltip="Añadir a Favoritos",
+        on_click=bar._on_favorite_click,
+        width=28,
+        height=28,
+    )
+
     # [badge formato]
     bar._badge_txt = app_text(
         "—",
@@ -188,15 +200,6 @@ def _build_transport_and_progress_section(bar, *, default_track_width: float = 2
         width=28,
         height=28,
     )
-    bar._fav_btn = app_icon_button(
-        glyph=PIcons.HEART,
-        size=16,
-        icon_color=TEXT_MUTED,
-        tooltip="Añadir a Favoritos",
-        on_click=bar._on_favorite_click,
-        width=28,
-        height=28,
-    )
     bar._transport_row = ft.Row(
         controls=[
             bar._shuffle_btn,
@@ -204,7 +207,6 @@ def _build_transport_and_progress_section(bar, *, default_track_width: float = 2
             bar._play_btn,
             bar._next_btn,
             bar._repeat_btn,
-            bar._fav_btn,
         ],
         spacing=SPACE_1,
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -266,7 +268,30 @@ def _build_transport_and_progress_section(bar, *, default_track_width: float = 2
         spacing=SPACE_0,
         alignment=ft.MainAxisAlignment.CENTER,
         horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+    )
+    bar._center_slot = ft.Container(
+        content=bar._center_col,
+        width=PLAYER_CENTER_MAX_W,
+        alignment=ft.Alignment.CENTER,
+    )
+
+    def _on_center_host_resize(e: ft.LayoutSizeChangeEvent) -> None:
+        try:
+            avail = float(getattr(e, "width", 0.0) or 0.0)
+        except (TypeError, ValueError):
+            return
+        if avail <= 0:
+            return
+        target_w = min(avail, float(PLAYER_CENTER_MAX_W))
+        if bar._center_slot.width != target_w:
+            bar._center_slot.width = target_w
+            safe_update(bar._center_slot)
+
+    bar._center_host = ft.Container(
+        content=bar._center_slot,
         expand=True,
+        alignment=ft.Alignment.CENTER,
+        on_size_change=_on_center_host_resize,
     )
 
 
@@ -494,7 +519,7 @@ def _assemble_bar_row(
     right_row: ft.Row,
 ) -> None:
     left_row = ft.Row(
-        controls=[thumb_wrap, meta_col, bar._badge_box],
+        controls=[thumb_wrap, meta_col, bar._fav_btn, bar._badge_box],
         spacing=SPACE_3,
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
         tight=True,
@@ -502,7 +527,7 @@ def _assemble_bar_row(
     bar.content = ft.Row(
         controls=[
             left_row,
-            bar._center_col,
+            bar._center_host,
             right_row,
         ],
         spacing=SPACE_4,

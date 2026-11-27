@@ -225,9 +225,14 @@ class ConfigViewTests(unittest.TestCase):
         self.assertEqual(settings_store.get_library_sort_order(), "az")
 
         view.select_section("apariencia", update=False)
-        view._on_theme_change(SimpleNamespace(control=SimpleNamespace(value="washi")))
-        self.assertEqual(settings_store.get_theme(), "washi")
-        self.assertGreaterEqual(on_change.call_count, 4)
+        from ui.theme.tokens import reload_theme_live
+        try:
+            view._on_theme_change(SimpleNamespace(control=SimpleNamespace(value="bermellon")))
+            view._on_apply_theme()
+            self.assertEqual(settings_store.get_theme(), "bermellon")
+            self.assertGreaterEqual(on_change.call_count, 4)
+        finally:
+            reload_theme_live(None, "sala")
 
 
 class ConfigViewAsyncTests(unittest.IsolatedAsyncioTestCase):
