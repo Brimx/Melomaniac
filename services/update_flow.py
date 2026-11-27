@@ -24,7 +24,6 @@ import stat
 import subprocess
 import sys
 import tempfile
-import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
@@ -45,7 +44,6 @@ from services.updater import (
     MANIFEST_FILE,
     Policy,
     apply_delta,
-    apply_full,
     commit,
     current_version,
     detect_channel,
@@ -57,6 +55,8 @@ from services.updater import (
     requires_elevation,
     resolve_install_root,
     resolve_launcher_path,
+    safe_extract_tar,
+    safe_extract_zip,
     sha256_file,
     verify_minisign,
     verify_tree,
@@ -113,8 +113,10 @@ class UpdatePlan:
     asset_sha256: str
     asset_size: int
     manifest_url: str = ""
+    manifest_sha256: str = ""
     delta_url: str = ""
     delta_json_url: str = ""
+    delta_index_sha256: str = ""
     delta_sha256: str = ""
     delta_size: int = 0
     setup_fallback_url: str = ""
@@ -421,11 +423,13 @@ async def check_update(
 
     base_download_url = asset_url.rsplit("/", 1)[0] if "/" in asset_url else ""
     manifest_name = str(entry.get("manifest") or "")
+    manifest_sha256 = str(entry.get("manifest_sha256") or "")
     manifest_url = f"{base_download_url}/{manifest_name}" if (base_download_url and manifest_name) else ""
 
     delta_info = entry.get("delta") if isinstance(entry.get("delta"), dict) else None
     delta_url = ""
     delta_json_url = ""
+    delta_index_sha256 = ""
     delta_sha256 = ""
     delta_size = 0
     uses_delta = False
@@ -437,12 +441,20 @@ async def check_update(
         and (root / "versions" / active_ver).is_dir()
         and shutil.which("zstd") is not None
         and manifest_url
+        and manifest_sha256
     ):
         delta_url = str(delta_info.get("url") or "")
         delta_asset = str(delta_info.get("asset") or "")
         delta_sha256 = str(delta_info.get("sha256") or "")
+        delta_index_sha256 = str(delta_info.get("index_sha256") or "")
         delta_size = int(delta_info.get("size") or 0)
-        if delta_url and delta_asset.endswith(".zip") and base_download_url:
+        if (
+            delta_url
+            and delta_sha256
+            and delta_index_sha256
+            and delta_asset.endswith(".zip")
+            and base_download_url
+        ):
             delta_json_name = delta_asset[:-4] + ".json"
             delta_json_url = f"{base_download_url}/{delta_json_name}"
             uses_delta = True
@@ -457,13 +469,23 @@ async def check_update(
         and bool(asset_url and asset_sha256)
     )
 
+    # Canales TARBALL/PORTABLE requieren layout versionado real para auto-actualizar
+    if detected_channel in (Channel.TARBALL, Channel.PORTABLE) and not has_versioned_layout:
+        can_auto_update = False
+        effective_policy = Policy.NOTIFY
+
     needs_elev = False
     if can_auto_update and os.name == "nt":
         if detected_channel is Channel.INNO or has_versioned_layout:
             needs_elev = requires_elevation(root)
 
     # En Windows sin permiso de escritura sobre Program Files, el Setup.exe es la vía elevada
-    if can_auto_update and needs_elev and not setup_entry.get("url") and detected_channel is not Channel.INNO:
+    if (
+        can_auto_update
+        and needs_elev
+        and not (setup_entry.get("url") and setup_entry.get("sha256"))
+        and detected_channel is not Channel.INNO
+    ):
         can_auto_update = False
         effective_policy = Policy.NOTIFY
 
@@ -495,8 +517,10 @@ async def check_update(
         asset_sha256=asset_sha256,
         asset_size=asset_size,
         manifest_url=manifest_url,
+        manifest_sha256=manifest_sha256,
         delta_url=delta_url,
         delta_json_url=delta_json_url,
+        delta_index_sha256=delta_index_sha256,
         delta_sha256=delta_sha256,
         delta_size=delta_size,
         setup_fallback_url=str(setup_entry.get("url") or ""),
@@ -543,13 +567,9 @@ def _extract_archive_to_staging(archive: Path, staging: Path, target_version: st
     with tempfile.TemporaryDirectory(prefix="melomaniac-extract-") as tmp_dir:
         tmp = Path(tmp_dir)
         if archive.name.endswith(".zip"):
-            with zipfile.ZipFile(archive) as zf:
-                zf.extractall(tmp)
+            safe_extract_zip(archive, tmp)
         else:
-            import tarfile
-
-            with tarfile.open(archive) as tf:
-                tf.extractall(tmp, filter="data")
+            safe_extract_tar(archive, tmp)
 
         entries = [p for p in tmp.iterdir() if p.is_dir()]
         root = entries[0] if len(entries) == 1 else tmp
@@ -582,6 +602,10 @@ async def download_and_apply(
         if on_progress is not None:
             on_progress(UpdateProgress(phase=phase, message=message, downloaded_bytes=done, total_bytes=total))
 
+    def _check_cancelled() -> None:
+        if cancel_event is not None and cancel_event.is_set():
+            raise asyncio.CancelledError("Actualización cancelada por el usuario")
+
     try:
         async with httpx.AsyncClient(
             timeout=timeout_sec,
@@ -604,37 +628,52 @@ async def download_and_apply(
                     if plan.policy is Policy.SILENT_REINSTALL
                     else plan.setup_fallback_sha256
                 )
+                if not setup_sha:
+                    return ApplyResult(
+                        ok=False,
+                        error="Falta el SHA-256 firmado del instalador; se aborta por seguridad.",
+                    )
                 tmp_dir = Path(tempfile.mkdtemp(prefix="melomaniac-setup-"))
                 setup_file = tmp_dir / f"Melomaniac-v{plan.latest_version}-Setup.exe"
-                await _download_file(
-                    client,
-                    setup_url,
-                    setup_file,
-                    expected_size=plan.asset_size,
-                    on_progress=on_progress,
-                    phase_label="Descargando instalador…",
-                    cancel_event=cancel_event,
-                )
-                _emit("verifying", "Verificando integridad (SHA-256)…")
-                actual_sha = await asyncio.to_thread(sha256_file, setup_file)
-                if setup_sha and actual_sha != setup_sha:
-                    setup_file.unlink(missing_ok=True)
-                    return ApplyResult(ok=False, error="El instalador descargado no coincide con el SHA-256 firmado.")
-
-                _emit("applying", "Iniciando instalador silencioso…")
-                if plan.needs_elevation:
-                    ok = await asyncio.to_thread(launch_elevated_windows, setup_file, ["/SILENT"])
-                    if not ok:
+                launched = False
+                try:
+                    await _download_file(
+                        client,
+                        setup_url,
+                        setup_file,
+                        expected_size=plan.asset_size,
+                        on_progress=on_progress,
+                        phase_label="Descargando instalador…",
+                        cancel_event=cancel_event,
+                    )
+                    _emit("verifying", "Verificando integridad (SHA-256)…")
+                    actual_sha = await asyncio.to_thread(sha256_file, setup_file)
+                    if actual_sha != setup_sha:
                         return ApplyResult(
                             ok=False,
-                            error="No se concedieron permisos de administrador (UAC) para instalar.",
+                            error="El instalador descargado no coincide con el SHA-256 firmado.",
                         )
-                    _emit("ready", "Instalador iniciado en modo elevado.")
-                    return ApplyResult(ok=True, requires_restart=True, elevated_started=True)
+                    _check_cancelled()
 
-                subprocess.Popen([str(setup_file), "/SILENT"], cwd=str(tmp_dir))
-                _emit("ready", "Instalador iniciado.")
-                return ApplyResult(ok=True, requires_restart=True, elevated_started=False)
+                    _emit("applying", "Iniciando instalador silencioso…")
+                    if plan.needs_elevation:
+                        ok = await asyncio.to_thread(launch_elevated_windows, setup_file, ["/SILENT"])
+                        if not ok:
+                            return ApplyResult(
+                                ok=False,
+                                error="No se concedieron permisos de administrador (UAC) para instalar.",
+                            )
+                        launched = True
+                        _emit("ready", "Instalador iniciado en modo elevado.")
+                        return ApplyResult(ok=True, requires_restart=True, elevated_started=True)
+
+                    subprocess.Popen([str(setup_file), "/SILENT"], cwd=str(tmp_dir))
+                    launched = True
+                    _emit("ready", "Instalador iniciado.")
+                    return ApplyResult(ok=True, requires_restart=True, elevated_started=False)
+                finally:
+                    if not launched:
+                        shutil.rmtree(tmp_dir, ignore_errors=True)
 
             # 2. AppImage: descarga al lado y reemplazo atómico
             if plan.channel is Channel.APPIMAGE:
@@ -646,6 +685,7 @@ async def download_and_apply(
                     return ApplyResult(ok=False, error="No se localizó el archivo .AppImage actual.")
 
                 tmp_ai = target_ai.parent / f".{target_ai.name}.update.tmp"
+                replaced = False
                 try:
                     await _download_file(
                         client,
@@ -659,29 +699,47 @@ async def download_and_apply(
                     _emit("verifying", "Verificando integridad (SHA-256)…")
                     actual_sha = await asyncio.to_thread(sha256_file, tmp_ai)
                     if actual_sha != plan.asset_sha256:
-                        tmp_ai.unlink(missing_ok=True)
-                        return ApplyResult(ok=False, error="El AppImage descargado no coincide con el SHA-256 firmado.")
+                        return ApplyResult(
+                            ok=False,
+                            error="El AppImage descargado no coincide con el SHA-256 firmado.",
+                        )
+                    _check_cancelled()
 
                     _emit("applying", "Reemplazando AppImage…")
                     tmp_ai.chmod(tmp_ai.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
                     os.replace(tmp_ai, target_ai)
-                except Exception:
-                    tmp_ai.unlink(missing_ok=True)
-                    raise
+                    replaced = True
+                finally:
+                    if not replaced:
+                        tmp_ai.unlink(missing_ok=True)
 
                 _emit("ready", f"v{plan.latest_version} instalada. Reinicia para aplicar.")
                 return ApplyResult(ok=True, requires_restart=True, launcher_path=target_ai)
 
             # 3. Layout versionado (TARBALL / PORTABLE / INNO híbrido por usuario)
+            if not plan.has_versioned_layout:
+                return ApplyResult(
+                    ok=False,
+                    error="Esta instalación no usa un layout versionado compatible con auto-actualización.",
+                )
             root = plan.install_root
             if root is None:
                 return ApplyResult(ok=False, error="No se encontró la carpeta de instalación.")
+            if not plan.manifest_url or not plan.manifest_sha256:
+                return ApplyResult(
+                    ok=False,
+                    error="Falta el manifiesto o su SHA-256 firmado para verificar la actualización.",
+                )
 
             updates_dir = root / "updates"
             updates_dir.mkdir(parents=True, exist_ok=True)
             manifest_path = updates_dir / f"manifest-{plan.latest_version}.json"
+            staging_expected = updates_dir / f"staging-{plan.latest_version}"
+            staging: Path | None = None
+            committed = False
+            used_delta = False
 
-            if plan.manifest_url:
+            try:
                 await _download_file(
                     client,
                     plan.manifest_url,
@@ -689,119 +747,132 @@ async def download_and_apply(
                     phase_label="Descargando manifiesto…",
                     cancel_event=cancel_event,
                 )
-
-            staging: Path | None = None
-            used_delta = False
-
-            # 3a. Intento delta
-            if plan.uses_delta and plan.delta_url and plan.delta_json_url and manifest_path.is_file():
-                delta_zip = updates_dir / f"delta-{plan.current_version}-{plan.latest_version}.zip"
-                delta_json_path = updates_dir / f"delta-{plan.current_version}-{plan.latest_version}.json"
-                payload_dir = updates_dir / f"payload-{plan.latest_version}"
-                try:
-                    await _download_file(
-                        client,
-                        plan.delta_json_url,
-                        delta_json_path,
-                        phase_label="Descargando índice delta…",
-                        cancel_event=cancel_event,
+                _emit("verifying", "Verificando manifiesto (SHA-256)…")
+                actual_manifest_sha = await asyncio.to_thread(sha256_file, manifest_path)
+                if actual_manifest_sha != plan.manifest_sha256:
+                    return ApplyResult(
+                        ok=False,
+                        error="El manifiesto descargado no coincide con el SHA-256 firmado.",
                     )
-                    await _download_file(
-                        client,
-                        plan.delta_url,
-                        delta_zip,
-                        expected_size=plan.delta_size,
-                        on_progress=on_progress,
-                        phase_label="Descargando parche delta…",
-                        cancel_event=cancel_event,
-                    )
-                    _emit("verifying", "Verificando parche delta (SHA-256)…")
-                    actual_delta_sha = await asyncio.to_thread(sha256_file, delta_zip)
-                    if actual_delta_sha != plan.delta_sha256:
-                        raise ValueError("SHA-256 del delta inválido")
 
-                    _emit("applying", "Aplicando parche delta y verificando archivos…")
-
-                    def _run_delta() -> Path:
-                        if payload_dir.exists():
-                            shutil.rmtree(payload_dir)
-                        payload_dir.mkdir(parents=True, exist_ok=True)
-                        with zipfile.ZipFile(delta_zip) as zf:
-                            zf.extractall(payload_dir)
-                        manifest_data = load_manifest(manifest_path)
-                        delta_data = json.loads(delta_json_path.read_text(encoding="utf-8"))
-                        return apply_delta(root, plan.current_version, manifest_data, delta_data, payload_dir)
-
-                    staging = await asyncio.to_thread(_run_delta)
-                    used_delta = True
-                except asyncio.CancelledError:
-                    raise
-                except Exception:
-                    # Fallback limpio a descarga completa
-                    staging = None
-                    used_delta = False
-                finally:
-                    delta_zip.unlink(missing_ok=True)
-                    delta_json_path.unlink(missing_ok=True)
-                    shutil.rmtree(payload_dir, ignore_errors=True)
-
-            # 3b. Descarga completa (directa o fallback de delta)
-            if staging is None:
-                ext = ".zip" if plan.asset_url.endswith(".zip") else ".tar.gz"
-                archive_path = updates_dir / f"full-{plan.latest_version}{ext}"
-                try:
-                    await _download_file(
-                        client,
-                        plan.asset_url,
-                        archive_path,
-                        expected_size=plan.asset_size,
-                        on_progress=on_progress,
-                        phase_label="Descargando paquete completo…",
-                        cancel_event=cancel_event,
-                    )
-                    _emit("verifying", "Verificando integridad del paquete (SHA-256)…")
-                    actual_full_sha = await asyncio.to_thread(sha256_file, archive_path)
-                    if actual_full_sha != plan.asset_sha256:
-                        return ApplyResult(
-                            ok=False,
-                            error="El paquete descargado no coincide con el SHA-256 firmado.",
+                # 3a. Intento delta
+                if (
+                    plan.uses_delta
+                    and plan.delta_url
+                    and plan.delta_json_url
+                    and plan.delta_sha256
+                    and plan.delta_index_sha256
+                ):
+                    delta_zip = updates_dir / f"delta-{plan.current_version}-{plan.latest_version}.zip"
+                    delta_json_path = updates_dir / f"delta-{plan.current_version}-{plan.latest_version}.json"
+                    payload_dir = updates_dir / f"payload-{plan.latest_version}"
+                    try:
+                        await _download_file(
+                            client,
+                            plan.delta_json_url,
+                            delta_json_path,
+                            phase_label="Descargando índice delta…",
+                            cancel_event=cancel_event,
                         )
+                        actual_index_sha = await asyncio.to_thread(sha256_file, delta_json_path)
+                        if actual_index_sha != plan.delta_index_sha256:
+                            raise ValueError("SHA-256 del índice delta inválido")
 
-                    _emit("applying", "Extrayendo y verificando versión nueva…")
-                    staging_dir = updates_dir / f"staging-{plan.latest_version}"
-
-                    def _run_full() -> Path:
-                        if plan.has_versioned_layout:
-                            _extract_archive_to_staging(archive_path, staging_dir, plan.latest_version)
-                            if manifest_path.is_file():
-                                problems = verify_tree(staging_dir, load_manifest(manifest_path))
-                                if problems:
-                                    shutil.rmtree(staging_dir, ignore_errors=True)
-                                    raise ValueError(
-                                        f"El paquete extraído no coincide con el manifiesto ({len(problems)} diferencias)."
-                                    )
-                            return staging_dir
-                        return apply_full(archive_path, root, plan.latest_version)
-
-                    staging = await asyncio.to_thread(_run_full)
-                finally:
-                    archive_path.unlink(missing_ok=True)
-
-            # 3c. Commit atómico + poda
-            _emit("applying", "Activando nueva versión…")
-
-            def _finalize() -> None:
-                if plan.has_versioned_layout and staging is not None:
-                    if not manifest_path.is_file():
-                        manifest_path.write_text(
-                            json.dumps({"version": plan.latest_version, "files": {}}),
-                            encoding="utf-8",
+                        await _download_file(
+                            client,
+                            plan.delta_url,
+                            delta_zip,
+                            expected_size=plan.delta_size,
+                            on_progress=on_progress,
+                            phase_label="Descargando parche delta…",
+                            cancel_event=cancel_event,
                         )
+                        _emit("verifying", "Verificando parche delta (SHA-256)…")
+                        actual_delta_sha = await asyncio.to_thread(sha256_file, delta_zip)
+                        if actual_delta_sha != plan.delta_sha256:
+                            raise ValueError("SHA-256 del delta inválido")
+
+                        _emit("applying", "Aplicando parche delta y verificando archivos…")
+
+                        def _run_delta() -> Path:
+                            if payload_dir.exists():
+                                shutil.rmtree(payload_dir)
+                            safe_extract_zip(delta_zip, payload_dir)
+                            manifest_data = load_manifest(manifest_path)
+                            delta_data = json.loads(delta_json_path.read_text(encoding="utf-8"))
+                            return apply_delta(root, plan.current_version, manifest_data, delta_data, payload_dir)
+
+                        staging = await asyncio.to_thread(_run_delta)
+                        used_delta = True
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception:
+                        # Fallback limpio a descarga completa
+                        staging = None
+                        used_delta = False
+                    finally:
+                        delta_zip.unlink(missing_ok=True)
+                        delta_json_path.unlink(missing_ok=True)
+                        shutil.rmtree(payload_dir, ignore_errors=True)
+
+                # 3b. Descarga completa (directa o fallback de delta)
+                if staging is None:
+                    ext = ".zip" if plan.asset_url.endswith(".zip") else ".tar.gz"
+                    archive_path = updates_dir / f"full-{plan.latest_version}{ext}"
+                    try:
+                        await _download_file(
+                            client,
+                            plan.asset_url,
+                            archive_path,
+                            expected_size=plan.asset_size,
+                            on_progress=on_progress,
+                            phase_label="Descargando paquete completo…",
+                            cancel_event=cancel_event,
+                        )
+                        _emit("verifying", "Verificando integridad del paquete (SHA-256)…")
+                        actual_full_sha = await asyncio.to_thread(sha256_file, archive_path)
+                        if actual_full_sha != plan.asset_sha256:
+                            return ApplyResult(
+                                ok=False,
+                                error="El paquete descargado no coincide con el SHA-256 firmado.",
+                            )
+
+                        _emit("applying", "Extrayendo y verificando versión nueva…")
+
+                        def _run_full() -> Path:
+                            _extract_archive_to_staging(archive_path, staging_expected, plan.latest_version)
+                            problems = verify_tree(staging_expected, load_manifest(manifest_path))
+                            if problems:
+                                shutil.rmtree(staging_expected, ignore_errors=True)
+                                raise ValueError(
+                                    f"El paquete extraído no coincide con el manifiesto ({len(problems)} diferencias)."
+                                )
+                            return staging_expected
+
+                        staging = await asyncio.to_thread(_run_full)
+                    finally:
+                        archive_path.unlink(missing_ok=True)
+
+                # 3c. Commit atómico + poda
+                _check_cancelled()
+                _emit("applying", "Activando nueva versión…")
+
+                def _finalize() -> None:
+                    _check_cancelled()
+                    assert staging is not None
                     commit(root, staging, plan.latest_version, manifest_path)
                     prune(root, keep=2)
-                manifest_path.unlink(missing_ok=True)
 
-            await asyncio.to_thread(_finalize)
+                await asyncio.to_thread(_finalize)
+                committed = True
+            finally:
+                manifest_path.unlink(missing_ok=True)
+                if not committed:
+                    if staging is not None and staging.exists():
+                        shutil.rmtree(staging, ignore_errors=True)
+                    if staging_expected.exists():
+                        shutil.rmtree(staging_expected, ignore_errors=True)
+
             launcher = resolve_launcher_path(root)
             _emit("ready", f"v{plan.latest_version} lista. Reinicia para aplicar.")
             return ApplyResult(

@@ -29,6 +29,7 @@ import argparse
 import hashlib
 import json
 import os
+import stat
 import sys
 
 CHUNK = 1024 * 1024
@@ -71,7 +72,12 @@ def entry_for(absolute: str) -> dict[str, object] | None:
                     "sha256": None}
     if os.path.isfile(absolute):
         digest, size = sha256_file(absolute)
-        return {"type": "file", "sha256": digest, "size": size}
+        entry: dict[str, object] = {"type": "file", "sha256": digest, "size": size}
+        if os.name == "posix":
+            mode = os.lstat(absolute).st_mode
+            if mode & (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH):
+                entry["executable"] = True
+        return entry
     return None
 
 

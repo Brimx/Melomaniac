@@ -80,7 +80,16 @@ def extract(asset: Path, dest: Path) -> Path:
             zf.extractall(dest)
     else:
         with tarfile.open(asset) as tf:
-            tf.extractall(dest, filter="data")
+            if sys.version_info >= (3, 12):
+                tf.extractall(dest, filter="data")
+            else:
+                dest_resolved = dest.resolve()
+                for member in tf.getmembers():
+                    if os.path.isabs(member.name) or ".." in Path(member.name.replace("\\", "/")).parts:
+                        raise ValueError(f"ruta insegura en tar: {member.name}")
+                    if not (dest_resolved / member.name).resolve().is_relative_to(dest_resolved):
+                        raise ValueError(f"miembro fuera de destino en tar: {member.name}")
+                tf.extractall(dest)
     # si hay una sola carpeta superior, esa es la raíz del árbol
     entries = [p for p in dest.iterdir() if p.is_dir()]
     return entries[0] if len(entries) == 1 else dest
@@ -164,6 +173,7 @@ def main(argv: list[str] | None = None) -> int:
             "sha256": sha256_file(current),
             "size": current.stat().st_size,
             "manifest": manifest_path.name,
+            "manifest_sha256": sha256_file(manifest_path),
         }
 
         if do_delta:
@@ -202,6 +212,7 @@ def main(argv: list[str] | None = None) -> int:
                     "asset": delta_zip.name,
                     "sha256": sha256_file(delta_zip),
                     "size": delta_zip.stat().st_size,
+                    "index_sha256": sha256_file(delta_json),
                 }
 
         platforms[platform] = entry

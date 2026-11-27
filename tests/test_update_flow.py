@@ -138,6 +138,7 @@ class UpdateFlowTests(unittest.IsolatedAsyncioTestCase):
             "added.txt": b"nuevo-archivo-4.13.0",
         }
         self.manifest_bytes = json.dumps(_manifest_for("4.13.0", self.new_files)).encode("utf-8")
+        self.manifest_sha = hashlib.sha256(self.manifest_bytes).hexdigest()
         self.full_tar = _build_tar_gz(self.new_files, "4.13.0")
         self.full_sha = hashlib.sha256(self.full_tar).hexdigest()
 
@@ -150,6 +151,7 @@ class UpdateFlowTests(unittest.IsolatedAsyncioTestCase):
             ],
         }
         self.delta_json_bytes = json.dumps(self.delta_json).encode("utf-8")
+        self.delta_index_sha = hashlib.sha256(self.delta_json_bytes).hexdigest()
         self.delta_zip = _build_zip({"added.txt": self.new_files["added.txt"]})
         self.delta_sha = hashlib.sha256(self.delta_zip).hexdigest()
 
@@ -164,11 +166,13 @@ class UpdateFlowTests(unittest.IsolatedAsyncioTestCase):
                     "sha256": self.full_sha,
                     "size": len(self.full_tar),
                     "manifest": "manifest-4.13.0-linux-x86_64.json",
+                    "manifest_sha256": self.manifest_sha,
                     "delta": {
                         "from": "4.12.0",
                         "asset": "delta-4.12.0-4.13.0-linux-x86_64.zip",
                         "url": f"{self.base_dl}/delta-4.12.0-4.13.0-linux-x86_64.zip",
                         "sha256": self.delta_sha,
+                        "index_sha256": self.delta_index_sha,
                         "size": len(self.delta_zip),
                     },
                 }
@@ -185,6 +189,8 @@ class UpdateFlowTests(unittest.IsolatedAsyncioTestCase):
         *,
         corrupt_sig: bool = False,
         missing_sig: bool = False,
+        corrupt_manifest: bool = False,
+        corrupt_delta_index: bool = False,
         corrupt_delta: bool = False,
         corrupt_full: bool = False,
     ) -> httpx.MockTransport:
@@ -198,9 +204,11 @@ class UpdateFlowTests(unittest.IsolatedAsyncioTestCase):
                 sig = b"untrusted comment: bad\nAAAA\n" if corrupt_sig else self.latest_sig
                 return httpx.Response(200, content=sig)
             if path.endswith("manifest-4.13.0-linux-x86_64.json"):
-                return httpx.Response(200, content=self.manifest_bytes)
+                data = b'{"version": "4.13.0", "files": {}}' if corrupt_manifest else self.manifest_bytes
+                return httpx.Response(200, content=data)
             if path.endswith("delta-4.12.0-4.13.0-linux-x86_64.json"):
-                return httpx.Response(200, content=self.delta_json_bytes)
+                data = b'{"from": "4.12.0", "to": "4.13.0", "operations": []}' if corrupt_delta_index else self.delta_json_bytes
+                return httpx.Response(200, content=data)
             if path.endswith("delta-4.12.0-4.13.0-linux-x86_64.zip"):
                 data = b"corrupto" if corrupt_delta else self.delta_zip
                 return httpx.Response(200, content=data, headers={"content-length": str(len(data))})
@@ -339,6 +347,231 @@ class UpdateFlowTests(unittest.IsolatedAsyncioTestCase):
         res = await download_and_apply(plan, cancel_event=cancel, transport=transport)
         self.assertFalse(res.ok)
         self.assertTrue(res.cancelled)
+
+    async def test_no_versioned_layout_disables_auto_update_for_tarball_and_portable(self) -> None:
+        flat_root = Path(self._tmp.name) / "flat_install"
+        flat_root.mkdir()
+        for ch in (Channel.TARBALL, Channel.PORTABLE):
+            plan = await check_update(
+                latest_url="https://updates.example.test/latest.json",
+                sig_url="https://updates.example.test/latest.json.minisig",
+                pubkey_path=self.pub_file,
+                install_root=flat_root,
+                channel=ch,
+                current_ver="4.12.0",
+                transport=self._make_transport(),
+            )
+            self.assertFalse(plan.has_versioned_layout)
+            self.assertFalse(plan.can_auto_update)
+            self.assertEqual(plan.policy, Policy.NOTIFY)
+
+    async def test_corrupt_manifest_fails_closed(self) -> None:
+        transport = self._make_transport(corrupt_manifest=True)
+        with mock.patch("shutil.which", return_value="/usr/bin/zstd"):
+            plan = await check_update(
+                latest_url="https://updates.example.test/latest.json",
+                sig_url="https://updates.example.test/latest.json.minisig",
+                pubkey_path=self.pub_file,
+                install_root=self.root,
+                channel=Channel.TARBALL,
+                current_ver="4.12.0",
+                transport=transport,
+            )
+            res = await download_and_apply(plan, transport=transport)
+        self.assertFalse(res.ok)
+        self.assertIn("manifiesto", res.error.lower())
+        self.assertEqual(read_current(self.root), {"version": "4.12.0", "previous": None})
+
+    async def test_missing_manifest_sha_fails_closed(self) -> None:
+        plan = UpdatePlan(
+            checked=True,
+            has_update=True,
+            current_version="4.12.0",
+            latest_version="4.13.0",
+            channel=Channel.TARBALL,
+            policy=Policy.REPLACE_FILE,
+            signed=True,
+            can_auto_update=True,
+            uses_delta=False,
+            needs_elevation=False,
+            install_root=self.root,
+            has_versioned_layout=True,
+            platform_key="linux-x86_64",
+            asset_url=f"{self.base_dl}/Melomaniac-v4.13.0-linux-x64.tar.gz",
+            asset_sha256=self.full_sha,
+            asset_size=len(self.full_tar),
+            manifest_url=f"{self.base_dl}/manifest-4.13.0-linux-x86_64.json",
+            manifest_sha256="",
+        )
+        res = await download_and_apply(plan, transport=self._make_transport())
+        self.assertFalse(res.ok)
+        self.assertIn("manifiesto", res.error.lower())
+        self.assertEqual(read_current(self.root), {"version": "4.12.0", "previous": None})
+
+    async def test_corrupt_delta_index_falls_back_to_verified_full(self) -> None:
+        transport = self._make_transport(corrupt_delta_index=True)
+        with mock.patch("shutil.which", return_value="/usr/bin/zstd"):
+            plan = await check_update(
+                latest_url="https://updates.example.test/latest.json",
+                sig_url="https://updates.example.test/latest.json.minisig",
+                pubkey_path=self.pub_file,
+                install_root=self.root,
+                channel=Channel.TARBALL,
+                current_ver="4.12.0",
+                transport=transport,
+            )
+            res = await download_and_apply(plan, transport=transport)
+        self.assertTrue(res.ok, res.error)
+        self.assertFalse(res.used_delta)
+        self.assertEqual(read_current(self.root), {"version": "4.13.0", "previous": "4.12.0"})
+
+    async def test_setup_without_sha256_fails_closed(self) -> None:
+        plan = UpdatePlan(
+            checked=True,
+            has_update=True,
+            current_version="4.12.0",
+            latest_version="4.13.0",
+            channel=Channel.INNO,
+            policy=Policy.SILENT_REINSTALL,
+            signed=True,
+            can_auto_update=True,
+            uses_delta=False,
+            needs_elevation=False,
+            install_root=self.root,
+            has_versioned_layout=False,
+            platform_key="windows-x86_64-setup",
+            asset_url=f"{self.base_dl}/Melomaniac-v4.13.0-windows-x64-Setup.exe",
+            asset_sha256="",
+            asset_size=1024,
+        )
+        with mock.patch("subprocess.Popen") as popen_mock:
+            res = await download_and_apply(plan, transport=self._make_transport())
+        self.assertFalse(res.ok)
+        self.assertIn("SHA-256", res.error)
+        popen_mock.assert_not_called()
+
+    async def test_cancel_after_staging_prevents_commit_and_cleans_staging(self) -> None:
+        transport = self._make_transport()
+        with mock.patch("shutil.which", return_value="/usr/bin/zstd"):
+            plan = await check_update(
+                latest_url="https://updates.example.test/latest.json",
+                sig_url="https://updates.example.test/latest.json.minisig",
+                pubkey_path=self.pub_file,
+                install_root=self.root,
+                channel=Channel.TARBALL,
+                current_ver="4.12.0",
+                transport=transport,
+            )
+        cancel = asyncio.Event()
+
+        def on_progress(p):
+            if p.phase == "applying" and "parche delta" in p.message:
+                cancel.set()
+
+        res = await download_and_apply(
+            plan, on_progress=on_progress, cancel_event=cancel, transport=transport
+        )
+        self.assertFalse(res.ok)
+        self.assertTrue(res.cancelled)
+        self.assertEqual(read_current(self.root), {"version": "4.12.0", "previous": None})
+        self.assertFalse((self.root / "updates" / "staging-4.13.0").exists())
+
+
+class LauncherRollbackTests(unittest.TestCase):
+    def test_posix_launcher_rolls_back_on_missing_or_crashing_binary(self) -> None:
+        import os
+        import shutil
+        import subprocess
+
+        if os.name == "nt":
+            self.skipTest("Solo POSIX")
+
+        src_launcher = Path(__file__).resolve().parent.parent / "launcher" / "melomaniac"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            launcher = root / "Melomaniac"
+            shutil.copyfile(src_launcher, launcher)
+            os.chmod(launcher, 0o755)
+
+            prev_bin = root / "versions" / "4.12.0" / "Melomaniac"
+            prev_bin.parent.mkdir(parents=True)
+            prev_bin.write_text("#!/bin/sh\necho RUNNING_4_12_0\n", encoding="utf-8")
+            os.chmod(prev_bin, 0o755)
+
+            # Caso 1: binario nuevo ausente -> rollback a 4.12.0
+            (root / "current.json").write_text(
+                json.dumps({"version": "4.13.0", "previous": "4.12.0"}), encoding="utf-8"
+            )
+            proc = subprocess.run([str(launcher)], capture_output=True, text=True, check=False)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIn("RUNNING_4_12_0", proc.stdout)
+            self.assertEqual(read_current(root), {"version": "4.12.0", "previous": "4.13.0"})
+
+            # Caso 2: binario nuevo falla inmediatamente (exit 1) -> rollback a 4.12.0
+            bad_bin = root / "versions" / "4.13.0" / "Melomaniac"
+            bad_bin.parent.mkdir(parents=True, exist_ok=True)
+            bad_bin.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+            os.chmod(bad_bin, 0o755)
+            (root / "current.json").write_text(
+                json.dumps({"version": "4.13.0", "previous": "4.12.0"}), encoding="utf-8"
+            )
+            proc2 = subprocess.run([str(launcher)], capture_output=True, text=True, check=False)
+            self.assertEqual(proc2.returncode, 0, proc2.stderr)
+            self.assertIn("RUNNING_4_12_0", proc2.stdout)
+            self.assertEqual(read_current(root), {"version": "4.12.0", "previous": "4.13.0"})
+
+    def test_win_launcher_rolls_back_on_missing_and_immediate_crash(self) -> None:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "win_launcher", Path(__file__).resolve().parent.parent / "launcher" / "win_launcher.py"
+        )
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prev_exe = root / "versions" / "4.12.0" / mod.APP_NAME
+            prev_exe.parent.mkdir(parents=True)
+            prev_exe.write_bytes(b"prev")
+
+            # Caso 1: binario nuevo ausente
+            (root / "current.json").write_text(
+                json.dumps({"version": "4.13.0", "previous": "4.12.0"}), encoding="utf-8"
+            )
+            launched: list[list[str]] = []
+            with mock.patch("subprocess.Popen", side_effect=lambda cmd, **kw: launched.append(cmd)):
+                rc = mod.main(base=root, args=["--test"], startup_wait=0.05)
+            self.assertEqual(rc, 0)
+            self.assertEqual(read_current(root), {"version": "4.12.0", "previous": "4.13.0"})
+            self.assertEqual(launched[-1][0], str(prev_exe))
+
+            # Caso 2: binario nuevo falla inmediatamente (rc=1)
+            bad_exe = root / "versions" / "4.13.0" / mod.APP_NAME
+            bad_exe.parent.mkdir(parents=True)
+            bad_exe.write_bytes(b"bad")
+            (root / "current.json").write_text(
+                json.dumps({"version": "4.13.0", "previous": "4.12.0"}), encoding="utf-8"
+            )
+
+            class _FakeProc:
+                def __init__(self, rc_val: int) -> None:
+                    self._rc = rc_val
+
+                def wait(self, timeout=None):
+                    return self._rc
+
+            calls: list[str] = []
+
+            def fake_popen(cmd, **kw):
+                calls.append(cmd[0])
+                return _FakeProc(1 if cmd[0] == str(bad_exe) else 0)
+
+            with mock.patch("subprocess.Popen", side_effect=fake_popen):
+                rc2 = mod.main(base=root, args=[], startup_wait=0.05)
+            self.assertEqual(rc2, 0)
+            self.assertEqual(calls, [str(bad_exe), str(prev_exe)])
+            self.assertEqual(read_current(root), {"version": "4.12.0", "previous": "4.13.0"})
 
 
 class UpdateDialogSmokeTests(unittest.TestCase):

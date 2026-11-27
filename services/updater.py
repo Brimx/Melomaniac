@@ -26,6 +26,7 @@ import hashlib
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -374,13 +375,115 @@ def clone_tree(src: Path, dst: Path) -> None:
                 _link_or_copy(source, target)
 
 
+def _validate_rel_path(base_resolved: Path, rel: str) -> Path:
+    """Valida que ``rel`` sea una ruta relativa segura dentro de ``base_resolved``."""
+    if not isinstance(rel, str) or not rel or "\x00" in rel:
+        raise ValueError(f"ruta inválida en delta: {rel!r}")
+    if os.path.isabs(rel) or rel.startswith(("/", "\\")) or Path(rel).is_absolute():
+        raise ValueError(f"ruta absoluta prohibida: {rel}")
+    if len(rel) >= 2 and rel[1] == ":":
+        raise ValueError(f"ruta con unidad prohibida: {rel}")
+    parts = Path(rel.replace("\\", "/")).parts
+    if ".." in parts:
+        raise ValueError(f"path traversal prohibido: {rel}")
+    dest = base_resolved / rel
+    if not dest.parent.resolve().is_relative_to(base_resolved):
+        raise ValueError(f"ruta padre fuera de staging: {rel}")
+    if not dest.is_symlink():
+        resolved = dest.resolve()
+        if resolved == base_resolved or not resolved.is_relative_to(base_resolved):
+            raise ValueError(f"ruta fuera de staging: {rel}")
+    return dest
+
+
+def _validate_symlink_target(staging_resolved: Path, link_path: Path, target: str) -> None:
+    """Valida que el destino de un symlink no sea absoluto ni escape de ``staging_resolved``."""
+    if not isinstance(target, str) or not target or "\x00" in target:
+        raise ValueError(f"target de symlink inválido: {target!r}")
+    if os.path.isabs(target) or target.startswith(("/", "\\")) or Path(target).is_absolute():
+        raise ValueError(f"target de symlink absoluto prohibido: {target}")
+    if len(target) >= 2 and target[1] == ":":
+        raise ValueError(f"target de symlink con unidad prohibido: {target}")
+    resolved = (link_path.parent / target).resolve()
+    if not resolved.is_relative_to(staging_resolved):
+        raise ValueError(f"target de symlink fuera de staging: {target}")
+
+
+def _ensure_executable(path: Path) -> None:
+    """Activa el bit ejecutable en POSIX para ``path``."""
+    if os.name == "nt" or path.is_symlink() or not path.is_file():
+        return
+    mode = path.stat().st_mode
+    os.chmod(path, stat.S_IMODE(mode) | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+
+def _is_executable(path: Path) -> bool:
+    if os.name == "nt" or path.is_symlink() or not path.is_file():
+        return False
+    return bool(path.stat().st_mode & (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH))
+
+
+def safe_extract_tar(archive: Path, dest: Path) -> None:
+    """Extrae un archivo tar validando que ningún miembro escape de ``dest``."""
+    import tarfile
+
+    dest.mkdir(parents=True, exist_ok=True)
+    dest_resolved = dest.resolve()
+    with tarfile.open(archive) as tf:
+        if sys.version_info >= (3, 12):
+            tf.extractall(dest, filter="data")
+            return
+        members = tf.getmembers()
+        for member in members:
+            name = member.name
+            if os.path.isabs(name) or name.startswith(("/", "\\")) or (len(name) >= 2 and name[1] == ":"):
+                raise ValueError(f"ruta absoluta prohibida en tar: {name}")
+            if ".." in Path(name.replace("\\", "/")).parts:
+                raise ValueError(f"path traversal en tar: {name}")
+            target_path = (dest_resolved / name).resolve()
+            if not target_path.is_relative_to(dest_resolved):
+                raise ValueError(f"miembro fuera de destino en tar: {name}")
+            if member.issym() or member.islnk():
+                link_target = member.linkname
+                if os.path.isabs(link_target) or link_target.startswith(("/", "\\")):
+                    raise ValueError(f"enlace absoluto prohibido en tar: {name} -> {link_target}")
+                base = target_path.parent if member.issym() else dest_resolved
+                if not (base / link_target).resolve().is_relative_to(dest_resolved):
+                    raise ValueError(f"enlace fuera de destino en tar: {name} -> {link_target}")
+            if member.isdev():
+                raise ValueError(f"dispositivo prohibido en tar: {name}")
+        tf.extractall(dest, members=members)
+
+
+def safe_extract_zip(archive: Path, dest: Path) -> None:
+    """Extrae un archivo zip validando que ningún miembro escape de ``dest``."""
+    dest.mkdir(parents=True, exist_ok=True)
+    dest_resolved = dest.resolve()
+    with zipfile.ZipFile(archive) as zf:
+        for info in zf.infolist():
+            name = info.filename
+            if os.path.isabs(name) or name.startswith(("/", "\\")) or (len(name) >= 2 and name[1] == ":"):
+                raise ValueError(f"ruta absoluta prohibida en zip: {name}")
+            if ".." in Path(name.replace("\\", "/")).parts:
+                raise ValueError(f"path traversal en zip: {name}")
+            target_path = (dest_resolved / name).resolve()
+            if not target_path.is_relative_to(dest_resolved):
+                raise ValueError(f"miembro fuera de destino en zip: {name}")
+        zf.extractall(dest)
+
+
 def _replace_from(src: Path, dst: Path) -> None:
     """Mueve src sobre dst sin tocar el inodo original hasta el final."""
     dst.parent.mkdir(parents=True, exist_ok=True)
+    old_mode: int | None = None
+    if dst.is_file() and not dst.is_symlink():
+        old_mode = stat.S_IMODE(dst.stat().st_mode)
     fd, tmp = tempfile.mkstemp(prefix=".upd-", dir=dst.parent)
     os.close(fd)
     try:
         shutil.copyfile(src, tmp)
+        if os.name != "nt":
+            os.chmod(tmp, old_mode if old_mode is not None else 0o644)
         os.replace(tmp, dst)
     finally:
         if os.path.exists(tmp):
@@ -392,20 +495,26 @@ def _apply_patch(old: Path, patch: Path, out: Path) -> None:
     zstd = shutil.which("zstd")
     if not zstd:
         raise RuntimeError("zstd no está disponible")
+    old_mode = stat.S_IMODE(old.stat().st_mode) if old.exists() else None
     fd, tmp = tempfile.mkstemp(prefix=".patch-", dir=out.parent)
     os.close(fd)
     try:
         result = subprocess.run(
-            [zstd, "-d", "-f", f"--patch-from={old}", str(patch), "-o", tmp],
+            [zstd, "-d", "--long=27", "-f", f"--patch-from={old}", str(patch), "-o", tmp],
             capture_output=True,
             text=True,
         )
         if result.returncode != 0 or not Path(tmp).exists():
             raise RuntimeError(f"zstd falló: {result.stderr.strip()[:200]}")
+        if os.name != "nt" and old_mode is not None:
+            os.chmod(tmp, old_mode)
         os.replace(tmp, out)
     finally:
         if os.path.exists(tmp):
             os.unlink(tmp)
+
+
+_DELTA_OP_ORDER = {"remove": 0, "add": 1, "patch": 2, "link": 3}
 
 
 def apply_delta(
@@ -425,36 +534,63 @@ def apply_delta(
 
     staging = root / "updates" / f"staging-{target_manifest['version']}"
     clone_tree(source, staging)
+    staging_resolved = staging.resolve()
+    payload_resolved = payload_dir.resolve()
+    manifest_files = target_manifest.get("files") or {}
 
-    for op in delta.get("operations", []):
-        rel = op["path"]
-        dest = staging / rel
-        kind = op["op"]
+    try:
+        operations = sorted(
+            delta.get("operations", []),
+            key=lambda item: _DELTA_OP_ORDER.get(item.get("op", ""), 99),
+        )
+        for op in operations:
+            rel = op["path"]
+            dest = _validate_rel_path(staging_resolved, rel)
+            kind = op["op"]
+            manifest_entry = manifest_files.get(rel) or {}
 
-        if kind == "remove":
-            if dest.is_symlink() or dest.is_file():
-                dest.unlink()
-            elif dest.is_dir():
-                shutil.rmtree(dest)
-        elif kind == "add":
-            _replace_from(payload_dir / op["remote"], dest)
-        elif kind == "patch":
-            if not dest.is_file():
-                raise ValueError(f"no se puede parchear {rel}: falta el archivo local")
-            _apply_patch(dest, payload_dir / op["remote"], dest)
-        elif kind == "link":
-            if dest.exists() or dest.is_symlink():
-                dest.unlink()
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            os.symlink(op["target"], dest)
-        else:
-            raise ValueError(f"operación desconocida: {kind}")
+            if kind == "remove":
+                if dest.is_symlink() or dest.is_file():
+                    dest.unlink()
+                elif dest.is_dir():
+                    shutil.rmtree(dest)
+            elif kind == "add":
+                was_exec = _is_executable(dest)
+                remote_path = _validate_rel_path(payload_resolved, op["remote"])
+                _replace_from(remote_path, dest)
+                if manifest_entry.get("executable") or was_exec:
+                    _ensure_executable(dest)
+            elif kind == "patch":
+                if not dest.is_file() or dest.is_symlink():
+                    raise ValueError(f"no se puede parchear {rel}: falta el archivo local")
+                was_exec = _is_executable(dest)
+                remote_path = _validate_rel_path(payload_resolved, op["remote"])
+                _apply_patch(dest, remote_path, dest)
+                if manifest_entry.get("executable") or was_exec:
+                    _ensure_executable(dest)
+            elif kind == "link":
+                target = op["target"]
+                _validate_symlink_target(staging_resolved, dest, target)
+                if dest.exists() or dest.is_symlink():
+                    dest.unlink()
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                os.symlink(target, dest)
+            else:
+                raise ValueError(f"operación desconocida: {kind}")
 
-    problems = verify_tree(staging, target_manifest)
-    if problems:
+        # Asegurar permisos ejecutables declarados en el manifiesto destino
+        for rel, entry in manifest_files.items():
+            if entry.get("executable"):
+                dest = _validate_rel_path(staging_resolved, rel)
+                _ensure_executable(dest)
+
+        problems = verify_tree(staging, target_manifest)
+        if problems:
+            raise ValueError(f"staging no verifica ({len(problems)} problemas): {problems[:5]}")
+        return staging
+    except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
-        raise ValueError(f"staging no verifica ({len(problems)} problemas): {problems[:5]}")
-    return staging
+        raise
 
 
 def apply_full(archive: Path, root: Path, version: str) -> Path:
@@ -465,13 +601,9 @@ def apply_full(archive: Path, root: Path, version: str) -> Path:
     dest.parent.mkdir(parents=True, exist_ok=True)
 
     if archive.suffix == ".zip":
-        with zipfile.ZipFile(archive) as zf:
-            zf.extractall(dest)
+        safe_extract_zip(archive, dest)
     else:
-        import tarfile
-
-        with tarfile.open(archive) as tf:
-            tf.extractall(dest, filter="data")
+        safe_extract_tar(archive, dest)
     return dest
 
 
@@ -508,22 +640,33 @@ def rollback(root: Path) -> str | None:
 
 
 def prune(root: Path, keep: int = 2) -> list[str]:
-    """Borra versiones antiguas dejando las ``keep`` más recientes."""
+    """Borra versiones antiguas dejando las ``keep`` más recientes y poda manifiestos huérfanos."""
     versions_dir = root / "versions"
     if not versions_dir.is_dir():
         return []
     state = read_current(root) or {}
-    protected = {state.get("version"), state.get("previous")}
-    candidates = [p for p in versions_dir.iterdir() if p.is_dir() and p.name not in protected]
+    protected = {v for v in (state.get("version"), state.get("previous")) if v}
+    existing_protected = {v for v in protected if (versions_dir / v).is_dir()}
+    candidates = [p for p in versions_dir.iterdir() if p.is_dir() and p.name not in existing_protected]
     candidates.sort(key=lambda p: p.stat().st_mtime, reverse=True)
     removed = []
-    for path in candidates[max(0, keep - len(protected)):]:
+    for path in candidates[max(0, keep - len(existing_protected)):]:
         try:
             shutil.rmtree(path)
             removed.append(path.name)
         except OSError:
             # una versión en uso puede no borrarse; se reintenta en el próximo arranque
             pass
+
+    manifests_dir = root / "manifests"
+    if manifests_dir.is_dir():
+        remaining = {p.name for p in versions_dir.iterdir() if p.is_dir()}
+        for mf in manifests_dir.glob("*.json"):
+            if mf.stem not in remaining:
+                try:
+                    mf.unlink()
+                except OSError:
+                    pass
     return removed
 
 

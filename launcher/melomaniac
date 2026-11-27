@@ -18,15 +18,60 @@ if [ ! -f "$STATE" ]; then
 fi
 
 VERSION=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$STATE" | head -n 1)
+PREVIOUS=$(sed -n 's/.*"previous"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$STATE" | head -n 1)
 if [ -z "$VERSION" ]; then
     echo "Melomaniac: current.json inválido" >&2
     exit 1
 fi
 
+write_rollback() {
+    TMP="$DIR/.current-rollback-$$.tmp"
+    if printf '{\n  "version": "%s",\n  "previous": "%s"\n}\n' "$1" "$2" > "$TMP"; then
+        mv -f "$TMP" "$STATE" || rm -f "$TMP"
+    else
+        rm -f "$TMP"
+    fi
+}
+
 APP="$DIR/versions/$VERSION/Melomaniac"
+PREV_APP=""
+if [ -n "$PREVIOUS" ] && [ "$PREVIOUS" != "$VERSION" ]; then
+    CANDIDATE="$DIR/versions/$PREVIOUS/Melomaniac"
+    if [ -x "$CANDIDATE" ]; then
+        PREV_APP="$CANDIDATE"
+    fi
+fi
+
 if [ ! -x "$APP" ]; then
+    if [ -n "$PREV_APP" ]; then
+        echo "Melomaniac: no existe $APP; volviendo a $PREVIOUS" >&2
+        write_rollback "$PREVIOUS" "$VERSION"
+        exec "$PREV_APP" "$@"
+    fi
     echo "Melomaniac: no existe $APP" >&2
     exit 1
 fi
 
-exec "$APP" "$@"
+if [ -z "$PREV_APP" ]; then
+    exec "$APP" "$@"
+fi
+
+START_TS=$(date +%s 2>/dev/null || echo 0)
+set +e
+"$APP" "$@"
+RC=$?
+set -e
+
+if [ "$RC" -eq 0 ]; then
+    exit 0
+fi
+
+END_TS=$(date +%s 2>/dev/null || echo 0)
+ELAPSED=$((END_TS - START_TS))
+if [ "$ELAPSED" -le 5 ]; then
+    echo "Melomaniac: v$VERSION falló al iniciar (código $RC); volviendo a $PREVIOUS" >&2
+    write_rollback "$PREVIOUS" "$VERSION"
+    exec "$PREV_APP" "$@"
+fi
+
+exit "$RC"
