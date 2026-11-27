@@ -33,6 +33,7 @@ class PlaylistSummary:
     cover_urls: list[str] = field(default_factory=list)
     external_url: str = ""  # abrir en plataforma
     synced_at: str = ""  # ISO8601
+    total_duration_ms: int = 0  # duración total si está disponible (0 = desconocida)
 
 
 @dataclass

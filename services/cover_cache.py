@@ -272,3 +272,84 @@ def ensure_cached(url: str, session: Optional[requests.Session] = None) -> Optio
     }
     _index_save(idx)
     return final_path
+
+
+def prune_cover_cache(
+    *,
+    max_entries: int = 500,
+    max_bytes: int = 100 * 1024 * 1024,
+) -> int:
+    """Poda ``config/cover_cache`` eliminando huérfanos y entradas más antiguas.
+
+    Respeta ambos límites (``max_entries`` y ``max_bytes``). Nunca lanza
+    excepciones al llamador y actualiza ``index.json`` solo si hubo cambios.
+    Devuelve la cantidad de entradas eliminadas.
+    """
+    global _INDEX_MEMO
+    if not CACHE_DIR.exists():
+        return 0
+    idx = dict(_index_load())
+    if not idx:
+        return 0
+
+    removed = 0
+    live: list[tuple[str, str, Path, int]] = []
+    referenced_paths: set[Path] = set()
+
+    for key, entry in list(idx.items()):
+        if not isinstance(entry, dict):
+            idx.pop(key, None)
+            removed += 1
+            continue
+        raw_path = entry.get("local_path") or entry.get("path") or ""
+        if not raw_path:
+            idx.pop(key, None)
+            removed += 1
+            continue
+        path = Path(raw_path) if Path(raw_path).is_absolute() else CACHE_DIR / Path(raw_path).name
+        try:
+            st = path.stat()
+        except OSError:
+            idx.pop(key, None)
+            removed += 1
+            continue
+        cached_at = str(entry.get("cached_at") or "")
+        live.append((cached_at, key, path, st.st_size))
+        referenced_paths.add(path)
+
+    # Ordena de más antiguo a más reciente por cached_at (ISO8601 ordenable).
+    live.sort(key=lambda item: item[0])
+    total_bytes = sum(item[3] for item in live)
+    keep_count = len(live)
+
+    evicted_paths: list[Path] = []
+    for _ts, key, path, size in live:
+        if keep_count <= max_entries and total_bytes <= max_bytes:
+            break
+        idx.pop(key, None)
+        keep_count -= 1
+        total_bytes -= size
+        removed += 1
+        evicted_paths.append(path)
+
+    if evicted_paths:
+        still_referenced = set()
+        for entry in idx.values():
+            if isinstance(entry, dict):
+                rp = entry.get("local_path") or entry.get("path") or ""
+                if rp:
+                    still_referenced.add(
+                        Path(rp) if Path(rp).is_absolute() else CACHE_DIR / Path(rp).name
+                    )
+        for path in evicted_paths:
+            if path not in still_referenced:
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
+    if removed > 0:
+        _index_save(idx)
+        _INDEX_MEMO = None
+        _DATA_URI_MEMO.clear()
+    return removed

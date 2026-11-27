@@ -547,8 +547,13 @@ def build_descargas_section(view: Any) -> list[ft.Control]:
         [
             cfg_row(
                 "Omitir los que ya existen",
-                "Compara por ISRC o título y artista antes de bajar; siempre activo para evitar duplicados.",
-                status_chip("Activo", kind="ok"),
+                "Compara por ISRC o título y artista antes de bajar para evitar duplicados.",
+                app_switch(
+                    value=settings_store.get_download_skip_existing(),
+                    on_change=lambda e: view._persist_bool(
+                        settings_store.set_download_skip_existing, e.control.value
+                    ),
+                ),
             ),
             cfg_row(
                 "Descargas simultáneas",

@@ -140,6 +140,7 @@ class LibraryState:
         if manifest.description:
             desc_parts.append(manifest.description)
         covers = manifest.resolved_cover_sources()
+        total_ms = sum(max(0, int(getattr(t, "duration_ms", 0) or 0)) for t in manifest.tracks)
         return PlaylistSummary(
             platform=LOCAL_LIBRARY_LABEL,
             id=manifest.path or manifest.manifest_id,
@@ -149,6 +150,7 @@ class LibraryState:
             cover_urls=covers,
             external_url=manifest.external_url or "",
             synced_at=manifest.created_at or "",
+            total_duration_ms=total_ms,
         )
 
     def local_summaries(self) -> list[PlaylistSummary]:
@@ -373,12 +375,22 @@ class LibraryState:
             index.folder_cover(folder, sidecar, _sidecar_data_uri) if sidecar else ""
         )
         count = manifest.get("count") if manifest else None
+        raw_tracks = manifest.get("tracks") if isinstance(manifest, dict) else None
+        total_ms = 0
+        if isinstance(raw_tracks, list):
+            for entry in raw_tracks:
+                if isinstance(entry, dict):
+                    try:
+                        total_ms += max(0, int(entry.get("duration_ms") or 0))
+                    except (TypeError, ValueError):
+                        pass
         return PlaylistSummary(
             platform=LOCAL_LIBRARY_LABEL, id=folder,
             name=name, description=folder,
             track_count=int(count) if isinstance(count, int) and count
             else quick_count(folder),
             cover_urls=[cover] if cover else [],
+            total_duration_ms=total_ms,
         )
 
     def add_local_folder(self, path: str) -> bool:

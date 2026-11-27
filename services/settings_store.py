@@ -25,6 +25,7 @@ _KEY_MUTE = "mute"
 _KEY_SHUFFLE = "shuffle"
 _KEY_REPEAT = "repeat"
 _KEY_DOWNLOAD_FORMAT = "download_format"
+_KEY_DOWNLOAD_SKIP_EXISTING = "download_skip_existing"
 _KEY_COVERS_ONLINE = "covers_online"
 _KEY_ONBOARDING_DONE = "onboarding_done"
 _KEY_QUEUE_OPEN = "queue_panel_open"
@@ -413,6 +414,16 @@ def set_download_format(fmt: str) -> None:
         data = load_settings()
         data[_KEY_DOWNLOAD_FORMAT] = value if value in AUDIO_FORMATS else DEFAULT_AUDIO_FORMAT
         save_settings(data)
+
+
+def get_download_skip_existing() -> bool:
+    """Si las descargas omiten pistas ya existentes en destino (por defecto sí)."""
+    return _get_bool(_KEY_DOWNLOAD_SKIP_EXISTING, True)
+
+
+def set_download_skip_existing(enabled: bool) -> None:
+    """Persiste si las descargas omiten pistas ya existentes."""
+    _set_bool(_KEY_DOWNLOAD_SKIP_EXISTING, enabled)
 
 
 def get_covers_online() -> bool:

@@ -28,6 +28,7 @@ def _summary_to_dict(s: PlaylistSummary) -> dict:
         "cover_urls": list(s.cover_urls or []),
         "external_url": s.external_url or "",
         "synced_at": s.synced_at or "",
+        "total_duration_ms": int(getattr(s, "total_duration_ms", 0) or 0),
     }
 
 
@@ -45,6 +46,7 @@ def _summary_from_dict(d: dict, platform_fallback: str = "") -> PlaylistSummary:
         cover_urls=list(d.get("cover_urls") or ([d["cover_url"]] if d.get("cover_url") else [])),
         external_url=str(d.get("external_url") or d.get("url") or ""),
         synced_at=str(d.get("synced_at") or ""),
+        total_duration_ms=max(0, int(d.get("total_duration_ms") or 0)),
     )
 
 

@@ -183,6 +183,15 @@ async def main(page: ft.Page) -> None:
         service = MusicApiService(state.cb)
         state.service = service
         ui           = PlaylistManagerUI(page, state)
+
+        async def _bg_prune_cover_cache() -> None:
+            try:
+                from services.cover_cache import prune_cover_cache
+                await asyncio.to_thread(prune_cover_cache)
+            except Exception:
+                pass
+
+        page.run_task(_bg_prune_cover_cache)
         # inyección tardía library_state -> service (respeta capas)
         try:
             lib_state = getattr(ui, "library_state", None)

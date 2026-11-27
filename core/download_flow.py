@@ -691,6 +691,11 @@ class DownloadRunner:
                         self._state.download_current = f"{track.artist} — {track.name}"[:80]
                         self._state.notify()
                     try:
+                        from services import settings_store as _settings_store
+                        skip_existing = _settings_store.get_download_skip_existing()
+                    except Exception:
+                        skip_existing = True
+                    try:
                         result = await asyncio.to_thread(
                             download_audio,
                             track,
@@ -698,7 +703,7 @@ class DownloadRunner:
                             audio_format=job_fmt,
                             progress_hook=_hook,
                             artwork_fetcher=artwork_fetcher,
-                            skip_existing=True,
+                            skip_existing=skip_existing,
                             pause_event=pause,
                             video_id=job_pinned_video_id,
                             **lyrics_opts,

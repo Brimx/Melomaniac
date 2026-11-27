@@ -45,6 +45,18 @@ def _should_show_obi() -> bool:
     return True
 
 
+def _fmt_duration_short(total_ms: int) -> str:
+    """Formatea una duración total en ms de forma compacta para tarjetas."""
+    total_sec = max(0, int(total_ms or 0)) // 1000
+    if total_sec <= 0:
+        return ""
+    mins = total_sec // 60
+    if mins < 60:
+        return f"{max(1, mins)} min"
+    hours, rem_mins = divmod(mins, 60)
+    return f"{hours} h {rem_mins:02d} m" if rem_mins else f"{hours} h"
+
+
 def _obi_label_for(platform: str, explicit: Optional[str] = None) -> str:
     if explicit:
         return explicit.strip().upper()[:12]
@@ -158,7 +170,15 @@ class PlaylistCard(ft.Container):
             max_lines=1,
             overflow=ft.TextOverflow.ELLIPSIS,
         )
-        line1_text = f"{summary.track_count} canciones" if summary.track_count is not None else "Conteo al abrir"
+        dur_label = _fmt_duration_short(getattr(summary, "total_duration_ms", 0))
+        if summary.track_count is not None:
+            line1_text = (
+                f"{summary.track_count} canciones · {dur_label}"
+                if dur_label
+                else f"{summary.track_count} canciones"
+            )
+        else:
+            line1_text = dur_label or "Conteo al abrir"
         line2_default = (
             f"Sync {summary.synced_at[:10]}"
             if getattr(summary, "synced_at", "")
