@@ -860,6 +860,33 @@ class ConfigView(ft.Container):
             notify(self._page_ref, "Tema guardado · aplica al reiniciar la aplicación")
         self._changed()
 
+    def _on_enhanced_focus_change(self, e=None) -> None:
+        from ui.components.widgets import apply_accessibility_theme
+
+        val = bool(getattr(e.control, "value", False))
+        settings_store.set_enhanced_focus(val)
+        apply_accessibility_theme(self._page_ref)
+        notify(self._page_ref, "Foco reforzado activado" if val else "Foco reforzado desactivado")
+        self._changed()
+
+    def _on_ui_scale_change(self, e=None) -> None:
+        from ui.components.widgets import apply_accessibility_theme
+
+        raw = getattr(e.control, "value", "100") if e is not None else "100"
+        settings_store.set_ui_scale(int(raw or 100))
+        apply_accessibility_theme(self._page_ref)
+        notify(self._page_ref, f"Tamaño de interfaz: {settings_store.get_ui_scale()} %")
+        self._changed()
+
+    def _on_font_scale_change(self, e=None) -> None:
+        from ui.components.widgets import apply_accessibility_theme
+
+        raw = getattr(e.control, "value", "100") if e is not None else "100"
+        settings_store.set_font_scale(int(raw or 100))
+        apply_accessibility_theme(self._page_ref)
+        notify(self._page_ref, f"Tamaño de letra: {settings_store.get_font_scale()} %")
+        self._changed()
+
     # ── Biblioteca handlers (carpetas con confirmación, caché, portadas)
 
     def _render_local_folders_list(self) -> None:

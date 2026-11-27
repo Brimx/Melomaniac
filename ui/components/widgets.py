@@ -217,18 +217,74 @@ def input_border(
     }
 
 
-def build_input_decoration_theme() -> ft.InputDecorationTheme:
+def build_input_decoration_theme(*, enhanced_focus: bool = False) -> ft.InputDecorationTheme:
     """Tema centralizado OLED para TextField/Dropdown (usado en app.py)."""
     return ft.InputDecorationTheme(
-        border=input_border(BORDER_LIGHT, ACCENT, RADIUS_SHARP),
+        border=input_border(ACCENT if enhanced_focus else BORDER_LIGHT, ACCENT, RADIUS_SHARP),
         filled=True,
         fill_color=BG_INPUT,
         dense=True,
         content_padding=ft.Padding.symmetric(horizontal=12, vertical=8),
-        hint_style=ft.TextStyle(color=TEXT_MUTED, size=11),
+        hint_style=ft.TextStyle(color=TEXT_MUTED, size=FS_META),
         label_style=ft.TextStyle(color=TEXT_MUTED, size=FS_META, font_family=FONT_HEADLINE),
         floating_label_style=ft.TextStyle(color=ACCENT, size=FS_META, font_family=FONT_HEADLINE),
     )
+
+
+def build_accessibility_theme() -> ft.Theme:
+    """Construye el ``ft.Theme`` OLED aplicando foco reforzado y escalas persistidas."""
+    from services import settings_store
+    from ui.theme.tokens import FS_BODY, FS_DISPLAY, FS_PAGE, FS_ROW, FS_SEC, FS_SM
+
+    enhanced_focus = settings_store.get_enhanced_focus()
+    ui_scale = settings_store.get_ui_scale()
+    font_scale = settings_store.get_font_scale()
+    factor = (ui_scale / 100.0) * (font_scale / 100.0)
+
+    def _scaled(base: int) -> float:
+        return round(max(float(FS_META), base * factor), 1)
+
+    density = (
+        ft.VisualDensity.COMPACT
+        if ui_scale <= 90
+        else (ft.VisualDensity.COMFORTABLE if ui_scale >= 115 else ft.VisualDensity.STANDARD)
+    )
+    return ft.Theme(
+        font_family=FONT_TEXT,
+        hover_color=ft.Colors.TRANSPARENT,
+        splash_color=ft.Colors.TRANSPARENT,
+        highlight_color=ft.Colors.TRANSPARENT,
+        focus_color=ft.Colors.with_opacity(0.32, ACCENT) if enhanced_focus else None,
+        visual_density=density,
+        material_tap_target_size=ft.MaterialTapTargetSize.SHRINK_WRAP,
+        input_decoration_theme=build_input_decoration_theme(enhanced_focus=enhanced_focus),
+        text_theme=ft.TextTheme(
+            display_small=ft.TextStyle(size=_scaled(FS_DISPLAY), font_family=FONT_HEADLINE),
+            headline_medium=ft.TextStyle(size=_scaled(FS_PAGE), font_family=FONT_HEADLINE),
+            title_large=ft.TextStyle(size=_scaled(FS_SEC), font_family=FONT_HEADLINE),
+            title_medium=ft.TextStyle(size=_scaled(FS_ROW), font_family=FONT_TEXT),
+            body_large=ft.TextStyle(size=_scaled(FS_BODY), font_family=FONT_TEXT),
+            body_medium=ft.TextStyle(size=_scaled(FS_BODY), font_family=FONT_TEXT),
+            body_small=ft.TextStyle(size=_scaled(FS_SM), font_family=FONT_TEXT),
+            label_small=ft.TextStyle(size=_scaled(FS_META), font_family=FONT_TEXT),
+        ),
+        color_scheme=ft.ColorScheme(
+            primary=ACCENT,
+            surface=BG_SURFACE,
+            on_primary=TEXT_PRIMARY,
+            on_surface=TEXT_PRIMARY,
+        ),
+    )
+
+
+def apply_accessibility_theme(page: ft.Page | None) -> None:
+    """Reaplica el tema de accesibilidad en vivo sobre ``page``."""
+    if page is None:
+        return
+    theme = build_accessibility_theme()
+    page.theme = theme
+    page.dark_theme = theme
+    safe_update(page)
 
 
 _FOCUSED_INPUT: ft.TextField | None = None

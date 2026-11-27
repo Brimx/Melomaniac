@@ -56,20 +56,9 @@ FONTS_DIR  = ASSETS_DIR / "fonts"
 
 def build_oled_theme() -> ft.Theme:
     """Construye el tema OLED compartido por ``page.theme`` y ``page.dark_theme``."""
-    return ft.Theme(
-        font_family=FONT_TEXT,
-        hover_color=ft.Colors.TRANSPARENT,
-        splash_color=ft.Colors.TRANSPARENT,
-        highlight_color=ft.Colors.TRANSPARENT,
-        material_tap_target_size=ft.MaterialTapTargetSize.SHRINK_WRAP,
-        input_decoration_theme=build_input_decoration_theme(),
-        color_scheme=ft.ColorScheme(
-            primary=ACCENT,
-            surface=BG_SURFACE,
-            on_primary=TEXT_PRIMARY,
-            on_surface=TEXT_PRIMARY,
-        ),
-    )
+    from ui.components.widgets import build_accessibility_theme
+
+    return build_accessibility_theme()
 
 
 async def run_startup_update_check(page: ft.Page) -> bool:

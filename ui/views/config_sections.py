@@ -692,9 +692,11 @@ def build_accesibilidad_section(view: Any) -> list[ft.Control]:
         [
             cfg_row(
                 "Foco reforzado",
-                "Anillo de 2 px con el acento en todo lo interactivo.",
-                _disabled_switch(settings_store.get_enhanced_focus()),
-                reason="Los atajos y controles nativos ya muestran foco; ajuste global pendiente.",
+                "Anillo y borde de 2 px con el acento en controles enfocados con teclado.",
+                app_switch(
+                    value=settings_store.get_enhanced_focus(),
+                    on_change=view._on_enhanced_focus_change,
+                ),
             ),
             cfg_row(
                 "Atajos",
@@ -708,7 +710,36 @@ def build_accesibilidad_section(view: Any) -> list[ft.Control]:
         ],
     )
 
-    return [movimiento_card, foco_card]
+    escala_card = cfg_card(
+        "Escala y lectura",
+        "Se aplican en vivo sobre el tema y la densidad de la interfaz.",
+        [
+            cfg_row(
+                "Tamaño de interfaz",
+                "Ajusta densidad y escala general entre 80 % y 150 %.",
+                organize_dropdown(
+                    [(str(v), f"{v} %") for v in settings_store.VALID_UI_SCALES],
+                    str(settings_store.get_ui_scale()),
+                    "Interfaz",
+                    width=130,
+                    on_select=view._on_ui_scale_change,
+                ),
+            ),
+            cfg_row(
+                "Tamaño de letra",
+                "Escala independiente del texto entre 90 % y 130 %.",
+                organize_dropdown(
+                    [(str(v), f"{v} %") for v in settings_store.VALID_FONT_SCALES],
+                    str(settings_store.get_font_scale()),
+                    "Letra",
+                    width=130,
+                    on_select=view._on_font_scale_change,
+                ),
+            ),
+        ],
+    )
+
+    return [movimiento_card, foco_card, escala_card]
 
 
 # ── Sección 06: Apariencia ─────────────────────────────────────────────
@@ -822,12 +853,6 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
         "Próximamente",
         "",
         [
-            cfg_row(
-                "Tamaño de interfaz",
-                "",
-                _disabled_dropdown("Escala", "100", "100 %", width=130),
-                reason="Sin diseño de escala tipográfica todavía.",
-            ),
             cfg_row(
                 "Crear tema propio",
                 "Editor de colores; los siete temas de arriba son fijos.",

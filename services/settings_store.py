@@ -41,6 +41,8 @@ _KEY_SCENE_RIGHT_OPEN = "scene_right_panel_open"
 _KEY_MPRIS_ENABLED = "mpris_enabled"
 _KEY_REDUCE_MOTION = "reduce_motion"
 _KEY_ENHANCED_FOCUS = "enhanced_focus"
+_KEY_UI_SCALE = "ui_scale"
+_KEY_FONT_SCALE = "font_scale"
 _KEY_THEME = "theme"
 _KEY_BG_TEXTURE = "bg_texture"
 _KEY_PREFERRED_BROWSER = "preferred_browser"
@@ -61,6 +63,8 @@ _VALID_LYRICS_PROVIDERS = ("lrclib", "local", "off")
 VALID_THEMES = ("sala", "bermellon", "matcha", "valvula", "glicina", "hielo", "washi")
 _VALID_BG_TEXTURES = ("sei", "none")
 _VALID_LIBRARY_SORT_ORDERS = ("recent", "az", "za")
+VALID_UI_SCALES = (80, 90, 100, 115, 130, 150)
+VALID_FONT_SCALES = (90, 100, 110, 120, 130)
 
 
 _LOCK = threading.RLock()
@@ -597,6 +601,42 @@ def get_enhanced_focus() -> bool:
 def set_enhanced_focus(enabled: bool) -> None:
     """Persiste la preferencia de foco reforzado."""
     _set_bool(_KEY_ENHANCED_FOCUS, enabled)
+
+
+def _coerce_scale(raw: Any, default: int, valid: tuple[int, ...]) -> int:
+    if isinstance(raw, bool):
+        return default
+    try:
+        val = int(raw)
+    except (TypeError, ValueError):
+        return default
+    return val if val in valid else default
+
+
+def get_ui_scale() -> int:
+    """Escala de interfaz en porcentaje (80–150; por defecto 100)."""
+    return _coerce_scale(load_settings().get(_KEY_UI_SCALE, 100), 100, VALID_UI_SCALES)
+
+
+def set_ui_scale(scale: int) -> None:
+    """Persiste la escala de interfaz."""
+    with _LOCK:
+        data = load_settings()
+        data[_KEY_UI_SCALE] = _coerce_scale(scale, 100, VALID_UI_SCALES)
+        save_settings(data)
+
+
+def get_font_scale() -> int:
+    """Escala tipográfica en porcentaje (90–130; por defecto 100)."""
+    return _coerce_scale(load_settings().get(_KEY_FONT_SCALE, 100), 100, VALID_FONT_SCALES)
+
+
+def set_font_scale(scale: int) -> None:
+    """Persiste la escala tipográfica."""
+    with _LOCK:
+        data = load_settings()
+        data[_KEY_FONT_SCALE] = _coerce_scale(scale, 100, VALID_FONT_SCALES)
+        save_settings(data)
 
 
 def get_theme() -> str:

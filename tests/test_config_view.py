@@ -203,7 +203,8 @@ class ConfigViewTests(unittest.TestCase):
 
         view.select_section("accesibilidad", update=False)
         acc_switches = [c for c in _walk_controls(view._body_col) if isinstance(c, (ft.Switch, AppSwitch))]
-        self.assertEqual(sum(1 for sw in acc_switches if not sw.disabled), 1)
+        # En Accesibilidad tanto Reducir movimiento como Foco reforzado están activos.
+        self.assertEqual(sum(1 for sw in acc_switches if not sw.disabled), 2)
 
     def test_native_controls_persist_volume_lyrics_provider_sort_and_theme(self) -> None:
         on_change = MagicMock()
