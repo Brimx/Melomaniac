@@ -1,5 +1,40 @@
 # Changelog
 
+## 4.13.0 — 2026-11-27 · Actualizaciones firmadas, feedback in-app y paquetes
+
+> Primer release con ciclo de actualización propio: manifiesto firmado, delta por diff y layout versionado; feedback in-app sin cuenta de GitHub; y paquetes `.deb`, `.rpm` y pacman generados desde el mismo árbol.
+
+### Actualizaciones
+
+- **Updater propio (`services/updater.py`, `services/update_flow.py`):** layout `launcher` + `versions/<v>` + `current.json`, delta por diff con parches `zstd --long=27`, verificación SHA-256 por archivo, staging con hardlinks, flip atómico, rollback y poda.
+- **Manifiesto firmado:** `latest.json` con `minisign` (key ID `5AEEAD984FB99C4F`); el flujo falla cerrado si la firma no verifica y en instalaciones gestionadas por el sistema (AUR/apt/dnf) solo se avisa.
+- **UI:** diálogo de actualización con notas, progreso, delta con fallback a descarga completa, AppImage atómico y `Setup.exe` silencioso con UAC; aviso al arrancar.
+- **Release:** el CI publica manifiestos, delta y `latest.json` firmado en cada tag.
+
+### Feedback in-app
+
+- **`F2` y Config → Acerca de:** formulario con tipo (error/idea/pregunta), consentimiento explícito, log recortado y redactado antes de enviarse.
+- **Sin cuenta de GitHub:** el Worker de Cloudflare valida PoW y rate limit, redacta y crea el issue con las etiquetas `from-app` + tipo.
+
+### Paquetes
+
+- **`.deb`, `.rpm` y `melomaniac-bin` (pacman)** con `nfpm`; instalación en `/opt/melomaniac` + `/usr/bin/melomaniac` + `.desktop` e icono.
+- **CI:** los paquetes se instalan y verifican en contenedores Debian, Fedora y Arch antes de publicar.
+
+### Interfaz
+
+- Cinco paletas oscuras y aplicación de tema en vivo.
+- Accesibilidad: zoom de interfaz independiente de la escala de letra y foco reforzado.
+- Favoritos persistentes, filtro en Biblioteca e Inicio.
+- Descargas: vista por playlists, cola activa y sección de completadas; `skip_existing` persistido; duración total en tarjetas; poda de caché de portadas al arrancar.
+- Seigaiha como textura global y reanudar al abrir.
+
+### Correcciones
+
+- Audio: sidecars en opus/wav, streaming sin FFmpeg y fundido con decimales.
+- Diálogos: estado global, privacidad, PoW cancelable y scroll en feedback y actualizaciones.
+- Actualizaciones: firma, path traversal, preservación de `+x` y rollback.
+
 ## 4.12.0 — 2026-11-20 · Uso diario, Neo-Ukiyo, Vista Buscar y Streaming fiable
 
 > Cierra las Fases 1–4 del plan de evolución (sesiones opcionales, Recientes reales, estética *Neo-Ukiyo*, control completo de cola, diálogo unificado «Añadir a playlist…» y vista dedicada «Buscar»), junto con la corrección del almacén plano de descargas y el streaming sin ventana de vídeo.
