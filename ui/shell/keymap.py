@@ -67,6 +67,7 @@ _KEY_ALIASES: dict[str, str] = {
     "tab": "tab",
     "bracketleft": "[",
     "[": "[",
+    "f2": "f2",
 }
 
 
@@ -123,6 +124,7 @@ class KeyChord:
             "delete": "Supr",
             "tab": "Tab",
             "[": "[",
+            "f2": "F2",
         }.get(key_norm, self.key.upper() if len(self.key) == 1 else self.key)
         parts.append(pretty)
         return "+".join(parts)
@@ -258,6 +260,12 @@ SHORTCUTS: tuple[Shortcut, ...] = (
         description="Quitar el elemento enfocado de la cola o selección",
         chords=(KeyChord("Delete", allow_in_input=False),),
         category="playback",
+    ),
+    Shortcut(
+        action="open_feedback",
+        description="Enviar feedback o reportar un error",
+        chords=(KeyChord("F2", allow_in_input=True),),
+        category="general",
     ),
 )
 

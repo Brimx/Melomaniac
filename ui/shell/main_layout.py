@@ -1386,6 +1386,7 @@ class LayoutController:
                 ui.page,
                 on_change=ui._on_config_changed,
                 on_welcome=lambda: ui.on_show_welcome and ui.on_show_welcome(),
+                on_feedback=ui.open_feedback,
             )
         except Exception as exc:
             try:

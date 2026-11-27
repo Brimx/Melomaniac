@@ -141,6 +141,7 @@ class ConfigView(ft.Container):
         on_change=None,
         on_welcome=None,
         *,
+        on_feedback=None,
         auth_manager=None,
         service=None,
         library_state=None,
@@ -150,6 +151,7 @@ class ConfigView(ft.Container):
         self._page_ref = page
         self._on_change = on_change
         self._on_welcome = on_welcome
+        self._on_feedback = on_feedback
         self._auth_manager = auth_manager
         self._service = service
         self._library_state = library_state
@@ -1195,6 +1197,14 @@ class ConfigView(ft.Container):
     def _on_show_welcome(self, e=None) -> None:
         if self._on_welcome is not None:
             self._on_welcome()
+
+    def _on_open_feedback(self, e=None) -> None:
+        if self._on_feedback is not None:
+            self._on_feedback()
+            return
+        from ui.dialogs.feedback_dialog import open_feedback_dialog
+
+        open_feedback_dialog(self._page_ref)
 
     async def _on_install_shortcut(self, e=None) -> None:
         ok, msg = await asyncio.to_thread(desktop_integration.install_shortcut)

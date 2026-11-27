@@ -1030,6 +1030,11 @@ def build_acerca_section(view: Any, *, wide: bool = False) -> list[ft.Control]:
                 "Repite la guía de primera ejecución con las funciones principales.",
                 _ghost_btn("Ver bienvenida", PIcons.SPARKLE, view._on_show_welcome, width=165, height=34),
             ),
+            cfg_row(
+                "Feedback y reportes",
+                "Reporta errores, sugiere mejoras o haz preguntas sin cuenta de GitHub (atajo F2).",
+                _ghost_btn("Enviar feedback", PIcons.QUESTION, view._on_open_feedback, width=165, height=34),
+            ),
             cfg_row("Entorno", "", app_text(env_str, size=11, color=TEXT_MUTED, font_family=mono_family("light"))),
             cfg_row(
                 "Créditos",

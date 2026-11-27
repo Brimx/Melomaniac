@@ -12,6 +12,17 @@ from __future__ import annotations
 APP_VERSION: str = "4.12.0"
 REPO_URL: str = "https://github.com/Brimx/Melomaniac"
 RELEASES_API_URL: str = "https://api.github.com/repos/Brimx/Melomaniac/releases/latest"
+REPO_ISSUES_NEW_URL: str = f"{REPO_URL}/issues/new"
+REPO_DISCUSSIONS_URL: str = f"{REPO_URL}/discussions"
+
+# ── Feedback in-app (Worker Cloudflare + PoW) ────────────────────────
+FEEDBACK_API_URL: str = "https://melomaniac-feedback.brimx.workers.dev"
+FEEDBACK_HTTP_TIMEOUT: float = 15.0
+FEEDBACK_MIN_MESSAGE_CHARS: int = 10
+FEEDBACK_MAX_MESSAGE_CHARS: int = 4000
+FEEDBACK_MAX_LOG_CHARS: int = 4000
+FEEDBACK_MAX_LAST_ACTION_CHARS: int = 300
+FEEDBACK_DEFAULT_LOG_LINES: int = 40
 
 # ── Plataformas (single source para core, services y UI) ────────────
 PLATFORM_ORDER: tuple[str, ...] = (

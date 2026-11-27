@@ -924,11 +924,25 @@ class PlaylistManagerUI:
                 "prev_track": (getattr(pb, "_on_prev_click", None) or (lambda: None)),
                 "next_track": (getattr(pb, "_on_next_click", None) or (lambda: None)),
                 "toggle_rail": getattr(self, "_toggle_rail", lambda: None),
+                "open_feedback": self.open_feedback,
             }
             dispatch_key_event(e, handlers, in_text_input=in_input)
 
         self._on_keyboard_event = _on_keyboard_event
         self.page.on_keyboard_event = _on_keyboard_event
+
+    def open_feedback(self) -> None:
+        """Abre el diálogo in-app de feedback (F2) con el contexto reciente."""
+        from ui.dialogs.feedback_dialog import open_feedback_dialog
+
+        logs = list(getattr(self.state, "log_lines", ()) or ())
+        last_action = logs[-1] if logs else ""
+        open_feedback_dialog(
+            self.page,
+            log_lines=logs,
+            last_action=last_action,
+            on_log=self.state.log,
+        )
 
     # ── Auth helpers ───────────────────────────────────────────────────
 

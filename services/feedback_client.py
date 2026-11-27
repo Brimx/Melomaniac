@@ -1,0 +1,498 @@
+"""
+services/feedback_client.py — Cliente de feedback in-app (F2) con PoW
+═════════════════════════════════════════════════════════════════════
+Envía reportes de errores, ideas o dudas al Worker de Melomaniac sin exigir
+cuenta de GitHub, resolviendo la prueba de trabajo (SHA-256) fuera del hilo
+UI y aplicando redacción local preventiva antes de previsualizar o enviar.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import locale
+import os
+import platform
+import re
+from dataclasses import dataclass
+from typing import Any, Sequence
+from urllib.parse import urlencode
+
+import httpx
+
+from core.config import (
+    APP_VERSION,
+    FEEDBACK_API_URL,
+    FEEDBACK_DEFAULT_LOG_LINES,
+    FEEDBACK_HTTP_TIMEOUT,
+    FEEDBACK_MAX_LAST_ACTION_CHARS,
+    FEEDBACK_MAX_LOG_CHARS,
+    FEEDBACK_MAX_MESSAGE_CHARS,
+    FEEDBACK_MIN_MESSAGE_CHARS,
+    REPO_DISCUSSIONS_URL,
+    REPO_ISSUES_NEW_URL,
+)
+from services.desktop_integration import get_runtime_environment
+
+FEEDBACK_TYPES: tuple[str, ...] = ("bug", "idea", "question")
+FEEDBACK_TYPE_LABELS: dict[str, str] = {
+    "bug": "Algo no funciona",
+    "idea": "Idea / mejora",
+    "question": "Pregunta / duda",
+}
+
+_MASK = "[redactado]"
+_REDACT_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
+    # Tokens de GitHub
+    (re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}"), _MASK),
+    (re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}"), _MASK),
+    # Slack / OpenAI / Stripe
+    (re.compile(r"\bxox[abposr]-[A-Za-z0-9-]{10,}"), _MASK),
+    (re.compile(r"\bsk-[A-Za-z0-9_-]{16,}"), _MASK),
+    # Cabeceras Authorization / SAPISIDHASH
+    (re.compile(r"\bBearer\s+[A-Za-z0-9._~+/-]+=*", re.IGNORECASE), f"Bearer {_MASK}"),
+    (re.compile(r"\bSAPISIDHASH\s+[A-Za-z0-9_:-]+", re.IGNORECASE), f"SAPISIDHASH {_MASK}"),
+    # Cookies sensibles de Spotify / YouTube si aparecieran en logs
+    (re.compile(r"\b(sp_dc|sp_key|SAPISID|__Secure-3PAPISID)=([^;\s]+)"), rf"\1={_MASK}"),
+    # Rutas con nombre de usuario
+    (re.compile(r"(/home/)[^/\s\\]+"), rf"\1{_MASK}"),
+    (re.compile(r"(/Users/)[^/\s\\]+"), rf"\1{_MASK}"),
+    (re.compile(r"([A-Za-z]:[\\/]Users[\\/])[^\\/\s]+"), rf"\1{_MASK}"),
+    # Emails
+    (re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"), _MASK),
+)
+
+_MAX_ALLOWED_DIFFICULTY = 26
+_MAX_ISSUE_URL_BODY_CHARS = 3500
+
+
+@dataclass
+class FeedbackContext:
+    """Contexto técnico opcional que acompaña al reporte."""
+
+    version: str = ""
+    so: str = ""
+    arch: str = ""
+    canal: str = ""
+    idioma: str = ""
+    log_tail: str = ""
+    ultima_accion: str = ""
+
+    def to_payload(self) -> dict[str, str]:
+        """Serializa respetando los límites exactos del Worker."""
+        return {
+            "version": _clean_field(self.version, 64),
+            "so": _clean_field(self.so, 64),
+            "arch": _clean_field(self.arch, 32),
+            "canal": _clean_field(self.canal, 32),
+            "idioma": _clean_field(self.idioma, 16),
+            "log_tail": _trim_tail(redact_text(self.log_tail), FEEDBACK_MAX_LOG_CHARS),
+            "ultima_accion": _clean_field(
+                redact_text(self.ultima_accion), FEEDBACK_MAX_LAST_ACTION_CHARS
+            ),
+        }
+
+    def format_summary(self) -> str:
+        """Resumen compacto del entorno (sin log) para vista previa."""
+        parts = [
+            f"Versión: {self.version or '—'}",
+            f"SO: {self.so or '—'}",
+            f"Arquitectura: {self.arch or '—'}",
+            f"Canal: {self.canal or '—'}",
+            f"Idioma: {self.idioma or '—'}",
+        ]
+        if self.ultima_accion.strip():
+            parts.append(f"Última acción: {self.ultima_accion.strip()}")
+        return "\n".join(parts)
+
+
+@dataclass(frozen=True)
+class FeedbackResult:
+    """Resultado tipado del envío de feedback."""
+
+    ok: bool
+    issue_number: int | None = None
+    issue_url: str = ""
+    duplicate: bool = False
+    error: str = ""
+    retry_after: int | None = None
+    status_code: int | None = None
+
+
+def _clean_field(value: str, limit: int) -> str:
+    return value.replace("\x00", "").strip()[:limit]
+
+
+def _trim_tail(text: str, limit: int) -> str:
+    cleaned = text.replace("\x00", "").strip()
+    if len(cleaned) <= limit:
+        return cleaned
+    return cleaned[-limit:]
+
+
+def redact_text(text: str) -> str:
+    """Enmascara tokens, cookies, rutas con usuario y correos en el cliente."""
+    if not text:
+        return ""
+    out = text.replace("\x00", "")
+    for pattern, repl in _REDACT_RULES:
+        out = pattern.sub(repl, out)
+    return out
+
+
+def detect_install_channel() -> str:
+    """Identifica el canal de distribución actual sin exponer rutas locales."""
+    try:
+        env = get_runtime_environment()
+    except Exception:
+        return "unknown"
+    if env.is_appimage:
+        return "appimage"
+    if env.is_windows_installer:
+        return "windows-installer"
+    if env.is_windows_portable:
+        return "windows-portable"
+    if env.is_frozen and env.os_name == "linux":
+        return "linux-tarball"
+    if env.is_frozen:
+        return "frozen"
+    return "source"
+
+
+def _detect_language() -> str:
+    try:
+        lang = locale.getlocale()[0]
+        if lang:
+            return lang.replace("_", "-")[:16]
+    except Exception:
+        pass
+    env_lang = (os.environ.get("LC_ALL") or os.environ.get("LANG") or "").split(".")[0]
+    if env_lang and env_lang.upper() != "C":
+        return env_lang.replace("_", "-")[:16]
+    return "es"
+
+
+def collect_context(
+    log_lines: Sequence[str] | None = None,
+    last_action: str = "",
+    *,
+    max_log_lines: int = FEEDBACK_DEFAULT_LOG_LINES,
+) -> FeedbackContext:
+    """Recopila entorno y log reciente ya redactados para previsualización editable."""
+    lines = [str(line) for line in (log_lines or ()) if str(line).strip()]
+    tail_lines = lines[-max_log_lines:] if max_log_lines > 0 else []
+    log_tail = _trim_tail(redact_text("\n".join(tail_lines)), FEEDBACK_MAX_LOG_CHARS)
+
+    inferred_action = last_action.strip()
+    if not inferred_action and tail_lines:
+        inferred_action = tail_lines[-1].strip()
+    safe_action = _clean_field(redact_text(inferred_action), FEEDBACK_MAX_LAST_ACTION_CHARS)
+
+    so_label = f"{platform.system()} {platform.release()}".strip()
+    return FeedbackContext(
+        version=APP_VERSION,
+        so=_clean_field(so_label, 64),
+        arch=_clean_field(platform.machine() or "", 32),
+        canal=_clean_field(detect_install_channel(), 32),
+        idioma=_clean_field(_detect_language(), 16),
+        log_tail=log_tail,
+        ultima_accion=safe_action,
+    )
+
+
+def leading_zero_bits(digest: bytes) -> int:
+    """Cuenta los bits altos a cero de un resumen SHA-256."""
+    bits = 0
+    for byte in digest:
+        if byte == 0:
+            bits += 8
+            continue
+        bits += 8 - byte.bit_length()
+        break
+    return bits
+
+
+def solve_pow(
+    challenge: str,
+    difficulty: int,
+    *,
+    max_iterations: int = 10_000_000,
+) -> str:
+    """Encuentra un ``nonce`` string tal que ``sha256(challenge + ':' + nonce)`` cumpla ``difficulty``."""
+    if not challenge or not isinstance(challenge, str):
+        raise ValueError("Challenge PoW inválido")
+    if not isinstance(difficulty, int) or difficulty < 1 or difficulty > _MAX_ALLOWED_DIFFICULTY:
+        raise ValueError(f"Dificultad PoW fuera de rango: {difficulty}")
+
+    base = hashlib.sha256(f"{challenge}:".encode("utf-8"))
+    for i in range(max_iterations):
+        nonce = str(i)
+        h = base.copy()
+        h.update(nonce.encode("ascii"))
+        if leading_zero_bits(h.digest()) >= difficulty:
+            return nonce
+    raise RuntimeError("No se encontró solución PoW dentro del límite de intentos")
+
+
+def _extract_title(mensaje: str) -> str:
+    for line in mensaje.splitlines():
+        cleaned = re.sub(r"[`*_#>|]", "", line).strip()
+        cleaned = re.sub(r"\s+", " ", cleaned)
+        if cleaned:
+            return cleaned[:80]
+    return "Reporte desde Melomaniac"
+
+
+def format_fallback_report(
+    tipo: str,
+    mensaje: str,
+    contexto: FeedbackContext | None = None,
+    *,
+    include_context: bool = True,
+) -> str:
+    """Genera un reporte Markdown listo para copiar al portapapeles o pegar en GitHub."""
+    safe_tipo = tipo if tipo in FEEDBACK_TYPES else "bug"
+    safe_msg = redact_text(mensaje).strip()
+    lines: list[str] = [f"**Tipo:** `{safe_tipo}`", ""]
+
+    if include_context and contexto is not None:
+        ctx = contexto.to_payload()
+        lines.extend([
+            "### Entorno",
+            "",
+            f"- Versión de la app: {ctx['version'] or 'no informado'}",
+            f"- Sistema operativo: {ctx['so'] or 'no informado'}",
+            f"- Arquitectura: {ctx['arch'] or 'no informado'}",
+            f"- Canal: {ctx['canal'] or 'no informado'}",
+            f"- Idioma: {ctx['idioma'] or 'no informado'}",
+            f"- Última acción: {ctx['ultima_accion'] or 'no informado'}",
+            "",
+        ])
+
+    lines.extend([
+        "### Descripción",
+        "",
+        safe_msg or "_Sin descripción._",
+        "",
+    ])
+
+    if include_context and contexto is not None and contexto.log_tail.strip():
+        safe_log = _trim_tail(redact_text(contexto.log_tail), FEEDBACK_MAX_LOG_CHARS)
+        lines.extend([
+            "### Log reciente",
+            "",
+            "```text",
+            safe_log,
+            "```",
+            "",
+        ])
+
+    lines.append("_Generado desde Melomaniac._")
+    return "\n".join(lines)
+
+
+def build_github_issue_url(
+    tipo: str,
+    mensaje: str,
+    contexto: FeedbackContext | None = None,
+    *,
+    include_context: bool = True,
+) -> str:
+    """Construye la URL prellenada para crear un Issue manualmente en GitHub."""
+    safe_tipo = tipo if tipo in FEEDBACK_TYPES else "bug"
+    safe_msg = redact_text(mensaje).strip()
+    title = _extract_title(safe_msg)
+    body = format_fallback_report(
+        safe_tipo, safe_msg, contexto, include_context=include_context
+    )
+    if len(body) > _MAX_ISSUE_URL_BODY_CHARS:
+        body = body[:_MAX_ISSUE_URL_BODY_CHARS] + "\n\n_(Recortado por límite de URL; usa «Copiar informe» para el texto completo.)_"
+    params = urlencode(
+        {
+            "title": title,
+            "body": body,
+            "labels": f"from-app,{safe_tipo}",
+        }
+    )
+    return f"{REPO_ISSUES_NEW_URL}?{params}"
+
+
+def _build_headers() -> dict[str, str]:
+    return {
+        "User-Agent": f"Melomaniac/{APP_VERSION}",
+        "X-Melomaniac-Client": f"app/{APP_VERSION}",
+        "Accept": "application/json",
+    }
+
+
+def _parse_error_message(resp: httpx.Response) -> str:
+    try:
+        data = resp.json()
+        if isinstance(data, dict) and isinstance(data.get("error"), str):
+            return data["error"].strip()
+    except Exception:
+        pass
+    return f"HTTP {resp.status_code}"
+
+
+def _parse_retry_after(resp: httpx.Response) -> int | None:
+    raw = resp.headers.get("retry-after")
+    if not raw:
+        return None
+    try:
+        val = int(raw.strip())
+        return val if val > 0 else None
+    except ValueError:
+        return None
+
+
+async def submit_feedback(
+    tipo: str,
+    mensaje: str,
+    contexto: FeedbackContext | None = None,
+    *,
+    include_context: bool = True,
+    api_url: str = FEEDBACK_API_URL,
+    timeout: float = FEEDBACK_HTTP_TIMEOUT,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> FeedbackResult:
+    """Solicita challenge PoW, lo resuelve en segundo plano y envía el reporte al Worker."""
+    if tipo not in FEEDBACK_TYPES:
+        return FeedbackResult(ok=False, error="Tipo de reporte no válido.")
+
+    clean_msg = redact_text(mensaje).strip()
+    if len(clean_msg) < FEEDBACK_MIN_MESSAGE_CHARS:
+        return FeedbackResult(
+            ok=False,
+            error=f"Describe el reporte con al menos {FEEDBACK_MIN_MESSAGE_CHARS} caracteres.",
+        )
+    if len(clean_msg) > FEEDBACK_MAX_MESSAGE_CHARS:
+        return FeedbackResult(
+            ok=False,
+            error=f"El mensaje supera el máximo de {FEEDBACK_MAX_MESSAGE_CHARS} caracteres.",
+        )
+
+    base_url = api_url.rstrip("/")
+    headers = _build_headers()
+
+    try:
+        async with httpx.AsyncClient(
+            timeout=timeout,
+            headers=headers,
+            transport=transport,
+        ) as client:
+            # 1. Pedir challenge PoW
+            ch_resp = await client.get(f"{base_url}/challenge")
+            if ch_resp.status_code != 200:
+                detail = _parse_error_message(ch_resp)
+                return FeedbackResult(
+                    ok=False,
+                    error=f"No se pudo iniciar el envío ({detail}).",
+                    status_code=ch_resp.status_code,
+                )
+            ch_data: Any = ch_resp.json()
+            if (
+                not isinstance(ch_data, dict)
+                or not isinstance(ch_data.get("challenge"), str)
+                or not isinstance(ch_data.get("difficulty"), int)
+            ):
+                return FeedbackResult(
+                    ok=False,
+                    error="Respuesta de verificación inesperada del servidor.",
+                    status_code=ch_resp.status_code,
+                )
+
+            challenge = ch_data["challenge"]
+            difficulty = ch_data["difficulty"]
+
+            # 2. Resolver PoW fuera del hilo UI
+            try:
+                nonce = await asyncio.to_thread(solve_pow, challenge, difficulty)
+            except Exception as exc:
+                return FeedbackResult(
+                    ok=False,
+                    error=f"No se pudo completar la verificación anti-spam: {exc}",
+                )
+
+            # 3. Enviar reporte
+            payload: dict[str, Any] = {
+                "tipo": tipo,
+                "mensaje": clean_msg,
+                "hp": "",
+                "pow": {"challenge": challenge, "nonce": nonce},
+            }
+            if include_context and contexto is not None:
+                payload["contexto"] = contexto.to_payload()
+
+            post_resp = await client.post(f"{base_url}/feedback", json=payload)
+
+            if post_resp.status_code == 200:
+                data: Any = post_resp.json()
+                if isinstance(data, dict) and isinstance(data.get("number"), int):
+                    return FeedbackResult(
+                        ok=True,
+                        issue_number=data["number"],
+                        issue_url=str(data.get("url") or ""),
+                        duplicate=bool(data.get("duplicate", False)),
+                        status_code=200,
+                    )
+                return FeedbackResult(
+                    ok=True,
+                    status_code=200,
+                )
+
+            detail = _parse_error_message(post_resp)
+            retry_after = _parse_retry_after(post_resp)
+            if post_resp.status_code == 429:
+                wait_hint = f" Intenta de nuevo en {retry_after} s." if retry_after else ""
+                return FeedbackResult(
+                    ok=False,
+                    error=f"Límite de envíos alcanzado ({detail}).{wait_hint}",
+                    retry_after=retry_after,
+                    status_code=429,
+                )
+            if post_resp.status_code == 502:
+                return FeedbackResult(
+                    ok=False,
+                    error="GitHub no respondió a tiempo. Puedes copiar el informe y abrirlo manualmente.",
+                    status_code=502,
+                )
+            return FeedbackResult(
+                ok=False,
+                error=f"No se pudo enviar el reporte ({detail}).",
+                status_code=post_resp.status_code,
+            )
+
+    except httpx.TimeoutException:
+        return FeedbackResult(
+            ok=False,
+            error="El servidor tardó demasiado en responder. Usa «Copiar informe» o reintenta.",
+        )
+    except httpx.HTTPError:
+        return FeedbackResult(
+            ok=False,
+            error="Sin conexión con el servidor de feedback. Usa «Copiar informe» o ábrelo en GitHub.",
+        )
+    except Exception as exc:
+        return FeedbackResult(
+            ok=False,
+            error=f"Error inesperado al enviar: {exc}",
+        )
+
+
+__all__ = [
+    "FEEDBACK_TYPES",
+    "FEEDBACK_TYPE_LABELS",
+    "REPO_DISCUSSIONS_URL",
+    "REPO_ISSUES_NEW_URL",
+    "FeedbackContext",
+    "FeedbackResult",
+    "build_github_issue_url",
+    "collect_context",
+    "detect_install_channel",
+    "format_fallback_report",
+    "leading_zero_bits",
+    "redact_text",
+    "solve_pow",
+    "submit_feedback",
+]
