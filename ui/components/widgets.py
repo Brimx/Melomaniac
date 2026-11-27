@@ -33,7 +33,6 @@ Fecha: 2026
 from __future__ import annotations
 
 import asyncio
-import math
 from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any, Callable, Sequence
@@ -362,7 +361,7 @@ def build_accessibility_theme() -> ft.Theme:
         color_scheme=ft.ColorScheme(
             primary=ACCENT,
             surface=BG_SURFACE,
-            on_primary=TEXT_PRIMARY,
+            on_primary=ON_ACCENT,
             on_surface=TEXT_PRIMARY,
         ),
     )
@@ -1092,7 +1091,7 @@ def open_in_preferred_browser(
         )
 
 
-# ── Relieve de papel, selección, chips, obi y foco ─────────────────────
+# ── Relieve de papel, selección, chips y foco ─────────────────────
 
 
 def paper_shadow(
@@ -1229,49 +1228,6 @@ def status_chip(
         border=ft.Border.all(0.8, border_col),
         border_radius=RADIUS_SHARP,
         bgcolor=ft.Colors.TRANSPARENT,
-    )
-
-
-def obi_strip(
-    label: str,
-    *,
-    height: float | None = None,
-    width: float = 15,
-    bgcolor: str = PAPER_BG,
-    text_color: str = BG_SURFACE,
-) -> ft.Container:
-    """Banda vertical tipo obi japonés para portadas y tarjetas de playlist."""
-    txt = ft.Text(
-        (label or "").strip().upper(),
-        size=FS_META,
-        color=text_color,
-        font_family=mono_family("regular"),
-        no_wrap=True,
-        max_lines=1,
-        overflow=ft.TextOverflow.CLIP,
-        text_align=ft.TextAlign.CENTER,
-        style=ft.TextStyle(letter_spacing=1.6),
-    )
-    rotated = ft.Container(
-        content=txt,
-        rotate=ft.Rotate(-math.pi / 2),
-        alignment=ft.Alignment.CENTER,
-    )
-    return ft.Container(
-        content=rotated,
-        width=width,
-        height=height,
-        bgcolor=bgcolor,
-        alignment=ft.Alignment.CENTER,
-        clip_behavior=ft.ClipBehavior.HARD_EDGE,
-        shadow=[
-            ft.BoxShadow(
-                blur_radius=0,
-                spread_radius=0,
-                offset=ft.Offset(1, 0),
-                color=ft.Colors.with_opacity(0.35, BG_DEEP),
-            )
-        ],
     )
 
 

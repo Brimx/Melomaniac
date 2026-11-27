@@ -18,11 +18,11 @@ from core.config import PLATFORM_ORDER
 from ui.theme.fonts import FONT_HEADLINE, FONT_HEADLINE_BOLD, FONT_HEADLINE_SEMI, FONT_TEXT
 from ui.theme.icons import PIcons, app_icon
 from ui.theme.tokens import (
-    BG_PANEL, BG_SURFACE,
-    ACCENT, SUCCESS, WARNING, ERROR_COL,
+    BG_INSET, BG_PANEL, BG_SURFACE,
+    BORDER_CONTROL, BORDER_MUTED,
+    ACCENT, ACCENT_HALO, SUCCESS, WARNING, ERROR_COL,
     TEXT_PRIMARY, TEXT_MUTED,
-    OVERLAY_06, OVERLAY_08, OVERLAY_14,
-    FS_META, RADIUS_SM, SPACE_1, SPACE_2, SPACE_3,
+    FS_META, RADIUS_SHARP, SPACE_1, SPACE_2, SPACE_3,
 )
 from ui.components.widgets import (
     _ghost_btn,
@@ -172,13 +172,18 @@ class ConfigWizard:
             icon_ok, icon_warn = PLATFORM_TAB_META[platform]
             col_active   = WARNING if is_warn else TEXT_PRIMARY
             col_inactive = WARNING if is_warn else TEXT_MUTED
-            btn.bgcolor  = OVERLAY_14 if i == idx else "transparent"
+            is_active    = i == idx
+            btn.bgcolor  = ACCENT_HALO if is_active else ft.Colors.TRANSPARENT
+            btn.border   = ft.Border.all(
+                1,
+                (WARNING if is_warn else ACCENT) if is_active else ft.Colors.TRANSPARENT,
+            )
             row = btn.content
             row.controls[0].value  = icon_warn if is_warn else icon_ok
-            row.controls[0].color  = col_active   if i == idx else col_inactive
-            row.controls[1].color  = col_active   if i == idx else col_inactive
+            row.controls[0].color  = col_active   if is_active else col_inactive
+            row.controls[1].color  = col_active   if is_active else col_inactive
             row.controls[1].font_family = (
-                FONT_HEADLINE_SEMI if i == idx else FONT_HEADLINE
+                FONT_HEADLINE_SEMI if is_active else FONT_HEADLINE
             )
         self._safe_dialog_update()
         self._safe_page_update()
@@ -203,6 +208,7 @@ class ConfigWizard:
         color = WARNING if warn else (
             TEXT_PRIMARY if idx == self._active_tab_idx else TEXT_MUTED
         )
+        is_active = idx == self._active_tab_idx
         return ft.Container(
             content=ft.Row(
                 controls=[
@@ -211,14 +217,18 @@ class ConfigWizard:
                         label, size=11, color=color,
                         font_family=(
                             FONT_HEADLINE_SEMI
-                            if idx == self._active_tab_idx else FONT_HEADLINE
+                            if is_active else FONT_HEADLINE
                         ),
                     ),
                 ],
                 spacing=SPACE_2, tight=True,
             ),
-            bgcolor=OVERLAY_14 if idx == self._active_tab_idx else "transparent",
-            border_radius=RADIUS_SM,
+            bgcolor=ACCENT_HALO if is_active else ft.Colors.TRANSPARENT,
+            border=ft.Border.all(
+                1,
+                (WARNING if warn else ACCENT) if is_active else ft.Colors.TRANSPARENT,
+            ),
+            border_radius=RADIUS_SHARP,
             padding=ft.Padding.symmetric(horizontal=10, vertical=6),
             data=str(idx),
             ink=True,
@@ -373,17 +383,18 @@ class ConfigWizard:
             controls=[
                 ft.Container(
                     content=ft.Row(controls=self._tab_buttons, spacing=SPACE_1),
-                    bgcolor=OVERLAY_08,
-                    border_radius=RADIUS_SM,
+                    bgcolor=BG_INSET,
+                    border_radius=RADIUS_SHARP,
                     padding=ft.Padding.all(4),
-                    border=ft.Border.all(1, OVERLAY_14),
+                    border=ft.Border.all(0.8, BORDER_MUTED),
                     shadow=paper_shadow(),
                 ),
                 ft.Container(
                     content=self._panel_holder,
                     expand=True,
                     bgcolor=BG_SURFACE,
-                    border_radius=RADIUS_SM,
+                    border=ft.Border.all(0.8, BORDER_MUTED),
+                    border_radius=RADIUS_SHARP,
                     padding=ft.Padding.all(0),
                     clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
                 ),
@@ -414,9 +425,9 @@ class ConfigWizard:
                 content=body,
                 width=620,
                 height=480,
-                bgcolor=BG_SURFACE,
-                border_radius=RADIUS_SM,
-                padding=ft.Padding.all(8),
+                bgcolor=BG_PANEL,
+                border_radius=RADIUS_SHARP,
+                padding=ft.Padding.all(4),
                 clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
             ),
             [
@@ -426,7 +437,7 @@ class ConfigWizard:
             width=620,
             icon=PIcons.GEAR,
             bgcolor=BG_PANEL,
-            radius=RADIUS_SM,
+            radius=RADIUS_SHARP,
         )
         dlg.scrollable = False
         dlg.clip_behavior = ft.ClipBehavior.ANTI_ALIAS
@@ -619,10 +630,10 @@ class ConfigWizard:
             dd,
             ft.Container(
                 content=status_row,
-                bgcolor=OVERLAY_08,
-                border=ft.Border.all(1, OVERLAY_14),
+                bgcolor=BG_INSET,
+                border=ft.Border.all(0.8, BORDER_MUTED),
                 shadow=paper_shadow(),
-                border_radius=RADIUS_SM,
+                border_radius=RADIUS_SHARP,
                 padding=ft.Padding.symmetric(horizontal=10, vertical=8),
             ),
             actions_row,
@@ -650,9 +661,9 @@ class ConfigWizard:
                 spacing=SPACE_2,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
-            bgcolor=OVERLAY_06,
-            border=ft.Border.all(1, OVERLAY_14),
-            border_radius=RADIUS_SM,
+            bgcolor=BG_INSET,
+            border=ft.Border.all(0.8, BORDER_CONTROL),
+            border_radius=RADIUS_SHARP,
             padding=ft.Padding.symmetric(horizontal=10, vertical=8),
             ink=True,
             on_click=_toggle_adv,

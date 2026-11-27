@@ -103,7 +103,6 @@ class LibraryView(ft.Container):
             (r["platform"], r["id"])
             for r in settings_store.get_recent_playlists()
         ][:6]
-        self._show_obi: bool = self._read_show_obi()
         # inicial: primera plataforma con sesión/caché, o Local si no hay ninguna
         initial_sources = self._visible_sources()
         self._platform = initial_sources[0] if initial_sources else LOCAL_LIBRARY_LABEL
@@ -446,18 +445,6 @@ class LibraryView(ft.Container):
         self._reset_filters_state()
         self._refresh()
 
-    def _read_show_obi(self) -> bool:
-        getter = getattr(settings_store, "get_show_platform_obi", None)
-        if callable(getter):
-            try:
-                return bool(getter())
-            except Exception:
-                return True
-        try:
-            return bool(settings_store.load_settings().get("show_platform_obi", True))
-        except Exception:
-            return True
-
     def _filter_and_sort_items(self, items: list, *, is_local: bool) -> list:
         out = list(items)
         q = self._search_query.strip().casefold()
@@ -592,7 +579,6 @@ class LibraryView(ft.Container):
         badge_text: str = "",
         badge_bgcolor: str = ACCENT_HALO,
         badge_border: str = ACCENT,
-        obi_label: str | None = None,
         subtitle_line2: str | None = None,
         on_save_manifest=None,
         on_remove_manifest=None,
@@ -614,9 +600,7 @@ class LibraryView(ft.Container):
             on_tap=self._on_open_playlist,
             on_toggle_favorite=self._on_toggle_favorite_playlist,
             is_favorite=is_fav,
-            obi_label=obi_label,
             subtitle_line2=subtitle_line2,
-            show_obi=self._show_obi,
         )
         overlays: list[ft.Control] = []
 
@@ -951,7 +935,6 @@ class LibraryView(ft.Container):
         self._local_legend.visible = False
         if "today" in self._filter_chip_btns:
             self._filter_chip_btns["today"].visible = True
-        self._show_obi = self._read_show_obi()
         self._empty_title.value = "Sin playlists cacheadas"
         self._empty_sub.value = "Elige una fuente para sincronizar"
         snap = self.library_state.get_snapshot(plat)
@@ -1050,7 +1033,6 @@ class LibraryView(ft.Container):
         self._local_legend.visible = self._local_tab == "playlists"
         if "today" in self._filter_chip_btns:
             self._filter_chip_btns["today"].visible = False
-        self._show_obi = self._read_show_obi()
         self._loading_bar.visible = False
 
         for k, btn in self._local_tab_btns.items():
@@ -1081,7 +1063,6 @@ class LibraryView(ft.Container):
             self._wrap_card(
                 summ,
                 LibraryLoadState.READY,
-                obi_label="IMPORTADA",
                 subtitle_line2="Importada · sin audio",
                 on_remove_manifest=lambda _e, s=summ: self._remove_manifest(s),
                 fav_keys=fav_keys,
@@ -1091,7 +1072,6 @@ class LibraryView(ft.Container):
             self._wrap_card(
                 summ,
                 LibraryLoadState.READY,
-                obi_label="DESCARGADA",
                 subtitle_line2="Descargada",
                 on_remove_manifest=(
                     (lambda _e, s=summ: (
@@ -1110,7 +1090,6 @@ class LibraryView(ft.Container):
             self._wrap_card(
                 summ,
                 LibraryLoadState.READY,
-                obi_label="LOCAL",
                 subtitle_line2="Carpeta local",
                 fav_keys=fav_keys,
             )

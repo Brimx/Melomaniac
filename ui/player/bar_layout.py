@@ -21,6 +21,7 @@ from ui.theme.tokens import (
     CHIP_BG,
     FS_META,
     MOTION_HOVER_MS,
+    MOTION_PANEL_MS,
     OVERLAY_08,
     PLAYER_CENTER_MAX_W,
     PLAYER_PROGRESS_ANIM_MS,
@@ -524,7 +525,16 @@ def _assemble_bar_row(
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
         tight=True,
     )
-    bar.content = ft.Row(
+    bar._ambient_wash = ft.Container(
+        left=0,
+        top=0,
+        bottom=0,
+        width=400,
+        opacity=0.0,
+        ignore_interactions=True,
+        animate_opacity=ft.Animation(MOTION_PANEL_MS, ft.AnimationCurve.EASE_IN_OUT),
+    )
+    bar_row = ft.Row(
         controls=[
             left_row,
             bar._center_host,
@@ -532,6 +542,17 @@ def _assemble_bar_row(
         ],
         spacing=SPACE_4,
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        expand=True,
+    )
+    bar.content = ft.Stack(
+        controls=[
+            bar._ambient_wash,
+            ft.Container(
+                content=bar_row,
+                padding=ft.Padding.symmetric(horizontal=SPACE_4, vertical=SPACE_2),
+                expand=True,
+            ),
+        ],
         expand=True,
     )
 

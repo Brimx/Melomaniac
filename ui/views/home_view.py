@@ -18,7 +18,6 @@ from ui.components.widgets import (
     _primary_btn,
     apply_paper_relief,
     fmt_ms,
-    obi_strip,
     safe_update,
     status_chip,
 )
@@ -71,12 +70,6 @@ _PLATFORM_META: tuple[tuple[str, str, str], ...] = (
     ("Apple Music", PIcons.APPLE_LOGO, "APPLE"),
     ("Spotify", PIcons.SPOTIFY_LOGO, "SPOTIFY"),
 )
-_OBI_LABELS: dict[str, str] = {
-    "YouTube Music": "YOUTUBE",
-    "Apple Music": "APPLE",
-    "Spotify": "SPOTIFY",
-    LOCAL_LIBRARY_LABEL: "LOCAL",
-}
 _RECENT_LIMIT = 6
 _RECENT_CARD_W = 136
 
@@ -243,17 +236,6 @@ class HomeView(ft.Container):
             clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
             content=_thumb_content_for("", box=HOME_CONTINUAR_ART, icon_size=32),
         )
-        self._cont_obi_wrap = ft.Container(
-            left=0,
-            top=12,
-            bottom=12,
-            content=obi_strip("LOCAL"),
-        )
-        self._cont_sleeve = ft.Stack(
-            controls=[self._cont_cover_wrap, self._cont_obi_wrap],
-            width=HOME_CONTINUAR_ART,
-            height=HOME_CONTINUAR_ART,
-        )
         self._cont_kicker = ft.Text(
             "TOCADISCOS EN REPOSO",
             size=FS_META,
@@ -310,7 +292,7 @@ class HomeView(ft.Container):
             padding=ft.Padding.all(SPACE_3),
             content=ft.Row(
                 controls=[
-                    self._cont_sleeve,
+                    self._cont_cover_wrap,
                     ft.Column(
                         controls=[
                             self._cont_kicker,
@@ -721,8 +703,6 @@ class HomeView(ft.Container):
             album = saved.get("album") or ""
             self._cont_sub.value = f"{artist} · {album}".strip(" ·") or "Audio local"
             self._cont_cover_wrap.content = _thumb_content_for(saved.get("img_url") or "", box=HOME_CONTINUAR_ART, icon_size=32)
-            plat = saved.get("platform") or "LOCAL"
-            self._cont_obi_wrap.content = obi_strip(_OBI_LABELS.get(plat, plat[:8]))
             self._sync_progress_bar(int(saved.get("position_ms") or 0), int(saved.get("duration_ms") or 0), update=False)
             self._cont_scene_btn.visible = False
             can_resume = bool(saved.get("source_path") and os.path.isfile(str(saved["source_path"])))
@@ -735,7 +715,6 @@ class HomeView(ft.Container):
             self._cont_title.value = "Nada reproduciéndose"
             self._cont_sub.value = "Elige una pista en Biblioteca o Gestión."
             self._cont_cover_wrap.content = _thumb_content_for("", box=HOME_CONTINUAR_ART, icon_size=32)
-            self._cont_obi_wrap.content = obi_strip("LOCAL")
             self._cont_progress.value = 0.0
             self._cont_pos_txt.value = "0:00"
             self._cont_dur_txt.value = "0:00"
@@ -750,8 +729,6 @@ class HomeView(ft.Container):
             self._cont_sub.value = f"{artist} · {album}".strip(" ·") or "Audio local"
             img_url = getattr(current, "img_url", "") or ""
             self._cont_cover_wrap.content = _thumb_content_for(img_url, box=HOME_CONTINUAR_ART, icon_size=32)
-            plat = getattr(current, "platform", "") or "LOCAL"
-            self._cont_obi_wrap.content = obi_strip(_OBI_LABELS.get(plat, plat[:8]))
             pos_ms = int(getattr(pb, "position_ms", 0) or 0)
             dur_ms = int(getattr(pb, "duration_ms", 0) or 0)
             self._sync_progress_bar(pos_ms, dur_ms, update=False)
@@ -912,7 +889,6 @@ class HomeView(ft.Container):
     def _build_favorite_track_card(self, entry: dict[str, Any]) -> ft.Container:
         cover_url = str(entry.get("img_url") or "")
         plat = str(entry.get("platform") or LOCAL_LIBRARY_LABEL)
-        obi_lbl = _OBI_LABELS.get(plat, plat[:8])
         cover_box = ft.Container(
             width=_RECENT_CARD_W,
             height=_RECENT_CARD_W,
@@ -921,14 +897,6 @@ class HomeView(ft.Container):
             border_radius=RADIUS_SHARP,
             clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
             content=_thumb_content_for(cover_url, box=_RECENT_CARD_W, icon_size=28),
-        )
-        sleeve = ft.Stack(
-            controls=[
-                cover_box,
-                ft.Container(left=0, top=12, bottom=12, content=obi_strip(obi_lbl)),
-            ],
-            width=_RECENT_CARD_W,
-            height=_RECENT_CARD_W,
         )
         apply_paper_relief(
             cover_box,
@@ -969,7 +937,7 @@ class HomeView(ft.Container):
             on_click=_play_fav,
             content=ft.Column(
                 controls=[
-                    sleeve,
+                    cover_box,
                     ft.Text(
                         title,
                         size=FS_SM,
@@ -1025,7 +993,6 @@ class HomeView(ft.Container):
 
     def _build_recent_card(self, summary: PlaylistSummary) -> ft.Container:
         cover_url = summary.cover_urls[0] if summary.cover_urls else ""
-        obi_lbl = _OBI_LABELS.get(summary.platform, summary.platform[:8])
         cover_box = ft.Container(
             width=_RECENT_CARD_W,
             height=_RECENT_CARD_W,
@@ -1034,14 +1001,6 @@ class HomeView(ft.Container):
             border_radius=RADIUS_SHARP,
             clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
             content=_thumb_content_for(cover_url, box=_RECENT_CARD_W, icon_size=28),
-        )
-        sleeve = ft.Stack(
-            controls=[
-                cover_box,
-                ft.Container(left=0, top=12, bottom=12, content=obi_strip(obi_lbl)),
-            ],
-            width=_RECENT_CARD_W,
-            height=_RECENT_CARD_W,
         )
         apply_paper_relief(
             cover_box,
@@ -1062,7 +1021,7 @@ class HomeView(ft.Container):
             on_click=lambda _, s=summary: self._open_recent(s),
             content=ft.Column(
                 controls=[
-                    sleeve,
+                    cover_box,
                     ft.Text(
                         summary.name,
                         size=FS_SM,

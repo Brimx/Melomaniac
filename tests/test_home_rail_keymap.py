@@ -18,7 +18,6 @@ from ui.components.widgets import (
     apply_paper_relief,
     apply_region_focus,
     focus_ring_container,
-    obi_strip,
     set_focus_ring_container,
     status_chip,
 )
@@ -105,8 +104,6 @@ class TestTokensAndWidgetsHelpers(unittest.TestCase):
         self.assertIsNotNone(card.border)
         self.assertGreater(card.border.bottom.width, card.border.top.width)
 
-        obi = obi_strip("YouTube Music")
-        self.assertEqual(obi.width, 15)
         chip = status_chip("OK", kind="ok")
         self.assertIsInstance(chip, ft.Container)
 

@@ -197,8 +197,9 @@ class ConfigView(ft.Container):
         self._cover_refresh_btn: ft.Control | None = None
         self._cache_text: ft.Text | None = None
         self._cache_btn: ft.Control | None = None
-        self._theme_group: ft.RadioGroup | None = None
+        self._theme_grid: ft.Row | None = None
         self._theme_tiles: dict[str, ft.Container] = {}
+        self._theme_indicators: dict[str, tuple[ft.Container, ft.Container]] = {}
         self._selected_theme_id: str = settings_store.get_theme()
         self._theme_apply_note: ft.Text | None = None
         self._search_cache_text: ft.Text | None = None
@@ -918,28 +919,25 @@ class ConfigView(ft.Container):
             else (getattr(e.control, "value", "sala") if e is not None else "sala")
         ).strip().lower() or "sala"
         self._selected_theme_id = val
-        if self._theme_group is not None and self._theme_group.value != val:
-            self._theme_group.value = val
         for tid, tile in self._theme_tiles.items():
-            is_impl = tid in ("sala", "bermellon", "matcha", "valvula", "glicina", "hielo")
-            sel = tid == val and is_impl
+            sel = tid == val
             tile.bgcolor = ACCENT_HALO if sel else BG_INSET
             tile.border = ft.Border.all(
                 1.5 if sel else 0.8,
-                ACCENT if sel else (BORDER_CONTROL if is_impl else BORDER_MUTED),
+                ACCENT if sel else BORDER_CONTROL,
             )
-        safe_update(self._theme_group)
-        if val == "washi":
-            notify(self._page_ref, "Washi estará disponible próximamente")
+            ind = self._theme_indicators.get(tid)
+            if ind is not None:
+                ind_box, ind_dot = ind
+                ind_box.border = ft.Border.all(1.2, ACCENT if sel else BORDER_CONTROL)
+                ind_dot.bgcolor = ACCENT if sel else ft.Colors.TRANSPARENT
+        safe_update(self._theme_grid)
 
     def _on_apply_theme(self, e=None) -> None:
         from ui.theme.tokens import reload_theme_live
         from ui.views.config_sections import THEMES
 
         val = (self._selected_theme_id or settings_store.get_theme() or "sala").strip().lower()
-        if val == "washi":
-            notify(self._page_ref, "Washi estará disponible próximamente")
-            return
         settings_store.set_theme(val)
         resolved = reload_theme_live(self._page_ref, val)
         self._selected_theme_id = resolved

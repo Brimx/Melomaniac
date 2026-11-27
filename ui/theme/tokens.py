@@ -218,16 +218,42 @@ DARK_THEME_OVERRIDES: dict[str, dict[str, str]] = {
         "BORDER_LIGHT": "#FF3F5866", "BORDER_CONTROL": "#FF57788A", "BORDER_MUTED": "#FF2A3F4B", "BORDER_ROW": "#FF213440",
         "TEXT_PRIMARY": "#FFEEF9FC", "TEXT_MUTED": "#FF86A0AB", "SHADOW_INK": "#FF1E6F7D", "SHADOW_INK_2": "#FF0A2B33",
     },
+    "washi": {
+        "ACCENT": "#FF2F5D8A", "ACCENT_HOVER": "#FF23496E", "ACCENT_DIM": "#FF4E78A3", "ACCENT_HALO": "#FFDCE6F0",
+        "ON_ACCENT": "#FFFAF7F0",
+        "BG_DEEP": "#FFF6F1E6", "BG_PANEL": "#FFEDE6D6", "BG_SURFACE": "#FFFAF7F0", "SIDEBAR_BG": "#FFEFE8D9",
+        "BG_LIST": "#FFF1EBDC", "BG_INPUT": "#FFFCF9F3", "BG_HOVER": "#FFE5DEC9", "CHIP_BG": "#FFE8E1D0",
+        "SKELETON_DARK": "#FFE6DFCE", "BG_INSET": "#FFE9E2D0",
+        "BORDER_LIGHT": "#FFC8BFA9", "BORDER_CONTROL": "#FF9E947E", "BORDER_MUTED": "#FFD6CEBC", "BORDER_ROW": "#FFE2DAC9",
+        "TEXT_PRIMARY": "#FF1B1814", "TEXT_MUTED": "#FF5E574B", "TEXT_DIM": "#FF8F8676", "DECOR_LINE": "#FF8F8676",
+        "SHADOW_INK": "#FFC7BEB0", "SHADOW_INK_2": "#FFDCD4C5",
+        "OVERLAY_06": "#0A1B1814", "OVERLAY_08": "#0F1B1814", "OVERLAY_10": "#141B1814",
+        "OVERLAY_14": "#1F1B1814", "OVERLAY_18": "#291B1814",
+        "WARN_BG": "#1AA66300", "WARN_BORDER": "#55A66300",
+        "SUCCESS": "#FF0F7A52", "WARNING": "#FFA66300", "ERROR_COL": "#FFC42B2B",
+    },
 }
+
+LIGHT_THEMES: frozenset[str] = frozenset({"washi"})
+IMPLEMENTED_THEMES: tuple[str, ...] = ("sala", "bermellon", "matcha", "valvula", "glicina", "hielo", "washi")
+
+
+def is_light_theme(theme_id: str | None = None) -> bool:
+    """Devuelve ``True`` si ``theme_id`` (o el tema activo) es un tema claro."""
+    tid = str(ACTIVE_THEME if theme_id is None else theme_id).strip().lower()
+    return tid in LIGHT_THEMES
 
 
 _THEME_TOKEN_KEYS: tuple[str, ...] = (
-    "ACCENT", "ACCENT_HOVER", "ACCENT_DIM", "ACCENT_HALO",
+    "ACCENT", "ACCENT_HOVER", "ACCENT_DIM", "ACCENT_HALO", "ON_ACCENT",
     "BG_DEEP", "BG_PANEL", "BG_SURFACE", "SIDEBAR_BG",
     "BG_LIST", "BG_INPUT", "BG_HOVER", "CHIP_BG",
     "SKELETON_DARK", "BG_INSET",
     "BORDER_LIGHT", "BORDER_CONTROL", "BORDER_MUTED", "BORDER_ROW",
-    "TEXT_PRIMARY", "TEXT_MUTED", "SHADOW_INK", "SHADOW_INK_2",
+    "TEXT_PRIMARY", "TEXT_MUTED", "TEXT_DIM", "DECOR_LINE",
+    "SHADOW_INK", "SHADOW_INK_2",
+    "OVERLAY_06", "OVERLAY_08", "OVERLAY_10", "OVERLAY_14", "OVERLAY_18",
+    "WARN_BG", "WARN_BORDER", "SUCCESS", "WARNING", "ERROR_COL",
 )
 _BASE_THEME_TOKENS: dict[str, str] = {k: globals()[k] for k in _THEME_TOKEN_KEYS}
 
@@ -354,6 +380,8 @@ def reload_theme_live(page, theme_id: str) -> str:
             pass
         theme = build_accessibility_theme()
         try:
+            import flet as ft
+            page.theme_mode = ft.ThemeMode.LIGHT if is_light_theme(resolved) else ft.ThemeMode.DARK
             page.theme = theme
             page.dark_theme = theme
         except Exception:

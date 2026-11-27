@@ -17,13 +17,11 @@ from ui.theme.fonts import FONT_HEADLINE_BOLD, FONT_TEXT, mono_family
 from ui.theme.icons import PIcons, app_icon, app_icon_button
 from ui.theme.tokens import (
     ACCENT,
+    ACCENT_HALO,
+    BG_INSET,
+    BORDER_MUTED,
     FS_META,
-    OVERLAY_06,
-    OVERLAY_10,
-    OVERLAY_14,
-    OVERLAY_18,
-    RADIUS_PILL,
-    RADIUS_SM,
+    RADIUS_SHARP,
     SPACE_0,
     SPACE_1,
     SPACE_2,
@@ -173,8 +171,9 @@ def instructions_box(steps: tuple[tuple[str, str], ...] | list[tuple[str, str]])
                         color=ACCENT,
                         font_family=FONT_HEADLINE_BOLD,
                     ),
-                    bgcolor=OVERLAY_18,
-                    border_radius=RADIUS_PILL,
+                    bgcolor=ACCENT_HALO,
+                    border=ft.Border.all(0.8, ACCENT),
+                    border_radius=RADIUS_SHARP,
                     width=20,
                     height=20,
                     alignment=ft.Alignment.CENTER,
@@ -206,9 +205,9 @@ def instructions_box(steps: tuple[tuple[str, str], ...] | list[tuple[str, str]])
     rows = [_step(i + 1, lbl, txt) for i, (lbl, txt) in enumerate(steps)]
     return ft.Container(
         content=ft.Column(rows, spacing=SPACE_2),
-        bgcolor=OVERLAY_10,
-        border=ft.Border.all(1, OVERLAY_14),
-        border_radius=RADIUS_SM,
+        bgcolor=BG_INSET,
+        border=ft.Border.all(0.8, BORDER_MUTED),
+        border_radius=RADIUS_SHARP,
         shadow=paper_shadow(),
         padding=ft.Padding.symmetric(horizontal=12, vertical=10),
     )
@@ -370,8 +369,9 @@ def fixed_note(text: str) -> ft.Container:
     """Nota informativa secundaria al pie de un formulario."""
     return ft.Container(
         content=ft.Text(text, size=FS_META, color=TEXT_MUTED, font_family=FONT_TEXT),
-        bgcolor=OVERLAY_06,
-        border_radius=RADIUS_SM,
+        bgcolor=BG_INSET,
+        border=ft.Border.all(0.8, BORDER_MUTED),
+        border_radius=RADIUS_SHARP,
         padding=ft.Padding.symmetric(horizontal=8, vertical=6),
     )
 
@@ -394,7 +394,7 @@ def warn_banner(text: str) -> ft.Container:
         ),
         bgcolor=WARN_BG,
         border=ft.Border.all(1, WARN_BORDER),
-        border_radius=RADIUS_SM,
+        border_radius=RADIUS_SHARP,
         padding=ft.Padding.symmetric(horizontal=10, vertical=8),
     )
 

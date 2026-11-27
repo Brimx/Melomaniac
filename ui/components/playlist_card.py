@@ -14,14 +14,13 @@ from ui.theme.fonts import FONT_HEADLINE_BOLD, FONT_TEXT, font_family_for, mono_
 from ui.theme.icons import PIcons
 from ui.components.song_row import _thumb_content_for
 from ui.theme.tokens import (
-    ACCENT, BG_DEEP, BG_HOVER, PAPER_BG, BG_SURFACE, BORDER_CONTROL, BORDER_LIGHT, BORDER_MUTED,
+    ACCENT, BG_HOVER, BG_SURFACE, BORDER_CONTROL, BORDER_LIGHT, BORDER_MUTED,
     ERROR_COL, FS_META, MOTION_HOVER_MS, RADIUS_SHARP, RADIUS_SM,
     SKELETON_DARK, SPACE_0, SPACE_1, SPACE_2, TEXT_MUTED, TEXT_PRIMARY, WARNING,
 )
 from ui.components.widgets import (
     apply_paper_relief,
     control_page,
-    obi_strip,
     open_external,
     safe_update,
 )
@@ -30,19 +29,6 @@ from ui.components.context_menu import (
     build_context_menu_button,
     wrap_with_context_menu,
 )
-
-
-_OBI_LABELS = {
-    "YouTube Music": "YOUTUBE",
-    "Apple Music": "APPLE",
-    "Spotify": "SPOTIFY",
-    "Local": "LOCAL",
-}
-
-
-def _should_show_obi() -> bool:
-    """Devuelve True por defecto sin E/S síncrona; la vista padre pasa `show_obi`."""
-    return True
 
 
 def _fmt_duration_short(total_ms: int) -> str:
@@ -55,23 +41,6 @@ def _fmt_duration_short(total_ms: int) -> str:
         return f"{max(1, mins)} min"
     hours, rem_mins = divmod(mins, 60)
     return f"{hours} h {rem_mins:02d} m" if rem_mins else f"{hours} h"
-
-
-def _obi_label_for(platform: str, explicit: Optional[str] = None) -> str:
-    if explicit:
-        return explicit.strip().upper()[:12]
-    mapped = _OBI_LABELS.get(platform)
-    if mapped:
-        return mapped
-    return str(platform or "").strip().upper()[:10]
-
-
-def _build_obi_strip(label: str, cover_size: int = 140) -> ft.Control:
-    """Lomo obi de papel sobre el borde izquierdo de la portada."""
-    strip = obi_strip(label, height=cover_size, bgcolor=PAPER_BG, text_color=BG_DEEP)
-    strip.left = 0
-    strip.top = 0
-    return strip
 
 
 def _cover_single(url: str, size: int = 140) -> ft.Container:
@@ -124,9 +93,7 @@ class PlaylistCard(ft.Container):
         on_toggle_favorite: Optional[Callable[[PlaylistSummary], Any]] = None,
         is_favorite: bool = False,
         extra_actions: Optional[Sequence[ContextMenuAction]] = None,
-        obi_label: Optional[str] = None,
         subtitle_line2: Optional[str] = None,
-        show_obi: bool = True,
     ):
         self.summary = summary
         self._on_tap = on_tap
@@ -153,9 +120,6 @@ class PlaylistCard(ft.Container):
             badge = ft.Container(content=ft.Text("ERROR", size=FS_META, color=TEXT_PRIMARY, font_family=FONT_HEADLINE_BOLD), bgcolor=ft.Colors.with_opacity(0.85, ERROR_COL), padding=ft.Padding.symmetric(horizontal=6, vertical=2), border_radius=RADIUS_SM)
 
         stack_controls: list[ft.Control] = [self._cover_box]
-        obi_text = _obi_label_for(summary.platform, obi_label)
-        if show_obi and obi_text:
-            stack_controls.append(_build_obi_strip(obi_text, cover_size=cover_size))
         if badge is not None:
             stack_controls.append(ft.Container(content=badge, alignment=ft.Alignment.TOP_RIGHT, padding=ft.Padding.all(6)))
 

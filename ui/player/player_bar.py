@@ -124,13 +124,15 @@ class PlayerBar(ft.Container):
             bgcolor=BG_PANEL,
             border=ft.Border.only(top=ft.BorderSide(1, BORDER_MUTED)),
             border_radius=RADIUS_NONE,
-            padding=ft.Padding.symmetric(horizontal=SPACE_4, vertical=SPACE_2),
+            padding=0,
         )
         self._page_ref = page
         self.app_state = app_state
         self._on_toggle_queue = on_toggle_queue
         self._on_open_lyrics = on_open_lyrics
         self._last_thumb_url: str | None = None
+        self._ambient_cache: dict[str, tuple[str, str] | None] = {}
+        self._ambient_gen: int = 0
         self._listeners: list[Callable[[], None]] = []
         self._pos_listeners: list[Callable[[int, int], None]] = []
         self._last_notified_pos: tuple[int, int] = (-1, -1)
@@ -1715,6 +1717,88 @@ class PlayerBar(ft.Container):
         except Exception:
             pass
 
+    def _apply_bar_ambient(self, pair: tuple[str, str] | None, *, has_track: bool) -> None:
+        wash = getattr(self, "_ambient_wash", None)
+        if wash is None:
+            return
+        enabled = bool(getattr(settings_store, "get_scene_ambient_bg", lambda: True)())
+        if not has_track or not enabled:
+            wash.opacity = 0.0
+            wash.gradient = None
+            try:
+                wash.update()
+            except Exception:
+                pass
+            return
+        from ui.theme.tokens import is_light_theme
+
+        light = is_light_theme()
+        if pair is not None:
+            c1, c2 = pair
+            a1, a2 = (0.20, 0.08) if light else (0.30, 0.12)
+            colors = [
+                ft.Colors.with_opacity(a1, c1),
+                ft.Colors.with_opacity(a2, c2),
+                ft.Colors.TRANSPARENT,
+            ]
+        else:
+            a1 = 0.11 if light else 0.16
+            colors = [
+                ft.Colors.with_opacity(a1, ACCENT),
+                ft.Colors.with_opacity(a1 * 0.4, ACCENT),
+                ft.Colors.TRANSPARENT,
+            ]
+        wash.gradient = ft.LinearGradient(
+            begin=ft.Alignment.CENTER_LEFT,
+            end=ft.Alignment.CENTER_RIGHT,
+            colors=colors,
+            stops=[0.0, 0.55, 1.0],
+        )
+        wash.opacity = 1.0
+        try:
+            wash.update()
+        except Exception:
+            pass
+
+    def _refresh_bar_ambient(self, img_url: str, *, has_track: bool) -> None:
+        self._ambient_gen += 1
+        gen = self._ambient_gen
+        enabled = bool(getattr(settings_store, "get_scene_ambient_bg", lambda: True)())
+        if not has_track or not enabled:
+            self._apply_bar_ambient(None, has_track=False)
+            return
+        if not img_url:
+            self._apply_bar_ambient(None, has_track=True)
+            return
+        if img_url in self._ambient_cache:
+            self._apply_bar_ambient(self._ambient_cache[img_url], has_track=True)
+            return
+
+        async def _load() -> None:
+            def _worker() -> tuple[str, str] | None:
+                from ui.player.now_playing_scene import _resolve_local_cover, extract_ambient_pair
+
+                cover_src = _resolve_local_cover(img_url)
+                if cover_src is None:
+                    return None
+                return extract_ambient_pair(cover_src)
+
+            pair = await asyncio.to_thread(_worker)
+            if gen != self._ambient_gen or self._disposed:
+                return
+            self._ambient_cache[img_url] = pair
+            self._apply_bar_ambient(pair, has_track=True)
+
+        try:
+            asyncio.get_running_loop().create_task(_load())
+        except RuntimeError:
+            run_task = getattr(self._page_ref, "run_task", None)
+            if callable(run_task):
+                try:
+                    run_task(_load)
+                except Exception:
+                    pass
+
     def _sync_ui(self) -> None:
         cur = self.queue.current
         has_queue = bool(self.queue.order)
@@ -1736,6 +1820,7 @@ class PlayerBar(ft.Container):
                 self._thumb_box.content = _thumb_content_for(
                     img_url, box=PLAYER_THUMB_SIZE, icon_size=18
                 )
+                self._refresh_bar_ambient(img_url, has_track=True)
             if is_stream:
                 self._badge_box.visible = False
             else:
@@ -1754,6 +1839,7 @@ class PlayerBar(ft.Container):
                 self._thumb_box.content = _thumb_content_for(
                     "", box=PLAYER_THUMB_SIZE, icon_size=18
                 )
+                self._refresh_bar_ambient("", has_track=False)
             self._badge_txt.value = "—"
             self._badge_box.tooltip = "Formato real del archivo"
             self._badge_box.visible = False

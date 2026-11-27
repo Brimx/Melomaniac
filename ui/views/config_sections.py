@@ -20,7 +20,6 @@ from services import settings_store
 from ui.components.widgets import (
     _ghost_btn,
     _primary_btn,
-    AppSwitch,
     app_segmented_control,
     app_switch,
     app_text,
@@ -50,6 +49,7 @@ from ui.theme.tokens import (
     FS_META,
     MOTION_HOVER_MS,
     MOTION_PANEL_MS,
+    RADIUS_NONE,
     RADIUS_SHARP,
     RADIUS_SM,
     SPACE_1,
@@ -212,10 +212,6 @@ def cfg_badge(label: str, kind: str = "muted") -> ft.Container:
     )
 
 
-def _disabled_switch(value: bool = False) -> AppSwitch:
-    return app_switch(value=value, disabled=True)
-
-
 def _disabled_dropdown(label: str, value: str, text: str, width: float = 190) -> ft.Dropdown:
     dd = organize_dropdown([(value, text)], value, label, width=width)
     dd.disabled = True
@@ -357,13 +353,6 @@ def build_reproduccion_section(view: Any) -> list[ft.Control]:
         on_change_end=view._on_volume_commit,
     )
 
-    is_linux = sys.platform.startswith("linux")
-    mpris_sw = app_switch(
-        value=settings_store.get_mpris_enabled() if is_linux else False,
-        disabled=not is_linux,
-        on_change=lambda e: view._persist_bool(settings_store.set_mpris_enabled, e.control.value),
-    )
-
     escena_card = cfg_card(
         "Escena",
         "Vista ampliada al pulsar la miniatura o el botón de ampliar.",
@@ -421,38 +410,32 @@ def build_reproduccion_section(view: Any) -> list[ft.Control]:
                     on_select=view._on_fade_change,
                 ),
             ),
-            cfg_row(
-                "Normalizar volumen",
-                "",
-                _disabled_switch(False),
-                reason="Próximamente · análisis ReplayGain pendiente.",
-            ),
         ],
     )
 
-    sistema_card = cfg_card(
-        "Sistema",
-        "",
-        [
-            cfg_row(
-                "Controles multimedia (MPRIS)",
-                "Teclas del teclado, widget del escritorio y notificaciones (aplica al reiniciar)."
-                if is_linux else "Control de sesión multimedia del escritorio.",
-                mpris_sw,
-                reason="" if is_linux else "Disponible únicamente en Linux (D-Bus MPRIS).",
-            ),
-            cfg_row(
-                "Reanudar al abrir",
-                "Recuerda la última pista y posición.",
-                app_switch(
-                    value=settings_store.get_resume_on_open(),
-                    on_change=lambda e: view._persist_bool(
-                        settings_store.set_resume_on_open, e.control.value
-                    ),
+    sistema_rows = []
+    if sys.platform.startswith("linux"):
+        sistema_rows.append(cfg_row(
+            "Controles multimedia (MPRIS)",
+            "Teclas del teclado, widget del escritorio y notificaciones (aplica al reiniciar).",
+            app_switch(
+                value=settings_store.get_mpris_enabled(),
+                on_change=lambda e: view._persist_bool(
+                    settings_store.set_mpris_enabled, e.control.value
                 ),
             ),
-        ],
-    )
+        ))
+    sistema_rows.append(cfg_row(
+        "Reanudar al abrir",
+        "Recuerda la última pista y posición.",
+        app_switch(
+            value=settings_store.get_resume_on_open(),
+            on_change=lambda e: view._persist_bool(
+                settings_store.set_resume_on_open, e.control.value
+            ),
+        ),
+    ))
+    sistema_card = cfg_card("Sistema", "", sistema_rows)
     return [escena_card, audio_card, sistema_card]
 
 
@@ -496,18 +479,6 @@ def build_descargas_section(view: Any) -> list[ft.Control]:
                 view._format_dd,
             ),
             cfg_row(
-                "Calidad",
-                "",
-                _disabled_dropdown("Calidad", "best", "Mejor disponible", width=180),
-                reason="Fija por formato según core/config.py (MP3 192k, M4A 256k, OPUS 128k).",
-            ),
-            cfg_row(
-                "Incrustar portada y metadatos",
-                "",
-                _disabled_switch(True),
-                reason="Siempre activo al guardar descargas.",
-            ),
-            cfg_row(
                 "Guardar la letra junto al audio",
                 "Crea un archivo .lrc con la letra sincronizada si LRCLIB la tiene.",
                 save_lrc_sw,
@@ -536,7 +507,7 @@ def build_descargas_section(view: Any) -> list[ft.Control]:
 
     destino_card = cfg_card(
         "Destino",
-        "Carpeta donde se guardan los archivos descargados.",
+        "Las descargas de playlists se guardan en una subcarpeta por playlist.",
         [
             ft.Row(
                 controls=[
@@ -547,12 +518,6 @@ def build_descargas_section(view: Any) -> list[ft.Control]:
                 ],
                 spacing=SPACE_2,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            ),
-            cfg_row(
-                "Una carpeta por playlist",
-                "",
-                _disabled_switch(True),
-                reason="Siempre activo al descargar playlists.",
             ),
         ],
     )
@@ -570,18 +535,6 @@ def build_descargas_section(view: Any) -> list[ft.Control]:
                         settings_store.set_download_skip_existing, e.control.value
                     ),
                 ),
-            ),
-            cfg_row(
-                "Descargas simultáneas",
-                "",
-                _disabled_dropdown("Simultáneas", "2", "2", width=110),
-                reason="Fijo en 2 para evitar bloqueos de YouTube.",
-            ),
-            cfg_row(
-                "Al terminar",
-                "",
-                _disabled_dropdown("Al terminar", "none", "No hacer nada", width=180),
-                reason="Próximamente · acciones automáticas del sistema.",
             ),
         ],
     )
@@ -668,12 +621,6 @@ def build_biblioteca_section(view: Any) -> list[ft.Control]:
                     width=160,
                     on_select=view._on_library_sort_change,
                 ),
-            ),
-            cfg_row(
-                "Mostrar obi con la plataforma",
-                "",
-                _disabled_switch(True),
-                reason="Integrado en las tarjetas de Biblioteca.",
             ),
         ],
     )
@@ -767,77 +714,88 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
     selected_theme = getattr(view, "_selected_theme_id", None) or active_theme
     theme_tiles: list[ft.Control] = []
     view._theme_tiles = {}
+    view._theme_indicators = {}
     for th in THEMES:
         tid = th["id"]
-        is_implemented = tid in ("sala", "bermellon", "matcha", "valvula", "glicina", "hielo")
         is_selected = tid == selected_theme
         is_active = tid == active_theme
-        header_controls: list[ft.Control] = [
-            ft.Radio(
-                value=tid,
-                label="",
-                active_color=ACCENT,
-                disabled=not is_implemented,
-            ),
-            app_text(
-                th["name"],
-                size=13,
-                color=TEXT_PRIMARY if is_implemented else TEXT_MUTED,
-                font_family=FONT_HEADLINE_BOLD,
-                expand=True,
-                no_wrap=True,
-                overflow=ft.TextOverflow.ELLIPSIS,
-            ),
-        ]
+        ind_dot = ft.Container(
+            width=6,
+            height=6,
+            bgcolor=ACCENT if is_selected else ft.Colors.TRANSPARENT,
+            border_radius=RADIUS_NONE,
+        )
+        ind_box = ft.Container(
+            width=12,
+            height=12,
+            border=ft.Border.all(1.2, ACCENT if is_selected else BORDER_CONTROL),
+            border_radius=RADIUS_NONE,
+            alignment=ft.Alignment.CENTER,
+            content=ind_dot,
+        )
+        view._theme_indicators[tid] = (ind_box, ind_dot)
+
+        swatches_row = ft.Row(
+            controls=[
+                ft.Container(
+                    width=16, height=16, bgcolor=col,
+                    border=ft.Border.all(0.8, BORDER_LIGHT), border_radius=RADIUS_SHARP,
+                )
+                for col in th["sw"]
+            ],
+            spacing=SPACE_1,
+            tight=True,
+        )
+        meta_row_controls: list[ft.Control] = [swatches_row]
         if is_active:
-            header_controls.append(status_chip("Activo", kind="accent"))
+            meta_row_controls.append(status_chip("Activo", kind="accent"))
+
         tile_controls: list[ft.Control] = [
             ft.Row(
-                controls=header_controls,
-                spacing=SPACE_1,
+                controls=[
+                    ind_box,
+                    app_text(
+                        th["name"],
+                        size=13,
+                        color=TEXT_PRIMARY,
+                        font_family=FONT_HEADLINE_BOLD,
+                        expand=True,
+                        no_wrap=True,
+                        overflow=ft.TextOverflow.ELLIPSIS,
+                    ),
+                ],
+                spacing=SPACE_2,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
+            ft.Row(
+                controls=meta_row_controls,
+                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+            app_text(th["note"], size=FS_META, color=TEXT_MUTED, font_family=FONT_TEXT, max_lines=2),
         ]
-        if is_implemented:
-            tile_controls.append(
-                ft.Row(
-                    controls=[
-                        ft.Container(
-                            width=16, height=16, bgcolor=col,
-                            border=ft.Border.all(0.8, BORDER_LIGHT), border_radius=RADIUS_SHARP,
-                        )
-                        for col in th["sw"]
-                    ],
-                    spacing=SPACE_1,
-                )
-            )
-        else:
-            tile_controls.append(status_chip("Próximamente", kind="neutral"))
-        tile_controls.append(
-            app_text(th["note"], size=FS_META, color=TEXT_MUTED, font_family=FONT_TEXT, max_lines=2)
-        )
         tile = ft.Container(
             width=226,
-            bgcolor=ACCENT_HALO if (is_selected and is_implemented) else BG_INSET,
+            bgcolor=ACCENT_HALO if is_selected else BG_INSET,
             border=ft.Border.all(
-                1.5 if (is_selected and is_implemented) else 0.8,
-                ACCENT if (is_selected and is_implemented) else (BORDER_CONTROL if is_implemented else BORDER_MUTED),
+                1.5 if is_selected else 0.8,
+                ACCENT if is_selected else BORDER_CONTROL,
             ),
             border_radius=RADIUS_SHARP,
             padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_2),
-            opacity=1.0 if is_implemented else 0.65,
-            ink=is_implemented,
+            ink=True,
             animate=ft.Animation(MOTION_HOVER_MS, ft.AnimationCurve.EASE_OUT),
-            on_click=(lambda _e, t=tid: view._on_theme_change(theme_id=t)) if is_implemented else None,
+            on_click=lambda _e, t=tid: view._on_theme_change(theme_id=t),
             content=ft.Column(controls=tile_controls, spacing=SPACE_2),
         )
         theme_tiles.append(tile)
         view._theme_tiles[tid] = tile
 
-    view._theme_group = ft.RadioGroup(
-        value=selected_theme,
-        on_change=view._on_theme_change,
-        content=ft.Row(controls=theme_tiles, wrap=True, spacing=SPACE_3, run_spacing=SPACE_3),
+    view._theme_grid = ft.Row(
+        controls=theme_tiles,
+        wrap=True,
+        spacing=SPACE_3,
+        run_spacing=SPACE_3,
     )
 
     active_name = next((th["name"] for th in THEMES if th["id"] == active_theme), active_theme)
@@ -859,8 +817,8 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
 
     tema_card = cfg_card(
         "Tema",
-        "Los seis temas oscuros se aplican en vivo sin reiniciar; Washi queda pendiente.",
-        [view._theme_group, apply_row],
+        "Los siete temas (seis oscuros y Washi claro) se aplican en vivo sin reiniciar.",
+        [view._theme_grid, apply_row],
     )
 
     tex_seg = app_segmented_control(
@@ -958,12 +916,6 @@ def build_datos_section(view: Any) -> list[ft.Control]:
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
             ),
-            cfg_row(
-                "Poda automática",
-                "Elimina entradas de búsqueda de más de 90 días al arrancar.",
-                _disabled_switch(False),
-                reason="Próximamente · limpieza automática por antigüedad.",
-            ),
         ],
     )
 
@@ -975,12 +927,6 @@ def build_datos_section(view: Any) -> list[ft.Control]:
                 "Transferencias",
                 "Registro histórico en config/transfer_history.jsonl.",
                 view._history_text,
-            ),
-            cfg_row(
-                "Rotación de informes",
-                "Conserva los 50 más recientes y archiva el resto.",
-                _disabled_switch(False),
-                reason="Próximamente · archivado automático pendiente.",
             ),
         ],
     )

@@ -230,14 +230,27 @@ class ConfigViewTests(unittest.TestCase):
         self.assertEqual(settings_store.get_library_sort_order(), "az")
 
         view.select_section("apariencia", update=False)
-        from ui.theme.tokens import reload_theme_live
+        ap_controls = _walk_controls(view._body_col)
+        self.assertFalse(any(isinstance(c, (ft.Radio, ft.RadioGroup)) for c in ap_controls))
+        self.assertIn("washi", view._theme_tiles)
+        from ui.theme import tokens as tok_mod
+        from ui.theme.tokens import is_light_theme, reload_theme_live
         try:
             view._on_theme_change(SimpleNamespace(control=SimpleNamespace(value="bermellon")))
             view._on_apply_theme()
             self.assertEqual(settings_store.get_theme(), "bermellon")
+            self.assertFalse(is_light_theme())
             self.assertGreaterEqual(on_change.call_count, 4)
+
+            view._on_theme_change(theme_id="washi")
+            view._on_apply_theme()
+            self.assertEqual(settings_store.get_theme(), "washi")
+            self.assertTrue(is_light_theme())
+            self.assertEqual(view._page_ref.theme_mode, ft.ThemeMode.LIGHT)
+            self.assertEqual(tok_mod.BG_DEEP, "#FFF6F1E6")
         finally:
-            reload_theme_live(None, "sala")
+            reload_theme_live(view._page_ref, "sala")
+            self.assertEqual(view._page_ref.theme_mode, ft.ThemeMode.DARK)
 
     def test_descargas_mp4_lyrics_dropdown_persists_even_when_download_embed_off(self) -> None:
         on_change = MagicMock()

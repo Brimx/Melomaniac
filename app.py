@@ -126,7 +126,8 @@ async def main(page: ft.Page) -> None:
         page.height            = 650
         page.padding           = 0
         page.spacing           = 0
-        page.theme_mode        = ft.ThemeMode.DARK
+        from ui.theme.tokens import is_light_theme
+        page.theme_mode        = ft.ThemeMode.LIGHT if is_light_theme() else ft.ThemeMode.DARK
 
         def _exception_handler(loop, context: dict) -> None:
             """

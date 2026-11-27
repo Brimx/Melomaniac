@@ -40,8 +40,8 @@ from ui.components.song_row import (
 )
 from ui.components.skeletons import LibrarySkeletonRow
 from ui.theme.tokens import (
-    ACCENT, BG_DEEP, BG_HOVER, BG_LIST, BG_SURFACE, BORDER_LIGHT, BORDER_MUTED, BORDER_ROW,
-    DECOR_LINE, FS_META, PAPER_BG, RADIUS_SHARP, RADIUS_SM, SKELETON_DARK,
+    ACCENT, BG_HOVER, BG_LIST, BG_SURFACE, BORDER_LIGHT, BORDER_MUTED, BORDER_ROW,
+    DECOR_LINE, FS_META, RADIUS_SHARP, RADIUS_SM, SKELETON_DARK,
     SPACE_0, SPACE_1, SPACE_2, SPACE_4, TEXT_MUTED, TEXT_PRIMARY,
     MOTION_HOVER_MS,
 )
@@ -57,7 +57,6 @@ from ui.components.widgets import (
     empty_state,
     kicker,
     notify,
-    obi_strip,
     open_external,
     organize_dropdown,
     safe_update,
@@ -113,8 +112,6 @@ class PlaylistDetailView(ft.Container):
         self._search_query: str = ""
 
         # header
-        from ui.components.playlist_card import _obi_label_for, _should_show_obi
-
         cover_size = 140
         cover_url = summary.cover_urls[0] if summary.cover_urls else ""
         cover_box = ft.Container(
@@ -127,20 +124,6 @@ class PlaylistDetailView(ft.Container):
             alignment=ft.Alignment.CENTER,
             content=_thumb_content_for(cover_url, box=cover_size, icon_size=32),
         )
-        cover_layers: list[ft.Control] = [cover_box]
-        obi_text = _obi_label_for(summary.platform)
-        if _should_show_obi() and obi_text:
-            strip = obi_strip(obi_text, height=cover_size, bgcolor=PAPER_BG, text_color=BG_DEEP)
-            strip.left = 0
-            strip.top = 0
-            cover_layers.append(strip)
-        cover = ft.Stack(
-            width=cover_size,
-            height=cover_size,
-            clip_behavior=ft.ClipBehavior.HARD_EDGE,
-            controls=cover_layers,
-        )
-
         header_kicker = kicker(str(summary.platform or ""))
         self._title = app_text(summary.name, size=20, color=TEXT_PRIMARY, font_family=FONT_HEADLINE_BOLD)
         self._desc = app_text(summary.description or "", size=11, color=TEXT_MUTED, font_family=FONT_TEXT, max_lines=3, overflow=ft.TextOverflow.ELLIPSIS) if summary.description else ft.Container()
@@ -235,7 +218,7 @@ class PlaylistDetailView(ft.Container):
             padding=ft.Padding.all(14),
             content=ft.Row(
                 controls=[
-                    cover,
+                    cover_box,
                     ft.Column(
                         controls=[header_kicker, self._title, self._count, self._desc, actions_row],
                         spacing=SPACE_1,
