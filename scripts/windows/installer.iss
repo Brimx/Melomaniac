@@ -9,7 +9,8 @@
 #define MyAppPublisher "Melomaniac"
 #define MyAppURL "https://github.com/Brimx/Melomaniac"
 #define MyAppExeName "Melomaniac.exe"
-#define MySourceDir "..\..\dist\Melomaniac"
+; Layout versionado preparado por scripts/stage_layout.py
+#define MySourceDir "..\..\dist-release\layout-windows\Melomaniac"
 
 [Setup]
 AppId={{C641BE73-0498-4B2E-A15C-4BCE2FE7DAA0}
@@ -26,6 +27,9 @@ LicenseFile=..\..\LICENSE
 ; Instalación recomendada por usuario sin exigir permisos de administrador
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
+AppMutex=MelomaniacAppMutex
+CloseApplications=yes
+RestartApplications=no
 OutputDir=..\..\dist-release
 OutputBaseFilename=Melomaniac-v{#MyAppVersion}-windows-x64-Setup
 Compression=lzma2/ultra64
@@ -50,4 +54,4 @@ Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall

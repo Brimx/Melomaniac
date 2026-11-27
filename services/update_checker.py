@@ -18,6 +18,7 @@ import httpx
 
 from core.config import APP_VERSION, REPO_URL, RELEASES_API_URL
 from services.desktop_integration import get_runtime_environment
+from services.updater import SYSTEM_CHANNELS, Channel, detect_channel
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +51,28 @@ class UpdateInfo:
 
 def _build_instructions(has_update: bool, latest_ver: str) -> str:
     """Genera instrucciones contextuales para el usuario según su empaquetado."""
+    channel = detect_channel()
+
+    # Instalación gestionada por el sistema: nunca se auto-actualiza.
+    if channel in SYSTEM_CHANNELS:
+        if not has_update:
+            return (
+                "Tienes la versión más reciente. Esta instalación la gestiona tu "
+                "gestor de paquetes."
+            )
+        commands = {
+            Channel.AUR: "yay -Syu melomaniac-bin",
+            Channel.APT: "sudo apt update && sudo apt install --only-upgrade melomaniac",
+            Channel.DNF: "sudo dnf upgrade melomaniac",
+            Channel.FLATPAK: "flatpak update melomaniac",
+            Channel.SNAP: "sudo snap refresh melomaniac",
+        }
+        command = commands.get(channel, "tu gestor de paquetes")
+        return (
+            f"Nueva versión {latest_ver} disponible. Está instalada por el gestor de "
+            f"paquetes, así que actualízala desde ahí:\n{command}"
+        )
+
     env = get_runtime_environment()
 
     if not has_update:

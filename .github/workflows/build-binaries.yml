@@ -113,10 +113,15 @@ jobs:
         run: |
           python -m flet_cli.cli pack app.py --onedir --name Melomaniac --add-data "resources;resources" --hidden-import "mutagen" -y --pyinstaller-build-args="--collect-data=ytmusicapi"
 
-      - name: Create release directory
+      - name: Build stable launcher
+        run: |
+          python -m PyInstaller --onefile --noconsole --name Melomaniac --distpath dist-launcher --workpath build-launcher --specpath build-launcher launcher\win_launcher.py
+
+      - name: Stage versioned layout
         shell: bash
         run: |
           mkdir -p dist-release
+          python scripts/stage_layout.py --tree dist/Melomaniac --out dist-release/layout-windows --name Melomaniac --version "${{ env.VERSION }}" --launcher dist-launcher/Melomaniac.exe --exe-name Melomaniac.exe --channel portable
 
       - name: Compile Inno Setup installer
         run: |
@@ -134,9 +139,9 @@ jobs:
       - name: Create Portable ZIP
         shell: bash
         run: |
-          cd dist
-          7z a "../dist-release/Melomaniac-v${{ env.VERSION }}-windows-x64.zip" Melomaniac/
-          cd ..
+          cd dist-release/layout-windows
+          7z a "../Melomaniac-v${{ env.VERSION }}-windows-x64.zip" Melomaniac/
+          cd ../..
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
@@ -180,6 +185,42 @@ jobs:
         with:
           name: windows-binaries
           path: dist-release
+
+      - name: Install zstd and minisign
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zstd minisign
+
+      - name: Find previous release
+        id: previous
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET_TAG: ${{ env.TARGET_TAG }}
+        run: |
+          PREV_TAG=$(gh release list --exclude-drafts --limit 20 --json tagName \
+            --jq '.[] | select(.tagName != env.TARGET_TAG) | .tagName' | head -1)
+          if [ -n "$PREV_TAG" ]; then
+            echo "tag=$PREV_TAG" >> "$GITHUB_OUTPUT"
+            echo "version=${PREV_TAG#v}" >> "$GITHUB_OUTPUT"
+            mkdir -p prev-assets
+            gh release download "$PREV_TAG" \
+              --pattern "*-linux-x64.tar.gz" \
+              --pattern "*-windows-x64.zip" \
+              --dir prev-assets --clobber
+            echo "delta desde $PREV_TAG"
+          else
+            echo "sin release previo: solo full"
+          fi
+
+      - name: Build update metadata (manifest, delta, latest.json)
+        env:
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+        run: |
+          ARGS="--version ${{ env.VERSION }} --assets-dir dist-release --repo ${{ github.repository }} --notes-url https://github.com/${{ github.repository }}/releases/tag/${{ env.TARGET_TAG }}"
+          if [ -n "${{ steps.previous.outputs.tag }}" ]; then
+            ARGS="$ARGS --previous-dir prev-assets --previous-version ${{ steps.previous.outputs.version }}"
+          fi
+          python3 scripts/build_update_metadata.py $ARGS
 
       - name: Upload assets to release
         env:

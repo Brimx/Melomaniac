@@ -1,0 +1,32 @@
+#!/bin/sh
+# Lanzador estable de Melomaniac (Linux/macOS).
+#
+# Layout que espera:
+#   <dir>/current.json          {"version": "4.13.0", "previous": "4.12.0"}
+#   <dir>/versions/<version>/   árbol de la aplicación
+#
+# Los accesos directos y el .desktop apuntan aquí, nunca a versions/<v>/, para
+# que una actualización no los rompa.
+set -eu
+
+DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+STATE="$DIR/current.json"
+
+if [ ! -f "$STATE" ]; then
+    echo "Melomaniac: falta $STATE" >&2
+    exit 1
+fi
+
+VERSION=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$STATE" | head -n 1)
+if [ -z "$VERSION" ]; then
+    echo "Melomaniac: current.json inválido" >&2
+    exit 1
+fi
+
+APP="$DIR/versions/$VERSION/Melomaniac"
+if [ ! -x "$APP" ]; then
+    echo "Melomaniac: no existe $APP" >&2
+    exit 1
+fi
+
+exec "$APP" "$@"

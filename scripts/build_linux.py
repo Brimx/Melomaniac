@@ -24,6 +24,11 @@ from pathlib import Path
 
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
+
+# `scripts/` no es un paquete: se añade al path para reutilizar stage_layout.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from stage_layout import stage  # noqa: E402
+
 APPIMAGETOOL_URL = "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
 
 
@@ -228,10 +233,19 @@ def main() -> None:
     if not args.skip_pack or not bundled_app.exists():
         run_flet_pack(ROOT_DIR)
 
-    # 1. Crear tar.gz
+    # 1. Layout versionado (launcher + versions/<v> + current.json) y tar.gz
+    layout = stage(
+        bundled_app,
+        out_dir / "layout-linux",
+        f"Melomaniac-v{version}",
+        version,
+        ROOT_DIR / "launcher" / "melomaniac",
+        "Melomaniac",
+        channel="portable",
+    )
     tar_name = f"Melomaniac-v{version}-linux-x64.tar.gz"
     tar_path = out_dir / tar_name
-    build_tar_gz(bundled_app, tar_path, folder_name=f"Melomaniac-v{version}")
+    build_tar_gz(layout, tar_path, folder_name=layout.name)
 
     # 2. Crear AppImage
     appimage_name = f"Melomaniac-v{version}-x86_64.AppImage"
