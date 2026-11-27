@@ -61,6 +61,7 @@ _SHORT_LABELS = {
 
 
 _FILTER_DEFS = (
+    ("fav", "Favoritos"),
     ("any", "Con canciones"),
     ("big", "+100 pistas"),
     ("today", "Sincronizada hoy"),
@@ -110,6 +111,11 @@ class LibraryView(ft.Container):
         self.library_state.subscribe(lambda: self._refresh())
         if self.app_state is not None and hasattr(self.app_state, "subscribe"):
             self.app_state.subscribe(self._on_app_state_changed)
+        try:
+            from services import favorites_store
+            favorites_store.subscribe(lambda: self._refresh())
+        except Exception:
+            pass
         if self._platform and self._platform != LOCAL_LIBRARY_LABEL:
             self.library_state.select_platform(self._platform)
         else:
@@ -448,6 +454,14 @@ class LibraryView(ft.Container):
         q = self._search_query.strip().casefold()
         if q:
             out = [s for s in out if q in str(getattr(s, "name", "") or "").casefold()]
+        if "fav" in self._active_filters:
+            from services import favorites_store
+            out = [
+                s for s in out
+                if favorites_store.is_favorite_playlist(
+                    getattr(s, "platform", ""), getattr(s, "id", "")
+                )
+            ]
         if "any" in self._active_filters:
             out = [s for s in out if (getattr(s, "track_count", None) or 0) > 0]
         if "big" in self._active_filters:
@@ -551,6 +565,15 @@ class LibraryView(ft.Container):
         except Exception:
             pass
 
+    def _on_toggle_favorite_playlist(self, summary) -> None:
+        from services import favorites_store
+
+        marked = favorites_store.toggle_favorite_playlist(summary)
+        notify(
+            self._page_ref,
+            f"Añadida a Favoritos: {summary.name}" if marked else f"Quitada de Favoritos: {summary.name}",
+        )
+
     def _wrap_card(
         self,
         summary,
@@ -565,10 +588,15 @@ class LibraryView(ft.Container):
         on_remove_manifest=None,
     ) -> ft.Container:
         """Envuelve la tarjeta con ancho fijo (160 px) para reflow sin resize."""
+        from services import favorites_store
+
+        is_fav = favorites_store.is_favorite_playlist(summary.platform, summary.id)
         card = PlaylistCard(
             summary,
             state=state,
             on_tap=self._on_open_playlist,
+            on_toggle_favorite=self._on_toggle_favorite_playlist,
+            is_favorite=is_fav,
             obi_label=obi_label,
             subtitle_line2=subtitle_line2,
             show_obi=self._show_obi,

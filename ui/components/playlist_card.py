@@ -121,6 +121,8 @@ class PlaylistCard(ft.Container):
         on_download: Optional[Callable[[PlaylistSummary], Any]] = None,
         on_open_external: Optional[Callable[[PlaylistSummary], Any]] = None,
         on_remove: Optional[Callable[[PlaylistSummary], Any]] = None,
+        on_toggle_favorite: Optional[Callable[[PlaylistSummary], Any]] = None,
+        is_favorite: bool = False,
         extra_actions: Optional[Sequence[ContextMenuAction]] = None,
         obi_label: Optional[str] = None,
         subtitle_line2: Optional[str] = None,
@@ -134,6 +136,8 @@ class PlaylistCard(ft.Container):
         self._on_download = on_download
         self._on_open_external = on_open_external
         self._on_remove = on_remove
+        self._on_toggle_favorite = on_toggle_favorite
+        self._is_favorite = bool(is_favorite)
         self._extra_actions = list(extra_actions or ())
 
         cover_size = 140
@@ -285,6 +289,14 @@ class PlaylistCard(ft.Container):
                     "Descargar playlist",
                     icon=PIcons.DOWNLOAD_SIMPLE,
                     on_click=lambda: self._on_download(summary),
+                )
+            )
+        if self._on_toggle_favorite is not None:
+            actions.append(
+                ContextMenuAction(
+                    "Quitar de Favoritos" if self._is_favorite else "Añadir a Favoritos",
+                    icon=PIcons.HEART,
+                    on_click=lambda: self._on_toggle_favorite(summary),
                 )
             )
         if self._on_open_external is not None or summary.external_url:

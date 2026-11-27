@@ -307,6 +307,44 @@ class PlayerBar(ft.Container):
             except Exception:
                 pass
 
+    def _is_current_favorite(self) -> bool:
+        cur = self.queue.current
+        if cur is None:
+            return False
+        try:
+            from services import favorites_store
+            inner = getattr(cur, "track", None)
+            probe = {
+                "isrc": getattr(inner, "isrc", None) if inner else None,
+                "source_path": "" if getattr(cur, "is_stream", False) else (cur.path or ""),
+                "platform": getattr(inner, "platform", "") if inner else "",
+                "id": getattr(inner, "id", "") if inner else "",
+                "artist": cur.artist,
+                "name": cur.title,
+            }
+            return favorites_store.is_favorite_track(probe)
+        except Exception:
+            return False
+
+    def _on_favorite_click(self, _e=None) -> None:
+        cur = self.queue.current
+        if cur is None:
+            notify(self._page_ref, "Reproduce una pista para marcarla como favorita", kind="warn")
+            return
+        try:
+            from services import favorites_store
+            marked = favorites_store.toggle_favorite_track(
+                cur,
+                source_path="" if getattr(cur, "is_stream", False) else (cur.path or ""),
+            )
+            notify(
+                self._page_ref,
+                f"Añadida a Favoritos: {cur.title}" if marked else f"Quitada de Favoritos: {cur.title}",
+            )
+        except Exception:
+            return
+        self._sync_ui()
+
     def seek_to(self, target_ms: int) -> None:
         """Salta a ``target_ms`` si hay pista cargada con duración conocida."""
         if self.queue.current is None or self._duration_ms <= 0:
@@ -1738,6 +1776,15 @@ class PlayerBar(ft.Container):
             self._repeat_btn.tooltip = "Repetir: desactivado"
 
         self._queue_count_txt.value = str(len(self.queue.order))
+        is_fav = self._is_current_favorite()
+        if hasattr(self, "_fav_btn"):
+            self._fav_btn.icon_text.color = ACCENT if is_fav else TEXT_MUTED
+            self._fav_btn.icon_text.font_family = (
+                FONT_PHOSPHOR_FILL if is_fav else FONT_PHOSPHOR
+            )
+            self._fav_btn.tooltip = (
+                "Quitar de Favoritos" if is_fav else "Añadir a Favoritos"
+            )
         self._sync_volume_icon()
         if not self._scrubbing:
             self._update_progress_visual(self._position_ms)

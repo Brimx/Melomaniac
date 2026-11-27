@@ -157,6 +157,11 @@ class HomeView(ft.Container):
     def _bind_sources(self) -> None:
         if self.app_state is not None and hasattr(self.app_state, "subscribe"):
             self.app_state.subscribe(self._on_external_change)
+        try:
+            from services import favorites_store
+            favorites_store.subscribe(self._on_external_change)
+        except Exception:
+            pass
         self.set_library_state(self.library_state)
         self.set_player_bar(self.player_bar)
 
@@ -373,7 +378,32 @@ class HomeView(ft.Container):
             vertical_alignment=ft.CrossAxisAlignment.START,
         )
 
-        # 03 Recientes con lomo obi
+        # 03 Favoritos (playlists y pistas marcadas)
+        self._favorites_row = ft.Row(
+            spacing=SPACE_4,
+            scroll=ft.ScrollMode.AUTO,
+            vertical_alignment=ft.CrossAxisAlignment.START,
+        )
+        self._favorites_sec = ft.Column(
+            controls=[
+                _section_header(
+                    "03",
+                    "Favoritos",
+                    trailing=_ghost_btn(
+                        "Ver biblioteca",
+                        PIcons.HEART,
+                        lambda _: self._go(1),
+                        height=30,
+                    ),
+                ),
+                self._favorites_row,
+            ],
+            spacing=SPACE_3,
+            tight=True,
+            visible=False,
+        )
+
+        # 04 Recientes y accesos rápidos con lomo obi
         self._recents_row = ft.Row(
             spacing=SPACE_4,
             scroll=ft.ScrollMode.AUTO,
@@ -382,8 +412,8 @@ class HomeView(ft.Container):
         recents_sec = ft.Column(
             controls=[
                 _section_header(
-                    "03",
-                    "Recientes",
+                    "04",
+                    "Recientes y tus playlists",
                     trailing=_ghost_btn(
                         "Ver biblioteca",
                         PIcons.ARROW_RIGHT,
@@ -397,10 +427,10 @@ class HomeView(ft.Container):
             tight=True,
         )
 
-        # 04 Empezar (accesos rápidos)
+        # 05 Empezar (accesos rápidos)
         starters_sec = ft.Column(
             controls=[
-                _section_header("04", "Empezar"),
+                _section_header("05", "Empezar"),
                 ft.Row(
                     controls=[
                         self._quick_ficha(
@@ -445,7 +475,7 @@ class HomeView(ft.Container):
                 ft.Container(
                     padding=ft.Padding.symmetric(horizontal=SPACE_5, vertical=SPACE_4),
                     content=ft.Column(
-                        controls=[top_grid, recents_sec, starters_sec],
+                        controls=[top_grid, self._favorites_sec, recents_sec, starters_sec],
                         spacing=SPACE_4,
                         tight=True,
                     ),
@@ -590,6 +620,7 @@ class HomeView(ft.Container):
         self._sync_hero_status()
         self._sync_continuar(update=False)
         self._sync_connections(update=False)
+        self._sync_favorites(update=False)
         self._sync_recents(update=False)
         if update:
             safe_update(self)
@@ -856,6 +887,102 @@ class HomeView(ft.Container):
                 break
             idx += 1
         return collected
+
+    def _sync_favorites(self, *, update: bool = True) -> None:
+        from services import favorites_store
+
+        fav_playlists = favorites_store.list_favorite_playlists()[:_RECENT_LIMIT]
+        fav_tracks = favorites_store.list_favorite_tracks()[: max(0, _RECENT_LIMIT - len(fav_playlists))]
+        cards: list[ft.Control] = [self._build_recent_card(s) for s in fav_playlists]
+        for entry in fav_tracks:
+            cards.append(self._build_favorite_track_card(entry))
+        self._favorites_row.controls = cards
+        self._favorites_sec.visible = bool(cards)
+        if update:
+            safe_update(self._favorites_sec)
+
+    def _build_favorite_track_card(self, entry: dict[str, Any]) -> ft.Container:
+        cover_url = str(entry.get("img_url") or "")
+        plat = str(entry.get("platform") or LOCAL_LIBRARY_LABEL)
+        obi_lbl = _OBI_LABELS.get(plat, plat[:8])
+        cover_box = ft.Container(
+            width=_RECENT_CARD_W,
+            height=_RECENT_CARD_W,
+            bgcolor=BG_SURFACE,
+            border=ft.Border.all(0.8, BORDER_MUTED),
+            border_radius=RADIUS_SHARP,
+            clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+            content=_thumb_content_for(cover_url, box=_RECENT_CARD_W, icon_size=28),
+        )
+        sleeve = ft.Stack(
+            controls=[
+                cover_box,
+                ft.Container(left=0, top=12, bottom=12, content=obi_strip(obi_lbl)),
+            ],
+            width=_RECENT_CARD_W,
+            height=_RECENT_CARD_W,
+        )
+        apply_paper_relief(
+            cover_box,
+            layers=1,
+            lift=PAPER_LIFT_SM,
+            border_color=BORDER_MUTED,
+            canto_color=BORDER_LIGHT,
+        )
+        title = str(entry.get("name") or "Sin título")
+        artist = str(entry.get("artist") or "Artista desconocido")
+
+        def _play_fav(_e=None) -> None:
+            pb = self.player_bar
+            if pb is None:
+                return
+            src = str(entry.get("source_path") or "")
+            tr = Track(
+                id=str(entry.get("id") or ""),
+                name=title,
+                artist=artist,
+                album=str(entry.get("album") or ""),
+                duration="",
+                img_url=cover_url,
+                platform=plat,
+                duration_ms=max(0, int(entry.get("duration_ms") or 0)),
+                isrc=entry.get("isrc"),
+                source_path=src,
+                source_url=str(entry.get("source_url") or ""),
+            )
+            if src and os.path.isfile(src):
+                pb.play_file(src, tr)
+            elif hasattr(pb, "play_tracks"):
+                pb.play_tracks([tr], start_index=0)
+
+        return ft.Container(
+            width=_RECENT_CARD_W,
+            ink=True,
+            on_click=_play_fav,
+            content=ft.Column(
+                controls=[
+                    sleeve,
+                    ft.Text(
+                        title,
+                        size=FS_SM,
+                        color=TEXT_PRIMARY,
+                        font_family=font_family_for(title, "semibold"),
+                        max_lines=1,
+                        overflow=ft.TextOverflow.ELLIPSIS,
+                    ),
+                    ft.Text(
+                        artist,
+                        size=FS_META,
+                        color=TEXT_MUTED,
+                        font_family=mono_family("light"),
+                        max_lines=1,
+                        overflow=ft.TextOverflow.ELLIPSIS,
+                    ),
+                ],
+                spacing=SPACE_1,
+                tight=True,
+            ),
+        )
 
     def _sync_recents(self, *, update: bool = True) -> None:
         summaries = self._collect_recent_summaries()
