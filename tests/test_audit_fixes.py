@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import flet as ft
 
@@ -293,32 +293,28 @@ class TestContextMenuLibraryAndSettingsCoercion(unittest.TestCase):
 
     def test_startup_update_check_and_gestion_idle_merge_and_row_play(self) -> None:
         import app
-        from services.update_checker import UpdateInfo
         from ui.shell.main_layout import LayoutController
 
         page = _mock_page()
         # Con preferencia apagada (default) no consulta red
-        with patch("services.update_checker.check_for_updates") as chk:
+        with patch("services.update_flow.check_update", new_callable=AsyncMock) as chk:
             res_off = asyncio.run(app.run_startup_update_check(page))
         self.assertFalse(res_off)
         chk.assert_not_called()
 
         # Con preferencia activa y actualización disponible, notifica
         settings_store.set_check_updates_on_start(True)
-        fake_info = UpdateInfo(
+        fake_plan = SimpleNamespace(
             checked=True,
             has_update=True,
-            current_version="4.10.0",
             latest_version="4.11.0",
-            release_url="https://github.com/Brimx/Melomaniac/releases/latest",
-            release_title="v4.11.0",
-            release_notes="",
-            download_url=None,
-            asset_name=None,
-            instructions="",
-            error_message=None,
+            can_auto_update=True,
         )
-        with patch("services.update_checker.check_for_updates", return_value=fake_info):
+        with patch(
+            "services.update_flow.check_update",
+            new_callable=AsyncMock,
+            return_value=fake_plan,
+        ):
             res_on = asyncio.run(app.run_startup_update_check(page))
         self.assertTrue(res_on)
         page.show_dialog.assert_called_once()
