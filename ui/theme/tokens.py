@@ -8,6 +8,10 @@ ui/song_row.py, ui/widgets.py, ui/telemetry.py.
 Importar desde aquí garantiza consistencia y evita drift.
 """
 
+import logging
+
+_LOG = logging.getLogger(__name__)
+
 # Fondos
 BG_DEEP      = "#FF000000"  # Negro absoluto
 BG_PANEL     = "#FF080808"  # Paneles
@@ -215,17 +219,40 @@ DARK_THEME_OVERRIDES: dict[str, dict[str, str]] = {
 }
 
 
+_THEME_TOKEN_KEYS: tuple[str, ...] = (
+    "ACCENT", "ACCENT_HOVER", "ACCENT_DIM", "ACCENT_HALO",
+    "BG_DEEP", "BG_PANEL", "BG_SURFACE", "SIDEBAR_BG",
+    "BG_LIST", "BG_INPUT", "BG_HOVER", "CHIP_BG",
+    "SKELETON_DARK", "BG_INSET",
+    "BORDER_LIGHT", "BORDER_CONTROL", "BORDER_MUTED", "BORDER_ROW",
+    "TEXT_PRIMARY", "TEXT_MUTED", "SHADOW_INK", "SHADOW_INK_2",
+)
+_BASE_THEME_TOKENS: dict[str, str] = {k: globals()[k] for k in _THEME_TOKEN_KEYS}
+
+
 def apply_theme_tokens(theme_id: str) -> str:
-    """Aplica el override de paleta oscura sobre los tokens del módulo."""
-    overrides = DARK_THEME_OVERRIDES.get(str(theme_id or "").strip().lower())
+    """Aplica el override de paleta oscura sobre los tokens del módulo.
+
+    Restaura primero los valores base (``sala``) y valida que cada clave de
+    override pertenezca a ``_BASE_THEME_TOKENS`` para evitar typos silenciosos.
+    Nota: afecta a los módulos que importan ``tokens`` después de llamarse;
+    los ``from ui.theme.tokens import ...`` previos mantienen su valor inicial.
+    """
+    tid = str(theme_id or "").strip().lower()
+    globals().update(_BASE_THEME_TOKENS)
+    overrides = DARK_THEME_OVERRIDES.get(tid)
     if overrides:
+        unknown = [k for k in overrides if k not in _BASE_THEME_TOKENS]
+        if unknown:
+            raise KeyError(f"Claves de tema desconocidas en {tid!r}: {', '.join(unknown)}")
         globals().update(overrides)
-        return str(theme_id).strip().lower()
+        return tid
     return "sala"
 
 
 try:
     from services.settings_store import get_theme as _get_saved_theme
     ACTIVE_THEME = apply_theme_tokens(_get_saved_theme())
-except Exception:
+except Exception as _theme_exc:
+    _LOG.warning("No se pudo aplicar el tema guardado; usando 'sala': %s", _theme_exc)
     ACTIVE_THEME = "sala"

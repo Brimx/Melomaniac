@@ -873,7 +873,11 @@ class ConfigView(ft.Container):
         from ui.components.widgets import apply_accessibility_theme
 
         raw = getattr(e.control, "value", "100") if e is not None else "100"
-        settings_store.set_ui_scale(int(raw or 100))
+        try:
+            scale = int(raw or 100)
+        except (TypeError, ValueError):
+            scale = 100
+        settings_store.set_ui_scale(scale)
         apply_accessibility_theme(self._page_ref)
         notify(self._page_ref, f"Tamaño de interfaz: {settings_store.get_ui_scale()} %")
         self._changed()
@@ -882,7 +886,11 @@ class ConfigView(ft.Container):
         from ui.components.widgets import apply_accessibility_theme
 
         raw = getattr(e.control, "value", "100") if e is not None else "100"
-        settings_store.set_font_scale(int(raw or 100))
+        try:
+            scale = int(raw or 100)
+        except (TypeError, ValueError):
+            scale = 100
+        settings_store.set_font_scale(scale)
         apply_accessibility_theme(self._page_ref)
         notify(self._page_ref, f"Tamaño de letra: {settings_store.get_font_scale()} %")
         self._changed()

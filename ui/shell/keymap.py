@@ -389,17 +389,27 @@ def move_focus_index(
 # ── Anillo de foco visible (tokens OLED) ───────────────────────────────
 
 
+def _effective_focus_width(focused_width: float | None) -> float:
+    if focused_width is not None:
+        return float(focused_width)
+    try:
+        from ui.components.widgets import effective_focus_ring_width
+        return effective_focus_ring_width(FOCUS_RING_WIDTH)
+    except Exception:
+        return float(FOCUS_RING_WIDTH)
+
+
 def focus_border(
     focused: bool,
     *,
     unfocused_color: str = BORDER_MUTED,
     unfocused_width: float = 0.8,
     focused_color: str = FOCUS_RING_COLOR,
-    focused_width: float = FOCUS_RING_WIDTH,
+    focused_width: float | None = None,
 ) -> ft.Border:
     """Borde canónico OLED para estado enfocado o en reposo."""
     if focused:
-        return ft.Border.all(focused_width, focused_color)
+        return ft.Border.all(_effective_focus_width(focused_width), focused_color)
     return ft.Border.all(unfocused_width, unfocused_color)
 
 
@@ -429,7 +439,7 @@ def apply_focus_ring(
     unfocused_color: str = BORDER_MUTED,
     unfocused_width: float = 0.8,
     focused_color: str = FOCUS_RING_COLOR,
-    focused_width: float = FOCUS_RING_WIDTH,
+    focused_width: float | None = None,
     halo: bool = True,
     animate: bool = True,
     update: bool = False,

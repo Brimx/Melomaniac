@@ -155,6 +155,43 @@ def limit_label(shown: int, total: int) -> str:
     )
 
 
+def scaled_font_size(base_size: int | float, *, font_scale: int | None = None) -> int | float:
+    """Escala ``base_size`` según ``font_scale`` (90–130 %) preservando jerarquía."""
+    if font_scale is None:
+        try:
+            from services import settings_store
+            font_scale = settings_store.get_font_scale()
+        except Exception:
+            font_scale = 100
+    if font_scale == 100:
+        return base_size
+    from ui.theme.tokens import FS_BODY, FS_SM
+
+    factor = max(0.8, min(1.5, float(font_scale) / 100.0))
+    scaled = round(float(base_size) * factor, 1)
+    if base_size <= FS_META:
+        floor = float(FS_META)
+    elif base_size <= FS_SM:
+        floor = float(FS_META) + 0.5
+    elif base_size <= FS_BODY:
+        floor = float(FS_META) + 1.5
+    else:
+        floor = float(FS_META) + 2.5
+    result = max(floor, scaled)
+    return int(result) if result.is_integer() else result
+
+
+def effective_focus_ring_width(base_width: float = FOCUS_RING_WIDTH) -> float:
+    """Devuelve el grosor efectivo del anillo de foco según ``enhanced_focus``."""
+    try:
+        from services import settings_store
+        if settings_store.get_enhanced_focus():
+            return max(float(base_width), float(FOCUS_RING_WIDTH)) + 1.0
+    except Exception:
+        pass
+    return float(base_width)
+
+
 def app_text(
     text: str,
     size: int = 12,
@@ -163,7 +200,15 @@ def app_text(
     **kwargs,
 ) -> ft.Text:
     """Texto canónico para no repetir font_family/size/color inline."""
-    return ft.Text(text, size=size, color=color, font_family=font_family, **kwargs)
+    txt = ft.Text(
+        text,
+        size=scaled_font_size(size),
+        color=color,
+        font_family=font_family,
+        **kwargs,
+    )
+    txt._base_font_size = size
+    return txt
 
 
 def _as_icon(value, height: float | None = None) -> ft.Control:
@@ -192,18 +237,20 @@ def input_border(
     focused_color: str = ACCENT,
     radius: float = RADIUS_SHARP,
     width: float = 1.0,
+    focused_width: float | None = None,
 ) -> dict:
     """Borde canónico OLED para TextField/Dropdown y Theme.input_decoration_theme.
 
     Reemplaza las props deprecadas border_color/focused_border_color/border_radius.
     """
+    f_width = width if focused_width is None else focused_width
     return {
         ft.ControlState.DEFAULT: ft.OutlineInputBorder(
             side=ft.BorderSide(color=border_color, width=width),
             border_radius=radius,
         ),
         ft.ControlState.FOCUSED: ft.OutlineInputBorder(
-            side=ft.BorderSide(color=focused_color, width=width),
+            side=ft.BorderSide(color=focused_color, width=f_width),
             border_radius=radius,
         ),
         ft.ControlState.DISABLED: ft.OutlineInputBorder(
@@ -220,7 +267,13 @@ def input_border(
 def build_input_decoration_theme(*, enhanced_focus: bool = False) -> ft.InputDecorationTheme:
     """Tema centralizado OLED para TextField/Dropdown (usado en app.py)."""
     return ft.InputDecorationTheme(
-        border=input_border(ACCENT if enhanced_focus else BORDER_LIGHT, ACCENT, RADIUS_SHARP),
+        border=input_border(
+            BORDER_LIGHT,
+            ACCENT,
+            RADIUS_SHARP,
+            width=1.0,
+            focused_width=float(FOCUS_RING_WIDTH) if enhanced_focus else 1.0,
+        ),
         filled=True,
         fill_color=BG_INPUT,
         dense=True,
@@ -239,10 +292,9 @@ def build_accessibility_theme() -> ft.Theme:
     enhanced_focus = settings_store.get_enhanced_focus()
     ui_scale = settings_store.get_ui_scale()
     font_scale = settings_store.get_font_scale()
-    factor = (ui_scale / 100.0) * (font_scale / 100.0)
 
     def _scaled(base: int) -> float:
-        return round(max(float(FS_META), base * factor), 1)
+        return float(scaled_font_size(base, font_scale=font_scale))
 
     density = (
         ft.VisualDensity.COMPACT
@@ -277,13 +329,56 @@ def build_accessibility_theme() -> ft.Theme:
     )
 
 
+def _rescale_control_tree(roots: list[Any], font_scale: int) -> int:
+    """Reescala en vivo todos los controles ``app_text`` montados en el árbol."""
+    updated = 0
+    seen: set[int] = set()
+    stack: list[Any] = list(roots)
+    while stack:
+        node = stack.pop()
+        if node is None:
+            continue
+        nid = id(node)
+        if nid in seen:
+            continue
+        seen.add(nid)
+        base_sz = getattr(node, "_base_font_size", None)
+        if base_sz is not None and hasattr(node, "size"):
+            new_sz = scaled_font_size(base_sz, font_scale=font_scale)
+            if node.size != new_sz:
+                node.size = new_sz
+                updated += 1
+        child = getattr(node, "content", None)
+        if child is not None:
+            stack.append(child)
+        children = getattr(node, "controls", None)
+        if isinstance(children, (list, tuple)):
+            stack.extend(children)
+        leading = getattr(node, "leading", None)
+        if leading is not None:
+            stack.append(leading)
+        trailing = getattr(node, "trailing", None)
+        if trailing is not None:
+            stack.append(trailing)
+    return updated
+
+
 def apply_accessibility_theme(page: ft.Page | None) -> None:
-    """Reaplica el tema de accesibilidad en vivo sobre ``page``."""
+    """Reaplica el tema de accesibilidad y la escala de texto en vivo sobre ``page``."""
     if page is None:
         return
+    from services import settings_store
+
     theme = build_accessibility_theme()
     page.theme = theme
     page.dark_theme = theme
+    roots: list[Any] = []
+    if isinstance(getattr(page, "controls", None), list):
+        roots.extend(page.controls)
+    if isinstance(getattr(page, "overlay", None), list):
+        roots.extend(page.overlay)
+    if roots:
+        _rescale_control_tree(roots, settings_store.get_font_scale())
     safe_update(page)
 
 
@@ -1128,15 +1223,16 @@ def focus_ring_container(
     radius: float = RADIUS_SHARP,
     expand: bool = False,
     padding: float = FOCUS_RING_OFFSET,
-    ring_width: float = FOCUS_RING_WIDTH,
+    ring_width: float | None = None,
     ring_color: str = ACCENT,
 ) -> ft.Container:
     """Envuelve un control con anillo de foco externo 2+2 px a 0 ms."""
+    eff_w = effective_focus_ring_width() if ring_width is None else ring_width
     return ft.Container(
         content=content,
         padding=ft.Padding.all(padding),
         border=ft.Border.all(
-            ring_width,
+            eff_w,
             ring_color if focused else ft.Colors.TRANSPARENT,
         ),
         border_radius=radius,
@@ -1150,12 +1246,13 @@ def set_focus_ring_container(
     focused: bool,
     *,
     ring_color: str = ACCENT,
-    ring_width: float = FOCUS_RING_WIDTH,
+    ring_width: float | None = None,
     update: bool = False,
 ) -> ft.Container:
     """Actualiza el anillo de foco 2+2 px de ``focus_ring_container`` sin animar."""
+    eff_w = effective_focus_ring_width() if ring_width is None else ring_width
     wrapper.border = ft.Border.all(
-        ring_width,
+        eff_w,
         ring_color if focused else ft.Colors.TRANSPARENT,
     )
     wrapper.animate = None
@@ -1172,13 +1269,14 @@ def apply_region_focus(
     base_color: str = BORDER_MUTED,
     base_width: float = 0.8,
     ring_color: str = ACCENT,
-    ring_width: float = FOCUS_RING_WIDTH,
+    ring_width: float | None = None,
     inset: bool = False,
     update: bool = False,
 ) -> ft.Container:
     """Pinta el anillo de foco visible de región (0 ms, sin halo difuso en filas)."""
+    eff_w = effective_focus_ring_width() if ring_width is None else ring_width
     if focused:
-        control.border = ft.Border.all(ring_width, ring_color)
+        control.border = ft.Border.all(eff_w, ring_color)
     else:
         control.border = (
             base_border
