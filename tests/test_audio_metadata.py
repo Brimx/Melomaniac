@@ -125,8 +125,19 @@ class AudioMetadataMp4AndVorbisTests(unittest.TestCase):
                     )
                 )
                 self.assertEqual(fake.tags["©gen"], ["Jazz"])
-                self.assertEqual(fake.tags["trkn"], [(4, 0)])
-                self.assertEqual(read_audio_metadata(str(m4a))["genre"], "Jazz")
+                self.assertEqual(fake.tags["trkn"], [(4, 10)])
+                meta_read = read_audio_metadata(str(m4a))
+                self.assertEqual(meta_read["genre"], "Jazz")
+                self.assertEqual(meta_read["track_number"], "4/10")
+
+                # Valor inválido de track_number en MP4 devuelve False
+                self.assertFalse(
+                    write_audio_metadata(str(m4a), {"track_number": "abc"})
+                )
+                self.assertFalse(
+                    write_audio_metadata(str(m4a), {"track_number": "3/x"})
+                )
+                self.assertEqual(fake.tags["trkn"], [(4, 10)])
 
                 # clear_empty=True borra ©gen y trkn, conserva ©nam ausente
                 self.assertTrue(
@@ -172,6 +183,48 @@ class AudioMetadataMp4AndVorbisTests(unittest.TestCase):
                 )
                 self.assertNotIn("genre", fake.tags)
                 self.assertEqual(fake.tags["album"], ["LP"])
+
+    def test_opus_and_wav_combined_metadata_and_cover_use_track_sidecar(self) -> None:
+        from engine.audio_metadata import (
+            SIDECAR_COVER_NAME,
+            read_cover,
+            track_cover_sidecar_path,
+            write_cover,
+        )
+
+        class FakeOpus:
+            def __init__(self) -> None:
+                self.tags: dict[str, list[str]] = {}
+                self.saved = False
+
+            def save(self) -> None:
+                self.saved = True
+
+        artwork = b"\xff\xd8\xff\xe0fake-jpeg-data"
+        with tempfile.TemporaryDirectory() as tmp:
+            opus = Path(tmp) / "pista_uno.opus"
+            opus.write_bytes(b"OggS")
+            fake_opus = FakeOpus()
+            with patch("mutagen.File", return_value=fake_opus):
+                ok = write_audio_metadata(str(opus), {"title": "Uno"}, artwork=artwork)
+                self.assertTrue(ok)
+                self.assertEqual(fake_opus.tags["title"], ["Uno"])
+                sidecar = Path(track_cover_sidecar_path(str(opus)))
+                self.assertTrue(sidecar.is_file())
+                self.assertEqual(sidecar.name, "pista_uno.jpg")
+                self.assertEqual(sidecar.read_bytes(), artwork)
+                self.assertFalse((Path(tmp) / SIDECAR_COVER_NAME).exists())
+                self.assertEqual(read_cover(str(opus)), artwork)
+
+            wav = Path(tmp) / "pista_dos.wav"
+            wav.write_bytes(b"RIFF")
+            self.assertTrue(write_cover(str(wav), artwork))
+            wav_sidecar = Path(track_cover_sidecar_path(str(wav)))
+            self.assertTrue(wav_sidecar.is_file())
+            self.assertEqual(wav_sidecar.name, "pista_dos.jpg")
+            self.assertFalse((Path(tmp) / SIDECAR_COVER_NAME).exists())
+            with patch("mutagen.File", return_value=None):
+                self.assertEqual(read_cover(str(wav)), artwork)
 
 
 if __name__ == "__main__":

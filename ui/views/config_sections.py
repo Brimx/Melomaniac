@@ -485,7 +485,6 @@ def build_descargas_section(view: Any) -> list[ft.Control]:
         width=210,
         on_select=view._on_lyrics_mp4_mode_change,
     )
-    view._mp4_lyrics_dd.disabled = not embed_enabled
 
     archivo_card = cfg_card(
         "Archivo",
@@ -520,7 +519,7 @@ def build_descargas_section(view: Any) -> list[ft.Control]:
             ),
             cfg_row(
                 "Formato de letra en M4A",
-                "Sincronizada (LRC) para reproductores modernos; Texto plano para Apple Music/iTunes.",
+                "Aplica al incrustar letras en M4A (descargas y editor de metadatos).",
                 view._mp4_lyrics_dd,
             ),
         ],

@@ -522,7 +522,6 @@ class ConfigView(ft.Container):
             self._format_dd.value = settings_store.get_download_format()
         if self._mp4_lyrics_dd is not None:
             self._mp4_lyrics_dd.value = settings_store.get_lyrics_mp4_mode()
-            self._mp4_lyrics_dd.disabled = not settings_store.get_lyrics_embed_tags()
         if self._covers_sw is not None:
             self._covers_sw.value = settings_store.get_covers_online()
         if self._dir_text is not None:
@@ -867,9 +866,6 @@ class ConfigView(ft.Container):
     def _on_embed_lyrics_change(self, e=None) -> None:
         enabled = bool(getattr(e.control, "value", False))
         settings_store.set_lyrics_embed_tags(enabled)
-        if self._mp4_lyrics_dd is not None:
-            self._mp4_lyrics_dd.disabled = not enabled
-            safe_update(self._mp4_lyrics_dd)
         self._changed()
 
     def _on_lyrics_mp4_mode_change(self, e=None) -> None:

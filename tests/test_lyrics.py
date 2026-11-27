@@ -367,6 +367,55 @@ class TestDownloaderOptInLyrics(unittest.TestCase):
                 self.assertEqual(kwargs["plain_text"], "Uno\nDos")
                 self.assertEqual(kwargs["mp4_lyrics_mode"], "plain")
 
+    def test_write_lyrics_plain_replaces_previous_synced_in_id3_and_vorbis(self) -> None:
+        from mutagen.id3 import ID3
+
+        with tempfile.TemporaryDirectory() as tmp:
+            mp3 = Path(tmp) / "song.mp3"
+            ID3().save(str(mp3))
+            self.assertTrue(
+                write_lyrics(
+                    str(mp3),
+                    plain_text="Vieja",
+                    synced_lines=[(1000, "Vieja")],
+                )
+            )
+            self.assertIn("synced", read_lyrics(str(mp3)))
+
+            # Sustituir por texto plano debe eliminar SYLT anterior
+            self.assertTrue(write_lyrics(str(mp3), plain_text="Nueva plana"))
+            after = read_lyrics(str(mp3))
+            self.assertNotIn("synced", after)
+            self.assertEqual(after.get("plain"), "Nueva plana")
+            loaded = load_local_lyrics(mp3)
+            self.assertIsNotNone(loaded)
+            self.assertFalse(loaded.synced)
+            self.assertEqual(loaded.plain_text, "Nueva plana")
+
+            # Vorbis/FLAC: sustituir sincronizada por plana elimina LYRICS anterior
+            class FakeVorbis:
+                def __init__(self) -> None:
+                    self.tags: dict[str, list[str]] = {}
+
+                def save(self) -> None:
+                    pass
+
+            flac = Path(tmp) / "song.flac"
+            flac.write_bytes(b"fLaC")
+            fake = FakeVorbis()
+            with patch("mutagen.File", return_value=fake):
+                self.assertTrue(
+                    write_lyrics(
+                        str(flac),
+                        plain_text="Vieja",
+                        lrc_text="[00:01.00]Vieja\n",
+                    )
+                )
+                self.assertIn("LYRICS", fake.tags)
+                self.assertTrue(write_lyrics(str(flac), plain_text="Nueva plana"))
+                self.assertNotIn("LYRICS", fake.tags)
+                self.assertEqual(fake.tags.get("UNSYNCEDLYRICS"), ["Nueva plana"])
+
 
 if __name__ == "__main__":
     unittest.main()

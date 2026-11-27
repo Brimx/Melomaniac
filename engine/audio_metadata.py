@@ -42,6 +42,45 @@ def _normalize_isrc(value: str) -> str | None:
     return normalize_isrc(value)
 
 
+def _format_trkn_value(raw: Any) -> str:
+    """Formatea un átomo MP4 ``trkn`` (p. ej. ``[(3, 12)]``) a ``'3/12'`` o ``'3'``."""
+    item = raw[0] if isinstance(raw, (list, tuple)) and raw else raw
+    if isinstance(item, (list, tuple)) and len(item) >= 1:
+        try:
+            num = int(item[0] or 0)
+            total = int(item[1] or 0) if len(item) >= 2 else 0
+        except (TypeError, ValueError):
+            return ""
+        if num <= 0:
+            return ""
+        return f"{num}/{total}" if total > 0 else str(num)
+    return _text(raw)
+
+
+def parse_track_number_pair(raw: str) -> tuple[int, int] | None:
+    """Parsea ``'3'`` o ``'3/12'`` a ``(num, total)``; devuelve ``None`` si es inválido."""
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    if "/" in text:
+        parts = text.split("/")
+        if len(parts) != 2:
+            return None
+        left, right = parts[0].strip(), parts[1].strip()
+        if not left.isdigit() or not right.isdigit():
+            return None
+        num, total = int(left), int(right)
+        if num <= 0 or total < 0:
+            return None
+        return num, total
+    if not text.isdigit():
+        return None
+    num = int(text)
+    if num <= 0:
+        return None
+    return num, 0
+
+
 def _load_mutagen_file(path: str) -> tuple[Any, Any]:
     """Abre ``path`` con Mutagen una sola vez sin duplicar imports ni fallbacks."""
     if not path or not os.path.isfile(path):
@@ -83,7 +122,13 @@ def read_audio_metadata(path: str) -> dict[str, Any]:
         "isrc": ("TSRC", "ISRC", "isrc", "----:com.apple.iTunes:ISRC"),
     }
     for field, keys in values.items():
-        value = _tag(tags, *keys)
+        if field == "track_number" and tags is not None and "trkn" in tags:
+            try:
+                value = _format_trkn_value(tags["trkn"])
+            except (KeyError, TypeError, ValueError):
+                value = ""
+        else:
+            value = _tag(tags, *keys)
         if field == "isrc":
             value = _normalize_isrc(value)
         if value:
@@ -95,15 +140,28 @@ def read_audio_metadata(path: str) -> dict[str, Any]:
     return result
 
 
+def _read_track_cover_sidecar(path: str) -> bytes | None:
+    sidecar = track_cover_sidecar_path(path)
+    if sidecar and os.path.isfile(sidecar):
+        try:
+            with open(sidecar, "rb") as fh:
+                data = fh.read()
+            if data:
+                return data
+        except OSError:
+            return None
+    return None
+
+
 def read_cover(path: str) -> bytes | None:
-    """Devuelve la portada incrustada (APIC, ``covr`` o FLAC ``Picture``).
+    """Devuelve la portada incrustada (APIC, ``covr`` o FLAC ``Picture``) o ``<stem>.jpg``.
 
     Devuelve ``None`` si el archivo no tiene portada o no se puede leer. La
     imagen se devuelve tal cual está guardada: puede ser JPEG, PNG o WebP.
     """
     audio, id3_cls = _load_mutagen_file(path)
     if audio is None:
-        return None
+        return _read_track_cover_sidecar(path) if (path and os.path.isfile(path)) else None
 
     try:
         from mutagen.flac import Picture as FlacPicture
@@ -139,8 +197,9 @@ def read_cover(path: str) -> bytes | None:
             if isinstance(first, (bytes, bytearray)):
                 return bytes(first)
     except Exception:
-        return None
-    return None
+        pass
+
+    return _read_track_cover_sidecar(path)
 
 
 # Formatos cuyo reproductor no lee la portada incrustada de forma fiable.
@@ -149,6 +208,34 @@ def read_cover(path: str) -> bytes | None:
 SIDECAR_COVER_FORMATS = frozenset({"opus", "wav"})
 
 SIDECAR_COVER_NAME = "cover.jpg"
+
+
+def track_cover_sidecar_path(path: str) -> str:
+    """Devuelve la ruta del sidecar por pista ``<stem>.jpg`` junto al audio."""
+    if not path:
+        return ""
+    stem, _ = os.path.splitext(os.path.abspath(path))
+    return f"{stem}.jpg"
+
+
+def write_track_cover_sidecar(path: str, data: bytes) -> str:
+    """Escribe ``<stem>.jpg`` junto a la pista sin afectar otras pistas de la carpeta."""
+    if not path or not data:
+        return ""
+    target = track_cover_sidecar_path(path)
+    tmp = f"{target}.{os.getpid()}.tmp"
+    try:
+        with open(tmp, "wb") as fh:
+            fh.write(data)
+        os.replace(tmp, target)
+        return target
+    except OSError:
+        try:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+        except OSError:
+            pass
+        return ""
 
 
 def write_cover_sidecar(path: str, data: bytes) -> str:
@@ -327,10 +414,10 @@ def write_audio_metadata(
             if "track_number" in metadata:
                 norm_tn = _norm_value("track_number", metadata["track_number"])
                 if norm_tn:
-                    try:
-                        tags["trkn"] = [(int(norm_tn.split("/", 1)[0]), 0)]
-                    except (TypeError, ValueError):
-                        pass
+                    pair = parse_track_number_pair(norm_tn)
+                    if pair is None:
+                        return False
+                    tags["trkn"] = [pair]
                 elif clear_empty:
                     tags.pop("trkn", None)
             if artwork:
@@ -360,6 +447,17 @@ def write_audio_metadata(
                 audio.clear_pictures()
                 audio.add_picture(picture)
         audio.save()
+        ext = os.path.splitext(path)[1].lower().lstrip(".")
+        if artwork and (
+            ext in SIDECAR_COVER_FORMATS
+            or (
+                not isinstance(tags, ID3)
+                and not isinstance(audio, MP4)
+                and not hasattr(audio, "add_picture")
+            )
+        ):
+            if not write_track_cover_sidecar(path, artwork):
+                return False
         return True
     except Exception:  # la metadata no debe detener una transferencia
         return False
@@ -371,13 +469,29 @@ def write_cover(path: str, artwork: bytes) -> bool:
     ``write_audio_metadata`` sale temprano si el diccionario de metadatos está
     vacío, así que no sirve para recargar portadas de archivos ya escritos.
     Aquí se reutiliza la misma maquinaria por contenedor: APIC en ID3,
-    ``covr`` en MP4, ``Picture`` en FLAC y sidecar en Opus/WAV.
+    ``covr`` en MP4, ``Picture`` en FLAC y sidecar ``<stem>.jpg`` en Opus/WAV.
     """
     if not path or not artwork:
         return False
     ext = os.path.splitext(path)[1].lower().lstrip(".")
     if ext in SIDECAR_COVER_FORMATS:
-        return bool(write_cover_sidecar(path, artwork))
+        sidecar_ok = bool(write_track_cover_sidecar(path, artwork))
+        if ext == "wav":
+            try:
+                from mutagen import File as MutagenFile
+                from mutagen.id3 import APIC, ID3
+
+                audio = MutagenFile(path, easy=False)
+                if audio is not None:
+                    if getattr(audio, "tags", None) is None:
+                        audio.add_tags()
+                    if isinstance(audio.tags, ID3):
+                        audio.tags.delall("APIC")
+                        audio.tags.add(APIC(encoding=3, mime="image/jpeg", type=3, desc="Cover", data=artwork))
+                        audio.save()
+            except Exception:
+                pass
+        return sidecar_ok
     try:
         from mutagen import File as MutagenFile
         from mutagen.id3 import APIC, ID3
@@ -411,7 +525,7 @@ def write_cover(path: str, artwork: bytes) -> bool:
             audio.clear_pictures()
             audio.add_picture(picture)
         else:
-            return bool(write_cover_sidecar(path, artwork))
+            return bool(write_track_cover_sidecar(path, artwork))
         audio.save()
         return True
     except Exception:
@@ -505,13 +619,13 @@ def write_lyrics(
             return True
 
         if isinstance(tags, ID3):
+            tags.delall("USLT")
+            tags.delall("SYLT")
             if synced_lines and not plain_text:
                 plain_text = "\n".join(str(txt) for _, txt in synced_lines if str(txt).strip())
             if plain_text:
-                tags.delall("USLT")
                 tags.add(USLT(encoding=3, lang="XXX", desc="", text=plain_text))
             if synced_lines:
-                tags.delall("SYLT")
                 tags.add(
                     SYLT(
                         encoding=3,
@@ -527,7 +641,11 @@ def write_lyrics(
             text = (plain_text or lrc_text) if mode == "plain" else (lrc_text or plain_text)
             if text:
                 tags["©lyr"] = [text]
+            else:
+                tags.pop("©lyr", None)
         else:
+            for key in ("LYRICS", "UNSYNCEDLYRICS", "lyrics", "unsyncedlyrics"):
+                tags.pop(key, None)
             if lrc_text:
                 tags["LYRICS"] = [lrc_text]
             if plain_text:

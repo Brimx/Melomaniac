@@ -239,25 +239,25 @@ class ConfigViewTests(unittest.TestCase):
         finally:
             reload_theme_live(None, "sala")
 
-    def test_descargas_mp4_lyrics_dropdown_toggles_with_embed_switch(self) -> None:
+    def test_descargas_mp4_lyrics_dropdown_persists_even_when_download_embed_off(self) -> None:
         on_change = MagicMock()
         view = ConfigView(_mock_page(1280), on_change=on_change)
         view.select_section("descargas", update=False)
 
         self.assertIsNotNone(view._mp4_lyrics_dd)
-        self.assertTrue(view._mp4_lyrics_dd.disabled)
+        self.assertFalse(view._mp4_lyrics_dd.disabled)
         self.assertEqual(view._mp4_lyrics_dd.value, "lrc")
+
+        view._on_lyrics_mp4_mode_change(SimpleNamespace(control=SimpleNamespace(value="plain")))
+        self.assertEqual(settings_store.get_lyrics_mp4_mode(), "plain")
 
         view._on_embed_lyrics_change(SimpleNamespace(control=SimpleNamespace(value=True)))
         self.assertTrue(settings_store.get_lyrics_embed_tags())
         self.assertFalse(view._mp4_lyrics_dd.disabled)
 
-        view._on_lyrics_mp4_mode_change(SimpleNamespace(control=SimpleNamespace(value="plain")))
-        self.assertEqual(settings_store.get_lyrics_mp4_mode(), "plain")
-
         view._on_embed_lyrics_change(SimpleNamespace(control=SimpleNamespace(value=False)))
         self.assertFalse(settings_store.get_lyrics_embed_tags())
-        self.assertTrue(view._mp4_lyrics_dd.disabled)
+        self.assertFalse(view._mp4_lyrics_dd.disabled)
 
 
 class ConfigViewAsyncTests(unittest.IsolatedAsyncioTestCase):

@@ -202,6 +202,9 @@ def open_metadata_editor_dialog(
         "initial_lyrics": "",
         "initial_save_lrc": False,
         "had_initial_lyrics": False,
+        "had_lrc_file": False,
+        "lyrics_revision": 0,
+        "container": Path(audio_path).suffix.lower().lstrip("."),
         "cover_bytes": None,
         "pending_cover": None,
         "cover_dirty": False,
@@ -418,6 +421,26 @@ def open_metadata_editor_dialog(
             safe_update(isrc_field)
         return True
 
+    def _is_track_number_valid() -> bool:
+        from engine.audio_metadata import parse_track_number_pair
+
+        raw = str(track_num_field.value or "").strip()
+        if not raw:
+            if track_num_field.error_text is not None:
+                track_num_field.error_text = None
+                safe_update(track_num_field)
+            return True
+        if parse_track_number_pair(raw) is None:
+            msg = "Usa un número o N/Total (ej. 3 o 3/12)"
+            if track_num_field.error_text != msg:
+                track_num_field.error_text = msg
+                safe_update(track_num_field)
+            return False
+        if track_num_field.error_text is not None:
+            track_num_field.error_text = None
+            safe_update(track_num_field)
+        return True
+
     def _is_dirty() -> bool:
         if state["loading"]:
             return False
@@ -429,26 +452,57 @@ def open_metadata_editor_dialog(
         cur_lyrics = str(lyrics_field.value or "")
         if cur_lyrics != state["initial_lyrics"]:
             return True
-        if bool(save_lrc_switch.value) != bool(state["initial_save_lrc"]) and cur_lyrics.strip():
+        if bool(save_lrc_switch.value) != bool(state["initial_save_lrc"]) and (
+            cur_lyrics.strip() or state["had_lrc_file"]
+        ):
             return True
         return False
 
     def _update_lyrics_helper(*, update_ui: bool = True) -> None:
         raw = str(lyrics_field.value or "")
         stripped = raw.strip()
-        suffix = " También se guardará el archivo .lrc." if save_lrc_switch.value else ""
+        is_m4a = state["container"] in ("m4a", "mp4", "m4b", "m4p")
+        mp4_mode = str(
+            getattr(settings_store, "get_lyrics_mp4_mode", lambda: "lrc")() or "lrc"
+        ).strip().lower()
+        want_lrc = bool(save_lrc_switch.value)
+        had_lrc = bool(state["had_lrc_file"])
+        if want_lrc:
+            suffix = " También se guardará el archivo .lrc."
+        elif had_lrc:
+            suffix = " Se eliminará el archivo .lrc anterior para que no oculte la etiqueta."
+        else:
+            suffix = ""
+
         if not stripped:
-            if state["had_initial_lyrics"]:
-                msg = "Letra vacía: al guardar se eliminará la letra embebida del archivo."
+            if state["had_initial_lyrics"] or had_lrc:
+                lrc_note = " y el archivo .lrc" if had_lrc else ""
+                msg = f"Letra vacía: al guardar se eliminará la letra embebida{lrc_note}."
             else:
                 msg = "Sin letra. Puedes escribirla, pegar formato LRC o buscarla en LRCLIB."
         else:
             lines = parse_lrc(raw)
             if lines:
-                msg = (
-                    f"Detectadas {len(lines)} líneas sincronizadas (LRC). "
-                    f"Se incrustarán como letra sincronizada y texto plano.{suffix}"
-                )
+                if is_m4a and mp4_mode == "plain":
+                    lrc_suffix = (
+                        " El archivo .lrc conservará los tiempos."
+                        if want_lrc
+                        else suffix
+                    )
+                    msg = (
+                        f"Detectadas {len(lines)} líneas sincronizadas (LRC). "
+                        f"En M4A (modo Texto plano) la etiqueta ©lyr guardará solo texto sin tiempos.{lrc_suffix}"
+                    )
+                elif is_m4a:
+                    msg = (
+                        f"Detectadas {len(lines)} líneas sincronizadas (LRC). "
+                        f"En M4A se incrustarán con tiempos en ©lyr.{suffix}"
+                    )
+                else:
+                    msg = (
+                        f"Detectadas {len(lines)} líneas sincronizadas (LRC). "
+                        f"Se incrustarán como letra sincronizada y texto plano.{suffix}"
+                    )
             else:
                 msg = (
                     "Texto plano (sin timestamps LRC). "
@@ -460,12 +514,14 @@ def open_metadata_editor_dialog(
 
     def _sync_save_button(*, update_ui: bool = True) -> None:
         isrc_ok = _is_isrc_valid()
+        tn_ok = _is_track_number_valid()
         can_save = (
             not state["loading"]
             and not state["saving"]
             and state["file_exists"]
             and state["writable"]
             and isrc_ok
+            and tn_ok
             and _is_dirty()
         )
         save_btn.disabled = not can_save
@@ -476,13 +532,18 @@ def open_metadata_editor_dialog(
         _sync_save_button(update_ui=True)
 
     def _on_lyrics_change(_e: Any = None) -> None:
+        state["lyrics_revision"] += 1
+        _update_lyrics_helper(update_ui=True)
+        _sync_save_button(update_ui=True)
+
+    def _on_lrc_switch_change(_e: Any = None) -> None:
         _update_lyrics_helper(update_ui=True)
         _sync_save_button(update_ui=True)
 
     for fld in meta_fields.values():
         fld.on_change = _on_form_change
     lyrics_field.on_change = _on_lyrics_change
-    save_lrc_switch._on_change = _on_lyrics_change
+    save_lrc_switch._on_change = _on_lrc_switch_change
 
     # ── Acciones de portada (Cambiar / Recargar) ───────────────────────
     def _on_pick_cover(_e: Any) -> None:
@@ -652,6 +713,8 @@ def open_metadata_editor_dialog(
             return
 
         state["busy_lyrics"] = True
+        start_rev = state["lyrics_revision"]
+        start_text = str(lyrics_field.value or "")
         lrclib_btn.disabled = True
         set_button_text(lrclib_btn, "Buscando…")
         safe_update(lrclib_btn)
@@ -673,8 +736,19 @@ def open_metadata_editor_dialog(
                 if result is None or (not result.lines and not result.plain_text):
                     notify(page, "No se encontró letra en LRCLIB para esta pista.", kind="info")
                     return
+                if (
+                    state["lyrics_revision"] != start_rev
+                    or str(lyrics_field.value or "") != start_text
+                ):
+                    notify(
+                        page,
+                        "LRCLIB respondió, pero editaste la letra mientras tanto; se conservaron tus cambios.",
+                        kind="info",
+                    )
+                    return
                 loaded = result.to_lrc() if (result.synced and result.lines) else result.plain_text
                 lyrics_field.value = loaded
+                state["lyrics_revision"] += 1
                 state["lyrics_source"] = "lrclib"
                 lyrics_source_text.value = _source_badge_label("lrclib")
                 safe_update(lyrics_field)
@@ -796,6 +870,10 @@ def open_metadata_editor_dialog(
         if not _is_dirty():
             return
 
+        if not _is_isrc_valid() or not _is_track_number_valid():
+            _sync_save_button(update_ui=True)
+            return
+
         cur_meta = _current_meta_values()
         norm_isrc = normalize_isrc(cur_meta["isrc"]) if cur_meta["isrc"] else ""
         if cur_meta["isrc"]:
@@ -818,6 +896,9 @@ def open_metadata_editor_dialog(
         lrc_flag_changed = save_lrc != bool(state["initial_save_lrc"])
 
         state["saving"] = True
+        if dlg_ref[0] is not None:
+            dlg_ref[0].modal = True
+            safe_update(dlg_ref[0])
         save_btn.disabled = True
         cancel_btn.disabled = True
         change_cover_btn.disabled = True
@@ -829,12 +910,20 @@ def open_metadata_editor_dialog(
         _set_status("loading", "Guardando cambios en el archivo…")
 
         async def _persist() -> None:
-            def _write_all() -> tuple[bool, str]:
+            def _write_all() -> tuple[bool, str, dict[str, bool]]:
                 from engine.audio_metadata import (
                     write_audio_metadata,
                     write_cover,
                     write_lyrics,
                 )
+
+                written = {
+                    "meta": False,
+                    "cover": False,
+                    "lyrics": False,
+                    "lrc_saved": False,
+                    "lrc_removed": False,
+                }
 
                 if meta_diff:
                     ok = write_audio_metadata(
@@ -844,17 +933,24 @@ def open_metadata_editor_dialog(
                         clear_empty=has_cleared,
                     )
                     if not ok:
-                        return False, "No se pudieron escribir los metadatos en el archivo."
+                        return False, "No se pudieron escribir los metadatos en el archivo.", written
+                    written["meta"] = True
+                    if cover_changed and pending_cover:
+                        written["cover"] = True
                 elif cover_changed and pending_cover:
                     ok = write_cover(audio_path, pending_cover)
                     if not ok:
-                        return False, "No se pudo incrustar la portada en el archivo."
+                        return False, "No se pudo incrustar la portada en el archivo.", written
+                    written["cover"] = True
 
-                if lyrics_changed or (lrc_flag_changed and save_lrc and cur_lyrics.strip()):
+                stripped = cur_lyrics.strip()
+                need_lrc_cleanup = (not stripped or not save_lrc) and lrc_path_for_audio(audio_path).is_file()
+                if lyrics_changed or (lrc_flag_changed and (save_lrc and stripped)) or (
+                    (lyrics_changed or lrc_flag_changed) and need_lrc_cleanup
+                ):
                     mp4_mode = str(
                         getattr(settings_store, "get_lyrics_mp4_mode", lambda: "lrc")() or "lrc"
                     )
-                    stripped = cur_lyrics.strip()
                     parsed_lines = parse_lrc(cur_lyrics) if stripped else []
                     plain_text = (
                         "\n".join(line.text for line in parsed_lines if line.text)
@@ -883,7 +979,8 @@ def open_metadata_editor_dialog(
                                 mp4_lyrics_mode=mp4_mode,
                             )
                         if not ok_lyr:
-                            return False, "No se pudo escribir la letra en el archivo."
+                            return False, "No se pudo escribir la letra en el archivo.", written
+                        written["lyrics"] = True
 
                     if save_lrc and stripped:
                         lyr_obj = LyricsResult(
@@ -893,20 +990,80 @@ def open_metadata_editor_dialog(
                             source="embedded",
                         )
                         if save_lrc_file(audio_path, lyr_obj) is None:
-                            return False, "Metadatos guardados, pero no se pudo escribir el archivo .lrc."
+                            return (
+                                False,
+                                "Metadatos guardados, pero no se pudo escribir el archivo .lrc.",
+                                written,
+                            )
+                        written["lrc_saved"] = True
+                    elif need_lrc_cleanup:
+                        lrc_file = lrc_path_for_audio(audio_path)
+                        try:
+                            lrc_file.unlink()
+                            written["lrc_removed"] = True
+                        except OSError:
+                            return (
+                                False,
+                                "Etiqueta actualizada, pero no se pudo eliminar el archivo .lrc anterior.",
+                                written,
+                            )
 
-                return True, ""
+                return True, "", written
 
             try:
-                ok, err = await asyncio.to_thread(_write_all)
+                ok, err, written = await asyncio.to_thread(_write_all)
             except Exception as exc:  # noqa: BLE001
-                ok, err = False, f"Error al guardar: {exc}"
+                ok, err, written = False, f"Error al guardar: {exc}", {
+                    "meta": False,
+                    "cover": False,
+                    "lyrics": False,
+                    "lrc_saved": False,
+                    "lrc_removed": False,
+                }
+
+            any_written = any(written.values())
+            if written["meta"]:
+                if cur_meta["title"]:
+                    track.name = cur_meta["title"]
+                track.artist = cur_meta["artist"]
+                track.album = cur_meta["album"]
+                track.album_artist = cur_meta["album_artist"]
+                track.release_date = cur_meta["date"]
+                track.track_number = _parse_track_number_int(cur_meta["track_number"])
+                track.genre = cur_meta["genre"]
+                track.isrc = norm_isrc or None
+                state["initial_meta"] = dict(cur_meta)
+            if written["cover"] and pending_cover:
+                uri = _bytes_to_data_uri(pending_cover)
+                if uri:
+                    track.img_url = uri
+                state["cover_bytes"] = pending_cover
+                state["pending_cover"] = None
+                state["cover_dirty"] = False
+            if written["lyrics"]:
+                state["initial_lyrics"] = cur_lyrics
+                state["had_initial_lyrics"] = bool(cur_lyrics.strip())
+            if written["lrc_saved"]:
+                state["had_lrc_file"] = True
+                state["initial_save_lrc"] = True
+            elif written["lrc_removed"]:
+                state["had_lrc_file"] = False
+                state["initial_save_lrc"] = False
+
+            if any_written and callable(on_saved):
+                try:
+                    on_saved(track)
+                except Exception:
+                    pass
 
             if state["closed"]:
                 return
 
             state["saving"] = False
             if not ok:
+                if dlg_ref[0] is not None:
+                    dlg_ref[0].modal = False
+                    safe_update(dlg_ref[0])
                 set_button_text(save_btn, "Guardar cambios", icon=PIcons.FLOPPY_DISK)
                 cancel_btn.disabled = False
                 change_cover_btn.disabled = not state["writable"]
@@ -914,33 +1071,14 @@ def open_metadata_editor_dialog(
                 lrclib_btn.disabled = False
                 for ctrl in (cancel_btn, change_cover_btn, reload_cover_btn, lrclib_btn):
                     safe_update(ctrl)
+                _update_lyrics_helper(update_ui=True)
                 _set_status("error", err or "No se pudieron guardar los cambios.")
                 _sync_save_button(update_ui=True)
                 return
 
-            # Actualizar el objeto Track en memoria
-            if cur_meta["title"]:
-                track.name = cur_meta["title"]
-            track.artist = cur_meta["artist"]
-            track.album = cur_meta["album"]
-            track.album_artist = cur_meta["album_artist"]
-            track.release_date = cur_meta["date"]
-            track.track_number = _parse_track_number_int(cur_meta["track_number"])
-            track.genre = cur_meta["genre"]
-            track.isrc = norm_isrc or None
-            if cover_changed and pending_cover:
-                uri = _bytes_to_data_uri(pending_cover)
-                if uri:
-                    track.img_url = uri
-
             _detach_dialog()
             close_dialog(page, dlg_ref[0])
             notify(page, "Metadatos guardados correctamente.", kind="success")
-            if callable(on_saved):
-                try:
-                    on_saved(track)
-                except Exception:
-                    pass
 
         spawn_task(_persist())
 
@@ -1055,6 +1193,10 @@ def open_metadata_editor_dialog(
 
         state["file_exists"] = exists
         state["writable"] = writable
+        state["had_lrc_file"] = has_lrc
+        container_val = str(stream.get("container") or "").strip().lower()
+        if container_val:
+            state["container"] = container_val
         state["cover_bytes"] = bytes(cover) if cover else None
         if isinstance(meta.get("duration_ms"), (int, float)) and meta["duration_ms"] > 0:
             state["duration_ms"] = int(meta["duration_ms"])
