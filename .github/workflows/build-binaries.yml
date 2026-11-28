@@ -175,7 +175,7 @@ jobs:
 
       - name: Build stable launcher
         run: |
-          python -m PyInstaller --onefile --noconsole --icon "resources\icon.ico" --name Melomaniac --distpath dist-launcher --workpath build-launcher --specpath build-launcher launcher\win_launcher.py
+          python -m PyInstaller --onefile --noconsole --icon "${{ github.workspace }}\resources\icon.ico" --name Melomaniac --distpath dist-launcher --workpath build-launcher --specpath build-launcher launcher\win_launcher.py
 
       - name: Stage versioned layout
         shell: bash
