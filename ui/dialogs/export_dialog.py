@@ -15,6 +15,7 @@ from ui.components.widgets import (
     _ghost_btn,
     _primary_btn,
     app_dialog,
+    app_segmented_toggle,
     app_text_field,
     input_border,
     organize_dropdown,
@@ -26,14 +27,11 @@ from ui.dialogs.transfer_helpers import (
     make_preflight_status_row,
     resolve_tracks_for_destination,
 )
-from ui.theme.fonts import FONT_HEADLINE, FONT_TEXT, mono_family
+from ui.theme.fonts import FONT_TEXT, mono_family
 from ui.theme.icons import PIcons
 from ui.theme.tokens import (
-    ACCENT,
     BG_INPUT,
-    BG_SURFACE,
     FS_META,
-    ON_ACCENT,
     SPACE_2,
     SPACE_3,
     TEXT_MUTED,
@@ -258,20 +256,11 @@ async def open_export_dialog(
             _sync_exp_mode(val)
 
     try:
-        exp_mode_seg: ft.Control = ft.SegmentedButton(
-            selected=[mode_state["mode"]],
-            allow_empty_selection=False,
-            allow_multiple_selection=False,
-            show_selected_icon=False,
-            style=ft.ButtonStyle(
-                bgcolor={ft.ControlState.SELECTED: ACCENT, ft.ControlState.DEFAULT: BG_SURFACE},
-                color={ft.ControlState.SELECTED: ON_ACCENT, ft.ControlState.DEFAULT: TEXT_MUTED},
-            ),
-            segments=[
-                ft.Segment(value="file", label=ft.Text("Archivo local", size=11, font_family=FONT_HEADLINE)),
-                ft.Segment(value="playlist", label=ft.Text("Añadir a playlist", size=11, font_family=FONT_HEADLINE)),
-            ],
+        exp_mode_seg: ft.Control = app_segmented_toggle(
+            [("file", "Archivo local"), ("playlist", "Añadir a playlist")],
+            mode_state["mode"],
             on_change=_on_exp_mode_change,
+            height=36,
         )
     except Exception:
         exp_mode_seg = organize_dropdown(
