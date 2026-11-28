@@ -57,6 +57,7 @@ Fecha: 2026
 from __future__ import annotations
 
 import asyncio
+from functools import partial
 import json
 import os
 from typing import Callable, Optional
@@ -72,6 +73,7 @@ from core.config import (
     SEARCH_CACHE_FLUSH_EVERY,
 )
 from engine.normalizer import (
+    apple_playlist_storefront,
     build_search_variants,
     clean_metadata,
     normalize_playlist_id,
@@ -131,7 +133,7 @@ class MusicApiService:
         self._search_flights = SingleFlight()
         self._search_cache_dirty: int = 0
         self._shutdown_cleaned: bool = False
-        # Claves (platform, playlist_id) cuyo caché se está refrescando en
+        # Claves (platform, cache_id) cuyo caché se está refrescando en
         # segundo plano; evita lanzar dos refrescos de la misma playlist.
         self._playlist_refreshing: set[tuple[str, str]] = set()
         self._playlist_refresh_tasks: set[asyncio.Task] = set()
@@ -304,35 +306,40 @@ class MusicApiService:
         se devuelve al instante y se refresca en segundo plano; si la red falla
         se conserva la copia anterior. ``use_cache=False`` fuerza la descarga
         (sincronización de Biblioteca) y actualiza la copia en disco.
+        Una URL de catálogo de Apple Music identifica también el país.
         """
         client = self._require_client(platform)
+        storefront = apple_playlist_storefront(playlist_id) if platform == "Apple Music" else None
         playlist_id = normalize_playlist_id(platform, playlist_id)
         if not playlist_id:
             raise ValueError("Playlist sin identificador")
-        cached = playlist_cache.load(platform, playlist_id) if use_cache else None
+        fetch = partial(client.fetch_playlist, playlist_id)
+        cache_id = playlist_id
+        if storefront and not playlist_id.startswith("p."):
+            fetch = partial(client.fetch_playlist, playlist_id, storefront=storefront)
+            cache_id = f"{storefront}:{playlist_id}"
+        cached = playlist_cache.load(platform, cache_id) if use_cache else None
         if cached is not None:
             is_fresh = cached.is_fresh()
             cached.meta.from_stale_cache = not is_fresh
             if not is_fresh:
-                self._schedule_playlist_refresh(platform, playlist_id, client)
+                self._schedule_playlist_refresh(platform, cache_id, fetch)
             return cached.meta, cached.tracks
         # El breaker protege llamadas de red: una copia en disco se sirve
         # aunque la plataforma esté en cooldown.
         self._cb[platform].check_or_raise()
-        meta, tracks = await asyncio.to_thread(
-            client.fetch_playlist, playlist_id, progress_cb
-        )
-        await asyncio.to_thread(playlist_cache.save, platform, playlist_id, meta, tracks)
+        meta, tracks = await asyncio.to_thread(fetch, progress_cb)
+        await asyncio.to_thread(playlist_cache.save, platform, cache_id, meta, tracks)
         return meta, tracks
 
-    def _schedule_playlist_refresh(self, platform: str, playlist_id: str, client) -> None:
+    def _schedule_playlist_refresh(self, platform: str, cache_id: str, fetch: Callable) -> None:
         """Refresca en segundo plano una entrada vencida del caché de playlists."""
-        key = (platform, playlist_id)
+        key = (platform, cache_id)
         if key in self._playlist_refreshing:
             return
         self._playlist_refreshing.add(key)
         task = asyncio.create_task(
-            self._refresh_playlist_cache(platform, playlist_id, client)
+            self._refresh_playlist_cache(platform, cache_id, fetch)
         )
         self._playlist_refresh_tasks.add(task)
 
@@ -342,13 +349,13 @@ class MusicApiService:
 
         task.add_done_callback(_done)
 
-    async def _refresh_playlist_cache(self, platform: str, playlist_id: str, client) -> None:
+    async def _refresh_playlist_cache(self, platform: str, cache_id: str, fetch: Callable) -> None:
         """Descarga y guarda la playlist sin propagar errores al llamador."""
         try:
             self._cb[platform].check_or_raise()
-            meta, tracks = await asyncio.to_thread(client.fetch_playlist, playlist_id, None)
+            meta, tracks = await asyncio.to_thread(fetch, None)
             await asyncio.to_thread(
-                playlist_cache.save, platform, playlist_id, meta, tracks
+                playlist_cache.save, platform, cache_id, meta, tracks
             )
         except Exception:  # pylint: disable=broad-exception-caught
             pass

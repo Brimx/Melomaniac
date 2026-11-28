@@ -207,7 +207,7 @@ class TestPreferredBrowserAndLaunch(unittest.TestCase):
             with (
                 mock.patch.object(browser_session, "detect", return_value=[firefox, brave]),
                 mock.patch.object(browser_session, "_profile_cookies", side_effect=_fake_cookies),
-                mock.patch.object(browser_session, "_derive_apple_bearer", return_value="jwt_bearer"),
+                mock.patch.object(browser_session, "derive_apple_public_bearer", return_value="jwt_bearer"),
                 mock.patch.object(browser_session, "read_env_values", return_value={}),
             ):
                 cands = list(browser_session.apple_candidates(None))
@@ -333,6 +333,9 @@ class TestWindowsDiscoveryAndPublicPlaylists(unittest.TestCase):
             note = browser_session.browser_diagnostic_note("Edge · Default")
             self.assertIn("Edge · Default", note)
             self.assertIn("bloqueado", note)
+            self.assertEqual(browser_session.browser_diagnostic_note(), note)
+            self.assertEqual(browser_session.browser_diagnostic_note("Firefox · default-release"), "")
+            self.assertEqual(browser_session.browser_diagnostic_note("config/browser.json"), "")
 
         with mock.patch(
             "yt_dlp.cookies.extract_cookies_from_browser",
@@ -380,6 +383,48 @@ class TestWindowsDiscoveryAndPublicPlaylists(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 client._sync_fetch_youtube("LM", None)
 
+    def test_youtube_retries_anonymously_once_on_expired_session(self) -> None:
+        from unittest import mock
+        from services.platforms import youtube as yt_mod
+
+        client = yt_mod.YouTubeClient()
+        self.addCleanup(client.cleanup)
+        client._ytm = mock.Mock()
+        client._ytm.get_playlist.side_effect = RuntimeError("HTTP 401 Unauthorized")
+
+        with mock.patch.object(yt_mod, "YTMusic") as constructor:
+            anonymous = constructor.return_value
+            anonymous.get_playlist.return_value = {"title": "Public Mix", "tracks": []}
+            meta, _ = client.fetch_playlist("PLpublic123", None)
+            self.assertEqual(meta.name, "Public Mix")
+            constructor.assert_called_once_with(requests_session=client._yt_http_session)
+            anonymous.get_playlist.assert_called_once_with("PLpublic123", limit=None)
+
+            with self.assertRaisesRegex(RuntimeError, "401"):
+                client.fetch_playlist("VLLM", None)
+            self.assertEqual(constructor.call_count, 1)
+
+    def test_apple_public_bearer_can_retry_after_timeout(self) -> None:
+        from unittest import mock
+        import httpx
+
+        browser_session.clear_cache()
+        token = _make_jwt({"kid": "WebPlayKid"}, {"iss": "AMPWebPlay"})
+        with (
+            mock.patch.object(browser_session, "read_env_values", return_value={}),
+            mock.patch.object(browser_session.httpx, "Client") as constructor,
+        ):
+            http = constructor.return_value.__enter__.return_value
+            http.get.side_effect = [
+                httpx.ConnectTimeout("offline"),
+                httpx.Response(200, text='<script src="/assets/music.js"></script>'),
+                httpx.Response(200, text=token),
+            ]
+            self.assertIsNone(browser_session.derive_apple_public_bearer())
+            self.assertEqual(browser_session.derive_apple_public_bearer(), token)
+            self.assertEqual(browser_session.derive_apple_public_bearer(), token)
+            self.assertEqual(http.get.call_count, 3)
+
     def test_apple_public_catalog_playlist_uses_public_bearer_without_session(self) -> None:
         from unittest import mock
         from services.platforms import apple as am_mod
@@ -412,37 +457,46 @@ class TestWindowsDiscoveryAndPublicPlaylists(unittest.TestCase):
                 }
             ]
         }
-        tracks_resp = mock.MagicMock()
-        tracks_resp.status_code = 200
-        tracks_resp.is_success = True
-        tracks_resp.json.return_value = {
-            "data": [
-                {
-                    "id": "101",
-                    "attributes": {
-                        "name": "Track A",
-                        "artistName": "Artist A",
-                        "albumName": "Album A",
-                        "durationInMillis": 180000,
-                    },
-                }
-            ]
-        }
-        fake_http.get.side_effect = [resp, tracks_resp]
+        fake_http.get.return_value = resp
 
         client = am_mod.AppleClient(http_session=fake_http)
         with (
-            mock.patch.object(client, "_sync_init_apple", return_value=False),
+            mock.patch.object(client, "_sync_init_apple", return_value=False) as init,
             mock.patch.object(browser_session, "derive_apple_public_bearer", return_value="pub_jwt"),
         ):
-            meta, tracks = client._sync_fetch_apple("pl.pub1", None)
+            progress = mock.Mock()
+            meta, tracks = client.fetch_playlist("pl.pub1", progress, storefront="jp")
             self.assertEqual(meta.name, "Apple Public")
-            self.assertEqual(len(tracks), 1)
+            self.assertEqual([track.id for track in tracks], ["101"])
             self.assertEqual(client._am_headers, {})
-            self.assertEqual(client._am_public_headers["Authorization"], "Bearer pub_jwt")
+            fake_http.get.assert_called_once_with(
+                f"{am_mod.APPLE_API_BASE}/catalog/jp/playlists/pl.pub1",
+                params={"include": "tracks"},
+                timeout=10,
+                headers=client._am_public_headers,
+            )
+            self.assertEqual(fake_http.get.call_args.kwargs["headers"]["Authorization"], "Bearer pub_jwt")
+            progress.assert_called_once_with(1, 1, "Apple Public")
+
+            # Una página corta no demuestra que el catálogo esté completo.
+            tracks_rel = resp.json.return_value["data"][0]["relationships"]["tracks"]
+            del tracks_rel["meta"]
+            fake_http.get.reset_mock()
+            fake_http.get.side_effect = [resp, mock.Mock(status_code=200, json=lambda: {"data": tracks_rel["data"]})]
+            _, tracks = client.fetch_playlist("pl.pub1", None)
+            self.assertEqual([track.id for track in tracks], ["101"])
+            self.assertEqual(
+                [call.args[0] for call in fake_http.get.call_args_list],
+                [
+                    f"{am_mod.APPLE_API_BASE}/catalog/us/playlists/pl.pub1",
+                    f"{am_mod.APPLE_API_BASE}/catalog/us/playlists/pl.pub1/tracks",
+                ],
+            )
+            init.assert_not_called()
             # Playlist privada de biblioteca (p.*) sigue exigiendo sesión
             with self.assertRaises(am_mod.AppleAuthError):
                 client._sync_fetch_apple("p.private1", None)
+            init.assert_called_once_with()
 
 
 if __name__ == "__main__":

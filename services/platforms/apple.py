@@ -209,30 +209,32 @@ class AppleClient:
         }
         return True
 
-    def _sync_fetch_apple(self, pid: str, cb) -> tuple[PlaylistMeta, list[Track]]:
+    def _sync_fetch_apple(
+        self, pid: str, cb, *, storefront: str | None = None
+    ) -> tuple[PlaylistMeta, list[Track]]:
         base     = APPLE_API_BASE
         is_lib   = pid.startswith("p.")
         if not self._am_headers:
-            self._sync_init_apple()
-        if not self._am_headers:
             if is_lib:
-                raise AppleAuthError(
-                    401,
-                    "Las playlists de tu biblioteca de Apple Music requieren sesión activa.",
-                )
-            if not self._ensure_public_catalog_headers():
+                if not self._sync_init_apple():
+                    raise AppleAuthError(
+                        401,
+                        "Las playlists de tu biblioteca de Apple Music requieren sesión activa.",
+                    )
+            elif not self._ensure_public_catalog_headers():
                 raise AppleAuthError(
                     401,
                     "No se pudo obtener el token público de Apple Music para leer la playlist.",
                 )
         info_url = (
             f"{base}/me/library/playlists/{pid}" if is_lib
-            else f"{base}/catalog/{self._am_storefront}/playlists/{pid}"
+            else f"{base}/catalog/{storefront or self._am_storefront}/playlists/{pid}"
         )
         name = "Apple Music Playlist"
         description = ""
         total = 0
         first_page: list[dict] = []
+        has_next_page = False
         try:
             # include=tracks entrega relationships.tracks.meta.total, el único
             # total fiable de Apple (ver _apple_playlist_total), y la primera
@@ -244,9 +246,11 @@ class AppleClient:
                 attrs = item.get("attributes") or {}
                 name = attrs.get("name", name)
                 description = _as_text(attrs.get("description"))
-                total = self._apple_track_count(item)
+                total = self._apple_track_count(item, infer_from_page=False)
                 rel = item.get("relationships") or {}
-                first_page = (rel.get("tracks") or {}).get("data") or []
+                tracks_rel = rel.get("tracks") or {}
+                first_page = tracks_rel.get("data") or []
+                has_next_page = bool(tracks_rel.get("next"))
         except RateLimitError:
             raise
         except Exception:  # pylint: disable=broad-exception-caught
@@ -254,9 +258,13 @@ class AppleClient:
 
         tracks_url = f"{info_url}/tracks"
         try:
-            if total > APPLE_PAGE_SIZE:
+            if total and total == len(first_page) and not has_next_page:
+                tracks = [self._apple_track_from_item(item) for item in first_page]
+                if cb:
+                    cb(total, total, name)
+            elif total > APPLE_PAGE_SIZE and len(first_page) < total:
                 tracks = self._apple_collect_parallel(tracks_url, total, first_page, name, cb)
-            elif total >= APPLE_PAGE_SIZE and len(first_page) >= APPLE_PAGE_SIZE:
+            elif not total and len(first_page) >= APPLE_PAGE_SIZE:
                 # Catálogo: include=tracks no expone meta.total y el primer
                 # bloque viene lleno. Se piden olas por offset hasta que una
                 # página llegue incompleta; así también se paraleliza.
@@ -396,7 +404,7 @@ class AppleClient:
         return url.replace("{w}", str(size)).replace("{h}", str(size))
 
     @staticmethod
-    def _apple_track_count(item: dict) -> int:
+    def _apple_track_count(item: dict, *, infer_from_page: bool = True) -> int:
         """Cuenta canciones: attributes.trackCount o relationships.tracks.
 
         La API de biblioteca no expone trackCount en attributes; el total
@@ -418,12 +426,9 @@ class AppleClient:
                 return meta_total
         except Exception:
             pass
-        try:
-            data = tracks_rel.get("data")
-            if isinstance(data, list) and data:
-                return len(data)
-        except Exception:
-            pass
+        data = tracks_rel.get("data")
+        if infer_from_page and isinstance(data, list):
+            return len(data)
         return 0
 
     def _apple_playlist_total(self, pid: str) -> int:

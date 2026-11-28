@@ -441,10 +441,10 @@ class AppState:
         if self.transfer_state == TransferState.RUNNING:
             self._log("[WARN] Transferencia en curso; no se puede cargar otra playlist.")
             return
-        playlist_id = normalize_playlist_id(self.source, playlist_id)
-        if not playlist_id:
+        normalized_id = normalize_playlist_id(self.source, playlist_id)
+        if not normalized_id:
             return
-        self.playlist_id   = playlist_id
+        self.playlist_id   = normalized_id
         self.tracks        = []
         self.source_tracks = []
         self.filtered      = []
@@ -500,7 +500,7 @@ class AppState:
 
         try:
             meta, tracks = await self.service.fetch_playlist(
-                self.source, self.playlist_id, _progress
+                self.source, playlist_id if self.source == "Apple Music" else normalized_id, _progress
             )
             loading_active = False
             if isinstance(meta, PlaylistMeta):

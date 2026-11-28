@@ -1,5 +1,10 @@
 # Changelog
 
+## Sin publicar
+
+- **Playlists públicas sin sesión:** Apple Music respeta el país de la URL, permite reintentar la obtención del token público y reutiliza la primera respuesta cuando contiene todas las pistas. YouTube Music admite la lectura anónima y recurre a ella si la sesión caduca.
+- **Sesión del navegador:** detección de perfiles de Firefox en Windows, incluidos los de Microsoft Store, y diagnóstico de fallos de Chromium. Al elegir un perfil, Config y los mensajes de conexión muestran solo errores de ese origen.
+
 ## 5.0.0 — 2026-11-27 · Biblioteca local, nueva identidad y actualizaciones firmadas
 
 > Cambios desde `4.12.0`: favoritos, editor de metadatos y letras, siete temas Neo-Ukiyo, nueva marca, actualizaciones verificadas, feedback dentro de la app y nuevos paquetes Linux.

@@ -199,32 +199,37 @@ class YouTubeClient:
         self.session_source = ""
         return False
 
-    def _sync_fetch_youtube(self, pid: str, cb) -> tuple[PlaylistMeta, list[Track]]:
+    def _read_youtube_playlist(self, pid: str) -> dict:
         if not HAS_YTMUSIC:
             raise RuntimeError("ytmusicapi no instalado.")
         if not self._ytm:
             self._sync_init_youtube()
         ytm_client = self._ytm
-        anonymous = False
-        if ytm_client is None:
-            if (pid or "").strip().upper() == "LM":
-                raise RuntimeError("Tus «Me gusta» de YouTube Music requieren sesión activa.")
-            # Fallback anónimo para playlists públicas sin sesión.
-            ytm_client = YTMusic(requests_session=self._yt_http_session)
-            anonymous = True
-        try:
-            pl = ytm_client.get_playlist(pid, limit=None)
-        except Exception as exc:  # pylint: disable=broad-exception-caught
-            if not anonymous:
+        is_likes = (pid or "").strip().upper() in ("LM", "VLLM")
+        if ytm_client is not None:
+            try:
+                return ytm_client.get_playlist(pid, limit=None)
+            except Exception as exc:  # pylint: disable=broad-exception-caught
                 self.auth_error = str(exc)
-                if _is_ytm_unauthorized(exc):
+                if not _is_ytm_unauthorized(exc):
+                    raise
+                if is_likes:
                     raise RuntimeError("Sesion YouTube Music expirada (401). Renueva config/browser.json.") from exc
-                raise
+
+        if is_likes:
+            raise RuntimeError("Tus «Me gusta» de YouTube Music requieren sesión activa.")
+        anonymous = YTMusic(requests_session=self._yt_http_session)
+        try:
+            return anonymous.get_playlist(pid, limit=None)
+        except Exception as exc:  # pylint: disable=broad-exception-caught
             if _is_ytm_unauthorized(exc) or "private" in str(exc).lower() or "404" in str(exc):
                 raise RuntimeError(
                     "Esta playlist de YouTube Music es privada o requiere sesión activa."
                 ) from exc
             raise
+
+    def _sync_fetch_youtube(self, pid: str, cb) -> tuple[PlaylistMeta, list[Track]]:
+        pl = self._read_youtube_playlist(pid)
         name  = pl.get("title", "YouTube Playlist")
         description = _as_text(pl.get("description"))
         raw   = pl.get("tracks", [])

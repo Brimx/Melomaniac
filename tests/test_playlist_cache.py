@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import tempfile
@@ -60,6 +61,34 @@ class PlaylistCacheTest(unittest.TestCase):
 
         self.assertFalse(entry.is_fresh())
         self.assertFalse(entry.is_fresh(60))
+
+    def test_apple_url_region_survives_state_load_and_cache_refresh(self) -> None:
+        from core.state import AppState
+        from services.api_service import MusicApiService
+
+        async def run() -> None:
+            state = AppState(service=None)
+            with mock.patch.object(MusicApiService, "_load_search_cache", return_value={}):
+                service = MusicApiService(state.cb)
+            self.addCleanup(service.cleanup_sessions)
+            state.service = service
+            url = "https://music.apple.com/jp/playlist/public/pl.demo?l=en"
+            playlist_cache.save("Apple Music", "pl.demo", PlaylistMeta("Sin región", ""), [])
+
+            with mock.patch.object(service._apple, "fetch_playlist", return_value=(PlaylistMeta("Japón", ""), [])) as fetch:
+                await state.load_playlist(url)
+                self.assertEqual(state.playlist_id, "pl.demo")
+                self.assertEqual(state.playlist_name, "Japón")
+                fetch.assert_called_once_with("pl.demo", mock.ANY, storefront="jp")
+
+                with mock.patch.object(playlist_cache.CachedPlaylist, "is_fresh", return_value=False):
+                    meta, _ = await service.fetch_playlist("Apple Music", url)
+                self.assertTrue(meta.from_stale_cache)
+                await asyncio.gather(*service._playlist_refresh_tasks)
+                self.assertEqual(fetch.call_count, 2)
+                fetch.assert_called_with("pl.demo", None, storefront="jp")
+
+        asyncio.run(run())
 
     def test_corrupt_or_foreign_file_returns_none(self) -> None:
         path = playlist_cache._cache_path("Spotify", "pl1")

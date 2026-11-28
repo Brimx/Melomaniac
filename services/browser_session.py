@@ -118,7 +118,6 @@ _UNSUPPORTED_NOTES: list[str] = []
 _PROFILE_COOKIE_CACHE: dict[tuple[str, str], list[tuple[str, str, str]]] = {}
 _PROFILE_READ_ERRORS: dict[str, str] = {}
 _APPLE_BUNDLE_BEARER: str | None = None
-_APPLE_BUNDLE_FETCHED: bool = False
 
 
 @dataclass(frozen=True)
@@ -132,13 +131,12 @@ class BrowserProfile:
 
 def clear_cache() -> None:
     """Vacía toda la caché en memoria de perfiles, cookies y bearer de Apple."""
-    global _DETECTED_PROFILES, _APPLE_BUNDLE_BEARER, _APPLE_BUNDLE_FETCHED
+    global _DETECTED_PROFILES, _APPLE_BUNDLE_BEARER
     _DETECTED_PROFILES = None
     _UNSUPPORTED_NOTES.clear()
     _PROFILE_COOKIE_CACHE.clear()
     _PROFILE_READ_ERRORS.clear()
     _APPLE_BUNDLE_BEARER = None
-    _APPLE_BUNDLE_FETCHED = False
 
 
 def unsupported_browsers() -> list[str]:
@@ -155,14 +153,10 @@ def browser_read_errors() -> dict[str, str]:
 
 def browser_diagnostic_note(preferred_source: str | None = None) -> str:
     """Resume el fallo de lectura del navegador relevante para diagnósticos de UI."""
-    if not _PROFILE_READ_ERRORS:
-        return ""
-    if preferred_source:
-        for label, reason in _PROFILE_READ_ERRORS.items():
-            if _source_matches(label, preferred_source):
-                return f"{label}: {reason}"
-    label, reason = next(iter(_PROFILE_READ_ERRORS.items()))
-    return f"{label}: {reason}"
+    for label, reason in browser_read_errors().items():
+        if not preferred_source or _source_matches(label, preferred_source):
+            return f"{label}: {reason}"
+    return ""
 
 
 def _clean_firefox_profile_label(dirname: str) -> str:
@@ -635,18 +629,17 @@ def select_apple_jwt(js_text: str) -> str | None:
     return None
 
 
-def _derive_apple_bearer() -> str | None:
+def derive_apple_public_bearer() -> str | None:
     """Obtiene el bearer de ``config/.env`` si existe; si no, lo deriva del bundle público."""
     env = read_env_values()
     env_bearer = env.get("APPLE_AUTH_BEARER", "").strip()
     if env_bearer:
         return env_bearer
 
-    global _APPLE_BUNDLE_BEARER, _APPLE_BUNDLE_FETCHED
-    if _APPLE_BUNDLE_FETCHED:
+    global _APPLE_BUNDLE_BEARER
+    if _APPLE_BUNDLE_BEARER is not None:
         return _APPLE_BUNDLE_BEARER
 
-    _APPLE_BUNDLE_FETCHED = True
     ua = (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
         "AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -673,11 +666,6 @@ def _derive_apple_bearer() -> str | None:
     except Exception:
         return None
     return None
-
-
-def derive_apple_public_bearer() -> str | None:
-    """Devuelve el Bearer público de Apple Music (env o bundle JS), sin requerir cookies."""
-    return _derive_apple_bearer()
 
 
 def youtube_candidates(
@@ -773,14 +761,11 @@ def apple_candidates(
     env_utok = env.get("APPLE_MUSIC_USER_TOKEN", "").strip()
 
     items: list[tuple[str, dict]] = []
-    if profile_tokens:
-        bearer = _derive_apple_bearer()
-        if bearer:
-            for label, utok in profile_tokens:
-                items.append((label, {"bearer": bearer, "user_token": utok}))
-    if env_utok:
-        bearer = env_bearer or _derive_apple_bearer()
-        if bearer:
+    bearer = env_bearer or (derive_apple_public_bearer() if profile_tokens or env_utok else None)
+    if bearer:
+        for label, utok in profile_tokens:
+            items.append((label, {"bearer": bearer, "user_token": utok}))
+        if env_utok:
             items.append(("config/.env", {"bearer": bearer, "user_token": env_utok}))
 
     yield from _order_candidates(items, preferred_source, platform="Apple Music")

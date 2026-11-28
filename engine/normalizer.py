@@ -363,6 +363,16 @@ def build_search_query(title: str, artist: str) -> str:
     return t or a
 
 
+def apple_playlist_storefront(playlist_url: str) -> str | None:
+    """Extrae el país de una URL de playlist del catálogo de Apple Music."""
+    match = re.match(
+        r"(?:https?://)?music\.apple\.com/([a-z]{2})/playlist/",
+        (playlist_url or "").strip(),
+        re.IGNORECASE | re.ASCII,
+    )
+    return match[1].lower() if match else None
+
+
 def normalize_playlist_id(platform: str, playlist_id: str) -> str:
     """Devuelve el ID desnudo que esperan las APIs.
 
