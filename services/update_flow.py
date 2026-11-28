@@ -38,11 +38,12 @@ from core.config import (
     UPDATE_LATEST_SIG_URL,
     UPDATE_LATEST_URL,
 )
-from services.update_checker import check_for_updates, parse_semver
+from services.update_checker import check_for_updates, parse_semver, system_package_update_hint
 from services.updater import (
     Channel,
     MANIFEST_FILE,
     Policy,
+    SYSTEM_CHANNELS,
     apply_delta,
     commit,
     current_version,
@@ -68,7 +69,7 @@ CHANNEL_LABELS: dict[Channel, str] = {
     Channel.PORTABLE: "Portable",
     Channel.INNO: "Windows · Instalador",
     Channel.SOURCE: "Código fuente",
-    Channel.AUR: "Arch · AUR",
+    Channel.AUR: "Arch · pacman",
     Channel.APT: "Debian/Ubuntu · APT",
     Channel.DNF: "Fedora · DNF",
     Channel.FLATPAK: "Flatpak",
@@ -143,7 +144,7 @@ class ApplyResult:
     ok: bool
     requires_restart: bool = False
     used_delta: bool = False
-    elevated_started: bool = False
+    installer_started: bool = False
     launcher_path: Path | None = None
     error: str = ""
     cancelled: bool = False
@@ -177,13 +178,13 @@ def resolve_pubkey_path() -> Path | None:
     return None
 
 
-def _select_platform_key(channel: Channel, has_versioned_layout: bool) -> str:
-    is_win = sys.platform == "win32"
+def _select_platform_key(channel: Channel) -> str:
     if channel is Channel.APPIMAGE:
         return "linux-x86_64-appimage"
-    if channel is Channel.INNO and not has_versioned_layout:
+    # Setup administra su instalación aunque el ejecutable use un layout versionado.
+    if channel is Channel.INNO:
         return "windows-x86_64-setup"
-    if is_win or channel in (Channel.INNO,):
+    if sys.platform == "win32":
         return "windows-x86_64"
     return "linux-x86_64"
 
@@ -200,18 +201,8 @@ def _instructions_for(
 ) -> str:
     if not has_update:
         return "Estás usando la versión más reciente de Melomaniac."
-    if channel is Channel.AUR:
-        return (
-            f"Versión v{latest_version} disponible. Actualiza desde tu gestor AUR "
-            "(por ejemplo: paru -Syu o yay -Syu)."
-        )
-    if channel is Channel.APT:
-        return f"Versión v{latest_version} disponible. Descarga e instala el paquete .deb más reciente."
-    if channel in (Channel.DNF, Channel.FLATPAK, Channel.SNAP):
-        return (
-            f"Versión v{latest_version} disponible. Actualiza Melomaniac usando el "
-            "gestor de paquetes de tu sistema."
-        )
+    if channel in SYSTEM_CHANNELS:
+        return f"Versión v{latest_version} disponible. {system_package_update_hint(channel)}"
     if channel is Channel.SOURCE:
         return (
             f"Versión v{latest_version} disponible. Para actualizar desde código fuente ejecuta:\n"
@@ -413,7 +404,7 @@ async def check_update(
     notes_url = str(data.get("notes_url") or "").strip() or f"{REPO_URL}/releases/tag/v{latest_ver}"
 
     platforms: dict[str, Any] = data.get("platforms") or {}
-    plat_key = _select_platform_key(detected_channel, has_versioned_layout)
+    plat_key = _select_platform_key(detected_channel)
     entry: dict[str, Any] = platforms.get(plat_key) or {}
     setup_entry: dict[str, Any] = platforms.get("windows-x86_64-setup") or {}
 
@@ -613,7 +604,7 @@ async def download_and_apply(
             headers=_headers(),
             transport=transport,
         ) as client:
-            # 1. Windows por máquina / Inno clásico: Setup.exe silencioso
+            # 1. Inno o Windows sin escritura: Setup.exe silencioso
             if (
                 plan.policy is Policy.SILENT_REINSTALL
                 or (plan.needs_elevation and plan.setup_fallback_url)
@@ -665,12 +656,11 @@ async def download_and_apply(
                             )
                         launched = True
                         _emit("ready", "Instalador iniciado en modo elevado.")
-                        return ApplyResult(ok=True, requires_restart=True, elevated_started=True)
-
-                    subprocess.Popen([str(setup_file), "/SILENT"], cwd=str(tmp_dir))
-                    launched = True
-                    _emit("ready", "Instalador iniciado.")
-                    return ApplyResult(ok=True, requires_restart=True, elevated_started=False)
+                    else:
+                        subprocess.Popen([str(setup_file), "/SILENT"], cwd=str(tmp_dir))
+                        launched = True
+                        _emit("ready", "Instalador iniciado.")
+                    return ApplyResult(ok=True, requires_restart=True, installer_started=True)
                 finally:
                     if not launched:
                         shutil.rmtree(tmp_dir, ignore_errors=True)

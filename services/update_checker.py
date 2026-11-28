@@ -27,7 +27,7 @@ def parse_semver(version_str: str) -> Tuple[Any, ...]:
     """Convierte una cadena SemVer en tupla comparable respetando pre-releases.
 
     Las versiones estables ordenan siempre por encima de cualquier pre-release
-    del mismo ``major.minor.patch`` (p. ej. ``4.13.0-rc1 < 4.13.0``).
+    del mismo ``major.minor.patch`` (p. ej. ``5.0.0-rc1 < 5.0.0``).
     """
     cleaned = str(version_str or "").strip().lstrip("vV").split("+", 1)[0]
     match = re.match(r"^(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?", cleaned)
@@ -65,6 +65,15 @@ class UpdateInfo:
     error_message: str | None = None
 
 
+def system_package_update_hint(channel: Channel) -> str:
+    """Los paquetes nativos se publican en GitHub, no en un repositorio de paquetes."""
+    return {
+        Channel.AUR: "Descarga el paquete .pkg.tar.zst desde GitHub e instálalo con sudo pacman -U <archivo>.",
+        Channel.APT: "Descarga el paquete .deb desde GitHub e instálalo con sudo apt install ./<archivo>.",
+        Channel.DNF: "Descarga el paquete .rpm desde GitHub e instálalo con sudo dnf install ./<archivo>.",
+    }.get(channel, "Actualiza Melomaniac con el gestor de paquetes de tu sistema.")
+
+
 def _build_instructions(has_update: bool, latest_ver: str) -> str:
     """Genera instrucciones contextuales para el usuario según su empaquetado."""
     channel = detect_channel()
@@ -76,18 +85,7 @@ def _build_instructions(has_update: bool, latest_ver: str) -> str:
                 "Tienes la versión más reciente. Esta instalación la gestiona tu "
                 "gestor de paquetes."
             )
-        commands = {
-            Channel.AUR: "yay -Syu melomaniac-bin",
-            Channel.APT: "sudo apt update && sudo apt install --only-upgrade melomaniac",
-            Channel.DNF: "sudo dnf upgrade melomaniac",
-            Channel.FLATPAK: "flatpak update melomaniac",
-            Channel.SNAP: "sudo snap refresh melomaniac",
-        }
-        command = commands.get(channel, "tu gestor de paquetes")
-        return (
-            f"Nueva versión {latest_ver} disponible. Está instalada por el gestor de "
-            f"paquetes, así que actualízala desde ahí:\n{command}"
-        )
+        return f"Nueva versión {latest_ver} disponible. {system_package_update_hint(channel)}"
 
     env = get_runtime_environment()
 

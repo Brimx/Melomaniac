@@ -285,7 +285,7 @@ def open_update_dialog(
 
     def _on_restart(_e: Any = None) -> None:
         res = state.get("last_result")
-        if isinstance(res, ApplyResult) and not res.elevated_started:
+        if isinstance(res, ApplyResult) and not res.installer_started:
             relaunch_app(
                 plan.install_root,
                 appimage_path=res.launcher_path if plan.channel.value == "appimage" else None,
@@ -306,6 +306,8 @@ def open_update_dialog(
                 pass
 
     def _actions_for_result(res: ApplyResult) -> list[ft.Control]:
+        if res.ok and res.installer_started:
+            return [dialog_action("Cerrar Melomaniac", _on_restart)]
         if res.ok:
             return [
                 dialog_action("Más tarde", _close, kind="muted"),
@@ -333,8 +335,8 @@ def open_update_dialog(
 
         if res.ok:
             suffix = " (delta)" if res.used_delta else ""
-            if res.elevated_started:
-                msg = f"Instalador de v{plan.latest_version} iniciado. Cierra la app si te lo solicita."
+            if res.installer_started:
+                msg = f"Instalador de v{plan.latest_version} iniciado. Cierra Melomaniac para continuar."
             else:
                 msg = f"v{plan.latest_version} lista{suffix}. Reinicia Melomaniac para aplicarla."
             _show_result(True, msg)

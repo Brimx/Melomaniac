@@ -18,6 +18,7 @@ from pathlib import Path
 from dotenv import dotenv_values, load_dotenv, set_key
 
 from core.config import PLATFORM_ORDER
+from services.updater import resolve_install_root
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 
@@ -28,7 +29,7 @@ def _resolve_config_dir() -> Path:
     1. Si se define la variable de entorno ``MELOMANIAC_CONFIG_DIR``, se usa esa ruta.
     2. Si la app corre empaquetada (PyInstaller / binario standalone):
        - Si no es AppImage y existe ``portable.flag`` o una carpeta ``config/`` escribible
-         junto al ejecutable, se mantiene el modo portátil (pendrives o carpetas locales).
+         en la raíz de la instalación, se mantiene el modo portátil entre versiones.
        - En Windows (instalado): ``%APPDATA%\\Melomaniac``.
        - En Linux/macOS (AppImage, paquete de sistema): ``$XDG_CONFIG_HOME/melomaniac``
          (por defecto ``~/.config/melomaniac``).
@@ -40,9 +41,9 @@ def _resolve_config_dir() -> Path:
         return Path(custom).resolve()
 
     if getattr(sys, "frozen", False):
-        exe_dir = Path(sys.executable).resolve().parent
-        portable_config = exe_dir / "config"
-        portable_flag = exe_dir / "portable.flag"
+        install_root = resolve_install_root()
+        portable_config = install_root / "config"
+        portable_flag = install_root / "portable.flag"
         is_appimage = bool(os.environ.get("APPIMAGE"))
 
         # En modo portátil (carpeta config/ escribible o portable.flag junto al binario fuera de AppImage)

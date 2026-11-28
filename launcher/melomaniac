@@ -2,7 +2,7 @@
 # Lanzador estable de Melomaniac (Linux/macOS).
 #
 # Layout que espera:
-#   <dir>/current.json          {"version": "4.13.0", "previous": "4.12.0"}
+#   <dir>/current.json          {"version": "5.0.0", "previous": null}
 #   <dir>/versions/<version>/   árbol de la aplicación
 #
 # Los accesos directos y el .desktop apuntan aquí, nunca a versions/<v>/, para

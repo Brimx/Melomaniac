@@ -7,7 +7,7 @@ Layout en disco (opción C, idéntico en Windows y Linux)::
     manifests/<ver>.json  manifiesto de esa versión (fuera del árbol)
     updates/              descargas y staging
     config/               datos del usuario, nunca se reemplazan
-    current.json          {"version": "...", "previous": "..."}
+    current.json          {"version": "5.0.0", "previous": null}
 
 Reglas de seguridad:
 
@@ -84,8 +84,8 @@ def detect_channel(env: dict | None = None, exe: Path | None = None,
                    root: Path | None = None) -> Channel:
     """Detecta cómo está instalada la app.
 
-    ``install_channel`` (escrito por el paquete del sistema) manda sobre la
-    heurística; si no existe, se deduce del entorno y del layout.
+    El desinstalador de Inno distingue Setup del ZIP que le sirve de base.
+    Para los demás paquetes, el marcador ``install_channel`` prevalece sobre el layout.
     """
     env = os.environ if env is None else env
     if env.get("APPIMAGE"):
@@ -96,6 +96,8 @@ def detect_channel(env: dict | None = None, exe: Path | None = None,
         return Channel.FLATPAK
 
     base = Path(root) if root is not None else resolve_install_root(exe)
+    if (base / "unins000.exe").is_file():
+        return Channel.INNO
     marker = base / "install_channel"
     if marker.is_file():
         try:
@@ -104,8 +106,6 @@ def detect_channel(env: dict | None = None, exe: Path | None = None,
             pass
     if (base / MANIFEST_FILE).is_file():
         return Channel.TARBALL
-    if (base / "unins000.exe").is_file():
-        return Channel.INNO
     if not getattr(sys, "frozen", False):
         return Channel.SOURCE
     return Channel.PORTABLE

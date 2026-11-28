@@ -8,7 +8,7 @@ gestionada por el sistema y solo avise.
 
 Uso::
 
-    python scripts/build_packages.py --tree dist/Melomaniac --version 4.13.0 \
+    python scripts/build_packages.py --tree dist/Melomaniac --version 5.0.0 \
         --out-dir dist-release [--nfpm /ruta/a/nfpm]
 """
 
@@ -45,6 +45,7 @@ DEPENDS = {
     "archlinux": ["gtk3", "mesa", "alsa-lib", "libx11", "libxkbcommon"],
 }
 
+# «aur» es el identificador interno del canal pacman; el paquete se distribuye en GitHub.
 CHANNEL = {"deb": "apt", "rpm": "dnf", "archlinux": "aur"}
 
 TARGET = {

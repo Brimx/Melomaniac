@@ -13,7 +13,7 @@ Uso::
 
     python scripts/stage_layout.py \
         --tree dist/Melomaniac --out dist-release/layout-linux \
-        --name Melomaniac-v4.13.0 --version 4.13.0 \
+        --name Melomaniac-v5.0.0 --version 5.0.0 \
         --launcher launcher/melomaniac --exe-name Melomaniac
 """
 

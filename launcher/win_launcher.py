@@ -3,7 +3,7 @@
 Se compila con PyInstaller en un único `Melomaniac.exe` (sin consola) y queda
 en la raíz de la instalación, junto a::
 
-    current.json          {"version": "4.13.0", "previous": "4.12.0"}
+    current.json          {"version": "5.0.0", "previous": null}
     versions/<version>/   árbol de la aplicación (Melomaniac.exe incluido)
 
 Las actualizaciones solo cambian `current.json`; el lanzador no se reemplaza.

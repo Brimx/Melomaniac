@@ -7,7 +7,7 @@ antes de subirlos. También sirve en local para probar el pipeline.
 Ejemplo::
 
     python scripts/build_update_metadata.py \
-        --version 4.13.0 \
+        --version 5.0.0 \
         --assets-dir dist-release \
         --previous-dir prev-assets \
         --previous-version 4.12.0 \

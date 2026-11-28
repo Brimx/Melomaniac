@@ -28,6 +28,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Tuple
 
+from services.updater import Channel, detect_channel, resolve_install_root
+
 logger = logging.getLogger(__name__)
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
@@ -42,7 +44,7 @@ class RuntimeEnvironment:
     appimage_path: Path | None    # Ruta al archivo .AppImage anfitrión
     is_windows_installer: bool    # Instalado mediante Setup.exe de Inno Setup
     is_windows_portable: bool     # ZIP portable en Windows
-    executable_path: Path         # Ejecutable real o script entrypoint
+    executable_path: Path         # Lanzador estable si existe; si no, ejecutable o script
     label: str                    # Etiqueta humana para mostrar en la interfaz
 
 
@@ -71,6 +73,14 @@ def get_runtime_environment() -> RuntimeEnvironment:
     is_appimage = bool(appimage_candidate and appimage_candidate.is_file())
     appimage_path = appimage_candidate if is_appimage else None
 
+    exe_path = PROJECT_DIR / "app.py"
+    if is_frozen:
+        exe_path = Path(sys.executable).resolve()
+        install_root = resolve_install_root(exe_path)
+        launcher = install_root / exe_path.name
+        if launcher.is_file():
+            exe_path = launcher  # El acceso directo debe sobrevivir a la poda de versiones.
+
     if sys.platform.startswith("linux"):
         os_name = "linux"
         if is_appimage and appimage_path:
@@ -78,20 +88,15 @@ def get_runtime_environment() -> RuntimeEnvironment:
             exe_path = appimage_path
         elif is_frozen:
             label = "Linux (Paquete binario)"
-            exe_path = Path(sys.executable).resolve()
         else:
             label = "Linux (Código fuente / desarrollo)"
-            exe_path = PROJECT_DIR / "app.py"
         is_win_installer = False
         is_win_portable = False
 
     elif sys.platform == "win32":
         os_name = "windows"
-        exe_path = Path(sys.executable).resolve() if is_frozen else (PROJECT_DIR / "app.py")
         if is_frozen:
-            exe_dir = exe_path.parent
-            # Inno Setup siempre deposita unins000.exe en la raíz de instalación
-            is_win_installer = (exe_dir / "unins000.exe").is_file()
+            is_win_installer = detect_channel(root=install_root) is Channel.INNO
             is_win_portable = not is_win_installer
             label = "Windows (Instalador)" if is_win_installer else "Windows (ZIP portable)"
         else:
@@ -101,7 +106,6 @@ def get_runtime_environment() -> RuntimeEnvironment:
 
     else:
         os_name = sys.platform
-        exe_path = Path(sys.executable).resolve() if is_frozen else (PROJECT_DIR / "app.py")
         is_win_installer = False
         is_win_portable = False
         label = f"{sys.platform.capitalize()} (No empaquetado)"

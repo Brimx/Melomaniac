@@ -3,10 +3,10 @@
 
 Uso:
     python scripts/make_delta.py \
-        --old-manifest /tmp/opencode/m-4.11.1.json \
-        --new-manifest /tmp/opencode/m-4.12.0.json \
-        --old-root /tmp/opencode/v4.11.1/Melomaniac-v4.11.1 \
-        --new-root /tmp/opencode/v4.12.0/Melomaniac-v4.12.0 \
+        --old-manifest /tmp/m-4.12.0.json \
+        --new-manifest /tmp/m-5.0.0.json \
+        --old-root /tmp/v4.12.0/Melomaniac-v4.12.0 \
+        --new-root /tmp/v5.0.0/Melomaniac/versions/5.0.0 \
         --out-json /tmp/opencode/delta.json \
         --out-dir /tmp/opencode/delta-out
 
@@ -17,7 +17,7 @@ completo. Los añadidos van completos y los eliminados solo se anotan.
 
 El JSON de salida tiene esta forma:
 
-    {"from": "4.11.1", "to": "4.12.0",
+    {"from": "4.12.0", "to": "5.0.0",
      "operations": [{"op": "add|patch|link|remove", "path": "...",
                      "sha256": "...", "size": 123, "remote": "...",
                      "target": null}]}

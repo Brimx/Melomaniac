@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from services import authentication as auth
 from services import desktop_integration as di
 
 
@@ -37,6 +38,30 @@ class DesktopIntegrationTests(unittest.TestCase):
                 env = di.get_runtime_environment()
         self.assertTrue(env.is_appimage)
         self.assertEqual(env.appimage_path, fake_appimage.resolve())
+
+    def test_versioned_windows_install_uses_root_launcher_and_config(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            launcher = root / "Melomaniac.exe"
+            launcher.touch()
+            (root / "current.json").touch()
+            (root / "install_channel").write_text("portable", encoding="utf-8")
+            (root / "unins000.exe").touch()
+            (root / "portable.flag").touch()
+            exe = root / "versions" / "5.0.0" / launcher.name
+            exe.parent.mkdir(parents=True)
+            exe.touch()
+
+            with (
+                mock.patch.object(di.sys, "platform", "win32"),
+                mock.patch.object(di.sys, "frozen", True, create=True),
+                mock.patch.object(di.sys, "executable", str(exe)),
+                mock.patch.dict(os.environ, {"APPIMAGE": "", "MELOMANIAC_CONFIG_DIR": ""}),
+            ):
+                env = di.get_runtime_environment()
+                self.assertEqual(auth._resolve_config_dir(), root / "config")
+            self.assertTrue(env.is_windows_installer)
+            self.assertEqual(env.executable_path, launcher)
 
     def test_ensure_icon_installed_avoids_double_icons_dir(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

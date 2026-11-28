@@ -266,7 +266,7 @@ class UpdateFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(plan.signed)
         self.assertEqual(plan.policy, Policy.NOTIFY)
         self.assertFalse(plan.can_auto_update)
-        self.assertIn("AUR", plan.instructions)
+        self.assertIn("pacman -U", plan.instructions)
 
     async def test_download_and_apply_delta_commits_and_flips(self) -> None:
         transport = self._make_transport()
@@ -424,6 +424,44 @@ class UpdateFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(res.ok, res.error)
         self.assertFalse(res.used_delta)
         self.assertEqual(read_current(self.root), {"version": "4.13.0", "previous": "4.12.0"})
+
+    async def test_versioned_inno_uses_setup_instead_of_portable_zip(self) -> None:
+        entries = self.latest_payload["platforms"]
+        entries["windows-x86_64"] = {
+            "url": f"{self.base_dl}/Melomaniac-v4.13.0-windows-x64.zip",
+            "sha256": self.delta_sha,
+        }
+        setup_url = f"{self.base_dl}/Melomaniac-v4.13.0-windows-x64-Setup.exe"
+        entries["windows-x86_64-setup"] = {"url": setup_url, "sha256": self.full_sha}
+        self.latest_bytes = json.dumps(self.latest_payload).encode("utf-8")
+        self.latest_sig = _sign_minisign(self.priv, self.key_id, self.latest_bytes)
+        (self.root / "install_channel").write_text("portable", encoding="utf-8")
+        (self.root / "unins000.exe").touch()
+
+        plan = await check_update(
+            latest_url="https://updates.example.test/latest.json",
+            sig_url="https://updates.example.test/latest.json.minisig",
+            pubkey_path=self.pub_file,
+            install_root=self.root,
+            current_ver="4.12.0",
+            transport=self._make_transport(),
+        )
+        self.assertTrue(plan.has_versioned_layout)
+        self.assertTrue(plan.can_auto_update)
+        self.assertIs(plan.policy, Policy.SILENT_REINSTALL)
+        self.assertEqual(plan.asset_url, setup_url)
+
+        def serve_setup(request: httpx.Request) -> httpx.Response:
+            self.assertEqual(str(request.url), setup_url)
+            return httpx.Response(200, content=self.full_tar)
+
+        with (
+            mock.patch("services.update_flow.subprocess.Popen") as launch,
+            mock.patch("services.update_flow.tempfile.mkdtemp", return_value=str(self.root)),
+        ):
+            result = await download_and_apply(plan, transport=httpx.MockTransport(serve_setup))
+        self.assertTrue(result.installer_started)
+        self.assertEqual(launch.call_args.args[0][1], "/SILENT")
 
     async def test_setup_without_sha256_fails_closed(self) -> None:
         plan = UpdatePlan(
