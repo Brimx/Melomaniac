@@ -23,6 +23,7 @@ from typing import Any
 import flet as ft
 
 from core.config import AUDIO_FORMATS, DEFAULT_AUDIO_FORMAT
+from core.i18n import t, tn
 from core.models import Track, TransferState
 from engine.downloader import ffmpeg_available, open_in_file_manager, resolve_download_dir
 from engine.parsers import list_audio_files
@@ -122,42 +123,40 @@ class DownloadsView(ft.Container):
         self._format_dd = organize_dropdown(
             [(fmt, fmt.upper()) for fmt in AUDIO_FORMATS],
             settings_store.get_download_format(),
-            "Formato",
+            t("downloads.format.label"),
             width=116,
         )
-        self._format_dd.tooltip = (
-            "Cambiar formato. Las preferencias por defecto están en Config, sección Descargas."
-        )
+        self._format_dd.tooltip = t("downloads.format.tooltip")
         self._format_dd.on_select = self._on_format_change
         self._dir_text = app_text("", size=11, color=TEXT_PRIMARY, font_family=mono_family("light"),
                                   max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
         self._count_text = app_text("", size=11, color=TEXT_MUTED, font_family=FONT_TEXT)
 
         self._start_btn = _primary_btn(
-            "Descargar", PIcons.DOWNLOAD_SIMPLE, self._on_start, width=160
+            t("downloads.btn.start"), PIcons.DOWNLOAD_SIMPLE, self._on_start, width=160
         )
         self._start_btn.disabled = True
         self._pause_btn = _ghost_btn(
-            "Pausar", PIcons.PAUSE, self._on_pause,
+            t("downloads.btn.pause"), PIcons.PAUSE, self._on_pause,
             width=110, disabled=True,
         )
         self._cancel_btn = _ghost_btn(
-            "Cancelar", PIcons.X, self._on_cancel,
+            t("downloads.btn.cancel"), PIcons.X, self._on_cancel,
             width=120, disabled=True,
         )
 
         self._open_dir_btn = app_icon_button(
             PIcons.FOLDER_OPEN, icon_color=TEXT_MUTED, hover_color_icon=TEXT_PRIMARY, size=18,
-            tooltip="Abrir carpeta en el explorador", on_click=self._on_open_dir, width=32, height=32,
+            tooltip=t("downloads.dir.open_tooltip"), on_click=self._on_open_dir, width=32, height=32,
         )
         self._pick_dir_btn = app_icon_button(
             PIcons.PENCIL_SIMPLE, icon_color=TEXT_MUTED, hover_color_icon=TEXT_PRIMARY, size=18,
-            tooltip="Cambiar carpeta de descargas",
+            tooltip=t("downloads.dir.pick_tooltip"),
             on_click=lambda e: self._page_ref.run_task(self._pick_dir), width=32, height=32,
         )
         self._reset_dir_btn = app_icon_button(
             PIcons.ARROWS_CLOCKWISE, icon_color=TEXT_MUTED, hover_color_icon=TEXT_PRIMARY, size=18,
-            tooltip="Restablecer carpeta por defecto", on_click=self._on_reset_dir, width=32, height=32,
+            tooltip=t("downloads.dir.reset_tooltip"), on_click=self._on_reset_dir, width=32, height=32,
         )
         self._dir_text.expand = True
         config_strip = ft.Container(
@@ -167,10 +166,10 @@ class DownloadsView(ft.Container):
             padding=ft.Padding.symmetric(horizontal=14, vertical=8),
             content=ft.Row(
                 controls=[
-                    kicker("FORMATO"),
+                    kicker(t("downloads.strip.format_kicker")),
                     self._format_dd,
                     ft.Container(width=SPACE_2),
-                    kicker("DESTINO"),
+                    kicker(t("downloads.strip.dest_kicker")),
                     self._dir_text,
                     self._open_dir_btn,
                     self._pick_dir_btn,
@@ -230,7 +229,7 @@ class DownloadsView(ft.Container):
         self._jobs_col = ft.Column(spacing=SPACE_2, tight=True)
         self._jobs_section = ft.Column(
             controls=[
-                section_label("PLAYLISTS Y TRABAJOS EN DESCARGA"),
+                section_label(t("downloads.section.jobs")),
                 self._jobs_col,
             ],
             spacing=SPACE_2,
@@ -247,7 +246,7 @@ class DownloadsView(ft.Container):
             content=ft.Row(
                 controls=[
                     self._queue_caret,
-                    app_text("En curso y siguientes", size=14, color=TEXT_PRIMARY, font_family=FONT_HEADLINE_BOLD),
+                    app_text(t("downloads.section.queue"), size=14, color=TEXT_PRIMARY, font_family=FONT_HEADLINE_BOLD),
                     self._queue_count_text,
                 ],
                 spacing=SPACE_2,
@@ -265,7 +264,7 @@ class DownloadsView(ft.Container):
             content=ft.Row(
                 controls=[
                     self._session_done_caret,
-                    app_text("Completadas en esta sesión", size=14, color=TEXT_PRIMARY, font_family=FONT_HEADLINE_BOLD),
+                    app_text(t("downloads.section.session_done"), size=14, color=TEXT_PRIMARY, font_family=FONT_HEADLINE_BOLD),
                     self._session_done_count,
                 ],
                 spacing=SPACE_2,
@@ -290,14 +289,14 @@ class DownloadsView(ft.Container):
 
         # estado B: historial de la carpeta
         self._play_all_btn = _ghost_btn(
-            "Reproducir descargadas (0)",
+            t("downloads.btn.play_downloaded", count=0),
             PIcons.PLAY,
             self._on_play_downloaded,
             height=36,
             disabled=True,
         )
         self._index_btn = _ghost_btn(
-            "Indexar a Biblioteca", PIcons.PLUS, self._on_index, height=36,
+            t("downloads.btn.index_to_library"), PIcons.PLUS, self._on_index, height=36,
         )
         self._index_btn.visible = self.library_state is not None
         self._history_list = ft.ListView(expand=True, spacing=SPACE_0, padding=SPACE_0)
@@ -307,8 +306,8 @@ class DownloadsView(ft.Container):
             padding=ft.Padding.symmetric(vertical=SPACE_4),
             content=empty_state(
                 PIcons.DOWNLOAD_SIMPLE,
-                "Sin descargas todavía",
-                "Selecciona pistas en Gestión o descarga una playlist desde Biblioteca",
+                t("downloads.empty.title"),
+                t("downloads.empty.subtitle"),
             ),
         )
         self._done_col = ft.Column(spacing=SPACE_0)
@@ -326,7 +325,7 @@ class DownloadsView(ft.Container):
         )
         self._history_section = ft.Column(controls=[
             ft.Row(controls=[
-                section_label("RESUMEN DE LA SESIÓN"),
+                section_label(t("downloads.section.summary")),
                 ft.Container(expand=True),
                 self._play_all_btn,
                 self._index_btn,
@@ -339,10 +338,10 @@ class DownloadsView(ft.Container):
             controls=[
                 ft.Column(
                     controls=[
-                        kicker("DESCARGAS"),
-                        app_text("En prensa", size=FS_PAGE, color=TEXT_PRIMARY, font_family=FONT_HEADLINE_BOLD),
+                        kicker(t("downloads.header.kicker")),
+                        app_text(t("downloads.header.title"), size=FS_PAGE, color=TEXT_PRIMARY, font_family=FONT_HEADLINE_BOLD),
                         app_text(
-                            "yt-dlp resuelve cada pista en YouTube y conserva solo el audio.",
+                            t("downloads.header.subtitle"),
                             size=12,
                             color=TEXT_MUTED,
                             font_family=FONT_TEXT,
@@ -361,7 +360,7 @@ class DownloadsView(ft.Container):
 
         # Condición persistente que el usuario debe resolver; no un toast.
         self._ffmpeg_banner = status_banner(
-            "FFmpeg no está disponible. Instálalo y añádelo al PATH para descargar audio.",
+            t("downloads.ffmpeg.banner"),
             icon=PIcons.WARNING,
             kind="warning",
         )
@@ -420,16 +419,16 @@ class DownloadsView(ft.Container):
     def _on_open_dir(self, e=None) -> None:
         target = resolve_download_dir(self._custom_dir or None)
         if not open_in_file_manager(target):
-            notify(self._page_ref, "No se pudo abrir la carpeta", kind="error")
+            notify(self._page_ref, t("downloads.notify.open_dir_error"), kind="error")
 
     async def _pick_dir(self) -> None:
         try:
             initial = self._dir if os.path.isdir(self._dir) else None
             path = await self._picker.get_directory_path(
-                dialog_title="Carpeta de descargas", initial_directory=initial,
+                dialog_title=t("downloads.dialog.pick_dir_title"), initial_directory=initial,
             )
         except Exception as exc:  # noqa: BLE001
-            notify(self._page_ref, f"No se pudo abrir el selector: {exc}", kind="error")
+            notify(self._page_ref, t("downloads.notify.picker_error", error=exc), kind="error")
             return
         if path:
             self._set_dir(path)
@@ -448,12 +447,12 @@ class DownloadsView(ft.Container):
             return
         target = str(resolve_download_dir(self._custom_dir or None))
         if self.library_state.add_local_folder(target):
-            notify(self._page_ref, "Carpeta indexada en Biblioteca → Local")
+            notify(self._page_ref, t("downloads.notify.indexed"))
         self._refresh()
 
     def _play_path(self, path: str) -> None:
         if not path or not os.path.isfile(path):
-            notify(self._page_ref, "El archivo no está disponible en disco", kind="error")
+            notify(self._page_ref, t("downloads.notify.file_unavailable"), kind="error")
             return
         if self.player_bar is not None and hasattr(self.player_bar, "play_file"):
             self.player_bar.play_file(path)
@@ -461,7 +460,7 @@ class DownloadsView(ft.Container):
     def _on_play_downloaded(self, _e=None) -> None:
         valid = [p for p in self._history_paths if p and os.path.isfile(p)]
         if not valid:
-            notify(self._page_ref, "No hay archivos descargados para reproducir", kind="error")
+            notify(self._page_ref, t("downloads.notify.no_files_to_play"), kind="error")
             return
         if self.player_bar is not None and hasattr(self.player_bar, "play_files"):
             self.player_bar.play_files(valid, start_index=0)
@@ -489,7 +488,7 @@ class DownloadsView(ft.Container):
         self._history_paths = [r[0] for r in rows]
         set_button_text(
             self._play_all_btn,
-            f"Reproducir descargadas ({len(self._history_paths)})",
+            t("downloads.btn.play_downloaded", count=len(self._history_paths)),
         )
         self._play_all_btn.disabled = not self._history_paths
         self._history_list.controls = [self._history_row(*r) for r in rows]
@@ -554,7 +553,7 @@ class DownloadsView(ft.Container):
         rows: list[ft.Control] = []
         for item in items:
             bar = ft.ProgressBar(value=0, color=ACCENT, bgcolor=BORDER_MUTED, height=2, border_radius=RADIUS_SHARP, visible=False)
-            pct = app_text("en cola", size=FS_META, color=TEXT_MUTED, font_family=mono_family("regular"))
+            pct = app_text(t("downloads.queue.queued"), size=FS_META, color=TEXT_MUTED, font_family=mono_family("regular"))
             icon = app_icon(PIcons.CLOCK, size=16, color=TEXT_MUTED)
             row = ft.Container(
                 border=ft.Border.only(bottom=ft.BorderSide(1, BORDER_ROW)),
@@ -593,7 +592,7 @@ class DownloadsView(ft.Container):
             if status == "done":
                 bar.visible = False
                 bar.value, bar.color = 1, SUCCESS
-                pct.value = "listo"
+                pct.value = t("downloads.queue.done")
                 icon.value, icon.color = PIcons.CHECK_CIRCLE, SUCCESS
                 icon.font_family = FONT_PHOSPHOR_FILL
                 done_items.append(item)
@@ -601,19 +600,19 @@ class DownloadsView(ft.Container):
                 bar.visible = True
                 bar.color = TEXT_MUTED
                 bar.value = (item["percent"] / 100) if item["percent"] > 0 else None
-                pct.value = "en pausa"
+                pct.value = t("downloads.queue.paused")
                 icon.value, icon.color = PIcons.PAUSE, TEXT_MUTED
                 icon.font_family = FONT_PHOSPHOR
             elif status == "failed":
                 bar.visible = False
                 bar.value, bar.color = 0, ERROR_COL
-                pct.value = item["error"][:12].lower() if item["error"] == "Cancelada" else "error"
+                pct.value = item["error"][:12].lower() if item["error"] == "Cancelada" else t("downloads.queue.error")
                 icon.value, icon.color = PIcons.WARNING_CIRCLE, ERROR_COL
                 icon.font_family = FONT_PHOSPHOR_FILL
             elif status == "skipped":
                 bar.visible = False
                 bar.value, bar.color = 1, TEXT_MUTED
-                pct.value = "omitida"
+                pct.value = t("downloads.queue.skipped")
                 icon.value, icon.color = PIcons.SKIP_FORWARD, TEXT_MUTED
                 icon.font_family = FONT_PHOSPHOR
                 done_items.append(item)
@@ -626,7 +625,7 @@ class DownloadsView(ft.Container):
                 icon.font_family = FONT_PHOSPHOR
             else:
                 bar.visible = False
-                bar.value, pct.value = 0, "en cola"
+                bar.value, pct.value = 0, t("downloads.queue.queued")
                 icon.value, icon.color = PIcons.CLOCK, TEXT_MUTED
                 icon.font_family = FONT_PHOSPHOR
 
@@ -673,14 +672,14 @@ class DownloadsView(ft.Container):
         running = int(grp.get("running") or 0)
         pending = int(grp.get("queued") or 0) + int(grp.get("paused") or 0)
         plat = str(grp.get("platform") or "")
-        title = str(grp.get("label") or "Pistas individuales")
-        parts = [f"{finished}/{total} completadas"]
+        title = str(grp.get("label") or t("downloads.job.individual_tracks"))
+        parts = [t("downloads.job.completed", finished=finished, total=total)]
         if running:
-            parts.append(f"{running} descargando")
+            parts.append(t("downloads.job.downloading", count=running))
         if pending:
-            parts.append(f"{pending} pendientes")
+            parts.append(t("downloads.job.pending", count=pending))
         if failed:
-            parts.append(f"{failed} fallidas")
+            parts.append(t("downloads.job.failed", count=failed))
         return ft.Container(
             bgcolor=BG_PANEL,
             border=ft.Border.all(0.8, BORDER_MUTED),
@@ -720,14 +719,14 @@ class DownloadsView(ft.Container):
             size=16,
             icon_color=TEXT_MUTED,
             hover_color_icon=ACCENT,
-            tooltip="Reproducir",
+            tooltip=t("downloads.btn.play"),
             on_click=lambda _e, p=path: self._play_path(p),
             width=28,
             height=28,
         )
         play_btn.visible = bool(path)
         meta = f"{pl_name} · " if pl_name else ""
-        meta += "omitida" if is_skipped else "listo"
+        meta += t("downloads.queue.skipped") if is_skipped else t("downloads.queue.done")
         return ft.Container(
             border=ft.Border.only(bottom=ft.BorderSide(1, BORDER_ROW)),
             padding=ft.Padding.symmetric(horizontal=SPACE_2, vertical=SPACE_1),
@@ -781,22 +780,26 @@ class DownloadsView(ft.Container):
         self._format_dd.disabled = running
         self._start_btn.disabled = running or st.selected_count == 0 or not ffmpeg_ok
         self._start_btn.tooltip = (
-            None if ffmpeg_ok else "Instala FFmpeg y añádelo al PATH para descargar"
+            None if ffmpeg_ok else t("downloads.btn.start_no_ffmpeg_tooltip")
         )
         paused = bool(getattr(st, "download_paused", False))
         self._pause_btn.disabled = not running and not paused
         self._pause_btn.tooltip = (
-            "Reanudar las pistas pendientes" if paused else "Pausar la cola y la pista en curso"
+            t("downloads.btn.resume_tooltip") if paused else t("downloads.btn.pause_tooltip")
         )
         try:
-            self._pause_btn.content.controls[1].value = "Reanudar" if paused else "Pausar"
+            self._pause_btn.content.controls[1].value = t("downloads.btn.resume") if paused else t("downloads.btn.pause")
         except Exception:
             pass
         self._cancel_btn.disabled = not running or self._cancel_requested
         self._pick_dir_btn.disabled = running
         self._reset_dir_btn.disabled = running
         self._reset_dir_btn.visible = bool(self._custom_dir)
-        self._count_text.value = f"{st.selected_count} seleccionadas" if st.selected_count else ""
+        self._count_text.value = (
+            tn("downloads.selected_one", "downloads.selected_other", st.selected_count)
+            if st.selected_count
+            else ""
+        )
         self._dir_text.value = self._dir
 
         indexed = (
@@ -805,7 +808,7 @@ class DownloadsView(ft.Container):
         )
         if getattr(self, "_indexed_btn_state", None) != indexed:
             self._indexed_btn_state = indexed
-            indexed_text = "Indexada en Biblioteca" if indexed else "Indexar a Biblioteca"
+            indexed_text = t("downloads.btn.indexed") if indexed else t("downloads.btn.index_to_library")
             indexed_glyph = PIcons.CHECK if indexed else PIcons.PLUS
             self._index_btn.content = ft.Row(
                 [app_icon(indexed_glyph, size=18, color=TEXT_MUTED if not indexed else SUCCESS),
@@ -849,7 +852,7 @@ class DownloadsView(ft.Container):
         if speed_val:
             meta_parts.append(speed_val.upper())
         if total:
-            meta_parts.append(f"{progress} DE {total}")
+            meta_parts.append(t("downloads.progress.of", progress=progress, total=total))
         if eta_suffix:
             meta_parts.append(eta_suffix.lstrip(" ·"))
         self._progress_text.value = " · ".join(meta_parts) if total else ""
@@ -857,26 +860,26 @@ class DownloadsView(ft.Container):
         if paused:
             self._progress_icon.value = PIcons.PAUSE
             self._progress_icon.color = TEXT_MUTED
-            self._status_chip_slot.content = status_chip("En pausa", kind="warn")
+            self._status_chip_slot.content = status_chip(t("downloads.chip.paused"), kind="warn")
             self._status_chip_slot.visible = True
         elif running:
             self._progress_icon.value = PIcons.DOWNLOAD_SIMPLE
             self._progress_icon.color = ACCENT
-            self._status_chip_slot.content = status_chip("En curso", kind="accent")
+            self._status_chip_slot.content = status_chip(t("downloads.chip.running"), kind="accent")
             self._status_chip_slot.visible = True
         elif state == TransferState.DONE:
             cancelled = total > 0 and progress < total
             self._progress_icon.value = PIcons.CHECK_CIRCLE
             self._progress_icon.color = SUCCESS
             self._status_chip_slot.content = status_chip(
-                "Cancelado" if cancelled else "Listo",
+                t("downloads.chip.cancelled") if cancelled else t("downloads.chip.done"),
                 kind="warn" if cancelled else "ok",
             )
             self._status_chip_slot.visible = True
         elif state == TransferState.ERROR:
             self._progress_icon.value = PIcons.WARNING_CIRCLE
             self._progress_icon.color = ERROR_COL
-            self._status_chip_slot.content = status_chip("Interrumpido", kind="err")
+            self._status_chip_slot.content = status_chip(t("downloads.chip.error"), kind="err")
             self._status_chip_slot.visible = True
         else:
             self._progress_icon.value = PIcons.DOWNLOAD_SIMPLE
@@ -887,28 +890,30 @@ class DownloadsView(ft.Container):
             # yt-dlp tarda un instante en abortar la pista activa; sin esto el
             # encabezado seguiría diciendo «Descargando» y parecería que la
             # pausa no se aplicó.
-            self._current_text.value = "Pausando…"
+            self._current_text.value = t("downloads.status.pausing")
         elif paused:
             pending = len(getattr(st, "_download_pending_tracks", []) or [])
             self._current_text.value = (
-                f"En pausa · {pending} pendientes" if pending else "En pausa"
+                t("downloads.status.paused_pending", count=pending) if pending else t("downloads.chip.paused")
             )
         elif running and self._cancel_requested:
-            self._current_text.value = "Cancelando…"
+            self._current_text.value = t("downloads.status.cancelling")
         elif running:
             self._current_text.value = (
-                f"Descargando: {st.download_current}" if st.download_current else "Preparando…"
+                t("downloads.status.downloading_current", current=st.download_current)
+                if st.download_current
+                else t("downloads.status.preparing")
             )
         elif state == TransferState.DONE:
             cancelled = total > 0 and progress < total
             omitted = len(getattr(st, "download_skipped", []) or [])
             tail = (
-                f" · OK {len(done)} · Fallidas {len(failed)}"
-                + (f" · Omitidas {omitted}" if omitted else "")
+                t("downloads.status.done_tail", ok=len(done), failed=len(failed))
+                + (t("downloads.status.done_omitted", omitted=omitted) if omitted else "")
             )
-            self._current_text.value = ("Cancelado" if cancelled else "Completado") + tail
+            self._current_text.value = (t("downloads.chip.cancelled") if cancelled else t("downloads.status.completed")) + tail
         elif state == TransferState.ERROR:
-            self._current_text.value = "Descargas interrumpidas"
+            self._current_text.value = t("downloads.status.interrupted")
         else:
             self._current_text.value = ""
         if not running:
@@ -991,12 +996,12 @@ class DownloadsView(ft.Container):
         for r in done_rows:
             r.visible = not done_collapsed
         self._done_col.controls = (
-            [self._group_label("Completadas en esta sesión", len(finished), group_key="done")] if finished else []
+            [self._group_label(t("downloads.section.session_done"), len(finished), group_key="done")] if finished else []
         ) + done_rows
 
         retry_all_btn = (
             _ghost_btn(
-                "Reintentar todas",
+                t("downloads.btn.retry_all"),
                 PIcons.ARROWS_CLOCKWISE,
                 lambda _e, entries=list(failed): self._retry(entries),
                 height=28,
@@ -1009,7 +1014,7 @@ class DownloadsView(ft.Container):
             self._result_row(
                 title=_entry_title(f),
                 meta=_entry_meta(f),
-                detail=str(f.get("error") or "Error desconocido"),
+                detail=str(f.get("error") or t("downloads.result.unknown_error")),
                 kind="failed",
                 entry=f,
             )
@@ -1018,7 +1023,7 @@ class DownloadsView(ft.Container):
         for r in failed_rows:
             r.visible = not failed_collapsed
         self._failed_col.controls = (
-            [self._group_label("Fallidas", len(failed), is_error=True, trailing=retry_all_btn, group_key="failed")]
+            [self._group_label(t("downloads.section.failed"), len(failed), is_error=True, trailing=retry_all_btn, group_key="failed")]
             if failed
             else []
         ) + failed_rows
@@ -1028,7 +1033,7 @@ class DownloadsView(ft.Container):
             self._result_row(
                 title=_entry_title(m),
                 meta=_entry_meta(m),
-                detail=str(m.get("error") or "No se intentó"),
+                detail=str(m.get("error") or t("downloads.result.not_attempted")),
                 kind="missing",
                 entry=m,
             )
@@ -1037,7 +1042,7 @@ class DownloadsView(ft.Container):
         for r in missing_rows:
             r.visible = not missing_collapsed
         self._missing_col.controls = (
-            [self._group_label("Faltantes", len(missing), group_key="missing")] if missing else []
+            [self._group_label(t("downloads.section.missing"), len(missing), group_key="missing")] if missing else []
         ) + missing_rows
 
     def _group_label(
@@ -1121,15 +1126,15 @@ class DownloadsView(ft.Container):
             if len(entries) == 1:
                 self._enqueue_recovery(entries[0], audio_format=audio_format)
                 return
-            notify(self._page_ref, "No hay soporte de reintento múltiple", kind="error")
+            notify(self._page_ref, t("downloads.notify.no_multi_retry"), kind="error")
             return
         try:
             task = retry_fn(entries, audio_format=audio_format)
         except Exception as exc:  # noqa: BLE001 - la UI no debe caerse
-            notify(self._page_ref, f"No se pudo reintentar: {exc}", kind="error")
+            notify(self._page_ref, t("downloads.notify.retry_error", error=exc), kind="error")
             return
         if task is None:
-            notify(self._page_ref, "No hay pistas para reintentar", kind="error")
+            notify(self._page_ref, t("downloads.notify.no_tracks_to_retry"), kind="error")
             return
         self._refresh()
 
@@ -1146,7 +1151,7 @@ class DownloadsView(ft.Container):
         if getattr(self.app_state, "download_state", None) == TransferState.RUNNING:
             notify(
                 self._page_ref,
-                "Hay una descarga en curso; espera a que termine para reencolar.",
+                t("downloads.notify.queue_busy"),
                 kind="error",
             )
             return False
@@ -1191,15 +1196,15 @@ class DownloadsView(ft.Container):
                 platform=platform,
             )
         except Exception as exc:  # noqa: BLE001 - la UI no debe caerse
-            notify(self._page_ref, f"No se pudo reencolar: {exc}", kind="error")
+            notify(self._page_ref, t("downloads.notify.requeue_error", error=exc), kind="error")
             return False
         if task is None:
-            notify(self._page_ref, "No hay pistas para reencolar", kind="error")
+            notify(self._page_ref, t("downloads.notify.no_tracks_to_requeue"), kind="error")
             return False
 
         if dlg is not None:
             close_dialog(self._page_ref, dlg)
-        notify(self._page_ref, f"Reencolada: {track.name} ({fmt.upper()})")
+        notify(self._page_ref, t("downloads.notify.requeued", name=track.name, fmt=fmt.upper()))
         self._refresh()
         return True
 
@@ -1214,9 +1219,9 @@ class DownloadsView(ft.Container):
             (entry or {}).get("format") or self._format_dd.value or DEFAULT_AUDIO_FORMAT
         )
         default_reason = (
-            "Ya existía en disco" if kind == "skipped"
-            else "No se intentó" if kind == "missing"
-            else "Error desconocido"
+            t("downloads.result.already_on_disk") if kind == "skipped"
+            else t("downloads.result.not_attempted") if kind == "missing"
+            else t("downloads.result.unknown_error")
         )
         reason = str((entry or {}).get("error") or default_reason)
         used_video_id = str((entry or {}).get("video_id") or "")

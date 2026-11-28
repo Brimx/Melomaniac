@@ -8,6 +8,7 @@ from typing import Optional
 
 import flet as ft
 
+from core.i18n import t
 from core.models import Track
 from core.playback import is_streamable_track
 from engine.downloader import open_in_file_manager
@@ -80,22 +81,22 @@ def build_track_context_actions(
     if has_disk:
         actions.extend([
             ContextMenuAction(
-                "Reproducir",
+                t("playlist_detail.menu.play"),
                 icon=PIcons.PLAY,
                 on_click=lambda: view._play_single_track(track, index),
             ),
             ContextMenuAction(
-                "Reproducir siguiente",
+                t("playlist_detail.menu.play_next"),
                 icon=PIcons.SKIP_FORWARD,
                 on_click=lambda: view._play_next_track(track),
             ),
             ContextMenuAction(
-                "Añadir a la cola",
+                t("playlist_detail.menu.enqueue"),
                 icon=PIcons.QUEUE,
                 on_click=lambda: view._enqueue_single_track(track),
             ),
             ContextMenuAction(
-                "Mostrar en carpeta",
+                t("playlist_detail.menu.show_in_folder"),
                 icon=PIcons.FOLDER_OPEN,
                 on_click=lambda: open_in_file_manager(track.source_path),
             ),
@@ -104,24 +105,24 @@ def build_track_context_actions(
         if _can_stream_track(view, track):
             actions.extend([
                 ContextMenuAction(
-                    "Reproducir sin descargar",
+                    t("playlist_detail.menu.stream"),
                     icon=PIcons.PLAY,
                     on_click=lambda: view._stream_single_track(track),
                 ),
                 ContextMenuAction(
-                    "Reproducir siguiente",
+                    t("playlist_detail.menu.play_next"),
                     icon=PIcons.SKIP_FORWARD,
                     on_click=lambda: view._play_next_track(track),
                 ),
                 ContextMenuAction(
-                    "Añadir a la cola",
+                    t("playlist_detail.menu.enqueue"),
                     icon=PIcons.QUEUE,
                     on_click=lambda: view._enqueue_single_track(track),
                 ),
             ])
         actions.extend([
             ContextMenuAction(
-                "Descargar canción",
+                t("playlist_detail.menu.download_track"),
                 icon=PIcons.DOWNLOAD_SIMPLE,
                 on_click=(
                     (lambda: view._download_single_track(track, action_icon))
@@ -131,7 +132,7 @@ def build_track_context_actions(
                 disabled=view.app_state is None or action_icon is None,
             ),
             ContextMenuAction(
-                "Buscar alternativa...",
+                t("playlist_detail.menu.find_alternative"),
                 icon=PIcons.MAGNIFYING_GLASS,
                 on_click=lambda: view._page_ref.run_task(
                     view._open_track_recovery, track, action_icon
@@ -142,7 +143,7 @@ def build_track_context_actions(
     if hasattr(view, "_add_track_to_playlist"):
         actions.append(
             ContextMenuAction(
-                "Añadir a playlist…",
+                t("playlist_detail.menu.add_to_playlist"),
                 icon=PIcons.PLAYLIST,
                 on_click=lambda: view._add_track_to_playlist(track),
             )
@@ -150,7 +151,7 @@ def build_track_context_actions(
     if track.source_url:
         actions.append(
             ContextMenuAction(
-                "Abrir en plataforma",
+                t("playlist_detail.menu.open_in_platform"),
                 icon=PIcons.ARROW_SQUARE_OUT,
                 on_click=lambda: view._launch(track.source_url or ""),
             )
@@ -159,7 +160,7 @@ def build_track_context_actions(
         is_sel = id(track) in view._selected_ids
         actions.append(
             ContextMenuAction(
-                "Deseleccionar" if is_sel else "Seleccionar",
+                t("playlist_detail.menu.deselect") if is_sel else t("playlist_detail.menu.select"),
                 icon=PIcons.CIRCLE if is_sel else PIcons.CHECK_CIRCLE,
                 on_click=lambda: view.toggle_track_selection(track),
                 divider_before=bool(actions),
@@ -168,7 +169,7 @@ def build_track_context_actions(
     else:
         actions.append(
             ContextMenuAction(
-                "Seleccionar varias...",
+                t("playlist_detail.menu.select_multiple"),
                 icon=PIcons.CHECK_CIRCLE,
                 on_click=lambda: view._start_selection_with(track),
                 divider_before=bool(actions),

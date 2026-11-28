@@ -11,6 +11,7 @@ from typing import Any, Awaitable, Callable
 import flet as ft
 
 from core.config import AUDIO_FORMATS, DEFAULT_AUDIO_FORMAT
+from core.i18n import t
 from core.models import Track
 from ui.components.widgets import (
     _ghost_btn,
@@ -72,7 +73,7 @@ def fmt_dur(ms: int | None) -> str:
 def entry_title(entry: dict) -> str:
     """``Artista — Título`` de una entrada del panel; nunca vacío."""
     artist = str(entry.get("artist") or "").strip()
-    name = str(entry.get("name") or "").strip() or "Pista sin título"
+    name = str(entry.get("name") or "").strip() or t("downloads.recovery.untitled_track")
     return f"{artist} — {name}" if artist else name
 
 
@@ -111,7 +112,7 @@ def _search_ytdlp_query(original: Track, query: str, timeout_s: int = 30) -> dic
 
     clean_q = (query or "").strip()
     if not clean_q:
-        return {"query": "", "candidates": [], "error": "Escribe una búsqueda."}
+        return {"query": "", "candidates": [], "error": t("downloads.recovery.error_empty_query")}
 
     opts: dict[str, Any] = {
         "quiet": True,
@@ -131,11 +132,11 @@ def _search_ytdlp_query(original: Track, query: str, timeout_s: int = 30) -> dic
                 f"ytsearch{SEARCH_RESULT_COUNT}:{clean_q}", download=False
             )
     except Exception as exc:  # noqa: BLE001 - yt-dlp lanza DownloadError y variantes
-        return {"query": clean_q, "candidates": [], "error": f"Búsqueda fallida: {exc}"}
+        return {"query": clean_q, "candidates": [], "error": t("downloads.recovery.error_search_failed", error=exc)}
 
     entries = [e for e in (info.get("entries") or []) if isinstance(e, dict)]
     if not entries:
-        return {"query": clean_q, "candidates": [], "error": "Sin resultados"}
+        return {"query": clean_q, "candidates": [], "error": t("downloads.recovery.error_no_results")}
 
     candidates: list[dict[str, Any]] = []
     for raw in entries:
@@ -155,7 +156,7 @@ def _search_ytdlp_query(original: Track, query: str, timeout_s: int = 30) -> dic
         return {
             "query": clean_q,
             "candidates": [],
-            "error": "No se encontraron vídeos válidos (se descartaron directos o vídeos demasiado largos)",
+            "error": t("downloads.recovery.error_no_valid_videos"),
         }
     candidates.sort(key=lambda c: c["score"], reverse=True)
     return {"query": clean_q, "candidates": candidates, "error": ""}
@@ -177,7 +178,7 @@ async def search_youtube_alternatives(
             "query": clean_q,
             "candidates": [{
                 "video_id": direct_id,
-                "title": original.name or "Alternativa",
+                "title": original.name or t("downloads.recovery.alternative_fallback"),
                 "channel": original.artist or "",
                 "duration_s": int(original.duration_ms or 0) // 1000,
                 "score": 100.0,
@@ -216,7 +217,7 @@ def candidate_to_recovery(cand: dict, *, used_video_id: str = "") -> RecoveryCan
     display_score = max(0.0, min(100.0, float(cand.get("score") or 0.0)))
     track = Track(
         id=video_id,
-        name=_clean_candidate_text(cand.get("title"), fallback="Sin título"),
+        name=_clean_candidate_text(cand.get("title"), fallback=t("downloads.recovery.untitled")),
         artist=artist,
         album=_clean_candidate_text(cand.get("album"), fallback=""),
         duration=fmt_dur(duration_s * 1000) if duration_s else "—",
@@ -229,7 +230,7 @@ def candidate_to_recovery(cand: dict, *, used_video_id: str = "") -> RecoveryCan
         track=track,
         score=display_score,
         score_suffix="%",
-        note="Ya se intentó" if used else "",
+        note=t("downloads.recovery.already_tried") if used else "",
         used=used,
         payload=cand,
     )
@@ -273,7 +274,7 @@ def build_history_row(
                     size=16,
                     icon_color=ACCENT,
                     hover_color_icon=ACCENT,
-                    tooltip="Reproducir archivo",
+                    tooltip=t("downloads.history.play_tooltip"),
                     on_click=lambda _e, p=path: on_play(p),
                     width=28,
                     height=28,
@@ -347,7 +348,7 @@ def build_result_row(
             size=16,
             icon_color=ACCENT,
             hover_color_icon=ACCENT,
-            tooltip="Reproducir archivo descargado",
+            tooltip=t("downloads.result.play_tooltip"),
             on_click=on_play,
             width=28,
             height=28,
@@ -363,7 +364,7 @@ def build_result_row(
                 icon_color=TEXT_MUTED,
                 hover_color_icon=ACCENT,
                 size=16,
-                tooltip="Recuperar · buscar alternativa",
+                tooltip=t("downloads.result.recover_tooltip"),
                 on_click=(
                     lambda _e, e=entry, k=kind: on_open_recovery(e, k)
                     if on_open_recovery is not None
@@ -376,10 +377,10 @@ def build_result_row(
         actions.append(
             ft.PopupMenuButton(
                 content=app_icon(PIcons.ARROWS_CLOCKWISE, size=16, color=TEXT_MUTED),
-                tooltip="Reintentar · probar otro formato",
+                tooltip=t("downloads.result.retry_tooltip"),
                 items=[
                     ft.PopupMenuItem(
-                        content=ft.Text("Reintentar igual", font_family=FONT_TEXT, size=12),
+                        content=ft.Text(t("downloads.result.retry_same"), font_family=FONT_TEXT, size=12),
                         on_click=(
                             lambda _e, e=entry: on_retry(e, "")
                             if on_retry is not None
@@ -389,7 +390,7 @@ def build_result_row(
                     *[
                         ft.PopupMenuItem(
                             content=ft.Text(
-                                f"Como {f.upper()}", font_family=FONT_TEXT, size=12
+                                t("downloads.recovery.as_format", fmt=f.upper()), font_family=FONT_TEXT, size=12
                             ),
                             on_click=(
                                 lambda _e, e=entry, fmt=f: on_retry(e, fmt)
@@ -478,7 +479,7 @@ async def open_youtube_recovery_dialog(
     format_dd = organize_dropdown(
         [(f, f.upper()) for f in AUDIO_FORMATS],
         initial_fmt,
-        "Formato",
+        t("downloads.recovery.format_label"),
         width=124,
     )
 
@@ -496,7 +497,7 @@ async def open_youtube_recovery_dialog(
         max_height=520,
     )
     dlg = app_dialog(
-        "Recuperar pista",
+        t("downloads.recovery.dialog_title"),
         sized_body,
         [],
         width=None,
@@ -510,7 +511,7 @@ async def open_youtube_recovery_dialog(
         return str(format_dd.value or selected_fmt["value"] or initial_fmt).lower()
 
     retry_btn = _ghost_btn(
-        "Reintentar con formato",
+        t("downloads.recovery.retry_with_format"),
         PIcons.ARROWS_CLOCKWISE,
         lambda _e: on_retry_format(_current_fmt(), dlg),
         height=38,
@@ -522,16 +523,16 @@ async def open_youtube_recovery_dialog(
         reason=reason,
         search_fn=search_fn,
         on_select=lambda cand: on_select(cand, _current_fmt(), dlg),
-        search_label="Buscar alternativa",
-        hint_text="Título, artista o variante",
-        action_label="Descargar",
+        search_label=t("downloads.recovery.search_label"),
+        hint_text=t("downloads.recovery.hint_text"),
+        action_label=t("downloads.recovery.action_label"),
         action_icon=PIcons.DOWNLOAD_SIMPLE,
-        empty_message="Sin coincidencias. Edita la consulta para probar otra búsqueda.",
+        empty_message=t("downloads.recovery.empty_message"),
         query_trailing=[format_dd],
         action_trailing=[retry_btn],
     )
     sized_body.content = panel
-    dlg.actions = [dialog_action("Cerrar", _close, kind="muted")]
+    dlg.actions = [dialog_action(t("downloads.recovery.close"), _close, kind="muted")]
     page.show_dialog(dlg)
     await panel.run_search()
     return dlg, panel

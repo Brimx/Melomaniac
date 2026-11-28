@@ -15,6 +15,7 @@ from typing import Callable, Optional
 import flet as ft
 
 from core.config import LOCAL_LIBRARY_LABEL, PLATFORM_ORDER
+from core.i18n import t, tn
 from core.models import Track, TransferState
 from engine.local_manifests import save_local_manifest
 from ui.components.context_menu import (
@@ -102,32 +103,32 @@ class SearchView(ft.Container):
         self._platform_dd = organize_dropdown(
             [(p, p) for p in PLATFORM_ORDER],
             self._platform,
-            "Plataforma",
+            t("search.platform.label"),
             width=170,
             height=38,
             on_select=self._on_platform_change,
         )
         self._search_field = app_text_field(
-            hint_text="Buscar canciones, álbumes o artistas…",
+            hint_text=t("search.input.hint"),
             prefix_icon=PIcons.MAGNIFYING_GLASS,
             expand=True,
             height=38,
             on_submit=lambda _e: self._trigger_search(),
         )
         self._run_btn = _primary_btn(
-            "Buscar",
+            t("search.btn.search"),
             PIcons.MAGNIFYING_GLASS,
             lambda _e: self._trigger_search(),
             height=38,
         )
         self._tabs = app_segmented_toggle(
-            [("songs", "Canciones"), ("albums", "Álbumes"), ("artists", "Artistas")],
+            [("songs", t("search.tab.songs")), ("albums", t("search.tab.albums")), ("artists", t("search.tab.artists"))],
             self._kind,
             on_change=self._on_tab_change,
             height=34,
         )
         self._status_txt = app_text(
-            "Escribe una consulta y pulsa Enter para explorar el catálogo.",
+            t("search.status.initial"),
             size=FS_META,
             color=TEXT_MUTED,
             font_family=mono_family("light"),
@@ -140,8 +141,8 @@ class SearchView(ft.Container):
             padding=ft.Padding.symmetric(horizontal=SPACE_4, vertical=SPACE_4),
             content=empty_state(
                 PIcons.MAGNIFYING_GLASS,
-                "Explora el catálogo",
-                "Busca canciones, álbumes o artistas para reproducir en streaming, añadir a tus playlists o descargar.",
+                t("search.empty.title"),
+                t("search.empty.subtitle"),
             ),
         )
 
@@ -167,7 +168,7 @@ class SearchView(ft.Container):
                                 PIcons.ARROW_LEFT,
                                 size=18,
                                 icon_color=TEXT_PRIMARY,
-                                tooltip="Volver a resultados",
+                                tooltip=t("search.detail.back_tooltip"),
                                 on_click=lambda _e: self._close_detail(),
                                 width=32,
                                 height=32,
@@ -180,25 +181,25 @@ class SearchView(ft.Container):
                     ft.Row(
                         controls=[
                             _primary_btn(
-                                "Reproducir todo",
+                                t("search.detail.play_all"),
                                 PIcons.PLAY,
                                 lambda _e: self._play_detail_all(),
                                 height=34,
                             ),
                             _ghost_btn(
-                                "Guardar en Biblioteca",
+                                t("search.detail.save_to_library"),
                                 PIcons.BOOKS,
                                 lambda _e: self._save_detail_to_library(),
                                 height=34,
                             ),
                             _ghost_btn(
-                                "Añadir a playlist…",
+                                t("search.detail.add_to_playlist"),
                                 PIcons.PLAYLIST,
                                 lambda _e: self._open_add_dialog(list(self._detail_tracks)),
                                 height=34,
                             ),
                             _ghost_btn(
-                                "Descargar",
+                                t("search.detail.download"),
                                 PIcons.DOWNLOAD_SIMPLE,
                                 lambda _e: self._download_tracks(
                                     list(self._detail_tracks),
@@ -208,7 +209,7 @@ class SearchView(ft.Container):
                                 height=34,
                             ),
                             _ghost_btn(
-                                "Cargar en Gestión",
+                                t("search.detail.load_in_gestion"),
                                 PIcons.ARROWS_LEFT_RIGHT,
                                 lambda _e: self._send_to_gestion(
                                     list(self._detail_tracks),
@@ -242,9 +243,9 @@ class SearchView(ft.Container):
                 controls=[
                     ft.Column(
                         controls=[
-                            kicker("CATÁLOGO"),
+                            kicker(t("search.header.kicker")),
                             ft.Text(
-                                "Buscar",
+                                t("search.header.title"),
                                 size=22,
                                 color=TEXT_PRIMARY,
                                 font_family=FONT_HEADLINE_BOLD,
@@ -309,17 +310,17 @@ class SearchView(ft.Container):
     async def _run_search(self) -> None:
         query = str(self._search_field.value or "").strip()
         if not query:
-            notify(self._page_ref, "Escribe un título, álbum o artista para buscar", kind="warn")
+            notify(self._page_ref, t("search.notify.empty_query"), kind="warn")
             return
         service = getattr(self.app_state, "service", None)
         if service is None:
-            notify(self._page_ref, "Servicio de búsqueda no disponible", kind="error")
+            notify(self._page_ref, t("search.notify.service_unavailable"), kind="error")
             return
 
         plat = self._platform
         kind = self._kind
         self._close_detail()
-        self._status_txt.value = f"Buscando «{query}» en {plat}…"
+        self._status_txt.value = t("search.status.searching", query=query, platform=plat)
         self._empty_box.visible = False
         safe_update(self)
 
@@ -347,7 +348,7 @@ class SearchView(ft.Container):
         except asyncio.CancelledError:
             return
         except Exception as exc:  # noqa: BLE001
-            self._status_txt.value = f"Error al buscar en {plat}: {exc}"
+            self._status_txt.value = t("search.status.error", platform=plat, error=exc)
             safe_update(self._status_txt)
             return
 
@@ -357,16 +358,21 @@ class SearchView(ft.Container):
         lv = self._results_lv
         lv.controls.clear()
         if not results:
-            self._status_txt.value = f"Sin resultados en {platform}."
+            self._status_txt.value = t("search.status.no_results", platform=platform)
             self._empty_box.visible = True
             safe_update(self)
             return
 
         self._empty_box.visible = False
-        self._status_txt.value = f"{len(results)} resultados en {platform}"
+        self._status_txt.value = tn(
+            "search.status.results_one",
+            "search.status.results_other",
+            len(results),
+            platform=platform,
+        )
         for item in results:
             item_id = str(item.get("id") or "")
-            name = str(item.get("name") or "Sin título")
+            name = str(item.get("name") or t("search.item.untitled"))
             subtitle = str(item.get("subtitle") or item.get("artist") or "")
             img_url = str(item.get("img_url") or "")
             thumb = _search_thumb(img_url, box=44, icon_size=18)
@@ -412,7 +418,7 @@ class SearchView(ft.Container):
 
             if kind == "albums":
                 action_btn = _ghost_btn(
-                    "Ver álbum",
+                    t("search.btn.view_album"),
                     PIcons.DISC,
                     lambda _e, aid=item_id, aname=name, p=platform, cov=img_url: spawn_task(
                         self._open_album(p, aid, aname, cov)
@@ -421,7 +427,7 @@ class SearchView(ft.Container):
                 )
             else:
                 action_btn = _ghost_btn(
-                    "Ver artista",
+                    t("search.btn.view_artist"),
                     PIcons.MUSIC_NOTES,
                     lambda _e, arid=item_id, arname=name, p=platform, cov=img_url: spawn_task(
                         self._open_artist(p, arid, arname, cov)
@@ -475,34 +481,34 @@ class SearchView(ft.Container):
             if self.player_bar is not None:
                 items.extend([
                     ContextMenuAction(
-                        "Reproducir",
+                        t("search.menu.play"),
                         icon=PIcons.PLAY,
                         on_click=lambda: self._play_single_track(tr),
                     ),
                     ContextMenuAction(
-                        "Reproducir siguiente",
+                        t("search.menu.play_next"),
                         icon=PIcons.SKIP_FORWARD,
                         on_click=lambda: self._play_next_track(tr),
                     ),
                     ContextMenuAction(
-                        "Añadir a la cola",
+                        t("search.menu.enqueue"),
                         icon=PIcons.QUEUE,
                         on_click=lambda: self._enqueue_track(tr),
                     ),
                 ])
             items.extend([
                 ContextMenuAction(
-                    "Añadir a playlist…",
+                    t("search.menu.add_to_playlist"),
                     icon=PIcons.PLAYLIST,
                     on_click=lambda: self._open_add_dialog([tr]),
                 ),
                 ContextMenuAction(
-                    "Descargar canción",
+                    t("search.menu.download_track"),
                     icon=PIcons.DOWNLOAD_SIMPLE,
                     on_click=lambda: self._download_tracks([tr], tr.name, platform),
                 ),
                 ContextMenuAction(
-                    "Cargar en Gestión",
+                    t("search.menu.load_in_gestion"),
                     icon=PIcons.ARROWS_LEFT_RIGHT,
                     on_click=lambda: self._send_to_gestion([tr], tr.name, platform),
                 ),
@@ -513,13 +519,13 @@ class SearchView(ft.Container):
             PIcons.PLAY,
             size=16,
             icon_color=ACCENT,
-            tooltip="Reproducir en streaming",
+            tooltip=t("search.btn.stream_tooltip"),
             on_click=lambda _e: self._play_single_track(tr),
             width=30,
             height=30,
         )
         add_btn = _ghost_btn(
-            "Añadir",
+            t("search.btn.add"),
             PIcons.PLUS,
             lambda _e: self._open_add_dialog([tr]),
             height=30,
@@ -556,32 +562,32 @@ class SearchView(ft.Container):
         service = getattr(self.app_state, "service", None)
         fn = getattr(service, "fetch_album_tracks", None) if service is not None else None
         if not callable(fn):
-            notify(self._page_ref, "Detalle de álbum no disponible en este servicio", kind="error")
+            notify(self._page_ref, t("search.notify.album_unavailable"), kind="error")
             return
-        self._status_txt.value = f"Cargando álbum «{fallback_name}»…"
+        self._status_txt.value = t("search.status.loading_album", name=fallback_name)
         safe_update(self._status_txt)
         try:
             meta, tracks = await fn(platform, album_id)
         except Exception as exc:  # noqa: BLE001
-            notify(self._page_ref, f"No se pudo cargar el álbum: {exc}", kind="error")
+            notify(self._page_ref, t("search.notify.album_load_error", error=exc), kind="error")
             return
-        title = getattr(meta, "name", "") or fallback_name or "Álbum"
+        title = getattr(meta, "name", "") or fallback_name or t("search.detail.album_fallback")
         self._show_detail(title, list(tracks or ()), platform=platform, cover=cover, item_id=album_id)
 
     async def _open_artist(self, platform: str, artist_id: str, fallback_name: str, cover: str) -> None:
         service = getattr(self.app_state, "service", None)
         fn = getattr(service, "fetch_artist_top_tracks", None) if service is not None else None
         if not callable(fn):
-            notify(self._page_ref, "Detalle de artista no disponible en este servicio", kind="error")
+            notify(self._page_ref, t("search.notify.artist_unavailable"), kind="error")
             return
-        self._status_txt.value = f"Cargando pistas de «{fallback_name}»…"
+        self._status_txt.value = t("search.status.loading_artist", name=fallback_name)
         safe_update(self._status_txt)
         try:
             meta, tracks = await fn(platform, artist_id)
         except Exception as exc:  # noqa: BLE001
-            notify(self._page_ref, f"No se pudo cargar el artista: {exc}", kind="error")
+            notify(self._page_ref, t("search.notify.artist_load_error", error=exc), kind="error")
             return
-        title = getattr(meta, "name", "") or fallback_name or "Artista"
+        title = getattr(meta, "name", "") or fallback_name or t("search.detail.artist_fallback")
         self._show_detail(title, list(tracks or ()), platform=platform, cover=cover, item_id=artist_id)
 
     def _show_detail(
@@ -598,7 +604,12 @@ class SearchView(ft.Container):
         self._detail_platform = platform
         self._detail_cover = cover
         self._detail_id = item_id
-        self._detail_title.value = f"{title} · {len(tracks)} pistas"
+        self._detail_title.value = tn(
+            "search.detail.title_one",
+            "search.detail.title_other",
+            len(tracks),
+            title=title,
+        )
         self._detail_lv.controls = [
             self._build_song_result_row(tr, platform=platform)
             for tr in tracks
@@ -615,7 +626,7 @@ class SearchView(ft.Container):
             return
         if hasattr(pb, "play_remote_track"):
             async def _run() -> None:
-                notify(self._page_ref, f"Resolviendo audio: {tr.name}…")
+                notify(self._page_ref, t("search.notify.resolving_audio", name=tr.name))
                 await pb.play_remote_track(tr)
 
             try:
@@ -630,19 +641,19 @@ class SearchView(ft.Container):
         if hasattr(pb, "play_tracks"):
             n = pb.play_tracks(list(self._detail_tracks), start_index=0, include_remote=True)
             if n:
-                notify(self._page_ref, f"Reproduciendo {n} canciones")
+                notify(self._page_ref, tn("search.notify.playing_one", "search.notify.playing_other", n))
 
     def _play_next_track(self, tr: Track) -> None:
         pb = self.player_bar
         if pb is not None and hasattr(pb, "play_next"):
             if pb.play_next(tr):
-                notify(self._page_ref, f"Siguiente en cola: {tr.name}")
+                notify(self._page_ref, t("search.notify.play_next", name=tr.name))
 
     def _enqueue_track(self, tr: Track) -> None:
         pb = self.player_bar
         if pb is not None and hasattr(pb, "enqueue_track"):
             if pb.enqueue_track(tr):
-                notify(self._page_ref, f"Añadida a la cola: {tr.name}")
+                notify(self._page_ref, t("search.notify.enqueued", name=tr.name))
 
     def _open_add_dialog(self, tracks: list[Track]) -> None:
         if not tracks:
@@ -657,7 +668,7 @@ class SearchView(ft.Container):
     def _save_detail_to_library(self) -> None:
         if not self._detail_tracks:
             return
-        title = self._detail_title_str or "Colección"
+        title = self._detail_title_str or t("search.detail.collection_fallback")
         tracks = list(self._detail_tracks)
         cover = self._detail_cover
         pid = self._detail_id
@@ -676,7 +687,7 @@ class SearchView(ft.Container):
                     self.library_state.notify()
                 except Exception:
                     pass
-            notify(self._page_ref, f"«{title}» guardada en Biblioteca Local")
+            notify(self._page_ref, t("search.notify.saved_to_library", name=title))
 
         try:
             self._page_ref.run_task(_save)
@@ -691,18 +702,18 @@ class SearchView(ft.Container):
         try:
             st.download_tracks(tracks, playlist_name=title, platform=platform)
         except Exception as exc:  # noqa: BLE001
-            notify(self._page_ref, f"No se pudo iniciar la descarga: {exc}", kind="error")
+            notify(self._page_ref, t("search.notify.download_start_error", error=exc), kind="error")
             return
         cb = self._on_open_downloads
         msg = (
-            f"Añadidas {len(tracks)} pistas a la cola de descargas"
+            tn("search.notify.queued_tracks_one", "search.notify.queued_tracks_other", len(tracks))
             if was_running
-            else f"Descargando {len(tracks)} pistas"
+            else tn("search.notify.downloading_tracks_one", "search.notify.downloading_tracks_other", len(tracks))
         )
         notify(
             self._page_ref,
             msg,
-            action="Ver" if cb else None,
+            action=t("search.notify.action_view") if cb else None,
             on_action=(lambda _e: cb()) if cb else None,
         )
 

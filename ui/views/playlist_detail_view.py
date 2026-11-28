@@ -17,6 +17,7 @@ from typing import Callable, Optional
 import flet as ft
 
 from core.config import AUDIO_FORMATS, DEFAULT_AUDIO_FORMAT, LOCAL_LIBRARY_LABEL
+from core.i18n import t, tn
 from core.library_models import PlaylistSummary
 from core.models import Track, TransferState, filter_tracks
 from core.playback import is_streamable_track
@@ -127,8 +128,16 @@ class PlaylistDetailView(ft.Container):
         header_kicker = kicker(str(summary.platform or ""))
         self._title = app_text(summary.name, size=20, color=TEXT_PRIMARY, font_family=FONT_HEADLINE_BOLD)
         self._desc = app_text(summary.description or "", size=11, color=TEXT_MUTED, font_family=FONT_TEXT, max_lines=3, overflow=ft.TextOverflow.ELLIPSIS) if summary.description else ft.Container()
-        count_label = f"{summary.track_count} canciones" if summary.track_count is not None else "Conteo al abrir"
-        sync_suffix = f" · sync {summary.synced_at[:10]}" if getattr(summary, "synced_at", "") else ""
+        count_label = (
+            tn("playlist_detail.header.tracks_one", "playlist_detail.header.tracks_other", summary.track_count)
+            if summary.track_count is not None
+            else t("playlist_detail.header.count_on_open")
+        )
+        sync_suffix = (
+            t("playlist_detail.header.sync_suffix", date=summary.synced_at[:10])
+            if getattr(summary, "synced_at", "")
+            else ""
+        )
         self._count = app_text(
             f"{count_label} · {summary.platform}{sync_suffix}",
             size=11,
@@ -136,11 +145,11 @@ class PlaylistDetailView(ft.Container):
             font_family=mono_family("light"),
         )
 
-        self._open_btn = _ghost_btn("Ver playlist en plataforma", PIcons.ARROW_SQUARE_OUT, lambda e: self._launch(summary.external_url), width=260, height=40) if summary.external_url else ft.Container()
-        self._shuffle_btn = _ghost_btn("Aleatorio", PIcons.SHUFFLE, self._on_shuffle_play, height=40)
+        self._open_btn = _ghost_btn(t("playlist_detail.btn.open_platform"), PIcons.ARROW_SQUARE_OUT, lambda e: self._launch(summary.external_url), width=260, height=40) if summary.external_url else ft.Container()
+        self._shuffle_btn = _ghost_btn(t("playlist_detail.btn.shuffle"), PIcons.SHUFFLE, self._on_shuffle_play, height=40)
         self._shuffle_btn.disabled = True
         self._select_mode_btn = _ghost_btn(
-            "Seleccionar",
+            t("playlist_detail.btn.select"),
             PIcons.CHECK_CIRCLE,
             lambda _e: self._toggle_selection_mode(),
             height=40,
@@ -148,18 +157,18 @@ class PlaylistDetailView(ft.Container):
         )
 
         self._export_audio_btn = _ghost_btn(
-            "Exportar audios", PIcons.EXPORT, self._on_export_audios, height=40,
+            t("playlist_detail.btn.export_audios"), PIcons.EXPORT, self._on_export_audios, height=40,
         )
         self._export_audio_btn.visible = False
 
         if self._is_manifest:
-            self._play_all_btn = _primary_btn("Reproducir", PIcons.PLAY, self._on_play_all, height=40)
+            self._play_all_btn = _primary_btn(t("playlist_detail.btn.play"), PIcons.PLAY, self._on_play_all, height=40)
             self._play_all_btn.visible = False
             self._shuffle_btn.visible = False
-            self._download_btn = _primary_btn("Descargar playlist", PIcons.DOWNLOAD_SIMPLE, self._on_download, height=40)
+            self._download_btn = _primary_btn(t("playlist_detail.btn.download_playlist"), PIcons.DOWNLOAD_SIMPLE, self._on_download, height=40)
             self._download_btn.disabled = True
             self._create_btn = _ghost_btn(
-                "Crear playlist", PIcons.PLAYLIST,
+                t("playlist_detail.btn.create_playlist"), PIcons.PLAYLIST,
                 lambda e: self._on_create_playlist(), height=40,
             )
             self._create_btn.disabled = True
@@ -173,13 +182,13 @@ class PlaylistDetailView(ft.Container):
             ]
             if on_remove is not None:
                 actions.append(
-                    _ghost_btn("Quitar de la Biblioteca", PIcons.TRASH, lambda e: on_remove(), height=40)
+                    _ghost_btn(t("playlist_detail.btn.remove_from_library"), PIcons.TRASH, lambda e: on_remove(), height=40)
                 )
         elif self._is_local:
-            self._play_all_btn = _primary_btn("Reproducir", PIcons.PLAY, self._on_play_all, height=40)
+            self._play_all_btn = _primary_btn(t("playlist_detail.btn.play"), PIcons.PLAY, self._on_play_all, height=40)
             self._play_all_btn.disabled = True
             self._create_btn = _ghost_btn(
-                "Crear playlist", PIcons.PLAYLIST,
+                t("playlist_detail.btn.create_playlist"), PIcons.PLAYLIST,
                 lambda e: self._on_create_playlist(), height=40,
             )
             self._create_btn.disabled = True
@@ -189,16 +198,16 @@ class PlaylistDetailView(ft.Container):
                 self._export_audio_btn,
                 self._select_mode_btn,
                 self._create_btn,
-                _ghost_btn("Abrir carpeta", PIcons.FOLDER_OPEN, lambda e: self._open_folder(), height=40),
-                _ghost_btn("Quitar de la Biblioteca", PIcons.TRASH, lambda e: on_remove() if on_remove else None, height=40),
+                _ghost_btn(t("playlist_detail.btn.open_folder"), PIcons.FOLDER_OPEN, lambda e: self._open_folder(), height=40),
+                _ghost_btn(t("playlist_detail.btn.remove_from_library"), PIcons.TRASH, lambda e: on_remove() if on_remove else None, height=40),
             ]
             self._download_btn = None
         else:
             self._create_btn = None
-            self._play_all_btn = _primary_btn("Reproducir", PIcons.PLAY, self._on_play_all, height=40)
+            self._play_all_btn = _primary_btn(t("playlist_detail.btn.play"), PIcons.PLAY, self._on_play_all, height=40)
             self._play_all_btn.visible = False
             self._shuffle_btn.visible = False
-            self._download_btn = _primary_btn("Descargar playlist", PIcons.DOWNLOAD_SIMPLE, self._on_download, height=40)
+            self._download_btn = _primary_btn(t("playlist_detail.btn.download_playlist"), PIcons.DOWNLOAD_SIMPLE, self._on_download, height=40)
             self._download_btn.disabled = True
             actions = [
                 self._play_all_btn,
@@ -243,17 +252,18 @@ class PlaylistDetailView(ft.Container):
             on_change=self._on_select_all_change,
         )
         self._selected_count_label = app_text(
-            "0 seleccionadas", size=12, color=TEXT_PRIMARY, font_family=FONT_HEADLINE,
+            tn("playlist_detail.batch.selected_one", "playlist_detail.batch.selected_other", 0),
+            size=12, color=TEXT_PRIMARY, font_family=FONT_HEADLINE,
         )
-        self._batch_play_btn = _primary_btn("Reproducir", PIcons.PLAY, self._on_batch_play, height=34)
+        self._batch_play_btn = _primary_btn(t("playlist_detail.btn.play"), PIcons.PLAY, self._on_batch_play, height=34)
         self._batch_play_btn.disabled = True
-        self._batch_queue_btn = _ghost_btn("A la cola", PIcons.QUEUE, self._on_batch_enqueue, height=34, disabled=True)
-        self._batch_download_btn = _ghost_btn("Descargar", PIcons.DOWNLOAD_SIMPLE, self._on_batch_download, height=34, disabled=True)
+        self._batch_queue_btn = _ghost_btn(t("playlist_detail.batch.enqueue"), PIcons.QUEUE, self._on_batch_enqueue, height=34, disabled=True)
+        self._batch_download_btn = _ghost_btn(t("playlist_detail.batch.download"), PIcons.DOWNLOAD_SIMPLE, self._on_batch_download, height=34, disabled=True)
         self._batch_cancel_btn = app_icon_button(
             PIcons.X,
             size=16,
             icon_color=TEXT_MUTED,
-            tooltip="Salir de selección",
+            tooltip=t("playlist_detail.batch.exit_tooltip"),
             width=30,
             height=30,
             on_click=lambda _e: self.set_selection_mode(False),
@@ -267,7 +277,7 @@ class PlaylistDetailView(ft.Container):
             content=ft.Row(
                 controls=[
                     self._select_all_chk,
-                    app_text("Todo", size=11, color=TEXT_MUTED, font_family=FONT_HEADLINE),
+                    app_text(t("playlist_detail.batch.all"), size=11, color=TEXT_MUTED, font_family=FONT_HEADLINE),
                     self._selected_count_label,
                     ft.Container(expand=True),
                     self._batch_play_btn,
@@ -301,9 +311,9 @@ class PlaylistDetailView(ft.Container):
             visible=False,
         )
         self._error_box = ft.Container(visible=False, bgcolor=BG_SURFACE, border=ft.Border.all(0.8, BORDER_MUTED), border_radius=RADIUS_SM, padding=ft.Padding.all(12), content=ft.Column(controls=[
-            app_text("No se pudo cargar", size=13, color=TEXT_PRIMARY, font_family=FONT_HEADLINE_BOLD),
+            app_text(t("playlist_detail.error.load_failed"), size=13, color=TEXT_PRIMARY, font_family=FONT_HEADLINE_BOLD),
             app_text("", size=11, color=TEXT_MUTED, font_family=FONT_TEXT),
-            _ghost_btn("Reintentar", PIcons.ARROWS_CLOCKWISE, lambda e: self.reload()),
+            _ghost_btn(t("playlist_detail.btn.retry"), PIcons.ARROWS_CLOCKWISE, lambda e: self.reload()),
         ], spacing=SPACE_2))
         self._filter_empty_box = ft.Container(
             visible=False,
@@ -312,16 +322,16 @@ class PlaylistDetailView(ft.Container):
             alignment=ft.Alignment.CENTER_LEFT,
             content=empty_state(
                 PIcons.MAGNIFYING_GLASS,
-                "Nada coincide",
-                "Prueba con otro título, artista o álbum.",
-                action_label="Limpiar búsqueda",
+                t("playlist_detail.filter_empty.title"),
+                t("playlist_detail.filter_empty.subtitle"),
+                action_label=t("playlist_detail.filter_empty.action"),
                 on_action=lambda _e: self._clear_search(),
             ),
         )
         self._search_count = app_text("", size=11, color=TEXT_MUTED, font_family=mono_family("light"))
         self._search_field = app_text_field(
             value="",
-            hint_text="Buscar título, artista…",
+            hint_text=t("playlist_detail.search.hint"),
             prefix_icon=PIcons.MAGNIFYING_GLASS,
             width=240,
             height=34,
@@ -344,17 +354,17 @@ class PlaylistDetailView(ft.Container):
                     ),
                     ft.Container(width=48),
                     ft.Container(
-                        content=kicker("TÍTULO"),
+                        content=kicker(t("playlist_detail.col.title")),
                         expand=3,
                         alignment=ft.Alignment.CENTER_LEFT,
                     ),
                     ft.Container(
-                        content=kicker("ÁLBUM"),
+                        content=kicker(t("playlist_detail.col.album")),
                         expand=2,
                         alignment=ft.Alignment.CENTER_LEFT,
                     ),
                     ft.Container(
-                        content=kicker("DUR."),
+                        content=kicker(t("playlist_detail.col.duration")),
                         width=48,
                         alignment=ft.Alignment.CENTER,
                     ),
@@ -369,7 +379,7 @@ class PlaylistDetailView(ft.Container):
         top_row = ft.Row(
             controls=[
                 app_icon_button(PIcons.ARROW_LEFT, size=16, icon_color=TEXT_MUTED, on_click=lambda e: on_back(), width=28, height=28),
-                app_text("Volver", size=12, color=TEXT_MUTED),
+                app_text(t("playlist_detail.btn.back"), size=12, color=TEXT_MUTED),
                 ft.Container(expand=True),
                 self._search_count,
                 self._search_field,
@@ -395,7 +405,7 @@ class PlaylistDetailView(ft.Container):
 
     def _open_folder(self) -> None:
         if not open_in_file_manager(self.summary.id):
-            notify(self._page_ref, "No se pudo abrir la carpeta", kind="error")
+            notify(self._page_ref, t("playlist_detail.notify.open_folder_error"), kind="error")
 
     def _on_create_playlist(self) -> None:
         """Manda la carpeta local a Gestión como playlist con origen preparado.
@@ -407,7 +417,7 @@ class PlaylistDetailView(ft.Container):
         origen.
         """
         if not self._tracks or self._on_open_gestion is None:
-            notify(self._page_ref, "No hay pistas cargadas para crear la playlist", kind="error")
+            notify(self._page_ref, t("playlist_detail.notify.no_tracks_for_playlist"), kind="error")
             return
         self._on_open_gestion(self.summary.name, list(self._tracks))
 
@@ -515,7 +525,7 @@ class PlaylistDetailView(ft.Container):
             self._update_header_play_count()
             safe_update(self._play_all_btn)
             safe_update(self._shuffle_btn)
-            notify(self._page_ref, "Todas las canciones ya están descargadas en disco")
+            notify(self._page_ref, t("playlist_detail.notify.all_downloaded"))
             return
         self._mark_tracks_downloading(missing)
         try:
@@ -526,19 +536,19 @@ class PlaylistDetailView(ft.Container):
         except Exception as exc:  # noqa: BLE001
             for tr in missing:
                 self._downloading_track_ids.discard(id(tr))
-            notify(self._page_ref, f"No se pudo iniciar la descarga: {exc}", kind="error")
+            notify(self._page_ref, t("playlist_detail.notify.download_start_error", error=exc), kind="error")
             return
         if task is not None:
             self._watch_download_task(task, list(missing))
         cb = self._on_open_downloads
         msg = (
-            f"Añadidas {len(missing)} pistas a la cola de descargas"
+            tn("playlist_detail.notify.queued_tracks_one", "playlist_detail.notify.queued_tracks_other", len(missing))
             if was_running
-            else f"Descargando {len(missing)} pistas"
+            else tn("playlist_detail.notify.downloading_tracks_one", "playlist_detail.notify.downloading_tracks_other", len(missing))
         )
         notify(
             self._page_ref, msg,
-            action="Ver" if cb else None,
+            action=t("playlist_detail.notify.action_view") if cb else None,
             on_action=(lambda e: cb()) if cb else None,
         )
 
@@ -686,7 +696,8 @@ class PlaylistDetailView(ft.Container):
             self.summary.track_count = len(tracks)
             # header count real tras cargar (fix Apple count 0 en summary)
             try:
-                self._count.value = f"{len(tracks)} canciones • {self.summary.platform}"
+                tracks_lbl = tn("playlist_detail.header.tracks_one", "playlist_detail.header.tracks_other", len(tracks))
+                self._count.value = f"{tracks_lbl} • {self.summary.platform}"
             except Exception:
                 pass
             self._stop_skeleton_pulse()
@@ -854,9 +865,9 @@ class PlaylistDetailView(ft.Container):
             self._shuffle_btn.disabled = False
             try:
                 txt = (
-                    "Reproducir"
+                    t("playlist_detail.btn.play")
                     if (playable == total or (self._is_local and not self._is_manifest))
-                    else f"Reproducir ({playable})"
+                    else t("playlist_detail.btn.play_count", count=playable)
                 )
                 set_button_text(self._play_all_btn, txt)
             except Exception:
@@ -878,7 +889,7 @@ class PlaylistDetailView(ft.Container):
     def _on_export_audios(self, _e=None) -> None:
         """Copia los archivos descargados de esta playlist a una carpeta elegida."""
         if not any(self._has_disk_file(t) for t in self._tracks):
-            notify(self._page_ref, "No hay canciones descargadas en esta playlist", kind="warn")
+            notify(self._page_ref, t("playlist_detail.notify.no_downloaded_tracks"), kind="warn")
             return
         if self._page_ref is None:
             return
@@ -889,15 +900,15 @@ class PlaylistDetailView(ft.Container):
             picker = ft.FilePicker()
             try:
                 dest = await picker.get_directory_path(
-                    dialog_title="Elegir carpeta para exportar audios",
+                    dialog_title=t("playlist_detail.dialog.export_title"),
                 )
             except Exception as exc:  # noqa: BLE001
-                notify(self._page_ref, f"No se pudo abrir el selector: {exc}", kind="error")
+                notify(self._page_ref, t("playlist_detail.notify.picker_error", error=exc), kind="error")
                 return
             if not dest:
                 return
             pl_name, _ = self._playlist_download_identity()
-            notify(self._page_ref, f"Exportando audios de «{pl_name or self.summary.name}»…")
+            notify(self._page_ref, t("playlist_detail.notify.exporting", name=pl_name or self.summary.name))
             result = await asyncio.to_thread(
                 export_playlist_audio_files,
                 list(self._tracks),
@@ -909,13 +920,17 @@ class PlaylistDetailView(ft.Container):
             skipped = int(result.get("skipped", 0))
             out_dir = str(result.get("dest_dir") or dest)
             if copied <= 0:
-                notify(self._page_ref, "No se pudo copiar ningún archivo de audio", kind="error")
+                notify(self._page_ref, t("playlist_detail.notify.export_empty"), kind="error")
                 return
-            extra = f" ({skipped} sin descargar omitidas)" if skipped else ""
+            extra = (
+                tn("playlist_detail.notify.export_skipped_one", "playlist_detail.notify.export_skipped_other", skipped)
+                if skipped
+                else ""
+            )
             notify(
                 self._page_ref,
-                f"Exportadas {copied} canciones{extra}",
-                action="Abrir carpeta",
+                tn("playlist_detail.notify.exported_one", "playlist_detail.notify.exported_other", copied, extra=extra),
+                action=t("playlist_detail.btn.open_folder"),
                 on_action=lambda _ev, p=out_dir: open_in_file_manager(p),
             )
 
@@ -937,7 +952,7 @@ class PlaylistDetailView(ft.Container):
         """Reencola la descarga de una pista de Biblioteca con alternativa o formato nuevo."""
         st = self.app_state
         if st is None:
-            notify(self._page_ref, "Estado de aplicación no disponible", kind="error")
+            notify(self._page_ref, t("playlist_detail.notify.app_state_unavailable"), kind="error")
             return
         if dlg is not None:
             close_dialog(self._page_ref, dlg)
@@ -968,7 +983,7 @@ class PlaylistDetailView(ft.Container):
                     action_container.update()
                 except Exception:
                     pass
-            notify(self._page_ref, f"Descargando «{track.name}» ({fmt.upper()})...")
+            notify(self._page_ref, t("playlist_detail.notify.downloading_format", name=track.name, fmt=fmt.upper()))
             try:
                 await st.download_tracks(
                     [target],
@@ -976,7 +991,7 @@ class PlaylistDetailView(ft.Container):
                     **self._download_context(),
                 )
             except Exception as exc:  # noqa: BLE001
-                notify(self._page_ref, f"Error al descargar: {exc}", kind="error")
+                notify(self._page_ref, t("playlist_detail.notify.download_error", error=exc), kind="error")
                 if action_container is not None:
                     action_container.content = app_icon(PIcons.DOWNLOAD_SIMPLE, size=16, color=TEXT_MUTED)
                     try:
@@ -997,8 +1012,8 @@ class PlaylistDetailView(ft.Container):
                 safe_update(self._shuffle_btn)
                 notify(
                     self._page_ref,
-                    f"Descarga lista: {track.artist} — {track.name}",
-                    action="Reproducir",
+                    t("playlist_detail.notify.download_ready", artist=track.artist, name=track.name),
+                    action=t("playlist_detail.btn.play"),
                     on_action=lambda _e: self._play_single_track(track, 1),
                 )
             elif action_container is not None:
@@ -1043,7 +1058,7 @@ class PlaylistDetailView(ft.Container):
             self._page_ref,
             track,
             initial_format=initial_fmt,
-            reason="Archivo no disponible en disco",
+            reason=t("playlist_detail.recovery.reason_missing"),
             search_fn=_search,
             on_select=_pick,
             on_retry_format=lambda fmt, dlg: self._download_recovered_track(
@@ -1059,11 +1074,11 @@ class PlaylistDetailView(ft.Container):
         """Descarga o encola una pista individual y al completarse habilita su reproducción inmediata."""
         st = self.app_state
         if st is None:
-            notify(self._page_ref, "Estado de aplicación no disponible", kind="error")
+            notify(self._page_ref, t("playlist_detail.notify.app_state_unavailable"), kind="error")
             return
         tid = id(track)
         if tid in self._downloading_track_ids:
-            notify(self._page_ref, f"«{track.name}» ya está en la cola de descargas")
+            notify(self._page_ref, t("playlist_detail.notify.already_in_queue", name=track.name))
             return
         was_running = getattr(st, "download_state", None) == TransferState.RUNNING
         self._downloading_track_ids.add(tid)
@@ -1078,9 +1093,9 @@ class PlaylistDetailView(ft.Container):
 
                 notify(
                     self._page_ref,
-                    f"En cola de descargas: «{track.name}»"
+                    t("playlist_detail.notify.queued_single", name=track.name)
                     if was_running
-                    else f"Descargando «{track.name}»...",
+                    else t("playlist_detail.notify.downloading_single", name=track.name),
                 )
                 try:
                     task = st.download_tracks(
@@ -1091,7 +1106,7 @@ class PlaylistDetailView(ft.Container):
                     if task is not None:
                         await task
                 except Exception as exc:  # noqa: BLE001
-                    notify(self._page_ref, f"Error al descargar: {exc}", kind="error")
+                    notify(self._page_ref, t("playlist_detail.notify.download_error", error=exc), kind="error")
                     action_container.content = app_icon(PIcons.DOWNLOAD_SIMPLE, size=16, color=TEXT_MUTED)
                     try:
                         action_container.update()
@@ -1104,8 +1119,8 @@ class PlaylistDetailView(ft.Container):
                     self._persist_manifest_downloads([track])
                     notify(
                         self._page_ref,
-                        f"Descarga lista: {track.artist} — {track.name}",
-                        action="Reproducir",
+                        t("playlist_detail.notify.download_ready", artist=track.artist, name=track.name),
+                        action=t("playlist_detail.btn.play"),
                         on_action=lambda e: self._play_single_track(track, 1),
                     )
                     action_container.content = app_icon(PIcons.PLAY, size=16, color=ACCENT, fill=True)
@@ -1114,7 +1129,7 @@ class PlaylistDetailView(ft.Container):
                     safe_update(self._play_all_btn)
                     safe_update(self._shuffle_btn)
                 else:
-                    notify(self._page_ref, f"No se pudo descargar «{track.name}»", kind="error")
+                    notify(self._page_ref, t("playlist_detail.notify.download_failed_single", name=track.name), kind="error")
                     action_container.content = app_icon(PIcons.DOWNLOAD_SIMPLE, size=16, color=TEXT_MUTED)
                     try:
                         action_container.update()
@@ -1143,16 +1158,16 @@ class PlaylistDetailView(ft.Container):
             n = pb.play_tracks(tracks, start_index=0, include_remote=True)
             if n:
                 self._record_recent()
-                notify(self._page_ref, f"Reproduciendo {n} canciones")
+                notify(self._page_ref, tn("playlist_detail.notify.playing_one", "playlist_detail.notify.playing_other", n))
             return
         items = [(t.source_path, t) for t in tracks if self._has_disk_file(t)]
         if not items:
-            notify(self._page_ref, "No hay archivos disponibles en disco", kind="error")
+            notify(self._page_ref, t("playlist_detail.notify.no_files_on_disk"), kind="error")
             return
         if pb is not None and hasattr(pb, "play_files"):
             pb.play_files(items, start_index=0)
             self._record_recent()
-            notify(self._page_ref, f"Reproduciendo {len(items)} canciones")
+            notify(self._page_ref, tn("playlist_detail.notify.playing_one", "playlist_detail.notify.playing_other", len(items)))
         elif pb is not None and hasattr(pb, "play_file"):
             pb.play_file(items[0][0])
             self._record_recent()
@@ -1161,7 +1176,7 @@ class PlaylistDetailView(ft.Container):
         """Activa el modo aleatorio y reproduce desde una pista al azar."""
         playable_tracks, with_remote = self._playable_context()
         if not playable_tracks:
-            notify(self._page_ref, "No hay archivos disponibles en disco", kind="error")
+            notify(self._page_ref, t("playlist_detail.notify.no_files_on_disk"), kind="error")
             return
         pb = self.player_bar
         if pb is None:
@@ -1183,7 +1198,7 @@ class PlaylistDetailView(ft.Container):
             )
             if n:
                 self._record_recent()
-                notify(self._page_ref, f"Reproduciendo {n} canciones en aleatorio")
+                notify(self._page_ref, tn("playlist_detail.notify.playing_shuffle_one", "playlist_detail.notify.playing_shuffle_other", n))
             return
         start_idx: int | None = None
         used_context_shuffle = False
@@ -1210,13 +1225,13 @@ class PlaylistDetailView(ft.Container):
             start_idx = random.randrange(len(items))
         if hasattr(pb, "play_files"):
             pb.play_files(items, start_index=start_idx)
-            notify(self._page_ref, f"Reproduciendo {len(items)} canciones en aleatorio")
+            notify(self._page_ref, tn("playlist_detail.notify.playing_shuffle_one", "playlist_detail.notify.playing_shuffle_other", len(items)))
         elif hasattr(pb, "play_file"):
             pb.play_file(items[start_idx][0], track=items[start_idx][1])
-            notify(self._page_ref, f"Reproduciendo {len(items)} canciones en aleatorio")
+            notify(self._page_ref, tn("playlist_detail.notify.playing_shuffle_one", "playlist_detail.notify.playing_shuffle_other", len(items)))
         elif used_context_shuffle and hasattr(pb, "_load_and_play_current"):
             pb._load_and_play_current()
-            notify(self._page_ref, f"Reproduciendo {len(items)} canciones en aleatorio")
+            notify(self._page_ref, tn("playlist_detail.notify.playing_shuffle_one", "playlist_detail.notify.playing_shuffle_other", len(items)))
 
     # ── Selección múltiple y acciones por lote ─────────────────────────
 
@@ -1324,7 +1339,9 @@ class PlaylistDetailView(ft.Container):
         visible = self._visible_tracks()
         has_query = bool(self._search_query.strip())
         self._search_count.value = (
-            f"{len(visible)} de {len(self._tracks)}" if has_query and self._tracks else ""
+            t("playlist_detail.search.count", visible=len(visible), total=len(self._tracks))
+            if has_query and self._tracks
+            else ""
         )
         if self._tracks and not visible and has_query:
             self._list_view.controls.clear()
@@ -1388,8 +1405,10 @@ class PlaylistDetailView(ft.Container):
         selected = self.selected_tracks()
         count = len(selected)
         total = len(self._tracks)
-        self._selected_count_label.value = (
-            "1 seleccionada" if count == 1 else f"{count} seleccionadas"
+        self._selected_count_label.value = tn(
+            "playlist_detail.batch.selected_one",
+            "playlist_detail.batch.selected_other",
+            count,
         )
         self._select_all_chk.value = total > 0 and count == total
         has_playable = any(
@@ -1419,7 +1438,7 @@ class PlaylistDetailView(ft.Container):
             if playable:
                 n = pb.play_tracks(playable, start_index=0, include_remote=True)
                 if n:
-                    notify(self._page_ref, f"Reproduciendo {n} seleccionadas")
+                    notify(self._page_ref, tn("playlist_detail.notify.playing_selected_one", "playlist_detail.notify.playing_selected_other", n))
                 return
         items = [
             (t.source_path, t)
@@ -1427,11 +1446,11 @@ class PlaylistDetailView(ft.Container):
             if t.source_path and os.path.isfile(t.source_path)
         ]
         if not items:
-            notify(self._page_ref, "Las pistas seleccionadas no están en disco", kind="error")
+            notify(self._page_ref, t("playlist_detail.notify.selected_not_on_disk"), kind="error")
             return
         if pb is not None and hasattr(pb, "play_files"):
             pb.play_files(items, start_index=0)
-            notify(self._page_ref, f"Reproduciendo {len(items)} seleccionadas")
+            notify(self._page_ref, tn("playlist_detail.notify.playing_selected_one", "playlist_detail.notify.playing_selected_other", len(items)))
         elif pb is not None and hasattr(pb, "play_file"):
             pb.play_file(items[0][0], track=items[0][1])
 
@@ -1442,7 +1461,7 @@ class PlaylistDetailView(ft.Container):
             if t.source_path and os.path.isfile(t.source_path)
         ]
         if not items:
-            notify(self._page_ref, "Las pistas seleccionadas no están en disco", kind="error")
+            notify(self._page_ref, t("playlist_detail.notify.selected_not_on_disk"), kind="error")
             return
         pb = self.player_bar
         if pb is None or not hasattr(pb, "enqueue_file"):
@@ -1452,7 +1471,7 @@ class PlaylistDetailView(ft.Container):
             if pb.enqueue_file(path, track=tr, play_now=False):
                 added += 1
         if added:
-            notify(self._page_ref, f"{added} canciones añadidas a la cola")
+            notify(self._page_ref, tn("playlist_detail.notify.enqueued_count_one", "playlist_detail.notify.enqueued_count_other", added))
 
     def _on_batch_download(self, _e=None) -> None:
         st = self.app_state
@@ -1472,20 +1491,20 @@ class PlaylistDetailView(ft.Container):
         except Exception as exc:  # noqa: BLE001
             for tr in selected:
                 self._downloading_track_ids.discard(id(tr))
-            notify(self._page_ref, f"No se pudo iniciar la descarga: {exc}", kind="error")
+            notify(self._page_ref, t("playlist_detail.notify.download_start_error", error=exc), kind="error")
             return
         if task is not None:
             self._watch_download_task(task, list(selected))
         cb = self._on_open_downloads
         msg = (
-            f"Añadidas {len(selected)} pistas seleccionadas a la cola"
+            tn("playlist_detail.notify.queued_selected_one", "playlist_detail.notify.queued_selected_other", len(selected))
             if was_running
-            else f"Descargando {len(selected)} pistas seleccionadas"
+            else tn("playlist_detail.notify.downloading_selected_one", "playlist_detail.notify.downloading_selected_other", len(selected))
         )
         notify(
             self._page_ref,
             msg,
-            action="Ver" if cb else None,
+            action=t("playlist_detail.notify.action_view") if cb else None,
             on_action=(lambda _e: cb()) if cb else None,
         )
 
@@ -1498,13 +1517,13 @@ class PlaylistDetailView(ft.Container):
         if track.source_path and os.path.isfile(track.source_path):
             if hasattr(pb, "enqueue_file"):
                 if pb.enqueue_file(track.source_path, track=track, play_now=False):
-                    notify(self._page_ref, f"Añadida a la cola: {track.name}")
+                    notify(self._page_ref, t("playlist_detail.notify.enqueued_single", name=track.name))
                 return
         if hasattr(pb, "enqueue_track"):
             if pb.enqueue_track(track):
-                notify(self._page_ref, f"Añadida a la cola: {track.name}")
+                notify(self._page_ref, t("playlist_detail.notify.enqueued_single", name=track.name))
             return
-        notify(self._page_ref, "Archivo no encontrado en disco", kind="error")
+        notify(self._page_ref, t("playlist_detail.notify.file_not_found"), kind="error")
 
     def _play_next_track(self, track: Track) -> None:
         pb = self.player_bar
@@ -1513,14 +1532,14 @@ class PlaylistDetailView(ft.Container):
         has_file = bool(track.source_path and os.path.isfile(track.source_path))
         if not has_file and hasattr(pb, "play_next"):
             if pb.play_next(track):
-                notify(self._page_ref, f"Siguiente en cola: {track.name}")
+                notify(self._page_ref, t("playlist_detail.notify.play_next", name=track.name))
             return
         if not has_file:
-            notify(self._page_ref, "Archivo no encontrado en disco", kind="error")
+            notify(self._page_ref, t("playlist_detail.notify.file_not_found"), kind="error")
             return
         if not hasattr(pb, "enqueue_file"):
             if hasattr(pb, "play_next") and pb.play_next(track):
-                notify(self._page_ref, f"Siguiente en cola: {track.name}")
+                notify(self._page_ref, t("playlist_detail.notify.play_next", name=track.name))
             return
         q = getattr(pb, "queue", None)
         had_current = q is not None and getattr(q, "current", None) is not None
@@ -1537,7 +1556,7 @@ class PlaylistDetailView(ft.Container):
             if idx >= 0 and cur_pos >= 0 and idx != cur_pos and idx != cur_pos + 1:
                 dest = cur_pos + 1 if idx > cur_pos else cur_pos
                 pb.move_queue_item(idx, dest)
-        notify(self._page_ref, f"Siguiente en cola: {track.name}")
+        notify(self._page_ref, t("playlist_detail.notify.play_next", name=track.name))
 
     def _add_track_to_playlist(self, track: Track) -> None:
         from ui.dialogs.add_to_playlist_dialog import show_add_to_playlist_dialog
@@ -1551,7 +1570,7 @@ class PlaylistDetailView(ft.Container):
 
     def _edit_track_metadata(self, track: Track) -> None:
         if not self._has_disk_file(track):
-            notify(self._page_ref, "Archivo no encontrado en disco", kind="error")
+            notify(self._page_ref, t("playlist_detail.notify.file_not_found"), kind="error")
             return
         from ui.dialogs.metadata_editor import open_metadata_editor_dialog
 
@@ -1590,12 +1609,12 @@ class PlaylistDetailView(ft.Container):
         actions = build_track_context_actions(self, track, index, action_icon)
         if self._has_disk_file(track):
             edit_action = ContextMenuAction(
-                "Editar metadatos…",
+                t("playlist_detail.menu.edit_metadata"),
                 icon=PIcons.PENCIL_SIMPLE,
                 on_click=lambda: self._edit_track_metadata(track),
             )
             insert_at = next(
-                (i + 1 for i, act in enumerate(actions) if act.label == "Mostrar en carpeta"),
+                (i + 1 for i, act in enumerate(actions) if act.label == t("playlist_detail.menu.show_in_folder")),
                 len(actions),
             )
             actions.insert(insert_at, edit_action)
@@ -1611,32 +1630,32 @@ class PlaylistDetailView(ft.Container):
             tracks, _with_remote = self._playable_context()
             if track in tracks:
                 async def _run_ctx() -> None:
-                    notify(self._page_ref, f"Resolviendo audio: {track.name}…")
+                    notify(self._page_ref, t("playlist_detail.notify.resolving_audio", name=track.name))
                     pb.play_tracks(tracks, start_index=tracks.index(track), include_remote=True)
 
                 try:
                     self._page_ref.run_task(_run_ctx)
                 except Exception:
                     if spawn_task(_run_ctx()) is None:
-                        notify(self._page_ref, "No se pudo iniciar la reproducción remota", kind="error")
+                        notify(self._page_ref, t("playlist_detail.notify.remote_play_error"), kind="error")
                 return
         if not hasattr(pb, "play_remote_track"):
             return
 
         async def _run() -> None:
-            notify(self._page_ref, f"Resolviendo audio: {track.name}…")
+            notify(self._page_ref, t("playlist_detail.notify.resolving_audio", name=track.name))
             await pb.play_remote_track(track)
 
         try:
             self._page_ref.run_task(_run)
         except Exception:
             if spawn_task(_run()) is None:
-                notify(self._page_ref, "No se pudo iniciar la reproducción remota", kind="error")
+                notify(self._page_ref, t("playlist_detail.notify.remote_play_error"), kind="error")
 
     def _play_single_track(self, track: Track, index: int) -> None:
         """Reproduce una sola pista local en el reproductor encolando la lista."""
         if not track.source_path or not os.path.isfile(track.source_path):
-            notify(self._page_ref, "Archivo no encontrado en disco", kind="error")
+            notify(self._page_ref, t("playlist_detail.notify.file_not_found"), kind="error")
             return
         self._record_recent()
         pb = self.player_bar

@@ -10,6 +10,7 @@ from datetime import date
 import flet as ft
 
 from core.config import LOCAL_LIBRARY_LABEL, PLATFORM_ORDER
+from core.i18n import t, tn
 from core.library_models import LibraryLoadState
 from core.models import PlaylistMeta
 from engine.local_manifests import detect_platform_from_url
@@ -56,18 +57,28 @@ _SHORT_LABELS = {
     "YouTube Music": "YouTube",
     "Apple Music": "Apple",
     "Spotify": "Spotify",
-    LOCAL_LIBRARY_LABEL: "Local",
+    LOCAL_LIBRARY_LABEL: "library.source.local",
 }
 
 
+def _short_label(plat: str) -> str:
+    if plat == LOCAL_LIBRARY_LABEL:
+        return t("library.source.local")
+    return _SHORT_LABELS.get(plat, plat)
+
+
 _FILTER_DEFS = (
-    ("fav", "Favoritos"),
-    ("any", "Con canciones"),
-    ("big", "+100 pistas"),
-    ("today", "Sincronizada hoy"),
+    ("fav", "library.filter.fav"),
+    ("any", "library.filter.with_tracks"),
+    ("big", "library.filter.over_100"),
+    ("today", "library.filter.synced_today"),
 )
-_SORT_LABELS = ("Recientes", "A a Z", "Z a A")
 _SORT_KEYS = ("recent", "az", "za")
+
+
+def _sort_label(mode: int) -> str:
+    key = _SORT_KEYS[mode] if 0 <= mode < len(_SORT_KEYS) else "recent"
+    return t(f"library.sort.{key}")
 
 
 def _sort_mode_from_settings() -> int:
@@ -136,21 +147,21 @@ class LibraryView(ft.Container):
         self._rebuild_platform_selector()
 
         self._status_text = app_text("", size=11, color=TEXT_MUTED, font_family=mono_family("regular"))
-        self._refresh_btn = _ghost_btn("Actualizar", PIcons.ARROWS_CLOCKWISE, lambda e: self._on_refresh(), width=128, height=34)
+        self._refresh_btn = _ghost_btn(t("library.btn.refresh"), PIcons.ARROWS_CLOCKWISE, lambda e: self._on_refresh(), width=128, height=34)
         self._import_manifest_btn = _ghost_btn(
-            "Importar playlist",
+            t("library.btn.import_playlist"),
             PIcons.PLAYLIST,
             lambda e: self._open_import_dialog(),
             height=34,
         )
         self._import_manifest_btn.visible = self._platform == LOCAL_LIBRARY_LABEL
-        self._add_folder_btn = _ghost_btn("Añadir carpeta", PIcons.FOLDER_PLUS,
+        self._add_folder_btn = _ghost_btn(t("library.btn.add_folder"), PIcons.FOLDER_PLUS,
                                           lambda e: self._page_ref.run_task(self._pick_folder), height=34)
         self._add_folder_btn.visible = self._platform == LOCAL_LIBRARY_LABEL
 
         # Barra 3.2: sub-pestañas Local (3.3), búsqueda, filtros acumulativos y orden 3 estados
         self._local_tab_btns: dict[str, ft.Container] = {}
-        for tab_key, tab_lbl in (("carpetas", "Carpetas"), ("playlists", "Playlists")):
+        for tab_key, tab_lbl in (("carpetas", t("library.local_tab.folders")), ("playlists", t("library.local_tab.playlists"))):
             btn = ft.Container(
                 content=app_text(tab_lbl, size=11, color=TEXT_PRIMARY, font_family=FONT_HEADLINE),
                 height=34,
@@ -171,7 +182,7 @@ class LibraryView(ft.Container):
 
         self._search_field = app_text_field(
             value=self._search_query,
-            hint_text="Buscar playlist o carpeta...",
+            hint_text=t("library.search.hint"),
             width=230,
             height=34,
             prefix_icon=PIcons.MAGNIFYING_GLASS,
@@ -179,10 +190,10 @@ class LibraryView(ft.Container):
         )
 
         self._filter_chip_btns: dict[str, ft.Container] = {}
-        for fkey, flbl in _FILTER_DEFS:
+        for fkey, flbl_key in _FILTER_DEFS:
             active = fkey in self._active_filters
             chip = ft.Container(
-                content=app_text(flbl, size=11, color=TEXT_PRIMARY if active else TEXT_MUTED, font_family=FONT_HEADLINE),
+                content=app_text(t(flbl_key), size=11, color=TEXT_PRIMARY if active else TEXT_MUTED, font_family=FONT_HEADLINE),
                 height=34,
                 alignment=ft.Alignment.CENTER,
                 padding=ft.Padding.symmetric(horizontal=SPACE_3),
@@ -196,7 +207,7 @@ class LibraryView(ft.Container):
 
         self._result_count_text = app_text("", size=11, color=TEXT_MUTED, font_family=mono_family("regular"))
         self._sort_btn = _ghost_btn(
-            _SORT_LABELS[self._sort_mode],
+            _sort_label(self._sort_mode),
             PIcons.SLIDERS_HORIZONTAL,
             lambda _e: self._cycle_sort_mode(),
             height=34,
@@ -214,7 +225,7 @@ class LibraryView(ft.Container):
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         )
         self._local_legend = ft.Text(
-            "Descargada: carpeta con playlist.json · Importada: manifiesto sin audio",
+            t("library.local.legend"),
             size=11,
             color=TEXT_MUTED,
             font_family=FONT_TEXT,
@@ -233,8 +244,8 @@ class LibraryView(ft.Container):
         )
         empty_col = empty_state(
             PIcons.BOOKS,
-            "Sin playlists cacheadas",
-            "Elige una fuente para sincronizar",
+            t("library.empty.title"),
+            t("library.empty.subtitle"),
         )
         self._empty_title = empty_col.controls[1]
         self._empty_sub = empty_col.controls[2]
@@ -252,9 +263,9 @@ class LibraryView(ft.Container):
             padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_3),
             content=empty_state(
                 PIcons.MAGNIFYING_GLASS,
-                "Nada coincide",
-                "Prueba quitando algún filtro.",
-                action_label="Limpiar filtros",
+                t("library.filter_empty.title"),
+                t("library.filter_empty.subtitle"),
+                action_label=t("library.filter_empty.action"),
                 on_action=lambda _e: self._clear_filters(),
             ),
         )
@@ -270,8 +281,8 @@ class LibraryView(ft.Container):
             controls=[
                 ft.Column(
                     controls=[
-                        kicker("BIBLIOTECA"),
-                        app_text("Estantes", size=FS_PAGE, color=TEXT_PRIMARY, font_family=FONT_HEADLINE_BOLD),
+                        kicker(t("library.header.kicker")),
+                        app_text(t("library.header.title"), size=FS_PAGE, color=TEXT_PRIMARY, font_family=FONT_HEADLINE_BOLD),
                     ],
                     spacing=SPACE_0,
                     tight=True,
@@ -329,7 +340,7 @@ class LibraryView(ft.Container):
         active_key = self._platform
         items: list[tuple[str, str]] = []
         for plat in sources:
-            short = _SHORT_LABELS.get(plat, plat)
+            short = _short_label(plat)
             count = self._platform_count(plat)
             label = f"{short}  {count}" if count > 0 else short
             items.append((plat, label))
@@ -342,7 +353,7 @@ class LibraryView(ft.Container):
                     content=ft.Row(
                         controls=[
                             app_icon(PIcons.PLUS, size=12, color=TEXT_MUTED),
-                            app_text("Conectar cuenta", size=11, color=TEXT_MUTED, font_family=FONT_HEADLINE),
+                            app_text(t("library.btn.connect_account"), size=11, color=TEXT_MUTED, font_family=FONT_HEADLINE),
                         ],
                         spacing=SPACE_1,
                         tight=True,
@@ -379,12 +390,12 @@ class LibraryView(ft.Container):
 
     async def _pick_folder(self) -> None:
         try:
-            path = await self._picker.get_directory_path(dialog_title="Añadir carpeta a la Biblioteca")
+            path = await self._picker.get_directory_path(dialog_title=t("library.dialog.add_folder_title"))
         except Exception as exc:  # noqa: BLE001
-            notify(self._page_ref, f"No se pudo abrir el selector: {exc}", kind="error")
+            notify(self._page_ref, t("library.notify.picker_error", error=exc), kind="error")
             return
         if path and not self.library_state.add_local_folder(path):
-            notify(self._page_ref, "Esa carpeta ya está en la Biblioteca")
+            notify(self._page_ref, t("library.notify.folder_already_added"))
 
     def _on_refresh(self) -> None:
         if self._platform == LOCAL_LIBRARY_LABEL:
@@ -422,12 +433,12 @@ class LibraryView(ft.Container):
         self._refresh()
 
     def _cycle_sort_mode(self) -> None:
-        self._sort_mode = (self._sort_mode + 1) % len(_SORT_LABELS)
+        self._sort_mode = (self._sort_mode + 1) % len(_SORT_KEYS)
         setter = getattr(settings_store, "set_library_sort_order", None)
         if callable(setter):
             setter(_SORT_KEYS[self._sort_mode])
         from ui.components.widgets import set_button_text
-        set_button_text(self._sort_btn, _SORT_LABELS[self._sort_mode])
+        set_button_text(self._sort_btn, _sort_label(self._sort_mode))
         self._refresh()
 
     def _reset_filters_state(self) -> None:
@@ -504,7 +515,7 @@ class LibraryView(ft.Container):
         async def _load_manifest():
             manifest = await asyncio.to_thread(self.library_state.load_local_manifest, summary.id)
             if manifest is None:
-                raise FileNotFoundError("El manifiesto local ya no existe")
+                raise FileNotFoundError(t("library.error.manifest_missing"))
             meta = PlaylistMeta(name=manifest.name, description=manifest.description)
             return meta, list(manifest.tracks)
 
@@ -568,7 +579,7 @@ class LibraryView(ft.Container):
         marked = favorites_store.toggle_favorite_playlist(summary)
         notify(
             self._page_ref,
-            f"Añadida a Favoritos: {summary.name}" if marked else f"Quitada de Favoritos: {summary.name}",
+            t("library.notify.fav_added", name=summary.name) if marked else t("library.notify.fav_removed", name=summary.name),
         )
 
     def _wrap_card(
@@ -637,7 +648,7 @@ class LibraryView(ft.Container):
                         border_radius=RADIUS_PILL,
                         icon_color=TEXT_MUTED,
                         hover_color_icon=ACCENT,
-                        tooltip="Importar a Local sin descargar",
+                        tooltip=t("library.card.import_tooltip"),
                         on_click=on_save_manifest,
                     ),
                     left=14,
@@ -660,7 +671,7 @@ class LibraryView(ft.Container):
                         border_radius=RADIUS_PILL,
                         icon_color=TEXT_MUTED,
                         hover_color_icon=ERROR_COL,
-                        tooltip="Quitar playlist importada",
+                        tooltip=t("library.card.remove_tooltip"),
                         on_click=on_remove_manifest,
                     ),
                     right=14,
@@ -684,12 +695,12 @@ class LibraryView(ft.Container):
             if self._detail is None:
                 self._refresh()
             try:
-                notify(self._page_ref, f"Manifiesto «{summary.name}» quitado")
+                notify(self._page_ref, t("library.notify.manifest_removed", name=summary.name))
             except Exception:
                 pass
         else:
             try:
-                notify(self._page_ref, "No se pudo quitar el manifiesto", kind="error")
+                notify(self._page_ref, t("library.notify.manifest_remove_error"), kind="error")
             except Exception:
                 pass
 
@@ -698,18 +709,23 @@ class LibraryView(ft.Container):
         if not hasattr(self.library_state, "import_summary_as_manifest"):
             return
         if self.service is None:
-            notify(self._page_ref, "Servicio no disponible para importar la playlist", kind="error")
+            notify(self._page_ref, t("library.notify.service_unavailable_import"), kind="error")
             return
 
         async def _do_save() -> None:
             try:
                 manifest = await self.library_state.import_summary_as_manifest(summary)
             except Exception as exc:  # noqa: BLE001
-                notify(self._page_ref, f"No se pudo importar: {exc}", kind="error")
+                notify(self._page_ref, t("library.notify.import_error", error=exc), kind="error")
                 return
             notify(
                 self._page_ref,
-                f"Guardada en Local: «{manifest.name}» ({len(manifest.tracks)} pistas, sin audio)",
+                tn(
+                    "library.notify.saved_manifest_one",
+                    "library.notify.saved_manifest_other",
+                    len(manifest.tracks),
+                    name=manifest.name,
+                ),
             )
 
         try:
@@ -739,17 +755,17 @@ class LibraryView(ft.Container):
         platform_dd = organize_dropdown(
             [(p, p) for p in PLATFORM_ORDER],
             value=default_plat,
-            label="Plataforma",
+            label=t("library.import_dialog.platform_label"),
             width=380,
         )
         url_input = app_text_field(
-            label="URL o ID de playlist",
-            hint_text="https://open.spotify.com/playlist/... o ID",
+            label=t("library.import_dialog.url_label"),
+            hint_text=t("library.import_dialog.url_hint"),
             autofocus=True,
         )
         owner_input = app_text_field(
-            label="Propietario / autor (opcional)",
-            hint_text="Ej. Curador, artista o usuario",
+            label=t("library.import_dialog.owner_label"),
+            hint_text=t("library.import_dialog.owner_hint"),
         )
         status_txt = app_text("", size=11, color=TEXT_MUTED, font_family=FONT_TEXT)
 
@@ -757,7 +773,7 @@ class LibraryView(ft.Container):
 
         def _options_for_platform(plat: str) -> list[tuple[str, str]]:
             plat_items = entries_by_plat.get(plat, [])
-            return [("", "— Escribir URL o ID manualmente —")] + [
+            return [("", t("library.import_dialog.manual_option"))] + [
                 (key, s.name) for key, s in plat_items
             ]
 
@@ -765,7 +781,7 @@ class LibraryView(ft.Container):
         cached_dd = organize_dropdown(
             _options_for_platform(default_plat),
             value="",
-            label="Playlist sincronizada",
+            label=t("library.import_dialog.cached_label"),
             width=380,
         )
         cached_dd.visible = has_any_cached
@@ -836,7 +852,7 @@ class LibraryView(ft.Container):
             plat = str(platform_dd.value or default_plat)
             owner = (owner_input.value or "").strip()
             if not raw_id:
-                status_txt.value = "Introduce una URL o ID de playlist."
+                status_txt.value = t("library.import_dialog.error_empty_id")
                 status_txt.color = ERROR_COL
                 try:
                     status_txt.update()
@@ -844,7 +860,7 @@ class LibraryView(ft.Container):
                     pass
                 return
             if self.service is None:
-                status_txt.value = "Servicio no disponible; inicia sesión en una plataforma."
+                status_txt.value = t("library.import_dialog.error_no_service")
                 status_txt.color = ERROR_COL
                 try:
                     status_txt.update()
@@ -854,7 +870,7 @@ class LibraryView(ft.Container):
 
             busy = True
             import_btn.disabled = True
-            status_txt.value = "Importando metadatos sin descargar audio..."
+            status_txt.value = t("library.import_dialog.importing")
             status_txt.color = TEXT_MUTED
             try:
                 import_btn.update()
@@ -877,7 +893,7 @@ class LibraryView(ft.Container):
                 except Exception as exc:  # noqa: BLE001
                     busy = False
                     import_btn.disabled = False
-                    status_txt.value = f"Error al importar: {exc}"
+                    status_txt.value = t("library.import_dialog.error_import", error=exc)
                     status_txt.color = ERROR_COL
                     try:
                         import_btn.update()
@@ -888,7 +904,12 @@ class LibraryView(ft.Container):
                 close_dialog(self._page_ref, dlg)
                 notify(
                     self._page_ref,
-                    f"Importada «{manifest.name}» ({len(manifest.tracks)} pistas) sin descargar audio",
+                    tn(
+                        "library.notify.imported_manifest_one",
+                        "library.notify.imported_manifest_other",
+                        len(manifest.tracks),
+                        name=manifest.name,
+                    ),
                 )
 
             try:
@@ -896,10 +917,10 @@ class LibraryView(ft.Container):
             except Exception:
                 spawn_task(_run_import())
 
-        cancel_btn = dialog_action("Cancelar", _close, kind="muted", icon=PIcons.X)
-        import_btn = dialog_action("Importar sin descargar", _on_submit, kind="primary", icon=PIcons.FLOPPY_DISK)
+        cancel_btn = dialog_action(t("library.import_dialog.cancel"), _close, kind="muted", icon=PIcons.X)
+        import_btn = dialog_action(t("library.import_dialog.confirm"), _on_submit, kind="primary", icon=PIcons.FLOPPY_DISK)
         dlg = app_dialog(
-            "Importar playlist sin descargar",
+            t("library.import_dialog.title"),
             dlg_body,
             [cancel_btn, import_btn],
             width=400,
@@ -920,7 +941,7 @@ class LibraryView(ft.Container):
         if stored_sort != self._sort_mode:
             self._sort_mode = stored_sort
             from ui.components.widgets import set_button_text
-            set_button_text(self._sort_btn, _SORT_LABELS[self._sort_mode])
+            set_button_text(self._sort_btn, _sort_label(self._sort_mode))
         # rebuild grid for selected platform
         plat = self._platform or (PLATFORM_ORDER[0] if PLATFORM_ORDER else None)
         if not plat:
@@ -935,30 +956,35 @@ class LibraryView(ft.Container):
         self._local_legend.visible = False
         if "today" in self._filter_chip_btns:
             self._filter_chip_btns["today"].visible = True
-        self._empty_title.value = "Sin playlists cacheadas"
-        self._empty_sub.value = "Elige una fuente para sincronizar"
+        self._empty_title.value = t("library.empty.title")
+        self._empty_sub.value = t("library.empty.subtitle")
         snap = self.library_state.get_snapshot(plat)
         state = snap.state
         # status
         if state == LibraryLoadState.LOADING:
             self._loading_bar.visible = True
-            self._status_text.value = "Sincronizando..."
+            self._status_text.value = t("library.status.syncing")
         elif state == LibraryLoadState.STALE:
             self._loading_bar.visible = False
-            self._status_text.value = f"Caché obsoleta · {snap.error[:80]}" if snap.error else "Caché obsoleta"
+            self._status_text.value = (
+                t("library.status.stale_error", error=snap.error[:80])
+                if snap.error
+                else t("library.status.stale")
+            )
         elif state == LibraryLoadState.ERROR:
             self._loading_bar.visible = False
-            self._status_text.value = snap.error[:120] if snap.error else "Error"
+            self._status_text.value = snap.error[:120] if snap.error else t("library.status.error")
         elif state == LibraryLoadState.READY:
             self._loading_bar.visible = False
-            self._status_text.value = f"{len(snap.items)} playlists · {snap.synced_at[:10] if snap.synced_at else ''}"
+            count_txt = tn("library.status.playlists_one", "library.status.playlists_other", len(snap.items))
+            self._status_text.value = f"{count_txt} · {snap.synced_at[:10] if snap.synced_at else ''}"
         else:
             self._loading_bar.visible = False
             self._status_text.value = ""
 
         filtered = self._filter_and_sort_items(snap.items, is_local=False)
-        self._result_count_text.value = (
-            f"{len(filtered)} resultado" if len(filtered) == 1 else f"{len(filtered)} resultados"
+        self._result_count_text.value = tn(
+            "library.results.one", "library.results.other", len(filtered)
         )
         from services import favorites_store
 
@@ -984,7 +1010,7 @@ class LibraryView(ft.Container):
             by_id = {(s.platform, s.id): s for s in snap.items}
             recents = [by_id[k] for k in self._recent_opened_ids if k in by_id]
             if recents:
-                sections.append(section_label("RECIENTES"))
+                sections.append(section_label(t("library.section.recents")))
                 sections.append(
                     ft.Row(
                         controls=[
@@ -1000,7 +1026,7 @@ class LibraryView(ft.Container):
                         spacing=SPACE_3,
                     )
                 )
-                sections.append(section_label("TODAS LAS PLAYLISTS"))
+                sections.append(section_label(t("library.section.all_playlists")))
         sections.append(self._grid_row)
         self._grid.controls = sections
 
@@ -1042,15 +1068,21 @@ class LibraryView(ft.Container):
 
         status_parts: list[str] = []
         if imported:
-            status_parts.append(f"{len(imported)} importadas (sin audio)")
+            status_parts.append(
+                tn("library.local_status.imported_one", "library.local_status.imported_other", len(imported))
+            )
         if downloaded:
-            status_parts.append(f"{len(downloaded)} descargadas")
+            status_parts.append(
+                tn("library.local_status.downloaded_one", "library.local_status.downloaded_other", len(downloaded))
+            )
         if folders:
-            status_parts.append(f"{len(folders)} carpetas locales")
-        self._status_text.value = " · ".join(status_parts) if status_parts else "0 elementos locales"
+            status_parts.append(
+                tn("library.local_status.folders_one", "library.local_status.folders_other", len(folders))
+            )
+        self._status_text.value = " · ".join(status_parts) if status_parts else t("library.local_status.empty")
 
-        self._empty_title.value = "Sin carpetas ni playlists locales"
-        self._empty_sub.value = "Añade una carpeta con audio o importa una playlist sin descargar"
+        self._empty_title.value = t("library.local_empty.title")
+        self._empty_sub.value = t("library.local_empty.subtitle")
 
         f_imp = self._filter_and_sort_items(imported, is_local=True)
         f_dl = self._filter_and_sort_items(downloaded, is_local=True)
@@ -1063,7 +1095,7 @@ class LibraryView(ft.Container):
             self._wrap_card(
                 summ,
                 LibraryLoadState.READY,
-                subtitle_line2="Importada · sin audio",
+                subtitle_line2=t("library.local_card.imported"),
                 on_remove_manifest=lambda _e, s=summ: self._remove_manifest(s),
                 fav_keys=fav_keys,
             )
@@ -1072,7 +1104,7 @@ class LibraryView(ft.Container):
             self._wrap_card(
                 summ,
                 LibraryLoadState.READY,
-                subtitle_line2="Descargada",
+                subtitle_line2=t("library.local_card.downloaded"),
                 on_remove_manifest=(
                     (lambda _e, s=summ: (
                         self.library_state.remove_downloaded_playlist(s.id)
@@ -1090,7 +1122,7 @@ class LibraryView(ft.Container):
             self._wrap_card(
                 summ,
                 LibraryLoadState.READY,
-                subtitle_line2="Carpeta local",
+                subtitle_line2=t("library.local_card.folder"),
                 fav_keys=fav_keys,
             )
             for summ in f_folders
@@ -1100,7 +1132,7 @@ class LibraryView(ft.Container):
             total_src = len(imported) + len(downloaded)
             total_shown = len(f_imp) + len(f_dl)
             self._grid.controls = (
-                [section_label("PLAYLISTS LOCALES"), self._playlists_row]
+                [section_label(t("library.section.local_playlists")), self._playlists_row]
                 if playlist_cards
                 else [self._playlists_row]
             )
@@ -1108,12 +1140,12 @@ class LibraryView(ft.Container):
             total_src = len(folders)
             total_shown = len(f_folders)
             self._grid.controls = (
-                [section_label("CARPETAS LOCALES"), self._grid_row]
+                [section_label(t("library.section.local_folders")), self._grid_row]
                 if f_folders
                 else [self._grid_row]
             )
-        self._result_count_text.value = (
-            f"{total_shown} resultado" if total_shown == 1 else f"{total_shown} resultados"
+        self._result_count_text.value = tn(
+            "library.results.one", "library.results.other", total_shown
         )
 
         has_any_overall = bool(folders or downloaded or imported)
