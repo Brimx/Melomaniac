@@ -351,7 +351,9 @@ def build_sidebar(ui) -> None:
             return
         if getattr(s, "transfer_state", TransferState.IDLE) == TransferState.RUNNING:
             return
-        ui._on_transfer(None)
+        # ``_on_transfer`` es async: sin create_task la corrutina nunca se ejecuta
+        # y el selector de destino queda sin respuesta.
+        asyncio.create_task(ui._on_transfer(None))
 
     ui._route_dst_icon = app_icon(
         platform_icon(s.destination), size=16, color=TEXT_MUTED
