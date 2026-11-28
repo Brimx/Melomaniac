@@ -30,6 +30,7 @@ import flet as ft
 import flet.canvas as cv
 from PIL import Image
 
+from core.i18n import t, tn
 from core.playback import PlayableTrack, RepeatMode
 from engine.covers import upscale_cover_url
 from engine.parsers import local_cover_data_uri
@@ -420,7 +421,7 @@ class NowPlayingScene(ft.Container):
         )
 
         self._title_txt = app_text(
-            "Sin reproducción",
+            t("player.bar.no_playback"),
             size=20,
             color=TEXT_PRIMARY,
             font_family=FONT_HEADLINE_BOLD,
@@ -428,7 +429,7 @@ class NowPlayingScene(ft.Container):
             overflow=ft.TextOverflow.ELLIPSIS,
         )
         self._artist_txt = app_text(
-            "Selecciona una pista",
+            t("player.scene.select_track"),
             size=13,
             color=TEXT_MUTED,
             font_family=FONT_TEXT,
@@ -472,7 +473,7 @@ class NowPlayingScene(ft.Container):
             PIcons.SHUFFLE,
             size=18,
             icon_color=TEXT_MUTED,
-            tooltip="Aleatorio",
+            tooltip=t("player.bar.shuffle"),
             on_click=self.player_bar._on_shuffle_click,
             width=36,
             height=36,
@@ -481,7 +482,7 @@ class NowPlayingScene(ft.Container):
             PIcons.SKIP_BACK,
             size=22,
             icon_color=TEXT_PRIMARY,
-            tooltip="Anterior",
+            tooltip=t("player.scene.previous"),
             on_click=self.player_bar._on_prev_click,
             width=40,
             height=40,
@@ -493,7 +494,7 @@ class NowPlayingScene(ft.Container):
             icon_color=ACCENT,
             hover_color_icon=ACCENT,
             hover_scale=1.1,
-            tooltip="Reproducir / Pausar",
+            tooltip=t("player.bar.play_pause"),
             on_click=self.player_bar._on_play_pause_click,
             width=54,
             height=54,
@@ -502,7 +503,7 @@ class NowPlayingScene(ft.Container):
             PIcons.SKIP_FORWARD,
             size=22,
             icon_color=TEXT_PRIMARY,
-            tooltip="Siguiente",
+            tooltip=t("player.bar.next"),
             on_click=self.player_bar._on_next_click,
             width=40,
             height=40,
@@ -511,7 +512,7 @@ class NowPlayingScene(ft.Container):
             PIcons.REPEAT,
             size=18,
             icon_color=TEXT_MUTED,
-            tooltip="Repetir",
+            tooltip=t("player.scene.repeat"),
             on_click=self.player_bar._on_repeat_click,
             width=36,
             height=36,
@@ -521,7 +522,7 @@ class NowPlayingScene(ft.Container):
             PIcons.SPEAKER_HIGH,
             size=18,
             icon_color=TEXT_MUTED,
-            tooltip="Silenciar / Activar sonido",
+            tooltip=t("player.bar.mute_toggle"),
             on_click=self.player_bar._on_mute_click,
             width=34,
             height=34,
@@ -540,7 +541,7 @@ class NowPlayingScene(ft.Container):
             PIcons.SIDEBAR_SIMPLE,
             size=18,
             icon_color=TEXT_MUTED,
-            tooltip="Mostrar / ocultar Letra y Cola",
+            tooltip=t("player.scene.toggle_right_panel"),
             on_click=lambda _e: self._toggle_right_panel(),
             width=34,
             height=34,
@@ -589,12 +590,20 @@ class NowPlayingScene(ft.Container):
         )
 
         # ── Columna derecha compartiendo Cola y Letra ──────────────────
-        self._tab_items = [(_TAB_LETRA, "Letra"), (_TAB_COLA, "Cola")]
+        self._tab_items = [
+            (_TAB_LETRA, t("player.tabs.lyrics")),
+            (_TAB_COLA, t("player.tabs.queue")),
+        ]
         self._tab_bar = ft.Container(
             content=tab_underline(self._tab_items, self._active_tab, self.set_tab),
         )
 
-        self._queue_count_txt = app_text("0 pistas", size=11, color=TEXT_MUTED, font_family=FONT_TEXT)
+        self._queue_count_txt = app_text(
+            tn("player.queue.track_count_one", "player.queue.track_count_other", 0),
+            size=11,
+            color=TEXT_MUTED,
+            font_family=FONT_TEXT,
+        )
         self._queue_list = ft.ReorderableListView(
             item_extent=ITEM_H,
             build_controls_on_demand=True,
@@ -609,14 +618,14 @@ class NowPlayingScene(ft.Container):
             padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_4),
             content=empty_state(
                 PIcons.QUEUE,
-                "Cola vacía",
-                "Reproduce una pista desde Descargas o Biblioteca Local.",
+                t("player.queue.empty_title"),
+                t("player.queue.empty_subtitle"),
             ),
         )
         self._cola_view = ft.Column(
             controls=[
                 ft.Row(
-                    controls=[section_label("COLA DE REPRODUCCIÓN"), self._queue_count_txt],
+                    controls=[section_label(t("player.queue.section_queue")), self._queue_count_txt],
                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
@@ -667,7 +676,7 @@ class NowPlayingScene(ft.Container):
             size=20,
             icon_color=TEXT_MUTED,
             hover_color_icon=TEXT_PRIMARY,
-            tooltip="Cerrar (Esc)",
+            tooltip=t("player.scene.close_esc"),
             on_click=lambda _e: self.close(),
             width=40,
             height=40,
@@ -1284,7 +1293,11 @@ class NowPlayingScene(ft.Container):
                 is_stream = bool(getattr(cur, "is_stream", False))
                 tr = cur.track
                 title = tr.name or os.path.basename(cur.path)
-                artist = tr.artist or ("Artista desconocido" if is_stream else "Archivo local")
+                artist = tr.artist or (
+                    t("player.common.unknown_artist")
+                    if is_stream
+                    else t("player.common.local_file")
+                )
                 sub = f"{artist} — {tr.album}" if tr.album else artist
                 self._title_txt.value = title
                 self._title_txt.font_family = font_family_for(title, "bold")
@@ -1305,9 +1318,9 @@ class NowPlayingScene(ft.Container):
                     self._format_badge.visible = True
                 self._refresh_ambient_for_cover(tr.img_url)
             else:
-                self._title_txt.value = "Sin reproducción"
+                self._title_txt.value = t("player.bar.no_playback")
                 self._title_txt.font_family = FONT_HEADLINE_BOLD
-                self._artist_txt.value = "Selecciona una pista descargada"
+                self._artist_txt.value = t("player.bar.select_downloaded_track")
                 self._artist_txt.font_family = FONT_TEXT
                 if self._rendered_cover_url is not None:
                     self._rendered_cover_url = None
@@ -1380,7 +1393,11 @@ class NowPlayingScene(ft.Container):
         )
         if queue_sig != self._last_queue_sig:
             self._last_queue_sig = queue_sig
-            self._queue_count_txt.value = f"{len(items)} {'pista' if len(items) == 1 else 'pistas'}"
+            self._queue_count_txt.value = tn(
+                "player.queue.track_count_one",
+                "player.queue.track_count_other",
+                len(items),
+            )
             self._queue_list.controls = [
                 build_queue_row(idx, pt, pt is cur, self.player_bar, reorderable=True)
                 for idx, pt in enumerate(items)

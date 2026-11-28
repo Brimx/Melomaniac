@@ -23,6 +23,7 @@ from typing import Callable
 import flet as ft
 import flet_audio as fta
 
+from core.i18n import t
 from core.models import Track
 from core.playback import (
     PlayableTrack,
@@ -336,7 +337,7 @@ class PlayerBar(ft.Container):
     def _on_favorite_click(self, _e=None) -> None:
         cur = self.queue.current
         if cur is None:
-            notify(self._page_ref, "Reproduce una pista para marcarla como favorita", kind="warn")
+            notify(self._page_ref, t("player.bar.favorite_no_track"), kind="warn")
             return
         try:
             from services import favorites_store
@@ -346,7 +347,7 @@ class PlayerBar(ft.Container):
             )
         except Exception as exc:
             try:
-                notify(self._page_ref, f"No se pudo actualizar Favoritos: {exc}", kind="err")
+                notify(self._page_ref, t("player.bar.favorite_error", error=exc), kind="err")
             except Exception:
                 pass
             self._sync_ui()
@@ -355,7 +356,9 @@ class PlayerBar(ft.Container):
         try:
             notify(
                 self._page_ref,
-                f"Añadida a Favoritos: {cur.title}" if marked else f"Quitada de Favoritos: {cur.title}",
+                t("player.bar.favorite_added", title=cur.title)
+                if marked
+                else t("player.bar.favorite_removed", title=cur.title),
             )
         except Exception:
             pass
@@ -477,7 +480,7 @@ class PlayerBar(ft.Container):
         """Reproduce o encola una pista remota por streaming sin descargar."""
         playable = build_stream_playable_track(stream_url, track, info)
         if playable is None:
-            notify(self._page_ref, "URL de streaming inválida", kind="error")
+            notify(self._page_ref, t("player.bar.stream_invalid_url"), kind="error")
             return False
         was_empty = self.queue.current is None
         self.queue.enqueue(playable, play_now=(not enqueue_only) or was_empty)
@@ -491,7 +494,7 @@ class PlayerBar(ft.Container):
     async def play_remote_track(self, track: Track) -> bool:
         """Resuelve con yt-dlp el stream de ``track`` sin descargar y lo reproduce."""
         if not bool(getattr(settings_store, "get_stream_without_download", lambda: True)()):
-            notify(self._page_ref, "Activa «Reproducir sin descargar» en Configuración", kind="warn")
+            notify(self._page_ref, t("player.bar.stream_disabled_warn"), kind="warn")
             return False
         self._stream_req_seq += 1
         req_seq = self._stream_req_seq
@@ -500,7 +503,7 @@ class PlayerBar(ft.Container):
             return False
         url = str(info.get("url") or "")
         if not url:
-            err = str(info.get("error") or "No se pudo resolver el audio")
+            err = str(info.get("error") or t("player.bar.stream_resolve_failed"))
             notify(self._page_ref, err, kind="error")
             return False
         return self.play_stream(url, track, info)
@@ -508,7 +511,7 @@ class PlayerBar(ft.Container):
     def play_file(self, path: str, track: Track | None = None) -> bool:
         playable = build_playable_track(path, track)
         if playable is None:
-            notify(self._page_ref, "El archivo de audio no está disponible", kind="error")
+            notify(self._page_ref, t("player.bar.file_unavailable"), kind="error")
             return False
         self.queue.enqueue(playable, play_now=True)
         self._load_and_play_current()
@@ -517,7 +520,7 @@ class PlayerBar(ft.Container):
     def enqueue_file(self, path: str, track: Track | None = None, *, play_now: bool = False) -> bool:
         playable = build_playable_track(path, track)
         if playable is None:
-            notify(self._page_ref, "El archivo de audio no está disponible", kind="error")
+            notify(self._page_ref, t("player.bar.file_unavailable"), kind="error")
             return False
         was_empty = self.queue.current is None
         self.queue.enqueue(playable, play_now=play_now or was_empty)
@@ -544,7 +547,7 @@ class PlayerBar(ft.Container):
             if pt is not None:
                 playables.append(pt)
         if not playables:
-            notify(self._page_ref, "No hay archivos locales reproducibles", kind="error")
+            notify(self._page_ref, t("player.bar.no_playable_local_files"), kind="error")
             return 0
         self.queue.set_tracks(playables, start_index=start_index)
         self._load_and_play_current()
@@ -578,7 +581,7 @@ class PlayerBar(ft.Container):
                 start_pos = len(playables)
             playables.append(pt)
         if not playables:
-            notify(self._page_ref, "No hay pistas reproducibles", kind="error")
+            notify(self._page_ref, t("player.bar.no_playable_tracks"), kind="error")
             return 0
         self.queue.set_tracks(playables, start_index=start_pos)
         self._load_and_play_current()
@@ -590,7 +593,7 @@ class PlayerBar(ft.Container):
             include_remote = bool(getattr(settings_store, "get_stream_without_download", lambda: True)())
         playable = build_playable_for_track(track, include_remote=include_remote)
         if playable is None:
-            notify(self._page_ref, "La pista no está disponible para reproducir", kind="error")
+            notify(self._page_ref, t("player.bar.track_unavailable"), kind="error")
             return False
         was_empty = self.queue.current is None
         self.queue.enqueue(playable, play_now=was_empty)
@@ -607,7 +610,7 @@ class PlayerBar(ft.Container):
             include_remote = bool(getattr(settings_store, "get_stream_without_download", lambda: True)())
         playable = build_playable_for_track(track, include_remote=include_remote)
         if playable is None:
-            notify(self._page_ref, "La pista no está disponible para reproducir", kind="error")
+            notify(self._page_ref, t("player.bar.track_unavailable"), kind="error")
             return False
         was_empty = self.queue.current is None
         if was_empty:
@@ -1059,12 +1062,12 @@ class PlayerBar(ft.Container):
             return
         url = str(info.get("url") or "")
         if not url:
-            err = str(info.get("error") or "No se pudo resolver el audio")
+            err = str(info.get("error") or t("player.bar.stream_resolve_failed"))
             self._skip_unresolvable(f"{item.track.name}: {err}")
             return
         fresh = build_stream_playable_track(url, item.track, info)
         if fresh is None:
-            self._skip_unresolvable(f"{item.track.name}: URL de streaming inválida")
+            self._skip_unresolvable(f"{item.track.name}: {t('player.bar.stream_invalid_url')}")
             return
         self._stream_fail_streak = 0
         idx = self.queue._find_track_index(item)
@@ -1107,7 +1110,7 @@ class PlayerBar(ft.Container):
                 self._audio_state = fta.AudioState.STOPPED
                 self._sync_ui()
                 try:
-                    self._artist_txt.value = "Resolviendo audio…"
+                    self._artist_txt.value = t("player.bar.resolving_audio")
                     safe_update(self._artist_txt)
                 except Exception:
                     pass
@@ -1119,7 +1122,11 @@ class PlayerBar(ft.Container):
             src = self._playable_src(cur)
             if src:
                 break
-            notify(self._page_ref, f"Archivo no encontrado: {os.path.basename(cur.path)}", kind="error")
+            notify(
+                self._page_ref,
+                t("player.bar.file_not_found", filename=os.path.basename(cur.path)),
+                kind="error",
+            )
             if self.queue.repeat == RepeatMode.ONE or self.queue.pos in visited_positions:
                 self._stop_playback()
                 return
@@ -1911,7 +1918,7 @@ class PlayerBar(ft.Container):
             tr = cur.track
             is_stream = bool(getattr(cur, "is_stream", False))
             title = tr.name or os.path.basename(cur.path)
-            fallback_artist = "Artista desconocido" if is_stream else "Archivo local"
+            fallback_artist = t("player.common.unknown_artist") if is_stream else t("player.common.local_file")
             artist = tr.artist or fallback_artist
             self._title_txt.value = title
             self._title_txt.font_family = font_family_for(title, "bold")
@@ -1934,9 +1941,9 @@ class PlayerBar(ft.Container):
             if self._duration_ms <= 0 and cur.duration_ms > 0:
                 self._duration_ms = cur.duration_ms
         else:
-            self._title_txt.value = "Sin reproducción"
+            self._title_txt.value = t("player.bar.no_playback")
             self._title_txt.font_family = FONT_HEADLINE_BOLD
-            self._artist_txt.value = "Selecciona una pista descargada"
+            self._artist_txt.value = t("player.bar.select_downloaded_track")
             self._artist_txt.font_family = FONT_TEXT
             if self._last_thumb_url != "":
                 self._last_thumb_url = ""
@@ -1946,7 +1953,7 @@ class PlayerBar(ft.Container):
             if self._ambient_loaded_url is not None or self._ambient_playing is not False:
                 self._refresh_bar_ambient("", has_track=False, playing=False)
             self._badge_txt.value = "—"
-            self._badge_box.tooltip = "Formato real del archivo"
+            self._badge_box.tooltip = t("player.bar.format_tooltip")
             self._badge_box.visible = False
 
         self._play_btn.icon_text.value = PIcons.PAUSE if playing else PIcons.PLAY
@@ -1963,24 +1970,24 @@ class PlayerBar(ft.Container):
             FONT_PHOSPHOR_FILL if self.queue.shuffle else FONT_PHOSPHOR
         )
         self._shuffle_btn.tooltip = (
-            "Aleatorio: activado" if self.queue.shuffle else "Aleatorio: desactivado"
+            t("player.bar.shuffle_on") if self.queue.shuffle else t("player.bar.shuffle_off")
         )
 
         if self.queue.repeat == RepeatMode.ONE:
             self._repeat_btn.icon_text.value = PIcons.REPEAT_ONCE
             self._repeat_btn.icon_text.font_family = FONT_PHOSPHOR_FILL
             self._repeat_btn.icon_text.color = ACCENT
-            self._repeat_btn.tooltip = "Repetir: esta canción"
+            self._repeat_btn.tooltip = t("player.bar.repeat_one")
         elif self.queue.repeat == RepeatMode.ALL:
             self._repeat_btn.icon_text.value = PIcons.REPEAT
             self._repeat_btn.icon_text.font_family = FONT_PHOSPHOR_FILL
             self._repeat_btn.icon_text.color = ACCENT
-            self._repeat_btn.tooltip = "Repetir: toda la cola"
+            self._repeat_btn.tooltip = t("player.bar.repeat_all")
         else:
             self._repeat_btn.icon_text.value = PIcons.REPEAT
             self._repeat_btn.icon_text.font_family = FONT_PHOSPHOR
             self._repeat_btn.icon_text.color = TEXT_MUTED
-            self._repeat_btn.tooltip = "Repetir: desactivado"
+            self._repeat_btn.tooltip = t("player.bar.repeat_off")
 
         self._queue_count_txt.value = str(len(self.queue.order))
         is_fav = self._is_current_favorite()
@@ -1990,7 +1997,7 @@ class PlayerBar(ft.Container):
                 FONT_PHOSPHOR_FILL if is_fav else FONT_PHOSPHOR
             )
             self._fav_btn.tooltip = (
-                "Quitar de Favoritos" if is_fav else "Añadir a Favoritos"
+                t("player.bar.favorite_remove") if is_fav else t("player.bar.favorite_add")
             )
         self._sync_volume_icon()
         disc = getattr(self, "_disc_peek", None)

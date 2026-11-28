@@ -20,6 +20,7 @@ from typing import Any
 
 import flet as ft
 
+from core.i18n import t, tn
 from core.playback import PlayableTrack
 from services import settings_store
 from ui.theme.fonts import (
@@ -53,14 +54,14 @@ _TAB_COLA = "cola"
 _TAB_LETRA = "letra"
 _VALID_TABS = (_TAB_COLA, _TAB_LETRA)
 _TAB_SPECS = (
-    (_TAB_COLA, "Cola", PIcons.QUEUE),
-    (_TAB_LETRA, "Letra", PIcons.MUSIC_NOTES),
+    (_TAB_COLA, "player.tabs.queue", PIcons.QUEUE),
+    (_TAB_LETRA, "player.tabs.lyrics", PIcons.MUSIC_NOTES),
 )
 _SOURCE_LABELS = {
-    "local_lrc": "Archivo .lrc",
-    "embedded": "Etiqueta embebida",
-    "cache": "Caché local",
-    "lrclib": "LRCLIB",
+    "local_lrc": "player.lyrics.source_local_lrc",
+    "embedded": "player.lyrics.source_embedded",
+    "cache": "player.lyrics.source_cache",
+    "lrclib": "player.lyrics.source_lrclib",
 }
 
 
@@ -145,7 +146,7 @@ def build_queue_row(
     """Fila reutilizable de la cola de reproducción (panel D26 y escena)."""
     tr = item.track
     title = tr.name or os.path.basename(item.path)
-    artist = tr.artist or "Archivo local"
+    artist = tr.artist or t("player.common.local_file")
     ext_badge = (item.container or "AUDIO").upper()
     stable_key = f"qrow_{id(item)}_{item.path}"
 
@@ -174,7 +175,7 @@ def build_queue_row(
         height=26,
         border_radius=RADIUS_SHARP,
         alignment=ft.Alignment.CENTER,
-        tooltip="Reproducir esta pista",
+        tooltip=t("player.queue.play_track"),
         on_click=lambda _e, pos=queue_pos: player_bar.select_queue_index(pos),
         content=lead_icon,
     )
@@ -238,7 +239,7 @@ def build_queue_row(
         size=14,
         icon_color=DECOR_LINE,
         hover_color_icon=ACCENT,
-        tooltip="Quitar de la cola",
+        tooltip=t("player.queue.remove_track"),
         on_click=lambda _e, pos=queue_pos: player_bar.remove_queue_index(pos),
         width=24,
         height=24,
@@ -306,7 +307,7 @@ class LyricsPane(ft.Container):
             padding=ft.Padding.symmetric(horizontal=16),
         )
         self._source_txt = app_text(
-            "Fuente · —",
+            t("player.lyrics.source_prefix", source="—"),
             size=FS_META,
             color=TEXT_MUTED,
             font_family=mono_family("light"),
@@ -490,7 +491,7 @@ class LyricsPane(ft.Container):
             except Exception as exc:
                 if gen != self._fetch_gen:
                     return
-                self._error_msg = str(exc) or "Error consultando letras."
+                self._error_msg = str(exc) or t("player.lyrics.fetch_error")
                 self._render_state("error")
                 return
 
@@ -553,24 +554,40 @@ class LyricsPane(ft.Container):
         action_label: str | None = None
         on_action = None
         if kind == "empty":
-            icon, title, sub = PIcons.MUSIC_NOTES, "Sin reproducción", "Reproduce una pista para ver su letra."
+            icon, title, sub = (
+                PIcons.MUSIC_NOTES,
+                t("player.bar.no_playback"),
+                t("player.lyrics.empty_subtitle"),
+            )
         elif kind == "disabled":
-            icon, title, sub = PIcons.MUSIC_NOTES, "Letras desactivadas", "Actívalas en Configuración → Reproducción."
+            icon, title, sub = (
+                PIcons.MUSIC_NOTES,
+                t("player.lyrics.disabled_title"),
+                t("player.lyrics.disabled_subtitle"),
+            )
         elif kind == "loading":
-            icon, title, sub = PIcons.ARROWS_CLOCKWISE, "Buscando letra…", "Consultando archivo local y proveedor."
+            icon, title, sub = (
+                PIcons.ARROWS_CLOCKWISE,
+                t("player.lyrics.loading_title"),
+                t("player.lyrics.loading_subtitle"),
+            )
         elif kind == "instrumental":
-            icon, title, sub = PIcons.DISC, "Instrumental", "Esta pista está marcada como instrumental."
+            icon, title, sub = (
+                PIcons.DISC,
+                t("player.lyrics.instrumental_title"),
+                t("player.lyrics.instrumental_subtitle"),
+            )
         elif kind == "error":
             icon = PIcons.WARNING_CIRCLE
-            title = "Error de conexión"
-            sub = self._error_msg or "No se pudo consultar el proveedor de letras. Revisa tu red."
-            action_label = "Reintentar"
+            title = t("player.lyrics.error_title")
+            sub = self._error_msg or t("player.lyrics.error_subtitle")
+            action_label = t("player.lyrics.retry")
             on_action = lambda _e: self.refresh_track(force_reload=True)
         else:
             icon = PIcons.MUSIC_NOTES
-            title = "Sin letra disponible"
-            sub = "Ni el archivo ni el proveedor tienen letra para esta pista."
-            action_label = "Reintentar"
+            title = t("player.lyrics.none_title")
+            sub = t("player.lyrics.none_subtitle")
+            action_label = t("player.lyrics.retry")
             on_action = lambda _e: self.refresh_track(force_reload=True)
 
         self._state_box.content = ft.Container(
@@ -605,7 +622,12 @@ class LyricsPane(ft.Container):
         ]
         self._scroll_col.visible = True
         self._state_box.visible = False
-        self._source_txt.value = f"Fuente · {_SOURCE_LABELS.get(source, source or 'Local')}"
+        source_label = (
+            t(_SOURCE_LABELS[source])
+            if source in _SOURCE_LABELS
+            else (source or t("player.lyrics.source_local"))
+        )
+        self._source_txt.value = t("player.lyrics.source_prefix", source=source_label)
         self._footer.visible = True
         self._safe_update()
 
@@ -647,7 +669,12 @@ class LyricsPane(ft.Container):
         self._scroll_col.controls = controls
         self._scroll_col.visible = True
         self._state_box.visible = False
-        self._source_txt.value = f"Fuente · {_SOURCE_LABELS.get(source, source or 'Sincronizada')}"
+        source_label = (
+            t(_SOURCE_LABELS[source])
+            if source in _SOURCE_LABELS
+            else (source or t("player.lyrics.source_synced"))
+        )
+        self._source_txt.value = t("player.lyrics.source_prefix", source=source_label)
         self._footer.visible = True
         self._safe_update()
 
@@ -791,10 +818,13 @@ class PlayerQueuePanel(ft.Container):
         self._open_gen: int = 0
 
         self._count_txt = app_text(
-            "0 pistas", size=11, color=TEXT_MUTED, font_family=FONT_TEXT
+            tn("player.queue.track_count_one", "player.queue.track_count_other", 0),
+            size=11,
+            color=TEXT_MUTED,
+            font_family=FONT_TEXT,
         )
         self._clear_btn = _ghost_btn(
-            "Limpiar",
+            t("player.queue.clear"),
             PIcons.TRASH,
             lambda _e: self.player_bar.clear_queue(),
             height=30,
@@ -803,13 +833,16 @@ class PlayerQueuePanel(ft.Container):
             PIcons.X,
             size=16,
             icon_color=TEXT_MUTED,
-            tooltip="Cerrar panel",
+            tooltip=t("player.queue.close_panel"),
             on_click=lambda _e: self.set_open(False),
             width=30,
             height=30,
         )
 
-        self._tab_items = [(_TAB_COLA, "Cola"), (_TAB_LETRA, "Letra")]
+        self._tab_items = [
+            (_TAB_COLA, t("player.tabs.queue")),
+            (_TAB_LETRA, t("player.tabs.lyrics")),
+        ]
         self._tab_bar = ft.Container(
             expand=True,
             content=tab_underline(self._tab_items, self._active_tab, self.set_tab),
@@ -821,7 +854,7 @@ class PlayerQueuePanel(ft.Container):
         self._now_playing_slot = ft.Container()
         self._now_playing_wrap = ft.Column(
             controls=[
-                section_label("REPRODUCIENDO"),
+                section_label(t("player.queue.section_now_playing")),
                 self._now_playing_slot,
             ],
             spacing=SPACE_1,
@@ -830,7 +863,10 @@ class PlayerQueuePanel(ft.Container):
         )
 
         self._section_toggle = app_segmented_toggle(
-            [("up_next", "A continuación"), ("history", "Historial")],
+            [
+                ("up_next", t("player.queue.tab_up_next")),
+                ("history", t("player.queue.tab_history")),
+            ],
             self._queue_section,
             on_change=self._on_queue_section_change,
             height=30,
@@ -877,8 +913,8 @@ class PlayerQueuePanel(ft.Container):
             padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_4),
             content=empty_state(
                 PIcons.QUEUE,
-                "Cola vacía",
-                "Reproduce una pista desde Descargas o Biblioteca Local.",
+                t("player.queue.empty_title"),
+                t("player.queue.empty_subtitle"),
             ),
         )
 
@@ -888,7 +924,7 @@ class PlayerQueuePanel(ft.Container):
                     controls=[
                         ft.Column(
                             controls=[
-                                section_label("COLA DE REPRODUCCIÓN"),
+                                section_label(t("player.queue.section_queue")),
                                 self._count_txt,
                             ],
                             spacing=SPACE_1,
@@ -1080,7 +1116,11 @@ class PlayerQueuePanel(ft.Container):
         if cur is not None and not (0 <= cur_pos < len(items) and items[cur_pos] is cur):
             cur_pos = next((i for i, pt in enumerate(items) if pt is cur), -1)
 
-        self._count_txt.value = f"{len(items)} {'pista' if len(items) == 1 else 'pistas'}"
+        self._count_txt.value = tn(
+            "player.queue.track_count_one",
+            "player.queue.track_count_other",
+            len(items),
+        )
         self._clear_btn.disabled = not items
 
         if not items:
@@ -1132,12 +1172,12 @@ class PlayerQueuePanel(ft.Container):
             if show_history:
                 self._list_view.visible = False
                 self._history_list.visible = bool(history_rows)
-                self._section_empty_txt.value = "Aún no hay pistas anteriores en esta sesión."
+                self._section_empty_txt.value = t("player.queue.empty_history")
                 self._section_empty_box.visible = not history_rows
             else:
                 self._history_list.visible = False
                 self._list_view.visible = bool(up_next)
-                self._section_empty_txt.value = "No hay más pistas a continuación."
+                self._section_empty_txt.value = t("player.queue.empty_up_next")
                 self._section_empty_box.visible = not up_next
 
         self._letra_view.refresh_track()

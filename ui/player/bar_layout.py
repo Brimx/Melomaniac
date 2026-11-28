@@ -10,6 +10,7 @@ from typing import Callable
 import flet as ft
 import flet.canvas as cv
 
+from core.i18n import t
 from ui.components.song_row import _thumb_content_for
 from ui.components.widgets import app_text, is_mounted, safe_update
 from ui.theme.fonts import FONT_HEADLINE_BOLD, FONT_TEXT, mono_family
@@ -344,7 +345,7 @@ def _build_now_playing_section(bar) -> tuple[ft.Stack, ft.Container]:
         border_radius=RADIUS_NONE,
         alignment=ft.Alignment.CENTER,
         ink=True,
-        tooltip="Abrir escena Reproduciendo",
+        tooltip=t("player.bar.open_scene"),
         animate=ft.Animation(MOTION_HOVER_MS, ft.AnimationCurve.EASE_OUT),
         on_click=lambda _e: bar.open_now_playing_scene(),
         on_hover=_on_thumb_hover,
@@ -358,7 +359,7 @@ def _build_now_playing_section(bar) -> tuple[ft.Stack, ft.Container]:
 
     # [título/artista]
     bar._title_txt = app_text(
-        "Sin reproducción",
+        t("player.bar.no_playback"),
         size=12,
         color=TEXT_PRIMARY,
         font_family=FONT_HEADLINE_BOLD,
@@ -366,7 +367,7 @@ def _build_now_playing_section(bar) -> tuple[ft.Stack, ft.Container]:
         overflow=ft.TextOverflow.ELLIPSIS,
     )
     bar._artist_txt = app_text(
-        "Selecciona una pista descargada",
+        t("player.bar.select_downloaded_track"),
         size=11,
         color=TEXT_MUTED,
         font_family=FONT_TEXT,
@@ -387,7 +388,7 @@ def _build_now_playing_section(bar) -> tuple[ft.Stack, ft.Container]:
         glyph=PIcons.HEART,
         size=16,
         icon_color=TEXT_MUTED,
-        tooltip="Añadir a Favoritos",
+        tooltip=t("player.bar.favorite_add"),
         on_click=bar._on_favorite_click,
         width=28,
         height=28,
@@ -406,7 +407,7 @@ def _build_now_playing_section(bar) -> tuple[ft.Stack, ft.Container]:
         border_radius=RADIUS_NONE,
         padding=ft.Padding.symmetric(horizontal=SPACE_2, vertical=SPACE_1),
         content=bar._badge_txt,
-        tooltip="Formato real del archivo",
+        tooltip=t("player.bar.format_tooltip"),
         visible=False,
     )
 
@@ -542,7 +543,7 @@ def _build_transport_and_progress_section(bar, *, default_track_width: float = 2
         glyph=PIcons.SHUFFLE,
         size=16,
         icon_color=TEXT_MUTED,
-        tooltip="Aleatorio",
+        tooltip=t("player.bar.shuffle"),
         on_click=bar._on_shuffle_click,
         width=28,
         height=28,
@@ -551,7 +552,7 @@ def _build_transport_and_progress_section(bar, *, default_track_width: float = 2
         glyph=PIcons.SKIP_BACK,
         size=16,
         icon_color=TEXT_PRIMARY,
-        tooltip="Anterior (o reiniciar si > 3 s)",
+        tooltip=t("player.bar.previous_or_restart"),
         on_click=bar._on_prev_click,
         width=28,
         height=28,
@@ -563,7 +564,7 @@ def _build_transport_and_progress_section(bar, *, default_track_width: float = 2
         icon_color=ACCENT,
         hover_color_icon=ACCENT,
         hover_scale=1.12,
-        tooltip="Reproducir / Pausar",
+        tooltip=t("player.bar.play_pause"),
         on_click=bar._on_play_pause_click,
         width=32,
         height=32,
@@ -572,7 +573,7 @@ def _build_transport_and_progress_section(bar, *, default_track_width: float = 2
         glyph=PIcons.SKIP_FORWARD,
         size=16,
         icon_color=TEXT_PRIMARY,
-        tooltip="Siguiente",
+        tooltip=t("player.bar.next"),
         on_click=bar._on_next_click,
         width=28,
         height=28,
@@ -581,7 +582,7 @@ def _build_transport_and_progress_section(bar, *, default_track_width: float = 2
         glyph=PIcons.REPEAT,
         size=16,
         icon_color=TEXT_MUTED,
-        tooltip="Repetir: desactivado",
+        tooltip=t("player.bar.repeat_off"),
         on_click=bar._on_repeat_click,
         width=28,
         height=28,
@@ -780,7 +781,7 @@ class NeoVolumeFader(ft.Container):
 
     @staticmethod
     def _fmt_tooltip(val: float) -> str:
-        return f"Volumen: {int(round(val * 100))}%"
+        return t("player.bar.volume_tooltip", percent=int(round(val * 100)))
 
     @property
     def value(self) -> float:
@@ -843,7 +844,7 @@ def _build_volume_and_queue_section(bar) -> ft.Row:
         glyph=PIcons.SPEAKER_HIGH,
         size=18,
         icon_color=TEXT_MUTED,
-        tooltip="Silenciar / Activar sonido",
+        tooltip=t("player.bar.mute_toggle"),
         on_click=bar._on_mute_click,
         width=32,
         height=32,
@@ -866,7 +867,7 @@ def _build_volume_and_queue_section(bar) -> ft.Row:
         glyph=PIcons.MUSIC_NOTES,
         size=18,
         icon_color=TEXT_MUTED,
-        tooltip="Letra",
+        tooltip=t("player.bar.lyrics"),
         on_click=lambda _e: bar._open_lyrics_panel(),
         width=32,
         height=32,
@@ -892,7 +893,7 @@ def _build_volume_and_queue_section(bar) -> ft.Row:
         padding=ft.Padding.symmetric(horizontal=SPACE_2, vertical=SPACE_0),
         height=32,
         alignment=ft.Alignment.CENTER,
-        tooltip="Mostrar / ocultar cola de reproducción",
+        tooltip=t("player.bar.queue_toggle"),
         animate=ft.Animation(MOTION_HOVER_MS, ft.AnimationCurve.EASE_OUT),
         on_click=lambda _e: bar._on_toggle_queue() if bar._on_toggle_queue else None,
         on_hover=_on_queue_hover,
