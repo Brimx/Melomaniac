@@ -1000,10 +1000,10 @@ class NowPlayingScene(ft.Container):
         self._apply_right_panel()
 
     def _apply_right_panel(self) -> None:
-        """Muestra u oculta el panel derecho (Letra/Cola) con barrido de ancho.
+        """Despliega el panel derecho (Letra/Cola) con un barrido de ancho.
 
-        Igual que la cola de la barra: se monta en ancho 0 y se revela en el
-        frame siguiente para que el motor interpole 0 → ``_RIGHT_COL_W``.
+        Solo se anima la apertura: al cerrar se oculta de golpe, para que el
+        despliegue no compita con un cierre a medias ni con el resto de updates.
         """
         show = self._show_right_setting
         reduce = self._reduce_motion_setting
@@ -1017,48 +1017,38 @@ class NowPlayingScene(ft.Container):
         )
         safe_update(self._right_toggle_btn)
 
+        if not show:
+            col.animate_size = None
+            col.animate_opacity = None
+            col.width = 0
+            col.opacity = 0.0
+            col.visible = False
+            safe_update(col)
+            return
+
+        if col.visible and col.width == _RIGHT_COL_W:
+            return
+
         col.animate_size = None if reduce else ft.Animation(
             MOTION_PANEL_MS, ft.AnimationCurve.EASE_IN_OUT
         )
         col.animate_opacity = None if reduce else ft.Animation(
             MOTION_ENTER_MS, ft.AnimationCurve.EASE_OUT
         )
-
-        if show:
-            if col.visible and col.width == _RIGHT_COL_W:
-                return
-            col.width = _RIGHT_COL_W if reduce else 0
-            col.opacity = 1.0 if reduce else 0.0
-            col.visible = True
-            safe_update(col)
-            if reduce:
-                return
-            run_task = getattr(self._page_ref, "run_task", None)
-            if callable(run_task):
-                try:
-                    run_task(self._reveal_right_panel, gen)
-                    return
-                except Exception:
-                    pass
-            self._reveal_right_panel_now()
-            return
-
-        if not col.visible:
-            return
-        col.width = 0
-        col.opacity = 0.0
+        col.width = _RIGHT_COL_W if reduce else 0
+        col.opacity = 1.0 if reduce else 0.0
+        col.visible = True
         safe_update(col)
         if reduce:
-            self._hide_right_panel_now()
             return
         run_task = getattr(self._page_ref, "run_task", None)
         if callable(run_task):
             try:
-                run_task(self._finish_right_panel_close, gen)
+                run_task(self._reveal_right_panel, gen)
                 return
             except Exception:
                 pass
-        self._hide_right_panel_now()
+        self._reveal_right_panel_now()
 
     def _reveal_right_panel_now(self) -> None:
         self._right_col.width = _RIGHT_COL_W
@@ -1070,16 +1060,6 @@ class NowPlayingScene(ft.Container):
         if gen != self._right_gen or not self._show_right_setting:
             return
         self._reveal_right_panel_now()
-
-    def _hide_right_panel_now(self) -> None:
-        self._right_col.visible = False
-        safe_update(self._right_col)
-
-    async def _finish_right_panel_close(self, gen: int) -> None:
-        await asyncio.sleep(MOTION_PANEL_MS / 1000)
-        if gen != self._right_gen or self._show_right_setting:
-            return
-        self._hide_right_panel_now()
 
     def _apply_ambient_pair(self, pair: tuple[str, str] | None) -> None:
         self._amb_active_pair = pair
