@@ -66,14 +66,14 @@ from ui.theme.tokens import (
 
 # Orden canónico de las 8 secciones de Config.
 CONFIG_SECTIONS: tuple[tuple[str, str, str, str], ...] = (
-    ("conexiones", "01", "Conexiones", PIcons.LINK),
-    ("reproduccion", "02", "Reproducción", PIcons.PLAY),
-    ("descargas", "03", "Descargas", PIcons.DOWNLOAD_SIMPLE),
-    ("biblioteca", "04", "Biblioteca", PIcons.BOOKS),
-    ("accesibilidad", "05", "Accesibilidad", PIcons.EYE),
-    ("apariencia", "06", "Apariencia", PIcons.SPARKLE),
-    ("datos", "07", "Datos", PIcons.FLOPPY_DISK),
-    ("acerca", "08", "Acerca de", PIcons.INFO),
+    ("conexiones", "01", "config.section.connections", PIcons.LINK),
+    ("reproduccion", "02", "config.section.playback", PIcons.PLAY),
+    ("descargas", "03", "config.section.downloads", PIcons.DOWNLOAD_SIMPLE),
+    ("biblioteca", "04", "config.section.library", PIcons.BOOKS),
+    ("accesibilidad", "05", "config.section.accessibility", PIcons.EYE),
+    ("apariencia", "06", "config.section.appearance", PIcons.SPARKLE),
+    ("datos", "07", "config.section.data", PIcons.FLOPPY_DISK),
+    ("acerca", "08", "config.section.about", PIcons.INFO),
 )
 
 def _swatch(*codes: str) -> tuple[str, ...]:
@@ -84,8 +84,8 @@ def _swatch(*codes: str) -> tuple[str, ...]:
 THEMES: tuple[dict[str, Any], ...] = (
     {
         "id": "sala",
-        "name": "Sala de escucha",
-        "note": "Índigo sobre negro. El original.",
+        "name": "config.theme.sala.name",
+        "note": "config.theme.sala.note",
         "sw": (
             _BASE_THEME_TOKENS["BG_DEEP"],
             _BASE_THEME_TOKENS["BG_LIST"],
@@ -95,38 +95,38 @@ THEMES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "bermellon",
-        "name": "Bermellón",
-        "note": "Sello rojo sobre tinta cálida.",
+        "name": "config.theme.bermellon.name",
+        "note": "config.theme.bermellon.note",
         "sw": _swatch("FF0A0605", "FF201714", "FFF0614E", "FFFBF1EC"),
     },
     {
         "id": "matcha",
-        "name": "Matcha",
-        "note": "Verde té sobre negro bosque.",
+        "name": "config.theme.matcha.name",
+        "note": "config.theme.matcha.note",
         "sw": _swatch("FF040806", "FF15211A", "FF7CCB8C", "FFF0F8F2"),
     },
     {
         "id": "valvula",
-        "name": "Válvula",
-        "note": "Ámbar de amplificador a válvulas.",
+        "name": "config.theme.valvula.name",
+        "note": "config.theme.valvula.note",
         "sw": _swatch("FF090603", "FF21160C", "FFF2A93B", "FFFFF6E8"),
     },
     {
         "id": "glicina",
-        "name": "Glicina",
-        "note": "Violeta suave sobre noche.",
+        "name": "config.theme.glicina.name",
+        "note": "config.theme.glicina.note",
         "sw": _swatch("FF06040A", "FF1C1529", "FFA78BFA", "FFF5F1FF"),
     },
     {
         "id": "hielo",
-        "name": "Hielo",
-        "note": "Cian frío sobre pizarra.",
+        "name": "config.theme.hielo.name",
+        "note": "config.theme.hielo.note",
         "sw": _swatch("FF03080A", "FF12222B", "FF5CC8D7", "FFEEF9FC"),
     },
     {
         "id": "washi",
-        "name": "Washi",
-        "note": "Tema claro: tinta índigo sobre papel.",
+        "name": "config.theme.washi.name",
+        "note": "config.theme.washi.note",
         "sw": _swatch("FFF6F1E6", "FFF1EBDC", "FF2F5D8A", "FF1B1814"),
     },
 )
@@ -182,7 +182,7 @@ def cfg_row(
         left.append(app_text(desc, size=11, color=TEXT_MUTED, font_family=FONT_TEXT))
     if reason:
         left.append(
-            app_text(f"No disponible: {reason}", size=FS_META, color=WARNING, font_family=FONT_TEXT)
+            app_text(t("config.row.unavailable", reason=reason), size=FS_META, color=WARNING, font_family=FONT_TEXT)
         )
     row_controls: list[ft.Control] = [
         ft.Column(controls=left, spacing=SPACE_1, expand=True),
@@ -230,15 +230,15 @@ def build_conexiones_section(view: Any) -> list[ft.Control]:
 
     for plat in PLATFORM_ORDER:
         badge_host = ft.Container()
-        meta_text = app_text("Comprobando sesión…", size=11, color=TEXT_MUTED, font_family=mono_family("light"))
+        meta_text = app_text(t("config.connections.checking"), size=11, color=TEXT_MUTED, font_family=mono_family("light"))
         spinner = ft.ProgressRing(width=14, height=14, stroke_width=2, color=ACCENT, visible=False)
         verify_btn = _ghost_btn(
-            "Verificar", PIcons.ARROWS_CLOCKWISE,
+            t("config.connections.btn.verify"), PIcons.ARROWS_CLOCKWISE,
             lambda _e, p=plat: view._on_verify_platform(p),
             width=120, height=34,
         )
         wizard_btn = _ghost_btn(
-            "Asistente", PIcons.KEY,
+            t("config.connections.btn.wizard"), PIcons.KEY,
             lambda _e, p=plat: view._on_open_platform_wizard(p),
             width=120, height=34,
         )
@@ -286,7 +286,7 @@ def build_conexiones_section(view: Any) -> list[ft.Control]:
     view._browser_dd = organize_dropdown(
         view._browser_dropdown_options(),
         settings_store.get_preferred_browser() or "__auto__",
-        "Navegador preferido",
+        t("config.connections.browser.preferred_label"),
         width=230,
     )
     view._browser_dd.on_select = view._on_preferred_browser_change
@@ -296,20 +296,20 @@ def build_conexiones_section(view: Any) -> list[ft.Control]:
     )
 
     browser_card = cfg_card(
-        "Navegador de origen",
-        "La sesión se lee en memoria; nunca se guarda ni se muestra.",
+        t("config.connections.browser.card_title"),
+        t("config.connections.browser.card_subtitle"),
         [
             cfg_row(
-                "Navegador preferido",
-                "Firefox con copia en RAM; Chromium vía yt-dlp.",
+                t("config.connections.browser.preferred_label"),
+                t("config.connections.browser.preferred_desc"),
                 view._browser_dd,
             ),
             view._browser_note,
             cfg_row(
-                "Asistente de credenciales",
-                "Para sesiones que no se pueden leer automáticamente del navegador.",
+                t("config.connections.credentials.label"),
+                t("config.connections.credentials.desc"),
                 _ghost_btn(
-                    "Abrir asistente", PIcons.SLIDERS_HORIZONTAL,
+                    t("config.connections.credentials.btn"), PIcons.SLIDERS_HORIZONTAL,
                     lambda _e: view._on_open_platform_wizard(None),
                     width=160, height=34,
                 ),
@@ -329,7 +329,11 @@ def build_reproduccion_section(view: Any) -> list[ft.Control]:
         on_change=lambda e: view._persist_bool(settings_store.set_lyrics_enabled, e.control.value),
     )
     prov_seg = app_segmented_control(
-        [("lrclib", "LRCLIB"), ("local", "Solo local"), ("off", "Apagado")],
+        [
+            ("lrclib", "LRCLIB"),
+            ("local", t("config.playback.lyrics_provider.local")),
+            ("off", t("config.playback.lyrics_provider.off")),
+        ],
         settings_store.get_lyrics_provider(),
         on_change=view._on_lyrics_provider_change,
     )
@@ -356,44 +360,44 @@ def build_reproduccion_section(view: Any) -> list[ft.Control]:
     )
 
     escena_card = cfg_card(
-        "Escena",
-        "Vista ampliada al pulsar la miniatura o el botón de ampliar.",
+        t("config.playback.scene.card_title"),
+        t("config.playback.scene.card_subtitle"),
         [
             cfg_row(
-                "Letras sincronizadas",
-                "Usa la letra del archivo o la del proveedor, si existe.",
+                t("config.playback.scene.lyrics_label"),
+                t("config.playback.scene.lyrics_desc"),
                 lyrics_sw,
             ),
             cfg_row(
-                "Proveedor de letras",
-                "LRCLIB consulta la red y cachea en config/lyrics/; Solo local lee .lrc y tags.",
+                t("config.playback.scene.lyrics_provider_label"),
+                t("config.playback.scene.lyrics_provider_desc"),
                 prov_seg,
             ),
             cfg_row(
-                "Mostrar el disco",
-                "El vinilo asoma sobre la portada y gira solo al reproducir.",
+                t("config.playback.scene.show_disc_label"),
+                t("config.playback.scene.show_disc_desc"),
                 disc_sw,
             ),
             cfg_row(
-                "Fondo ambiental",
-                "Tinte tomado de la portada, sin blur por fotograma.",
+                t("config.playback.scene.ambient_bg_label"),
+                t("config.playback.scene.ambient_bg_desc"),
                 amb_sw,
             ),
         ],
     )
 
     audio_card = cfg_card(
-        "Audio",
+        t("config.playback.audio.card_title"),
         "",
         [
             cfg_row(
-                "Volumen de reproducción",
-                "Ajusta en vivo el nivel de salida del reproductor integrado.",
+                t("config.playback.audio.volume_label"),
+                t("config.playback.audio.volume_desc"),
                 ft.Row(controls=[vol_slider, view._vol_label], spacing=SPACE_2, vertical_alignment=ft.CrossAxisAlignment.CENTER),
             ),
             cfg_row(
-                "Reproducir sin descargar",
-                "Escucha una pista de plataforma resolviéndola en YouTube; no guarda nada.",
+                t("config.playback.audio.stream_label"),
+                t("config.playback.audio.stream_desc"),
                 app_switch(
                     value=settings_store.get_stream_without_download(),
                     on_change=lambda e: view._persist_bool(
@@ -402,12 +406,12 @@ def build_reproduccion_section(view: Any) -> list[ft.Control]:
                 ),
             ),
             cfg_row(
-                "Fundido entre pistas",
-                "Suaviza la entrada de cada pista ajustando el volumen gradualmente.",
+                t("config.playback.audio.fade_label"),
+                t("config.playback.audio.fade_desc"),
                 organize_dropdown(
-                    [("0", "Desactivado"), ("1", "1 s"), ("2", "2 s"), ("3", "3 s")],
+                    [("0", t("config.playback.fade.off")), ("1", "1 s"), ("2", "2 s"), ("3", "3 s")],
                     str(settings_store.get_fade_seconds()),
-                    "Fundido",
+                    t("config.playback.audio.fade_dropdown_label"),
                     width=160,
                     on_select=view._on_fade_change,
                 ),
@@ -418,8 +422,8 @@ def build_reproduccion_section(view: Any) -> list[ft.Control]:
     sistema_rows = []
     if sys.platform.startswith("linux"):
         sistema_rows.append(cfg_row(
-            "Controles multimedia (MPRIS)",
-            "Teclas del teclado, widget del escritorio y notificaciones (aplica al reiniciar).",
+            t("config.playback.system.mpris_label"),
+            t("config.playback.system.mpris_desc"),
             app_switch(
                 value=settings_store.get_mpris_enabled(),
                 on_change=lambda e: view._persist_bool(
@@ -428,8 +432,8 @@ def build_reproduccion_section(view: Any) -> list[ft.Control]:
             ),
         ))
     sistema_rows.append(cfg_row(
-        "Reanudar al abrir",
-        "Recuerda la última pista y posición.",
+        t("config.playback.system.resume_label"),
+        t("config.playback.system.resume_desc"),
         app_switch(
             value=settings_store.get_resume_on_open(),
             on_change=lambda e: view._persist_bool(
@@ -437,7 +441,7 @@ def build_reproduccion_section(view: Any) -> list[ft.Control]:
             ),
         ),
     ))
-    sistema_card = cfg_card("Sistema", "", sistema_rows)
+    sistema_card = cfg_card(t("config.playback.system.card_title"), "", sistema_rows)
     return [escena_card, audio_card, sistema_card]
 
 
@@ -449,7 +453,7 @@ def build_descargas_section(view: Any) -> list[ft.Control]:
     view._format_dd = organize_dropdown(
         [(fmt, fmt.upper()) for fmt in AUDIO_FORMATS],
         settings_store.get_download_format(),
-        "Formato",
+        t("config.downloads.file.format_label"),
         width=160,
     )
     view._format_dd.on_select = view._on_format_change
@@ -464,35 +468,38 @@ def build_descargas_section(view: Any) -> list[ft.Control]:
         on_change=view._on_embed_lyrics_change,
     )
     view._mp4_lyrics_dd = organize_dropdown(
-        [("lrc", "Sincronizada (LRC)"), ("plain", "Texto plano (Apple Music)")],
+        [
+            ("lrc", t("config.downloads.file.mp4_mode_lrc")),
+            ("plain", t("config.downloads.file.mp4_mode_plain")),
+        ],
         settings_store.get_lyrics_mp4_mode(),
-        "Formato M4A",
+        t("config.downloads.file.mp4_mode_dropdown_label"),
         width=210,
         on_select=view._on_lyrics_mp4_mode_change,
     )
 
     archivo_card = cfg_card(
-        "Archivo",
+        t("config.downloads.file.card_title"),
         "",
         [
             cfg_row(
-                "Formato",
-                "Por defecto; se puede cambiar por descarga en el módulo Descargas.",
+                t("config.downloads.file.format_label"),
+                t("config.downloads.file.format_desc"),
                 view._format_dd,
             ),
             cfg_row(
-                "Guardar la letra junto al audio",
-                "Crea un archivo .lrc con la letra sincronizada si LRCLIB la tiene.",
+                t("config.downloads.file.save_lrc_label"),
+                t("config.downloads.file.save_lrc_desc"),
                 save_lrc_sw,
             ),
             cfg_row(
-                "Incrustar letra en etiquetas",
-                "Escribe USLT/SYLT (MP3) o LYRICS (FLAC/M4A) dentro del archivo.",
+                t("config.downloads.file.embed_lyrics_label"),
+                t("config.downloads.file.embed_lyrics_desc"),
                 embed_lyrics_sw,
             ),
             cfg_row(
-                "Formato de letra en M4A",
-                "Aplica al incrustar letras en M4A (descargas y editor de metadatos).",
+                t("config.downloads.file.mp4_mode_label"),
+                t("config.downloads.file.mp4_mode_desc"),
                 view._mp4_lyrics_dd,
             ),
         ],
@@ -503,19 +510,19 @@ def build_descargas_section(view: Any) -> list[ft.Control]:
         max_lines=1, overflow=ft.TextOverflow.ELLIPSIS, expand=True,
     )
     view._dir_reset_btn = _ghost_btn(
-        "Restablecer", PIcons.ARROWS_CLOCKWISE, view._on_reset_dir, width=125, height=34,
+        t("config.downloads.dest.btn_reset"), PIcons.ARROWS_CLOCKWISE, view._on_reset_dir, width=125, height=34,
     )
     view._dir_reset_btn.visible = bool(settings_store.get_download_dir())
 
     destino_card = cfg_card(
-        "Destino",
-        "Las descargas de playlists se guardan en una subcarpeta por playlist.",
+        t("config.downloads.dest.card_title"),
+        t("config.downloads.dest.card_subtitle"),
         [
             ft.Row(
                 controls=[
                     app_icon(PIcons.FOLDER, size=18, color=TEXT_MUTED),
                     view._dir_text,
-                    _ghost_btn("Cambiar", PIcons.PENCIL_SIMPLE, view._on_pick_dir, width=115, height=34),
+                    _ghost_btn(t("config.downloads.dest.btn_change"), PIcons.PENCIL_SIMPLE, view._on_pick_dir, width=115, height=34),
                     view._dir_reset_btn,
                 ],
                 spacing=SPACE_2,
@@ -525,12 +532,12 @@ def build_descargas_section(view: Any) -> list[ft.Control]:
     )
 
     cola_card = cfg_card(
-        "Cola",
+        t("config.downloads.queue.card_title"),
         "",
         [
             cfg_row(
-                "Omitir los que ya existen",
-                "Compara por ISRC o título y artista antes de bajar para evitar duplicados.",
+                t("config.downloads.queue.skip_existing_label"),
+                t("config.downloads.queue.skip_existing_desc"),
                 app_switch(
                     value=settings_store.get_download_skip_existing(),
                     on_change=lambda e: view._persist_bool(
@@ -551,18 +558,18 @@ def build_biblioteca_section(view: Any) -> list[ft.Control]:
     view._local_folders_col = ft.Column(spacing=SPACE_1)
     view._render_local_folders_list()
     view._reindex_btn = _ghost_btn(
-        "Reindexar", PIcons.ARROWS_CLOCKWISE, view._on_reindex_folders, width=130, height=34,
+        t("config.library.folders.btn_reindex"), PIcons.ARROWS_CLOCKWISE, view._on_reindex_folders, width=130, height=34,
     )
     view._reindex_status = app_text("", size=11, color=TEXT_MUTED, font_family=FONT_TEXT, visible=False)
 
     carpetas_card = cfg_card(
-        "Carpetas locales",
-        "Solo se indexan archivos de audio.",
+        t("config.library.folders.card_title"),
+        t("config.library.folders.card_subtitle"),
         [
             view._local_folders_col,
             ft.Row(
                 controls=[
-                    _ghost_btn("Añadir carpeta", PIcons.FOLDER_PLUS, view._on_add_local_folder, width=155, height=34),
+                    _ghost_btn(t("config.library.folders.btn_add"), PIcons.FOLDER_PLUS, view._on_add_local_folder, width=155, height=34),
                     view._reindex_btn,
                 ],
                 spacing=SPACE_2,
@@ -579,26 +586,26 @@ def build_biblioteca_section(view: Any) -> list[ft.Control]:
     )
     view._cover_refresh_text = app_text("", size=11, color=TEXT_MUTED, font_family=FONT_TEXT, visible=False)
     view._cover_refresh_btn = _ghost_btn(
-        "Recalcular portadas", PIcons.IMAGE, view._on_cover_preview, width=185, height=34,
+        t("config.library.covers.btn_recalculate"), PIcons.IMAGE, view._on_cover_preview, width=185, height=34,
     )
     view._cache_text = app_text(
-        view._last_cache_text or "Calculando…", size=11, color=TEXT_MUTED, font_family=mono_family("light"),
+        view._last_cache_text or t("config.common.calculating"), size=11, color=TEXT_MUTED, font_family=mono_family("light"),
     )
-    view._cache_btn = _ghost_btn("Vaciar", PIcons.TRASH, view._on_clear_cache, width=115, height=34)
+    view._cache_btn = _ghost_btn(t("config.library.cache.btn_clear"), PIcons.TRASH, view._on_clear_cache, width=115, height=34)
 
     portadas_card = cfg_card(
-        "Portadas",
-        "Consulta iTunes, Deezer y MusicBrainz por ISRC cuando la de la plataforma no sirve.",
+        t("config.library.covers.card_title"),
+        t("config.library.covers.card_subtitle"),
         [
-            cfg_row("Resolver portadas online", "", view._covers_sw),
+            cfg_row(t("config.library.covers.online_label"), "", view._covers_sw),
             cfg_row(
-                "Recalcular portadas descargadas",
-                "Previsualiza cambios en la carpeta de descargas antes de escribir.",
+                t("config.library.covers.recalculate_label"),
+                t("config.library.covers.recalculate_desc"),
                 view._cover_refresh_btn,
             ),
             view._cover_refresh_text,
             cfg_row(
-                "Caché de portadas",
+                t("config.library.cache.label"),
                 "",
                 ft.Row(
                     controls=[view._cache_text, view._cache_btn],
@@ -610,16 +617,20 @@ def build_biblioteca_section(view: Any) -> list[ft.Control]:
     )
 
     vista_card = cfg_card(
-        "Vista",
+        t("config.library.view.card_title"),
         "",
         [
             cfg_row(
-                "Orden de estantes",
-                "Orden por defecto al mostrar playlists y carpetas en Biblioteca.",
+                t("config.library.view.sort_label"),
+                t("config.library.view.sort_desc"),
                 organize_dropdown(
-                    [("recent", "Recientes"), ("az", "A a Z"), ("za", "Z a A")],
+                    [
+                        ("recent", t("config.library.sort.recent")),
+                        ("az", t("config.library.sort.az")),
+                        ("za", t("config.library.sort.za")),
+                    ],
                     settings_store.get_library_sort_order(),
-                    "Orden",
+                    t("config.library.view.sort_dropdown_label"),
                     width=160,
                     on_select=view._on_library_sort_change,
                 ),
@@ -640,34 +651,34 @@ def build_accesibilidad_section(view: Any) -> list[ft.Control]:
         on_change=lambda e: view._persist_bool(settings_store.set_reduce_motion, e.control.value),
     )
     movimiento_card = cfg_card(
-        "Movimiento",
-        "Respeta también la preferencia del sistema.",
+        t("config.accessibility.motion.card_title"),
+        t("config.accessibility.motion.card_subtitle"),
         [
             cfg_row(
-                "Reducir movimiento",
-                "Detiene el giro del disco y las animaciones de entrada; el estado final es el mismo.",
+                t("config.accessibility.motion.reduce_label"),
+                t("config.accessibility.motion.reduce_desc"),
                 reduce_sw,
             ),
         ],
     )
 
     foco_card = cfg_card(
-        "Foco y teclado",
+        t("config.accessibility.focus.card_title"),
         "",
         [
             cfg_row(
-                "Foco reforzado",
-                "Anillo y borde de 2 px con el acento en controles enfocados con teclado.",
+                t("config.accessibility.focus.enhanced_label"),
+                t("config.accessibility.focus.enhanced_desc"),
                 app_switch(
                     value=settings_store.get_enhanced_focus(),
                     on_change=view._on_enhanced_focus_change,
                 ),
             ),
             cfg_row(
-                "Atajos",
-                "Tab · Esc · / · Espacio · ↑ ↓",
+                t("config.accessibility.shortcuts.label"),
+                t("config.accessibility.shortcuts.hint"),
                 _ghost_btn(
-                    "Ver en Acerca de", PIcons.ARROW_RIGHT,
+                    t("config.accessibility.shortcuts.btn"), PIcons.ARROW_RIGHT,
                     lambda _e: view.select_section("acerca"),
                     width=165, height=34,
                 ),
@@ -676,27 +687,27 @@ def build_accesibilidad_section(view: Any) -> list[ft.Control]:
     )
 
     escala_card = cfg_card(
-        "Escala y lectura",
-        "Se aplican en vivo sobre el tema y la densidad de la interfaz.",
+        t("config.accessibility.scale.card_title"),
+        t("config.accessibility.scale.card_subtitle"),
         [
             cfg_row(
-                "Tamaño de interfaz",
-                "Ajusta densidad y escala general entre 80 % y 150 %.",
+                t("config.accessibility.scale.ui_label"),
+                t("config.accessibility.scale.ui_desc"),
                 organize_dropdown(
                     [(str(v), f"{v} %") for v in settings_store.VALID_UI_SCALES],
                     str(settings_store.get_ui_scale()),
-                    "Interfaz",
+                    t("config.accessibility.scale.ui_dropdown_label"),
                     width=150,
                     on_select=view._on_ui_scale_change,
                 ),
             ),
             cfg_row(
-                "Tamaño de letra",
-                "Escala independiente del texto entre 90 % y 130 %.",
+                t("config.accessibility.scale.font_label"),
+                t("config.accessibility.scale.font_desc"),
                 organize_dropdown(
                     [(str(v), f"{v} %") for v in settings_store.VALID_FONT_SCALES],
                     str(settings_store.get_font_scale()),
-                    "Letra",
+                    t("config.accessibility.scale.font_dropdown_label"),
                     width=150,
                     on_select=view._on_font_scale_change,
                 ),
@@ -750,14 +761,14 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
         )
         meta_row_controls: list[ft.Control] = [swatches_row]
         if is_active:
-            meta_row_controls.append(status_chip("Activo", kind="accent"))
+            meta_row_controls.append(status_chip(t("config.appearance.theme.active_chip"), kind="accent"))
 
         tile_controls: list[ft.Control] = [
             ft.Row(
                 controls=[
                     ind_box,
                     app_text(
-                        th["name"],
+                        t(th["name"]),
                         size=13,
                         color=TEXT_PRIMARY,
                         font_family=FONT_HEADLINE_BOLD,
@@ -774,7 +785,7 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
-            app_text(th["note"], size=FS_META, color=TEXT_MUTED, font_family=FONT_TEXT, max_lines=2),
+            app_text(t(th["note"]), size=FS_META, color=TEXT_MUTED, font_family=FONT_TEXT, max_lines=2),
         ]
         tile = ft.Container(
             width=226,
@@ -800,16 +811,16 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
         run_spacing=SPACE_3,
     )
 
-    active_name = next((th["name"] for th in THEMES if th["id"] == active_theme), active_theme)
+    active_name = next((t(th["name"]) for th in THEMES if th["id"] == active_theme), active_theme)
     view._theme_apply_note = app_text(
-        f"Tema activo: {active_name}",
+        t("config.appearance.theme.active_note", name=active_name),
         size=FS_META,
         color=TEXT_MUTED,
         font_family=mono_family("light"),
     )
     apply_row = ft.Row(
         controls=[
-            _primary_btn("Aplicar tema", PIcons.CHECK, view._on_apply_theme, width=165, height=36),
+            _primary_btn(t("config.appearance.theme.btn_apply"), PIcons.CHECK, view._on_apply_theme, width=165, height=36),
             view._theme_apply_note,
         ],
         spacing=SPACE_3,
@@ -818,22 +829,22 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
     )
 
     tema_card = cfg_card(
-        "Tema",
-        "Los siete temas (seis oscuros y Washi claro) se aplican en vivo sin reiniciar.",
+        t("config.appearance.theme.card_title"),
+        t("config.appearance.theme.card_subtitle"),
         [view._theme_grid, apply_row],
     )
 
     tex_seg = app_segmented_control(
-        [("sei", "Seigaiha"), ("none", "Ninguna")],
+        [("sei", "Seigaiha"), ("none", t("config.appearance.texture.none"))],
         settings_store.get_bg_texture(),
         on_change=view._on_texture_change,
     )
     fondo_card = cfg_card(
-        "Fondo",
-        "Aplica una textura sutil de fondo en la interfaz.",
+        t("config.appearance.background.card_title"),
+        t("config.appearance.background.card_subtitle"),
         [
             cfg_row(
-                "Textura",
+                t("config.appearance.background.texture_label"),
                 "",
                 tex_seg,
             ),
@@ -862,14 +873,14 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
     )
 
     movimiento_link_card = cfg_card(
-        "Movimiento",
+        t("config.accessibility.motion.card_title"),
         "",
         [
             cfg_row(
-                "Reducir movimiento",
-                "Configurado únicamente en Accesibilidad para evitar duplicados.",
+                t("config.accessibility.motion.reduce_label"),
+                t("config.appearance.motion.desc"),
                 _ghost_btn(
-                    "Ir a Accesibilidad", PIcons.ARROW_RIGHT,
+                    t("config.appearance.motion.go_to_accessibility"), PIcons.ARROW_RIGHT,
                     lambda _e: view.select_section("accesibilidad"),
                     width=175, height=34,
                 ),
@@ -878,14 +889,14 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
     )
 
     soon_card = cfg_card(
-        "Próximamente",
+        t("config.appearance.soon.card_title"),
         "",
         [
             cfg_row(
-                "Crear tema propio",
-                "Editor de colores; los siete temas de arriba son fijos.",
-                _disabled_dropdown("Editor", "none", "—", width=130),
-                reason="Editor de paleta personalizada pendiente.",
+                t("config.appearance.soon.custom_theme_label"),
+                t("config.appearance.soon.custom_theme_desc"),
+                _disabled_dropdown(t("config.appearance.soon.editor_label"), "none", "—", width=130),
+                reason=t("config.appearance.soon.custom_theme_reason"),
             ),
         ],
         muted_card=True,
@@ -899,40 +910,40 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
 def build_datos_section(view: Any) -> list[ft.Control]:
     """Cachés en disco, historial y restablecimiento de ajustes."""
     view._search_cache_text = app_text(
-        view._data_stats.get("search_cache", "Calculando…"),
+        view._data_stats.get("search_cache", t("config.common.calculating")),
         size=11, color=TEXT_MUTED, font_family=mono_family("light"),
     )
     view._local_index_text = app_text(
-        view._data_stats.get("local_index", "Calculando…"),
+        view._data_stats.get("local_index", t("config.common.calculating")),
         size=11, color=TEXT_MUTED, font_family=mono_family("light"),
     )
     view._history_text = app_text(
-        view._data_stats.get("history", "Calculando…"),
+        view._data_stats.get("history", t("config.common.calculating")),
         size=11, color=TEXT_MUTED, font_family=mono_family("light"),
     )
     view._rebuild_index_btn = _ghost_btn(
-        "Reconstruir", PIcons.ARROWS_CLOCKWISE, view._on_rebuild_local_index, width=130, height=34,
+        t("config.data.index.btn_rebuild"), PIcons.ARROWS_CLOCKWISE, view._on_rebuild_local_index, width=130, height=34,
     )
 
     cache_card = cfg_card(
-        "Caché",
+        t("config.data.cache.card_title"),
         "",
         [
             cfg_row(
-                "Búsquedas",
-                "Caché local de coincidencias entre plataformas.",
+                t("config.data.cache.search_label"),
+                t("config.data.cache.search_desc"),
                 ft.Row(
                     controls=[
                         view._search_cache_text,
-                        _ghost_btn("Vaciar", PIcons.TRASH, view._on_clear_search_cache, width=110, height=34),
+                        _ghost_btn(t("config.data.cache.btn_clear"), PIcons.TRASH, view._on_clear_search_cache, width=110, height=34),
                     ],
                     spacing=SPACE_3,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
             ),
             cfg_row(
-                "Índice local",
-                "Metadatos cacheados por ruta, fecha de modificación y tamaño.",
+                t("config.data.index.label"),
+                t("config.data.index.desc"),
                 ft.Row(
                     controls=[view._local_index_text, view._rebuild_index_btn],
                     spacing=SPACE_3,
@@ -943,12 +954,12 @@ def build_datos_section(view: Any) -> list[ft.Control]:
     )
 
     historial_card = cfg_card(
-        "Historial",
+        t("config.data.history.card_title"),
         "",
         [
             cfg_row(
-                "Transferencias",
-                "Registro histórico en config/transfer_history.jsonl.",
+                t("config.data.history.transfers_label"),
+                t("config.data.history.transfers_desc"),
                 view._history_text,
             ),
         ],
@@ -958,7 +969,7 @@ def build_datos_section(view: Any) -> list[ft.Control]:
         content=ft.Row(
             controls=[
                 app_icon(PIcons.ARROWS_COUNTER_CLOCKWISE, size=16, color=ERROR_COL),
-                ft.Text("Restablecer", color=ERROR_COL, font_family=FONT_HEADLINE, opacity=1.0),
+                ft.Text(t("config.data.reset.btn"), color=ERROR_COL, font_family=FONT_HEADLINE, opacity=1.0),
             ],
             tight=True,
             spacing=SPACE_2,
@@ -976,12 +987,12 @@ def build_datos_section(view: Any) -> list[ft.Control]:
         ),
     )
     delicate_card = cfg_card(
-        "Zona delicada",
+        t("config.data.danger.card_title"),
         "",
         [
             cfg_row(
-                "Restablecer ajustes",
-                "No borra credenciales ni archivos descargados.",
+                t("config.data.reset.label"),
+                t("config.data.reset.desc"),
                 reset_btn,
             ),
         ],
@@ -1015,7 +1026,7 @@ def build_acerca_section(view: Any, *, wide: bool = False) -> list[ft.Control]:
         f"v{APP_VERSION}", size=12, color=TEXT_PRIMARY, font_family=mono_family("light"),
     )
     view._update_check_btn = _ghost_btn(
-        "Comprobar", PIcons.ARROWS_CLOCKWISE, view._on_check_updates, width=130, height=34,
+        t("config.about.updates.btn_check"), PIcons.ARROWS_CLOCKWISE, view._on_check_updates, width=130, height=34,
     )
     view._update_result_col = ft.Column(spacing=SPACE_2)
 
@@ -1034,7 +1045,7 @@ def build_acerca_section(view: Any, *, wide: bool = False) -> list[ft.Control]:
             ft.Column(
                 controls=[
                     app_text("Melomaniac", size=14, color=TEXT_PRIMARY, font_family=FONT_HEADLINE),
-                    app_text("Tu música. Tu librería. Tu elección.", size=11, color=TEXT_MUTED),
+                    app_text(t("config.about.tagline"), size=11, color=TEXT_MUTED),
                 ],
                 spacing=2,
                 tight=True,
@@ -1048,16 +1059,16 @@ def build_acerca_section(view: Any, *, wide: bool = False) -> list[ft.Control]:
         "",
         [
             brand_header,
-            cfg_row("Versión instalada", "", view._version_text),
+            cfg_row(t("config.about.version_label"), "", view._version_text),
             cfg_row(
-                "Actualizaciones y releases",
-                "Comprueba si existen nuevas versiones en GitHub.",
+                t("config.about.updates.label"),
+                t("config.about.updates.desc"),
                 view._update_check_btn,
             ),
             view._update_result_col,
             cfg_row(
-                "Aviso al abrir",
-                "Comprueba al iniciar si hay versiones nuevas en GitHub (solo avisa; nunca instala por su cuenta).",
+                t("config.about.updates.on_start_label"),
+                t("config.about.updates.on_start_desc"),
                 app_switch(
                     value=settings_store.get_check_updates_on_start(),
                     on_change=lambda e: view._persist_bool(
@@ -1066,30 +1077,30 @@ def build_acerca_section(view: Any, *, wide: bool = False) -> list[ft.Control]:
                 ),
             ),
             cfg_row(
-                "Bienvenida",
-                "Repite la guía de primera ejecución con las funciones principales.",
-                _ghost_btn("Ver bienvenida", PIcons.SPARKLE, view._on_show_welcome, width=165, height=34),
+                t("config.about.welcome.label"),
+                t("config.about.welcome.desc"),
+                _ghost_btn(t("config.about.welcome.btn"), PIcons.SPARKLE, view._on_show_welcome, width=165, height=34),
             ),
             cfg_row(
-                "Feedback y reportes",
-                "Reporta errores, sugiere mejoras o haz preguntas sin cuenta de GitHub (atajo F2).",
-                _ghost_btn("Enviar feedback", PIcons.QUESTION, view._on_open_feedback, width=165, height=34),
+                t("config.about.feedback.label"),
+                t("config.about.feedback.desc"),
+                _ghost_btn(t("config.about.feedback.btn"), PIcons.QUESTION, view._on_open_feedback, width=165, height=34),
             ),
-            cfg_row("Entorno", "", app_text(env_str, size=11, color=TEXT_MUTED, font_family=mono_family("light"))),
+            cfg_row(t("config.about.environment_label"), "", app_text(env_str, size=11, color=TEXT_MUTED, font_family=mono_family("light"))),
             cfg_row(
-                "Créditos",
+                t("config.about.credits_label"),
                 "Flet, ytmusicapi, spotapi, RapidFuzz, Mutagen, yt-dlp, Pillow, httpx, Phosphor, Stack Sans, IBM Plex.",
             ),
             cfg_row(
-                "Aviso legal y privacidad",
-                "Licencia MIT, uso de contenidos y datos que utiliza la app.",
-                _ghost_btn("Leer aviso", PIcons.INFO, view._on_show_legal_notice, width=130, height=34),
+                t("config.about.legal.label"),
+                t("config.about.legal.desc"),
+                _ghost_btn(t("config.about.legal.btn"), PIcons.INFO, view._on_show_legal_notice, width=130, height=34),
             ),
         ],
     )
 
     view._shortcut_status_text = app_text(
-        "Comprobando estado…", size=11, color=TEXT_PRIMARY, font_family=FONT_TEXT,
+        t("config.about.shortcut.checking"), size=11, color=TEXT_PRIMARY, font_family=FONT_TEXT,
     )
     view._shortcut_location_text = app_text(
         "", size=FS_META, color=TEXT_MUTED, font_family=mono_family("light"),
@@ -1101,8 +1112,8 @@ def build_acerca_section(view: Any, *, wide: bool = False) -> list[ft.Control]:
     view._shortcut_actions_row = ft.Row(spacing=SPACE_2, wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER)
 
     shortcut_card = cfg_card(
-        "Sistema y acceso directo",
-        "Lanzador en el menú de aplicaciones del sistema o acceso en el escritorio.",
+        t("config.about.shortcut.card_title"),
+        t("config.about.shortcut.card_subtitle"),
         [
             view._shortcut_status_text,
             view._shortcut_location_text,
@@ -1113,8 +1124,8 @@ def build_acerca_section(view: Any, *, wide: bool = False) -> list[ft.Control]:
 
     if wide:
         shortcuts_panel = cfg_card(
-            f"Atajos de teclado ({len(SHORTCUTS)})",
-            "Fuente única desde el mapa global de teclado.",
+            t("config.about.shortcuts.title", count=len(SHORTCUTS)),
+            t("config.about.shortcuts.wide_subtitle"),
             _shortcut_rows(),
         )
         return [
@@ -1134,8 +1145,8 @@ def build_acerca_section(view: Any, *, wide: bool = False) -> list[ft.Control]:
         border_radius=RADIUS_SHARP,
         padding=ft.Padding.symmetric(horizontal=8, vertical=4),
         content=ft.ExpansionTile(
-            title=app_text(f"Atajos de teclado ({len(SHORTCUTS)})", size=13, color=TEXT_PRIMARY, font_family=FONT_HEADLINE),
-            subtitle=app_text("Desplegar referencia rápida de navegación y reproducción", size=11, color=TEXT_MUTED, font_family=FONT_TEXT),
+            title=app_text(t("config.about.shortcuts.title", count=len(SHORTCUTS)), size=13, color=TEXT_PRIMARY, font_family=FONT_HEADLINE),
+            subtitle=app_text(t("config.about.shortcuts.disclosure_subtitle"), size=11, color=TEXT_MUTED, font_family=FONT_TEXT),
             icon_color=ACCENT,
             collapsed_icon_color=TEXT_MUTED,
             expanded=False,

@@ -9,6 +9,7 @@ from typing import Any, Callable, Optional
 import flet as ft
 
 from core.config import LOCAL_LIBRARY_LABEL, PLATFORM_ORDER
+from core.i18n import t, tn
 from core.library_models import PlaylistSummary
 from core.models import Track
 from services import settings_store
@@ -77,10 +78,10 @@ _RECENT_CARD_W = 136
 def _greeting_for_hour(hour: int | None = None) -> str:
     h = datetime.now().hour if hour is None else hour
     if 5 <= h < 12:
-        return "Buenos días."
+        return t("home.greeting.morning")
     if 12 <= h < 20:
-        return "Buenas tardes."
-    return "Buenas noches."
+        return t("home.greeting.afternoon")
+    return t("home.greeting.evening")
 
 
 def _section_header(num: str, title: str, trailing: ft.Control | None = None) -> ft.Container:
@@ -237,7 +238,7 @@ class HomeView(ft.Container):
             content=_thumb_content_for("", box=HOME_CONTINUAR_ART, icon_size=32),
         )
         self._cont_kicker = ft.Text(
-            "TOCADISCOS EN REPOSO",
+            t("home.continue.kicker.idle"),
             size=FS_META,
             color=TEXT_MUTED,
             font_family=mono_family("regular"),
@@ -245,7 +246,7 @@ class HomeView(ft.Container):
             no_wrap=True,
         )
         self._cont_title = ft.Text(
-            "Nada reproduciéndose",
+            t("home.continue.title.idle"),
             size=FS_SEC,
             color=TEXT_PRIMARY,
             font_family=FONT_HEADLINE_BOLD,
@@ -253,7 +254,7 @@ class HomeView(ft.Container):
             overflow=ft.TextOverflow.ELLIPSIS,
         )
         self._cont_sub = ft.Text(
-            "Abre una playlist local o desde Biblioteca para empezar.",
+            t("home.continue.sub.initial"),
             size=FS_SM,
             color=TEXT_MUTED,
             font_family=FONT_TEXT,
@@ -273,13 +274,13 @@ class HomeView(ft.Container):
             "0:00", size=FS_META, color=TEXT_MUTED, font_family=mono_family("light")
         )
         self._cont_primary_btn = _primary_btn(
-            "Continuar",
+            t("home.continue.btn.resume"),
             PIcons.PLAY,
             self._on_continuar_click,
             height=34,
         )
         self._cont_scene_btn = _ghost_btn(
-            "Escena",
+            t("home.continue.btn.scene"),
             PIcons.ARROW_SQUARE_OUT,
             self._on_open_scene,
             height=34,
@@ -333,7 +334,7 @@ class HomeView(ft.Container):
 
         continuar_col = ft.Column(
             controls=[
-                _section_header("01", "Continuar reproducción"),
+                _section_header("01", t("home.section.continue")),
                 self._platter_card,
             ],
             spacing=SPACE_3,
@@ -347,9 +348,9 @@ class HomeView(ft.Container):
             controls=[
                 _section_header(
                     "02",
-                    "Conexiones",
+                    t("home.section.connections"),
                     trailing=_ghost_btn(
-                        "Configurar",
+                        t("home.connections.btn.configure"),
                         PIcons.GEAR,
                         lambda _: self._go(3),
                         height=28,
@@ -378,9 +379,9 @@ class HomeView(ft.Container):
             controls=[
                 _section_header(
                     "03",
-                    "Favoritos",
+                    t("home.section.favorites"),
                     trailing=_ghost_btn(
-                        "Ver biblioteca",
+                        t("home.btn.view_library"),
                         PIcons.HEART,
                         lambda _: self._go(1),
                         height=30,
@@ -403,9 +404,9 @@ class HomeView(ft.Container):
             controls=[
                 _section_header(
                     "04",
-                    "Recientes y tus playlists",
+                    t("home.section.recents"),
                     trailing=_ghost_btn(
-                        "Ver biblioteca",
+                        t("home.btn.view_library"),
                         PIcons.ARROW_RIGHT,
                         lambda _: self._go(1),
                         height=30,
@@ -420,34 +421,34 @@ class HomeView(ft.Container):
         # 05 Empezar (accesos rápidos)
         starters_sec = ft.Column(
             controls=[
-                _section_header("05", "Empezar"),
+                _section_header("05", t("home.section.starters")),
                 ft.Row(
                     controls=[
                         self._quick_ficha(
                             "01",
-                            "Cargar una playlist",
-                            "Por URL, ID o desde una lista sincronizada.",
+                            t("home.starter.load_playlist.title"),
+                            t("home.starter.load_playlist.desc"),
                             PIcons.LINK,
                             0,
                         ),
                         self._quick_ficha(
                             "02",
-                            "Explorar estantes",
-                            "Playlists sincronizadas y música local.",
+                            t("home.starter.explore_shelves.title"),
+                            t("home.starter.explore_shelves.desc"),
                             PIcons.BOOKS,
                             1,
                         ),
                         self._quick_ficha(
                             "03",
-                            "Descargar con yt-dlp",
-                            "Cola paralela de audio con pausa real.",
+                            t("home.starter.download_ytdlp.title"),
+                            t("home.starter.download_ytdlp.desc"),
                             PIcons.DOWNLOAD_SIMPLE,
                             2,
                         ),
                         self._quick_ficha(
                             "04",
-                            "Revisar sesiones",
-                            "Navegador de origen y verificación.",
+                            t("home.starter.check_sessions.title"),
+                            t("home.starter.check_sessions.desc"),
                             PIcons.GEAR,
                             3,
                         ),
@@ -479,7 +480,7 @@ class HomeView(ft.Container):
 
     def _build_hero(self) -> ft.Container:
         self._hero_kicker = ft.Text(
-            "SALA DE ESCUCHA · INICIO",
+            t("home.hero.kicker"),
             size=FS_META,
             color=TEXT_MUTED,
             font_family=mono_family("regular"),
@@ -507,7 +508,7 @@ class HomeView(ft.Container):
             no_wrap=True,
         )
         self._hero_status_txt = ft.Text(
-            "Listo para transferir, explorar o escuchar.",
+            t("home.hero.ready"),
             size=FS_SM,
             color=TEXT_MUTED,
             font_family=FONT_TEXT,
@@ -527,8 +528,8 @@ class HomeView(ft.Container):
         )
         actions = ft.Row(
             controls=[
-                _primary_btn("Gestionar playlist", PIcons.ARROWS_LEFT_RIGHT, lambda _: self._go(0), height=34),
-                _ghost_btn("Biblioteca", PIcons.BOOKS, lambda _: self._go(1), height=34),
+                _primary_btn(t("home.hero.btn.manage_playlist"), PIcons.ARROWS_LEFT_RIGHT, lambda _: self._go(0), height=34),
+                _ghost_btn(t("home.hero.btn.library"), PIcons.BOOKS, lambda _: self._go(1), height=34),
             ],
             spacing=SPACE_2,
             vertical_alignment=ft.CrossAxisAlignment.END,
@@ -625,11 +626,17 @@ class HomeView(ft.Container):
         dl_prog = int(getattr(s, "download_progress", 0) or 0)
         parts: list[str] = []
         if dl_total > dl_prog:
-            parts.append(f"{dl_total - dl_prog} descarga(s) en curso")
+            parts.append(
+                tn(
+                    "home.hero.downloads_in_progress.one",
+                    "home.hero.downloads_in_progress.other",
+                    dl_total - dl_prog,
+                )
+            )
         if pending:
-            parts.append(f"{', '.join(pending)} requiere revisar sesión")
+            parts.append(t("home.hero.session_check_needed", platforms=", ".join(pending)))
         self._hero_status_txt.value = (
-            " · ".join(parts) if parts else "Listo para transferir, explorar o escuchar."
+            " · ".join(parts) if parts else t("home.hero.ready")
         )
 
     def _load_last_playback(self) -> dict[str, Any] | None:
@@ -697,36 +704,36 @@ class HomeView(ft.Container):
         current = getattr(getattr(pb, "queue", None), "current", None) if pb is not None else None
         if current is None and self._last_playback is not None:
             saved = self._last_playback
-            self._cont_kicker.value = "ÚLTIMA PISTA"
-            self._cont_title.value = saved.get("title") or "Pista guardada"
+            self._cont_kicker.value = t("home.continue.kicker.last_track")
+            self._cont_title.value = saved.get("title") or t("home.continue.saved_track")
             artist = saved.get("artist") or ""
             album = saved.get("album") or ""
-            self._cont_sub.value = f"{artist} · {album}".strip(" ·") or "Audio local"
+            self._cont_sub.value = f"{artist} · {album}".strip(" ·") or t("home.continue.local_audio")
             self._cont_cover_wrap.content = _thumb_content_for(saved.get("img_url") or "", box=HOME_CONTINUAR_ART, icon_size=32)
             self._sync_progress_bar(int(saved.get("position_ms") or 0), int(saved.get("duration_ms") or 0), update=False)
             self._cont_scene_btn.visible = False
             can_resume = bool(saved.get("source_path") and os.path.isfile(str(saved["source_path"])))
             self._set_primary_btn_label(
-                "Continuar" if can_resume else "Explorar Biblioteca",
+                t("home.continue.btn.resume") if can_resume else t("home.continue.btn.explore_library"),
                 PIcons.PLAY if can_resume else PIcons.BOOKS,
             )
         elif current is None:
-            self._cont_kicker.value = "TOCADISCOS EN REPOSO"
-            self._cont_title.value = "Nada reproduciéndose"
-            self._cont_sub.value = "Elige una pista en Biblioteca o Gestión."
+            self._cont_kicker.value = t("home.continue.kicker.idle")
+            self._cont_title.value = t("home.continue.title.idle")
+            self._cont_sub.value = t("home.continue.sub.idle")
             self._cont_cover_wrap.content = _thumb_content_for("", box=HOME_CONTINUAR_ART, icon_size=32)
             self._cont_progress.value = 0.0
             self._cont_pos_txt.value = "0:00"
             self._cont_dur_txt.value = "0:00"
             self._cont_scene_btn.visible = False
-            self._set_primary_btn_label("Explorar Biblioteca", PIcons.BOOKS)
+            self._set_primary_btn_label(t("home.continue.btn.explore_library"), PIcons.BOOKS)
         else:
             playing = bool(getattr(pb, "is_playing", False))
-            self._cont_kicker.value = "REPRODUCIENDO" if playing else "EN PAUSA"
-            self._cont_title.value = getattr(current, "title", "") or getattr(current, "name", "") or "Pista actual"
+            self._cont_kicker.value = t("home.continue.kicker.playing") if playing else t("home.continue.kicker.paused")
+            self._cont_title.value = getattr(current, "title", "") or getattr(current, "name", "") or t("home.continue.current_track")
             artist = getattr(current, "artist", "") or ""
             album = getattr(current, "album", "") or ""
-            self._cont_sub.value = f"{artist} · {album}".strip(" ·") or "Audio local"
+            self._cont_sub.value = f"{artist} · {album}".strip(" ·") or t("home.continue.local_audio")
             img_url = getattr(current, "img_url", "") or ""
             self._cont_cover_wrap.content = _thumb_content_for(img_url, box=HOME_CONTINUAR_ART, icon_size=32)
             pos_ms = int(getattr(pb, "position_ms", 0) or 0)
@@ -734,7 +741,7 @@ class HomeView(ft.Container):
             self._sync_progress_bar(pos_ms, dur_ms, update=False)
             self._cont_scene_btn.visible = True
             self._set_primary_btn_label(
-                "Pausar" if playing else "Continuar",
+                t("home.continue.btn.pause") if playing else t("home.continue.btn.resume"),
                 PIcons.PAUSE if playing else PIcons.PLAY,
             )
         if update:
@@ -764,14 +771,14 @@ class HomeView(ft.Container):
             ok = auth_ok.get(plat)
             hint = str(auth_hint.get(plat) or "").strip()
             if ok is True:
-                chip = status_chip("Válida", kind="ok", icon=PIcons.CHECK_CIRCLE)
-                sub = hint or "Sesión activa"
+                chip = status_chip(t("home.connections.status.valid"), kind="ok", icon=PIcons.CHECK_CIRCLE)
+                sub = hint or t("home.connections.sub.active")
             elif ok is False:
-                chip = status_chip("Revisar", kind="warn", icon=PIcons.WARNING)
-                sub = hint or "Requiere verificación"
+                chip = status_chip(t("home.connections.status.check"), kind="warn", icon=PIcons.WARNING)
+                sub = hint or t("home.connections.sub.needs_check")
             else:
-                chip = status_chip("Sin verificar", kind="neutral")
-                sub = hint or "Pendiente de comprobación"
+                chip = status_chip(t("home.connections.status.unverified"), kind="neutral")
+                sub = hint or t("home.connections.sub.pending")
 
             border_bottom = (
                 ft.Border.only(bottom=ft.BorderSide(0.5, BORDER_ROW))
@@ -905,8 +912,8 @@ class HomeView(ft.Container):
             border_color=BORDER_MUTED,
             canto_color=BORDER_LIGHT,
         )
-        title = str(entry.get("name") or "Sin título")
-        artist = str(entry.get("artist") or "Artista desconocido")
+        title = str(entry.get("name") or t("home.favorites.untitled"))
+        artist = str(entry.get("artist") or t("home.favorites.unknown_artist"))
 
         def _play_fav(_e=None) -> None:
             pb = self.player_bar
@@ -973,13 +980,13 @@ class HomeView(ft.Container):
                     controls=[
                         app_icon(PIcons.DISC, size=20, color=TEXT_MUTED),
                         ft.Text(
-                            "Aún no hay estantes en memoria. Sincroniza una plataforma en Biblioteca.",
+                            t("home.recents.empty"),
                             size=FS_SM,
                             color=TEXT_MUTED,
                             font_family=FONT_TEXT,
                             expand=True,
                         ),
-                        _ghost_btn("Ir a Biblioteca", PIcons.BOOKS, lambda _: self._go(1), height=30),
+                        _ghost_btn(t("home.recents.btn.go_library"), PIcons.BOOKS, lambda _: self._go(1), height=30),
                     ],
                     spacing=SPACE_3,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -1011,9 +1018,9 @@ class HomeView(ft.Container):
         )
 
         count_txt = (
-            f"{summary.track_count} pistas"
+            tn("home.recents.track_count.one", "home.recents.track_count.other", summary.track_count)
             if summary.track_count is not None
-            else "Abrir para ver"
+            else t("home.recents.open_to_view")
         )
         card = ft.Container(
             width=_RECENT_CARD_W,
@@ -1060,7 +1067,7 @@ class HomeView(ft.Container):
             if pb is not None and src and os.path.isfile(src) and hasattr(pb, "play_track"):
                 tr = Track(
                     id=str(saved.get("id") or src),
-                    name=str(saved.get("title") or "Pista"),
+                    name=str(saved.get("title") or t("home.continue.track_fallback")),
                     artist=str(saved.get("artist") or ""),
                     album=str(saved.get("album") or ""),
                     duration=str(saved.get("duration") or ""),

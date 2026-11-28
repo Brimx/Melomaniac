@@ -20,6 +20,7 @@ import flet as ft
 
 from core import i18n
 from core.config import PLATFORM_ORDER, REPO_URL
+from core.i18n import t, tn
 from services import browser_session, desktop_integration, settings_store, update_checker, update_flow
 from services.authentication import (
     PreFlightResult,
@@ -120,7 +121,7 @@ class _StandaloneAuthAdapter:
 async def _probe_platform_session(service: Any, platform: str) -> PreFlightResult:
     """Ejecuta init_* de una plataforma sobre ``MusicApiService`` y devuelve ``PreFlightResult``."""
     if service is None:
-        return preflight_result(platform, False, "Servicio de API no disponible en este contexto")
+        return preflight_result(platform, False, t("config.connections.probe.no_service"))
     try:
         if platform == "YouTube Music":
             ok = await service.init_youtube()
@@ -133,7 +134,7 @@ async def _probe_platform_session(service: Any, platform: str) -> PreFlightResul
             return preflight_result(platform, ok, service.spotify_auth_error, service.spotify_session_source)
     except Exception as exc:  # noqa: BLE001
         return preflight_result(platform, False, str(exc))
-    return preflight_result(platform, False, "Plataforma no soportada")
+    return preflight_result(platform, False, t("config.connections.probe.unsupported_platform"))
 
 
 class ConfigView(ft.Container):
@@ -176,7 +177,11 @@ class ConfigView(ft.Container):
         self._browser_profiles: list[Any] = []
         self._unsupported_browsers: list[str] = []
         self._provider_status: dict[str, dict[str, str]] = {
-            p: {"kind": "muted", "label": "Sin comprobar", "meta": "Comprobando configuración…"}
+            p: {
+                "kind": "muted",
+                "label": t("config.connections.status.unchecked"),
+                "meta": t("config.connections.meta.checking_config"),
+            }
             for p in PLATFORM_ORDER
         }
         self._last_cache_text: str = ""
@@ -305,7 +310,7 @@ class ConfigView(ft.Container):
     def _build_nav_controls(self, *, horizontal: bool) -> ft.Control:
         self._nav_items = {}
         items: list[ft.Control] = []
-        for sec_id, num, label, icon_glyph in CONFIG_SECTIONS:
+        for sec_id, num, label_key, icon_glyph in CONFIG_SECTIONS:
             active = sec_id == self._active_section
             num_txt = app_text(
                 num, size=FS_META, color=ACCENT if active else TEXT_MUTED,
@@ -315,7 +320,7 @@ class ConfigView(ft.Container):
                 icon_glyph, size=15, color=ACCENT if active else TEXT_MUTED, fill=active,
             )
             lbl_txt = app_text(
-                label, size=12, color=TEXT_PRIMARY if active else TEXT_MUTED,
+                t(label_key), size=12, color=TEXT_PRIMARY if active else TEXT_MUTED,
                 font_family=FONT_HEADLINE if active else FONT_TEXT,
                 no_wrap=True,
             )
@@ -358,7 +363,7 @@ class ConfigView(ft.Container):
                 controls=[
                     ft.Container(
                         padding=ft.Padding.only(left=12, bottom=4),
-                        content=kicker("SECCIONES"),
+                        content=kicker(t("config.nav.sections_kicker")),
                     ),
                     *items,
                 ],
@@ -433,7 +438,7 @@ class ConfigView(ft.Container):
         header = ft.Row(
             controls=[
                 app_icon(PIcons.GEAR, size=18, color=TEXT_MUTED),
-                app_text("Configuración", size=16, color=TEXT_PRIMARY, font_family=FONT_HEADLINE),
+                app_text(t("config.title"), size=16, color=TEXT_PRIMARY, font_family=FONT_HEADLINE),
             ],
             spacing=SPACE_2,
         )
@@ -504,10 +509,10 @@ class ConfigView(ft.Container):
         try:
             total = sum(f.stat().st_size for f in cover_cache.CACHE_DIR.iterdir() if f.is_file())
         except OSError:
-            return "Sin caché de portadas"
+            return t("config.library.cache.empty")
         if not total:
-            return "Sin caché de portadas"
-        return f"{total / (1024 * 1024):.1f} MB en caché de portadas"
+            return t("config.library.cache.empty")
+        return t("config.library.cache.size", mb=f"{total / (1024 * 1024):.1f}")
 
     def _is_mounted(self) -> bool:
         try:
@@ -622,32 +627,32 @@ class ConfigView(ft.Container):
             if res is not None:
                 self._provider_status[plat] = {
                     "kind": "ok" if res.ok else ("warn" if not res.expired else "err"),
-                    "label": "Válida" if res.ok else "Revisar",
-                    "meta": f"Origen: {res.source}" if (res.ok and res.source) else (res.error[:90] or "Sin verificar"),
+                    "label": t("config.connections.status.valid") if res.ok else t("config.connections.status.check"),
+                    "meta": t("config.connections.meta.source", source=res.source) if (res.ok and res.source) else (res.error[:90] or t("config.connections.status.unverified")),
                 }
             elif overrides.get(plat):
                 self._provider_status[plat] = {
                     "kind": "ok",
-                    "label": "Override",
-                    "meta": "Credencial manual detectada en config/",
+                    "label": t("config.connections.status.override"),
+                    "meta": t("config.connections.meta.override"),
                 }
             elif eff_pref:
                 self._provider_status[plat] = {
                     "kind": "warn",
-                    "label": "Preferido",
-                    "meta": f"Origen configurado: {eff_pref} · pulsa Verificar",
+                    "label": t("config.connections.status.preferred"),
+                    "meta": t("config.connections.meta.preferred", browser=eff_pref),
                 }
             elif prof_label:
                 self._provider_status[plat] = {
                     "kind": "warn",
-                    "label": "Navegador",
-                    "meta": f"Perfil detectado: {prof_label} · pulsa Verificar",
+                    "label": t("config.connections.status.browser"),
+                    "meta": t("config.connections.meta.browser_profile", profile=prof_label),
                 }
             else:
                 self._provider_status[plat] = {
                     "kind": "muted",
-                    "label": "Sin sesión",
-                    "meta": "Sin navegador ni override manual detectado",
+                    "label": t("config.connections.status.no_session"),
+                    "meta": t("config.connections.meta.no_session"),
                 }
 
     def _probe_library(self) -> tuple[str, dict[str, int]]:
@@ -672,42 +677,52 @@ class ConfigView(ft.Container):
                 return f"{num / 1024:.1f} KB"
             return f"{num / (1024 * 1024):.1f} MB"
 
-        search_txt = "Vacía (0 entradas)"
+        search_txt = t("config.data.search_cache.empty")
         if SEARCH_CACHE_JSON.is_file():
             try:
                 sz = SEARCH_CACHE_JSON.stat().st_size
                 raw = json.loads(SEARCH_CACHE_JSON.read_text(encoding="utf-8"))
                 n = len(raw) if isinstance(raw, dict) else 0
-                search_txt = f"{n} entradas · {_fmt_bytes(sz)}"
+                search_txt = tn(
+                    "config.data.search_cache.stats.one",
+                    "config.data.search_cache.stats.other",
+                    n,
+                    size=_fmt_bytes(sz),
+                )
             except (OSError, ValueError):
-                search_txt = "Archivo ilegible"
+                search_txt = t("config.data.file_unreadable")
 
-        idx_txt = "Sin índice aún"
+        idx_txt = t("config.data.local_index.empty")
         if LOCAL_INDEX_JSON.is_file():
             try:
                 sz = LOCAL_INDEX_JSON.stat().st_size
                 raw = json.loads(LOCAL_INDEX_JSON.read_text(encoding="utf-8"))
                 entries = raw.get("entries", raw) if isinstance(raw, dict) else {}
                 n = len(entries) if isinstance(entries, dict) else 0
-                idx_txt = f"{n} pistas · {_fmt_bytes(sz)}"
+                idx_txt = tn(
+                    "config.data.local_index.stats.one",
+                    "config.data.local_index.stats.other",
+                    n,
+                    size=_fmt_bytes(sz),
+                )
             except (OSError, ValueError):
-                idx_txt = "Archivo ilegible"
+                idx_txt = t("config.data.file_unreadable")
 
-        hist_txt = "0 informes"
+        hist_txt = tn("config.data.history.count.one", "config.data.history.count.other", 0)
         if TRANSFER_HISTORY_JSONL.is_file():
             try:
                 with TRANSFER_HISTORY_JSONL.open(encoding="utf-8") as fh:
                     n = sum(1 for ln in fh if ln.strip())
-                hist_txt = f"{n} informe" + ("" if n == 1 else "s")
+                hist_txt = tn("config.data.history.count.one", "config.data.history.count.other", n)
             except OSError:
-                hist_txt = "No legible"
+                hist_txt = t("config.data.history.unreadable")
 
         return {"search_cache": search_txt, "local_index": idx_txt, "history": hist_txt}
 
     # ── Conexiones helpers & handlers ──────────────────────────────────
 
     def _browser_dropdown_options(self) -> list[tuple[str, str]]:
-        opts = [("__auto__", "Automático (navegador primero)")]
+        opts = [("__auto__", t("config.connections.browser.auto"))]
         seen = {"__auto__"}
         for prof in self._browser_profiles:
             if prof.label not in seen:
@@ -715,15 +730,17 @@ class ConfigView(ft.Container):
                 opts.append((prof.label, prof.label))
         saved = settings_store.get_preferred_browser()
         if saved and saved not in seen:
-            opts.append((saved, f"{saved} (guardado)"))
+            opts.append((saved, t("config.connections.browser.saved", browser=saved)))
         return opts
 
     def _browser_note_value(self) -> str:
         parts: list[str] = []
         if self._unsupported_browsers:
             parts.append(
-                "Navegadores sin soporte directo (Flatpak/Snap): "
-                + ", ".join(self._unsupported_browsers[:3])
+                t(
+                    "config.connections.browser.unsupported",
+                    browsers=", ".join(self._unsupported_browsers[:3]),
+                )
             )
         diag = browser_session.browser_diagnostic_note(settings_store.get_preferred_browser() or None)
         if diag:
@@ -734,7 +751,11 @@ class ConfigView(ft.Container):
         refs = self._provider_ui.get(platform)
         if not refs:
             return
-        st = self._provider_status.get(platform) or {"kind": "muted", "label": "Sin comprobar", "meta": ""}
+        st = self._provider_status.get(platform) or {
+            "kind": "muted",
+            "label": t("config.connections.status.unchecked"),
+            "meta": "",
+        }
         refs["badge"].content = cfg_badge(st["label"], st["kind"])
         refs["meta"].value = st["meta"]
 
@@ -776,11 +797,11 @@ class ConfigView(ft.Container):
                 if svc is None:
                     self._provider_status[platform] = {
                         "kind": "warn",
-                        "label": "Sin servicio",
-                        "meta": "Verificación en vivo requiere servicio inicializado",
+                        "label": t("config.connections.status.no_service"),
+                        "meta": t("config.connections.meta.no_service"),
                     }
                     self._apply_provider_status_ui(platform)
-                    notify(self._page_ref, f"{platform}: servicio no disponible para verificar ahora", kind="error")
+                    notify(self._page_ref, t("config.connections.notify.no_service", platform=platform), kind="error")
                     return
                 results = [await _probe_platform_session(svc, platform)]
             for res in results:
@@ -788,16 +809,18 @@ class ConfigView(ft.Container):
                     continue
                 self._provider_status[platform] = {
                     "kind": "ok" if res.ok else ("err" if res.expired else "warn"),
-                    "label": "Válida" if res.ok else "Revisar",
+                    "label": t("config.connections.status.valid") if res.ok else t("config.connections.status.check"),
                     "meta": (
-                        f"Sesión activa · {res.source}" if (res.ok and res.source)
-                        else (res.error[:100] or "Sesión no confirmada")
+                        t("config.connections.meta.active_source", source=res.source) if (res.ok and res.source)
+                        else (res.error[:100] or t("config.connections.meta.unconfirmed"))
                     ),
                 }
                 self._apply_provider_status_ui(platform)
                 notify(
                     self._page_ref,
-                    f"{platform}: sesión válida" if res.ok else f"{platform}: {res.error[:120] or 'revisar sesión'}",
+                    t("config.connections.notify.valid", platform=platform)
+                    if res.ok
+                    else t("config.connections.notify.error", platform=platform, error=res.error[:120] or t("config.connections.notify.check_fallback")),
                     kind="info" if res.ok else "error",
                 )
         finally:
@@ -814,7 +837,7 @@ class ConfigView(ft.Container):
             self._auth_manager.open_wizard(platform)
             return
         if self._resolve_service() is None:
-            notify(self._page_ref, "Asistente no disponible sin servicio inicializado", kind="error")
+            notify(self._page_ref, t("config.connections.notify.wizard_no_service"), kind="error")
             return
         from ui.setup.config_wizard import ConfigWizard
 
@@ -898,11 +921,11 @@ class ConfigView(ft.Container):
         try:
             current = self._download_dir
             path = await self._picker.get_directory_path(
-                dialog_title="Carpeta de descargas",
+                dialog_title=t("config.downloads.dest.picker_title"),
                 initial_directory=current if os.path.isdir(current) else None,
             )
         except Exception as exc:  # noqa: BLE001
-            notify(self._page_ref, f"No se pudo abrir el selector: {exc}", kind="error")
+            notify(self._page_ref, t("config.common.picker_error", error=exc), kind="error")
             return
         if path:
             settings_store.set_download_dir(path)
@@ -974,8 +997,8 @@ class ConfigView(ft.Container):
         self._rebuild_active_section()
         safe_update(self)
         safe_update(self._page_ref)
-        name = next((th["name"] for th in THEMES if th["id"] == resolved), resolved)
-        notify(self._page_ref, f"Tema aplicado en vivo: {name}")
+        name = next((t(th["name"]) for th in THEMES if th["id"] == resolved), resolved)
+        notify(self._page_ref, t("config.appearance.theme.notify_applied", name=name))
         self._changed()
 
     def _on_enhanced_focus_change(self, e=None) -> None:
@@ -984,7 +1007,10 @@ class ConfigView(ft.Container):
         val = bool(getattr(e.control, "value", False))
         settings_store.set_enhanced_focus(val)
         apply_accessibility_theme(self._page_ref)
-        notify(self._page_ref, "Foco reforzado activado" if val else "Foco reforzado desactivado")
+        notify(
+            self._page_ref,
+            t("config.accessibility.focus.notify_on") if val else t("config.accessibility.focus.notify_off"),
+        )
         self._changed()
 
     def _on_ui_scale_change(self, e=None) -> None:
@@ -997,7 +1023,7 @@ class ConfigView(ft.Container):
             scale = 100
         settings_store.set_ui_scale(scale)
         apply_accessibility_theme(self._page_ref)
-        notify(self._page_ref, f"Tamaño de interfaz: {settings_store.get_ui_scale()} %")
+        notify(self._page_ref, t("config.accessibility.scale.notify_ui", scale=settings_store.get_ui_scale()))
         self._changed()
 
     def _on_font_scale_change(self, e=None) -> None:
@@ -1010,7 +1036,7 @@ class ConfigView(ft.Container):
             scale = 100
         settings_store.set_font_scale(scale)
         apply_accessibility_theme(self._page_ref)
-        notify(self._page_ref, f"Tamaño de letra: {settings_store.get_font_scale()} %")
+        notify(self._page_ref, t("config.accessibility.scale.notify_font", scale=settings_store.get_font_scale()))
         self._changed()
 
     # ── Biblioteca handlers (carpetas con confirmación, caché, portadas)
@@ -1021,13 +1047,17 @@ class ConfigView(ft.Container):
         folders = settings_store.get_local_folders()
         if not folders:
             self._local_folders_col.controls = [
-                app_text("No hay carpetas locales configuradas.", size=11, color=TEXT_MUTED, font_family=FONT_TEXT)
+                app_text(t("config.library.folders.empty"), size=11, color=TEXT_MUTED, font_family=FONT_TEXT)
             ]
             return
         rows: list[ft.Control] = []
         for folder in folders:
             count = self._folder_counts.get(folder)
-            count_str = f"{count} pistas" if count is not None else "…"
+            count_str = (
+                tn("config.library.folders.track_count.one", "config.library.folders.track_count.other", count)
+                if count is not None
+                else "…"
+            )
             row = ft.Container(
                 padding=ft.Padding.symmetric(horizontal=10, vertical=6),
                 bgcolor=BG_LIST,
@@ -1046,7 +1076,7 @@ class ConfigView(ft.Container):
                             size=14,
                             width=28,
                             height=28,
-                            tooltip="Quitar carpeta",
+                            tooltip=t("config.library.folders.tooltip_remove"),
                             on_click=lambda _e, f=folder: self._on_remove_local_folder(f),
                         ),
                     ],
@@ -1060,15 +1090,15 @@ class ConfigView(ft.Container):
 
     async def _on_add_local_folder(self, e=None) -> None:
         try:
-            path = await self._picker.get_directory_path(dialog_title="Añadir carpeta de música")
+            path = await self._picker.get_directory_path(dialog_title=t("config.library.folders.picker_title"))
         except Exception as exc:  # noqa: BLE001
-            notify(self._page_ref, f"No se pudo abrir el selector: {exc}", kind="error")
+            notify(self._page_ref, t("config.common.picker_error", error=exc), kind="error")
             return
         if not path:
             return
         added = settings_store.add_local_folder(path)
         if not added:
-            notify(self._page_ref, "Esa carpeta ya estaba en Biblioteca")
+            notify(self._page_ref, t("config.library.folders.notify_duplicate"))
             return
         self._render_local_folders_list()
         safe_update(self)
@@ -1083,9 +1113,9 @@ class ConfigView(ft.Container):
 
     async def _remove_local_folder_async(self, folder: str) -> None:
         confirmed = await self._ask_confirm(
-            "Quitar carpeta local",
-            f"Se quitará «{folder}» de tu Biblioteca.\n\nNo se borrarán archivos de audio del disco.",
-            confirm_label="Quitar",
+            t("config.library.folders.remove_title"),
+            t("config.library.folders.remove_message", folder=folder),
+            confirm_label=t("config.library.folders.remove_confirm"),
         )
         if not confirmed:
             return
@@ -1093,13 +1123,13 @@ class ConfigView(ft.Container):
             self._folder_counts.pop(folder, None)
             self._render_local_folders_list()
             safe_update(self)
-            notify(self._page_ref, "Carpeta quitada de Biblioteca")
+            notify(self._page_ref, t("config.library.folders.notify_removed"))
             self._changed()
 
     async def _on_reindex_folders(self, e=None) -> None:
         folders = settings_store.get_local_folders()
         if not folders:
-            notify(self._page_ref, "No hay carpetas locales para reindexar")
+            notify(self._page_ref, t("config.library.folders.notify_none_to_reindex"))
             return
         from services.local_index import save_shared_index, scan_folder_async
 
@@ -1107,7 +1137,7 @@ class ConfigView(ft.Container):
             self._reindex_btn.disabled = True
         if self._reindex_status is not None:
             self._reindex_status.visible = True
-            self._reindex_status.value = "Reindexando carpetas…"
+            self._reindex_status.value = t("config.library.folders.reindexing")
         safe_update(self)
 
         total_tracks = 0
@@ -1118,13 +1148,24 @@ class ConfigView(ft.Container):
                 total_tracks += len(tracks)
             await asyncio.to_thread(save_shared_index)
             if self._reindex_status is not None:
-                self._reindex_status.value = f"Índice actualizado · {total_tracks} pistas"
+                self._reindex_status.value = tn(
+                    "config.library.folders.reindexed_status.one",
+                    "config.library.folders.reindexed_status.other",
+                    total_tracks,
+                )
             self._render_local_folders_list()
-            notify(self._page_ref, f"Biblioteca reindexada ({total_tracks} pistas)")
+            notify(
+                self._page_ref,
+                tn(
+                    "config.library.folders.notify_reindexed.one",
+                    "config.library.folders.notify_reindexed.other",
+                    total_tracks,
+                ),
+            )
         except Exception as exc:  # noqa: BLE001
             if self._reindex_status is not None:
-                self._reindex_status.value = f"Error al reindexar: {exc}"
-            notify(self._page_ref, f"Error al reindexar: {exc}", kind="error")
+                self._reindex_status.value = t("config.library.folders.reindex_error", error=exc)
+            notify(self._page_ref, t("config.library.folders.reindex_error", error=exc), kind="error")
         finally:
             if self._reindex_btn is not None:
                 self._reindex_btn.disabled = False
@@ -1152,8 +1193,9 @@ class ConfigView(ft.Container):
         self._schedule_probe()
         notify(
             self._page_ref,
-            f"Caché de portadas limpiado ({removed} archivos)" if removed
-            else "El caché de portadas ya estaba vacío",
+            tn("config.library.cache.notify_cleared.one", "config.library.cache.notify_cleared.other", removed)
+            if removed
+            else t("config.library.cache.notify_already_empty"),
         )
 
     async def _on_cover_preview(self, e=None) -> None:
@@ -1162,18 +1204,18 @@ class ConfigView(ft.Container):
 
         folder = self._download_dir
         if not folder or not os.path.isdir(folder):
-            notify(self._page_ref, "No hay carpeta de descargas configurada", kind="error")
+            notify(self._page_ref, t("config.library.covers.notify_no_download_dir"), kind="error")
             return
         if self._cover_refresh_btn is not None:
             self._cover_refresh_btn.disabled = True
         if self._cover_refresh_text is not None:
             self._cover_refresh_text.visible = True
-            self._cover_refresh_text.value = "Buscando portadas… (puede tardar)"
+            self._cover_refresh_text.value = t("config.library.covers.searching")
         safe_update(self)
         try:
             report = await asyncio.to_thread(refresh_downloaded_covers, folder, apply=False)
         except Exception as exc:  # noqa: BLE001
-            notify(self._page_ref, f"No se pudo calcular: {exc}", kind="error")
+            notify(self._page_ref, t("config.library.covers.notify_preview_error", error=exc), kind="error")
             if self._cover_refresh_btn is not None:
                 self._cover_refresh_btn.disabled = False
             safe_update(self)
@@ -1182,15 +1224,19 @@ class ConfigView(ft.Container):
         pending = len(report.previews)
         if self._cover_refresh_text is not None:
             if not report.total:
-                self._cover_refresh_text.value = "No hay archivos de audio en la carpeta"
+                self._cover_refresh_text.value = t("config.library.covers.no_audio_files")
             elif not pending:
-                self._cover_refresh_text.value = (
-                    f"{report.total} archivos · {report.unchanged} ya tienen portada · "
-                    f"{report.missing} sin artwork"
+                self._cover_refresh_text.value = t(
+                    "config.library.covers.summary_unchanged",
+                    total=report.total,
+                    unchanged=report.unchanged,
+                    missing=report.missing,
                 )
             else:
-                self._cover_refresh_text.value = (
-                    f"{pending} de {report.total} archivos cambiarían de portada"
+                self._cover_refresh_text.value = t(
+                    "config.library.covers.summary_pending",
+                    pending=pending,
+                    total=report.total,
                 )
         if pending:
             await self._confirm_cover_apply(folder, report.previews)
@@ -1202,19 +1248,28 @@ class ConfigView(ft.Container):
         from engine.audio_metadata import write_cover
 
         sources: dict[str, int] = {}
+        unknown_src = t("config.library.covers.unknown_source")
         for _, _, source in previews:
-            sources[source or "desconocido"] = sources.get(source or "desconocido", 0) + 1
-        detail = ", ".join(f"{n} de {s}" for s, n in sorted(sources.items(), key=lambda kv: -kv[1]))
+            key = source or unknown_src
+            sources[key] = sources.get(key, 0) + 1
+        detail = ", ".join(
+            t("config.library.covers.source_count", count=n, source=s)
+            for s, n in sorted(sources.items(), key=lambda kv: -kv[1])
+        )
 
         confirmed = await self._ask_confirm(
-            "Sobrescribir portadas",
-            f"Se reemplazará la portada de {len(previews)} archivos en {folder}.\n\n"
-            f"Orígenes: {detail}.\n\n¿Continuar?",
-            confirm_label="Sobrescribir",
+            t("config.library.covers.overwrite_title"),
+            t(
+                "config.library.covers.overwrite_message",
+                count=len(previews),
+                folder=folder,
+                detail=detail,
+            ),
+            confirm_label=t("config.library.covers.overwrite_confirm"),
         )
         if not confirmed:
             if self._cover_refresh_text is not None:
-                self._cover_refresh_text.value = "Cancelado: no se modificó ningún archivo"
+                self._cover_refresh_text.value = t("config.library.covers.cancelled")
             return
 
         def _write() -> tuple[int, int]:
@@ -1228,18 +1283,25 @@ class ConfigView(ft.Container):
 
         ok, failed = await asyncio.to_thread(_write)
         if self._cover_refresh_text is not None:
+            ok_txt = tn("config.library.covers.updated_count.one", "config.library.covers.updated_count.other", ok)
             self._cover_refresh_text.value = (
-                f"{ok} portadas actualizadas" + (f" · {failed} con error" if failed else "")
+                f"{ok_txt} · {t('config.library.covers.failed_count', failed=failed)}"
+                if failed
+                else ok_txt
             )
-        notify(self._page_ref, f"{ok} portadas actualizadas", kind="info" if not failed else "error")
+        notify(
+            self._page_ref,
+            tn("config.library.covers.updated_count.one", "config.library.covers.updated_count.other", ok),
+            kind="info" if not failed else "error",
+        )
 
     # ── Datos handlers ─────────────────────────────────────────────────
 
     async def _on_clear_search_cache(self, e=None) -> None:
         confirmed = await self._ask_confirm(
-            "Vaciar caché de búsquedas",
-            "Se eliminará config/search_cache.json. Las próximas transferencias volverán a consultar coincidencias.",
-            confirm_label="Vaciar",
+            t("config.data.clear_search.title"),
+            t("config.data.clear_search.message"),
+            confirm_label=t("config.data.clear_search.confirm"),
         )
         if not confirmed:
             return
@@ -1255,15 +1317,20 @@ class ConfigView(ft.Container):
 
         removed = await asyncio.to_thread(_unlink)
         self._schedule_probe()
-        notify(self._page_ref, "Caché de búsquedas vaciado" if removed else "La caché ya estaba vacía")
+        notify(
+            self._page_ref,
+            t("config.data.clear_search.notify_cleared")
+            if removed
+            else t("config.data.clear_search.notify_already_empty"),
+        )
 
     async def _on_rebuild_local_index(self, e=None) -> None:
         from services import local_index as svc_idx
 
         confirmed = await self._ask_confirm(
-            "Reconstruir índice local",
-            "Se regenerará config/local_index.json escaneando las carpetas locales configuradas.",
-            confirm_label="Reconstruir",
+            t("config.data.rebuild_index.title"),
+            t("config.data.rebuild_index.message"),
+            confirm_label=t("config.data.rebuild_index.confirm"),
         )
         if not confirmed:
             return
@@ -1286,7 +1353,10 @@ class ConfigView(ft.Container):
                 total += len(tracks)
             await asyncio.to_thread(svc_idx.save_shared_index)
             self._schedule_probe()
-            notify(self._page_ref, f"Índice local reconstruido ({total} pistas)")
+            notify(
+                self._page_ref,
+                tn("config.data.rebuild_index.notify.one", "config.data.rebuild_index.notify.other", total),
+            )
         finally:
             if self._rebuild_index_btn is not None:
                 self._rebuild_index_btn.disabled = False
@@ -1294,10 +1364,9 @@ class ConfigView(ft.Container):
 
     async def _on_reset_settings(self, e=None) -> None:
         confirmed = await self._ask_confirm(
-            "Restablecer ajustes",
-            "Se restaurarán las preferencias de Melomaniac a sus valores por defecto.\n\n"
-            "No se borrarán credenciales ni archivos descargados.",
-            confirm_label="Restablecer",
+            t("config.data.reset.confirm_title"),
+            t("config.data.reset.confirm_message"),
+            confirm_label=t("config.data.reset.confirm_btn"),
         )
         if not confirmed:
             return
@@ -1305,7 +1374,7 @@ class ConfigView(ft.Container):
         self._rebuild_active_section()
         safe_update(self)
         self._schedule_probe()
-        notify(self._page_ref, "Ajustes restablecidos")
+        notify(self._page_ref, t("config.data.reset.notify_done"))
         self._changed()
 
     # ── Acerca de, Bienvenida, Accesos directos y Actualizaciones ──────
@@ -1317,31 +1386,20 @@ class ConfigView(ft.Container):
     def _on_show_legal_notice(self, e=None) -> None:
         sections = [
             (
-                "Uso de Melomaniac",
-                "Melomaniac es un proyecto independiente. El software se ofrece tal cual, "
-                "bajo licencia MIT. Los contenidos musicales se rigen por sus propias condiciones. "
-                "Usa las descargas solo "
-                "para fines personales y no comerciales, con contenido que estés autorizado "
-                "a obtener. Respeta los términos de cada servicio y la legislación aplicable.",
+                t("config.about.legal.section_use_title"),
+                t("config.about.legal.section_use_body"),
             ),
             (
-                "Datos en tu equipo",
-                "Melomaniac guarda preferencias, favoritos, cachés, reportes de transferencia "
-                "y datos para reanudar la reproducción. Si conectas una plataforma, puede usar "
-                "la sesión de tu navegador o las credenciales que guardes manualmente en su configuración.",
+                t("config.about.legal.section_local_data_title"),
+                t("config.about.legal.section_local_data_body"),
             ),
             (
-                "Conexiones externas",
-                "Al buscar, sincronizar o transferir, la app contacta a las plataformas elegidas. "
-                "La reproducción remota y las descargas consultan YouTube. Según tus ajustes, "
-                "la app consulta servicios de portadas y LRCLIB para letras, y GitHub para actualizaciones.",
+                t("config.about.legal.section_external_title"),
+                t("config.about.legal.section_external_body"),
             ),
             (
-                "Feedback (F2)",
-                "Los reportes se envían a través de Cloudflare para crear un issue público en GitHub. "
-                "El diagnóstico técnico es opcional. Puedes revisar los datos del entorno "
-                "y el extracto del registro antes de enviarlos. "
-                "Evita incluir datos personales o credenciales en el mensaje o en el diagnóstico.",
+                t("config.about.legal.section_feedback_title"),
+                t("config.about.legal.section_feedback_body"),
             ),
         ]
         try:
@@ -1349,7 +1407,7 @@ class ConfigView(ft.Container):
         except OSError:
             license_text = ""
         if license_text:
-            sections.append(("Licencia MIT", license_text.strip()))
+            sections.append((t("config.about.legal.section_license_title"), license_text.strip()))
 
         body = ft.Column(
             controls=[
@@ -1365,14 +1423,14 @@ class ConfigView(ft.Container):
             spacing=SPACE_3,
             tight=True,
         )
-        actions = [dialog_action("Cerrar", lambda _: close_dialog(self._page_ref, dlg))]
+        actions = [dialog_action(t("config.dialog.close"), lambda _: close_dialog(self._page_ref, dlg))]
         if not license_text:
             actions.insert(0, dialog_action(
-                "Ver licencia MIT",
+                t("config.about.legal.btn_view_license"),
                 lambda _: open_external(self._page_ref, f"{REPO_URL}/blob/main/LICENSE"),
                 kind="muted",
             ))
-        dlg = app_dialog("Aviso legal y privacidad", body, actions, width=520)
+        dlg = app_dialog(t("config.about.legal.dialog_title"), body, actions, width=520)
         dlg.scrollable = True
         show_dialog(self._page_ref, dlg)
 
@@ -1433,23 +1491,23 @@ class ConfigView(ft.Container):
         if env.is_windows_installer:
             actions.append(
                 app_text(
-                    "Gestionado por el instalador de Windows (Menú Inicio y Escritorio)",
+                    t("config.about.shortcut.windows_installer"),
                     size=11, color=TEXT_MUTED, font_family=FONT_TEXT,
                 )
             )
         elif st.installed and st.is_current:
             actions.extend([
-                _ghost_btn("Reinstalar", PIcons.ARROWS_CLOCKWISE, self._on_install_shortcut, width=130, height=34),
-                _ghost_btn("Quitar", PIcons.TRASH, self._on_remove_shortcut, width=110, height=34),
+                _ghost_btn(t("config.about.shortcut.btn_reinstall"), PIcons.ARROWS_CLOCKWISE, self._on_install_shortcut, width=130, height=34),
+                _ghost_btn(t("config.about.shortcut.btn_remove"), PIcons.TRASH, self._on_remove_shortcut, width=110, height=34),
             ])
         elif st.installed and not st.is_current:
             actions.extend([
-                _primary_btn("Actualizar acceso directo", PIcons.ARROWS_CLOCKWISE, self._on_install_shortcut, width=220, height=34),
-                _ghost_btn("Quitar", PIcons.TRASH, self._on_remove_shortcut, width=110, height=34),
+                _primary_btn(t("config.about.shortcut.btn_update"), PIcons.ARROWS_CLOCKWISE, self._on_install_shortcut, width=220, height=34),
+                _ghost_btn(t("config.about.shortcut.btn_remove"), PIcons.TRASH, self._on_remove_shortcut, width=110, height=34),
             ])
         else:
             actions.append(
-                _primary_btn("Crear acceso directo", PIcons.PLUS, self._on_install_shortcut, width=200, height=34)
+                _primary_btn(t("config.about.shortcut.btn_create"), PIcons.PLUS, self._on_install_shortcut, width=200, height=34)
             )
         if self._shortcut_actions_row is not None:
             self._shortcut_actions_row.controls = actions
@@ -1459,14 +1517,14 @@ class ConfigView(ft.Container):
             return
         from ui.components.widgets import set_button_text
 
-        set_button_text(self._update_check_btn, "Buscando…")
+        set_button_text(self._update_check_btn, t("config.about.updates.checking"))
         self._update_check_btn.disabled = True
         safe_update(self._update_check_btn)
         try:
             plan = await update_flow.check_update()
             self._render_update_result(plan)
         finally:
-            set_button_text(self._update_check_btn, "Comprobar")
+            set_button_text(self._update_check_btn, t("config.about.updates.btn_check"))
             self._update_check_btn.disabled = False
             safe_update(self._update_check_btn)
 
@@ -1479,7 +1537,7 @@ class ConfigView(ft.Container):
         if not plan.checked:
             ctrls.append(
                 app_text(
-                    f"No se pudo comprobar: {plan.error_message or plan.instructions}",
+                    t("config.about.updates.check_error", error=plan.error_message or plan.instructions),
                     size=11, color=WARNING, font_family=FONT_TEXT,
                 )
             )
@@ -1487,13 +1545,13 @@ class ConfigView(ft.Container):
             size_txt = update_flow.format_bytes(plan.effective_download_size)
             mode_txt = ""
             if plan.can_auto_update:
-                mode_kind = "delta" if plan.uses_delta else "completa"
+                mode_kind = t("config.about.updates.mode_delta") if plan.uses_delta else t("config.about.updates.mode_full")
                 mode_txt = f" · {mode_kind} ({size_txt})" if size_txt else f" · {mode_kind}"
-            sig_txt = "Firma verificada" if plan.signed else "Sin firma · descarga manual"
+            sig_txt = t("config.about.updates.sig_verified") if plan.signed else t("config.about.updates.sig_unsigned")
 
             if plan.can_auto_update:
                 primary_action = _primary_btn(
-                    "Actualizar ahora",
+                    t("config.about.updates.btn_update_now"),
                     PIcons.DOWNLOAD_SIMPLE,
                     lambda _, p=plan: open_update_dialog(self._page_ref, p),
                     width=190,
@@ -1501,7 +1559,7 @@ class ConfigView(ft.Container):
                 )
             else:
                 primary_action = _primary_btn(
-                    "Abrir descarga",
+                    t("config.about.updates.btn_open_download"),
                     PIcons.DOWNLOAD_SIMPLE,
                     lambda _, p=plan: open_external(self._page_ref, p.asset_url or p.notes_url),
                     width=190,
@@ -1510,7 +1568,12 @@ class ConfigView(ft.Container):
 
             ctrls.extend([
                 app_text(
-                    f"¡Nueva versión disponible: v{plan.latest_version}! ({plan.channel_label}{mode_txt})",
+                    t(
+                        "config.about.updates.available",
+                        version=plan.latest_version,
+                        channel=plan.channel_label,
+                        mode=mode_txt,
+                    ),
                     size=12, color=SUCCESS, font_family=FONT_HEADLINE,
                 ),
                 app_text(
@@ -1521,7 +1584,7 @@ class ConfigView(ft.Container):
                     controls=[
                         primary_action,
                         _ghost_btn(
-                            "Ver notas de release", PIcons.ARROW_SQUARE_OUT,
+                            t("config.about.updates.btn_release_notes"), PIcons.ARROW_SQUARE_OUT,
                             lambda _, p=plan: open_external(self._page_ref, p.notes_url or p.asset_url),
                             width=180, height=34,
                         ),
@@ -1534,7 +1597,11 @@ class ConfigView(ft.Container):
         else:
             ctrls.extend([
                 app_text(
-                    f"✓ Estás usando la versión más reciente (v{plan.current_version} · {plan.channel_label}).",
+                    t(
+                        "config.about.updates.up_to_date",
+                        version=plan.current_version,
+                        channel=plan.channel_label,
+                    ),
                     size=11, color=SUCCESS, font_family=FONT_TEXT,
                 ),
                 app_text(plan.instructions, size=11, color=TEXT_MUTED, font_family=FONT_TEXT),
@@ -1556,7 +1623,7 @@ class ConfigView(ft.Container):
         title: str,
         message: str,
         *,
-        confirm_label: str = "Confirmar",
+        confirm_label: str | None = None,
     ) -> bool:
         """Diálogo modal de confirmación; devuelve ``False`` si se cancela o descarta."""
         loop = asyncio.get_running_loop()
@@ -1567,12 +1634,13 @@ class ConfigView(ft.Container):
                 future.set_result(value)
             close_dialog(self._page_ref, dlg)
 
+        resolved_confirm = confirm_label or t("config.dialog.confirm")
         dlg = app_dialog(
             title,
             app_text(message, size=12, color=TEXT_MUTED, font_family=FONT_TEXT),
             actions=[
-                _ghost_btn("Cancelar", PIcons.X, lambda _: _close(False), width=110, height=34),
-                _primary_btn(confirm_label, PIcons.CHECK, lambda _: _close(True), width=150, height=34),
+                _ghost_btn(t("config.dialog.cancel"), PIcons.X, lambda _: _close(False), width=110, height=34),
+                _primary_btn(resolved_confirm, PIcons.CHECK, lambda _: _close(True), width=150, height=34),
             ],
             width=420,
         )
