@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import time
 from types import SimpleNamespace
 from typing import Callable
 
@@ -10,19 +11,24 @@ import flet as ft
 import flet.canvas as cv
 
 from ui.components.song_row import _thumb_content_for
-from ui.components.widgets import app_text, safe_update
+from ui.components.widgets import app_text, is_mounted, safe_update
 from ui.theme.fonts import FONT_HEADLINE_BOLD, FONT_TEXT, mono_family
 from ui.theme.icons import PIcons, app_icon, app_icon_button
 from ui.theme.tokens import (
     ACCENT,
     ACCENT_DIM,
+    ACCENT_HALO,
+    ACCENT_HOVER,
     BG_DEEP,
     BG_HOVER,
+    BG_INPUT,
+    BG_PANEL,
     BG_SURFACE,
     BORDER_LIGHT,
     BORDER_MUTED,
     CHIP_BG,
     FS_META,
+    MOTION_DISC_SPIN_MS,
     MOTION_HOVER_MS,
     MOTION_PANEL_MS,
     OVERLAY_08,
@@ -32,6 +38,7 @@ from ui.theme.tokens import (
     PLAYER_THUMB_SIZE,
     RADIUS_NONE,
     RADIUS_PILL,
+    SIDEBAR_BG,
     SPACE_0,
     SPACE_1,
     SPACE_2,
@@ -40,6 +47,274 @@ from ui.theme.tokens import (
     TEXT_MUTED,
     TEXT_PRIMARY,
 )
+
+
+def _arc_shape(
+    center: float,
+    radius: float,
+    start_deg: float,
+    sweep_deg: float,
+    color: str,
+    stroke_width: float,
+) -> cv.Arc:
+    """Construye un arco concéntrico alrededor de ``center``."""
+    return cv.Arc(
+        x=center - radius,
+        y=center - radius,
+        width=radius * 2.0,
+        height=radius * 2.0,
+        start_angle=math.radians(start_deg),
+        sweep_angle=math.radians(sweep_deg),
+        use_center=False,
+        paint=ft.Paint(
+            color=color,
+            stroke_width=stroke_width,
+            style=ft.PaintingStyle.STROKE,
+            stroke_cap=ft.StrokeCap.ROUND,
+        ),
+    )
+
+
+class VinylDisc(ft.Stack):
+    """Vinilo en 2 capas (Tier A, 0 CPU/frame): surcos estáticos + marcas giratorias GPU.
+
+    Comparte implementación entre la miniatura de ``PlayerBar`` (``compact=True``,
+    36 px asomando a la derecha de la funda) y la escena ``Reproduciendo``
+    (``compact=False``, 300 px asomando sobre la portada). Los arcos y marcas
+    asimétricas se colocan en la banda exterior visible para que el giro a
+    33⅓ rpm sea legible incluso cuando la funda cubre la etiqueta central.
+    """
+
+    def __init__(
+        self,
+        size: int = 300,
+        *,
+        compact: bool = False,
+        left: float | None = None,
+        right: float | None = None,
+        top: float | None = None,
+        bottom: float | None = None,
+    ) -> None:
+        self._size = size
+        self._compact = compact
+        self._angle = 0.0
+        self._spin_start_angle = 0.0
+        self._spin_started_at = 0.0
+        self._spinning = False
+        self._should_spin = False
+
+        center = size / 2.0
+        static_shapes = self._build_static_shapes(center, size, compact)
+        rotating_shapes = self._build_rotating_shapes(center, size, compact)
+
+        static_canvas = cv.Canvas(shapes=static_shapes, width=size, height=size)
+        rot_canvas = cv.Canvas(shapes=rotating_shapes, width=size, height=size)
+        self._rotator = ft.Container(
+            width=size,
+            height=size,
+            content=rot_canvas,
+            rotate=ft.Rotate(0.0, alignment=ft.Alignment.CENTER),
+            animate_rotation=ft.Animation(MOTION_DISC_SPIN_MS, ft.AnimationCurve.LINEAR),
+            on_animation_end=self._on_spin_end,
+        )
+
+        super().__init__(
+            width=size,
+            height=size,
+            left=left,
+            right=right,
+            top=top,
+            bottom=bottom,
+            controls=[static_canvas, self._rotator],
+        )
+
+    @staticmethod
+    def _build_static_shapes(center: float, size: int, compact: bool) -> list[cv.Shape]:
+        body_col = BG_DEEP if compact else BG_PANEL
+        rim_col = BORDER_LIGHT if compact else BORDER_MUTED
+        shapes: list[cv.Shape] = [
+            cv.Circle(center, center, center - 0.8, ft.Paint(color=body_col)),
+            cv.Circle(
+                center,
+                center,
+                center - 0.8,
+                ft.Paint(color=rim_col, stroke_width=1.0 if compact else 1.2, style=ft.PaintingStyle.STROKE),
+            ),
+        ]
+        if compact:
+            # 3 surcos sutiles en la corona exterior de 36 px
+            for frac, alpha in ((0.84, 0.45), (0.68, 0.35), (0.52, 0.28)):
+                shapes.append(
+                    cv.Circle(
+                        center,
+                        center,
+                        center * frac,
+                        ft.Paint(
+                            color=ft.Colors.with_opacity(alpha, BORDER_MUTED),
+                            stroke_width=0.8,
+                            style=ft.PaintingStyle.STROKE,
+                        ),
+                    )
+                )
+            label_r = max(4.5, size * 0.16)
+            shapes.extend([
+                cv.Circle(center, center, label_r, ft.Paint(color=ACCENT_DIM)),
+                cv.Circle(center, center, max(1.8, size * 0.055), ft.Paint(color=BG_DEEP)),
+            ])
+            return shapes
+
+        # Surcos estáticos: dibujar una sola vez evita moiré al rotar
+        r = center - 7.0
+        ring_idx = 0
+        min_r = size * 0.21
+        while r > min_r:
+            col = SIDEBAR_BG if ring_idx % 2 == 0 else BG_INPUT
+            shapes.append(
+                cv.Circle(
+                    center,
+                    center,
+                    r,
+                    ft.Paint(color=col, stroke_width=1.0, style=ft.PaintingStyle.STROKE),
+                )
+            )
+            r -= 3.2
+            ring_idx += 1
+
+        label_r = size * 0.165
+        shapes.extend([
+            cv.Circle(center, center, label_r + 2.0, ft.Paint(color=ACCENT_HALO)),
+            cv.Circle(center, center, label_r, ft.Paint(color=ACCENT_DIM)),
+            cv.Circle(center, center, max(4.0, size * 0.025), ft.Paint(color=BG_DEEP)),
+        ])
+        return shapes
+
+    @staticmethod
+    def _build_rotating_shapes(center: float, size: int, compact: bool) -> list[cv.Shape]:
+        shapes: list[cv.Shape] = []
+        if compact:
+            # Banda visible a la derecha de la funda (r = 4..18 px en disco de 36 px)
+            arc_specs = (
+                (0.86, 12.0, 54.0, ft.Colors.with_opacity(0.75, ACCENT), 1.4),
+                (0.72, 118.0, 48.0, ft.Colors.with_opacity(0.50, TEXT_PRIMARY), 1.3),
+                (0.84, 210.0, 52.0, ft.Colors.with_opacity(0.62, ACCENT_HOVER), 1.4),
+                (0.60, 300.0, 44.0, ft.Colors.with_opacity(0.42, TEXT_PRIMARY), 1.2),
+            )
+            for frac, start_deg, sweep_deg, col, sw in arc_specs:
+                shapes.append(_arc_shape(center, center * frac, start_deg, sweep_deg, col, sw))
+            for frac, deg, dot_r, col in (
+                (0.78, 78.0, 1.5, ft.Colors.with_opacity(0.88, ACCENT)),
+                (0.66, 265.0, 1.2, ft.Colors.with_opacity(0.62, TEXT_PRIMARY)),
+            ):
+                rad = math.radians(deg)
+                shapes.append(
+                    cv.Circle(
+                        center + math.cos(rad) * (center * frac),
+                        center + math.sin(rad) * (center * frac),
+                        dot_r,
+                        ft.Paint(color=col),
+                    )
+                )
+            return shapes
+
+        # Banda exterior visible sobre la funda (r = 0.56..0.95 del radio)
+        outer_arcs = (
+            (0.93, 8.0, 34.0, ft.Colors.with_opacity(0.42, TEXT_PRIMARY), 1.6),
+            (0.85, 68.0, 44.0, ft.Colors.with_opacity(0.48, ACCENT_HOVER), 1.6),
+            (0.76, 134.0, 36.0, ft.Colors.with_opacity(0.36, TEXT_PRIMARY), 1.5),
+            (0.90, 196.0, 40.0, ft.Colors.with_opacity(0.44, ACCENT), 1.6),
+            (0.66, 258.0, 38.0, ft.Colors.with_opacity(0.34, BORDER_LIGHT), 1.4),
+            (0.81, 314.0, 32.0, ft.Colors.with_opacity(0.38, TEXT_PRIMARY), 1.5),
+        )
+        for frac, start_deg, sweep_deg, col, sw in outer_arcs:
+            shapes.append(_arc_shape(center, center * frac, start_deg, sweep_deg, col, sw))
+
+        # Marcas radiales sutiles (separadores de corte / índice de giro)
+        for deg, r0_frac, r1_frac, col in (
+            (46.0, 0.80, 0.88, ft.Colors.with_opacity(0.55, ACCENT)),
+            (172.0, 0.68, 0.76, ft.Colors.with_opacity(0.36, TEXT_PRIMARY)),
+            (292.0, 0.84, 0.91, ft.Colors.with_opacity(0.46, ACCENT_HOVER)),
+        ):
+            rad = math.radians(deg)
+            shapes.append(
+                cv.Line(
+                    center + math.cos(rad) * (center * r0_frac),
+                    center + math.sin(rad) * (center * r0_frac),
+                    center + math.cos(rad) * (center * r1_frac),
+                    center + math.sin(rad) * (center * r1_frac),
+                    ft.Paint(
+                        color=col,
+                        stroke_width=1.6,
+                        style=ft.PaintingStyle.STROKE,
+                        stroke_cap=ft.StrokeCap.ROUND,
+                    ),
+                )
+            )
+
+        # Puntos de referencia en la zona exterior + sello en la etiqueta central
+        for frac, deg, dot_r, col in (
+            (0.88, 112.0, 2.4, ft.Colors.with_opacity(0.72, ACCENT)),
+            (0.72, 236.0, 2.0, ft.Colors.with_opacity(0.48, TEXT_PRIMARY)),
+        ):
+            rad = math.radians(deg)
+            shapes.append(
+                cv.Circle(
+                    center + math.cos(rad) * (center * frac),
+                    center + math.sin(rad) * (center * frac),
+                    dot_r,
+                    ft.Paint(color=col),
+                )
+            )
+
+        label_r = size * 0.165
+        shapes.append(
+            cv.Circle(
+                center - label_r * 0.52,
+                center - label_r * 0.52,
+                max(3.5, size * 0.018),
+                ft.Paint(color=ft.Colors.with_opacity(0.45, TEXT_PRIMARY)),
+            )
+        )
+        return shapes
+
+    def did_mount(self) -> None:
+        if self._should_spin and not self._spinning:
+            self._spinning = True
+            self._advance_rotation()
+
+    def set_spinning(self, active: bool) -> None:
+        self._should_spin = bool(active)
+        if self._should_spin:
+            if not self._spinning:
+                self._spinning = True
+                self._advance_rotation()
+        elif self._spinning:
+            self._spinning = False
+            elapsed_ms = max(0.0, (time.monotonic() - self._spin_started_at) * 1000.0)
+            frac = min(1.0, elapsed_ms / max(1, MOTION_DISC_SPIN_MS))
+            self._angle = self._spin_start_angle + frac * math.tau
+            self._rotator.animate_rotation = None
+            self._rotator.rotate = ft.Rotate(self._angle, alignment=ft.Alignment.CENTER)
+            safe_update(self._rotator)
+
+    def _advance_rotation(self) -> None:
+        if not self._should_spin or not is_mounted(self):
+            self._spinning = False
+            return
+        self._spin_start_angle = self._angle
+        self._spin_started_at = time.monotonic()
+        self._angle += math.tau
+        self._rotator.animate_rotation = ft.Animation(
+            MOTION_DISC_SPIN_MS, ft.AnimationCurve.LINEAR
+        )
+        self._rotator.rotate = ft.Rotate(self._angle, alignment=ft.Alignment.CENTER)
+        if not safe_update(self._rotator):
+            self._spinning = False
+
+    def _on_spin_end(self, _e=None) -> None:
+        if self._should_spin:
+            self._advance_rotation()
+        else:
+            self._spinning = False
 
 
 def build_player_bar_layout(bar, *, default_track_width: float = 240.0) -> None:
@@ -52,23 +327,7 @@ def build_player_bar_layout(bar, *, default_track_width: float = 240.0) -> None:
 
 def _build_now_playing_section(bar) -> tuple[ft.Stack, ft.Container]:
     # [funda + disco asomando]
-    disc_peek = ft.Container(
-        width=36,
-        height=36,
-        right=0,
-        top=4,
-        border_radius=RADIUS_PILL,
-        bgcolor=BG_DEEP,
-        border=ft.Border.all(1, BORDER_LIGHT),
-        alignment=ft.Alignment.CENTER,
-        content=ft.Container(
-            width=10,
-            height=10,
-            border_radius=RADIUS_PILL,
-            bgcolor=BG_SURFACE,
-            border=ft.Border.all(1, BORDER_MUTED),
-        ),
-    )
+    bar._disc_peek = VinylDisc(size=36, compact=True, right=0, top=4)
 
     def _on_thumb_hover(e: ft.HoverEvent) -> None:
         is_h = e.data == "true" or e.data is True
@@ -94,7 +353,7 @@ def _build_now_playing_section(bar) -> tuple[ft.Stack, ft.Container]:
     bar._thumb_wrap = ft.Stack(
         width=PLAYER_THUMB_SIZE + 14,
         height=PLAYER_THUMB_SIZE,
-        controls=[disc_peek, bar._thumb_box],
+        controls=[bar._disc_peek, bar._thumb_box],
     )
 
     # [título/artista]

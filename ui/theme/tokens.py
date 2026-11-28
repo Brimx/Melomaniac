@@ -110,6 +110,7 @@ MOTION_PANEL_MS    = 300    # paneles, rail, transiciones de vista
 MOTION_REVEAL_MS   = 400    # barrido ASCII acotado al activar skeletons
 MOTION_SKELETON_MS = 600    # pulso de carga
 MOTION_SHIMMER_MS  = 1500   # barrido shimmer de skeleton
+MOTION_DISC_SPIN_MS = 1800  # giro continuo de vinilo (33⅓ rpm, rotación GPU lineal)
 MOTION_AMBIENT_MS  = 24000  # deriva ambiental en escena Reproduciendo
 
 # Medidas del rail de navegación e Inicio
@@ -128,7 +129,7 @@ RAIL_ITEM_PAD_V   = 10
 RAIL_ITEM_H       = 40
 RAIL_HEADER_H     = 48
 RAIL_LABEL_W      = 140
-RAIL_BRAND_W      = 140
+RAIL_BRAND_W      = 150
 RAIL_VERSION_H    = 16
 RAIL_VERSION_H_COLLAPSED = 0.1
 RAIL_ANIM_MS      = MOTION_PANEL_MS
@@ -163,11 +164,9 @@ ONBOARDING_BG_LAYERS   = ((0.4, 1.4, 0.35), (0.7, 2.0, 0.55), (1.0, 2.8, 0.85))
 # Trazos por arista: continua, discontinua, punteada.
 ONBOARDING_BG_DASHES   = (None, (7, 5), (1.5, 5))
 
-# Fondo DISCO del onboarding (modo H: capa estática + reflejo/sello giratorio).
+# Fondo DISCO del onboarding (modo H: capa estática + arcos/sello vectoriales giratorios).
 ONBOARDING_DISC_BODY        = "#FF060609"
 ONBOARDING_DISC_SEAL        = HANKO
-ONBOARDING_DISC_HIGHLIGHT   = "#FFFAFCFF"
-ONBOARDING_DISC_BLUR        = 22
 ONBOARDING_DISC_MASK_MARGIN = 26
 # (cx_frac, cy_frac, r_frac, groove_alpha, rpm, use_accent) — misma dirección (+).
 ONBOARDING_DISC_SPECS = (

@@ -6,68 +6,38 @@ ui/setup/onboarding_bg.py — Fondos animados del onboarding
    opcional alrededor de zonas circulares.
 2) ``OnboardingDiscoBackground``: modo DISCO (ficha modo H, 0 coste por frame
    en los discos). Cada disco se divide en capa estática (cuerpo, canto doble,
-   surcos, etiqueta, agujero) + capa giratoria de baja frecuencia (reflejo
-   difuminado + sello asimétrico) con ``animate_rotation`` encadenado en
-   ``on_animation_end`` tras el montaje, en el mismo sentido (~1.1 y ~0.7 rpm).
+   surcos, etiqueta, agujero) + capa giratoria vectorial (arcos de surco,
+   marcas de corte y sello hanko, sin capa blanca difuminada) con
+   ``animate_rotation`` encadenado en ``on_animation_end`` tras el montaje,
+   en el mismo sentido (~1.1 y ~0.7 rpm).
 """
 
 from __future__ import annotations
 
 import asyncio
-from functools import lru_cache
-import io
 import math
 import random
 from typing import Callable, Sequence
 
 import flet as ft
 import flet.canvas as cv
-from PIL import Image, ImageDraw, ImageFilter
 
 from ui.components.skeletons import is_reduced_motion
 from ui.theme.tokens import (
     ACCENT,
+    DECOR_LINE,
     ONBOARDING_BG_DASHES,
     ONBOARDING_BG_FPS,
     ONBOARDING_BG_LAYERS,
     ONBOARDING_BG_LINK,
     ONBOARDING_BG_POINTS,
     ONBOARDING_BG_SPEED,
-    ONBOARDING_DISC_BLUR,
     ONBOARDING_DISC_BODY,
-    ONBOARDING_DISC_HIGHLIGHT,
     ONBOARDING_DISC_MASK_MARGIN,
     ONBOARDING_DISC_SEAL,
     ONBOARDING_DISC_SPECS,
-    DECOR_LINE,
+    TEXT_PRIMARY,
 )
-
-_HIGHLIGHT_TEX_SIZE = 512
-
-
-def _hex_rgb(argb_hex: str) -> tuple[int, int, int]:
-    raw = argb_hex.lstrip("#")
-    if len(raw) == 8:
-        raw = raw[2:]
-    return int(raw[0:2], 16), int(raw[2:4], 16), int(raw[4:6], 16)
-
-
-@lru_cache(maxsize=1)
-def _highlight_png_bytes() -> bytes:
-    """Genera una sola vez el reflejo especular difuminado (baja frecuencia)."""
-    size = _HIGHLIGHT_TEX_SIZE
-    r = size * 0.48
-    c = size / 2.0
-    mask = Image.new("L", (size, size), 0)
-    draw = ImageDraw.Draw(mask)
-    draw.pieslice([c - r * 0.98, c - r * 0.98, c + r * 0.98, c + r * 0.98], -58, 18, fill=150)
-    draw.pieslice([c - r * 0.74, c - r * 0.74, c + r * 0.74, c + r * 0.74], -46, 10, fill=90)
-    mask = mask.filter(ImageFilter.GaussianBlur(ONBOARDING_DISC_BLUR))
-    out = Image.new("RGBA", (size, size), (*_hex_rgb(ONBOARDING_DISC_HIGHLIGHT), 0))
-    out.putalpha(mask)
-    buf = io.BytesIO()
-    out.save(buf, "PNG", optimize=True)
-    return buf.getvalue()
 
 
 def _disc_geometry(
@@ -127,30 +97,89 @@ def _build_static_disc(ox: float, oy: float, r: float, groove_alpha: float, ink:
 
 
 def _build_rotating_disc(
-    ox: float, oy: float, r: float, rpm: float, on_anim_end: Callable[[ft.ControlEvent], None]
+    ox: float, oy: float, r: float, rpm: float, ink: str, on_anim_end: Callable[[ft.ControlEvent], None]
 ) -> ft.Container:
-    """Capa giratoria de baja frecuencia: reflejo difuminado + sello asimétrico."""
+    """Capa giratoria vectorial: arcos de surco, marcas radiales y sello hanko."""
     size = int(2 * r + 4)
     c = size / 2.0
     dur_ms = max(1000, round(60_000 / abs(rpm)))
-    highlight = ft.Image(
-        src=_highlight_png_bytes(),
-        width=size,
-        height=size,
-        filter_quality=ft.FilterQuality.HIGH,
+
+    shapes: list[cv.Shape] = []
+    # Arcos finos asimétricos sobre la zona de surcos (reemplazan el glow blanco difuminado)
+    arc_specs = (
+        (0.92, 14.0, 28.0, ft.Colors.with_opacity(0.32, ink), 1.4),
+        (0.81, 88.0, 34.0, ft.Colors.with_opacity(0.24, TEXT_PRIMARY), 1.2),
+        (0.69, 152.0, 30.0, ft.Colors.with_opacity(0.30, ink), 1.3),
+        (0.56, 224.0, 32.0, ft.Colors.with_opacity(0.22, DECOR_LINE), 1.2),
+        (0.86, 288.0, 26.0, ft.Colors.with_opacity(0.28, ink), 1.4),
+        (0.43, 336.0, 24.0, ft.Colors.with_opacity(0.20, TEXT_PRIMARY), 1.1),
     )
-    seal = cv.Canvas(
-        width=size,
-        height=size,
-        shapes=[
-            cv.Circle(
-                c - r * 0.15,
-                c - r * 0.16,
-                2.5,
-                ft.Paint(color=ft.Colors.with_opacity(0.5, ONBOARDING_DISC_SEAL)),
+    for frac, start_deg, sweep_deg, col, sw in arc_specs:
+        rr = r * frac
+        shapes.append(
+            cv.Arc(
+                x=c - rr,
+                y=c - rr,
+                width=rr * 2.0,
+                height=rr * 2.0,
+                start_angle=math.radians(start_deg),
+                sweep_angle=math.radians(sweep_deg),
+                use_center=False,
+                paint=ft.Paint(
+                    color=col,
+                    stroke_width=sw,
+                    style=ft.PaintingStyle.STROKE,
+                    stroke_cap=ft.StrokeCap.ROUND,
+                ),
             )
-        ],
-    )
+        )
+
+    # Marcas de corte radiales sutiles para leer la rotación lenta en los bordes
+    for deg, r0_frac, r1_frac, col in (
+        (54.0, 0.84, 0.90, ft.Colors.with_opacity(0.36, ink)),
+        (196.0, 0.62, 0.68, ft.Colors.with_opacity(0.28, TEXT_PRIMARY)),
+        (316.0, 0.74, 0.80, ft.Colors.with_opacity(0.32, ink)),
+    ):
+        rad = math.radians(deg)
+        shapes.append(
+            cv.Line(
+                c + math.cos(rad) * (r * r0_frac),
+                c + math.sin(rad) * (r * r0_frac),
+                c + math.cos(rad) * (r * r1_frac),
+                c + math.sin(rad) * (r * r1_frac),
+                ft.Paint(
+                    color=col,
+                    stroke_width=1.4,
+                    style=ft.PaintingStyle.STROKE,
+                    stroke_cap=ft.StrokeCap.ROUND,
+                ),
+            )
+        )
+
+    # Sello hanko asimétrico en la etiqueta central
+    seal_x = c - r * 0.15
+    seal_y = c - r * 0.16
+    seal_r = max(3.0, r * 0.011)
+    shapes.extend([
+        cv.Circle(
+            seal_x,
+            seal_y,
+            seal_r + 2.5,
+            ft.Paint(
+                color=ft.Colors.with_opacity(0.30, ONBOARDING_DISC_SEAL),
+                stroke_width=1.0,
+                style=ft.PaintingStyle.STROKE,
+            ),
+        ),
+        cv.Circle(
+            seal_x,
+            seal_y,
+            seal_r,
+            ft.Paint(color=ft.Colors.with_opacity(0.65, ONBOARDING_DISC_SEAL)),
+        ),
+    ])
+
+    marks = cv.Canvas(width=size, height=size, shapes=shapes)
     return ft.Container(
         width=size,
         height=size,
@@ -159,7 +188,7 @@ def _build_rotating_disc(
         rotate=ft.Rotate(angle=0, alignment=ft.Alignment.CENTER),
         animate_rotation=ft.Animation(dur_ms, ft.AnimationCurve.LINEAR),
         on_animation_end=on_anim_end,
-        content=ft.Stack(controls=[highlight, seal], width=size, height=size),
+        content=marks,
     )
 
 
@@ -347,7 +376,7 @@ class OnboardingDiscoBackground(ft.Stack):
         for spec in ONBOARDING_DISC_SPECS:
             ox, oy, r, groove_alpha, rpm, ink = _disc_geometry(w, h, spec)
             static_layers.append(_build_static_disc(ox, oy, r, groove_alpha, ink))
-            rotating_layers.append(_build_rotating_disc(ox, oy, r, rpm, self._on_anim_end))
+            rotating_layers.append(_build_rotating_disc(ox, oy, r, rpm, ink, self._on_anim_end))
             zones.append((ox, oy, (r + ONBOARDING_DISC_MASK_MARGIN) ** 2))
         self._rotating = rotating_layers
         self._net.set_disc_zones(zones)

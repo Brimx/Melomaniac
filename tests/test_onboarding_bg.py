@@ -34,6 +34,9 @@ class TestOnboardingDisco(unittest.TestCase):
             self.assertEqual(rot.rotate.angle, 0)
             self.assertIsNotNone(rot.animate_rotation)
             self.assertIsNotNone(rot.on_animation_end)
+            # Sin capa blanca difuminada (ft.Image): capa giratoria puramente vectorial
+            self.assertIsInstance(rot.content, cv.Canvas)
+            self.assertTrue(any(isinstance(s, cv.Arc) for s in rot.content.shapes))
 
         # Ambos discos giran en el mismo sentido (duraciones distintas ~1.1 y ~0.7 rpm).
         rpms = [spec[4] for spec in tokens.ONBOARDING_DISC_SPECS]

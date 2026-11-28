@@ -1197,6 +1197,9 @@ class PlayerBar(ft.Container):
         if self._dbus_mpris is not None:
             self._dbus_mpris.stop()
         self._disposed = True
+        disc = getattr(self, "_disc_peek", None)
+        if disc is not None:
+            disc.set_spinning(False)
         for audio in (self.audio, self._xfade_audio):
             if audio is None:
                 continue
@@ -1990,6 +1993,10 @@ class PlayerBar(ft.Container):
                 "Quitar de Favoritos" if is_fav else "Añadir a Favoritos"
             )
         self._sync_volume_icon()
+        disc = getattr(self, "_disc_peek", None)
+        if disc is not None:
+            reduce_motion = bool(getattr(settings_store, "get_reduce_motion", lambda: False)())
+            disc.set_spinning(playing and not self._disposed and not reduce_motion)
         if not self._scrubbing:
             self._update_progress_visual(self._position_ms)
 

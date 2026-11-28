@@ -316,6 +316,57 @@ class TestAmbientExtractionAndNowPlayingScene(unittest.TestCase):
 
                 bar.release()
 
+    def test_bar_mini_disc_and_scene_disc_spin_with_playback(self) -> None:
+        import flet.canvas as cv
+        from flet_audio import AudioState
+        from ui.player.bar_layout import VinylDisc
+
+        with tempfile.TemporaryDirectory() as tmp:
+            settings_path = Path(tmp) / "settings.json"
+            with (
+                mock.patch.object(settings_store, "SETTINGS_JSON", settings_path),
+                mock.patch.object(settings_store, "ensure_config_dir", lambda: None),
+            ):
+                page = _FakePage()
+                bar = PlayerBar(page)
+                self.assertIsInstance(bar._disc_peek, VinylDisc)
+                self.assertTrue(bar._disc_peek._compact)
+                self.assertIsInstance(bar._disc_peek._rotator.content, cv.Canvas)
+                self.assertTrue(
+                    any(isinstance(s, cv.Arc) for s in bar._disc_peek._rotator.content.shapes)
+                )
+                self.assertFalse(bar._disc_peek._should_spin)
+
+                # Al reproducir en vista normal, el mini disco gira; al pausar o con reduce_motion, frena
+                bar._audio_state = AudioState.PLAYING
+                bar._sync_ui()
+                self.assertTrue(bar._disc_peek._should_spin)
+
+                settings_store.save_settings({"reduce_motion": True})
+                bar._sync_ui()
+                self.assertFalse(bar._disc_peek._should_spin)
+
+                settings_store.save_settings({"reduce_motion": False})
+                bar._sync_ui()
+                self.assertTrue(bar._disc_peek._should_spin)
+
+                bar._audio_state = AudioState.PAUSED
+                bar._sync_ui()
+                self.assertFalse(bar._disc_peek._should_spin)
+
+                # La escena Reproduciendo reutiliza VinylDisc con arcos exteriores visibles
+                bar._thumb_box.on_click(None)
+                scene = bar._now_playing_scene
+                self.assertIsInstance(scene._disc, VinylDisc)
+                self.assertFalse(scene._disc._compact)
+                self.assertIsInstance(scene._disc._rotator.content, cv.Canvas)
+                self.assertTrue(
+                    any(isinstance(s, cv.Arc) for s in scene._disc._rotator.content.shapes)
+                )
+
+                bar.release()
+                self.assertFalse(bar._disc_peek._should_spin)
+
 
 if __name__ == "__main__":
     unittest.main()

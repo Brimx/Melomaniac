@@ -8,8 +8,8 @@ miniatura de ``PlayerBar``:
   una sola vez y realiza cross-fade por opacidad GPU entre dos ``Stack``
   estáticos con ``RadialGradient``. Se pausa al cerrar la escena, perder el
   foco de ventana o con ``reduce_motion`` activo.
-- Disco de vinilo dividido en capa estática de surcos + capa giratoria de
-  baja frecuencia (``SweepGradient`` + sello) encadenada en ``on_animation_end``.
+- Disco de vinilo dividido en capa estática de surcos + capa giratoria
+  vectorial (``VinylDisc`` compartido con ``PlayerBar``) encadenada en ``on_animation_end``.
 - Columna derecha compartiendo ``Cola`` (``build_queue_row``) y ``Letra``
   (``LyricsPane``).
 """
@@ -44,6 +44,7 @@ from ui.components.widgets import (
     section_label,
     tab_underline,
 )
+from ui.player.bar_layout import VinylDisc as _VinylDisc
 from ui.player.player_queue import (
     LyricsPane,
     _TAB_COLA,
@@ -97,7 +98,6 @@ from ui.theme.tokens import (
 
 _OLED_MAX_Y = 0.0136
 _AMBIENT_FADE_MS = 24_000
-_DISC_ROTATION_MS = 1_800
 _COVER_SIZE = 340
 _DISC_SIZE = 300
 _DISC_PEEK = 72
@@ -299,124 +299,6 @@ def _display_cover_src(img_url: str, audio_path: str = "") -> str:
         if hi:
             return hi
     return upscale_cover_url(src)
-
-
-class _VinylDisc(ft.Stack):
-    """Vinilo en 2 capas: surcos estáticos (0 CPU/frame) + reflejo giratorio GPU."""
-
-    def __init__(self, size: int = _DISC_SIZE) -> None:
-        self._size = size
-        self._angle = 0.0
-        self._spin_start_angle = 0.0
-        self._spin_started_at = 0.0
-        self._spinning = False
-        self._should_spin = False
-
-        center = size / 2.0
-        groove_shapes: list[cv.Shape] = [
-            cv.Circle(center, center, center - 1, ft.Paint(color=BG_PANEL)),
-            cv.Circle(
-                center,
-                center,
-                center - 1,
-                ft.Paint(color=BORDER_MUTED, stroke_width=1.2, style=ft.PaintingStyle.STROKE),
-            ),
-        ]
-        # Surcos estáticos: dibujar una sola vez evita moiré al rotar
-        r = center - 7.0
-        ring_idx = 0
-        min_r = size * 0.21
-        while r > min_r:
-            col = SIDEBAR_BG if ring_idx % 2 == 0 else BG_INPUT
-            groove_shapes.append(
-                cv.Circle(
-                    center,
-                    center,
-                    r,
-                    ft.Paint(color=col, stroke_width=1.0, style=ft.PaintingStyle.STROKE),
-                )
-            )
-            r -= 3.2
-            ring_idx += 1
-
-        label_r = size * 0.165
-        groove_shapes.extend([
-            cv.Circle(center, center, label_r + 2.0, ft.Paint(color=ACCENT_HALO)),
-            cv.Circle(center, center, label_r, ft.Paint(color=ACCENT_DIM)),
-            cv.Circle(center, center, max(4.0, size * 0.025), ft.Paint(color=BG_DEEP)),
-        ])
-
-        static_canvas = cv.Canvas(shapes=groove_shapes, width=size, height=size)
-
-        seal_dot = ft.Container(
-            width=max(8, int(size * 0.045)),
-            height=max(8, int(size * 0.045)),
-            border_radius=RADIUS_PILL,
-            bgcolor=ft.Colors.with_opacity(0.33, TEXT_PRIMARY),
-            left=int(center - label_r * 0.58),
-            top=int(center - label_r * 0.58),
-        )
-        self._rotator = ft.Container(
-            width=size,
-            height=size,
-            shape=ft.BoxShape.CIRCLE,
-            gradient=ft.SweepGradient(
-                center=ft.Alignment.CENTER,
-                colors=[
-                    ft.Colors.TRANSPARENT,
-                    ft.Colors.with_opacity(0.15, TEXT_PRIMARY),
-                    ft.Colors.TRANSPARENT,
-                    ft.Colors.with_opacity(0.10, ACCENT_HOVER),
-                    ft.Colors.TRANSPARENT,
-                ],
-                stops=[0.0, 0.10, 0.22, 0.62, 0.74],
-            ),
-            content=ft.Stack(controls=[seal_dot], width=size, height=size),
-            rotate=ft.Rotate(0.0, alignment=ft.Alignment.CENTER),
-            animate_rotation=ft.Animation(_DISC_ROTATION_MS, ft.AnimationCurve.LINEAR),
-            on_animation_end=self._on_spin_end,
-        )
-
-        super().__init__(
-            width=size,
-            height=size,
-            controls=[static_canvas, self._rotator],
-        )
-
-    def set_spinning(self, active: bool) -> None:
-        self._should_spin = bool(active)
-        if self._should_spin:
-            if not self._spinning:
-                self._spinning = True
-                self._advance_rotation()
-        elif self._spinning:
-            self._spinning = False
-            elapsed_ms = max(0.0, (time.monotonic() - self._spin_started_at) * 1000.0)
-            frac = min(1.0, elapsed_ms / max(1, _DISC_ROTATION_MS))
-            self._angle = self._spin_start_angle + frac * math.tau
-            self._rotator.animate_rotation = None
-            self._rotator.rotate = ft.Rotate(self._angle, alignment=ft.Alignment.CENTER)
-            safe_update(self._rotator)
-
-    def _advance_rotation(self) -> None:
-        if not self._should_spin or not is_mounted(self):
-            self._spinning = False
-            return
-        self._spin_start_angle = self._angle
-        self._spin_started_at = time.monotonic()
-        self._angle += math.tau
-        self._rotator.animate_rotation = ft.Animation(
-            _DISC_ROTATION_MS, ft.AnimationCurve.LINEAR
-        )
-        self._rotator.rotate = ft.Rotate(self._angle, alignment=ft.Alignment.CENTER)
-        if not safe_update(self._rotator):
-            self._spinning = False
-
-    def _on_spin_end(self, _e=None) -> None:
-        if self._should_spin:
-            self._advance_rotation()
-        else:
-            self._spinning = False
 
 
 class NowPlayingScene(ft.Container):
