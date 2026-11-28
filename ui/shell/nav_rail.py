@@ -74,6 +74,12 @@ def _seigaiha_image() -> ft.DecorationImage:
     return ft.DecorationImage(src=tile.read_bytes(), fit=ft.BoxFit.NONE, repeat=ft.ImageRepeat.REPEAT)
 
 
+@lru_cache(maxsize=1)
+def _brand_logo_bytes() -> bytes:
+    """Logo claro del rail (el fondo de la barra es oscuro)."""
+    return (Path(__file__).resolve().parents[2] / "resources" / "logo-light.png").read_bytes()
+
+
 def apply_bg_texture(layer: ft.Container | None) -> None:
     """Aplica o quita la textura Seigaiha de fondo global con opacidad baja."""
     if layer is None:
@@ -417,13 +423,19 @@ def build_nav_rail(ui) -> None:
 
     ui._sync_rail_breakpoint = _sync_rail_breakpoint
 
-    # Cuadrado vacío reservado para marca cuando el rail está colapsado (sin monograma).
+    # Logo de marca cuando el rail está colapsado.
     ui._rail_brand_slot = ft.Container(
         width=RAIL_BRAND_SLOT_SZ,
         height=RAIL_BRAND_SLOT_SZ,
-        border=ft.Border.all(1, BORDER_LIGHT),
-        border_radius=RADIUS_NONE,
+        border=None,
         bgcolor=ft.Colors.TRANSPARENT,
+        alignment=ft.Alignment.CENTER,
+        content=ft.Image(
+            src=_brand_logo_bytes(),
+            width=24,
+            height=24,
+            fit=ft.BoxFit.CONTAIN,
+        ),
         tooltip="Melomaniac",
         visible=ui._rail_collapsed,
     )
@@ -461,11 +473,24 @@ def build_nav_rail(ui) -> None:
         animate_opacity=ft.Animation(RAIL_ANIM_MS, ft.AnimationCurve.EASE_IN_OUT),
     )
     ui._rail_header_brand_box = ft.Container(
-        content=ft.Column(
-            controls=[ui._rail_header_brand, ui._rail_version_text],
-            spacing=SPACE_0,
+        content=ft.Row(
+            controls=[
+                ft.Image(
+                    src=_brand_logo_bytes(),
+                    width=26,
+                    height=26,
+                    fit=ft.BoxFit.CONTAIN,
+                ),
+                ft.Column(
+                    controls=[ui._rail_header_brand, ui._rail_version_text],
+                    spacing=SPACE_0,
+                    tight=True,
+                    alignment=ft.MainAxisAlignment.CENTER,
+                ),
+            ],
+            spacing=SPACE_1,
             tight=True,
-            alignment=ft.MainAxisAlignment.CENTER,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
         width=RAIL_BRAND_W if not ui._rail_collapsed else 0,
         height=RAIL_HEADER_H,
