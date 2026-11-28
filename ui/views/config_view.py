@@ -18,6 +18,7 @@ from typing import Any, Callable
 
 import flet as ft
 
+from core import i18n
 from core.config import PLATFORM_ORDER, REPO_URL
 from services import browser_session, desktop_integration, settings_store, update_checker, update_flow
 from services.authentication import (
@@ -204,6 +205,7 @@ class ConfigView(ft.Container):
         self._theme_indicators: dict[str, tuple[ft.Container, ft.Container]] = {}
         self._selected_theme_id: str = settings_store.get_theme()
         self._theme_apply_note: ft.Text | None = None
+        self._language_seg: Any = None
         self._search_cache_text: ft.Text | None = None
         self._local_index_text: ft.Text | None = None
         self._history_text: ft.Text | None = None
@@ -531,6 +533,8 @@ class ConfigView(ft.Container):
             self._dir_text.value = self._download_dir
         if self._dir_reset_btn is not None:
             self._dir_reset_btn.visible = bool(settings_store.get_download_dir())
+        if self._language_seg is not None:
+            self._language_seg.value = settings_store.get_language()
         if self._active_section == "biblioteca" and self._local_folders_col is not None:
             self._render_local_folders_list()
         if self._active_section == "conexiones":
@@ -920,6 +924,22 @@ class ConfigView(ft.Container):
         if e.control.selected:
             settings_store.set_bg_texture(next(iter(e.control.selected)))
             self._changed()
+
+    def _on_language_change(self, e) -> None:
+        raw = getattr(e.control, "value", None)
+        if not raw and getattr(e.control, "selected", None):
+            raw = next(iter(e.control.selected), "auto")
+        lang = str(raw or "auto").strip().lower() or "auto"
+        settings_store.set_language(lang)
+        resolved = i18n.set_language(lang)
+        lang_label = i18n.t(f"config.appearance.language.{lang}")
+        if lang_label == f"config.appearance.language.{lang}":
+            lang_label = resolved.upper()
+        notify(
+            self._page_ref,
+            i18n.t("config.appearance.language.restart_notice", language=lang_label),
+        )
+        self._changed()
 
     def _on_theme_change(self, e=None, *, theme_id: str | None = None) -> None:
         val = str(

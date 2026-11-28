@@ -1,0 +1,11 @@
+{
+  "common.restart_required": "Full changes take effect after restarting the application.",
+  "config.appearance.language.auto": "Auto",
+  "config.appearance.language.card_subtitle": "Choose the interface language. Full changes take effect after restarting.",
+  "config.appearance.language.card_title": "Language",
+  "config.appearance.language.desc": "Automatic detects your system language.",
+  "config.appearance.language.en": "English",
+  "config.appearance.language.es": "Español",
+  "config.appearance.language.label": "Interface language",
+  "config.appearance.language.restart_notice": "Language saved ({language}). Full changes take effect after restarting."
+}

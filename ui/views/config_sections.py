@@ -16,11 +16,13 @@ from typing import Any
 import flet as ft
 
 from core.config import APP_VERSION, AUDIO_FORMATS, PLATFORM_ORDER
+from core.i18n import t
 from services import settings_store
 from ui.components.widgets import (
     _ghost_btn,
     _primary_btn,
     app_segmented_control,
+    app_segmented_toggle,
     app_switch,
     app_text,
     kicker,
@@ -838,6 +840,27 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
         ],
     )
 
+    view._language_seg = app_segmented_toggle(
+        [
+            ("auto", t("config.appearance.language.auto")),
+            ("es", t("config.appearance.language.es")),
+            ("en", t("config.appearance.language.en")),
+        ],
+        settings_store.get_language(),
+        on_change=view._on_language_change,
+    )
+    idioma_card = cfg_card(
+        t("config.appearance.language.card_title"),
+        t("config.appearance.language.card_subtitle"),
+        [
+            cfg_row(
+                t("config.appearance.language.label"),
+                t("config.appearance.language.desc"),
+                view._language_seg,
+            ),
+        ],
+    )
+
     movimiento_link_card = cfg_card(
         "Movimiento",
         "",
@@ -867,7 +890,7 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
         ],
         muted_card=True,
     )
-    return [tema_card, fondo_card, movimiento_link_card, soon_card]
+    return [tema_card, fondo_card, idioma_card, movimiento_link_card, soon_card]
 
 
 # ── Sección 07: Datos ──────────────────────────────────────────────────

@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
+from core.i18n import SUPPORTED_LANGUAGES
 from services.authentication import SETTINGS_JSON, ensure_config_dir
 
 logger = logging.getLogger(__name__)
@@ -49,6 +50,7 @@ _KEY_ENHANCED_FOCUS = "enhanced_focus"
 _KEY_UI_SCALE = "ui_scale"
 _KEY_FONT_SCALE = "font_scale"
 _KEY_THEME = "theme"
+_KEY_LANGUAGE = "language"
 _KEY_BG_TEXTURE = "bg_texture"
 _KEY_PREFERRED_BROWSER = "preferred_browser"
 _KEY_PREFERRED_BROWSERS = "preferred_browsers"
@@ -685,6 +687,16 @@ def get_theme() -> str:
 def set_theme(theme_id: str) -> None:
     """Persiste el tema visual elegido."""
     _set_choice(_KEY_THEME, theme_id, "sala", VALID_THEMES)
+
+
+def get_language() -> str:
+    """Idioma preferido de la interfaz ('auto', 'es' o 'en')."""
+    return _get_choice(_KEY_LANGUAGE, "auto", SUPPORTED_LANGUAGES)
+
+
+def set_language(lang: str) -> None:
+    """Persiste el idioma preferido de la interfaz ('auto', 'es' o 'en')."""
+    _set_choice(_KEY_LANGUAGE, lang, "auto", SUPPORTED_LANGUAGES)
 
 
 def get_bg_texture() -> str:

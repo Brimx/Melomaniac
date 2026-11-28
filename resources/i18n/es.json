@@ -1,0 +1,11 @@
+{
+  "common.restart_required": "El cambio completo se aplica al reiniciar la aplicación.",
+  "config.appearance.language.auto": "Auto",
+  "config.appearance.language.card_subtitle": "Elige el idioma de la interfaz. El cambio completo se aplica al reiniciar.",
+  "config.appearance.language.card_title": "Idioma",
+  "config.appearance.language.desc": "Automático detecta el idioma del sistema.",
+  "config.appearance.language.en": "English",
+  "config.appearance.language.es": "Español",
+  "config.appearance.language.label": "Idioma de la interfaz",
+  "config.appearance.language.restart_notice": "Idioma guardado ({language}). El cambio completo se aplica al reiniciar."
+}

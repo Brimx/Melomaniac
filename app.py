@@ -28,6 +28,7 @@ if sys.platform.startswith("linux"):
 
 import flet as ft
 
+from core import i18n
 from core.state import AppState
 from core.config import PLATFORM_ORDER
 from services.api_service import MusicApiService
@@ -105,6 +106,7 @@ async def main(page: ft.Page) -> None:
     try:
         ensure_config_dir()
         load_runtime_env()
+        i18n.set_language(settings_store.get_language())
         # ──────────────────────────────────────────────────────────────
         # CONFIGURACIÓN DE VENTANA Y TEMA
         # ──────────────────────────────────────────────────────────────
