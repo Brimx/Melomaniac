@@ -122,10 +122,13 @@ def build_popup_menu_items(
     return items
 
 
+_DEFAULT_TOOLTIP = object()
+
+
 def build_context_menu_button(
     actions: Sequence[ContextMenuAction] | Callable[[], Sequence[ContextMenuAction]],
     *,
-    tooltip: str | None = None,
+    tooltip: Any = _DEFAULT_TOOLTIP,
     icon: str = PIcons.DOTS_THREE_VERTICAL,
     icon_size: float = 16,
     icon_color: str = TEXT_MUTED,
@@ -136,7 +139,7 @@ def build_context_menu_button(
     get_page: Callable[[], ft.Page | None] | None = None,
 ) -> ft.GestureDetector:
     """Botón «⋮» OLED ligero que abre ``show_context_menu`` bajo demanda."""
-    if tooltip is None:
+    if tooltip is _DEFAULT_TOOLTIP:
         tooltip = t("components.context_menu.more_options")
     ico_ctrl = app_icon(icon, size=icon_size, color=icon_color)
     tap_pos: dict[str, float | None] = {"x": None, "y": None}

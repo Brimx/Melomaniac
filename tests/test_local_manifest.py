@@ -128,9 +128,9 @@ with tempfile.TemporaryDirectory() as tmp:
         # Debe distinguir playlists importadas/descargadas vs carpetas locales
         tc.assertEqual(len(view._playlists_row.controls), 2)
         tc.assertEqual(len(view._grid_row.controls), 1)
-        tc.assertIn("importadas (sin audio)", view._status_text.value)
-        tc.assertIn("descargadas", view._status_text.value)
-        tc.assertIn("carpetas locales", view._status_text.value)
+        tc.assertIn("1 importada (sin audio)", view._status_text.value)
+        tc.assertIn("1 descargada", view._status_text.value)
+        tc.assertIn("1 carpeta local", view._status_text.value)
 
         # Abrir el manifiesto importado debe configurar loader y on_remove en PlaylistDetailView
         imported_summ = state.imported_manifest_summaries()[0]

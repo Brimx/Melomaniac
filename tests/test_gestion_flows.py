@@ -607,7 +607,7 @@ class TestGestionFlows(unittest.TestCase):
         state.tracks = [_make_track("1", "Track One")]
         state.source_tracks = list(state.tracks)
         ui._on_state_changed()
-        self.assertEqual(ui._track_count.value, "1 canciones")
+        self.assertEqual(ui._track_count.value, "1 canción")
 
 
 suite = unittest.defaultTestLoader.loadTestsFromTestCase(TestGestionFlows)
