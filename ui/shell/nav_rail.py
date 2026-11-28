@@ -33,6 +33,7 @@ from ui.theme.tokens import (
     DECOR_LINE,
     FOCUS_RING_WIDTH,
     FS_META,
+    is_light_theme,
     MOTION_HOVER_MS,
     ON_ACCENT,
     RADIUS_NONE,
@@ -74,10 +75,20 @@ def _seigaiha_image() -> ft.DecorationImage:
     return ft.DecorationImage(src=tile.read_bytes(), fit=ft.BoxFit.NONE, repeat=ft.ImageRepeat.REPEAT)
 
 
-@lru_cache(maxsize=1)
+@lru_cache(maxsize=2)
+def _load_brand_logo(filename: str) -> bytes:
+    return (Path(__file__).resolve().parents[2] / "resources" / filename).read_bytes()
+
+
+def brand_logo_bytes(*, dark: bool | None = None) -> bytes:
+    """Devuelve el PNG del logo adecuado al tema actual (oscuro en Washi, claro en oscuros)."""
+    use_dark = is_light_theme() if dark is None else dark
+    return _load_brand_logo("logo-dark.png" if use_dark else "logo-light.png")
+
+
 def _brand_logo_bytes() -> bytes:
-    """Logo claro del rail (el fondo de la barra es oscuro)."""
-    return (Path(__file__).resolve().parents[2] / "resources" / "logo-light.png").read_bytes()
+    """Logo del rail adaptado al tema activo."""
+    return brand_logo_bytes()
 
 
 def apply_bg_texture(layer: ft.Container | None) -> None:

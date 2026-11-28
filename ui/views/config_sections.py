@@ -983,6 +983,9 @@ def _shortcut_rows() -> list[ft.Control]:
     return rows
 
 
+from ui.shell.nav_rail import brand_logo_bytes
+
+
 def build_acerca_section(view: Any, *, wide: bool = False) -> list[ft.Control]:
     """Melomaniac, actualizaciones, acceso directo y atajos partidos (disclosure o 2 columnas)."""
     view._version_text = app_text(
@@ -997,10 +1000,31 @@ def build_acerca_section(view: Any, *, wide: bool = False) -> list[ft.Control]:
         f"Python {sys.version_info.major}.{sys.version_info.minor} · "
         f"Flet {getattr(ft, '__version__', '1.1.2')} · {platform.system()}"
     )
+    brand_header = ft.Row(
+        controls=[
+            ft.Image(
+                src=brand_logo_bytes(),
+                width=32,
+                height=32,
+                fit=ft.BoxFit.CONTAIN,
+            ),
+            ft.Column(
+                controls=[
+                    app_text("Melomaniac", size=14, color=TEXT_PRIMARY, font_family=FONT_HEADLINE),
+                    app_text("Tu música. Tu librería. Tu elección.", size=11, color=TEXT_MUTED),
+                ],
+                spacing=2,
+                tight=True,
+            ),
+        ],
+        spacing=SPACE_3,
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+    )
     about_card = cfg_card(
         "Melomaniac",
         "",
         [
+            brand_header,
             cfg_row("Versión instalada", "", view._version_text),
             cfg_row(
                 "Actualizaciones y releases",

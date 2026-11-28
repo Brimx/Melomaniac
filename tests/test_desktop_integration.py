@@ -118,6 +118,55 @@ class DesktopIntegrationTests(unittest.TestCase):
                 resolved = di._get_windows_desktop_dir()
             self.assertEqual(resolved, onedrive_desktop)
 
+    def test_linux_auto_sync_refreshes_stale_icon_even_when_target_is_current(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            xdg = Path(tmp) / "share"
+            fake_appimage = Path(tmp) / "Melomaniac.AppImage"
+            fake_appimage.write_text("appimage", encoding="utf-8")
+            with (
+                mock.patch.object(di.sys, "platform", "linux"),
+                mock.patch.object(di.sys, "frozen", True, create=True),
+                mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(xdg), "APPIMAGE": str(fake_appimage)}),
+                mock.patch.object(di.shutil, "which", return_value=None),
+            ):
+                ok, _ = di.install_shortcut()
+                self.assertTrue(ok)
+                # Simular icono viejo en disco manteniendo el mismo ejecutable
+                dest_hicolor = xdg / "icons" / "hicolor" / "256x256" / "apps" / "melomaniac.png"
+                dest_hicolor.write_bytes(b"old-icon-bytes")
+                synced = di.auto_sync_if_installed()
+                self.assertTrue(synced)
+                src_bytes = (di.PROJECT_DIR / "resources" / "icon.png").read_bytes()
+                self.assertEqual(dest_hicolor.read_bytes(), src_bytes)
+                # Segunda pasada ya no necesita refrescar
+                self.assertFalse(di.auto_sync_if_installed())
+
+    def test_windows_install_shortcut_sets_icon_location_and_notifies_shell(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            desktop = Path(tmp) / "Desktop"
+            desktop.mkdir()
+            exe = Path(tmp) / "Melomaniac.exe"
+            exe.write_text("exe", encoding="utf-8")
+            lnk = desktop / "Melomaniac.lnk"
+
+            def _fake_run(cmd, **_kwargs):
+                lnk.write_bytes(b"lnk")
+                return types.SimpleNamespace(returncode=0, stderr="")
+
+            with (
+                mock.patch.object(di.sys, "platform", "win32"),
+                mock.patch.object(di.sys, "frozen", True, create=True),
+                mock.patch.object(di.sys, "executable", str(exe)),
+                mock.patch.object(di, "_get_windows_desktop_dir", return_value=desktop),
+                mock.patch.object(di.subprocess, "run", side_effect=_fake_run) as run_mock,
+                mock.patch.object(di, "_notify_windows_shell_icon_change") as notify_mock,
+            ):
+                ok, _ = di.install_shortcut()
+            self.assertTrue(ok)
+            ps_cmd = run_mock.call_args.args[0][-1]
+            self.assertIn("$s.IconLocation =", ps_cmd)
+            notify_mock.assert_called_once()
+
     def test_windows_portable_status_detects_stale_target(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)

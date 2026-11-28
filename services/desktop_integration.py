@@ -192,11 +192,89 @@ def _read_windows_shortcut_target(shortcut_file: Path) -> str | None:
 
 # ── Generación de Icono ───────────────────────────────────────────────────
 
+def _resolve_source_icon(filename: str = "icon.png") -> Path | None:
+    """Resuelve la ruta de resources/<filename> en desarrollo o en bundle PyInstaller."""
+    cand = PROJECT_DIR / "resources" / filename
+    if cand.is_file():
+        return cand
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        bundled = Path(meipass) / "resources" / filename
+        if bundled.is_file():
+            return bundled
+    return None
+
+
+def _refresh_linux_icon_cache(hicolor_icon_path: Path) -> None:
+    """Invalida la caché de iconos hicolor en Linux si gtk-update-icon-cache existe."""
+    tool = shutil.which("gtk-update-icon-cache")
+    if not tool:
+        return
+    hicolor_dir = hicolor_icon_path.parents[2]
+    try:
+        subprocess.run(
+            [tool, "-f", "-t", str(hicolor_dir)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+            check=False,
+        )
+    except Exception:
+        pass
+
+
+def _linux_icon_needs_refresh() -> bool:
+    """True si el icono instalado en Linux falta o difiere del resources/icon.png actual."""
+    if not sys.platform.startswith("linux"):
+        return False
+    source_icon = _resolve_source_icon("icon.png")
+    if source_icon is None:
+        return False
+    dest_hicolor = get_linux_icon_path()
+    dest_simple = dest_hicolor.parents[3] / "melomaniac.png"
+    try:
+        src_bytes = source_icon.read_bytes()
+        for dest in (dest_hicolor, dest_simple):
+            if not dest.is_file() or dest.read_bytes() != src_bytes:
+                return True
+    except OSError:
+        return True
+    return False
+
+
+def _windows_shortcut_icon_needs_refresh(shortcut_file: Path, env: RuntimeEnvironment) -> bool:
+    """True si el ejecutable o resources/icon.ico son más recientes que el .lnk existente."""
+    if not shortcut_file.is_file():
+        return False
+    try:
+        lnk_mtime = shortcut_file.stat().st_mtime
+        if env.executable_path.is_file() and env.executable_path.stat().st_mtime > lnk_mtime:
+            return True
+        ico = _resolve_source_icon("icon.ico")
+        if ico is not None and ico.stat().st_mtime > lnk_mtime:
+            return True
+    except OSError:
+        return False
+    return False
+
+
+def _notify_windows_shell_icon_change() -> None:
+    """Notifica a Windows Explorer (SHCNE_ASSOCCHANGED) para refrescar la caché de iconos."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        ctypes.windll.shell32.SHChangeNotify(0x08000000, 0x0000, None, None)
+    except Exception:
+        pass
+
+
 def ensure_icon_installed() -> Path | None:
-    """Garantiza que el icono esté disponible en el sistema.
+    """Garantiza que el icono esté disponible y actualizado en el sistema.
 
     Copia resources/icon.png a ~/.local/share/icons/hicolor/256x256/apps y
-    a ~/.local/share/icons/melomaniac.png. Si no existe, genera uno con Pillow.
+    a ~/.local/share/icons/melomaniac.png, y refresca la caché de iconos hicolor.
+    Si no existe, genera uno con Pillow.
     """
     if not sys.platform.startswith("linux"):
         return None
@@ -204,21 +282,15 @@ def ensure_icon_installed() -> Path | None:
     dest_hicolor = get_linux_icon_path()
     dest_simple = dest_hicolor.parents[3] / "melomaniac.png"
 
-    source_icon = PROJECT_DIR / "resources" / "icon.png"
-    if not source_icon.is_file():
-        # En binarios PyInstaller empotrados en sys._MEIPASS
-        meipass = getattr(sys, "_MEIPASS", None)
-        if meipass:
-            cand = Path(meipass) / "resources" / "icon.png"
-            if cand.is_file():
-                source_icon = cand
+    source_icon = _resolve_source_icon("icon.png")
 
     dest_hicolor.parent.mkdir(parents=True, exist_ok=True)
     dest_simple.parent.mkdir(parents=True, exist_ok=True)
 
-    if source_icon.is_file():
+    if source_icon is not None and source_icon.is_file():
         shutil.copy2(source_icon, dest_hicolor)
         shutil.copy2(source_icon, dest_simple)
+        _refresh_linux_icon_cache(dest_hicolor)
         return dest_hicolor
 
     # Generación al vuelo si Pillow está disponible
@@ -468,12 +540,15 @@ def install_shortcut() -> Tuple[bool, str]:
         shortcut_file = get_windows_shortcut_path()
         target_exe = str(env.executable_path)
         work_dir = str(env.executable_path.parent)
+        ico = _resolve_source_icon("icon.ico")
+        icon_loc = str(ico) if ico is not None else f"{target_exe},0"
 
         ps_script = (
             f"$ws = New-Object -ComObject WScript.Shell; "
             f"$s = $ws.CreateShortcut('{_ps_quote(shortcut_file)}'); "
             f"$s.TargetPath = '{_ps_quote(target_exe)}'; "
             f"$s.WorkingDirectory = '{_ps_quote(work_dir)}'; "
+            f"$s.IconLocation = '{_ps_quote(icon_loc)}'; "
             f"$s.Description = 'Melomaniac Music Manager'; "
             f"$s.Save()"
         )
@@ -486,6 +561,7 @@ def install_shortcut() -> Tuple[bool, str]:
                 check=False,
             )
             if res.returncode == 0 and shortcut_file.is_file():
+                _notify_windows_shell_icon_change()
                 return True, f"Acceso directo creado en el Escritorio ({shortcut_file.name})."
             return False, f"PowerShell falló al crear el acceso: {res.stderr.strip()}"
         except Exception as exc:
@@ -569,21 +645,36 @@ def remove_shortcut() -> Tuple[bool, str]:
 
 
 def auto_sync_if_installed() -> bool:
-    """Sincroniza silenciosamente el acceso si ya estaba instalado pero apunta a una ruta vieja.
+    """Sincroniza silenciosamente el acceso si ya estaba instalado pero apunta a una ruta vieja
+    o si el icono de la aplicación cambió tras una actualización.
 
     Se ejecuta al iniciar la aplicación para resolver el problema de actualizaciones:
-    si el usuario descargó un nuevo AppImage o cambió la ruta, el archivo .desktop
-    se actualiza automáticamente al nuevo ejecutable sin requerir acción manual.
+    si el usuario descargó un nuevo AppImage, cambió la ruta o actualizó a una versión
+    con un icono nuevo, el lanzador y su icono se refrescan automáticamente.
 
     Solo actúa en builds empaquetadas (AppImage o binario): ejecutar desde el
     código fuente nunca debe reescribir el lanzador de una instalación real.
     """
-    if not get_runtime_environment().is_frozen:
+    env = get_runtime_environment()
+    if not env.is_frozen:
         return False
     status = get_shortcut_status()
-    if status.installed and not status.is_current:
+    if not status.installed:
+        return False
+    if not status.is_current:
         ok, msg = install_shortcut()
         if ok:
             logger.info("Acceso directo actualizado automáticamente a la nueva ruta: %s", msg)
         return ok
+    if env.os_name == "linux" and _linux_icon_needs_refresh():
+        if ensure_icon_installed() is not None:
+            logger.info("Icono del lanzador en Linux actualizado automáticamente.")
+            return True
+    if env.os_name == "windows" and not env.is_windows_installer:
+        shortcut_file = get_windows_shortcut_path()
+        if _windows_shortcut_icon_needs_refresh(shortcut_file, env):
+            ok, msg = install_shortcut()
+            if ok:
+                logger.info("Icono del acceso directo en Windows refrescado automáticamente: %s", msg)
+            return ok
     return False

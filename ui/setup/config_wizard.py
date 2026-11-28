@@ -24,6 +24,7 @@ from ui.theme.tokens import (
     TEXT_PRIMARY, TEXT_MUTED,
     FS_META, RADIUS_SHARP, SPACE_1, SPACE_2, SPACE_3,
 )
+from ui.shell.nav_rail import brand_logo_bytes
 from ui.components.widgets import (
     _ghost_btn,
     _primary_btn,
@@ -435,9 +436,26 @@ class ConfigWizard:
                 _ghost_btn("Cerrar", None, self._on_close_click, height=36),
             ],
             width=620,
-            icon=PIcons.GEAR,
             bgcolor=BG_PANEL,
             radius=RADIUS_SHARP,
+        )
+        dlg.title = ft.Row(
+            controls=[
+                ft.Image(
+                    src=brand_logo_bytes(),
+                    width=22,
+                    height=22,
+                    fit=ft.BoxFit.CONTAIN,
+                ),
+                app_text(
+                    "Configuración de Credenciales",
+                    size=16,
+                    color=TEXT_PRIMARY,
+                    font_family=FONT_HEADLINE_BOLD,
+                ),
+            ],
+            spacing=SPACE_2,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
         )
         dlg.scrollable = False
         dlg.clip_behavior = ft.ClipBehavior.ANTI_ALIAS
