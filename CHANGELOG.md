@@ -1,9 +1,10 @@
 # Changelog
 
-## Sin publicar
+## 5.0.1 — 2026-11-28 · Corrección crítica de sesiones y playlists públicas
 
 - **Playlists públicas sin sesión:** Apple Music respeta el país de la URL, permite reintentar la obtención del token público y reutiliza la primera respuesta cuando contiene todas las pistas. YouTube Music admite la lectura anónima y recurre a ella si la sesión caduca.
 - **Sesión del navegador:** detección de perfiles de Firefox en Windows, incluidos los de Microsoft Store, y diagnóstico de fallos de Chromium. Al elegir un perfil, Config y los mensajes de conexión muestran solo errores de ese origen.
+- **Marca:** imagen Open Graph para la vista previa del repositorio en GitHub.
 
 ## 5.0.0 — 2026-11-27 · Biblioteca local, nueva identidad y actualizaciones firmadas
 

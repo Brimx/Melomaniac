@@ -1,4 +1,4 @@
-# 🎵 Melomaniac v5.0.0
+# 🎵 Melomaniac v5.0.1
 
 [Español](README.md) · **English**
 
@@ -76,7 +76,7 @@ The profile should not treat a single play, a saved track, or an ignored recomme
 
 ### Packages for Windows and Linux (recommended)
 
-[Published GitHub packages](https://github.com/Brimx/Melomaniac/releases/latest) do not require a separate Python installation, except for the source ZIP. These are the formats planned for `5.0.0`:
+[Published GitHub packages](https://github.com/Brimx/Melomaniac/releases/latest) do not require a separate Python installation, except for the source ZIP. Available formats in `5.0.1`:
 
 | Package | File |
 |---|---|

@@ -1,4 +1,4 @@
-# 🎵 Melomaniac v5.0.0
+# 🎵 Melomaniac v5.0.1
 
 **Español** · [English](README.en.md)
 
@@ -76,7 +76,7 @@ El perfil no debe tratar una reproducción aislada, una canción guardada o una 
 
 ### Paquetes para Windows y Linux (recomendado)
 
-Los [paquetes publicados en GitHub](https://github.com/Brimx/Melomaniac/releases/latest) no requieren instalar Python, salvo el ZIP del código fuente. Estos son los formatos previstos para `5.0.0`:
+Los [paquetes publicados en GitHub](https://github.com/Brimx/Melomaniac/releases/latest) no requieren instalar Python, salvo el ZIP del código fuente. Formatos disponibles en `5.0.1`:
 
 | Paquete | Archivo |
 |---|---|

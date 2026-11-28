@@ -1,14 +1,20 @@
 # Release Notes — Melomaniac
 
-Notas enfocadas en **qué cambió para el usuario**, no en detalles internos. La versión de trabajo documentada es `4.11.1`. El detalle técnico está en [`CHANGELOG.md`](CHANGELOG.md). La descarga de la versión estable (ZIP portátil, binarios de Linux y Windows) está en los assets del release de GitHub.
+La versión estable documentada es `5.0.1`. El detalle técnico está en [`CHANGELOG.md`](CHANGELOG.md). Los paquetes se publican en GitHub Releases.
 
 ---
 
-## v5.0.0 — En preparación
+## v5.0.1 — Corrección crítica de sesiones y playlists públicas (2026-11-28)
+
+- **Conexiones en Windows.** Melomaniac detecta los perfiles de Firefox, incluidos los de Microsoft Store. Si Chromium bloquea el archivo de cookies o Windows impide leerlo, Config muestra un diagnóstico para el perfil elegido.
+- **Playlists públicas.** Apple Music respeta el país del enlace y permite reintentar si falla la obtención del token público. YouTube Music puede leer playlists públicas sin cuenta, incluso si la sesión anterior caducó. «Me gusta» sigue requiriendo sesión.
+- **Actualización desde 5.0.0.** En instalaciones compatibles, abre **Config → Acerca de** para actualizar. Si instalaste el paquete `.deb`, `.rpm` o de pacman, instala el paquete nuevo con tu gestor. Desde `4.12.0` o anterior, descarga e instala el paquete de GitHub.
+
+## v5.0.0 — Biblioteca local, nueva identidad y actualizaciones firmadas (2026-11-27)
 
 Esta versión reúne los cambios posteriores a `v4.12.0`. Puedes marcar pistas y playlists como favoritas, editar etiquetas, portada y letras de archivos locales, y seguir las descargas agrupadas por playlist. La interfaz estrena logotipo, el tema claro Washi y escalas independientes para texto e interfaz.
 
-Si vienes de `v4.12.0`, instala `v5.0.0` manualmente desde GitHub una vez publicada. Las instalaciones compatibles de `v5.0.0` podrán verificar y aplicar actualizaciones posteriores desde Config. En Linux se añaden paquetes `.deb`, `.rpm` y pacman; se actualizan con su gestor, no desde la app.
+Desde `v4.12.0`, la migración requiere instalar un paquete nuevo desde GitHub. Las instalaciones compatibles de `v5.0.0` pueden verificar y aplicar actualizaciones posteriores desde Config. En Linux se añaden paquetes `.deb`, `.rpm` y pacman que se actualizan con su gestor.
 
 Para enviar comentarios, pulsa `F2` o entra en **Config → Acerca de**. El diagnóstico es opcional y el reporte se publica como issue en GitHub. Revisa qué compartes antes de enviarlo.
 
@@ -328,4 +334,4 @@ Feature release más grande de la serie 4.x.
 
 ### Cómo usar estas notas
 
-Copia cada bloque `## vX.Y.Z` como *Release* en GitHub (título = `vX.Y.Z — resumen`, tag = `vX.Y.Z`). Para publicar tags: `git push --tags`.
+Copia el bloque `## vX.Y.Z` de la versión en GitHub Releases. Publica el tag de esa versión con `git push origin vX.Y.Z`.
