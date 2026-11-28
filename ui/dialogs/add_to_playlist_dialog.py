@@ -33,6 +33,7 @@ from ui.components.widgets import (
     notify,
     organize_dropdown,
     safe_update,
+    segmented_row,
     spawn_task,
 )
 from ui.dialogs.transfer_helpers import add_tracks_to_existing_destination
@@ -118,7 +119,7 @@ def show_add_to_playlist_dialog(
             height=34,
             expand=True,
         )
-        local_controls.append(seg_local_mode)
+        local_controls.append(segmented_row(seg_local_mode))
     local_controls.extend([local_existing_wrap, local_new_wrap])
     local_panel = ft.Column(local_controls, tight=True, spacing=SPACE_2, visible=True)
 
@@ -203,7 +204,7 @@ def show_add_to_playlist_dialog(
     )
 
     content = ft.Column(
-        [subtitle, seg_tab, local_panel, platform_panel],
+        [subtitle, segmented_row(seg_tab), local_panel, platform_panel],
         tight=True,
         spacing=SPACE_3,
     )

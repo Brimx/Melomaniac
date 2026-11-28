@@ -52,6 +52,7 @@ from ui.components.widgets import (
     organize_dropdown,
     paper_shadow,
     safe_update,
+    segmented_row,
     track_input_focus,
 )
 from engine.organizer import split_tracks
@@ -157,7 +158,7 @@ def show_organize_dialog(page: ft.Page, state) -> None:
     )
 
     sort_panel = ft.Column(
-        [dd_sort, seg_dir, dd_second],
+        [dd_sort, segmented_row(seg_dir), dd_second],
         tight=True,
         spacing=SPACE_2,
         visible=(mode["value"] == "sort"),
@@ -170,7 +171,7 @@ def show_organize_dialog(page: ft.Page, state) -> None:
                 color=TEXT_MUTED,
                 font_family=FONT_TEXT,
             ),
-            seg_group,
+            segmented_row(seg_group),
         ],
         tight=True,
         spacing=SPACE_2,
@@ -203,7 +204,7 @@ def show_organize_dialog(page: ft.Page, state) -> None:
     )
 
     content = ft.Column(
-        [seg_mode, sort_panel, group_panel, summary_box],
+        [segmented_row(seg_mode), sort_panel, group_panel, summary_box],
         tight=True,
         spacing=SPACE_3,
     )

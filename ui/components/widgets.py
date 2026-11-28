@@ -1531,6 +1531,16 @@ def app_segmented_toggle(
     )
 
 
+def segmented_row(control: ft.Control) -> ft.Row:
+    """Envuelve un segmentado ``expand=True`` para un ``Column``.
+
+    Dentro de una Column, ``expand`` reparte el alto disponible y el control se
+    estira hasta el fondo del contenedor. En una Row el ``expand`` es horizontal,
+    así que el segmentado conserva su alto y sigue llenando el ancho.
+    """
+    return ft.Row([control])
+
+
 def table_header(columns: Sequence[str | tuple[str, int | None]]) -> ft.Container:
     """Cabecera fija de tabla. Columna = ``"TÍTULO"`` o ``("TÍTULO", expand)``; sin expand se ajusta al contenido."""
     cells: list[ft.Control] = []
