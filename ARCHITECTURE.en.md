@@ -1,10 +1,10 @@
-# Melomaniac v4.11.1 — Architecture
+# Melomaniac v5.0.0 — Architecture
 
 [← README](README.en.md) · [Español](ARCHITECTURE.md) · [Design](DESIGN.md) · [Changes](CHANGELOG.md)
 
 Melomaniac separates the Flet UI, application state, platform services, and metadata normalization/matching engine. The current version integrates YouTube Music, Apple Music, and Spotify with local files/text, the local Library, audio playback, and streaming for supported remote tracks.
 
-The documented version is `4.11.1` (single source: `APP_VERSION` in `core/config.py:12`). It includes the Listening Room experience, Home, redesigned Library, synchronized lyrics, the Now Playing scene, streaming without downloading, crossfade, and reliability improvements for transfers, matching, downloads, and sessions. Per-version details live in `CHANGELOG.md` and `RELEASE_NOTES.md`.
+The documented version is `5.0.0` (source: `APP_VERSION` in [`core/config.py`](core/config.py)). It adds local favorites, metadata editing, Neo-Ukiyo themes, verified updates, and in-app feedback on top of `4.12.0`. See the [changelog](CHANGELOG.md) and [release notes](RELEASE_NOTES.md) for version details.
 
 ## Layers and dependencies
 
@@ -86,18 +86,24 @@ Melomaniac/
 │   ├── mpris_service.py           # Linux D-Bus MPRIS service for media controls
 │   ├── playlist_cache.py          # Disk cache for platform playlists (TTL)
 │   ├── settings_store.py          # User settings persistence
+│   ├── favorites_store.py         # Persistent track and playlist favorites
+│   ├── feedback_client.py         # Opt-in feedback submission
+│   ├── update_flow.py             # Per-channel update plan, download, and apply
+│   ├── updater.py                 # Verification, staging, and rollback
 │   └── update_checker.py          # Update checking against GitHub Releases
 ├── ui/
 │   ├── theme/                     # tokens.py, fonts.py, icons.py
 │   ├── components/                # widgets.py, song_row.py, skeletons.py, playlist_card.py, context_menu.py, telemetry.py
-│   ├── dialogs/                   # organize_panel.py, division_dialogs.py, playlist_meta_dialog.py, transfer_*, export_dialog.py, merge_dialog.py, recovery_panel.py
+│   ├── dialogs/                   # organize_panel.py, division_dialogs.py, playlist_meta_dialog.py, metadata_editor.py, update_dialog.py, feedback_dialog.py, transfer_*, export_dialog.py, merge_dialog.py, recovery_panel.py
 │   ├── setup/                     # auth_manager.py, config_wizard.py, wizard_forms.py, onboarding.py, onboarding_bg.py
-│   ├── views/                     # home_view.py, library_view.py, playlist_detail_*, downloads_view.py, config_*
+│   ├── views/                     # home_view.py, library_view.py, playlist_detail_*, downloads_view.py, search_view.py, config_*
 │   ├── player/                    # player_bar.py, bar_layout.py, player_queue.py, now_playing_scene.py, player_mpris.py
 │   └── shell/                     # main_ui.py, main_layout.py, main_actions.py, catalog_panel.py, nav_rail.py, sidebar.py, keymap.py
 ├── resources/fonts/               # Stack Sans and IBM Plex fonts; optional CJK
 ├── scripts/                       # Standalone packaging and portable bundle
 │   ├── build_linux.py             # AppImage + tar.gz (SHA-256 digest via GitHub)
+│   ├── build_packages.py          # .deb, .rpm, pacman (nfpm)
+│   ├── build_update_metadata.py   # latest.json, minisign, manifests, deltas
 │   ├── build_release_bundle.py    # Portable source ZIP bundle
 │   └── windows/installer.iss      # Inno Setup script for Windows
 └── tests/                         # unittest suite and regressions
@@ -199,6 +205,12 @@ The Organize dialog preserves the current order or sorts A→Z/Z→A, then group
 
 `AppState.download_selected()` coordinates the queue and runs blocking `yt-dlp` calls in threads (`asyncio.to_thread`), with maximum concurrency `DOWNLOAD_CONCURRENCY=2`. `engine.downloader` reuses the source URL for YouTube Music tracks or searches YouTube for a match for other sources; it validates title and duration, extracts audio only with FFmpeg, and writes metadata/artwork with Mutagen. The file is published via atomic rename after passing a minimum-size check. MP3 (default), M4A, Opus, FLAC, and WAV are available, with skip-existing, pause/resume, and recovery for missing tracks.
 
+The UI groups queue entries by playlist and separates jobs completed in the current session. `services.settings_store` persists the skip-existing preference.
+
+### Favorites and local editing
+
+`services.favorites_store` persists track and playlist favorites in `CONFIG_DIR/favorites.json` and notifies Home, Library, and the player. The `ui.dialogs.metadata_editor` dialog writes tags through `engine.audio_metadata`, which chooses embedded tags or sidecar files by format: for example, `.jpg` artwork for Opus/WAV and `.lrc` for synchronized lyrics. Library details refresh metadata and invalidate the local index after saving.
+
 ### Integrated Audio Player and MPRIS
 
 Playback is handled by `ui.player.player_bar.PlayerBar` using `flet-audio` with `FLET_DESKTOP_FLAVOR=full`. It plays local files and supported remote tracks resolved on demand, keeps a reorderable queue in `core.playback.PlayQueue`, and supports repeat, shuffle, crossfade, synchronized lyrics, and resuming the last local track. On Linux, `services.mpris_service.MPRISService` (`org.mpris.MediaPlayer2.melomaniac`) synchronizes state, position, artwork, and metadata with the session D-Bus through `ui.player.player_mpris.MprisController`.
@@ -226,13 +238,17 @@ Apple processes transfers sequentially to avoid bursts. Other platforms use task
 
 ## Guided onboarding
 
-On first run, `ui.setup.onboarding.OnboardingView` shows a full-screen overlay with the steps in `ONBOARDING_STEPS` (single list: any new visible feature adds or updates a step there; seven today, including "System and updates"). The animated background lives in `ui.setup.onboarding_bg`. On completion, `onboarding_done` is stored via `services.settings_store` (`config/settings.json`); the tour reopens from Config. Measurements live in `ui.theme.tokens` (`ONBOARDING_*`).
+On first run, `ui.setup.onboarding.OnboardingView` shows a full-screen overlay with the steps in `ONBOARDING_STEPS` (single list: any new visible feature adds or updates a step there; eight, including “System and updates”). The animated background lives in `ui.setup.onboarding_bg`. On completion, `onboarding_done` is stored via `services.settings_store` (`config/settings.json`); the tour reopens from Config. Measurements live in `ui.theme.tokens` (`ONBOARDING_*`).
 
 ## System integration and updates
 
 `services.desktop_integration` creates and installs `.desktop` launchers on Linux (`$XDG_DATA_HOME/applications` + hicolor icons from `resources/icon.png`) and `.lnk` shortcuts on Windows. It distinguishes AppImage (detects `$APPIMAGE`), binary, Inno Setup installer (preserves shortcuts on update), and portable ZIP. At startup (`app.py`) it silently auto-syncs the launcher if the executable path changed after an update; it only acts on packaged builds (`sys.frozen`), never from source.
 
-`services.update_checker` queries GitHub Releases from Config and shows contextual instructions based on the user's packaging mode (AppImage, installer, portable ZIP, or source).
+At startup and from Settings, `services.update_flow` checks metadata from GitHub Releases. It verifies the signature of `latest.json` using the bundled minisign public key and checks downloads with SHA-256. Launchers under `launcher/` use `current.json` to open `versions/<v>`; the updater stages and verifies that version before switching atomically, and the launcher can fall back to the previous version. Deltas require a versioned layout, matching base version, and `zstd`. AppImage uses file replacement; native packages only display instructions. Releases without signed metadata are not applied automatically; `services.update_checker` can show notices for older releases.
+
+## Feedback and privacy
+
+`ui.dialogs.feedback_dialog` opens with `F2` or from Settings → About. `services.feedback_client` prepares optional context and redacts logs before the user authorizes submission; the Cloudflare Worker receives the form and opens a public GitHub issue. Users can review diagnostics before sending.
 
 ## Standalone releases
 
@@ -243,8 +259,11 @@ Every `v*` tag (or manual `workflow_dispatch`) triggers `.github/workflows/build
 | Portable source ZIP | `scripts/build_release_bundle.py` | `Melomaniac-vX.Y.Z.zip` (includes `scripts/launchers/`) |
 | Linux | `scripts/build_linux.py` (PyInstaller + appimagetool) | `Melomaniac-vX.Y.Z-x86_64.AppImage`, `Melomaniac-vX.Y.Z-linux-x64.tar.gz` |
 | Windows | `python -m flet_cli.cli pack` + Inno Setup (`scripts/windows/installer.iss`) | `Melomaniac-vX.Y.Z-windows-x64-Setup.exe`, `Melomaniac-vX.Y.Z-windows-x64.zip` |
+| Native Linux | `scripts/build_packages.py` (nfpm) | `.deb`, `.rpm`, `.pkg.tar.zst` |
 
-In `sys.frozen` mode (binaries), `services.authentication` decouples `CONFIG_DIR` from the install folder: `$XDG_CONFIG_HOME/melomaniac` on Linux and `%APPDATA%\Melomaniac` on Windows. Portable mode is preserved if a writable `config/` folder or a `portable.flag` file exists.
+The workflow checks installation on Debian, Fedora, and Arch. The GitHub release must exist before assets can be attached. Before publishing, verify that `MINISIGN_SECRET_KEY` is configured and `latest.json.minisig` is generated; without a signature the client cannot apply the update.
+
+In `sys.frozen` mode (binaries), `services.authentication` decouples `CONFIG_DIR` from the install folder: `$XDG_CONFIG_HOME/melomaniac` on Linux and `%APPDATA%\Melomaniac` on Windows. Portable mode is preserved if a writable `config/` folder or a `portable.flag` file exists beside the stable launcher, outside `versions/`.
 
 ## Lifecycle
 

@@ -1,4 +1,4 @@
-# 🎵 Melomaniac v4.13.0
+# 🎵 Melomaniac v5.0.0
 
 **Español** · [English](README.en.md)
 
@@ -14,6 +14,8 @@
 
 Aplicación de escritorio para **transferir playlists entre YouTube Music, Apple Music y Spotify**, gestionar archivos locales de música, descargar audio para uso personal y reproducirlo en la propia app.
 
+[Sitio oficial](https://melomaniac-music.vercel.app/) · [Descargas publicadas](https://github.com/Brimx/Melomaniac/releases/latest)
+
 > Documentación: [Arquitectura](ARCHITECTURE.md) (flujos, autenticación y detalles internos) · [Diseño](DESIGN.md) (tokens visuales) · [Cambios](CHANGELOG.md) · [Notas de release](RELEASE_NOTES.md)
 
 ---
@@ -22,14 +24,16 @@ Aplicación de escritorio para **transferir playlists entre YouTube Music, Apple
 
 - 🔄 **Transferencia entre plataformas** — Reconstruye listas entre YouTube Music, Apple Music y Spotify desde una playlist en streaming, un archivo local (`M3U/M3U8`, `PLS`, `WPL`, `XSPF`, `CSV`, `TXT`), un archivo de audio o texto pegado.
 - 🎯 **Motor de coincidencia** — Matching multi-fase con RapidFuzz, ISRC exacto (Apple Music), duración y flag explícito. Incluye transliteración cirílica, deduplicación de consultas y reporte Post-Mortem para resolver pistas dudosas.
-- 🏠 **Inicio y Biblioteca** — Accesos rápidos, reanudación de reproducción, playlists recientes, búsqueda y filtros. Reúne playlists sincronizadas, carpetas locales, descargas y manifiestos importados sin audio.
-- 🔎 **Catálogo y gestión** — Busca canciones, álbumes y artistas; fusiona fuentes, añade pistas a playlists, transfiere y exporta desde Gestión o la Biblioteca.
-- 🎵 **Reproductor integrado** — Barra global, cola reordenable, shuffle/repeat, letras sincronizadas, MPRIS en Linux y escena Reproduciendo. Reproduce archivos locales y pistas remotas sin descargarlas; incluye crossfade y reanudación de la última pista local.
-- ⬇️ **Descargas (uso personal)** — Guarda audio con `yt-dlp` en MP3, M4A, Opus, FLAC o WAV, con metadatos, carátula a 800 px, pausa y reanudación de la pista en curso, y una subcarpeta por playlist con su orden original. Requiere `ffmpeg`.
+- 🏠 **Inicio y Biblioteca** — Accesos rápidos, reanudación de reproducción, playlists recientes, favoritos persistentes, búsqueda y filtros. Las tarjetas muestran la duración total cuando está disponible. Reúne playlists sincronizadas, carpetas locales, descargas y manifiestos importados sin audio.
+- 🔎 **Buscar y Gestión** — Busca canciones, álbumes y artistas en la vista dedicada; fusiona fuentes, añade pistas a playlists, transfiere y exporta desde Gestión o la Biblioteca.
+- 🎵 **Reproductor integrado** — Barra global, cola reordenable, shuffle/repeat, letras sincronizadas, MPRIS en Linux y escena Reproduciendo. Reproduce archivos locales y pistas remotas compatibles sin descargarlas ni usar FFmpeg. Incluye crossfade, reanudación de la última pista local y animación decorativa en la barra.
+- ⬇️ **Descargas (uso personal)** — Guarda audio con `yt-dlp` en MP3, M4A, Opus, FLAC o WAV, con metadatos, carátula a 800 px, pausa y reanudación de la pista en curso, cola agrupada por playlist, sección de completadas y opción persistente para omitir archivos existentes. Requiere `ffmpeg`.
+- ✏️ **Metadatos y letras** — Edita etiquetas, portada y letra (texto o LRC) de archivos locales desde el menú de una pista en Biblioteca. Puedes buscar letras en LRCLIB y guardar las sincronizadas en `.lrc`, según el formato y los ajustes.
 - 🔎 **Panel de resultados** — Al terminar una descarga ves qué se descargó, qué ya existía, qué falló y qué faltó; puedes rebuscar la pista en YouTube, elegir otro candidato o reintentar en otro formato.
 - 🛠️ **Organización y exportación** — Vistas Lista/Doble/Preview, ordenación y agrupación por artista, álbum o fecha, división manual en 2–5 bloques y exportación a `TXT`, `CSV`, `M3U/M3U8` o `XSPF`.
 - 🌐 **Sesión desde el navegador** — En la mayoría de los casos no hay nada que configurar: detecta tu sesión activa de Firefox/Chromium en memoria. Credenciales manuales disponibles vía asistente integrado.
-- 🖥️ **Configuración e integración** — Ocho secciones de ajustes, comprobación de nuevas releases, caché persistente de playlists y portadas. En binarios crea y actualiza el acceso directo del sistema.
+- 🖥️ **Apariencia y accesibilidad** — Seis temas oscuros y Washi claro, con aplicación en vivo, escala de interfaz y texto por separado, foco reforzado y movimiento reducido.
+- 🔔 **Actualizaciones y feedback** — Actualizaciones verificadas en los binarios compatibles. Envía comentarios con `F2` o desde **Config → Acerca de**; el diagnóstico es opcional y el reporte se publica en GitHub.
 
 ## Capturas
 
@@ -47,12 +51,11 @@ Aplicación de escritorio para **transferir playlists entre YouTube Music, Apple
 
 ## Roadmap
 
-La versión documentada es **4.13.0**. Las próximas prioridades son:
+Las próximas prioridades son:
 
-- **Biblioteca y accesibilidad:** favoritos, duración total en las tarjetas y ajustes pendientes de escala, densidad y foco de teclado. También se evaluará una vista dedicada de Buscar.
-- **Fundamentos de recomendación:** crear favoritos e historial de escucha como señales para un perfil musical persistente, amplio y local. Debe reconocer varios grupos de gustos, dar peso limitado a la actividad reciente y distinguir la curiosidad de una preferencia sostenida.
+- **Fundamentos de recomendación:** combinar los favoritos existentes con un futuro historial de escucha como señales para un perfil musical persistente, amplio y local. Debe reconocer varios grupos de gustos, dar peso limitado a la actividad reciente y distinguir la curiosidad de una preferencia sostenida.
 - **Discover — prioridad principal:** construir un algoritmo propio que reciba candidatos y metadatos de las fuentes disponibles, y los ordene según la afinidad personal. El MVP cubrirá canciones, artistas y álbumes, combinando afinidad, familiaridad, diversidad y un nivel configurable de exploración; la popularidad será secundaria y cada recomendación tendrá una explicación respaldada por señales reales. Géneros y estilos podrán añadirse después.
-- **Otras mejoras previstas:** historial separado de actividad y escucha, estadísticas, workspace de playlists y edición de metadatos locales.
+- **Otras mejoras previstas:** historial de actividad separado del historial de escucha, estadísticas y workspace de playlists.
 
 El perfil no debe tratar una reproducción aislada, una canción guardada o una recomendación ignorada como prueba definitiva de gusto o rechazo. El orden es orientativo; el roadmap detallado está en las notas de producto del proyecto.
 
@@ -71,19 +74,20 @@ El perfil no debe tratar una reproducción aislada, una canción guardada o una 
 
 ## Instalación
 
-### Binarios standalone (recomendado)
+### Paquetes para Windows y Linux (recomendado)
 
-Cada release en GitHub incluye paquetes compilados que no requieren Python; úsalos si no quieres instalar desde código:
+Los [paquetes publicados en GitHub](https://github.com/Brimx/Melomaniac/releases/latest) no requieren instalar Python, salvo el ZIP del código fuente. Estos son los formatos previstos para `5.0.0`:
 
 | Paquete | Archivo |
 |---|---|
 | Código fuente portátil | `Melomaniac-vX.Y.Z.zip` |
 | Linux | `Melomaniac-vX.Y.Z-x86_64.AppImage`, `Melomaniac-vX.Y.Z-linux-x64.tar.gz` |
-| Windows | `Melomaniac-vX.Y.Z-windows-x64-Setup.exe`, `Melomaniac-vX.Y.Z-windows-x64.zip` |
+| Windows x64 | `Melomaniac-vX.Y.Z-windows-x64-Setup.exe`, `Melomaniac-vX.Y.Z-windows-x64.zip` |
+| Debian/Ubuntu · Fedora · Arch Linux | `Melomaniac-vX.Y.Z-amd64.deb`, `Melomaniac-vX.Y.Z-x86_64.rpm`, `melomaniac-bin-X.Y.Z-1-x86_64.pkg.tar.zst` |
 
 El hash verificable de cada paquete es el `digest` SHA-256 que GitHub muestra por asset (no se publican archivos `.txt` de hashes).
 
-En los binarios, la configuración se guarda fuera de la carpeta de instalación (`$XDG_CONFIG_HOME/melomaniac` en Linux, `%APPDATA%\Melomaniac` en Windows), salvo modo portable (carpeta `config/` escribible o `portable.flag`).
+En los binarios, la configuración se guarda fuera de la carpeta de instalación (`$XDG_CONFIG_HOME/melomaniac` en Linux, `%APPDATA%\Melomaniac` en Windows), salvo modo portable (carpeta `config/` escribible o `portable.flag` junto al lanzador, fuera de `versions/`). Si cambias de carpeta al actualizar un paquete portátil, conserva esa carpeta `config/`.
 
 ### Desde el código
 
@@ -114,6 +118,11 @@ En Windows/PowerShell, si la activación está bloqueada (`running scripts is di
 
 ### Actualización
 
+- **Desde `4.12.0` o anterior:** instala el nuevo paquete desde GitHub. El actualizador firmado se incorpora en `5.0.0`.
+- **Binarios compatibles desde `5.0.0`:** abre **Config → Acerca de** para buscar actualizaciones. Si tu instalación admite un parche diferencial y tienes `zstd`, se descarga el delta; de lo contrario, se usa el paquete completo cuando el canal lo permite. El instalador de Windows puede pedir permisos si la instalación los requiere.
+- **Paquetes `.deb`, `.rpm` y pacman:** el aviso no modifica la instalación; instala la nueva versión con el gestor de tu sistema. El paquete de Arch se descarga desde GitHub, no desde AUR.
+- **Clon del repositorio** (si usaste el ZIP del código fuente, descarga uno nuevo):
+
 ```bash
 git pull
 ```
@@ -124,8 +133,8 @@ Vuelve a arrancar con `scripts/launchers/run.bat`/`run.sh` (detectan cambios en 
 
 ## Uso
 
-1. En la pantalla inicial elige el origen (plataforma sincronizada de tu biblioteca, archivo local, texto pegado o URL/ID bajo «Avanzado»).
-2. Carga la playlist (o busca canciones, álbumes y artistas desde **Catálogo**, o combina fuentes con **Fusionar**) y revisa las pistas; desmarca las que no quieras.
+1. En **Gestión**, elige el origen (plataforma sincronizada de tu biblioteca, archivo local, texto pegado o URL/ID bajo «Avanzado»).
+2. Carga la playlist (o busca canciones, álbumes y artistas desde **Buscar**, o combina fuentes con **Fusionar**) y revisa las pistas; desmarca las que no quieras.
 3. Opcional: **Organizar** (ordenar/agrupar) o **Dividir** (bloques manuales) desde la barra contextual y alterna entre vistas Lista, Doble y Preview.
 4. Pulsa **Transferir** (elige el destino y valida la sesión en vivo en el mismo diálogo), **Descargar** o **Exportar** a archivo o a una playlist destino. Al terminar, el reporte Post-Mortem permite buscar alternativas para las pistas dudosas.
 5. Reproduce archivos locales y descargados, o transmite pistas remotas compatibles sin descargarlas, desde la barra inferior (con cola lateral) o desde Biblioteca.
@@ -143,11 +152,12 @@ La sesión se resuelve en memoria desde tu navegador (Firefox/Chromium). Si nece
 | `config/spotify_cookies.json` | Spotify: `sp_dc`, `sp_key` |
 | `config/settings.json` | Preferencias de reproducción, descargas, Biblioteca, apariencia, accesibilidad y navegador |
 | `config/search_cache.json` | Caché de búsquedas previas |
+| `config/favorites.json` | Favoritos locales de pistas y playlists |
 | `config/transfer_history.jsonl` | Historial de transferencias y resoluciones |
 | `config/library_playlists.json`, `config/local_index.json` | Metadatos e índice de la Biblioteca local |
 | `config/playlist_cache/`, `config/cover_cache/`, `config/lyrics/` | Cachés de playlists, portadas y letras |
 
-Los archivos de `config/` equivalen a tu sesión: no los compartas ni los subas a Git.
+No compartas ni subas a Git `config/`: puede contener credenciales y datos de tu biblioteca. La app contacta a las plataformas que usas y, según tus ajustes, consulta servicios de portadas, LRCLIB para letras y GitHub para actualizaciones. Si envías feedback, pasa por Cloudflare y crea un issue público en GitHub; revisa el contenido y el diagnóstico opcional antes de enviarlo.
 
 ---
 

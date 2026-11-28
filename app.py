@@ -1,22 +1,8 @@
-"""
-╔══════════════════════════════════════════════════════════════════════╗
-║                    Melomaniac v4.11.1                              ║
-║              Transferencia Universal de Playlists                    ║
-╚══════════════════════════════════════════════════════════════════════╝
+"""Punto de entrada de Melomaniac.
 
-Módulo: app.py
-Descripción: Punto de entrada principal de la aplicación Melomaniac.
-            Orquesta la inicialización de servicios, estado, UI y autenticación.
-            Implementa ciclo de vida completo con limpieza profunda de recursos.
-
-Arquitectura: BLoC-inspired (AppState ◄─ Service ◄─ UI)
-Diseño: Superficies oscuras sólidas · IBM Plex Sans · Optimizado OLED
-Motor: Hunter Recovery · Universal Auth · Post-mortem
-Ciclo de vida: Hard exit · Session probes · Semáforo real
-
-Autor: Melomaniac Team
-Versión: 4.11.1
-Fecha: 2026
+Compone el estado, los servicios de plataforma, la autenticación y la UI Flet.
+También coordina la comprobación de actualizaciones y el cierre de recursos.
+La versión se define en `core.config.APP_VERSION`.
 """
 
 import asyncio
@@ -48,7 +34,7 @@ from ui.theme.fonts import FONT_TEXT, build_font_registry
 from ui.shell.main_ui import PlaylistManagerUI
 from ui.theme.tokens import BG_LIST
 
-# Fuentes locales (IBM Plex Sans variable)
+# Recursos empaquetados: fuentes, logotipo y clave pública de actualizaciones.
 ASSETS_DIR = Path(__file__).resolve().parent / "resources"
 FONTS_DIR  = ASSETS_DIR / "fonts"
 

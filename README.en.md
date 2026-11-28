@@ -1,4 +1,4 @@
-# 🎵 Melomaniac v4.11.1
+# 🎵 Melomaniac v5.0.0
 
 [Español](README.md) · **English**
 
@@ -14,6 +14,8 @@
 
 Desktop application to **transfer playlists between YouTube Music, Apple Music, and Spotify**, manage local music files, download audio for personal use, and play it in the app.
 
+[Official site](https://melomaniac-music.vercel.app/?lang=en) · [Published downloads](https://github.com/Brimx/Melomaniac/releases/latest)
+
 > Documentation: [Architecture](ARCHITECTURE.en.md) (flows, authentication, and internal details) · [Design](DESIGN.md) (visual tokens) · [Changes](CHANGELOG.md) · [Release Notes](RELEASE_NOTES.md)
 
 ---
@@ -22,14 +24,16 @@ Desktop application to **transfer playlists between YouTube Music, Apple Music, 
 
 - 🔄 **Cross-platform transfers** — Rebuild playlists between YouTube Music, Apple Music, and Spotify from a streaming playlist, a local file (`M3U/M3U8`, `PLS`, `WPL`, `XSPF`, `CSV`, `TXT`), an audio file, or pasted text.
 - 🎯 **Matching engine** — Multi-stage matching with RapidFuzz, exact ISRC (Apple Music), duration, and explicit flags. Includes Cyrillic transliteration, query deduplication, and a Post-Mortem report to resolve ambiguous tracks.
-- 🏠 **Home and Library** — Quick actions, playback resume, recent playlists, search, and filters. Brings together synced playlists, local folders, downloads, and imported manifests without audio.
-- 🔎 **Catalog and playlist management** — Search songs, albums, and artists; merge sources, add tracks to playlists, transfer, and export from Management or the Library.
-- 🎵 **Integrated player** — Global player bar, reorderable queue, shuffle/repeat, synchronized lyrics, MPRIS on Linux, and a Now Playing scene. Plays local files and remote tracks without downloading, with crossfade and resume of the last local track.
-- ⬇️ **Downloads (personal use)** — Save audio with `yt-dlp` in MP3, M4A, Opus, FLAC, or WAV, with metadata, 800 px artwork, pause and resume of the track in progress, and one subfolder per playlist keeping its original order. Requires `ffmpeg`.
+- 🏠 **Home and Library** — Quick actions, playback resume, recent playlists, persistent favorites, search, and filters. Playlist cards show total duration when available. Brings together synced playlists, local folders, downloads, and imported manifests without audio.
+- 🔎 **Search and playlist management** — Find songs, albums, and artists in a dedicated view; merge sources, add tracks to playlists, transfer, and export from Management or the Library.
+- 🎵 **Integrated player** — Global player bar, reorderable queue, shuffle/repeat, synchronized lyrics, MPRIS on Linux, and a Now Playing scene. Plays local files and streams supported tracks without downloading or using FFmpeg. Includes crossfade, resume of the last local track, and a decorative player-bar animation.
+- ⬇️ **Downloads (personal use)** — Save audio with `yt-dlp` in MP3, M4A, Opus, FLAC, or WAV, with metadata, 800 px artwork, pause and resume of the track in progress, a queue grouped by playlist, a completed section, and a saved option to skip existing files. Requires `ffmpeg`.
+- ✏️ **Metadata and lyrics** — Edit tags, artwork, and lyrics (plain text or LRC) for local files from a track’s Library menu. You can look up lyrics on LRCLIB and save synced lyrics in `.lrc`, depending on format and settings.
 - 🔎 **Results panel** — When a batch finishes you see what was downloaded, what already existed, what failed, and what was missing; you can re-search the track on YouTube, pick another candidate, or retry in another format.
 - 🛠️ **Organization and export** — List/Dual/Preview views, sorting and grouping by artist, album, or date, manual splits into 2–5 blocks, and export to `TXT`, `CSV`, `M3U/M3U8`, or `XSPF`.
 - 🌐 **Browser session** — In most cases there is nothing to configure: it detects your active Firefox/Chromium session in memory. Manual credentials are available through the built-in wizard.
-- 🖥️ **Settings and system integration** — Eight settings sections, release checks, persistent playlist and artwork caches. Packaged builds create and update the system shortcut.
+- 🖥️ **Appearance and accessibility** — Six dark themes and the light Washi theme, with live switching, independent UI and text scaling, enhanced focus, and reduced motion.
+- 🔔 **Updates and feedback** — Verified updates for compatible packages. Send feedback with `F2` or from **Settings → About**; diagnostics are optional and reports become public GitHub issues.
 
 ## Screenshots
 
@@ -47,12 +51,11 @@ Desktop application to **transfer playlists between YouTube Music, Apple Music, 
 
 ## Roadmap
 
-The documented version is **4.11.1**. Upcoming priorities:
+Upcoming priorities:
 
-- **Library and accessibility:** favorites, total duration on playlist cards, and remaining settings for scaling, density, and visible keyboard focus. A dedicated Search view will also be evaluated.
-- **Recommendation foundations:** build favorites and listening history as signals for a persistent, broad, local music profile. It should recognize multiple taste clusters, limit the weight of recent activity, and distinguish curiosity from sustained preference.
+- **Recommendation foundations:** combine existing favorites with a future listening history to build a persistent, broad, local music profile. It should recognize multiple taste clusters, limit the weight of recent activity, and distinguish curiosity from sustained preference.
 - **Discover — primary focus:** build a recommendation algorithm that takes candidates and metadata from available sources, then ranks them for personal relevance. The MVP covers songs, artists, and albums, combining affinity, familiarity, diversity, and a configurable exploration level; popularity remains secondary, and each recommendation must have an explanation grounded in real signals. Genres and styles can follow later.
-- **Other planned improvements:** separate activity and listening histories, statistics, a playlist workspace, and local metadata editing.
+- **Other planned improvements:** an activity history separate from listening history, statistics, and a playlist workspace.
 
 The profile should not treat a single play, a saved track, or an ignored recommendation as definitive proof of preference or rejection. The order is indicative; see the project roadmap notes for the full plan.
 
@@ -71,19 +74,20 @@ The profile should not treat a single play, a saved track, or an ignored recomme
 
 ## Installation
 
-### Standalone binaries (recommended)
+### Packages for Windows and Linux (recommended)
 
-Each GitHub release includes compiled packages that do not require Python; use them if you do not want to install from source:
+[Published GitHub packages](https://github.com/Brimx/Melomaniac/releases/latest) do not require a separate Python installation, except for the source ZIP. These are the formats planned for `5.0.0`:
 
 | Package | File |
 |---|---|
 | Portable source bundle | `Melomaniac-vX.Y.Z.zip` |
 | Linux | `Melomaniac-vX.Y.Z-x86_64.AppImage`, `Melomaniac-vX.Y.Z-linux-x64.tar.gz` |
-| Windows | `Melomaniac-vX.Y.Z-windows-x64-Setup.exe`, `Melomaniac-vX.Y.Z-windows-x64.zip` |
+| Windows x64 | `Melomaniac-vX.Y.Z-windows-x64-Setup.exe`, `Melomaniac-vX.Y.Z-windows-x64.zip` |
+| Debian/Ubuntu · Fedora · Arch Linux | `Melomaniac-vX.Y.Z-amd64.deb`, `Melomaniac-vX.Y.Z-x86_64.rpm`, `melomaniac-bin-X.Y.Z-1-x86_64.pkg.tar.zst` |
 
 The verifiable hash of each package is the SHA-256 `digest` GitHub shows per asset (no `.txt` hash files are published).
 
-In the binaries, configuration is stored outside the install folder (`$XDG_CONFIG_HOME/melomaniac` on Linux, `%APPDATA%\Melomaniac` on Windows), unless portable mode is active (writable `config/` folder or `portable.flag`).
+In the binaries, configuration is stored outside the install folder (`$XDG_CONFIG_HOME/melomaniac` on Linux, `%APPDATA%\Melomaniac` on Windows), unless portable mode is active (a writable `config/` folder or `portable.flag` alongside the launcher, outside `versions/`). If you move a portable install to another folder when upgrading, keep its `config/` folder.
 
 ### From source
 
@@ -112,6 +116,11 @@ On Windows/PowerShell, if activation is blocked (`running scripts is disabled`),
 
 ### Updating
 
+- **From `4.12.0` or earlier:** install the new package from GitHub. The signed updater is introduced in `5.0.0`.
+- **Compatible binaries from `5.0.0`:** open **Settings → About** to check for updates. If your installation supports a differential patch and `zstd` is available, it downloads the delta; otherwise it uses the full package if the channel allows it. The Windows installer may request elevation if needed.
+- **`.deb`, `.rpm`, and pacman packages:** the notification does not modify the installation; install the new package with your system package manager. The Arch package is a GitHub download, not an AUR package.
+- **Source checkout** (if you used the source ZIP, download a new one):
+
 ```bash
 git pull
 ```
@@ -122,8 +131,8 @@ Start the app again with `scripts/launchers/run.bat`/`run.sh` (they detect `requ
 
 ## Usage
 
-1. On the home screen, choose a source (a synced playlist from your library, local file, pasted text, or URL/ID under «Avanzado»).
-2. Load the playlist (or search songs, albums, and artists from **Catalog**, or combine sources with **Merge**) and review the tracks; uncheck any you do not want.
+1. In **Management**, choose a source (a synced playlist from your library, local file, pasted text, or URL/ID under «Avanzado»).
+2. Load the playlist (or search songs, albums, and artists from **Search**, or combine sources with **Merge**) and review the tracks; uncheck any you do not want.
 3. Optionally: **Organize** (sort/group) or **Split** (manual blocks) from the contextual bar and switch between List, Dual, and Preview views.
 4. Click **Transfer** (pick the destination and validate the session live in the dialog), **Download**, or **Export** to a file or target playlist. When finished, the Post-Mortem report lets you search for alternatives to ambiguous tracks.
 5. Play local and downloaded files, or stream supported remote tracks without downloading, from the bottom bar (with side queue) or the Library.
@@ -141,11 +150,12 @@ The session is resolved in memory from your browser (Firefox/Chromium). If you n
 | `config/spotify_cookies.json` | Spotify: `sp_dc`, `sp_key` |
 | `config/settings.json` | Playback, download, Library, appearance, accessibility, and browser preferences |
 | `config/search_cache.json` | Cached search results |
+| `config/favorites.json` | Local track and playlist favorites |
 | `config/transfer_history.jsonl` | Transfer and resolution history |
 | `config/library_playlists.json`, `config/local_index.json` | Local Library metadata and index |
 | `config/playlist_cache/`, `config/cover_cache/`, `config/lyrics/` | Playlist, artwork, and lyrics caches |
 
-Files in `config/` are equivalent to your session: never share or commit them.
+Never share or commit `config/`: it can contain credentials and library data. The app contacts services you use and, depending on your settings, artwork providers, LRCLIB for lyrics, and GitHub for updates. If you send feedback, it goes through Cloudflare and creates a public GitHub issue; review the content and optional diagnostics before sending.
 
 ---
 

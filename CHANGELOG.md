@@ -1,19 +1,19 @@
 # Changelog
 
-## 4.13.0 — 2026-11-27 · Actualizaciones firmadas, feedback in-app y paquetes
+## 5.0.0 — En preparación · Biblioteca local, nueva identidad y actualizaciones firmadas
 
-> Primer release con ciclo de actualización propio: manifiesto firmado, delta por diff y layout versionado; feedback in-app sin cuenta de GitHub; y paquetes `.deb`, `.rpm` y pacman generados desde el mismo árbol.
+> Cambios desde `4.12.0`: favoritos, editor de metadatos y letras, siete temas Neo-Ukiyo, nueva marca, actualizaciones verificadas, feedback dentro de la app y nuevos paquetes Linux.
 
 ### Actualizaciones
 
 - **Updater propio (`services/updater.py`, `services/update_flow.py`):** layout `launcher` + `versions/<v>` + `current.json`, delta por diff con parches `zstd --long=27`, verificación SHA-256 por archivo, staging con hardlinks, flip atómico, rollback y poda.
-- **Manifiesto firmado:** `latest.json` con `minisign` (key ID `5AEEAD984FB99C4F`); el flujo falla cerrado si la firma no verifica y en instalaciones gestionadas por el sistema (AUR/apt/dnf) solo se avisa.
-- **UI:** diálogo de actualización con notas, progreso, delta con fallback a descarga completa, AppImage atómico y `Setup.exe` silencioso con UAC; aviso al arrancar.
-- **Release:** el CI publica manifiestos, delta y `latest.json` firmado en cada tag.
+- **Verificación:** `latest.json` se firma con `minisign` en CI cuando la clave de firma está configurada. La app no aplica actualizaciones sin firma válida. Los paquetes gestionados por el sistema solo reciben un aviso.
+- **UI y canales:** comprobación al arrancar y desde Config, diálogo con notas y progreso, delta cuando hay instalación versionada y `zstd`, o descarga completa. AppImage se reemplaza de forma atómica; Windows puede usar el instalador si hace falta elevación.
+- **CI:** genera manifiestos SHA-256, deltas si existe un paquete base y metadatos de actualización. Desde `4.12.0` el salto a `5.0.0` es manual.
 
 ### Feedback in-app
 
-- **`F2` y Config → Acerca de:** formulario con tipo (error/idea/pregunta), consentimiento explícito, log recortado y redactado antes de enviarse.
+- **`F2` y Config → Acerca de:** formulario por tipo (error, idea o pregunta), consentimiento explícito y diagnóstico opcional con vista previa del log recortado y redactado.
 - **Sin cuenta de GitHub:** el Worker de Cloudflare valida PoW y rate limit, redacta y crea el issue con las etiquetas `from-app` + tipo.
 
 ### Paquetes
@@ -21,19 +21,26 @@
 - **`.deb`, `.rpm` y `melomaniac-bin` (pacman)** con `nfpm`; instalación en `/opt/melomaniac` + `/usr/bin/melomaniac` + `.desktop` e icono.
 - **CI:** los paquetes se instalan y verifican en contenedores Debian, Fedora y Arch antes de publicar.
 
-### Interfaz
+### Biblioteca, descargas y metadatos
 
-- Cinco paletas oscuras y aplicación de tema en vivo.
-- Accesibilidad: zoom de interfaz independiente de la escala de letra y foco reforzado.
-- Favoritos persistentes, filtro en Biblioteca e Inicio.
-- Descargas: vista por playlists, cola activa y sección de completadas; `skip_existing` persistido; duración total en tarjetas; poda de caché de portadas al arrancar.
-- Seigaiha como textura global y reanudar al abrir.
+- **Favoritos** de pistas y playlists guardados localmente, con acceso desde el reproductor, sección en Inicio y filtro en Biblioteca. Las tarjetas muestran la duración total cuando está disponible.
+- **Descargas** agrupadas por playlist, con cola activa, completadas de la sesión y preferencia persistente para omitir archivos existentes. Se corrigieron la caché de la cola, el historial y la detección de archivos ya presentes.
+- **Editor local** de etiquetas, carátula y letras desde el menú de una pista en Biblioteca. Permite buscar en LRCLIB, pegar texto o LRC, borrar etiquetas y conservar los cambios no guardados cuando falla parte del guardado. M4A admite género, número/total de pista y elección de formato para la letra incrustada.
+- Poda de caché de portadas al arrancar y carga de Biblioteca más robusta.
+
+### Identidad, reproductor y accesibilidad
+
+- **Neo-Ukiyo:** seis temas oscuros y Washi claro, con selector en vivo y tema aplicado al asistente. Seigaiha pasa al fondo global y se retira la vista Rejilla.
+- **Accesibilidad:** foco reforzado, escala de texto y zoom de interfaz independientes, con compensación del viewport. Ajustes de contraste, botones y controles segmentados.
+- **Reproducción:** reanudación inicial activada por defecto, degradado de la portada en la barra y animación decorativa tipo CAVA (no analiza audio). Giro del vinilo más legible en barra, Reproduciendo y bienvenida.
+- **Marca:** nuevo logotipo en el rail e iconos de aplicación, instalador y lanzador.
+- **Privacidad:** nuevo aviso en Config → Acerca de sobre datos locales, servicios externos y el carácter público de los reportes.
 
 ### Correcciones
 
-- Audio: sidecars en opus/wav, streaming sin FFmpeg y fundido con decimales.
+- Audio: streaming sin FFmpeg, fundido con decimales, portadas auxiliares para Opus/WAV y limpieza de letras incrustadas y archivos `.lrc`.
 - Diálogos: estado global, privacidad, PoW cancelable y scroll en feedback y actualizaciones.
-- Actualizaciones: firma, path traversal, preservación de `+x` y rollback.
+- Actualizaciones: manejo de firmas, validación de rutas, preservación de permisos de ejecución, rollback y comparación SemVer. Windows empaqueta con `FLET_DESKTOP_FLAVOR=full`.
 
 ## 4.12.0 — 2026-11-20 · Uso diario, Neo-Ukiyo, Vista Buscar y Streaming fiable
 

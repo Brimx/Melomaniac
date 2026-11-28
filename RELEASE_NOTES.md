@@ -4,6 +4,18 @@ Notas enfocadas en **qué cambió para el usuario**, no en detalles internos. La
 
 ---
 
+## v5.0.0 — En preparación
+
+Esta versión reúne los cambios posteriores a `v4.12.0`. Puedes marcar pistas y playlists como favoritas, editar etiquetas, portada y letras de archivos locales, y seguir las descargas agrupadas por playlist. La interfaz estrena logotipo, el tema claro Washi y escalas independientes para texto e interfaz.
+
+Si vienes de `v4.12.0`, instala `v5.0.0` manualmente desde GitHub una vez publicada. Las instalaciones compatibles de `v5.0.0` podrán verificar y aplicar actualizaciones posteriores desde Config. En Linux se añaden paquetes `.deb`, `.rpm` y pacman; se actualizan con su gestor, no desde la app.
+
+Para enviar comentarios, pulsa `F2` o entra en **Config → Acerca de**. El diagnóstico es opcional y el reporte se publica como issue en GitHub. Revisa qué compartes antes de enviarlo.
+
+## v4.12.0 — Buscar, sesiones opcionales y uso diario (2026-11-20)
+
+Buscar pasa a tener vista propia, con acciones para añadir pistas a playlists o a la cola. La Biblioteca local y Gestión se pueden usar sin conectar plataformas; Inicio muestra playlists abiertas o escuchadas recientemente. Se afinaron la interfaz Neo-Ukiyo, la cola, el almacenamiento de descargas y el streaming sin ventana de vídeo.
+
 ## v4.11.1 — Fiabilidad de transferencias, descargas y onboarding (2026-11-18)
 
 **Mejoras y correcciones:**

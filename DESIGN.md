@@ -1,6 +1,6 @@
 ---
 name: Melomaniac
-description: Sistema visual de Melomaniac en Flet: lienzo OLED, texto cálido, acento azul y detalles de papel, obi y sello hanko.
+description: Sistema visual Neo-Ukiyo de Melomaniac en Flet: seis temas oscuros, Washi claro y detalles de papel, obi y sello hanko.
 colors:
   background: "#000000"
   panel: "#080808"
@@ -58,7 +58,7 @@ Las decisiones de producto deben conservar legibilidad en listas largas y ventan
 
 ## Colores
 
-`ui/theme/tokens.py` es la fuente única de colores. Los valores de abajo son la forma sin alfa de los tokens RGBA del código.
+`ui/theme/tokens.py` es la fuente única de colores. La paleta de este documento es **Sala**, el tema oscuro base; no es una paleta fija para toda la app. `apply_theme_tokens` y `reload_theme_live` aplican las variantes Neo-Ukiyo en vivo, incluido Washi claro. Usa los roles semánticos de `tokens.py`, no copies los valores de esta tabla en controles nuevos.
 
 | Token de código | Hex | Uso |
 |---|---|---|
@@ -132,6 +132,8 @@ El relieve de papel usa desplazamientos y sombras centralizados (`PAPER_LIFT`, `
 - **Foco de teclado:** anillo azul de `FOCUS_RING_WIDTH=2` y separación `FOCUS_RING_OFFSET=2`.
 - **Estado:** éxito, advertencia y error se acompañan con texto o iconografía; el color no es la única señal.
 
+El foco reforzado y la escala de texto e interfaz se controlan por separado en Accesibilidad. El rail usa la variante del logotipo adecuada al tema; los originales viven en `assets/logo/` y los recursos de ejecución en `resources/`.
+
 Los helpers visuales compartidos viven en `ui/components/widgets.py`; las vistas reutilizan esos helpers y los tokens en `ui/theme/tokens.py`.
 
 ## Movimiento
@@ -150,7 +152,7 @@ Las duraciones están centralizadas en `tokens.py`; se reutilizan por propósito
 | `MOTION_SHIMMER_MS` | 1500 ms | Shimmer |
 | `MOTION_AMBIENT_MS` | 24000 ms | Deriva ambiental de Reproduciendo |
 
-Las animaciones respetan movimiento reducido. No se asignan duraciones numéricas ad hoc en `ui/`; si aparece un propósito nuevo y reutilizable, se añade un token con su justificación.
+El degradado de la barra toma colores de la carátula; sus barras de estilo CAVA son decorativas y no representan frecuencias del audio. Seigaiha pertenece al fondo global. Las animaciones respetan movimiento reducido. No se asignan duraciones numéricas ad hoc en `ui/`; si aparece un propósito nuevo y reutilizable, se añade un token con su justificación.
 
 ## Criterios de implementación
 

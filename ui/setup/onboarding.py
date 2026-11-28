@@ -109,9 +109,9 @@ def _step_gestion(view: "OnboardingView") -> list[ft.Control]:
 def _step_library(view: "OnboardingView") -> list[ft.Control]:
     return [
         _feature(PIcons.BOOKS, "Biblioteca",
-                 "Explora tus playlists de YouTube Music, Apple Music o Spotify y carpetas locales."),
+                 "Explora tus playlists y carpetas locales; marca pistas y playlists como favoritas."),
         _feature(PIcons.DOWNLOAD_SIMPLE, "Descargas",
-                 "Cola con yt-dlp en MP3, FLAC, M4A, Opus u OGG desde coincidencias en YouTube."),
+                 "Cola agrupada por playlist, con MP3, M4A, Opus, FLAC o WAV desde coincidencias en YouTube."),
         _feature(PIcons.IMAGE, "Portadas y metadatos",
                  "Resuelve portadas por álbum o ISRC (iTunes, Deezer, MusicBrainz), edita metadatos, portadas y letras en tus archivos locales o recalcula portadas en Config."),
     ]
@@ -157,7 +157,7 @@ def _step_prefs(view: "OnboardingView") -> list[ft.Control]:
         ft.Container(height=SPACE_1),
         fmt,
         covers,
-        app_text("Todo esto se puede cambiar después en Config.", size=FS_SM, color=TEXT_MUTED,
+        app_text("En Config también puedes cambiar el tema y ajustar por separado la escala de texto e interfaz.", size=FS_SM, color=TEXT_MUTED,
                  font_family=FONT_TEXT),
     ]
 
@@ -214,6 +214,8 @@ def _step_system(view: "OnboardingView") -> list[ft.Control]:
     features = [
         _feature(PIcons.DESKTOP, launcher_title, launcher_desc),
         _feature(PIcons.ARROWS_CLOCKWISE, update_title, update_desc),
+        _feature(PIcons.INFO, "Acerca de",
+                 "Busca actualizaciones verificadas según tu instalación, revisa la privacidad o envía feedback con F2."),
     ]
 
     action_slot = ft.Container()
