@@ -154,6 +154,7 @@ class I18nSettingsAndConfigTests(unittest.TestCase):
     """Verifica persistencia de idioma en settings_store y control en ConfigView."""
 
     def setUp(self) -> None:
+        self._orig_lang = i18n._ACTIVE_LANGUAGE
         self._tmp = tempfile.TemporaryDirectory()
         self._path = Path(self._tmp.name) / "settings.json"
         self._p1 = patch.object(settings_store, "SETTINGS_JSON", self._path)
@@ -169,6 +170,7 @@ class I18nSettingsAndConfigTests(unittest.TestCase):
         self._p2.stop()
         self._p1.stop()
         self._tmp.cleanup()
+        i18n._ACTIVE_LANGUAGE = self._orig_lang
 
     def test_settings_store_language_roundtrip(self) -> None:
         self.assertEqual(settings_store.get_language(), "auto")
