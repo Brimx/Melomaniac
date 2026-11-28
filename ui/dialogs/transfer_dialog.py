@@ -12,6 +12,7 @@ from ui.components.widgets import (
     _ghost_btn,
     _primary_btn,
     app_dialog,
+    app_segmented_toggle,
     app_text_field,
     kicker,
     organize_dropdown,
@@ -26,10 +27,8 @@ from ui.theme.fonts import FONT_HEADLINE, FONT_TEXT
 from ui.theme.icons import PIcons
 from ui.theme.tokens import (
     ACCENT,
-    BG_SURFACE,
     DECOR_LINE,
     FS_META,
-    ON_ACCENT,
     SPACE_2,
     SPACE_3,
     TEXT_MUTED,
@@ -249,20 +248,11 @@ async def open_transfer_dialog(host, *, has_divisions: bool = False) -> None:
         _sync_mode_visibility(str(dest_dd.value or default_dest))
 
     try:
-        mode_seg: ft.Control = ft.SegmentedButton(
-            selected=["new"],
-            allow_empty_selection=False,
-            allow_multiple_selection=False,
-            show_selected_icon=False,
-            style=ft.ButtonStyle(
-                bgcolor={ft.ControlState.SELECTED: ACCENT, ft.ControlState.DEFAULT: BG_SURFACE},
-                color={ft.ControlState.SELECTED: ON_ACCENT, ft.ControlState.DEFAULT: TEXT_MUTED},
-            ),
-            segments=[
-                ft.Segment(value="new", label=ft.Text("Nueva playlist", size=11, font_family=FONT_HEADLINE)),
-                ft.Segment(value="existing", label=ft.Text("Playlist existente", size=11, font_family=FONT_HEADLINE)),
-            ],
+        mode_seg: ft.Control = app_segmented_toggle(
+            [("new", "Nueva playlist"), ("existing", "Playlist existente")],
+            "new",
             on_change=_on_mode_change,
+            height=34,
         )
     except Exception:
         mode_seg = organize_dropdown(

@@ -391,7 +391,7 @@ class LayoutController:
         self._last_telemetry_xfer_state: TransferState = TransferState.IDLE
 
     def _make_order_segmented(self, current: str, on_change=None) -> ft.Control:
-        """SegmentedButton para elegir Artista-Título vs Título-Artista."""
+        """Control segmentado para elegir Artista-Título vs Título-Artista."""
         return _make_segmented_control(
             current,
             [("artist-title", "Artista - Título"), ("title-artist", "Título - Artista")],
@@ -400,7 +400,7 @@ class LayoutController:
         )
 
     def _make_mode_segmented(self, current: str, on_change=None) -> ft.Control:
-        """SegmentedButton Lista|Doble|Preview."""
+        """Control segmentado Lista|Doble|Preview."""
         return _make_segmented_control(
             current,
             [("lista", "Lista"), ("doble", "Doble"), ("preview", "Preview")],

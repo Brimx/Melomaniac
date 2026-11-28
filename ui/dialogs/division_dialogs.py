@@ -11,6 +11,7 @@ from ui.components.widgets import (
     _ghost_btn,
     _primary_btn,
     app_dialog,
+    app_segmented_toggle,
     app_text_field,
     debounce,
     dialog_action,
@@ -30,7 +31,6 @@ from ui.theme.tokens import (
     DECOR_LINE,
     DIALOG_OPTION_LIMIT,
     FS_META,
-    ON_ACCENT,
     RADIUS_SHARP,
     RADIUS_SM,
     SPACE_1,
@@ -79,10 +79,18 @@ class DivisionController:
                     _ord_raw = "original"
                 _orden = {"value": _ord_raw if _ord_raw in ("az","za","original") else "az"}
                 try:
-                    _seg = ft.SegmentedButton(selected=[_orden["value"]], allow_empty_selection=False, allow_multiple_selection=False, show_selected_icon=False,
-                        style=ft.ButtonStyle(bgcolor={ft.ControlState.SELECTED: ACCENT, ft.ControlState.DEFAULT: BG_SURFACE}, color={ft.ControlState.SELECTED: ON_ACCENT, ft.ControlState.DEFAULT: TEXT_MUTED}),
-                        segments=[ft.Segment(value="original", label=ft.Text("Mantener orden", size=FS_META)), ft.Segment(value="az", label=ft.Text("A → Z", size=11)), ft.Segment(value="za", label=ft.Text("Z → A", size=11))],
-                        on_change=lambda e: _orden.__setitem__("value", list(e.control.selected)[0] if hasattr(e.control,"selected") and e.control.selected else e.control.value))
+                    _seg = app_segmented_toggle(
+                        [("original", "Mantener orden"), ("az", "A → Z"), ("za", "Z → A")],
+                        _orden["value"],
+                        on_change=lambda e: _orden.__setitem__(
+                            "value",
+                            list(e.control.selected)[0]
+                            if hasattr(e.control, "selected") and e.control.selected
+                            else e.control.value,
+                        ),
+                        height=34,
+                        expand=True,
+                    )
                 except Exception:
                     _seg = ft.Dropdown(value=_orden["value"], width=240, bgcolor=BG_INPUT, border=input_border(), options=[ft.dropdown.Option("original","Mantener orden"), ft.dropdown.Option("az","A → Z"), ft.dropdown.Option("za","Z → A")], on_select=lambda e: _orden.__setitem__("value", e.control.value))
                 def _ap(_e):
