@@ -132,6 +132,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--previous-version", default=None)
     parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""))
     parser.add_argument("--notes-url", default="")
+    parser.add_argument("--delta-base-url", default="", help="URL base opcional para los ZIP diferenciales")
     parser.add_argument("--work-dir", default=None)
     parser.add_argument("--no-delta", action="store_true")
     args = parser.parse_args(argv)
@@ -237,6 +238,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.repo
         else ""
     )
+    delta_base_url = args.delta_base_url.rstrip("/") or base_url
     latest = {
         "version": args.version,
         "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -247,8 +249,8 @@ def main(argv: list[str] | None = None) -> int:
         entry["url"] = f"{base_url}/{entry['asset']}" if base_url else entry["asset"]
         if "delta" in entry:
             entry["delta"]["url"] = (
-                f"{base_url}/{entry['delta']['asset']}"
-                if base_url
+                f"{delta_base_url}/{entry['delta']['asset']}"
+                if delta_base_url
                 else entry["delta"]["asset"]
             )
 

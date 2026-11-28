@@ -255,10 +255,14 @@ jobs:
         id: previous
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TARGET_TAG: ${{ env.TARGET_TAG }}
         run: |
-          PREV_TAG=$(gh release list --exclude-drafts --limit 20 --json tagName \
-            --jq '.[] | select(.tagName != env.TARGET_TAG) | .tagName' | head -1)
+          PREV_TAG=$(gh release list --exclude-drafts --exclude-pre-releases --limit 20 --json tagName \
+            --jq 'def triplet: ltrimstr("v") | split("-")[0] | split(".") | map(tonumber);
+              (env.VERSION | triplet) as $target |
+              map(select(.tagName | test("^v[0-9]+[.][0-9]+[.][0-9]+$"))
+                | . + {version: (.tagName | triplet)}
+                | select(.version < $target))
+              | max_by(.version) | .tagName // empty')
           if [ -n "$PREV_TAG" ]; then
             echo "tag=$PREV_TAG" >> "$GITHUB_OUTPUT"
             echo "version=${PREV_TAG#v}" >> "$GITHUB_OUTPUT"
@@ -271,16 +275,24 @@ jobs:
           else
             echo "sin release previo: solo full"
           fi
+          if [ "$(gh release view updates --json isPrerelease --jq .isPrerelease 2>/dev/null)" = "true" ]; then
+            echo "DELTA_TAG=updates" >> "$GITHUB_ENV"
+          fi
 
       - name: Build update metadata (manifest, delta, latest.json)
         env:
           MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+          PREVIOUS_VERSION: ${{ steps.previous.outputs.version }}
         run: |
-          ARGS="--version ${{ env.VERSION }} --assets-dir dist-release --repo ${{ github.repository }} --notes-url https://github.com/${{ github.repository }}/releases/tag/${{ env.TARGET_TAG }}"
-          if [ -n "${{ steps.previous.outputs.tag }}" ]; then
-            ARGS="$ARGS --previous-dir prev-assets --previous-version ${{ steps.previous.outputs.version }}"
+          args=(--version "$VERSION" --assets-dir dist-release --repo "$GITHUB_REPOSITORY"
+            --notes-url "https://github.com/$GITHUB_REPOSITORY/releases/tag/$TARGET_TAG")
+          if [ -n "$PREVIOUS_VERSION" ]; then
+            args+=(--previous-dir prev-assets --previous-version "$PREVIOUS_VERSION")
           fi
-          python3 scripts/build_update_metadata.py $ARGS
+          if [ -n "${DELTA_TAG:-}" ]; then
+            args+=(--delta-base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/$DELTA_TAG")
+          fi
+          python3 scripts/build_update_metadata.py "${args[@]}"
 
       - name: Verify update metadata signature
         env:
@@ -305,13 +317,21 @@ jobs:
         run: |
           shopt -s nullglob
           ASSETS=()
+          DELTAS=()
           for f in dist-release/*; do
             base=$(basename "$f")
             if [ "$base" = "latest.json" ] || [ "$base" = "latest.json.minisig" ]; then
               continue
             fi
+            if [[ -n "${DELTA_TAG:-}" && "$base" == delta-*.zip ]]; then
+              DELTAS+=("$f")
+              continue
+            fi
             ASSETS+=("$f")
           done
+          if [ "${#DELTAS[@]}" -gt 0 ]; then
+            gh release upload "$DELTA_TAG" "${DELTAS[@]}" --clobber
+          fi
           if [ "${#ASSETS[@]}" -gt 0 ]; then
             gh release upload "${{ env.TARGET_TAG }}" "${ASSETS[@]}" --clobber
           fi
