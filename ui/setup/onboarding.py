@@ -21,6 +21,7 @@ from typing import Callable
 import flet as ft
 
 from core.config import AUDIO_FORMATS, PLATFORM_ORDER
+from core.i18n import t
 from services import settings_store
 from ui.components.skeletons import is_reduced_motion
 from ui.theme.fonts import FONT_HEADLINE, FONT_TEXT, mono_family
@@ -84,60 +85,60 @@ def _feature(icon: str, title: str, text: str) -> ft.Control:
 
 def _step_welcome(view: "OnboardingView") -> list[ft.Control]:
     return [
-        _feature(PIcons.SIDEBAR_SIMPLE, "Inicio y navegación",
-                 "Vista Inicio con accesos rápidos y rail lateral colapsable para aprovechar la pantalla."),
-        _feature(PIcons.ARROWS_LEFT_RIGHT, "Muévete entre plataformas",
-                 "Spotify, YouTube Music y Apple Music en un mismo lugar."),
-        _feature(PIcons.FOLDER_OPEN, "Tu música local también cuenta",
-                 "Carpetas locales con audio, descargas e importación desde TXT, CSV, M3U, PLS o XSPF."),
+        _feature(PIcons.SIDEBAR_SIMPLE, t("setup.onboarding.welcome.nav_title"),
+                 t("setup.onboarding.welcome.nav_desc")),
+        _feature(PIcons.ARROWS_LEFT_RIGHT, t("setup.onboarding.welcome.platforms_title"),
+                 t("setup.onboarding.welcome.platforms_desc")),
+        _feature(PIcons.FOLDER_OPEN, t("setup.onboarding.welcome.local_title"),
+                 t("setup.onboarding.welcome.local_desc")),
     ]
 
 
 def _step_gestion(view: "OnboardingView") -> list[ft.Control]:
     return [
-        _feature(PIcons.LINK, "Carga una playlist",
-                 "Por URL o ID, desde tu biblioteca conectada o importando TXT, CSV, M3U, M3U8, PLS y XSPF."),
-        _feature(PIcons.SORT_ASCENDING, "Organiza, divide y edita",
-                 "Ordena por artista, álbum, título, duración o fecha; agrupa, reordena niveles o divide en sublistas."),
-        _feature(PIcons.ARROWS_LEFT_RIGHT, "Transfiere con revisión",
-                 "Las coincidencias dudosas se confirman antes y las faltantes permiten buscar alternativas en el reporte."),
-        _feature(PIcons.DOWNLOAD_SIMPLE, "Exporta",
-                 "Guarda playlists o divisiones en TXT, CSV, M3U, M3U8 o XSPF."),
+        _feature(PIcons.LINK, t("setup.onboarding.gestion.load_title"),
+                 t("setup.onboarding.gestion.load_desc")),
+        _feature(PIcons.SORT_ASCENDING, t("setup.onboarding.gestion.organize_title"),
+                 t("setup.onboarding.gestion.organize_desc")),
+        _feature(PIcons.ARROWS_LEFT_RIGHT, t("setup.onboarding.gestion.transfer_title"),
+                 t("setup.onboarding.gestion.transfer_desc")),
+        _feature(PIcons.DOWNLOAD_SIMPLE, t("setup.onboarding.gestion.export_title"),
+                 t("setup.onboarding.gestion.export_desc")),
     ]
 
 
 def _step_library(view: "OnboardingView") -> list[ft.Control]:
     return [
-        _feature(PIcons.BOOKS, "Biblioteca",
-                 "Explora tus playlists y carpetas locales; marca pistas y playlists como favoritas."),
-        _feature(PIcons.DOWNLOAD_SIMPLE, "Descargas",
-                 "Cola agrupada por playlist, con MP3, M4A, Opus, FLAC o WAV desde coincidencias en YouTube."),
-        _feature(PIcons.IMAGE, "Portadas y metadatos",
-                 "Resuelve portadas por álbum o ISRC (iTunes, Deezer, MusicBrainz), edita metadatos, portadas y letras en tus archivos locales o recalcula portadas en Config."),
+        _feature(PIcons.BOOKS, t("setup.onboarding.library.library_title"),
+                 t("setup.onboarding.library.library_desc")),
+        _feature(PIcons.DOWNLOAD_SIMPLE, t("setup.onboarding.library.downloads_title"),
+                 t("setup.onboarding.library.downloads_desc")),
+        _feature(PIcons.IMAGE, t("setup.onboarding.library.covers_title"),
+                 t("setup.onboarding.library.covers_desc")),
     ]
 
 
 def _step_player(view: "OnboardingView") -> list[ft.Control]:
     return [
-        _feature(PIcons.DISC, "Escena Reproduciendo",
-                 "Vista inmersiva a pantalla completa con disco giratorio, cola lateral y fondo ambiente."),
-        _feature(PIcons.WAVEFORM, "Streaming, fundido y reanudar",
-                 "Escucha pistas remotas sin descargar, suaviza cambios con crossfade y retoma tu última pista al abrir."),
-        _feature(PIcons.MUSIC_NOTES, "Letras sincronizadas",
-                 "Letras en vivo durante la reproducción, con guardado .lrc o incrustado en tus descargas."),
-        _feature(PIcons.KEY, "Atajos de teclado",
-                 "Espacio pausa, Ctrl+K o / busca, Q abre la cola, M silencia y Esc cierra paneles."),
+        _feature(PIcons.DISC, t("setup.onboarding.player.scene_title"),
+                 t("setup.onboarding.player.scene_desc")),
+        _feature(PIcons.WAVEFORM, t("setup.onboarding.player.streaming_title"),
+                 t("setup.onboarding.player.streaming_desc")),
+        _feature(PIcons.MUSIC_NOTES, t("setup.onboarding.player.lyrics_title"),
+                 t("setup.onboarding.player.lyrics_desc")),
+        _feature(PIcons.KEY, t("setup.onboarding.player.shortcuts_title"),
+                 t("setup.onboarding.player.shortcuts_desc")),
     ]
 
 
 def _step_prefs(view: "OnboardingView") -> list[ft.Control]:
     fmt = organize_dropdown(
         [(f, f.upper()) for f in AUDIO_FORMATS],
-        settings_store.get_download_format(), "Formato de descarga", width=180,
+        settings_store.get_download_format(), t("setup.onboarding.prefs.format_label"), width=180,
     )
     fmt.on_select = lambda e: settings_store.set_download_format(str(e.control.value or ""))
     covers = app_switch(
-        label="Resolver portadas online",
+        label=t("setup.onboarding.prefs.covers_online"),
         value=settings_store.get_covers_online(),
         on_change=lambda e: settings_store.set_covers_online(bool(e.control.value)),
     )
@@ -148,16 +149,16 @@ def _step_prefs(view: "OnboardingView") -> list[ft.Control]:
     folder = ft.Row(controls=[
         app_icon(PIcons.FOLDER, size=18, color=TEXT_MUTED),
         view.dir_text,
-        _ghost_btn("Cambiar", PIcons.PENCIL_SIMPLE, view.pick_dir, width=120, height=36),
+        _ghost_btn(t("setup.onboarding.prefs.change_btn"), PIcons.PENCIL_SIMPLE, view.pick_dir, width=120, height=36),
     ], spacing=SPACE_2, vertical_alignment=ft.CrossAxisAlignment.CENTER)
     return [
-        app_text("Carpeta donde se guardan las descargas", size=FS_SM, color=TEXT_MUTED,
+        app_text(t("setup.onboarding.prefs.folder_label"), size=FS_SM, color=TEXT_MUTED,
                  font_family=FONT_TEXT),
         folder,
         ft.Container(height=SPACE_1),
         fmt,
         covers,
-        app_text("En Config también puedes cambiar el tema y ajustar por separado la escala de texto e interfaz.", size=FS_SM, color=TEXT_MUTED,
+        app_text(t("setup.onboarding.prefs.config_hint"), size=FS_SM, color=TEXT_MUTED,
                  font_family=FONT_TEXT),
     ]
 
@@ -168,54 +169,36 @@ def _step_system(view: "OnboardingView") -> list[ft.Control]:
     env = desktop_integration.get_runtime_environment()
 
     if env.os_name == "linux":
-        launcher_title = "Lanzador en el menú de aplicaciones"
-        launcher_desc = (
-            "Crea la entrada .desktop en ~/.local/share/applications y su icono para que "
-            "Melomaniac aparezca en el menú de tu escritorio."
-        )
+        launcher_title = t("setup.onboarding.system.linux.launcher_title")
+        launcher_desc = t("setup.onboarding.system.linux.launcher_desc")
         if env.is_appimage:
-            update_title = "AppImage y actualizaciones"
-            update_desc = (
-                "Conserva el AppImage en una carpeta estable (ej. ~/.local/bin). Si descargas "
-                "una versión nueva con otro nombre, Melomaniac actualizará el lanzador automáticamente al abrirla."
-            )
+            update_title = t("setup.onboarding.system.linux.appimage_title")
+            update_desc = t("setup.onboarding.system.linux.appimage_desc")
         else:
-            update_title = "Actualizaciones y lanzador"
-            update_desc = (
-                "Al actualizar la aplicación, el lanzador se mantendrá sincronizado con tu ejecutable."
-            )
+            update_title = t("setup.onboarding.system.linux.update_title")
+            update_desc = t("setup.onboarding.system.linux.update_desc")
     elif env.os_name == "windows":
         if env.is_windows_installer:
-            launcher_title = "Integración con Windows"
-            launcher_desc = (
-                "Instalado vía Setup: tus accesos directos en el Menú Inicio y Escritorio "
-                "son administrados por el instalador."
-            )
-            update_title = "Actualizaciones automáticas"
-            update_desc = (
-                "Al instalar una nueva versión, el instalador actualiza Melomaniac en su sitio "
-                "conservando tus datos y accesos."
-            )
+            launcher_title = t("setup.onboarding.system.win_installer.launcher_title")
+            launcher_desc = t("setup.onboarding.system.win_installer.launcher_desc")
+            update_title = t("setup.onboarding.system.win_installer.update_title")
+            update_desc = t("setup.onboarding.system.win_installer.update_desc")
         else:
-            launcher_title = "Acceso en el Escritorio"
-            launcher_desc = (
-                "Crea un acceso directo .lnk en tu Escritorio para abrir Melomaniac sin buscar la carpeta."
-            )
-            update_title = "Actualización de la versión portable"
-            update_desc = (
-                "Si descomprimes una versión nueva en otra ruta, puedes refrescar el acceso directo desde Configuración."
-            )
+            launcher_title = t("setup.onboarding.system.win_portable.launcher_title")
+            launcher_desc = t("setup.onboarding.system.win_portable.launcher_desc")
+            update_title = t("setup.onboarding.system.win_portable.update_title")
+            update_desc = t("setup.onboarding.system.win_portable.update_desc")
     else:
-        launcher_title = "Integración con el sistema"
-        launcher_desc = "Acceso directo y ciclo de ejecución de la aplicación."
-        update_title = "Actualizaciones"
-        update_desc = "Consulta nuevas versiones y novedades desde la sección Configuración."
+        launcher_title = t("setup.onboarding.system.other.launcher_title")
+        launcher_desc = t("setup.onboarding.system.other.launcher_desc")
+        update_title = t("setup.onboarding.system.other.update_title")
+        update_desc = t("setup.onboarding.system.other.update_desc")
 
     features = [
         _feature(PIcons.DESKTOP, launcher_title, launcher_desc),
         _feature(PIcons.ARROWS_CLOCKWISE, update_title, update_desc),
-        _feature(PIcons.INFO, "Acerca de",
-                 "Busca actualizaciones verificadas según tu instalación, revisa la privacidad o envía feedback con F2."),
+        _feature(PIcons.INFO, t("setup.onboarding.system.about_title"),
+                 t("setup.onboarding.system.about_desc")),
     ]
 
     action_slot = ft.Container()
@@ -226,7 +209,7 @@ def _step_system(view: "OnboardingView") -> list[ft.Control]:
             action_slot.content = ft.Row(
                 controls=[
                     app_icon(PIcons.CHECK_CIRCLE, color=SUCCESS, size=18, fill=True),
-                    app_text("Gestionado por el instalador de Windows (Menú Inicio y Escritorio)",
+                    app_text(t("setup.onboarding.system.managed_by_installer"),
                              size=FS_SM, color=TEXT_MUTED, font_family=FONT_TEXT),
                 ],
                 spacing=SPACE_2,
@@ -236,9 +219,9 @@ def _step_system(view: "OnboardingView") -> list[ft.Control]:
             action_slot.content = ft.Row(
                 controls=[
                     app_icon(PIcons.CHECK_CIRCLE, color=SUCCESS, size=18, fill=True),
-                    app_text("Acceso directo instalado y sincronizado", size=FS_SM, color=SUCCESS, font_family=FONT_TEXT),
+                    app_text(t("setup.onboarding.system.shortcut_synced"), size=FS_SM, color=SUCCESS, font_family=FONT_TEXT),
                     ft.Container(width=SPACE_2),
-                    _ghost_btn("Reinstalar", PIcons.ARROWS_CLOCKWISE, _on_click_install, width=120, height=36),
+                    _ghost_btn(t("setup.onboarding.system.reinstall_btn"), PIcons.ARROWS_CLOCKWISE, _on_click_install, width=120, height=36),
                 ],
                 spacing=SPACE_2,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -246,8 +229,8 @@ def _step_system(view: "OnboardingView") -> list[ft.Control]:
         elif st.installed and not st.is_current:
             action_slot.content = ft.Row(
                 controls=[
-                    _primary_btn("Actualizar acceso directo", PIcons.ARROWS_CLOCKWISE, _on_click_install, width=220, height=38),
-                    app_text("Apunta a una ruta anterior", size=FS_SM, color=WARNING, font_family=FONT_TEXT),
+                    _primary_btn(t("setup.onboarding.system.update_shortcut_btn"), PIcons.ARROWS_CLOCKWISE, _on_click_install, width=220, height=38),
+                    app_text(t("setup.onboarding.system.shortcut_outdated"), size=FS_SM, color=WARNING, font_family=FONT_TEXT),
                 ],
                 spacing=SPACE_2,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -255,8 +238,8 @@ def _step_system(view: "OnboardingView") -> list[ft.Control]:
         else:
             action_slot.content = ft.Row(
                 controls=[
-                    _primary_btn("Crear acceso directo", PIcons.PLUS, _on_click_install, width=200, height=38),
-                    app_text("Opcional: puedes crearlo o cambiarlo en Config", size=FS_SM, color=TEXT_MUTED, font_family=FONT_TEXT),
+                    _primary_btn(t("setup.onboarding.system.create_shortcut_btn"), PIcons.PLUS, _on_click_install, width=200, height=38),
+                    app_text(t("setup.onboarding.system.shortcut_optional"), size=FS_SM, color=TEXT_MUTED, font_family=FONT_TEXT),
                 ],
                 spacing=SPACE_2,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -285,23 +268,23 @@ def _step_connect(view: "OnboardingView") -> list[ft.Control]:
     controls: list[ft.Control] = [
         _feature(
             PIcons.LOCK,
-            "Funciona sin cuenta (opcional)",
-            "Reproducir por streaming, buscar, descargar, música local y playlists públicas por URL no requieren sesión.",
+            t("setup.onboarding.connect.no_account_title"),
+            t("setup.onboarding.connect.no_account_desc"),
         ),
         _feature(
             PIcons.ARROWS_LEFT_RIGHT,
-            "Cuándo necesitas sesión",
-            "Solo para sincronizar tu biblioteca personal, transferir playlists o añadir canciones a tus cuentas.",
+            t("setup.onboarding.connect.when_needed_title"),
+            t("setup.onboarding.connect.when_needed_desc"),
         ),
         _feature(
             PIcons.GLOBE,
-            "Vía 1 · Sesión del navegador (en RAM)",
-            "Inicia sesión en tu navegador habitual y Melomaniac la lee en memoria automáticamente, sin guardarla en disco.",
+            t("setup.onboarding.connect.browser_title"),
+            t("setup.onboarding.connect.browser_desc"),
         ),
         _feature(
             PIcons.KEY,
-            "Vía 2 · Credenciales manuales (respaldo)",
-            "Si prefieres o tu navegador no es compatible, pégalas en el asistente; se guardan solo en tu equipo (config/).",
+            t("setup.onboarding.connect.manual_title"),
+            t("setup.onboarding.connect.manual_desc"),
         ),
     ]
     if view._state is not None:
@@ -318,7 +301,7 @@ def _step_connect(view: "OnboardingView") -> list[ft.Control]:
     controls.extend([
         ft.Container(height=SPACE_1),
         ft.Row(controls=[
-            _primary_btn("Configurar plataformas", PIcons.GEAR,
+            _primary_btn(t("setup.onboarding.connect.configure_btn"), PIcons.GEAR,
                          view.connect, width=240, height=40),
         ]),
     ])
@@ -327,10 +310,10 @@ def _step_connect(view: "OnboardingView") -> list[ft.Control]:
 
 def _step_done(view: "OnboardingView") -> list[ft.Control]:
     return [
-        _feature(PIcons.CHECK_CIRCLE, "Todo listo",
-                 "Empieza cargando una playlist en Gestión o añadiendo una carpeta en Biblioteca."),
-        _feature(PIcons.GEAR, "Configuración y mantenimiento",
-                 "En Apariencia puedes aplicar ondas Seigaiha a la barra lateral. Desde Config también puedes recalcular portadas, limpiar caché, comprobar versiones y reabrir esta guía."),
+        _feature(PIcons.CHECK_CIRCLE, t("setup.onboarding.done.ready_title"),
+                 t("setup.onboarding.done.ready_desc")),
+        _feature(PIcons.GEAR, t("setup.onboarding.done.settings_title"),
+                 t("setup.onboarding.done.settings_desc")),
     ]
 
 
@@ -338,30 +321,38 @@ def _step_done(view: "OnboardingView") -> list[ft.Control]:
 class Step:
     key: str
     icon: str
-    title: str
-    subtitle: str
+    title_key: str
+    subtitle_key: str
     build: Callable[["OnboardingView"], list[ft.Control]]
+
+    @property
+    def title(self) -> str:
+        return t(self.title_key)
+
+    @property
+    def subtitle(self) -> str:
+        return t(self.subtitle_key)
 
 
 # Única lista de pasos. Añadir aquí al integrar funciones nuevas.
 ONBOARDING_STEPS: tuple[Step, ...] = (
-    Step("welcome", PIcons.HAND_WAVING, "Bienvenido a Melomaniac",
-         "Gestiona, transfiere y reproduce tu música sin depender de una sola plataforma.",
+    Step("welcome", PIcons.HAND_WAVING, "setup.onboarding.step.welcome.title",
+         "setup.onboarding.step.welcome.subtitle",
          _step_welcome),
-    Step("gestion", PIcons.ARROWS_LEFT_RIGHT, "Gestión",
-         "El espacio de trabajo para una playlist.", _step_gestion),
-    Step("library", PIcons.BOOKS, "Biblioteca y Descargas",
-         "Lo tuyo, sincronizado y en disco.", _step_library),
-    Step("player", PIcons.MUSIC_NOTE, "Reproducción, Letras y Atajos",
-         "Escena Reproduciendo, streaming sin descarga, fundido, letras y atajos.", _step_player),
-    Step("prefs", PIcons.SLIDERS_HORIZONTAL, "Preferencias",
-         "Carpeta de descargas, formato de audio y portadas online.", _step_prefs),
-    Step("system", PIcons.DESKTOP, "Sistema y actualizaciones",
-         "Acceso directo y ciclo de vida de la aplicación.", _step_system),
-    Step("connect", PIcons.LINK, "Conectar plataformas (opcional)",
-         "Solo hace falta sesión para sincronizar o escribir en tus cuentas.", _step_connect),
-    Step("done", PIcons.ROCKET_LAUNCH, "Listo",
-         "Ya puedes empezar.", _step_done),
+    Step("gestion", PIcons.ARROWS_LEFT_RIGHT, "setup.onboarding.step.gestion.title",
+         "setup.onboarding.step.gestion.subtitle", _step_gestion),
+    Step("library", PIcons.BOOKS, "setup.onboarding.step.library.title",
+         "setup.onboarding.step.library.subtitle", _step_library),
+    Step("player", PIcons.MUSIC_NOTE, "setup.onboarding.step.player.title",
+         "setup.onboarding.step.player.subtitle", _step_player),
+    Step("prefs", PIcons.SLIDERS_HORIZONTAL, "setup.onboarding.step.prefs.title",
+         "setup.onboarding.step.prefs.subtitle", _step_prefs),
+    Step("system", PIcons.DESKTOP, "setup.onboarding.step.system.title",
+         "setup.onboarding.step.system.subtitle", _step_system),
+    Step("connect", PIcons.LINK, "setup.onboarding.step.connect.title",
+         "setup.onboarding.step.connect.subtitle", _step_connect),
+    Step("done", PIcons.ROCKET_LAUNCH, "setup.onboarding.step.done.title",
+         "setup.onboarding.step.done.subtitle", _step_done),
 )
 
 
@@ -439,8 +430,8 @@ class OnboardingView(ft.Container):
                 self._items,
             ], spacing=SPACE_1),
         )
-        self._skip_btn = _ghost_btn("Omitir", PIcons.SKIP_FORWARD, self._on_skip, width=120, height=40)
-        self._back_btn = _ghost_btn("Anterior", PIcons.ARROW_LEFT, self._on_back, width=130, height=40)
+        self._skip_btn = _ghost_btn(t("setup.onboarding.nav.skip"), PIcons.SKIP_FORWARD, self._on_skip, width=120, height=40)
+        self._back_btn = _ghost_btn(t("setup.onboarding.nav.back"), PIcons.ARROW_LEFT, self._on_back, width=130, height=40)
         self._next_slot = ft.Container()
 
         card = ft.Container(
@@ -519,14 +510,14 @@ class OnboardingView(ft.Container):
             hint = str(auth_hint.get(platform) or "").strip()
             if status is True:
                 icon_name, color = PIcons.CHECK_CIRCLE, SUCCESS
-                detail = hint.split("·", 1)[1].strip() if "·" in hint else "Sesión activa"
+                detail = hint.split("·", 1)[1].strip() if "·" in hint else t("setup.onboarding.status.active")
                 label = f"{platform}: {detail}"
             elif status is False:
                 icon_name, color = PIcons.WARNING, WARNING
-                label = f"{platform}: Sin sesión"
+                label = f"{platform}: {t('setup.onboarding.status.none')}"
             else:
                 icon_name, color = PIcons.ARROWS_CLOCKWISE, TEXT_MUTED
-                label = f"{platform}: Verificando…"
+                label = f"{platform}: {t('setup.onboarding.status.checking')}"
             chips.append(
                 ft.Container(
                     bgcolor=BG_PANEL,
@@ -653,11 +644,11 @@ class OnboardingView(ft.Container):
         try:
             current = self.download_dir()
             path = await self._picker.get_directory_path(
-                dialog_title="Carpeta de descargas",
+                dialog_title=t("setup.onboarding.prefs.picker_title"),
                 initial_directory=current if os.path.isdir(current) else None,
             )
         except Exception as exc:  # noqa: BLE001
-            notify(self._page_ref, f"No se pudo abrir el selector: {exc}", kind="error")
+            notify(self._page_ref, t("setup.onboarding.prefs.picker_error", error=exc), kind="error")
             return
         if path:
             settings_store.set_download_dir(path)
@@ -686,8 +677,8 @@ class OnboardingView(ft.Container):
         self._back_btn.visible = self._index > 0
         self._skip_btn.visible = not last
         self._next_slot.content = (
-            _primary_btn("Empezar", PIcons.CHECK, self._on_finish, width=150, height=40) if last
-            else _primary_btn("Siguiente", PIcons.ARROW_RIGHT, self._on_next, width=150, height=40)
+            _primary_btn(t("setup.onboarding.nav.start"), PIcons.CHECK, self._on_finish, width=150, height=40) if last
+            else _primary_btn(t("setup.onboarding.nav.next"), PIcons.ARROW_RIGHT, self._on_next, width=150, height=40)
         )
         if not initial:
             self.update()

@@ -14,6 +14,7 @@ from typing import Any, Callable, Mapping
 
 import flet as ft
 
+from core.i18n import t
 from ui.components.widgets import (
     apply_region_focus,
     focus_ring_container,
@@ -113,15 +114,15 @@ class KeyChord:
         key_norm = normalize_key(self.key)
         pretty = {
             "escape": "Esc",
-            "space": "Espacio",
+            "space": t("shortcuts.key.space"),
             "arrow up": "↑",
             "arrow down": "↓",
             "arrow left": "←",
             "arrow right": "→",
             "enter": "Enter",
-            "home": "Inicio",
-            "end": "Fin",
-            "delete": "Supr",
+            "home": t("shortcuts.key.home"),
+            "end": t("shortcuts.key.end"),
+            "delete": t("shortcuts.key.delete"),
             "tab": "Tab",
             "[": "[",
             "f2": "F2",
@@ -135,9 +136,13 @@ class Shortcut:
     """Definición canónica de un atajo de teclado de la aplicación."""
 
     action: str
-    description: str
+    description_key: str
     chords: tuple[KeyChord, ...]
     category: str = "general"
+
+    @property
+    def description(self) -> str:
+        return t(self.description_key)
 
     def matches(self, event: Any, *, in_text_input: bool = False) -> bool:
         return any(c.matches(event, in_text_input=in_text_input) for c in self.chords)
@@ -149,13 +154,13 @@ class Shortcut:
 SHORTCUTS: tuple[Shortcut, ...] = (
     Shortcut(
         action="close_overlay",
-        description="Cerrar diálogo, panel de cola o vista superpuesta",
+        description_key="shortcuts.close_overlay",
         chords=(KeyChord("Escape", allow_in_input=True),),
         category="navigation",
     ),
     Shortcut(
         action="play_pause",
-        description="Reproducir o pausar la pista actual",
+        description_key="shortcuts.play_pause",
         chords=(
             KeyChord("Space", allow_in_input=False),
             KeyChord("Space", ctrl=True, allow_in_input=True),
@@ -164,7 +169,7 @@ SHORTCUTS: tuple[Shortcut, ...] = (
     ),
     Shortcut(
         action="focus_search",
-        description="Enfocar el campo de búsqueda",
+        description_key="shortcuts.focus_search",
         chords=(
             KeyChord("f", ctrl=True, allow_in_input=True),
             KeyChord("/", allow_in_input=False),
@@ -173,19 +178,19 @@ SHORTCUTS: tuple[Shortcut, ...] = (
     ),
     Shortcut(
         action="toggle_queue",
-        description="Mostrar u ocultar el panel de cola",
+        description_key="shortcuts.toggle_queue",
         chords=(KeyChord("q", allow_in_input=False),),
         category="playback",
     ),
     Shortcut(
         action="mute",
-        description="Silenciar o reactivar el audio",
+        description_key="shortcuts.mute",
         chords=(KeyChord("m", allow_in_input=False),),
         category="playback",
     ),
     Shortcut(
         action="prev_track",
-        description="Pista anterior",
+        description_key="shortcuts.prev_track",
         chords=(
             KeyChord("Arrow Left", ctrl=True, allow_in_input=False),
             KeyChord("p", allow_in_input=False),
@@ -194,7 +199,7 @@ SHORTCUTS: tuple[Shortcut, ...] = (
     ),
     Shortcut(
         action="next_track",
-        description="Siguiente pista",
+        description_key="shortcuts.next_track",
         chords=(
             KeyChord("Arrow Right", ctrl=True, allow_in_input=False),
             KeyChord("n", allow_in_input=False),
@@ -203,67 +208,67 @@ SHORTCUTS: tuple[Shortcut, ...] = (
     ),
     Shortcut(
         action="nav_up",
-        description="Mover el foco al elemento anterior",
+        description_key="shortcuts.nav_up",
         chords=(KeyChord("Arrow Up", allow_in_input=False),),
         category="navigation",
     ),
     Shortcut(
         action="nav_down",
-        description="Mover el foco al elemento siguiente",
+        description_key="shortcuts.nav_down",
         chords=(KeyChord("Arrow Down", allow_in_input=False),),
         category="navigation",
     ),
     Shortcut(
         action="nav_left",
-        description="Mover el foco o paso a la izquierda",
+        description_key="shortcuts.nav_left",
         chords=(KeyChord("Arrow Left", allow_in_input=False),),
         category="navigation",
     ),
     Shortcut(
         action="nav_right",
-        description="Mover el foco o paso a la derecha",
+        description_key="shortcuts.nav_right",
         chords=(KeyChord("Arrow Right", allow_in_input=False),),
         category="navigation",
     ),
     Shortcut(
         action="activate",
-        description="Activar o reproducir el elemento enfocado",
+        description_key="shortcuts.activate",
         chords=(KeyChord("Enter", allow_in_input=False),),
         category="navigation",
     ),
     Shortcut(
         action="toggle_rail",
-        description="Expandir o colapsar el rail de navegación",
+        description_key="shortcuts.toggle_rail",
         chords=(KeyChord("[", allow_in_input=False),),
         category="navigation",
     ),
     Shortcut(
         action="select_all",
-        description="Seleccionar todas las filas visibles",
+        description_key="shortcuts.select_all",
         chords=(KeyChord("a", ctrl=True, allow_in_input=False),),
         category="navigation",
     ),
     Shortcut(
         action="nav_home",
-        description="Saltar al primer elemento de la región enfocada",
+        description_key="shortcuts.nav_home",
         chords=(KeyChord("Home", allow_in_input=False),),
         category="navigation",
     ),
     Shortcut(
         action="nav_end",
-        description="Saltar al último elemento de la región enfocada",
+        description_key="shortcuts.nav_end",
         chords=(KeyChord("End", allow_in_input=False),),
         category="navigation",
     ),
     Shortcut(
         action="remove_item",
-        description="Quitar el elemento enfocado de la cola o selección",
+        description_key="shortcuts.remove_item",
         chords=(KeyChord("Delete", allow_in_input=False),),
         category="playback",
     ),
     Shortcut(
         action="open_feedback",
-        description="Enviar feedback o reportar un error",
+        description_key="shortcuts.open_feedback",
         chords=(KeyChord("F2", allow_in_input=True),),
         category="general",
     ),

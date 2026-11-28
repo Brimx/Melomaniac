@@ -12,6 +12,7 @@ import flet as ft
 log = logging.getLogger(__name__)
 
 from core.config import APP_VERSION
+from core.i18n import t
 from core.models import TransferState
 from services import settings_store
 from ui.components.widgets import apply_region_focus, safe_update
@@ -174,12 +175,12 @@ def build_nav_rail(ui) -> None:
     ui._rail_w_expanded = RAIL_W_EXPANDED
     # Orden visual en el rail: Inicio -> Buscar -> Gestión -> Biblioteca -> Descargas -> Config.
     ui._rail_dests = [
-        (HOME_MODULE_IDX, "Inicio", _HOUSE_GLYPH, _HOUSE_GLYPH),
-        (SEARCH_MODULE_IDX, "Buscar", PIcons.MAGNIFYING_GLASS, PIcons.MAGNIFYING_GLASS),
-        (0, "Gestión", PIcons.ARROWS_LEFT_RIGHT, PIcons.ARROWS_LEFT_RIGHT),
-        (1, "Biblioteca", PIcons.BOOKS, PIcons.BOOKS),
-        (2, "Descargas", PIcons.DOWNLOAD_SIMPLE, PIcons.DOWNLOAD_SIMPLE),
-        (3, "Config", PIcons.GEAR, PIcons.GEAR),
+        (HOME_MODULE_IDX, t("nav.home"), _HOUSE_GLYPH, _HOUSE_GLYPH),
+        (SEARCH_MODULE_IDX, t("nav.search"), PIcons.MAGNIFYING_GLASS, PIcons.MAGNIFYING_GLASS),
+        (0, t("nav.manage"), PIcons.ARROWS_LEFT_RIGHT, PIcons.ARROWS_LEFT_RIGHT),
+        (1, t("nav.library"), PIcons.BOOKS, PIcons.BOOKS),
+        (2, t("nav.downloads"), PIcons.DOWNLOAD_SIMPLE, PIcons.DOWNLOAD_SIMPLE),
+        (3, t("nav.config"), PIcons.GEAR, PIcons.GEAR),
     ]
     ui._rail_label_boxes = []
     ui._rail_item_refs = []
@@ -381,7 +382,7 @@ def build_nav_rail(ui) -> None:
 
     def _apply_rail_layout(*, expanded: bool, update: bool = True) -> None:
         ui._nav_rail.width = ui._rail_w_expanded if expanded else ui._rail_w_collapsed
-        ui._rail_toggle_btn.tooltip = "Colapsar ([)" if expanded else "Expandir ([)"
+        ui._rail_toggle_btn.tooltip = t("nav.collapse") if expanded else t("nav.expand")
         if ui._rail_brand_slot is not None:
             ui._rail_brand_slot.visible = not expanded
         if ui._rail_header_brand_box is not None:
@@ -456,7 +457,7 @@ def build_nav_rail(ui) -> None:
         size=18,
         icon_color=TEXT_MUTED,
         hover_color_icon=TEXT_PRIMARY,
-        tooltip="Expandir ([)" if ui._rail_collapsed else "Colapsar ([)",
+        tooltip=t("nav.expand") if ui._rail_collapsed else t("nav.collapse"),
         on_click=_toggle_rail,
         width=32,
         height=32,

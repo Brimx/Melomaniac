@@ -29,6 +29,7 @@ if sys.platform.startswith("linux"):
 import flet as ft
 
 from core import i18n
+from core.i18n import t
 from core.state import AppState
 from core.config import PLATFORM_ORDER
 from services.api_service import MusicApiService
@@ -68,10 +69,14 @@ async def run_startup_update_check(page: ft.Page) -> bool:
             is_manual_channel = channel in SYSTEM_CHANNELS or channel is Channel.SOURCE
             if getattr(plan, "signed", None) is False and not is_manual_channel:
                 return False
-            action_lbl = "Actualizar" if plan.can_auto_update else "Ver"
+            action_lbl = (
+                t("app.update_banner.action_update")
+                if plan.can_auto_update
+                else t("app.update_banner.action_view")
+            )
             notify(
                 page,
-                f"Nueva versión v{plan.latest_version} disponible",
+                t("app.update_banner.available", version=plan.latest_version),
                 action=action_lbl,
                 on_action=lambda _e, p=plan: open_update_dialog(page, p),
             )
