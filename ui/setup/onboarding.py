@@ -428,7 +428,7 @@ class OnboardingView(ft.Container):
                 self._subtitle,
                 ft.Container(height=SPACE_2),
                 self._items,
-            ], spacing=SPACE_1),
+            ], spacing=SPACE_1, scroll=ft.ScrollMode.AUTO),
         )
         self._skip_btn = _ghost_btn(t("setup.onboarding.nav.skip"), PIcons.SKIP_FORWARD, self._on_skip, width=120, height=40)
         self._back_btn = _ghost_btn(t("setup.onboarding.nav.back"), PIcons.ARROW_LEFT, self._on_back, width=130, height=40)
