@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-98 -92 184 184" width="480" height="480" role="img" aria-labelledby="title">
+  <title id="title">Melomaniac</title>
+  <defs>
+    <clipPath id="libre"><polygon points="0.00,-14.00 50.00,-100.60 200.00,-100.60 200.00,100.60 50.00,100.60 0.00,14.00 -14.00,0.00"/></clipPath>
+    <filter id="suave" x="-.1" y="-.1" width="1.2" height="1.2"><feGaussianBlur stdDeviation=".8"/></filter>
+  </defs>
+  <g id="vinilo" clip-path="url(#libre)" stroke="#F4F4F4">
+    <path d="M 76,0 A 76,76 0 1 0 -76,0 A 76,76 0 1 0 76,0 Z M 3.5,0 A 3.5,3.5 0 1 0 -3.5,0 A 3.5,3.5 0 1 0 3.5,0 Z"
+          fill="#F4F4F4" fill-opacity=".12" fill-rule="evenodd" stroke="none"/>
+    <circle r="76" fill="none" stroke-width="1.7" stroke-opacity=".63"/>
+    <path id="etiqueta-vinilo" d="M 12,0 A 12,12 0 1 0 -12,0 A 12,12 0 1 0 12,0 Z M 3.5,0 A 3.5,3.5 0 1 0 -3.5,0 A 3.5,3.5 0 1 0 3.5,0 Z"
+          fill="#F4F4F4" fill-opacity=".48" fill-rule="evenodd" stroke="none"/>
+    <g id="surcos" fill="none" stroke-width="1.7" opacity=".38" filter="url(#suave)">
+      <circle r="52"/>
+      <circle r="40"/>
+    </g>
+  </g>
+  <g id="triangulos" fill="#E9E2D0">
+    <polygon points="0,-8 -66,-74 -64,-78 64,-78 66,-74"/>
+    <polygon points="0,8 -66,74 -64,78 64,78 66,74"/>
+    <polygon points="-8,0 -74,-66 -78,-64 -78,64 -74,66"/>
+  </g>
+  <g id="canto-papel" fill="#ABA28E">
+    <path d="M 0,-8 L 66,-74 L 64,-78 L 0,-14 Z"/>
+    <path d="M -64,78 H 64 L 66,74 H -66 Z"/>
+    <path d="M -74,66 L -8,0 H -14 L -78,64 Z"/>
+  </g>
+  <g id="aguja" fill="#4F8BFF" transform="translate(0 -54) rotate(-45)">
+    <path d="M -5.5,-5.5 H 5.5 V 5.5 H 3.1 L 2,45.100141 L 0,50.100141 L -2,45.100141 L -3.1,5.5 H -5.5 Z"/>
+  </g>
+</svg>

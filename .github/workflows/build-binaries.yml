@@ -171,11 +171,11 @@ jobs:
         env:
           FLET_DESKTOP_FLAVOR: full
         run: |
-          python -m flet_cli.cli pack app.py --onedir --name Melomaniac --add-data "resources;resources" --add-data "LICENSE;." --hidden-import "mutagen" -y --pyinstaller-build-args="--collect-data=ytmusicapi"
+          python -m flet_cli.cli pack app.py --onedir --name Melomaniac -i resources\icon.ico --add-data "resources;resources" --add-data "LICENSE;." --hidden-import "mutagen" -y --pyinstaller-build-args="--collect-data=ytmusicapi"
 
       - name: Build stable launcher
         run: |
-          python -m PyInstaller --onefile --noconsole --name Melomaniac --distpath dist-launcher --workpath build-launcher --specpath build-launcher launcher\win_launcher.py
+          python -m PyInstaller --onefile --noconsole --icon "resources\icon.ico" --name Melomaniac --distpath dist-launcher --workpath build-launcher --specpath build-launcher launcher\win_launcher.py
 
       - name: Stage versioned layout
         shell: bash

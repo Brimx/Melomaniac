@@ -23,6 +23,8 @@ AppUpdatesURL={#MyAppURL}
 DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 AllowNoIcons=yes
+SetupIconFile=..\..\resources\icon.ico
+UninstallDisplayIcon={app}\{#MyAppExeName}
 LicenseFile=..\..\LICENSE
 ; Instalación recomendada por usuario sin exigir permisos de administrador
 PrivilegesRequired=lowest

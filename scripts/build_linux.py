@@ -93,6 +93,8 @@ def run_flet_pack(root: Path) -> None:
         "--onedir",
         "--name",
         "Melomaniac",
+        "--icon",
+        "resources/icon.png",
         "--add-data",
         "resources:resources",
         "--add-data",
