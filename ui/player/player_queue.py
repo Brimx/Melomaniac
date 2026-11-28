@@ -284,6 +284,13 @@ class LyricsPane(ft.Container):
         self._error_msg = ""
         self._active_idx = -1
         self._line_controls: list[tuple[ft.Container, ft.Text, str, int]] = []
+        # Las filas se reconstruyen enteras en cada render. Si la key se repite,
+        # Flet 1.1.2 reconcilia el par y marca la instancia nueva como congelada
+        # (§object_patch: `_frozen`), y luego `row.opacity` lanza
+        # «Frozen controls cannot be updated.». La generación mantiene la key
+        # única por render y conserva `scroll_to(scroll_key=...)`.
+        self._row_gen = 0
+        self._row_key_prefix = "lyr"
 
         cache = getattr(player_bar, "_lyrics_cache", None)
         self._cache: dict[tuple, Any] = cache if isinstance(cache, dict) else {}
@@ -606,6 +613,8 @@ class LyricsPane(ft.Container):
         self._status = "synced"
         self._active_idx = -1
         self._line_controls.clear()
+        self._row_gen += 1
+        self._row_key_prefix = f"lyr{self._row_gen}"
         size = 24 if self._large else 15
         pad_v = 96 if self._large else 44
         reduce = _is_reduce_motion()
@@ -622,7 +631,7 @@ class LyricsPane(ft.Container):
                 font_family=font_family_for(text),
             )
             row = ft.Container(
-                key=ft.ScrollKey(f"lyr_{idx}"),
+                key=ft.ScrollKey(f"{self._row_key_prefix}_{idx}"),
                 opacity=0.35,
                 animate_opacity=None if reduce else ft.Animation(MOTION_ENTER_MS, ft.AnimationCurve.EASE_OUT),
                 padding=ft.Padding.symmetric(horizontal=6, vertical=4 if self._large else 2),
@@ -685,7 +694,7 @@ class LyricsPane(ft.Container):
             dur = 0 if (force or _is_reduce_motion()) else MOTION_PANEL_MS
             try:
                 coro = self._scroll_col.scroll_to(
-                    scroll_key=f"lyr_{idx}",
+                    scroll_key=f"{self._row_key_prefix}_{idx}",
                     duration=dur,
                     curve=ft.AnimationCurve.EASE_IN_OUT,
                 )

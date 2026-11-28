@@ -137,6 +137,42 @@ class TestLyricsPaneAndSync(unittest.TestCase):
         pane._line_controls[2][0].on_click(None)
         self.assertEqual(seek_calls, [9000])
 
+    def test_lyrics_rows_rebuilt_without_freezing(self) -> None:
+        """Un segundo render no debe congelar las filas (Flet reconcilia por key)."""
+        from flet.controls.object_patch import ObjectPatch
+
+        item = _make_playable(1)
+        bar = SimpleNamespace(
+            queue=PlayQueue([item]),
+            subscribe=lambda _cb: None,
+            subscribe_position=lambda _cb: None,
+            unsubscribe_position=lambda _cb: None,
+            position_ms=0,
+            duration_ms=180_000,
+            seek_to=lambda _ms: None,
+            _lyrics_cache={},
+        )
+        res = _FakeLyricsResult(
+            lines=[_FakeLyricLine(1000, "Uno"), _FakeLyricLine(5000, "Dos")],
+            synced=True,
+            source="local_lrc",
+        )
+        page = SimpleNamespace(services=[], run_task=lambda *_a, **_k: None)
+        pane = LyricsPane(page, bar, initially_visible=True)
+        pane._apply_result(res)
+        first = [row for row, *_ in pane._line_controls]
+
+        # Segundo render (cambio de pista): mismas posiciones, instancias nuevas
+        pane._apply_result(res)
+        second = [row for row, *_ in pane._line_controls]
+
+        self.assertNotEqual(first[0].key, second[0].key)
+        ObjectPatch.from_diff(list(first), list(second), control_cls=ft.Control)
+        for row in second:
+            self.assertFalse(hasattr(row, "_frozen"))
+        pane.sync_position(5200, force=True)
+        self.assertAlmostEqual(second[1].opacity, 1.0)
+
     def test_plain_instrumental_and_missing_service_states(self) -> None:
         item = _make_playable(2)
         bar = SimpleNamespace(
