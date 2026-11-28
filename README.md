@@ -1,22 +1,36 @@
-# 🎵 Melomaniac v5.0.1
+<div align="center">
 
-**Español** · [English](README.en.md)
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/melomaniac-light.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/logo/melomaniac.svg" />
+    <img src="assets/logo/melomaniac.svg" alt="Melomaniac" width="36" height="36" align="absmiddle" />
+  </picture>
+  Melomaniac
+</h1>
 
 **Tu música. Tu librería. Tu elección.**
 
+**Español** · [English](README.en.md)
+
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![Flet](https://img.shields.io/badge/UI-Flet-7C3AED)](https://flet.dev/)
-[![RapidFuzz](https://img.shields.io/badge/Matching-RapidFuzz-00897B)](https://github.com/rapidfuzz/RapidFuzz)
 [![YouTube Music](https://img.shields.io/badge/YouTube%20Music-Supported-FF0000?logo=youtubemusic&logoColor=white)](https://music.youtube.com/)
 [![Apple Music](https://img.shields.io/badge/Apple%20Music-Supported-FA243C?logo=applemusic&logoColor=white)](https://music.apple.com/)
 [![Spotify](https://img.shields.io/badge/Spotify-Supported-1DB954?logo=spotify&logoColor=white)](https://open.spotify.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-4c1f9e.svg)](LICENSE)
 
+[Sitio oficial](https://melomaniac-music.vercel.app/) · [Descargas](https://github.com/Brimx/Melomaniac/releases/latest) · [Arquitectura](ARCHITECTURE.md) · [Diseño](DESIGN.md) · [Cambios](CHANGELOG.md) · [Notas de release](RELEASE_NOTES.md)
+
+<br />
+
+<img src="assets/brand/og.png" alt="Melomaniac — Tu música, sin ataduras" width="840" />
+
+</div>
+
+<br />
+
 Aplicación de escritorio para **transferir playlists entre YouTube Music, Apple Music y Spotify**, gestionar archivos locales de música, descargar audio para uso personal y reproducirlo en la propia app.
-
-[Sitio oficial](https://melomaniac-music.vercel.app/) · [Descargas publicadas](https://github.com/Brimx/Melomaniac/releases/latest)
-
-> Documentación: [Arquitectura](ARCHITECTURE.md) (flujos, autenticación y detalles internos) · [Diseño](DESIGN.md) (tokens visuales) · [Cambios](CHANGELOG.md) · [Notas de release](RELEASE_NOTES.md)
 
 ---
 
