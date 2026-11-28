@@ -143,6 +143,8 @@ class LibraryView(ft.Container):
     def _build(self) -> None:
         # selector plataforma (tab_underline compacto)
         self._platform_btns = {}
+        self._platform_tabs = None
+        self._platform_tabs_key: tuple = ()
         self._platform_row = ft.Row(spacing=SPACE_5, tight=True)
         self._rebuild_platform_selector()
 
@@ -344,7 +346,13 @@ class LibraryView(ft.Container):
             count = self._platform_count(plat)
             label = f"{short}  {count}" if count > 0 else short
             items.append((plat, label))
-        tabs = tab_underline(items, active_key, self._on_platform_select)
+        items_key = tuple(items)
+        if self._platform_tabs is None or self._platform_tabs_key != items_key:
+            self._platform_tabs = tab_underline(items, active_key, self._on_platform_select)
+            self._platform_tabs_key = items_key
+        else:
+            self._platform_tabs.set_active(active_key, update=False)
+        tabs = self._platform_tabs
         controls = list(tabs.controls)
         missing = [p for p in PLATFORM_ORDER if p not in sources]
         if missing and callable(self._on_open_wizard):

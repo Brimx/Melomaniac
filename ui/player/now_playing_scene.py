@@ -594,9 +594,8 @@ class NowPlayingScene(ft.Container):
             (_TAB_LETRA, t("player.tabs.lyrics")),
             (_TAB_COLA, t("player.tabs.queue")),
         ]
-        self._tab_bar = ft.Container(
-            content=tab_underline(self._tab_items, self._active_tab, self.set_tab),
-        )
+        self._tab_control = tab_underline(self._tab_items, self._active_tab, self.set_tab)
+        self._tab_bar = ft.Container(content=self._tab_control)
 
         self._queue_count_txt = app_text(
             tn("player.queue.track_count_one", "player.queue.track_count_other", 0),
@@ -1161,7 +1160,7 @@ class NowPlayingScene(ft.Container):
     # ── Pestañas Cola/Letra y sincronización de barra ──────────────────
 
     def _apply_tab_styles(self) -> None:
-        self._tab_bar.content = tab_underline(self._tab_items, self._active_tab, self.set_tab)
+        self._tab_control.set_active(self._active_tab, update=False)
         show_cola = self._active_tab == _TAB_COLA
         self._cola_view.visible = show_cola
         self._cola_view.opacity = 1.0 if show_cola else 0.0
@@ -1176,7 +1175,7 @@ class NowPlayingScene(ft.Container):
             return
         self._active_tab = normalized
         _save_queue_prefs(tab=normalized)
-        self._tab_bar.content = tab_underline(self._tab_items, self._active_tab, self.set_tab)
+        self._tab_control.set_active(self._active_tab, update=False)
         self._letra_view.set_active_visibility(self._is_open and self._active_tab == _TAB_LETRA)
         self._crossfade_tabs()
         self._safe_update()

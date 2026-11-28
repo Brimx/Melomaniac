@@ -101,16 +101,22 @@ class _RegistroDrawer:
         self._pm_rows: list[dict] = []
         self._pm_meta: dict[str, object] = {}
 
+        self._tabs_control = None
+
         def _render_tabs() -> None:
-            self._tabs_wrap.content = tab_underline(
-                [
-                    ("log", t("manage.log_drawer.tab_log")),
-                    ("monitor", t("manage.log_drawer.tab_monitor")),
-                    ("postmortem", t("manage.log_drawer.tab_postmortem")),
-                ],
-                self._tab,
-                self._set_tab,
-            )
+            if self._tabs_control is None:
+                self._tabs_control = tab_underline(
+                    [
+                        ("log", t("manage.log_drawer.tab_log")),
+                        ("monitor", t("manage.log_drawer.tab_monitor")),
+                        ("postmortem", t("manage.log_drawer.tab_postmortem")),
+                    ],
+                    self._tab,
+                    self._set_tab,
+                )
+                self._tabs_wrap.content = self._tabs_control
+                return
+            self._tabs_control.set_active(self._tab)
 
         self._render_tabs = _render_tabs
         _render_tabs()

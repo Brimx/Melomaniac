@@ -1360,29 +1360,75 @@ def kicker(text: str, color: str = TEXT_MUTED) -> ft.Text:
     )
 
 
+class TabUnderline(ft.Row):
+    """Pestañas subrayadas que se construyen una vez y solo cambian de activo.
+
+    Reconstruir el ``Row`` en cada cambio reemplaza el subárbol y reinicia el
+    ``animate`` de 120 ms, así que el subrayado aparecía de golpe. Mutando los
+    mismos controles, el motor interpola el borde y también el color.
+    """
+
+    def __init__(
+        self,
+        items: Sequence[tuple[str, str]],
+        active_key: str,
+        on_change: Callable[[str], None],
+    ) -> None:
+        self._on_change = on_change
+        self._tabs: dict[str, tuple[ft.Container, ft.Text]] = {}
+        self._order: list[str] = []
+        self._active = ""
+        controls: list[ft.Control] = []
+        for key, label in items:
+            k = str(key)
+            txt = ft.Text(label, size=13, color=TEXT_MUTED, font_family=FONT_MEDIUM)
+            box = ft.Container(
+                content=txt,
+                padding=ft.Padding.only(left=2, right=2, top=6, bottom=8),
+                border=ft.Border(bottom=ft.BorderSide(2, ft.Colors.TRANSPARENT)),
+                ink=True,
+                on_click=lambda _e, kk=k: self._select(kk),
+                animate=ft.Animation(MOTION_HOVER_MS, ft.AnimationCurve.EASE_OUT),
+            )
+            self._tabs[k] = (box, txt)
+            self._order.append(k)
+            controls.append(box)
+        super().__init__(controls=controls, spacing=SPACE_5, tight=True)
+        self.set_active(active_key, update=False)
+
+    @property
+    def active(self) -> str:
+        return self._active
+
+    def set_active(self, key: str, *, update: bool = True) -> None:
+        k = str(key)
+        if k not in self._tabs:
+            k = self._order[0] if self._order else ""
+        self._active = k
+        for tab_key, (box, txt) in self._tabs.items():
+            active = tab_key == k
+            box.border = ft.Border(
+                bottom=ft.BorderSide(2, ACCENT if active else ft.Colors.TRANSPARENT)
+            )
+            txt.color = TEXT_PRIMARY if active else TEXT_MUTED
+            txt.font_family = FONT_SEMI if active else FONT_MEDIUM
+        if update:
+            safe_update(self)
+
+    def _select(self, key: str) -> None:
+        changed = key != self._active
+        self.set_active(key)
+        if changed and callable(self._on_change):
+            self._on_change(key)
+
+
 def tab_underline(
     items: Sequence[tuple[str, str]],
     active_key: str,
     on_change: Callable[[str], None],
-) -> ft.Row:
+) -> TabUnderline:
     """Pestañas subrayadas: ``items`` = [(clave, etiqueta)]; activa con línea ACCENT de 2 px."""
-    def _tab(key: str, label: str) -> ft.Container:
-        active = key == active_key
-        return ft.Container(
-            content=ft.Text(
-                label,
-                size=13,
-                color=TEXT_PRIMARY if active else TEXT_MUTED,
-                font_family=FONT_SEMI if active else FONT_MEDIUM,
-            ),
-            padding=ft.Padding.only(left=2, right=2, top=6, bottom=8),
-            border=ft.Border(bottom=ft.BorderSide(2, ACCENT if active else ft.Colors.TRANSPARENT)),
-            ink=True,
-            on_click=lambda e, k=key: on_change(k),
-            animate=ft.Animation(MOTION_HOVER_MS, ft.AnimationCurve.EASE_OUT),
-        )
-
-    return ft.Row([_tab(k, l) for k, l in items], spacing=SPACE_5, tight=True)
+    return TabUnderline(items, active_key, on_change)
 
 
 class SegmentedToggle(ft.Container):

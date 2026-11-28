@@ -843,10 +843,8 @@ class PlayerQueuePanel(ft.Container):
             (_TAB_COLA, t("player.tabs.queue")),
             (_TAB_LETRA, t("player.tabs.lyrics")),
         ]
-        self._tab_bar = ft.Container(
-            expand=True,
-            content=tab_underline(self._tab_items, self._active_tab, self.set_tab),
-        )
+        self._tab_control = tab_underline(self._tab_items, self._active_tab, self.set_tab)
+        self._tab_bar = ft.Container(expand=True, content=self._tab_control)
 
         self._queue_section: str = "up_next"  # up_next | history
         self._up_next_offset: int = 0
@@ -998,7 +996,7 @@ class PlayerQueuePanel(ft.Container):
         return self._active_tab
 
     def _apply_tab_styles(self) -> None:
-        self._tab_bar.content = tab_underline(self._tab_items, self._active_tab, self.set_tab)
+        self._tab_control.set_active(self._active_tab, update=False)
         self._cola_view.visible = self._active_tab == _TAB_COLA
         self._letra_view.visible = self._active_tab == _TAB_LETRA
 

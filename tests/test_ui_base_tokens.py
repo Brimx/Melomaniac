@@ -31,6 +31,15 @@ class HelpersTest(unittest.TestCase):
         tabs = w.tab_underline([("a", "A"), ("b", "B")], "a", noop)
         self.assertEqual(len(tabs.controls), 2)
         self.assertEqual(tabs.controls[0].border.bottom.width, 2)
+
+        # Cambiar de activo muta los mismos controles: sin reconstruir el Row,
+        # el animate de 120 ms del subrayado sí interpola.
+        first = tabs.controls[0]
+        tabs.set_active("b", update=False)
+        self.assertIs(tabs.controls[0], first)
+        self.assertEqual(tabs.active, "b")
+        self.assertEqual(first.border.bottom.color, ft.Colors.TRANSPARENT)
+        self.assertEqual(tabs.controls[1].border.bottom.color, t.ACCENT)
         self.assertIsInstance(w.table_header(["TÍTULO", ("DUR", None)]), ft.Container)
         es = w.empty_state(PIcons.INFO, "Vacío", "Nada", "Ir", noop)
         self.assertEqual(len(es.controls), 4)
