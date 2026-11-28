@@ -116,6 +116,7 @@ _APPLE_ASSET_RE = re.compile(r"""src=["'](/assets/[^"']+\.js)["']""")
 _DETECTED_PROFILES: list["BrowserProfile"] | None = None
 _UNSUPPORTED_NOTES: list[str] = []
 _PROFILE_COOKIE_CACHE: dict[tuple[str, str], list[tuple[str, str, str]]] = {}
+_PROFILE_READ_ERRORS: dict[str, str] = {}
 _APPLE_BUNDLE_BEARER: str | None = None
 _APPLE_BUNDLE_FETCHED: bool = False
 
@@ -135,6 +136,7 @@ def clear_cache() -> None:
     _DETECTED_PROFILES = None
     _UNSUPPORTED_NOTES.clear()
     _PROFILE_COOKIE_CACHE.clear()
+    _PROFILE_READ_ERRORS.clear()
     _APPLE_BUNDLE_BEARER = None
     _APPLE_BUNDLE_FETCHED = False
 
@@ -146,6 +148,23 @@ def unsupported_browsers() -> list[str]:
     return list(_UNSUPPORTED_NOTES)
 
 
+def browser_read_errors() -> dict[str, str]:
+    """Devuelve los motivos de fallo al leer cookies por perfil (sin datos sensibles)."""
+    return dict(_PROFILE_READ_ERRORS)
+
+
+def browser_diagnostic_note(preferred_source: str | None = None) -> str:
+    """Resume el fallo de lectura del navegador relevante para diagnósticos de UI."""
+    if not _PROFILE_READ_ERRORS:
+        return ""
+    if preferred_source:
+        for label, reason in _PROFILE_READ_ERRORS.items():
+            if _source_matches(label, preferred_source):
+                return f"{label}: {reason}"
+    label, reason = next(iter(_PROFILE_READ_ERRORS.items()))
+    return f"{label}: {reason}"
+
+
 def _clean_firefox_profile_label(dirname: str) -> str:
     """Convierte p. ej. ``a90u8jiw.default-release`` en ``default-release``."""
     if "." in dirname:
@@ -155,11 +174,77 @@ def _clean_firefox_profile_label(dirname: str) -> str:
     return dirname
 
 
+def _windows_appdata_dirs() -> tuple[Path, Path]:
+    """Devuelve ``(LOCALAPPDATA, APPDATA)`` con fallback seguro a ``Path.home()``."""
+    local_raw = os.environ.get("LOCALAPPDATA") or os.path.expandvars("%LOCALAPPDATA%")
+    roaming_raw = os.environ.get("APPDATA") or os.path.expandvars("%APPDATA%")
+    local = (
+        Path(local_raw)
+        if local_raw and not local_raw.startswith("%")
+        else Path.home() / "AppData" / "Local"
+    )
+    roaming = (
+        Path(roaming_raw)
+        if roaming_raw and not roaming_raw.startswith("%")
+        else Path.home() / "AppData" / "Roaming"
+    )
+    return local, roaming
+
+
+def _firefox_root_specs() -> list[tuple[str, str, Path]]:
+    """Raíces de navegadores Firefox-family según el sistema operativo."""
+    if sys.platform in ("cygwin", "win32"):
+        local, roaming = _windows_appdata_dirs()
+        specs: list[tuple[str, str, Path]] = [
+            ("firefox", "Firefox", roaming / "Mozilla" / "Firefox"),
+        ]
+        # Paquete Microsoft Store / MSIX de Firefox
+        packages_dir = local / "Packages"
+        if packages_dir.is_dir():
+            try:
+                for pkg in packages_dir.iterdir():
+                    if pkg.is_dir() and pkg.name.startswith("Mozilla.Firefox_"):
+                        specs.append(
+                            ("firefox", "Firefox", pkg / "LocalCache" / "Roaming" / "Mozilla" / "Firefox")
+                        )
+            except OSError:
+                pass
+        specs.extend(
+            [
+                ("zen", "Zen", roaming / "zen"),
+                ("librewolf", "LibreWolf", roaming / "librewolf"),
+                ("floorp", "Floorp", roaming / "Floorp"),
+                ("waterfox", "Waterfox", roaming / "Waterfox"),
+                ("mullvad", "Mullvad Browser", roaming / "Mullvad" / "MullvadBrowser"),
+                (
+                    "tor",
+                    "Tor Browser",
+                    Path.home() / "Desktop" / "Tor Browser" / "Browser" / "TorBrowser" / "Data" / "Browser",
+                ),
+            ]
+        )
+        return specs
+    if sys.platform == "darwin":
+        appdata = Path("~/Library/Application Support").expanduser()
+        return [
+            ("firefox", "Firefox", appdata / "Firefox"),
+            ("zen", "Zen", appdata / "zen"),
+            ("librewolf", "LibreWolf", appdata / "librewolf"),
+            ("floorp", "Floorp", appdata / "Floorp"),
+            ("waterfox", "Waterfox", appdata / "Waterfox"),
+            ("mullvad", "Mullvad Browser", appdata / "MullvadBrowser"),
+            ("tor", "Tor Browser", appdata / "TorBrowser-Data" / "Browser"),
+        ]
+    return [
+        (browser_key, display, Path(raw_root).expanduser())
+        for browser_key, display, raw_root in _FIREFOX_ROOT_SPECS
+    ]
+
+
 def _discover_firefox_profiles() -> list[tuple[float, BrowserProfile]]:
     found: list[tuple[float, BrowserProfile]] = []
     seen_dbs: set[Path] = set()
-    for browser_key, display, raw_root in _FIREFOX_ROOT_SPECS:
-        root = Path(raw_root).expanduser()
+    for browser_key, display, root in _firefox_root_specs():
         if not root.is_dir():
             continue
         candidates: list[Path] = []
@@ -209,8 +294,7 @@ def _discover_firefox_profiles() -> list[tuple[float, BrowserProfile]]:
 
 def _chromium_standard_roots() -> dict[str, Path]:
     if sys.platform in ("cygwin", "win32"):
-        local = Path(os.path.expandvars("%LOCALAPPDATA%"))
-        roaming = Path(os.path.expandvars("%APPDATA%"))
+        local, roaming = _windows_appdata_dirs()
         return {
             "brave": local / "BraveSoftware" / "Brave-Browser" / "User Data",
             "chrome": local / "Google" / "Chrome" / "User Data",
@@ -350,7 +434,7 @@ def read_firefox_cookies(
             if src.is_file():
                 shutil.copy2(src, tmp_path / src.name)
         copied_db = tmp_path / db_path.name
-        conn = sqlite3.connect(f"file:{copied_db.as_posix()}?mode=ro", uri=True)
+        conn = sqlite3.connect(f"{copied_db.as_uri()}?mode=ro", uri=True)
         placeholders = ",".join("?" for _ in allowed_names)
         query = (
             "SELECT host, name, value FROM moz_cookies "
@@ -393,6 +477,27 @@ class _SilentYtdlpLogger:
         pass
 
 
+def _classify_chromium_read_error(exc: BaseException) -> str:
+    """Clasifica el error de lectura Chromium sin exponer datos sensibles."""
+    msg = str(exc or "")
+    low = msg.lower()
+    if (
+        isinstance(exc, PermissionError)
+        or "could not copy chrome cookie database" in low
+        or "permission denied" in low
+        or "issues/7271" in low
+    ):
+        return "archivo de cookies bloqueado (cierra el navegador o su inicio en segundo plano)"
+    if (
+        "dpapi" in low
+        or "issues/10927" in low
+        or "app-bound" in low
+        or "v20" in low
+    ):
+        return "cookies protegidas con cifrado App-Bound/DPAPI de Windows (usa Firefox o modo Avanzado)"
+    return "no se pudieron leer las cookies del navegador"
+
+
 def _read_chromium_cookies(
     profile: BrowserProfile,
     allowed_names: tuple[str, ...] = ALL_ALLOWED_COOKIES,
@@ -409,7 +514,9 @@ def _read_chromium_cookies(
             profile.profile,
             _SilentYtdlpLogger(),
         )
-    except Exception:
+        _PROFILE_READ_ERRORS.pop(profile.label, None)
+    except Exception as exc:
+        _PROFILE_READ_ERRORS[profile.label] = _classify_chromium_read_error(exc)
         return []
 
     rows: list[tuple[str, str, str]] = []
@@ -566,6 +673,11 @@ def _derive_apple_bearer() -> str | None:
     except Exception:
         return None
     return None
+
+
+def derive_apple_public_bearer() -> str | None:
+    """Devuelve el Bearer público de Apple Music (env o bundle JS), sin requerir cookies."""
+    return _derive_apple_bearer()
 
 
 def youtube_candidates(
@@ -878,9 +990,12 @@ __all__ = [
     "SPOTIFY_ALLOWED_COOKIES",
     "YOUTUBE_ALLOWED_COOKIES",
     "apple_candidates",
+    "browser_diagnostic_note",
+    "browser_read_errors",
     "build_youtube_headers_from_cookies",
     "clear_cache",
     "compute_sapisidhash",
+    "derive_apple_public_bearer",
     "detect",
     "effective_preferred_source",
     "parse_cookie_header",

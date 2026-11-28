@@ -134,11 +134,13 @@ class SpotifyClient:
         )
         if not candidates:
             eff = browser_session.effective_preferred_source(self.preferred_source, "Spotify")
-            self.auth_error = (
+            diag = browser_session.browser_diagnostic_note(eff)
+            base_err = (
                 f"missing credentials (sin sesión en {eff})"
                 if eff
                 else "missing credentials (sin sesión en navegador ni config/spotify_cookies.json)"
             )
+            self.auth_error = f"{base_err} · {diag}" if diag else base_err
             self.session_source = ""
             self._sp_login = None
             self._sp_song = None

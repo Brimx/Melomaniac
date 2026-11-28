@@ -84,6 +84,7 @@ class AppleClient:
     def __init__(self, http_session: Optional[httpx.Client] = None) -> None:
         self._http_session = http_session
         self._am_headers: dict = {}
+        self._am_public_headers: dict = {}
         self._am_storefront: str = "us"
         self._am_rate_limiter = AppleRequestLimiter()
         self.auth_error: str = ""
@@ -93,12 +94,15 @@ class AppleClient:
     def cleanup(self) -> None:
         """Limpia credenciales HTTP en memoria de Apple Music."""
         self._am_headers = {}
+        self._am_public_headers = {}
 
     def ensure_ready(self) -> None:
         """Inicialización perezosa homogénea (Apple inicializa bajo demanda)."""
 
     def _am_request(self, method: str, url: str, **kwargs):
         """Ejecuta una petición Apple respetando el limitador preventivo."""
+        if "headers" not in kwargs and not self._am_headers and self._am_public_headers:
+            kwargs["headers"] = self._am_public_headers
         request = getattr(self._http_session, method.lower())
         self._am_rate_limiter.wait_turn()
         response = request(url, **kwargs)
@@ -123,11 +127,13 @@ class AppleClient:
         )
         if not candidates:
             eff = browser_session.effective_preferred_source(self.preferred_source, "Apple Music")
-            self.auth_error = (
+            diag = browser_session.browser_diagnostic_note(eff)
+            base_err = (
                 f"missing credentials (sin sesión en {eff})"
                 if eff
                 else "missing credentials (sin sesión en navegador ni config/.env)"
             )
+            self.auth_error = f"{base_err} · {diag}" if diag else base_err
             self.session_source = ""
             return False
 
@@ -187,9 +193,38 @@ class AppleClient:
         self.session_source = ""
         return False
 
+    def _ensure_public_catalog_headers(self) -> bool:
+        """Prepara headers con Bearer público (sin sesión de usuario) para catálogo."""
+        if self._am_headers or self._am_public_headers:
+            return True
+        raw = str(browser_session.derive_apple_public_bearer() or "").strip()
+        if not raw:
+            return False
+        bearer = raw if raw.startswith("Bearer ") else f"Bearer {raw}"
+        self._am_public_headers = {
+            "Authorization": bearer,
+            "Origin": "https://music.apple.com",
+            "Referer": "https://music.apple.com/",
+            "Accept": "application/json",
+        }
+        return True
+
     def _sync_fetch_apple(self, pid: str, cb) -> tuple[PlaylistMeta, list[Track]]:
         base     = APPLE_API_BASE
         is_lib   = pid.startswith("p.")
+        if not self._am_headers:
+            self._sync_init_apple()
+        if not self._am_headers:
+            if is_lib:
+                raise AppleAuthError(
+                    401,
+                    "Las playlists de tu biblioteca de Apple Music requieren sesión activa.",
+                )
+            if not self._ensure_public_catalog_headers():
+                raise AppleAuthError(
+                    401,
+                    "No se pudo obtener el token público de Apple Music para leer la playlist.",
+                )
         info_url = (
             f"{base}/me/library/playlists/{pid}" if is_lib
             else f"{base}/catalog/{self._am_storefront}/playlists/{pid}"

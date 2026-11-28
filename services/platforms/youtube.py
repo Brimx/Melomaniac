@@ -169,11 +169,13 @@ class YouTubeClient:
         )
         if not candidates:
             eff = browser_session.effective_preferred_source(self.preferred_source, "YouTube Music")
-            self.auth_error = (
+            diag = browser_session.browser_diagnostic_note(eff)
+            base_err = (
                 f"missing credentials (sin sesión en {eff})"
                 if eff
                 else "missing credentials (sin sesión en navegador ni config/browser.json)"
             )
+            self.auth_error = f"{base_err} · {diag}" if diag else base_err
             self.session_source = ""
             self._ytm = None
             return False
@@ -198,16 +200,30 @@ class YouTubeClient:
         return False
 
     def _sync_fetch_youtube(self, pid: str, cb) -> tuple[PlaylistMeta, list[Track]]:
+        if not HAS_YTMUSIC:
+            raise RuntimeError("ytmusicapi no instalado.")
         if not self._ytm:
             self._sync_init_youtube()
-        if not self._ytm:
-            raise RuntimeError("YouTube Music no disponible. Comprueba config/browser.json.")
+        ytm_client = self._ytm
+        anonymous = False
+        if ytm_client is None:
+            if (pid or "").strip().upper() == "LM":
+                raise RuntimeError("Tus «Me gusta» de YouTube Music requieren sesión activa.")
+            # Fallback anónimo para playlists públicas sin sesión.
+            ytm_client = YTMusic(requests_session=self._yt_http_session)
+            anonymous = True
         try:
-            pl = self._ytm.get_playlist(pid, limit=None)
+            pl = ytm_client.get_playlist(pid, limit=None)
         except Exception as exc:  # pylint: disable=broad-exception-caught
-            self.auth_error = str(exc)
-            if _is_ytm_unauthorized(exc):
-                raise RuntimeError("Sesion YouTube Music expirada (401). Renueva config/browser.json.") from exc
+            if not anonymous:
+                self.auth_error = str(exc)
+                if _is_ytm_unauthorized(exc):
+                    raise RuntimeError("Sesion YouTube Music expirada (401). Renueva config/browser.json.") from exc
+                raise
+            if _is_ytm_unauthorized(exc) or "private" in str(exc).lower() or "404" in str(exc):
+                raise RuntimeError(
+                    "Esta playlist de YouTube Music es privada o requiere sesión activa."
+                ) from exc
             raise
         name  = pl.get("title", "YouTube Playlist")
         description = _as_text(pl.get("description"))

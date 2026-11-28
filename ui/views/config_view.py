@@ -715,9 +715,16 @@ class ConfigView(ft.Container):
         return opts
 
     def _browser_note_value(self) -> str:
-        if not self._unsupported_browsers:
-            return ""
-        return "Navegadores sin soporte directo (Flatpak/Snap): " + ", ".join(self._unsupported_browsers[:3])
+        parts: list[str] = []
+        if self._unsupported_browsers:
+            parts.append(
+                "Navegadores sin soporte directo (Flatpak/Snap): "
+                + ", ".join(self._unsupported_browsers[:3])
+            )
+        diag = browser_session.browser_diagnostic_note(settings_store.get_preferred_browser() or None)
+        if diag:
+            parts.append(diag)
+        return " · ".join(parts)
 
     def _apply_provider_status_ui(self, platform: str) -> None:
         refs = self._provider_ui.get(platform)

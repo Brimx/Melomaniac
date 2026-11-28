@@ -279,5 +279,171 @@ class TestPreferredBrowserAndLaunch(unittest.TestCase):
         self._with_temp_settings(_run)
 
 
+class TestWindowsDiscoveryAndPublicPlaylists(unittest.TestCase):
+    def tearDown(self) -> None:
+        browser_session.clear_cache()
+
+    def test_discover_firefox_profiles_on_windows_roaming_and_msix(self) -> None:
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            roaming = base / "Roaming"
+            local = base / "Local"
+            ff_prof = roaming / "Mozilla" / "Firefox" / "Profiles" / "abcd1234.default-release"
+            ff_prof.mkdir(parents=True)
+            (ff_prof / "cookies.sqlite").write_bytes(b"sqlite")
+
+            msix_prof = (
+                local
+                / "Packages"
+                / "Mozilla.Firefox_n80bbvh6b1yt2"
+                / "LocalCache"
+                / "Roaming"
+                / "Mozilla"
+                / "Firefox"
+                / "Profiles"
+                / "efgh5678.default-esr"
+            )
+            msix_prof.mkdir(parents=True)
+            (msix_prof / "cookies.sqlite").write_bytes(b"sqlite")
+
+            env_patch = {"APPDATA": str(roaming), "LOCALAPPDATA": str(local)}
+            with (
+                mock.patch.object(browser_session.sys, "platform", "win32"),
+                mock.patch.dict(browser_session.os.environ, env_patch, clear=False),
+            ):
+                found = [prof for _, prof in browser_session._discover_firefox_profiles()]
+
+            labels = {p.label for p in found}
+            self.assertIn("Firefox · default-release", labels)
+            self.assertIn("Firefox · default-esr", labels)
+
+    def test_chromium_read_error_diagnostics_lock_and_dpapi(self) -> None:
+        from unittest import mock
+
+        edge = BrowserProfile("chromium", "edge", "Edge · Default", Path("/tmp/edge"), "Default")
+        browser_session.clear_cache()
+
+        with mock.patch(
+            "yt_dlp.cookies.extract_cookies_from_browser",
+            side_effect=RuntimeError("Could not copy Chrome cookie database. See https://github.com/yt-dlp/yt-dlp/issues/7271"),
+        ):
+            self.assertEqual(browser_session._read_chromium_cookies(edge), [])
+            note = browser_session.browser_diagnostic_note("Edge · Default")
+            self.assertIn("Edge · Default", note)
+            self.assertIn("bloqueado", note)
+
+        with mock.patch(
+            "yt_dlp.cookies.extract_cookies_from_browser",
+            side_effect=RuntimeError("Failed to decrypt with DPAPI. See https://github.com/yt-dlp/yt-dlp/issues/10927"),
+        ):
+            self.assertEqual(browser_session._read_chromium_cookies(edge), [])
+            note = browser_session.browser_diagnostic_note("Edge · Default")
+            self.assertIn("App-Bound/DPAPI", note)
+
+        browser_session.clear_cache()
+        self.assertEqual(browser_session.browser_read_errors(), {})
+
+    def test_youtube_public_playlist_works_without_session_but_lm_requires_it(self) -> None:
+        from unittest import mock
+        from services.platforms import youtube as yt_mod
+
+        client = yt_mod.YouTubeClient()
+        fake_ytm = mock.MagicMock()
+        fake_ytm.get_playlist.return_value = {
+            "title": "Public Mix",
+            "description": "Desc",
+            "tracks": [
+                {
+                    "videoId": "vid1",
+                    "title": "Song 1",
+                    "artists": [{"name": "Artist 1"}],
+                    "album": {"name": "Album 1"},
+                    "duration": "3:10",
+                    "thumbnails": [{"url": "https://img/1.jpg"}],
+                }
+            ],
+        }
+
+        with (
+            mock.patch.object(client, "_sync_init_youtube", return_value=False),
+            mock.patch.object(yt_mod, "HAS_YTMUSIC", True),
+            mock.patch.object(yt_mod, "YTMusic", return_value=fake_ytm) as ytm_cls,
+        ):
+            meta, tracks = client._sync_fetch_youtube("PLpublic123", None)
+            self.assertEqual(meta.name, "Public Mix")
+            self.assertEqual(len(tracks), 1)
+            self.assertEqual(tracks[0].id, "vid1")
+            ytm_cls.assert_called_once_with(requests_session=client._yt_http_session)
+
+            with self.assertRaises(RuntimeError):
+                client._sync_fetch_youtube("LM", None)
+
+    def test_apple_public_catalog_playlist_uses_public_bearer_without_session(self) -> None:
+        from unittest import mock
+        from services.platforms import apple as am_mod
+
+        fake_http = mock.MagicMock()
+        resp = mock.MagicMock()
+        resp.status_code = 200
+        resp.is_success = True
+        resp.json.return_value = {
+            "data": [
+                {
+                    "id": "pl.pub1",
+                    "attributes": {"name": "Apple Public", "description": {"standard": "Public desc"}},
+                    "relationships": {
+                        "tracks": {
+                            "meta": {"total": 1},
+                            "data": [
+                                {
+                                    "id": "101",
+                                    "attributes": {
+                                        "name": "Track A",
+                                        "artistName": "Artist A",
+                                        "albumName": "Album A",
+                                        "durationInMillis": 180000,
+                                    },
+                                }
+                            ],
+                        }
+                    },
+                }
+            ]
+        }
+        tracks_resp = mock.MagicMock()
+        tracks_resp.status_code = 200
+        tracks_resp.is_success = True
+        tracks_resp.json.return_value = {
+            "data": [
+                {
+                    "id": "101",
+                    "attributes": {
+                        "name": "Track A",
+                        "artistName": "Artist A",
+                        "albumName": "Album A",
+                        "durationInMillis": 180000,
+                    },
+                }
+            ]
+        }
+        fake_http.get.side_effect = [resp, tracks_resp]
+
+        client = am_mod.AppleClient(http_session=fake_http)
+        with (
+            mock.patch.object(client, "_sync_init_apple", return_value=False),
+            mock.patch.object(browser_session, "derive_apple_public_bearer", return_value="pub_jwt"),
+        ):
+            meta, tracks = client._sync_fetch_apple("pl.pub1", None)
+            self.assertEqual(meta.name, "Apple Public")
+            self.assertEqual(len(tracks), 1)
+            self.assertEqual(client._am_headers, {})
+            self.assertEqual(client._am_public_headers["Authorization"], "Bearer pub_jwt")
+            # Playlist privada de biblioteca (p.*) sigue exigiendo sesión
+            with self.assertRaises(am_mod.AppleAuthError):
+                client._sync_fetch_apple("p.private1", None)
+
+
 if __name__ == "__main__":
     unittest.main()
