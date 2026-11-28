@@ -1,6 +1,11 @@
-"""Punto de entrada de Melomaniac.
+"""
+╔══════════════════════════════════════════════════════════════════════╗
+║                         Melomaniac v5.0.0                            ║
+║                 Transferencia Universal de Playlists                 ║
+╚══════════════════════════════════════════════════════════════════════╝
 
-Compone el estado, los servicios de plataforma, la autenticación y la UI Flet.
+Punto de entrada: compone el estado, los servicios de plataforma,
+la autenticación y la UI Flet.
 También coordina la comprobación de actualizaciones y el cierre de recursos.
 La versión se define en `core.config.APP_VERSION`.
 """
