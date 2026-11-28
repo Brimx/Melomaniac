@@ -351,9 +351,11 @@ def build_reproduccion_section(view: Any) -> list[ft.Control]:
         f"{vol_pct} %", size=12, color=TEXT_PRIMARY, font_family=mono_family("light"), width=48,
         text_align=ft.TextAlign.RIGHT,
     )
-    vol_slider = ft.Slider(
-        min=0, max=100, divisions=100, value=vol_pct,
-        active_color=ACCENT, inactive_color=BORDER_MUTED,
+    # Fader Neo-Ukiyo compartido con la barra y la escena; Slider Material quedaba fuera de tokens.
+    from ui.player.bar_layout import NeoVolumeFader
+
+    vol_slider = NeoVolumeFader(
+        value=settings_store.get_volume(),
         width=180,
         on_change=view._on_volume_sliding,
         on_change_end=view._on_volume_commit,

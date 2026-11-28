@@ -236,11 +236,11 @@ class ConfigViewTests(unittest.TestCase):
         view = ConfigView(_mock_page(1280), on_change=on_change)
 
         view.select_section("reproduccion", update=False)
-        view._on_volume_sliding(SimpleNamespace(control=SimpleNamespace(value=42)))
+        view._on_volume_sliding(SimpleNamespace(control=SimpleNamespace(value=0.42)))
         self.assertEqual(view._vol_label.value, "42 %")
         self.assertNotAlmostEqual(settings_store.get_volume(), 0.42, places=2)
 
-        view._on_volume_commit(SimpleNamespace(control=SimpleNamespace(value=42)))
+        view._on_volume_commit(SimpleNamespace(control=SimpleNamespace(value=0.42)))
         self.assertAlmostEqual(settings_store.get_volume(), 0.42, places=2)
 
         view._on_lyrics_provider_change(SimpleNamespace(control=SimpleNamespace(selected=["off"])))

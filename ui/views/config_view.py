@@ -871,29 +871,31 @@ class ConfigView(ft.Container):
             self._changed()
 
     def _on_volume_sliding(self, e=None) -> None:
-        pct = max(0, min(100, int(round(float(getattr(e.control, "value", 0) or 0)))))
+        frac = max(0.0, min(1.0, float(getattr(e.control, "value", 0) or 0)))
+        pct = int(round(frac * 100))
         if self._vol_label is not None:
             self._vol_label.value = f"{pct} %"
             safe_update(self._vol_label)
         pb = self._find_player_bar()
         if pb is not None:
             try:
-                pb.set_volume_level(pct / 100.0, persist=False)
+                pb.set_volume_level(frac, persist=False)
             except Exception:
                 pass
 
     def _on_volume_commit(self, e=None) -> None:
-        pct = max(0, min(100, int(round(float(getattr(e.control, "value", 0) or 0)))))
+        frac = max(0.0, min(1.0, float(getattr(e.control, "value", 0) or 0)))
+        pct = int(round(frac * 100))
         if self._vol_label is not None:
             self._vol_label.value = f"{pct} %"
             safe_update(self._vol_label)
         pb = self._find_player_bar()
         if pb is not None:
             try:
-                pb.set_volume_level(pct / 100.0, persist=True)
+                pb.set_volume_level(frac, persist=True)
             except Exception:
                 pass
-        settings_store.set_volume(pct / 100.0)
+        settings_store.set_volume(frac)
         self._changed()
 
     def _on_format_change(self, e=None) -> None:
