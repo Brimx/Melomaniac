@@ -29,6 +29,7 @@ from dataclasses import dataclass
 
 import flet as ft
 
+from core.i18n import t
 from ui.theme.tokens import (
     BG_PANEL, BG_INPUT, BORDER_LIGHT,
     ACCENT, DECOR_LINE, FS_META, SPACE_2, TEXT_PRIMARY, TEXT_MUTED,
@@ -130,7 +131,7 @@ class PlaylistMetaDialog:
     def _build(self) -> None:
         self._title_field = app_text_field(
             value=self._default_title,
-            hint_text="Nombre de la playlist",
+            hint_text=t("dialogs.playlist_meta.title_hint"),
             autofocus=True,
             multiline=False,
             width=CONTENT_W,
@@ -138,14 +139,14 @@ class PlaylistMetaDialog:
         )
         self._desc_field = app_text_field(
             value=self._default_description,
-            hint_text="Descripción (opcional)",
+            hint_text=t("dialogs.playlist_meta.desc_hint"),
             multiline=True,
             min_lines=2,
             max_lines=3,
             width=CONTENT_W,
         )
         self._delete_chk = ft.Checkbox(
-            label="Eliminar original (avanzado, requiere sesión activa)",
+            label=t("dialogs.playlist_meta.delete_original_auth"),
             value=False,
             fill_color={ft.ControlState.SELECTED: ACCENT},
             check_color=TEXT_PRIMARY,
@@ -155,7 +156,7 @@ class PlaylistMetaDialog:
         )
         if not self._source_requires_auth:
             self._delete_chk.disabled = True
-            self._delete_chk.label = "Eliminar original (no disponible para local)"
+            self._delete_chk.label = t("dialogs.playlist_meta.delete_original_local")
         controls: list[ft.Control] = []
         # División hasta arriba, antes de nombre/descripción (solo Dividir)
         if self._divisions:
@@ -164,20 +165,22 @@ class PlaylistMetaDialog:
             self._visited.add(self._divisions[0])
             from ui.components.widgets import input_border as _ib
             self._div_switch = ft.Dropdown(
-                label="División", value=self._divisions[0], width=CONTENT_W, height=38,
+                label=t("dialogs.playlist_meta.division_label"), value=self._divisions[0], width=CONTENT_W, height=38,
                 bgcolor=BG_INPUT, border=_ib(),
                 label_style=ft.TextStyle(color=TEXT_MUTED, size=FS_META, font_family="IBM Plex Sans"),
                 text_style=ft.TextStyle(color=TEXT_PRIMARY, size=11, font_family="IBM Plex Sans"),
                 options=[ft.dropdown.Option(d, d) for d in self._divisions],
             )
             from core.config import PLATFORMS as _PLATS
-            dest_opts = ["Mantener"] + [p for p in _PLATS if p != self._global_destination]
+            dest_opts = [("Mantener", t("dialogs.playlist_meta.keep_dest"))] + [
+                (p, p) for p in _PLATS if p != self._global_destination
+            ]
             self._dest_dd = ft.Dropdown(
-                label="Destino para esta división", value="Mantener", width=CONTENT_W, height=38,
+                label=t("dialogs.playlist_meta.dest_for_division_label"), value="Mantener", width=CONTENT_W, height=38,
                 bgcolor=BG_INPUT, border=_ib(),
                 label_style=ft.TextStyle(color=TEXT_MUTED, size=FS_META, font_family="IBM Plex Sans"),
                 text_style=ft.TextStyle(color=TEXT_PRIMARY, size=11, font_family="IBM Plex Sans"),
-                options=[ft.dropdown.Option(o, o) for o in dest_opts],
+                options=[ft.dropdown.Option(k, lbl) for k, lbl in dest_opts],
             )
             def _on_div_change(e):
                 cur = e.control.value
@@ -194,28 +197,28 @@ class PlaylistMetaDialog:
             self._div_switch.on_select = _on_div_change  # type: ignore
             self._dest_dd.on_select = _on_dest_change  # type: ignore
             controls += [
-                kicker("DIVISIÓN"),
+                kicker(t("dialogs.playlist_meta.kicker_division")),
                 self._div_switch,
                 self._dest_dd,
-                ft.Text("Mantener = usa destino global elegido fuera; otras opciones son las dos plataformas restantes.", size=FS_META, color=TEXT_MUTED, font_family="IBM Plex Sans"),
+                ft.Text(t("dialogs.playlist_meta.keep_hint"), size=FS_META, color=TEXT_MUTED, font_family="IBM Plex Sans"),
             ]
         controls += [
-            kicker("NOMBRE"),
+            kicker(t("dialogs.playlist_meta.kicker_name")),
             self._title_field,
-            kicker("DESCRIPCIÓN"),
+            kicker(t("dialogs.playlist_meta.kicker_description")),
             self._desc_field,
             self._delete_chk,
-            ft.Text("Desmarcado por defecto — crea nueva sin borrar original.", size=FS_META, color=TEXT_MUTED, font_family="IBM Plex Sans"),
+            ft.Text(t("dialogs.playlist_meta.delete_hint"), size=FS_META, color=TEXT_MUTED, font_family="IBM Plex Sans"),
         ]
         # Botón Guardar + primario Siguiente/Crear
         self._primary_btn = _primary_btn(
-            "Siguiente" if self._divisions and len(self._divisions) > 1 else "Crear y transferir",
+            t("dialogs.playlist_meta.next_btn") if self._divisions and len(self._divisions) > 1 else t("dialogs.playlist_meta.create_and_transfer_btn"),
             PIcons.ARROWS_LEFT_RIGHT,
             self._on_next_or_confirm,
             height=36,
         )
         self._dlg = app_dialog(
-            "Personalizar playlist",
+            t("dialogs.playlist_meta.title"),
             ft.Column(
                 controls=controls,
                 spacing=SPACE_2,
@@ -225,8 +228,8 @@ class PlaylistMetaDialog:
             ),
             [
                 self._primary_btn,
-                _ghost_btn("Guardar", None, self._on_save, height=36),
-                _ghost_btn("Cancelar", None, self._on_cancel, height=36),
+                _ghost_btn(t("dialogs.common.save"), None, self._on_save, height=36),
+                _ghost_btn(t("dialogs.common.cancel"), None, self._on_cancel, height=36),
             ],
             width=CONTENT_W,
             icon=PIcons.PENCIL_SIMPLE,
@@ -252,7 +255,7 @@ class PlaylistMetaDialog:
             if not self._divisions or not self._primary_btn:
                 return
             all_seen = len(self._visited) >= len(self._divisions)
-            label = "Crear y transferir" if all_seen else "Siguiente"
+            label = t("dialogs.playlist_meta.create_and_transfer_btn") if all_seen else t("dialogs.playlist_meta.next_btn")
             set_button_text(self._primary_btn, label)
             try:
                 self._primary_btn.update()

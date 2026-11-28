@@ -7,6 +7,7 @@ import asyncio
 import flet as ft
 
 from core.config import EXPORT_DEST_LABEL
+from core.i18n import t, tn
 from core.state import AppState
 from ui.components.widgets import (
     _ghost_btn,
@@ -83,7 +84,9 @@ async def execute_new_playlist_transfer(
                     s.log(f"[ERROR] División '{div}' fallo: {msg}")
             except Exception as exc:  # pylint: disable=broad-exception-caught
                 s.log(f"[ERROR] División '{div}' excepción: {exc}")
-        host._snack(f"{successes}/{len(sel_divs)} divisiones transferidas")
+        host._snack(
+            t("dialogs.transfer.divisions_transferred", ok=successes, total=len(sel_divs))
+        )
         if overrides:
             s.division_destinations.update(overrides)
     else:
@@ -96,12 +99,12 @@ async def execute_new_playlist_transfer(
         try:
             ok, msg = await s.delete_remote_playlist(s.source, s.playlist_id)
             if ok:
-                host._snack(f"Original eliminada ({s.source})")
+                host._snack(t("dialogs.transfer.original_deleted", source=s.source))
                 s.log(f"[INFO] Original {s.playlist_id} eliminada tras reemplazo")
             else:
-                host._snack(f"No se pudo eliminar original: {msg}", error=True)
+                host._snack(t("dialogs.transfer.original_delete_failed", error=msg), error=True)
         except Exception as exc:  # pylint: disable=broad-exception-caught
-            host._snack(f"Error eliminando original: {exc}", error=True)
+            host._snack(t("dialogs.transfer.original_delete_error", error=exc), error=True)
 
 
 async def open_transfer_dialog(host, *, has_divisions: bool = False) -> None:
@@ -132,14 +135,14 @@ async def open_transfer_dialog(host, *, has_divisions: bool = False) -> None:
 
     title_field = app_text_field(
         value=s.playlist_name,
-        hint_text="Nombre de la playlist",
-        label="Nombre de la playlist",
+        hint_text=t("dialogs.transfer.title_hint"),
+        label=t("dialogs.transfer.title_label"),
         autofocus=True,
     )
     desc_field = app_text_field(
         value=s.playlist_description,
-        hint_text="Descripción (opcional)",
-        label="Descripción",
+        hint_text=t("dialogs.transfer.desc_hint"),
+        label=t("dialogs.transfer.desc_label"),
         multiline=True,
         min_lines=2,
         max_lines=3,
@@ -150,9 +153,9 @@ async def open_transfer_dialog(host, *, has_divisions: bool = False) -> None:
     )
     delete_chk = ft.Checkbox(
         label=(
-            "Eliminar original (avanzado, requiere sesión activa)"
+            t("dialogs.transfer.delete_original_auth")
             if src_requires_auth
-            else "Eliminar original (no disponible para local)"
+            else t("dialogs.transfer.delete_original_local")
         ),
         value=False,
         disabled=not src_requires_auth,
@@ -164,7 +167,7 @@ async def open_transfer_dialog(host, *, has_divisions: bool = False) -> None:
     existing_dd = organize_dropdown(
         [],
         "",
-        "Playlist destino sincronizada",
+        t("dialogs.transfer.existing_playlist_label"),
         width=460,
     )
     existing_help = ft.Text(
@@ -178,7 +181,7 @@ async def open_transfer_dialog(host, *, has_divisions: bool = False) -> None:
     existing_box = ft.Column([existing_dd, existing_help], spacing=SPACE_2, tight=True, visible=False)
 
     confirm_btn = _primary_btn(
-        "Transferir",
+        t("dialogs.transfer.transfer_btn"),
         PIcons.ARROWS_LEFT_RIGHT,
         lambda _: None,
         height=36,
@@ -202,10 +205,7 @@ async def open_transfer_dialog(host, *, has_divisions: bool = False) -> None:
         existing_dd.value = str(items[0].id) if items else ""
         existing_help.visible = not items
         if not items:
-            existing_help.value = (
-                f"Sin playlists sincronizadas de {dest} en Biblioteca. "
-                "Sincroniza esa plataforma en Biblioteca o crea una playlist nueva."
-            )
+            existing_help.value = t("dialogs.transfer.no_synced_playlists", dest=dest)
 
     def _sync_mode_visibility(dest: str) -> None:
         is_export = dest == EXPORT_DEST_LABEL
@@ -227,9 +227,12 @@ async def open_transfer_dialog(host, *, has_divisions: bool = False) -> None:
         asyncio.create_task(run_preflight(dest))
 
     dest_dd = organize_dropdown(
-        [(p, p) for p in dest_opts],
+        [
+            (p, t("dialogs.transfer.dest_export_local") if p == EXPORT_DEST_LABEL else p)
+            for p in dest_opts
+        ],
         default_dest,
-        "Plataforma destino",
+        t("dialogs.transfer.dest_platform_label"),
         width=460,
         on_select=_on_dest_select,
     )
@@ -249,22 +252,22 @@ async def open_transfer_dialog(host, *, has_divisions: bool = False) -> None:
 
     try:
         mode_seg: ft.Control = app_segmented_toggle(
-            [("new", "Nueva playlist"), ("existing", "Playlist existente")],
+            [("new", t("dialogs.transfer.mode_new")), ("existing", t("dialogs.transfer.mode_existing"))],
             "new",
             on_change=_on_mode_change,
             height=34,
         )
     except Exception:
         mode_seg = organize_dropdown(
-            [("new", "Nueva playlist"), ("existing", "Playlist existente")],
+            [("new", t("dialogs.transfer.mode_new")), ("existing", t("dialogs.transfer.mode_existing"))],
             "new",
-            "Destino",
+            t("dialogs.transfer.mode_dropdown_label"),
             width=220,
             on_select=_on_mode_change,
         )
 
     mode_row = ft.Row(
-        [ft.Text("Modo:", size=11, color=TEXT_MUTED, font_family=FONT_HEADLINE), mode_seg],
+        [ft.Text(t("dialogs.transfer.mode_label"), size=11, color=TEXT_MUTED, font_family=FONT_HEADLINE), mode_seg],
         spacing=SPACE_2,
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
         visible=not has_divisions,
@@ -285,7 +288,7 @@ async def open_transfer_dialog(host, *, has_divisions: bool = False) -> None:
             ok = bool(preflight_state["ok"])
         if not ok:
             host._snack(
-                f"Sesión de {dest} no válida; configura o revalida antes de transferir",
+                t("dialogs.transfer.invalid_session", dest=dest),
                 error=True,
             )
             return
@@ -295,7 +298,7 @@ async def open_transfer_dialog(host, *, has_divisions: bool = False) -> None:
             target_pid = str(existing_dd.value or "").strip()
             if not target_pid:
                 host._snack(
-                    f"Elige una playlist sincronizada de {dest} o cambia a «Nueva playlist»",
+                    t("dialogs.transfer.pick_synced_or_new", dest=dest),
                     error=True,
                 )
                 return
@@ -312,13 +315,13 @@ async def open_transfer_dialog(host, *, has_divisions: bool = False) -> None:
 
         if s.source == dest and not has_transform and not is_local_or_merged:
             host._snack(
-                "Origen y destino no pueden ser iguales (solo permitido tras Organizar/Dividir)",
+                t("dialogs.transfer.same_source_dest"),
                 error=True,
             )
             return
         clean_title = (title_field.value or "").strip()
         if not clean_title:
-            host._snack("El nombre de la playlist no puede estar vacío", error=True)
+            host._snack(t("dialogs.transfer.empty_title"), error=True)
             return
         clean_desc = (desc_field.value or "").strip()
         delete_orig = bool(delete_chk.value) and src_requires_auth
@@ -340,10 +343,10 @@ async def open_transfer_dialog(host, *, has_divisions: bool = False) -> None:
     _sync_mode_visibility(default_dest)
 
     dlg = app_dialog(
-        "Transferir playlist",
+        t("dialogs.transfer.title"),
         ft.Column(
             [
-                kicker("DESTINO Y SESIÓN"),
+                kicker(t("dialogs.transfer.kicker_dest_session")),
                 dest_dd,
                 preflight_banner,
                 mode_row,
@@ -354,7 +357,7 @@ async def open_transfer_dialog(host, *, has_divisions: bool = False) -> None:
             tight=True,
         ),
         [
-            _ghost_btn("Cancelar", None, lambda _: host._close_dlg(dlg), height=36),
+            _ghost_btn(t("dialogs.common.cancel"), None, lambda _: host._close_dlg(dlg), height=36),
             confirm_btn,
         ],
         width=500,

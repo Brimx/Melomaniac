@@ -14,6 +14,7 @@ from typing import Any, Callable
 
 import flet as ft
 
+from core.i18n import t
 from services.update_flow import (
     ApplyResult,
     UpdatePlan,
@@ -111,13 +112,13 @@ def open_update_dialog(
     # ── Badges de resumen ──────────────────────────────────────────────
     badges: list[ft.Control] = [_badge(plan.channel_label, TEXT_MUTED)]
     if plan.signed:
-        badges.append(_badge("Firma verificada", SUCCESS))
+        badges.append(_badge(t("dialogs.update.sig_verified"), SUCCESS))
     else:
-        badges.append(_badge("Sin firma · solo manual", WARNING))
+        badges.append(_badge(t("dialogs.update.sig_unsigned"), WARNING))
 
     if plan.can_auto_update:
         size_txt = format_bytes(plan.effective_download_size)
-        mode_lbl = "Delta" if plan.uses_delta else "Completa"
+        mode_lbl = t("dialogs.update.mode_delta") if plan.uses_delta else t("dialogs.update.mode_full")
         badges.append(_badge(f"{mode_lbl} · {size_txt}" if size_txt else mode_lbl, ACCENT))
 
     version_banner = ft.Container(
@@ -165,7 +166,7 @@ def open_update_dialog(
             controls=[
                 app_icon(PIcons.LOCK, size=14, color=WARNING),
                 app_text(
-                    "Instalación para todos los usuarios: Windows pedirá confirmación de administrador (UAC).",
+                    t("dialogs.update.uac_note"),
                     size=FS_META,
                     color=WARNING,
                     expand=True,
@@ -183,7 +184,7 @@ def open_update_dialog(
         bgcolor=BG_INSET,
         bar_height=4,
     )
-    progress_msg = app_text("Preparando…", size=FS_META, color=TEXT_PRIMARY, expand=True)
+    progress_msg = app_text(t("dialogs.update.preparing"), size=FS_META, color=TEXT_PRIMARY, expand=True)
     progress_bytes = app_text("", size=FS_META, color=TEXT_MUTED, font_family=mono_family("light"))
 
     progress_box = ft.Container(
@@ -307,26 +308,26 @@ def open_update_dialog(
 
     def _actions_for_result(res: ApplyResult) -> list[ft.Control]:
         if res.ok and res.installer_started:
-            return [dialog_action("Cerrar Melomaniac", _on_restart)]
+            return [dialog_action(t("dialogs.update.close_app_btn"), _on_restart)]
         if res.ok:
             return [
-                dialog_action("Más tarde", _close, kind="muted"),
-                _primary_btn("Reiniciar ahora", PIcons.ARROWS_CLOCKWISE, _on_restart, height=36),
+                dialog_action(t("dialogs.update.later_btn"), _close, kind="muted"),
+                _primary_btn(t("dialogs.update.restart_now_btn"), PIcons.ARROWS_CLOCKWISE, _on_restart, height=36),
             ]
         if res.cancelled:
             return [
-                dialog_action("Cerrar", _close, kind="muted"),
-                _primary_btn("Actualizar ahora", PIcons.DOWNLOAD_SIMPLE, _on_start_update, height=36),
+                dialog_action(t("dialogs.common.close"), _close, kind="muted"),
+                _primary_btn(t("dialogs.update.update_now_btn"), PIcons.DOWNLOAD_SIMPLE, _on_start_update, height=36),
             ]
         return [
-            dialog_action("Cerrar", _close, kind="muted"),
+            dialog_action(t("dialogs.common.close"), _close, kind="muted"),
             _ghost_btn(
-                "Abrir en GitHub",
+                t("dialogs.update.open_github_btn"),
                 PIcons.ARROW_SQUARE_OUT,
                 lambda _ev: open_external(page, plan.notes_url or plan.asset_url),
                 height=34,
             ),
-            _primary_btn("Reintentar", PIcons.ARROWS_CLOCKWISE, _on_start_update, height=36),
+            _primary_btn(t("dialogs.update.retry_btn"), PIcons.ARROWS_CLOCKWISE, _on_start_update, height=36),
         ]
 
     def _apply_result_ui(res: ApplyResult, *, update_actions: bool = True) -> None:
@@ -334,14 +335,14 @@ def open_update_dialog(
         safe_update(progress_box)
 
         if res.ok:
-            suffix = " (delta)" if res.used_delta else ""
+            suffix = t("dialogs.update.delta_suffix") if res.used_delta else ""
             if res.installer_started:
-                msg = f"Instalador de v{plan.latest_version} iniciado. Cierra Melomaniac para continuar."
+                msg = t("dialogs.update.installer_started", version=plan.latest_version)
             else:
-                msg = f"v{plan.latest_version} lista{suffix}. Reinicia Melomaniac para aplicarla."
+                msg = t("dialogs.update.ready_to_restart", version=plan.latest_version, suffix=suffix)
             _show_result(True, msg)
         elif not res.cancelled:
-            _show_result(False, res.error or "No se pudo aplicar la actualización.")
+            _show_result(False, res.error or t("dialogs.update.apply_failed"))
 
         if update_actions:
             _set_actions(_actions_for_result(res))
@@ -360,12 +361,12 @@ def open_update_dialog(
         safe_update(result_box)
         progress_box.visible = True
         progress_bar.value = None
-        progress_msg.value = "Iniciando descarga…"
+        progress_msg.value = t("dialogs.update.starting_download")
         progress_bytes.value = ""
         safe_update(progress_box)
 
         _set_actions([
-            dialog_action("Cancelar", lambda _ev: cancel_ev.set(), kind="danger"),
+            dialog_action(t("dialogs.common.cancel"), lambda _ev: cancel_ev.set(), kind="danger"),
         ])
 
         def _dispatch_progress(prog: UpdateProgress) -> None:
@@ -386,7 +387,7 @@ def open_update_dialog(
 
             state["last_result"] = res
             if res.cancelled:
-                notify(page, "Actualización cancelada.", kind="info")
+                notify(page, t("dialogs.update.cancelled_notice"), kind="info")
             cb_done = state.get("on_done")
             if callable(cb_done):
                 cb_done(res)
@@ -398,7 +399,7 @@ def open_update_dialog(
             controls=[
                 app_icon(PIcons.ARROW_SQUARE_OUT, size=14, color=TEXT_MUTED),
                 app_text(
-                    "Ver notas de la versión en GitHub",
+                    t("dialogs.update.view_release_notes"),
                     size=FS_META,
                     color=TEXT_MUTED,
                     font_family=FONT_HEADLINE,
@@ -442,23 +443,23 @@ def open_update_dialog(
         if isinstance(prev_prog, UpdateProgress):
             _render_progress(prev_prog, force=True)
         else:
-            progress_msg.value = "Descargando actualización…"
+            progress_msg.value = t("dialogs.update.downloading")
         initial_actions: list[ft.Control] = [
-            dialog_action("Cancelar", lambda _ev: cancel_ev.set(), kind="danger"),
+            dialog_action(t("dialogs.common.cancel"), lambda _ev: cancel_ev.set(), kind="danger"),
         ]
     elif isinstance(prev_result, ApplyResult) and not prev_result.cancelled:
         _apply_result_ui(prev_result, update_actions=False)
         initial_actions = _actions_for_result(prev_result)
     elif plan.can_auto_update:
         initial_actions = [
-            dialog_action("Más tarde", _close, kind="muted"),
-            _primary_btn("Actualizar ahora", PIcons.DOWNLOAD_SIMPLE, _on_start_update, height=36),
+            dialog_action(t("dialogs.update.later_btn"), _close, kind="muted"),
+            _primary_btn(t("dialogs.update.update_now_btn"), PIcons.DOWNLOAD_SIMPLE, _on_start_update, height=36),
         ]
     else:
         initial_actions = [
-            dialog_action("Cerrar", _close, kind="muted"),
+            dialog_action(t("dialogs.common.close"), _close, kind="muted"),
             _primary_btn(
-                "Abrir en GitHub",
+                t("dialogs.update.open_github_btn"),
                 PIcons.ARROW_SQUARE_OUT,
                 lambda _ev: open_external(page, plan.asset_url or plan.notes_url),
                 height=36,
@@ -466,7 +467,7 @@ def open_update_dialog(
         ]
 
     dlg = app_dialog(
-        title="Actualización disponible",
+        title=t("dialogs.update.title"),
         content=body_wrap,
         actions=initial_actions,
         width=_DIALOG_WIDTH,

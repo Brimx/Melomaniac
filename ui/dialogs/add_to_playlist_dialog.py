@@ -17,6 +17,7 @@ from typing import Callable, Sequence
 import flet as ft
 
 from core.config import LOCAL_LIBRARY_LABEL, PLATFORM_ORDER
+from core.i18n import t, tn
 from core.models import Track
 from engine.local_manifests import (
     append_tracks_to_manifest,
@@ -87,15 +88,15 @@ def show_add_to_playlist_dialog(
         for m in manifests
     ]
     dd_local = organize_dropdown(
-        manifest_options or [("", "Sin playlists locales")],
+        manifest_options or [("", t("dialogs.add_to_playlist.no_local_playlists"))],
         selected_manifest_id["value"],
-        "Playlist local",
+        t("dialogs.add_to_playlist.local_playlist_label"),
         width=360,
     )
     dd_local.on_select = lambda e: selected_manifest_id.__setitem__("value", str(e.control.value or ""))  # type: ignore
 
     tf_new_name = app_text_field(
-        hint_text="Nombre de la nueva playlist…",
+        hint_text=t("dialogs.add_to_playlist.new_name_hint"),
         width=360,
         height=38,
     )
@@ -113,7 +114,10 @@ def show_add_to_playlist_dialog(
     local_controls: list[ft.Control] = []
     if manifests:
         seg_local_mode = app_segmented_toggle(
-            [("existing", "Existente"), ("new", "Nueva playlist")],
+            [
+                ("existing", t("dialogs.add_to_playlist.mode_existing")),
+                ("new", t("dialogs.add_to_playlist.mode_new")),
+            ],
             local_mode["value"],
             on_change=_on_local_mode_change,
             height=34,
@@ -124,7 +128,12 @@ def show_add_to_playlist_dialog(
     local_panel = ft.Column(local_controls, tight=True, spacing=SPACE_2, visible=True)
 
     # ── Pestaña Plataformas ────────────────────────────────────────────
-    dd_plat_pl = organize_dropdown([("", "Sin playlists sincronizadas")], "", "Playlist destino", width=360)
+    dd_plat_pl = organize_dropdown(
+        [("", t("dialogs.add_to_playlist.no_synced_playlists"))],
+        "",
+        t("dialogs.add_to_playlist.dest_playlist_label"),
+        width=360,
+    )
 
     def _refresh_platform_playlists(plat: str) -> None:
         dest_pl_names.clear()
@@ -138,7 +147,7 @@ def show_add_to_playlist_dialog(
                 opts = []
         dd_plat_pl.options = [
             ft.dropdown.Option(k, lbl)
-            for k, lbl in (opts or [("", "Sincroniza esta plataforma en Biblioteca")])
+            for k, lbl in (opts or [("", t("dialogs.add_to_playlist.sync_in_library_hint"))])
         ]
         selected_dest_pl["value"] = opts[0][0] if opts else ""
         dd_plat_pl.value = selected_dest_pl["value"]
@@ -150,7 +159,7 @@ def show_add_to_playlist_dialog(
         dd_plat = organize_dropdown(
             [(p, p) for p in connected],
             selected_platform["value"],
-            "Plataforma conectada",
+            t("dialogs.add_to_playlist.connected_platform_label"),
             width=360,
         )
 
@@ -174,7 +183,7 @@ def show_add_to_playlist_dialog(
             padding=ft.Padding.all(SPACE_3),
             visible=False,
             content=ft.Text(
-                "No hay cuentas conectadas. Inicia sesión desde Configuración o usa la pestaña Local.",
+                t("dialogs.add_to_playlist.no_connected_accounts"),
                 size=FS_META,
                 color=TEXT_MUTED,
                 font_family=FONT_TEXT,
@@ -189,7 +198,10 @@ def show_add_to_playlist_dialog(
         safe_update(platform_panel)
 
     seg_tab = app_segmented_toggle(
-        [("local", "Local"), ("platform", "Plataformas")],
+        [
+            ("local", t("dialogs.add_to_playlist.tab_local")),
+            ("platform", t("dialogs.add_to_playlist.tab_platforms")),
+        ],
         tab_state["value"],
         on_change=_on_tab_change,
         height=36,
@@ -197,7 +209,11 @@ def show_add_to_playlist_dialog(
     )
 
     subtitle = ft.Text(
-        f"1 canción seleccionada" if len(track_list) == 1 else f"{len(track_list)} canciones seleccionadas",
+        tn(
+            "dialogs.add_to_playlist.selected_count.one",
+            "dialogs.add_to_playlist.selected_count.other",
+            len(track_list),
+        ),
         size=FS_META,
         color=TEXT_MUTED,
         font_family=FONT_TEXT,
@@ -228,7 +244,7 @@ def show_add_to_playlist_dialog(
             if local_mode["value"] == "new" or not selected_manifest_id["value"]:
                 name = str(tf_new_name.value or "").strip()
                 if not name:
-                    notify(page, "Escribe un nombre para la playlist local", kind="error")
+                    notify(page, t("dialogs.add_to_playlist.enter_local_name"), kind="error")
                     return
                 close_dialog(page, dlg_ref.get("dlg"))
 
@@ -240,7 +256,14 @@ def show_add_to_playlist_dialog(
                         tracks=track_list,
                     )
                     _finish_local_save()
-                    notify(page, f"Playlist «{name}» creada en Local ({len(track_list)})")
+                    notify(
+                        page,
+                        t(
+                            "dialogs.add_to_playlist.local_created",
+                            name=name,
+                            count=len(track_list),
+                        ),
+                    )
 
                 try:
                     page.run_task(_create_local)
@@ -254,13 +277,24 @@ def show_add_to_playlist_dialog(
             async def _append_local() -> None:
                 updated, added = await asyncio.to_thread(append_tracks_to_manifest, mid, track_list)
                 if updated is None:
-                    notify(page, "No se encontró la playlist local", kind="error")
+                    notify(page, t("dialogs.add_to_playlist.local_not_found"), kind="error")
                     return
                 _finish_local_save()
                 if added > 0:
-                    notify(page, f"{added} añadida(s) a «{updated.name}»")
+                    notify(
+                        page,
+                        tn(
+                            "dialogs.add_to_playlist.local_added.one",
+                            "dialogs.add_to_playlist.local_added.other",
+                            added,
+                            playlist=updated.name,
+                        ),
+                    )
                 else:
-                    notify(page, f"Ya estaban en «{updated.name}»")
+                    notify(
+                        page,
+                        t("dialogs.add_to_playlist.already_in_playlist", playlist=updated.name),
+                    )
 
             try:
                 page.run_task(_append_local)
@@ -272,7 +306,7 @@ def show_add_to_playlist_dialog(
         plat = selected_platform["value"]
         pl_id = selected_dest_pl["value"]
         if not plat or not pl_id:
-            notify(page, "Selecciona una plataforma conectada y una playlist destino", kind="error")
+            notify(page, t("dialogs.add_to_playlist.select_platform_and_playlist"), kind="error")
             return
         pl_name = dest_pl_names.get(pl_id, pl_id)
         close_dialog(page, dlg_ref.get("dlg"))
@@ -292,11 +326,11 @@ def show_add_to_playlist_dialog(
             spawn_task(_add_remote())
 
     actions = [
-        _ghost_btn("Cancelar", None, lambda _: close_dialog(page, dlg_ref.get("dlg")), height=36),
-        _primary_btn("Añadir", None, _on_submit, height=36),
+        _ghost_btn(t("dialogs.common.cancel"), None, lambda _: close_dialog(page, dlg_ref.get("dlg")), height=36),
+        _primary_btn(t("dialogs.add_to_playlist.add_btn"), None, _on_submit, height=36),
     ]
     dlg = app_dialog(
-        "Añadir a playlist",
+        t("dialogs.add_to_playlist.title"),
         ft.Container(content=content, width=380, padding=ft.Padding.all(SPACE_2)),
         actions,
         width=420,

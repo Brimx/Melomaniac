@@ -8,6 +8,7 @@ from pathlib import Path
 import flet as ft
 
 from core.config import EXPORT_FORMATS
+from core.i18n import t, tn
 from core.models import Track
 from core.state import AppState
 from engine.exporters import default_export_path, export_tracks
@@ -50,7 +51,7 @@ async def open_export_dialog(
         src_tracks = list(custom_tracks)
     else:
         if not host.state.tracks:
-            host._snack("No hay playlist cargada para exportar", error=True)
+            host._snack(t("dialogs.export.no_playlist"), error=True)
             return
         src_tracks = [t for t in host.state.tracks if t.selected]
         if not src_tracks:
@@ -60,7 +61,7 @@ async def open_export_dialog(
                 else list(host.state.tracks)
             )
     if not src_tracks:
-        host._snack("No hay canciones para exportar", error=True)
+        host._snack(t("dialogs.export.no_tracks"), error=True)
         return
 
     mode_state = {"mode": "playlist" if initial_mode == "playlist" else "file"}
@@ -83,7 +84,7 @@ async def open_export_dialog(
             host.state.local_export_order = val
 
     fmt_dd = ft.Dropdown(
-        label="Formato",
+        label=t("dialogs.export.format_label"),
         value=fmt_val,
         width=160,
         height=38,
@@ -99,7 +100,7 @@ async def open_export_dialog(
     default_path = str(default_export_path(host.state.playlist_name, fmt_val))
     path_field = app_text_field(
         value=default_path,
-        label="Ruta destino",
+        label=t("dialogs.export.dest_path_label"),
         hint_text=str(default_path),
         prefix_icon=PIcons.FOLDER,
         expand=True,
@@ -108,7 +109,7 @@ async def open_export_dialog(
     async def _pick_save(_e) -> None:
         try:
             res = await host._save_picker.save_file(
-                dialog_title="Guardar playlist",
+                dialog_title=t("dialogs.export.save_dialog_title"),
                 file_name=path_field.value.split("/")[-1].split("\\")[-1] or "playlist.txt",
                 allowed_extensions=list(EXPORT_FORMATS),
             )
@@ -122,7 +123,7 @@ async def open_export_dialog(
             pass
 
     pick_btn = _ghost_btn(
-        "Elegir…",
+        t("dialogs.export.choose_btn"),
         PIcons.FOLDER_OPEN,
         lambda e: host.page.run_task(_pick_save, e),
         width=90,
@@ -131,7 +132,7 @@ async def open_export_dialog(
     file_box = ft.Column(
         [
             ft.Text(
-                "Guarda la selección actual con el mismo bloque que lee TXT/CSV/M3U/XSPF.",
+                t("dialogs.export.file_box_help"),
                 size=FS_META,
                 color=TEXT_MUTED,
                 font_family=FONT_TEXT,
@@ -161,7 +162,7 @@ async def open_export_dialog(
     target_playlist_dd = organize_dropdown(
         [],
         "",
-        "Playlist destino",
+        t("dialogs.export.dest_playlist_label"),
         width=480,
     )
     target_help = ft.Text(
@@ -172,13 +173,13 @@ async def open_export_dialog(
         visible=False,
     )
     new_name_field = app_text_field(
-        value=host.state.playlist_name or "Playlist Exportada",
-        label="O crear nueva playlist",
-        hint_text="Nombre si no eliges una existente",
+        value=host.state.playlist_name or t("dialogs.export.default_exported_name"),
+        label=t("dialogs.export.or_create_new_label"),
+        hint_text=t("dialogs.export.or_create_new_hint"),
         visible=False,
     )
 
-    primary_btn = _primary_btn("Exportar", PIcons.EXPORT, lambda _: None, height=36)
+    primary_btn = _primary_btn(t("dialogs.export.export_btn"), PIcons.EXPORT, lambda _: None, height=36)
 
     def _on_pf(ok: bool | None) -> None:
         if mode_state["mode"] == "playlist":
@@ -197,9 +198,7 @@ async def open_export_dialog(
         target_help.visible = not items
         new_name_field.visible = not items
         if not items:
-            target_help.value = (
-                f"No hay playlists sincronizadas de {plat}: introduce un nombre para crearla."
-            )
+            target_help.value = t("dialogs.export.no_synced_playlists", plat=plat)
 
     def _on_plat_select(e) -> None:
         plat = str(e.control.value or default_plat)
@@ -210,7 +209,7 @@ async def open_export_dialog(
     target_plat_dd = organize_dropdown(
         [(p, p) for p in AppState.PLATFORMS],
         default_plat,
-        "Plataforma destino",
+        t("dialogs.export.dest_platform_label"),
         width=480,
         on_select=_on_plat_select,
     )
@@ -257,22 +256,33 @@ async def open_export_dialog(
 
     try:
         exp_mode_seg: ft.Control = app_segmented_toggle(
-            [("file", "Archivo local"), ("playlist", "Añadir a playlist")],
+            [
+                ("file", t("dialogs.export.mode_file")),
+                ("playlist", t("dialogs.export.mode_playlist")),
+            ],
             mode_state["mode"],
             on_change=_on_exp_mode_change,
             height=36,
         )
     except Exception:
         exp_mode_seg = organize_dropdown(
-            [("file", "Archivo local"), ("playlist", "Añadir a playlist")],
+            [
+                ("file", t("dialogs.export.mode_file")),
+                ("playlist", t("dialogs.export.mode_playlist")),
+            ],
             mode_state["mode"],
-            "Modo",
+            t("dialogs.export.mode_label"),
             width=220,
             on_select=_on_exp_mode_change,
         )
 
     info_txt = ft.Text(
-        f"{len(src_tracks)} canciones · {(host.state.playlist_name or 'Selección')[:30]}",
+        tn(
+            "dialogs.export.info_summary.one",
+            "dialogs.export.info_summary.other",
+            len(src_tracks),
+            name=(host.state.playlist_name or t("dialogs.export.selection_fallback"))[:30],
+        ),
         size=FS_META,
         color=TEXT_MUTED,
         font_family=mono_family("light"),
@@ -298,17 +308,24 @@ async def open_export_dialog(
                     playlist_name=host.state.playlist_name,
                 )
                 host._close_dlg(dlg_ref["dlg"])
-                host._snack(f"Exportado {len(src_tracks)} canciones → {out}")
+                host._snack(
+                    tn(
+                        "dialogs.export.exported_success.one",
+                        "dialogs.export.exported_success.other",
+                        len(src_tracks),
+                        out=out,
+                    )
+                )
                 host.state.log(f"[INFO] Export local · {len(src_tracks)} → {out} ({fmt}, {order})")
             except Exception as exc:  # pylint: disable=broad-exception-caught
-                host._snack(f"Error al exportar: {exc}", error=True)
+                host._snack(t("dialogs.export.export_error", error=exc), error=True)
                 host.state.log(f"[ERROR] Export falló: {exc}")
             return
 
         dest = str(target_plat_dd.value or default_plat)
         ok = await run_pf(dest) if pf_state["ok"] is None else bool(pf_state["ok"])
         if not ok:
-            host._snack(f"Sesión de {dest} no válida", error=True)
+            host._snack(t("dialogs.export.invalid_session", dest=dest), error=True)
             return
         pid = str(target_playlist_dd.value or "").strip()
         if pid:
@@ -321,32 +338,40 @@ async def open_export_dialog(
 
         new_title = (new_name_field.value or "").strip()
         if not new_title:
-            host._snack("Indica una playlist destino o un nombre para crearla", error=True)
+            host._snack(t("dialogs.export.dest_or_name_required"), error=True)
             return
         host._close_dlg(dlg_ref["dlg"])
         resolved = await resolve_tracks_for_destination(host, dest, src_tracks)
         if not resolved:
-            host._snack(f"No se encontraron pistas compatibles en {dest}", error=True)
+            host._snack(t("dialogs.export.no_compatible_tracks", dest=dest), error=True)
             return
         ok_create, msg, confirmed, _rej = await host.state.create_remote_playlist(
             dest, new_title, [t.id for t in resolved if t.id], host.state.playlist_description
         )
         if ok_create:
-            host._snack(f"Playlist «{new_title}» creada en {dest} ({confirmed} pistas)")
+            host._snack(
+                tn(
+                    "dialogs.export.playlist_created.one",
+                    "dialogs.export.playlist_created.other",
+                    confirmed,
+                    title=new_title,
+                    dest=dest,
+                )
+            )
         else:
-            host._snack(f"No se pudo crear la playlist: {msg}", error=True)
+            host._snack(t("dialogs.export.playlist_create_error", error=msg), error=True)
 
     primary_btn.on_click = lambda e: asyncio.create_task(_submit_export(e))
 
     dlg = app_dialog(
-        "Exportar / Añadir a playlist",
+        t("dialogs.export.title"),
         ft.Column(
             [exp_mode_seg, info_txt, file_box, playlist_box],
             spacing=SPACE_3,
             tight=True,
         ),
         [
-            _ghost_btn("Cancelar", None, lambda _: host._close_dlg(dlg), height=36),
+            _ghost_btn(t("dialogs.common.cancel"), None, lambda _: host._close_dlg(dlg), height=36),
             primary_btn,
         ],
         width=560,

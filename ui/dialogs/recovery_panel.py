@@ -8,6 +8,7 @@ from typing import Any, Awaitable, Callable, Sequence
 
 import flet as ft
 
+from core.i18n import t, tn
 from core.models import Track
 from engine.match import _fuzzy_scores_triple
 from engine.normalizer import build_search_query, clean_metadata
@@ -94,9 +95,9 @@ def track_from_entry(entry: dict | None) -> Track:
 
 def build_original_track_card(name: str, artist: str, reason: str = "") -> ft.Container:
     """Tarjeta resumen de la pista faltante/fallida antes de la búsqueda manual."""
-    title_line = f"{name} — {artist}" if artist else (name or "Pista sin título")
+    title_line = f"{name} — {artist}" if artist else (name or t("dialogs.recovery.untitled_track"))
     items: list[ft.Control] = [
-        kicker("ORIGINAL"),
+        kicker(t("dialogs.recovery.original_kicker")),
         app_text(
             title_line,
             size=11, color=TEXT_PRIMARY,
@@ -106,7 +107,7 @@ def build_original_track_card(name: str, artist: str, reason: str = "") -> ft.Co
     ]
     if reason:
         items.append(app_text(
-            f"Motivo: {reason}",
+            t("dialogs.recovery.reason", reason=reason),
             size=FS_META, color=WARNING, font_family=FONT_TEXT,
             max_lines=2, overflow=ft.TextOverflow.ELLIPSIS,
         ))
@@ -137,11 +138,11 @@ class AlternativeSearchPanel(ft.Column):
             Awaitable[Sequence[Track | RecoveryCandidate] | tuple[Sequence[Track | RecoveryCandidate], str]],
         ],
         on_select: Callable[[RecoveryCandidate], Awaitable[None] | None],
-        search_label: str = "Buscar",
-        hint_text: str = "Título, artista o variante con feat",
-        action_label: str = "Insertar",
+        search_label: str | None = None,
+        hint_text: str | None = None,
+        action_label: str | None = None,
         action_icon: str = PIcons.PLUS,
-        empty_message: str = "Sin resultados. Prueba con el título solo o sin el feat.",
+        empty_message: str | None = None,
         initial_query: str | None = None,
         header_controls: Sequence[ft.Control] = (),
         query_trailing: Sequence[ft.Control] = (),
@@ -154,9 +155,9 @@ class AlternativeSearchPanel(ft.Column):
         self.reason = reason
         self._search_fn = search_fn
         self._on_select = on_select
-        self._action_label = action_label
+        self._action_label = action_label or t("dialogs.recovery.action_insert")
         self._action_icon = action_icon
-        self._empty_message = empty_message
+        self._empty_message = empty_message or t("dialogs.recovery.empty_results")
         self._on_refresh = on_refresh
         self.searching = False
         self.last_query = (
@@ -166,14 +167,14 @@ class AlternativeSearchPanel(ft.Column):
 
         self.query_field = app_text_field(
             value=self.last_query,
-            label=search_label,
-            hint_text=hint_text,
+            label=search_label or t("dialogs.recovery.search_label"),
+            hint_text=hint_text or t("dialogs.recovery.search_hint"),
             on_submit=lambda _e: self._page_ref.run_task(self.run_search),
             autofocus=True,
             expand=bool(query_trailing),
         )
         self.search_btn = _primary_btn(
-            "Buscar", PIcons.MAGNIFYING_GLASS,
+            t("dialogs.recovery.search_btn"), PIcons.MAGNIFYING_GLASS,
             lambda _e: self._page_ref.run_task(self.run_search),
             height=38,
         )
@@ -224,12 +225,12 @@ class AlternativeSearchPanel(ft.Column):
             return
         query = (self.query_field.value or "").strip()
         if not query:
-            self.set_status("Escribe una búsqueda.", kind="warning")
+            self.set_status(t("dialogs.recovery.enter_query"), kind="warning")
             return
         self.searching = True
         self.search_btn.disabled = True
         self.spinner.visible = True
-        self.status_text.value = "Buscando…"
+        self.status_text.value = t("dialogs.recovery.searching")
         self.status_text.color = TEXT_MUTED
         self.refresh()
         try:
@@ -241,7 +242,7 @@ class AlternativeSearchPanel(ft.Column):
             self.render_results(items, query, empty_message=empty_msg)
         except Exception as exc:  # pylint: disable=broad-exception-caught
             self.results_column.controls.clear()
-            self.status_text.value = f"Error: {exc}"[:160]
+            self.status_text.value = t("dialogs.recovery.search_error", error=exc)[:160]
             self.status_text.color = ERROR_COL
         finally:
             self.searching = False
@@ -266,7 +267,11 @@ class AlternativeSearchPanel(ft.Column):
             self.status_text.value = (empty_message or self._empty_message)[:160]
             self.status_text.color = TEXT_MUTED
             return
-        self.status_text.value = f"{len(candidates)} resultado(s)"
+        self.status_text.value = tn(
+            "dialogs.recovery.results_count.one",
+            "dialogs.recovery.results_count.other",
+            len(candidates),
+        )
         self.status_text.color = TEXT_MUTED
         for index, cand in enumerate(candidates, 1):
             score = (
@@ -287,7 +292,7 @@ class AlternativeSearchPanel(ft.Column):
             ]
             if cand.used:
                 row_items.append(
-                    app_text("Ya se intentó", size=FS_META, color=ERROR_COL, font_family=FONT_TEXT)
+                    app_text(t("dialogs.recovery.already_tried"), size=FS_META, color=ERROR_COL, font_family=FONT_TEXT)
                 )
             elif cand.note:
                 row_items.append(

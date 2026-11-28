@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import flet as ft
 
+from core.i18n import t, tn
 from ui.theme.tokens import (
     BG_INSET,
     BG_SURFACE,
@@ -62,45 +63,62 @@ def _close_dlg(page: ft.Page, dlg: ft.AlertDialog | None) -> None:
     close_dialog(page, dlg)
 
 
-_SORT_OPTIONS = [
-    ("artist", "Artista"),
-    ("album", "Álbum"),
-    ("name", "Título"),
-    ("duration_ms", "Duración"),
-    ("release_date", "Fecha lanzamiento"),
-]
-_SECOND_OPTIONS = [
-    ("none", "Sin desempate"),
-    ("artist", "Artista"),
-    ("album", "Álbum"),
-    ("name", "Título"),
-    ("release_date", "Fecha"),
-]
-_GROUP_OPTIONS = [
-    ("artist", "Artista"),
-    ("album", "Álbum"),
-    ("release_date", "Fecha"),
-]
-_SORT_LABELS = dict(_SORT_OPTIONS)
-_SECOND_LABELS = dict(_SECOND_OPTIONS)
-_GROUP_LABELS = dict(_GROUP_OPTIONS)
+def _seg_row(control: ft.Control) -> ft.Row:
+    """Envuelve un segmentado ``expand=True``: dentro de una Column, ``expand``
+    estira en vertical y deja un bloque vacío del alto del diálogo."""
+    return ft.Row([control])
+
+
+_SORT_OPTION_DEFS = (
+    ("artist", "dialogs.organize.sort_artist"),
+    ("album", "dialogs.organize.sort_album"),
+    ("name", "dialogs.organize.sort_title"),
+    ("duration_ms", "dialogs.organize.sort_duration"),
+    ("release_date", "dialogs.organize.sort_release_date"),
+)
+_SECOND_OPTION_DEFS = (
+    ("none", "dialogs.organize.second_none"),
+    ("artist", "dialogs.organize.sort_artist"),
+    ("album", "dialogs.organize.sort_album"),
+    ("name", "dialogs.organize.sort_title"),
+    ("release_date", "dialogs.organize.sort_date_short"),
+)
+_GROUP_OPTION_DEFS = (
+    ("artist", "dialogs.organize.sort_artist"),
+    ("album", "dialogs.organize.sort_album"),
+    ("release_date", "dialogs.organize.sort_date_short"),
+)
+_SORT_KEYS = {k for k, _ in _SORT_OPTION_DEFS}
+_SECOND_KEYS = {k for k, _ in _SECOND_OPTION_DEFS}
+_GROUP_KEYS = {k for k, _ in _GROUP_OPTION_DEFS}
+
+
+def _resolve_options(defs: tuple[tuple[str, str], ...]) -> list[tuple[str, str]]:
+    return [(k, t(i18n_key)) for k, i18n_key in defs]
 
 
 def show_organize_dialog(page: ft.Page, state) -> None:
     """Organizar — Dos modos claros: Ordenar lista vs Solo agrupar dispersos, con resumen en vivo."""
+    sort_options = _resolve_options(_SORT_OPTION_DEFS)
+    second_options = _resolve_options(_SECOND_OPTION_DEFS)
+    group_options = _resolve_options(_GROUP_OPTION_DEFS)
+    sort_labels = dict(sort_options)
+    second_labels = dict(second_options)
+    group_labels = dict(group_options)
+
     _init_sort = getattr(state, "organize_sort_key", "artist")
-    if _init_sort not in _SORT_LABELS:
+    if _init_sort not in _SORT_KEYS:
         _init_sort = "artist"
     _init_orden = getattr(state, "organize_order", "az")
     if _init_orden == "mantener":
         _init_orden = "original"
     _init_group = getattr(state, "organize_group_by", "artist")
-    if _init_group not in _GROUP_LABELS:
+    if _init_group not in _GROUP_KEYS:
         _init_group = "artist"
     _init_mode = "group" if _init_orden == "original" else "sort"
     _init_dir = "za" if _init_orden == "za" else "az"
     _init_second = getattr(state, "organize_second_key", "none")
-    if _init_second not in _SECOND_LABELS:
+    if _init_second not in _SECOND_KEYS:
         _init_second = "none"
 
     mode = {"value": _init_mode}          # sort | group
@@ -113,22 +131,22 @@ def show_organize_dialog(page: ft.Page, state) -> None:
 
     def _build_summary() -> str:
         if mode["value"] == "group":
-            lbl = _GROUP_LABELS.get(group_by["value"], group_by["value"])
-            return f"Juntar dispersos por {lbl} sin alterar el orden de aparición."
-        lbl = _SORT_LABELS.get(sort_key["value"], sort_key["value"])
-        dir_lbl = "Z → A" if direction["value"] == "za" else "A → Z"
+            lbl = group_labels.get(group_by["value"], group_by["value"])
+            return t("dialogs.organize.summary_group", field=lbl)
+        lbl = sort_labels.get(sort_key["value"], sort_key["value"])
+        dir_lbl = t("dialogs.organize.dir_za") if direction["value"] == "za" else t("dialogs.organize.dir_az")
         sec = second_key["value"]
         if sec != "none" and sec != sort_key["value"]:
-            sec_lbl = _SECOND_LABELS.get(sec, sec)
-            return f"Ordenar por {lbl} ({dir_lbl}), luego por {sec_lbl}."
-        return f"Ordenar por {lbl} ({dir_lbl})."
+            sec_lbl = second_labels.get(sec, sec)
+            return t("dialogs.organize.summary_sort_then", field=lbl, dir=dir_lbl, second=sec_lbl)
+        return t("dialogs.organize.summary_sort", field=lbl, dir=dir_lbl)
 
     def _refresh_summary() -> None:
         summary_txt.value = _build_summary()
         safe_update(summary_txt)
 
-    dd_sort = organize_dropdown(_SORT_OPTIONS, sort_key["value"], "Ordenar por")
-    dd_second = organize_dropdown(_SECOND_OPTIONS, second_key["value"], "Luego por (opcional)")
+    dd_sort = organize_dropdown(sort_options, sort_key["value"], t("dialogs.organize.sort_by_label"))
+    dd_second = organize_dropdown(second_options, second_key["value"], t("dialogs.organize.then_by_label"))
 
     def _on_sort_change(e):
         sort_key["value"] = e.control.value
@@ -142,7 +160,7 @@ def show_organize_dialog(page: ft.Page, state) -> None:
     dd_second.on_select = _on_second_change  # type: ignore
 
     seg_dir = app_segmented_toggle(
-        [("az", "A → Z"), ("za", "Z → A")],
+        [("az", t("dialogs.organize.dir_az")), ("za", t("dialogs.organize.dir_za"))],
         direction["value"],
         on_change=lambda e: (direction.__setitem__("value", e.control.value), _refresh_summary()),
         height=34,
@@ -150,7 +168,7 @@ def show_organize_dialog(page: ft.Page, state) -> None:
     )
 
     seg_group = app_segmented_toggle(
-        _GROUP_OPTIONS,
+        group_options,
         group_by["value"],
         on_change=lambda e: (group_by.__setitem__("value", e.control.value), _refresh_summary()),
         height=34,
@@ -166,7 +184,7 @@ def show_organize_dialog(page: ft.Page, state) -> None:
     group_panel = ft.Column(
         [
             ft.Text(
-                "Agrupar canciones dispersas por:",
+                t("dialogs.organize.group_prompt"),
                 size=FS_META,
                 color=TEXT_MUTED,
                 font_family=FONT_TEXT,
@@ -187,7 +205,10 @@ def show_organize_dialog(page: ft.Page, state) -> None:
         safe_update(group_panel)
 
     seg_mode = app_segmented_toggle(
-        [("sort", "Ordenar lista"), ("group", "Solo agrupar dispersos")],
+        [
+            ("sort", t("dialogs.organize.mode_sort")),
+            ("group", t("dialogs.organize.mode_group")),
+        ],
         mode["value"],
         on_change=_on_mode_change,
         height=36,
@@ -290,14 +311,14 @@ def show_organize_dialog(page: ft.Page, state) -> None:
 
     actions: list[ft.Control] = []
     if _has_transform:
-        actions.append(_ghost_btn("Limpiar", PIcons.ARROW_COUNTER_CLOCKWISE, _clear, height=36))
+        actions.append(_ghost_btn(t("dialogs.organize.clear_btn"), PIcons.ARROW_COUNTER_CLOCKWISE, _clear, height=36))
     actions += [
-        _ghost_btn("Cancelar", None, lambda _: _close_dlg(page, dlg_ref.get("dlg")), height=36),
-        _primary_btn("Aplicar", None, _apply, height=36),
+        _ghost_btn(t("dialogs.common.cancel"), None, lambda _: _close_dlg(page, dlg_ref.get("dlg")), height=36),
+        _primary_btn(t("dialogs.common.apply"), None, _apply, height=36),
     ]
 
     dlg = app_dialog(
-        "Organizar",
+        t("dialogs.organize.title"),
         ft.Container(content=content, width=380, padding=ft.Padding.all(SPACE_2)),
         actions,
         width=420,
@@ -312,12 +333,19 @@ def show_group_dialog(page: ft.Page, state) -> None:
     """Dividir — exclusivamente cantidad 2-5, luego contenido por división vía ExpansionPanelList."""
     max_divs = {"value": getattr(state, "split_key_count", "2") if getattr(state, "split_key_count", None) in ("2","3","4","5") else "2"}
 
-    dd_count = organize_dropdown([("2","2 divisiones"),("3","3 divisiones"),("4","4 divisiones"),("5","5 divisiones")], max_divs["value"], "Cantidad de divisiones (max 5)")
-    count_hint = ft.Text(f"Se crearán {max_divs['value']} divisiones vacías — luego configura contenido por división.", size=FS_META, color=TEXT_MUTED, font_family=FONT_TEXT)
+    dd_count = organize_dropdown(
+        [(str(n), tn("dialogs.organize.divisions_option.one", "dialogs.organize.divisions_option.other", n)) for n in (2, 3, 4, 5)],
+        max_divs["value"],
+        t("dialogs.organize.divisions_count_label"),
+    )
+    count_hint = ft.Text(
+        t("dialogs.organize.divisions_count_hint", count=max_divs["value"]),
+        size=FS_META, color=TEXT_MUTED, font_family=FONT_TEXT,
+    )
     def _on_count_change(e):
         max_divs["value"] = e.control.value
         try:
-            count_hint.value = f"Se crearán {max_divs['value']} divisiones vacías — luego configura contenido por división."
+            count_hint.value = t("dialogs.organize.divisions_count_hint", count=max_divs["value"])
             count_hint.update()
         except: pass
         _rebuild_divisions()
@@ -335,7 +363,7 @@ def show_group_dialog(page: ft.Page, state) -> None:
         n = int(max_divs["value"])
         divisions_state.clear()
         for i in range(n):
-            key = f"División {i+1}"
+            key = t("dialogs.organize.division_default_name", index=i + 1)
             divisions_state[key] = {"name": key, "artists": set(), "albums": set(), "songs": set()}
     _init_divisions()
 
@@ -348,16 +376,16 @@ def show_group_dialog(page: ft.Page, state) -> None:
     def _build_division_panel(div_key: str):
         st = divisions_state[div_key]
         # nombre editable
-        name_tf = track_input_focus(ft.TextField(value=st["name"], label=f"Nombre {div_key}", width=360, height=36, bgcolor=BG_INPUT, border=input_border(), text_style=ft.TextStyle(size=11, color=TEXT_PRIMARY), label_style=ft.TextStyle(size=FS_META, color=TEXT_MUTED)))
+        name_tf = track_input_focus(ft.TextField(value=st["name"], label=t("dialogs.organize.division_name_label", division=div_key), width=360, height=36, bgcolor=BG_INPUT, border=input_border(), text_style=ft.TextStyle(size=11, color=TEXT_PRIMARY), label_style=ft.TextStyle(size=FS_META, color=TEXT_MUTED)))
         def _on_name(e, _k=div_key):
             divisions_state[_k]["name"] = (e.control.value or _k).strip() or _k
         name_tf.on_change = _on_name
         name_fields[div_key] = name_tf
 
         # buscadores + listas por tipo
-        art_search = track_input_focus(ft.TextField(hint_text="Buscar artista…", prefix=app_icon(PIcons.MAGNIFYING_GLASS, size=14, color=DECOR_LINE), width=360, height=32, bgcolor=BG_INPUT, border=input_border(), dense=True, content_padding=ft.Padding.symmetric(horizontal=8, vertical=4), text_style=ft.TextStyle(size=11)))
-        alb_search = track_input_focus(ft.TextField(hint_text="Buscar álbum…", prefix=app_icon(PIcons.MAGNIFYING_GLASS, size=14, color=DECOR_LINE), width=360, height=32, bgcolor=BG_INPUT, border=input_border(), dense=True, content_padding=ft.Padding.symmetric(horizontal=8, vertical=4), text_style=ft.TextStyle(size=11)))
-        song_search = track_input_focus(ft.TextField(hint_text="Buscar canción…", prefix=app_icon(PIcons.MAGNIFYING_GLASS, size=14, color=DECOR_LINE), width=360, height=36, bgcolor=BG_INPUT, border=input_border(), dense=True, content_padding=ft.Padding.symmetric(horizontal=8, vertical=4), text_style=ft.TextStyle(size=11)))
+        art_search = track_input_focus(ft.TextField(hint_text=t("dialogs.organize.search_artist_hint"), prefix=app_icon(PIcons.MAGNIFYING_GLASS, size=14, color=DECOR_LINE), width=360, height=32, bgcolor=BG_INPUT, border=input_border(), dense=True, content_padding=ft.Padding.symmetric(horizontal=8, vertical=4), text_style=ft.TextStyle(size=11)))
+        alb_search = track_input_focus(ft.TextField(hint_text=t("dialogs.organize.search_album_hint"), prefix=app_icon(PIcons.MAGNIFYING_GLASS, size=14, color=DECOR_LINE), width=360, height=32, bgcolor=BG_INPUT, border=input_border(), dense=True, content_padding=ft.Padding.symmetric(horizontal=8, vertical=4), text_style=ft.TextStyle(size=11)))
+        song_search = track_input_focus(ft.TextField(hint_text=t("dialogs.organize.search_song_hint"), prefix=app_icon(PIcons.MAGNIFYING_GLASS, size=14, color=DECOR_LINE), width=360, height=36, bgcolor=BG_INPUT, border=input_border(), dense=True, content_padding=ft.Padding.symmetric(horizontal=8, vertical=4), text_style=ft.TextStyle(size=11)))
         art_limit = ft.Text("", size=FS_META, color=TEXT_MUTED, font_family=FONT_TEXT)
         alb_limit = ft.Text("", size=FS_META, color=TEXT_MUTED, font_family=FONT_TEXT)
         song_limit = ft.Text("", size=FS_META, color=TEXT_MUTED, font_family=FONT_TEXT)
@@ -367,15 +395,15 @@ def show_group_dialog(page: ft.Page, state) -> None:
         song_lv = ft.ListView(height=170, spacing=SPACE_1, padding=ft.Padding.all(4), expand=False)  # más grande para canciones
 
         # headers dinámicos para contador
-        art_header = ft.Text(f"Artistas ({len(st['artists'])})", size=11, color=TEXT_PRIMARY)
-        alb_header = ft.Text(f"Álbumes ({len(st['albums'])})", size=11, color=TEXT_PRIMARY)
-        song_header = ft.Text(f"Canciones ({len(st['songs'])})", size=11, color=TEXT_PRIMARY)
+        art_header = ft.Text(t("dialogs.organize.artists_header", count=len(st["artists"])), size=11, color=TEXT_PRIMARY)
+        alb_header = ft.Text(t("dialogs.organize.albums_header", count=len(st["albums"])), size=11, color=TEXT_PRIMARY)
+        song_header = ft.Text(t("dialogs.organize.songs_header", count=len(st["songs"])), size=11, color=TEXT_PRIMARY)
 
         def _update_headers():
             try:
-                art_header.value = f"Artistas ({len(st['artists'])})"
-                alb_header.value = f"Álbumes ({len(st['albums'])})"
-                song_header.value = f"Canciones ({len(st['songs'])})"
+                art_header.value = t("dialogs.organize.artists_header", count=len(st["artists"]))
+                alb_header.value = t("dialogs.organize.albums_header", count=len(st["albums"]))
+                song_header.value = t("dialogs.organize.songs_header", count=len(st["songs"]))
                 art_header.update(); alb_header.update(); song_header.update()
             except: pass
 
@@ -533,14 +561,14 @@ def show_group_dialog(page: ft.Page, state) -> None:
 
     actions: list[ft.Control] = []
     if bool(getattr(state, "segments", {})):
-        actions.append(dialog_action("Limpiar División", _clear, kind="danger"))
+        actions.append(dialog_action(t("dialogs.organize.clear_split_btn"), _clear, kind="danger"))
     actions += [
-        _ghost_btn("Cancelar", None, lambda _: _close_dlg(page, dlg_ref.get("dlg")), height=36),
-        _primary_btn("Dividir", None, _apply, height=36),
+        _ghost_btn(t("dialogs.common.cancel"), None, lambda _: _close_dlg(page, dlg_ref.get("dlg")), height=36),
+        _primary_btn(t("dialogs.organize.split_btn"), None, _apply, height=36),
     ]
 
     dlg = app_dialog(
-        "Dividir",
+        t("dialogs.organize.split_title"),
         ft.Container(content=content, width=520, height=520, padding=ft.Padding.all(8)),
         actions,
         width=560, actions_alignment=ft.MainAxisAlignment.SPACE_BETWEEN if len(actions)==3 else ft.MainAxisAlignment.END,
@@ -556,7 +584,7 @@ def show_reorganize_dialog(page: ft.Page, state) -> None:
     if not src:
         try:
             from ui.components.widgets import notify
-            notify(page, "No hay playlist cargada para reorganizar", kind="error")
+            notify(page, t("dialogs.organize.no_playlist_reorganize"), kind="error")
         except Exception:
             pass
         return
@@ -624,22 +652,22 @@ def show_reorganize_dialog(page: ft.Page, state) -> None:
             _close_dlg(page, dlg_ref.get("dlg"))
 
         content = ft.Column([
-            ft.Text("REORGANIZAR — arrastra para reordenar", size=11, color=TEXT_PRIMARY, font_family=FONT_HEADLINE_MEDIUM),
-            kicker("Artistas"),
+            ft.Text(t("dialogs.organize.reorganize_drag_hint"), size=11, color=TEXT_PRIMARY, font_family=FONT_HEADLINE_MEDIUM),
+            kicker(t("dialogs.organize.kicker_artists")),
             ft.Container(content=art_lv, bgcolor=BG_INSET, border=ft.Border.all(1, BORDER_CONTROL), border_radius=RADIUS_SHARP, shadow=paper_shadow(), padding=ft.Padding.all(4)),
-            kicker("Álbumes"),
+            kicker(t("dialogs.organize.kicker_albums")),
             ft.Container(content=alb_lv, bgcolor=BG_INSET, border=ft.Border.all(1, BORDER_CONTROL), border_radius=RADIUS_SHARP, shadow=paper_shadow(), padding=ft.Padding.all(4)),
-            ft.Text("La lista principal refleja el resultado — reordenamiento §9, no reasignación.", size=FS_META, color=TEXT_MUTED, font_family=FONT_TEXT),
+            ft.Text(t("dialogs.organize.reorganize_footer_note"), size=FS_META, color=TEXT_MUTED, font_family=FONT_TEXT),
         ], tight=True, spacing=SPACE_3, scroll=ft.ScrollMode.AUTO)
 
-        dlg = app_dialog("Reorganizar", ft.Container(content=content, width=420, height=460, padding=ft.Padding.all(8)), [_ghost_btn("Cancelar", None, lambda _: _close_dlg(page, dlg_ref.get("dlg")), height=36), _primary_btn("Aplicar", None, _apply, height=36)], width=460, bgcolor=BG_SURFACE, radius=RADIUS_SM)
+        dlg = app_dialog(t("dialogs.organize.reorganize_title"), ft.Container(content=content, width=420, height=460, padding=ft.Padding.all(8)), [_ghost_btn(t("dialogs.common.cancel"), None, lambda _: _close_dlg(page, dlg_ref.get("dlg")), height=36), _primary_btn(t("dialogs.common.apply"), None, _apply, height=36)], width=460, bgcolor=BG_SURFACE, radius=RADIUS_SM)
         dlg_ref["dlg"] = dlg
         page.show_dialog(dlg)
         return
     except Exception as exc:
         try:
             from ui.components.widgets import notify
-            notify(page, f"Reorganizar fallback: {exc}", kind="error")
+            notify(page, t("dialogs.organize.reorganize_fallback_error", error=exc), kind="error")
         except Exception:
             pass
 

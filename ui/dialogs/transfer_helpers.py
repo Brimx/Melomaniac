@@ -7,6 +7,7 @@ import asyncio
 import flet as ft
 
 from core.config import EXPORT_DEST_LABEL
+from core.i18n import t, tn
 from core.models import Track
 from core.state import AppState
 from ui.components.widgets import _ghost_btn, paper_shadow, safe_update
@@ -40,14 +41,14 @@ async def run_dialog_preflight(host, dest: str) -> tuple[bool, str, bool]:
     Retorna ``(ok, error_msg, expired)``.
     """
     if dest == EXPORT_DEST_LABEL:
-        return True, "Exportación local sin sesión requerida", False
+        return True, t("dialogs.transfer_helpers.local_export_no_session"), False
     if dest not in AppState.PLATFORMS:
         return True, "", False
     am = getattr(host, "auth_manager", None)
     if am is None:
         cached = host.state.auth_session_ok.get(dest)
         if cached is False:
-            hint = host.state.auth_session_hint.get(dest) or "revisa Configuración"
+            hint = host.state.auth_session_hint.get(dest) or t("dialogs.transfer_helpers.check_settings")
             return False, hint, True
         return True, "", False
     try:
@@ -71,14 +72,14 @@ def make_preflight_status_row(host, on_status_change=None):
     """Widget reutilizable de preflight en vivo dentro de diálogos."""
     icon_ctrl = app_icon(PIcons.INFO, size=15, color=TEXT_MUTED)
     status_txt = ft.Text(
-        "Comprobando sesión…",
+        t("dialogs.transfer_helpers.checking_session"),
         size=11,
         color=TEXT_MUTED,
         font_family=FONT_TEXT,
         expand=True,
     )
     state = {"dest": "", "ok": None, "seq": 0}
-    config_btn = _ghost_btn("Configurar", PIcons.GEAR, lambda _: None, height=30)
+    config_btn = _ghost_btn(t("dialogs.transfer_helpers.configure"), PIcons.GEAR, lambda _: None, height=30)
     config_btn.visible = False
 
     async def _run(dest: str) -> bool:
@@ -89,7 +90,7 @@ def make_preflight_status_row(host, on_status_change=None):
             state["ok"] = True
             icon_ctrl.value = PIcons.CHECK_CIRCLE
             icon_ctrl.color = SUCCESS
-            status_txt.value = "Exportación local no requiere sesión."
+            status_txt.value = t("dialogs.transfer_helpers.local_export_banner")
             status_txt.color = SUCCESS
             config_btn.visible = False
             if on_status_change:
@@ -99,7 +100,7 @@ def make_preflight_status_row(host, on_status_change=None):
         state["ok"] = None
         icon_ctrl.value = PIcons.CLOCK
         icon_ctrl.color = TEXT_MUTED
-        status_txt.value = f"Comprobando sesión de {dest}…"
+        status_txt.value = t("dialogs.transfer_helpers.checking_session_dest", dest=dest)
         status_txt.color = TEXT_MUTED
         config_btn.visible = False
         if on_status_change:
@@ -112,14 +113,14 @@ def make_preflight_status_row(host, on_status_change=None):
         if ok:
             icon_ctrl.value = PIcons.CHECK_CIRCLE
             icon_ctrl.color = SUCCESS
-            status_txt.value = f"Sesión activa en {dest}"
+            status_txt.value = t("dialogs.transfer_helpers.session_active", dest=dest)
             status_txt.color = SUCCESS
             config_btn.visible = False
         else:
             icon_ctrl.value = PIcons.WARNING_CIRCLE
             icon_ctrl.color = ERROR_COL
-            detail = f": {err[:90]}" if err else " (revisa credenciales)"
-            status_txt.value = f"Sesión no válida en {dest}{detail}"
+            detail = f": {err[:90]}" if err else f" ({t('dialogs.transfer_helpers.check_credentials')})"
+            status_txt.value = t("dialogs.transfer_helpers.session_invalid", dest=dest, detail=detail)
             status_txt.color = ERROR_COL
             am = getattr(host, "auth_manager", None)
             config_btn.visible = am is not None
@@ -131,7 +132,7 @@ def make_preflight_status_row(host, on_status_change=None):
         return ok
 
     recheck_btn = _ghost_btn(
-        "Comprobar",
+        t("dialogs.transfer_helpers.check"),
         PIcons.ARROWS_CLOCKWISE,
         lambda _: asyncio.create_task(_run(state["dest"])),
         height=30,
@@ -213,10 +214,10 @@ async def add_tracks_to_existing_destination(
     """Inserta ``tracks`` en una playlist existente usando el servicio disponible."""
     service = getattr(host.state, "service", None)
     if service is None:
-        host._snack("Servicio de música no disponible", error=True)
+        host._snack(t("dialogs.transfer_helpers.service_unavailable"), error=True)
         return 0
     if not playlist_id:
-        host._snack("Selecciona una playlist destino válida", error=True)
+        host._snack(t("dialogs.transfer_helpers.select_valid_playlist"), error=True)
         return 0
     init_map = {
         "YouTube Music": "init_youtube",
@@ -227,13 +228,20 @@ async def add_tracks_to_existing_destination(
     if init_name and callable(getattr(service, init_name, None)):
         ok_auth = await getattr(service, init_name)()
         if not ok_auth:
-            host._snack(f"No se pudo autenticar en {dest}", error=True)
+            host._snack(t("dialogs.transfer_helpers.auth_failed", dest=dest), error=True)
             return 0
 
-    host._snack(f"Preparando {len(tracks)} canciones para «{playlist_name}»…")
+    host._snack(
+        tn(
+            "dialogs.transfer_helpers.preparing_tracks.one",
+            "dialogs.transfer_helpers.preparing_tracks.other",
+            len(tracks),
+            playlist=playlist_name,
+        )
+    )
     resolved = await resolve_tracks_for_destination(host, dest, tracks)
     if not resolved:
-        host._snack(f"No se encontraron coincidencias válidas en {dest}", error=True)
+        host._snack(t("dialogs.transfer_helpers.no_matches", dest=dest), error=True)
         return 0
 
     added = 0
@@ -243,7 +251,7 @@ async def add_tracks_to_existing_destination(
             added = int(await batch_fn(dest, playlist_id, resolved))
         except Exception as exc:  # pylint: disable=broad-exception-caught
             host.state.log(f"[ERROR] add_tracks_to_playlist({dest}): {exc}")
-            host._snack(f"Error al añadir pistas: {exc}", error=True)
+            host._snack(t("dialogs.transfer_helpers.add_error", error=exc), error=True)
             return 0
     elif callable(getattr(service, "add_track", None)):
         for tr in resolved:
@@ -254,13 +262,21 @@ async def add_tracks_to_existing_destination(
             except Exception as exc:  # pylint: disable=broad-exception-caught
                 host.state.log(f"[WARN] add_track({tr.name}): {exc}")
     else:
-        host._snack("El servicio actual no soporta añadir pistas a playlists", error=True)
+        host._snack(t("dialogs.transfer_helpers.add_not_supported"), error=True)
         return 0
 
     host.state.log(
         f"[SUCCESS] {added}/{len(resolved)} pistas añadidas a «{playlist_name}» ({dest})"
     )
-    host._snack(f"{added} canciones añadidas a «{playlist_name}» ({dest})")
+    host._snack(
+        tn(
+            "dialogs.transfer_helpers.added_tracks.one",
+            "dialogs.transfer_helpers.added_tracks.other",
+            added,
+            playlist=playlist_name,
+            dest=dest,
+        )
+    )
     return added
 
 

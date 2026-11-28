@@ -16,6 +16,7 @@ from typing import Any, Callable
 
 import flet as ft
 
+from core.i18n import t, tn
 from core.models import Track
 from engine.covers import normalize_cover
 from engine.normalizer import normalize_isrc
@@ -81,9 +82,9 @@ _META_KEYS: tuple[str, ...] = (
     "isrc",
 )
 
-_TABS: tuple[tuple[str, str], ...] = (
-    ("metadata", "Metadatos"),
-    ("lyrics", "Letra"),
+_TAB_DEFS: tuple[tuple[str, str], ...] = (
+    ("metadata", "dialogs.metadata.tab_metadata"),
+    ("lyrics", "dialogs.metadata.tab_lyrics"),
 )
 
 
@@ -128,7 +129,7 @@ def _build_cover_preview(data: bytes | None) -> ft.Control:
 def _format_stream_info(info: dict[str, Any] | None, path: str) -> str:
     if not isinstance(info, dict):
         ext = Path(path).suffix.lstrip(".").upper()
-        return ext or "Audio local"
+        return ext or t("dialogs.metadata.local_audio")
     parts: list[str] = []
     container = str(info.get("container") or info.get("codec") or "").strip().upper()
     if not container:
@@ -143,7 +144,7 @@ def _format_stream_info(info: dict[str, Any] | None, path: str) -> str:
         khz = float(sample_rate) / 1000.0
         khz_str = f"{int(khz)}" if khz.is_integer() else f"{khz:.1f}"
         parts.append(f"{khz_str} kHz")
-    return " · ".join(parts) if parts else "Audio local"
+    return " · ".join(parts) if parts else t("dialogs.metadata.local_audio")
 
 
 def _parse_track_number_int(raw: str) -> int:
@@ -159,12 +160,13 @@ def _parse_track_number_int(raw: str) -> int:
 
 
 def _source_badge_label(source: str) -> str:
-    return {
-        "embedded": "Embebida",
-        "local_lrc": "Sidecar .lrc",
-        "lrclib": "LRCLIB",
-        "cache": "Caché",
-    }.get(source, "Sin letra")
+    key = {
+        "embedded": "dialogs.metadata.source_embedded",
+        "local_lrc": "dialogs.metadata.source_local_lrc",
+        "lrclib": "dialogs.metadata.source_lrclib",
+        "cache": "dialogs.metadata.source_cache",
+    }.get(source, "dialogs.metadata.source_none")
+    return t(key)
 
 
 def open_metadata_editor_dialog(
@@ -183,7 +185,7 @@ def open_metadata_editor_dialog(
 
     audio_path = str(getattr(track, "source_path", "") or "").strip()
     if not audio_path:
-        notify(page, "Esta pista no tiene archivo local asociado.", kind="error")
+        notify(page, t("dialogs.metadata.no_local_file"), kind="error")
         return None
 
     file_name = Path(audio_path).name or audio_path
@@ -234,7 +236,7 @@ def open_metadata_editor_dialog(
         tooltip=audio_path,
     )
     stream_info_text = app_text(
-        "Leyendo información del archivo…",
+        t("dialogs.metadata.reading_file_info"),
         size=FS_META,
         color=TEXT_MUTED,
         font_family=mono_family("light"),
@@ -293,43 +295,43 @@ def open_metadata_editor_dialog(
 
     # ── Pestaña 1: Metadatos ───────────────────────────────────────────
     title_field = app_text_field(
-        label="Título",
+        label=t("dialogs.metadata.field_title"),
         value=str(getattr(track, "name", "") or ""),
         expand=True,
         autofocus=True,
     )
     artist_field = app_text_field(
-        label="Artista",
+        label=t("dialogs.metadata.field_artist"),
         value=str(getattr(track, "artist", "") or ""),
         expand=True,
     )
     album_field = app_text_field(
-        label="Álbum",
+        label=t("dialogs.metadata.field_album"),
         value=str(getattr(track, "album", "") or ""),
         expand=True,
     )
     album_artist_field = app_text_field(
-        label="Álbum artista",
+        label=t("dialogs.metadata.field_album_artist"),
         value=str(getattr(track, "album_artist", "") or ""),
         expand=True,
     )
     genre_field = app_text_field(
-        label="Género",
+        label=t("dialogs.metadata.field_genre"),
         value=str(getattr(track, "genre", "") or ""),
         expand=True,
     )
     year_field = app_text_field(
-        label="Año",
+        label=t("dialogs.metadata.field_year"),
         value=str(getattr(track, "release_date", "") or ""),
         expand=1,
     )
     track_num_field = app_text_field(
-        label="Pista",
+        label=t("dialogs.metadata.field_track_number"),
         value=str(getattr(track, "track_number", "") or "") if getattr(track, "track_number", 0) else "",
         expand=1,
     )
     isrc_field = app_text_field(
-        label="ISRC",
+        label=t("dialogs.metadata.field_isrc"),
         value=str(getattr(track, "isrc", "") or ""),
         expand=2,
         text_style=ft.TextStyle(
@@ -364,7 +366,7 @@ def open_metadata_editor_dialog(
 
     # ── Pestaña 2: Letra ───────────────────────────────────────────────
     lyrics_source_text = app_text(
-        "Sin letra",
+        t("dialogs.metadata.source_none"),
         size=FS_META,
         color=TEXT_MUTED,
         font_family=mono_family("light"),
@@ -382,19 +384,19 @@ def open_metadata_editor_dialog(
     )
     save_lrc_switch = app_switch(
         value=default_save_lrc,
-        label="Guardar también .lrc",
+        label=t("dialogs.metadata.save_lrc_label"),
     )
 
     lyrics_field = app_text_field(
-        label="Letra (texto plano o formato LRC)",
-        hint_text="Pega o escribe la letra aquí, o búscala en LRCLIB…",
+        label=t("dialogs.metadata.lyrics_label"),
+        hint_text=t("dialogs.metadata.lyrics_hint"),
         multiline=True,
         min_lines=8,
         max_lines=10,
     )
 
     lyrics_helper_text = app_text(
-        "Cargando letra…",
+        t("dialogs.metadata.loading_lyrics"),
         size=FS_META,
         color=TEXT_MUTED,
     )
@@ -411,7 +413,7 @@ def open_metadata_editor_dialog(
                 safe_update(isrc_field)
             return True
         if normalize_isrc(raw) is None:
-            msg = "ISRC inválido (12 caracteres alfanuméricos)"
+            msg = t("dialogs.metadata.invalid_isrc")
             if isrc_field.error_text != msg:
                 isrc_field.error_text = msg
                 safe_update(isrc_field)
@@ -431,7 +433,7 @@ def open_metadata_editor_dialog(
                 safe_update(track_num_field)
             return True
         if parse_track_number_pair(raw) is None:
-            msg = "Usa un número o N/Total (ej. 3 o 3/12)"
+            msg = t("dialogs.metadata.invalid_track_number")
             if track_num_field.error_text != msg:
                 track_num_field.error_text = msg
                 safe_update(track_num_field)
@@ -468,46 +470,52 @@ def open_metadata_editor_dialog(
         want_lrc = bool(save_lrc_switch.value)
         had_lrc = bool(state["had_lrc_file"])
         if want_lrc:
-            suffix = " También se guardará el archivo .lrc."
+            suffix = t("dialogs.metadata.lrc_suffix_save")
         elif had_lrc:
-            suffix = " Se eliminará el archivo .lrc anterior para que no oculte la etiqueta."
+            suffix = t("dialogs.metadata.lrc_suffix_remove")
         else:
             suffix = ""
 
         if not stripped:
             if state["had_initial_lyrics"] or had_lrc:
-                lrc_note = " y el archivo .lrc" if had_lrc else ""
-                msg = f"Letra vacía: al guardar se eliminará la letra embebida{lrc_note}."
+                msg = (
+                    t("dialogs.metadata.empty_lyrics_delete_with_lrc")
+                    if had_lrc
+                    else t("dialogs.metadata.empty_lyrics_delete")
+                )
             else:
-                msg = "Sin letra. Puedes escribirla, pegar formato LRC o buscarla en LRCLIB."
+                msg = t("dialogs.metadata.empty_lyrics_hint")
         else:
             lines = parse_lrc(raw)
             if lines:
                 if is_m4a and mp4_mode == "plain":
                     lrc_suffix = (
-                        " El archivo .lrc conservará los tiempos."
+                        t("dialogs.metadata.lrc_suffix_keep_times")
                         if want_lrc
                         else suffix
                     )
-                    msg = (
-                        f"Detectadas {len(lines)} líneas sincronizadas (LRC). "
-                        f"En M4A (modo Texto plano) la etiqueta ©lyr guardará solo texto sin tiempos.{lrc_suffix}"
+                    msg = tn(
+                        "dialogs.metadata.lrc_m4a_plain.one",
+                        "dialogs.metadata.lrc_m4a_plain.other",
+                        len(lines),
+                        suffix=lrc_suffix,
                     )
                 elif is_m4a:
-                    msg = (
-                        f"Detectadas {len(lines)} líneas sincronizadas (LRC). "
-                        f"En M4A se incrustarán con tiempos en ©lyr.{suffix}"
+                    msg = tn(
+                        "dialogs.metadata.lrc_m4a_synced.one",
+                        "dialogs.metadata.lrc_m4a_synced.other",
+                        len(lines),
+                        suffix=suffix,
                     )
                 else:
-                    msg = (
-                        f"Detectadas {len(lines)} líneas sincronizadas (LRC). "
-                        f"Se incrustarán como letra sincronizada y texto plano.{suffix}"
+                    msg = tn(
+                        "dialogs.metadata.lrc_synced.one",
+                        "dialogs.metadata.lrc_synced.other",
+                        len(lines),
+                        suffix=suffix,
                     )
             else:
-                msg = (
-                    "Texto plano (sin timestamps LRC). "
-                    f"Se incrustará como letra sin sincronizar.{suffix}"
-                )
+                msg = t("dialogs.metadata.lrc_plain_text", suffix=suffix)
         lyrics_helper_text.value = msg
         if update_ui:
             safe_update(lyrics_helper_text)
@@ -559,7 +567,7 @@ def open_metadata_editor_dialog(
             try:
                 picker = ft.FilePicker()
                 files = await picker.pick_files(
-                    dialog_title="Seleccionar portada",
+                    dialog_title=t("dialogs.metadata.pick_cover_title"),
                     file_type=ft.FilePickerFileType.CUSTOM,
                     allowed_extensions=["jpg", "jpeg", "png", "webp"],
                     allow_multiple=False,
@@ -578,7 +586,7 @@ def open_metadata_editor_dialog(
                 if state["closed"]:
                     return
                 if not normalized:
-                    notify(page, "La imagen seleccionada no es válida.", kind="error")
+                    notify(page, t("dialogs.metadata.invalid_cover"), kind="error")
                     return
                 state["pending_cover"] = normalized
                 state["cover_dirty"] = True
@@ -587,7 +595,7 @@ def open_metadata_editor_dialog(
                 _sync_save_button(update_ui=True)
             except Exception as exc:  # noqa: BLE001
                 if not state["closed"]:
-                    notify(page, f"No se pudo cargar la portada: {exc}", kind="error")
+                    notify(page, t("dialogs.metadata.cover_load_error", error=exc), kind="error")
             finally:
                 state["busy_cover"] = False
                 if not state["closed"]:
@@ -604,7 +612,7 @@ def open_metadata_editor_dialog(
         state["busy_cover"] = True
         change_cover_btn.disabled = True
         reload_cover_btn.disabled = True
-        set_button_text(reload_cover_btn, "Buscando…")
+        set_button_text(reload_cover_btn, t("dialogs.metadata.searching_btn"))
         safe_update(change_cover_btn)
         safe_update(reload_cover_btn)
 
@@ -640,7 +648,7 @@ def open_metadata_editor_dialog(
                 if state["closed"]:
                     return
                 if not data:
-                    notify(page, "No se encontró portada online para esta pista.", kind="info")
+                    notify(page, t("dialogs.metadata.cover_not_found"), kind="info")
                     return
                 state["pending_cover"] = data
                 state["cover_dirty"] = True
@@ -648,14 +656,14 @@ def open_metadata_editor_dialog(
                 safe_update(cover_box)
                 _sync_save_button(update_ui=True)
                 src_label = f" ({src})" if src else ""
-                notify(page, f"Portada obtenida{src_label}. Pulsa Guardar para aplicarla.", kind="info")
+                notify(page, t("dialogs.metadata.cover_fetched", source=src_label), kind="info")
             except Exception as exc:  # noqa: BLE001
                 if not state["closed"]:
-                    notify(page, f"No se pudo buscar portada online: {exc}", kind="error")
+                    notify(page, t("dialogs.metadata.cover_search_error", error=exc), kind="error")
             finally:
                 state["busy_cover"] = False
                 if not state["closed"]:
-                    set_button_text(reload_cover_btn, "Recargar", icon=PIcons.ARROWS_CLOCKWISE)
+                    set_button_text(reload_cover_btn, t("dialogs.metadata.reload_cover_btn"), icon=PIcons.ARROWS_CLOCKWISE)
                     change_cover_btn.disabled = state["saving"] or not state["writable"]
                     reload_cover_btn.disabled = state["saving"] or not state["writable"]
                     safe_update(change_cover_btn)
@@ -664,14 +672,14 @@ def open_metadata_editor_dialog(
         spawn_task(_fetch_cover())
 
     change_cover_btn = _ghost_btn(
-        "Cambiar",
+        t("dialogs.metadata.change_cover_btn"),
         PIcons.IMAGE,
         _on_pick_cover,
         height=30,
         disabled=True,
     )
     reload_cover_btn = _ghost_btn(
-        "Recargar",
+        t("dialogs.metadata.reload_cover_btn"),
         PIcons.ARROWS_CLOCKWISE,
         _on_reload_cover,
         height=30,
@@ -709,14 +717,14 @@ def open_metadata_editor_dialog(
         q_artist = cur_meta["artist"] or track.artist
         q_album = cur_meta["album"] or track.album
         if not q_title or not q_artist:
-            notify(page, "Indica título y artista para buscar en LRCLIB.", kind="info")
+            notify(page, t("dialogs.metadata.lrclib_need_title_artist"), kind="info")
             return
 
         state["busy_lyrics"] = True
         start_rev = state["lyrics_revision"]
         start_text = str(lyrics_field.value or "")
         lrclib_btn.disabled = True
-        set_button_text(lrclib_btn, "Buscando…")
+        set_button_text(lrclib_btn, t("dialogs.metadata.searching_btn"))
         safe_update(lrclib_btn)
 
         async def _search_lrclib() -> None:
@@ -734,7 +742,7 @@ def open_metadata_editor_dialog(
                 if state["closed"]:
                     return
                 if result is None or (not result.lines and not result.plain_text):
-                    notify(page, "No se encontró letra en LRCLIB para esta pista.", kind="info")
+                    notify(page, t("dialogs.metadata.lrclib_not_found"), kind="info")
                     return
                 if (
                     state["lyrics_revision"] != start_rev
@@ -742,7 +750,7 @@ def open_metadata_editor_dialog(
                 ):
                     notify(
                         page,
-                        "LRCLIB respondió, pero editaste la letra mientras tanto; se conservaron tus cambios.",
+                        t("dialogs.metadata.lrclib_edited_conflict"),
                         kind="info",
                     )
                     return
@@ -755,22 +763,29 @@ def open_metadata_editor_dialog(
                 safe_update(lyrics_source_badge)
                 _update_lyrics_helper(update_ui=True)
                 _sync_save_button(update_ui=True)
-                kind_lbl = "sincronizada" if result.synced else "plana"
-                notify(page, f"Letra {kind_lbl} cargada desde LRCLIB.", kind="info")
+                notify(
+                    page,
+                    t(
+                        "dialogs.metadata.lrclib_loaded_synced"
+                        if result.synced
+                        else "dialogs.metadata.lrclib_loaded_plain"
+                    ),
+                    kind="info",
+                )
             except Exception as exc:  # noqa: BLE001
                 if not state["closed"]:
-                    notify(page, f"Error al consultar LRCLIB: {exc}", kind="error")
+                    notify(page, t("dialogs.metadata.lrclib_error", error=exc), kind="error")
             finally:
                 state["busy_lyrics"] = False
                 if not state["closed"]:
-                    set_button_text(lrclib_btn, "Buscar en LRCLIB", icon=PIcons.MAGNIFYING_GLASS)
+                    set_button_text(lrclib_btn, t("dialogs.metadata.search_lrclib_btn"), icon=PIcons.MAGNIFYING_GLASS)
                     lrclib_btn.disabled = state["saving"]
                     safe_update(lrclib_btn)
 
         spawn_task(_search_lrclib())
 
     lrclib_btn = _ghost_btn(
-        "Buscar en LRCLIB",
+        t("dialogs.metadata.search_lrclib_btn"),
         PIcons.MAGNIFYING_GLASS,
         _on_fetch_lrclib,
         height=30,
@@ -823,7 +838,8 @@ def open_metadata_editor_dialog(
         safe_update(metadata_pane)
         safe_update(lyrics_pane)
 
-    for key, label in _TABS:
+    tabs_resolved = [(key, t(label_key)) for key, label_key in _TAB_DEFS]
+    for key, label in tabs_resolved:
         lbl = app_text(
             label,
             size=FS_SM,
@@ -845,7 +861,7 @@ def open_metadata_editor_dialog(
 
     _style_tabs()
     tabs_row = ft.Row(
-        controls=[tab_containers[k] for k, _ in _TABS],
+        controls=[tab_containers[k] for k, _ in tabs_resolved],
         spacing=SPACE_2,
     )
 
@@ -904,10 +920,10 @@ def open_metadata_editor_dialog(
         change_cover_btn.disabled = True
         reload_cover_btn.disabled = True
         lrclib_btn.disabled = True
-        set_button_text(save_btn, "Guardando…")
+        set_button_text(save_btn, t("dialogs.metadata.saving_btn"))
         for ctrl in (save_btn, cancel_btn, change_cover_btn, reload_cover_btn, lrclib_btn):
             safe_update(ctrl)
-        _set_status("loading", "Guardando cambios en el archivo…")
+        _set_status("loading", t("dialogs.metadata.saving_status"))
 
         async def _persist() -> None:
             def _write_all() -> tuple[bool, str, dict[str, bool]]:
@@ -933,14 +949,14 @@ def open_metadata_editor_dialog(
                         clear_empty=has_cleared,
                     )
                     if not ok:
-                        return False, "No se pudieron escribir los metadatos en el archivo.", written
+                        return False, t("dialogs.metadata.write_meta_failed"), written
                     written["meta"] = True
                     if cover_changed and pending_cover:
                         written["cover"] = True
                 elif cover_changed and pending_cover:
                     ok = write_cover(audio_path, pending_cover)
                     if not ok:
-                        return False, "No se pudo incrustar la portada en el archivo.", written
+                        return False, t("dialogs.metadata.write_cover_failed"), written
                     written["cover"] = True
 
                 stripped = cur_lyrics.strip()
@@ -979,7 +995,7 @@ def open_metadata_editor_dialog(
                                 mp4_lyrics_mode=mp4_mode,
                             )
                         if not ok_lyr:
-                            return False, "No se pudo escribir la letra en el archivo.", written
+                            return False, t("dialogs.metadata.write_lyrics_failed"), written
                         written["lyrics"] = True
 
                     if save_lrc and stripped:
@@ -992,7 +1008,7 @@ def open_metadata_editor_dialog(
                         if save_lrc_file(audio_path, lyr_obj) is None:
                             return (
                                 False,
-                                "Metadatos guardados, pero no se pudo escribir el archivo .lrc.",
+                                t("dialogs.metadata.write_lrc_failed"),
                                 written,
                             )
                         written["lrc_saved"] = True
@@ -1004,7 +1020,7 @@ def open_metadata_editor_dialog(
                         except OSError:
                             return (
                                 False,
-                                "Etiqueta actualizada, pero no se pudo eliminar el archivo .lrc anterior.",
+                                t("dialogs.metadata.remove_lrc_failed"),
                                 written,
                             )
 
@@ -1013,7 +1029,7 @@ def open_metadata_editor_dialog(
             try:
                 ok, err, written = await asyncio.to_thread(_write_all)
             except Exception as exc:  # noqa: BLE001
-                ok, err, written = False, f"Error al guardar: {exc}", {
+                ok, err, written = False, t("dialogs.metadata.save_error", error=exc), {
                     "meta": False,
                     "cover": False,
                     "lyrics": False,
@@ -1064,7 +1080,7 @@ def open_metadata_editor_dialog(
                 if dlg_ref[0] is not None:
                     dlg_ref[0].modal = False
                     safe_update(dlg_ref[0])
-                set_button_text(save_btn, "Guardar cambios", icon=PIcons.FLOPPY_DISK)
+                set_button_text(save_btn, t("dialogs.metadata.save_changes_btn"), icon=PIcons.FLOPPY_DISK)
                 cancel_btn.disabled = False
                 change_cover_btn.disabled = not state["writable"]
                 reload_cover_btn.disabled = not state["writable"]
@@ -1072,19 +1088,19 @@ def open_metadata_editor_dialog(
                 for ctrl in (cancel_btn, change_cover_btn, reload_cover_btn, lrclib_btn):
                     safe_update(ctrl)
                 _update_lyrics_helper(update_ui=True)
-                _set_status("error", err or "No se pudieron guardar los cambios.")
+                _set_status("error", err or t("dialogs.metadata.save_changes_failed"))
                 _sync_save_button(update_ui=True)
                 return
 
             _detach_dialog()
             close_dialog(page, dlg_ref[0])
-            notify(page, "Metadatos guardados correctamente.", kind="success")
+            notify(page, t("dialogs.metadata.saved_notice"), kind="success")
 
         spawn_task(_persist())
 
-    cancel_btn = dialog_action("Cancelar", _on_cancel, kind="muted")
+    cancel_btn = dialog_action(t("dialogs.common.cancel"), _on_cancel, kind="muted")
     save_btn = dialog_action(
-        "Guardar cambios",
+        t("dialogs.metadata.save_changes_btn"),
         _on_save,
         kind="primary",
         icon=PIcons.FLOPPY_DISK,
@@ -1119,7 +1135,7 @@ def open_metadata_editor_dialog(
     )
 
     dlg = app_dialog(
-        title="Editar metadatos",
+        title=t("dialogs.metadata.title"),
         content=body_wrap,
         actions=[cancel_btn, save_btn],
         actions_alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
@@ -1176,7 +1192,7 @@ def open_metadata_editor_dialog(
             if state["closed"]:
                 return
             state["loading"] = False
-            _set_status("error", f"No se pudo leer el archivo: {exc}")
+            _set_status("error", t("dialogs.metadata.read_file_error", error=exc))
             _sync_save_button(update_ui=True)
             return
 
@@ -1260,9 +1276,9 @@ def open_metadata_editor_dialog(
         lrclib_btn.disabled = not exists
 
         if not exists:
-            _set_status("error", "El archivo no existe en disco. No se pueden guardar cambios.")
+            _set_status("error", t("dialogs.metadata.file_not_found"))
         elif not writable:
-            _set_status("warning", "El archivo es de solo lectura. No se pueden guardar cambios.")
+            _set_status("warning", t("dialogs.metadata.file_read_only"))
         else:
             _set_status("", "")
 

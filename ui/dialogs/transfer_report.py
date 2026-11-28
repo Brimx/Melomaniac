@@ -19,6 +19,7 @@ from datetime import datetime
 
 import flet as ft
 
+from core.i18n import t
 from core.models import Track
 from core.transfer import (
     KIND_DEFAULT_REASON,
@@ -112,18 +113,18 @@ class TransferReportDialog:
         self._render_report()
         actions: list[ft.Control] = [
             _ghost_btn(
-                "Exportar", PIcons.DOWNLOAD_SIMPLE, self._on_export,
+                t("dialogs.transfer_report.export_btn"), PIcons.DOWNLOAD_SIMPLE, self._on_export,
                 height=36,
             ),
         ]
         if self.report.playlist_id:
             actions.append(_ghost_btn(
-                "Abrir playlist", PIcons.ARROW_SQUARE_OUT, self._on_open_playlist,
+                t("dialogs.transfer_report.open_playlist_btn"), PIcons.ARROW_SQUARE_OUT, self._on_open_playlist,
                 height=36,
             ))
-        actions.append(_primary_btn("Cerrar", None, self._on_close, height=36))
+        actions.append(_primary_btn(t("dialogs.common.close"), None, self._on_close, height=36))
         self._dlg = app_dialog(
-            "Reporte de transferencia",
+            t("dialogs.transfer_report.title"),
             ft.Container(
                 content=self._body,
                 min_width=360,
@@ -151,16 +152,18 @@ class TransferReportDialog:
             controls.append(self._build_error_banner())
         missing = self.report.missing
         if missing:
-            controls.append(kicker(f"FALTANTES · {len(missing)}"))
+            controls.append(kicker(t("dialogs.transfer_report.kicker_missing", count=len(missing))))
             controls.append(self._build_sections(missing))
         elif getattr(self.report, "verification_pending", False):
             controls.append(self._build_warning_banner(
-                "Playlist creada, pero no se pudo verificar cuántas pistas entraron."
+                t("dialogs.transfer_report.verification_pending")
             ))
         elif self.report.confirmed < self.report.detected:
             controls.append(self._build_warning_banner(
-                f"No se registraron incidencias, pero faltan "
-                f"{self.report.detected - self.report.confirmed} confirmaciones."
+                t(
+                    "dialogs.transfer_report.unconfirmed_warning",
+                    count=self.report.detected - self.report.confirmed,
+                )
             ))
         else:
             controls.append(self._build_success_banner())
@@ -171,25 +174,25 @@ class TransferReportDialog:
         if not self.report.playlist_id:
             notify(
                 self.page,
-                "No hay playlist de destino: la transferencia no llegó a crearla.",
+                t("dialogs.transfer_report.no_dest_playlist"),
                 kind="error",
             )
             return
         self._view = "search"
         self._active_issue = issue
         track = issue.track
-        reason = issue.reason or KIND_DEFAULT_REASON.get(issue.kind, "")
+        reason = issue.reason or t(f"dialogs.transfer_report.kind_reason_{issue.kind}")
         back_bar = ft.Row([
             app_icon_button(
                 PIcons.ARROW_LEFT,
                 size=16,
                 icon_color=TEXT_MUTED,
-                tooltip="Volver",
+                tooltip=t("dialogs.transfer_report.back_tooltip"),
                 on_click=lambda _e: self._render_report(),
                 width=28,
                 height=28,
             ),
-            app_text("Volver al reporte", size=11, color=TEXT_MUTED),
+            app_text(t("dialogs.transfer_report.back_to_report"), size=11, color=TEXT_MUTED),
         ], spacing=SPACE_1)
 
         async def _search(query: str) -> list[Track]:
@@ -208,9 +211,9 @@ class TransferReportDialog:
             reason=reason,
             search_fn=_search,
             on_select=_pick,
-            search_label=f"Buscar en {self.report.destination}",
-            hint_text="Título, artista o variante con feat",
-            action_label="Insertar",
+            search_label=t("dialogs.transfer_report.search_in_dest", dest=self.report.destination),
+            hint_text=t("dialogs.recovery.search_hint"),
+            action_label=t("dialogs.recovery.action_insert"),
             action_icon=PIcons.PLUS,
             header_controls=[back_bar],
             on_refresh=self._refresh,
@@ -222,11 +225,11 @@ class TransferReportDialog:
     # ── Cabecera y resumen ─────────────────────────────────────────
 
     def _build_header(self) -> ft.Control:
-        description = (self.report.description or "").strip() or "Sin descripción"
+        description = (self.report.description or "").strip() or t("dialogs.transfer_report.no_description")
         return ft.Container(
             content=ft.Column([
                 app_text(
-                    self.report.title or "Playlist sin nombre",
+                    self.report.title or t("dialogs.transfer_report.untitled_playlist"),
                     size=16, color=TEXT_PRIMARY, font_family=FONT_HEADLINE_BOLD,
                     max_lines=2, overflow=ft.TextOverflow.ELLIPSIS,
                 ),
@@ -273,13 +276,13 @@ class TransferReportDialog:
         verif_pending = bool(getattr(self.report, "verification_pending", False))
         return ft.Row([
             _stat(
-                "Confirmadas",
-                "Pendiente" if verif_pending else str(self.report.confirmed),
+                t("dialogs.transfer_report.stat_confirmed"),
+                t("dialogs.transfer_report.stat_pending") if verif_pending else str(self.report.confirmed),
                 WARNING if verif_pending else SUCCESS,
             ),
-            _stat("Detectadas", str(self.report.detected), ACCENT),
-            _stat("Tiempo", format_elapsed(self.report.elapsed_s), TEXT_PRIMARY),
-            _stat("Faltantes", str(missing), WARNING if missing else SUCCESS),
+            _stat(t("dialogs.transfer_report.stat_detected"), str(self.report.detected), ACCENT),
+            _stat(t("dialogs.transfer_report.stat_time"), format_elapsed(self.report.elapsed_s), TEXT_PRIMARY),
+            _stat(t("dialogs.transfer_report.stat_missing"), str(missing), WARNING if missing else SUCCESS),
         ], spacing=SPACE_2)
 
     def _build_success_banner(self) -> ft.Control:
@@ -287,7 +290,7 @@ class TransferReportDialog:
             content=ft.Row([
                 app_icon(PIcons.CHECK_CIRCLE, color=SUCCESS, size=18, fill=True),
                 app_text(
-                    "Todas las canciones quedaron confirmadas en la playlist.",
+                    t("dialogs.transfer_report.all_confirmed"),
                     size=11, color=SUCCESS, font_family=FONT_TEXT, expand=True,
                 ),
             ], spacing=SPACE_2),
@@ -315,8 +318,7 @@ class TransferReportDialog:
 
     def _build_error_banner(self) -> ft.Control:
         return self._build_warning_banner(
-            "El proceso se interrumpió. Se muestran las incidencias "
-            "registradas hasta ese punto."
+            t("dialogs.transfer_report.interrupted_warning")
         )
 
     # ── Incidencias ────────────────────────────────────────────────
@@ -327,10 +329,11 @@ class TransferReportDialog:
             group = [issue for issue in missing if issue.kind == kind]
             if not group:
                 continue
+            kind_lbl = t(f"dialogs.transfer_report.kind_{kind}")
             header = ft.ListTile(
                 leading=_status_icon(_KIND_ICON_STATUS[kind]),
                 title=app_text(
-                    f"{KIND_LABELS[kind]} ({len(group)})",
+                    f"{kind_lbl} ({len(group)})",
                     size=11, color=TEXT_PRIMARY,
                     font_family=FONT_HEADLINE_SEMI,
                 ),
@@ -359,7 +362,7 @@ class TransferReportDialog:
 
     def _build_issue_row(self, issue: TransferIssue) -> ft.Control:
         track = issue.track
-        reason = issue.reason or KIND_DEFAULT_REASON.get(issue.kind, "")
+        reason = issue.reason or t(f"dialogs.transfer_report.kind_reason_{issue.kind}")
         return ft.Container(
             content=ft.Row([
                 _status_icon(_KIND_ICON_STATUS[issue.kind]),
@@ -376,7 +379,7 @@ class TransferReportDialog:
                     ),
                 ], spacing=SPACE_0, tight=True, expand=True),
                 dialog_action(
-                    "Buscar",
+                    t("dialogs.recovery.search_btn"),
                     lambda _e, i=issue: self._show_search(i),
                     kind="primary",
                     icon=PIcons.MAGNIFYING_GLASS,
@@ -393,7 +396,7 @@ class TransferReportDialog:
         if issue is None or not self.report.playlist_id:
             return
         if self._search_panel is not None:
-            self._search_panel.set_status(f"Insertando {track.name[:40]}…")
+            self._search_panel.set_status(t("dialogs.transfer_report.inserting", name=track.name[:40]))
         try:
             ok, message = await self.state.add_track_to_remote(
                 self.report.destination, self.report.playlist_id, track.id
@@ -403,7 +406,7 @@ class TransferReportDialog:
         if not ok:
             if self._search_panel is not None:
                 self._search_panel.set_status(
-                    f"No se pudo insertar: {message}", kind="error"
+                    t("dialogs.transfer_report.insert_failed", error=message), kind="error"
                 )
             return
         issue.resolved = True
@@ -428,7 +431,7 @@ class TransferReportDialog:
             f"[SUCCESS] Alternativa añadida · "
             f"{issue.track.name[:36]} → {track.name[:36]}"
         )
-        notify(self.page, f"Añadida a la playlist: {track.name}")
+        notify(self.page, t("dialogs.transfer_report.added_to_playlist", name=track.name))
         self._render_report()
         try:
             self.state.notify()
@@ -443,19 +446,19 @@ class TransferReportDialog:
             stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
             path = TRANSFER_REPORTS_DIR / f"transfer_report_{stamp}.txt"
             path.write_text(report_to_text(self.report), encoding="utf-8")
-            notify(self.page, f"Reporte guardado en {path}")
+            notify(self.page, t("dialogs.transfer_report.report_saved", path=path))
         except OSError as exc:
-            notify(self.page, f"No se pudo exportar: {exc}", kind="error")
+            notify(self.page, t("dialogs.transfer_report.export_failed", error=exc), kind="error")
 
     def _on_open_playlist(self, _e=None) -> None:
         url = playlist_url(self.report.destination, self.report.playlist_id)
         if not url:
-            notify(self.page, "No hay URL disponible para esta playlist.", kind="error")
+            notify(self.page, t("dialogs.transfer_report.no_playlist_url"), kind="error")
             return
         try:
             webbrowser.open(url)
         except Exception as exc:  # pylint: disable=broad-exception-caught
-            notify(self.page, f"No se pudo abrir el navegador: {exc}", kind="error")
+            notify(self.page, t("dialogs.transfer_report.open_browser_failed", error=exc), kind="error")
 
     def _on_close(self, _e=None) -> None:
         close_dialog(self.page, self._dlg)

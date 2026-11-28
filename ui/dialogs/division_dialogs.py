@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import flet as ft
 
+from core.i18n import t, tn
 from ui.components.widgets import (
     _ghost_btn,
     _primary_btn,
@@ -73,14 +74,28 @@ class DivisionController:
             # fallback legacy mínimo — incluye Mantener orden para agrupar
             try:
                 from engine.organizer import group_tracks_stable
-                _dd = organize_dropdown([("artist","Artista"),("album","Álbum"),("name","Título"),("duration_ms","Duración"),("release_date","Fecha")], getattr(self.state, "organize_sort_key", "artist"),"Ordenar por")
+                _dd = organize_dropdown(
+                    [
+                        ("artist", t("dialogs.organize.sort_artist")),
+                        ("album", t("dialogs.organize.sort_album")),
+                        ("name", t("dialogs.organize.sort_title")),
+                        ("duration_ms", t("dialogs.organize.sort_duration")),
+                        ("release_date", t("dialogs.organize.sort_date_short")),
+                    ],
+                    getattr(self.state, "organize_sort_key", "artist"),
+                    t("dialogs.organize.sort_by_label"),
+                )
                 _ord_raw = getattr(self.state, "organize_order", "az")
                 if _ord_raw == "mantener":
                     _ord_raw = "original"
                 _orden = {"value": _ord_raw if _ord_raw in ("az","za","original") else "az"}
                 try:
                     _seg = app_segmented_toggle(
-                        [("original", "Mantener orden"), ("az", "A → Z"), ("za", "Z → A")],
+                        [
+                            ("original", t("dialogs.division.keep_order")),
+                            ("az", t("dialogs.organize.dir_az")),
+                            ("za", t("dialogs.organize.dir_za")),
+                        ],
                         _orden["value"],
                         on_change=lambda e: _orden.__setitem__(
                             "value",
@@ -92,7 +107,18 @@ class DivisionController:
                         expand=True,
                     )
                 except Exception:
-                    _seg = ft.Dropdown(value=_orden["value"], width=240, bgcolor=BG_INPUT, border=input_border(), options=[ft.dropdown.Option("original","Mantener orden"), ft.dropdown.Option("az","A → Z"), ft.dropdown.Option("za","Z → A")], on_select=lambda e: _orden.__setitem__("value", e.control.value))
+                    _seg = ft.Dropdown(
+                        value=_orden["value"],
+                        width=240,
+                        bgcolor=BG_INPUT,
+                        border=input_border(),
+                        options=[
+                            ft.dropdown.Option("original", t("dialogs.division.keep_order")),
+                            ft.dropdown.Option("az", t("dialogs.organize.dir_az")),
+                            ft.dropdown.Option("za", t("dialogs.organize.dir_za")),
+                        ],
+                        on_select=lambda e: _orden.__setitem__("value", e.control.value),
+                    )
                 def _ap(_e):
                     # persist fallback también
                     try:
@@ -117,13 +143,13 @@ class DivisionController:
                 _has = bool(getattr(self.state, "show_dual", False) or getattr(self.state, "segments", {}) or (getattr(self.state, "source_tracks", None) and self.state.tracks != self.state.source_tracks))
                 _acts: list[ft.Control] = []
                 if _has:
-                    _acts.append(dialog_action("Limpiar", _cl, kind="danger"))
+                    _acts.append(dialog_action(t("dialogs.organize.clear_btn"), _cl, kind="danger"))
                 _acts += [
-                    _ghost_btn("Cancelar", None, lambda _: self._close_dlg(dlg), height=36),
-                    _primary_btn("Aplicar", None, _ap, height=36),
+                    _ghost_btn(t("dialogs.common.cancel"), None, lambda _: self._close_dlg(dlg), height=36),
+                    _primary_btn(t("dialogs.common.apply"), None, _ap, height=36),
                 ]
                 dlg = app_dialog(
-                    "Organizar",
+                    t("dialogs.organize.title"),
                     ft.Container(
                         content=ft.Column([_dd, _seg], tight=True, spacing=SPACE_3),
                         min_width=280,
@@ -154,17 +180,26 @@ class DivisionController:
             show_group_dialog(self.page, self.state)
         except Exception as exc:
             try:
-                _dd=organize_dropdown([("artist","Artista"),("album","Álbum"),("genre","Género"),("name","Título")],"artist","Dividir por")
+                _dd = organize_dropdown(
+                    [
+                        ("artist", t("dialogs.organize.sort_artist")),
+                        ("album", t("dialogs.organize.sort_album")),
+                        ("genre", t("dialogs.division.crit_genre")),
+                        ("name", t("dialogs.organize.sort_title")),
+                    ],
+                    "artist",
+                    t("dialogs.division.split_by_label"),
+                )
                 def _ap(_e): self.state.organize_split(_dd.value, scope="all"); self._close_dlg(dlg)
                 def _cl(_e): self.state.clear_split(); self._close_dlg(dlg)
                 acts=[]
-                if bool(self.state.segments): acts.append(dialog_action("Limpiar División",_cl,kind="danger"))
+                if bool(self.state.segments): acts.append(dialog_action(t("dialogs.organize.clear_split_btn"), _cl, kind="danger"))
                 acts += [
-                    _ghost_btn("Cancelar", None, lambda _: self._close_dlg(dlg), height=36),
-                    _primary_btn("Dividir", None, _ap, height=36),
+                    _ghost_btn(t("dialogs.common.cancel"), None, lambda _: self._close_dlg(dlg), height=36),
+                    _primary_btn(t("dialogs.organize.split_btn"), None, _ap, height=36),
                 ]
                 dlg = app_dialog(
-                    "Dividir",
+                    t("dialogs.organize.split_title"),
                     ft.Container(
                         content=ft.Column([_dd], tight=True, spacing=SPACE_3),
                         min_width=280,
@@ -182,14 +217,18 @@ class DivisionController:
     def _partition_btn_label(self) -> str:
         s = self.state
         if not s.segments:
-            return "Todos"
+            return t("dialogs.division.all")
         total = len(s.segments)
         active = s.active_segment_keys
         if active is None or len(active) == total or len(active) == 0:
-            return f"Todos ({total})"
+            return t("dialogs.division.all_count", total=total)
         if len(active) == 1:
             return next(iter(active))
-        return f"{len(active)} seleccionados"
+        return tn(
+            "dialogs.division.selected_count.one",
+            "dialogs.division.selected_count.other",
+            len(active),
+        )
 
     def _refresh_division_popup(self) -> None:
         """Popup dinámico 2..5 divisiones — texto del botón = activa."""
@@ -227,13 +266,13 @@ class DivisionController:
     def _open_partition_picker(self) -> None:
         s = self.state
         if not s.segments:
-            self._snack("No hay divisiones — divide primero por Artista/Álbum/Género/Título", error=True)
+            self._snack(t("dialogs.division.no_divisions_split_first"), error=True)
             return
         all_keys = list(s.segments.keys())  # orden 1ª aparición O(n) §12
         # estado local mutable — §7 División activa vs seleccionadas para transferir
         selected: set[str] = set(s.active_segment_keys) if s.active_segment_keys is not None else set(s.segments.keys())
 
-        search_field = app_text_field(hint_text="Buscar división…", prefix_icon=PIcons.MAGNIFYING_GLASS, height=36, content_padding=ft.Padding.symmetric(horizontal=10, vertical=6))
+        search_field = app_text_field(hint_text=t("dialogs.division.search_division_hint"), prefix_icon=PIcons.MAGNIFYING_GLASS, height=36, content_padding=ft.Padding.symmetric(horizontal=10, vertical=6))
         list_view = ft.ListView(spacing=SPACE_1, padding=ft.Padding.all(4), expand=True)
 
         def _rebuild(filter_q: str = ""):
@@ -294,7 +333,7 @@ class DivisionController:
             _rebuild(search_field.value or "")
 
         dlg = app_dialog(
-            "Filtrar divisiones",
+            t("dialogs.division.filter_title"),
             ft.Container(
                 content=ft.Column([
                     search_field,
@@ -305,10 +344,10 @@ class DivisionController:
                 max_width=420,
             ),
             [
-                _ghost_btn("Seleccionar todos", None, _select_all, height=36),
-                _ghost_btn("Limpiar", None, _clear, height=36),
-                _ghost_btn("Cancelar", None, lambda _: self._close_dlg(dlg_ref.get("dlg")), height=36),
-                _primary_btn("Aplicar", None, _apply, height=36),
+                _ghost_btn(t("dialogs.division.select_all_btn"), None, _select_all, height=36),
+                _ghost_btn(t("dialogs.organize.clear_btn"), None, _clear, height=36),
+                _ghost_btn(t("dialogs.common.cancel"), None, lambda _: self._close_dlg(dlg_ref.get("dlg")), height=36),
+                _primary_btn(t("dialogs.common.apply"), None, _apply, height=36),
             ],
             width=None, bgcolor=BG_SURFACE, radius=RADIUS_SM,
         )
@@ -319,13 +358,13 @@ class DivisionController:
         """Editar división §4 — nombre editable, criterio artista/álbum/canción (canción default), quitar/agregar expand full."""
         s = self.state
         if not s.segments:
-            self._snack("No hay divisiones para editar — divide primero", error=True)
+            self._snack(t("dialogs.division.no_divisions_edit"), error=True)
             return
         active = s.active_segment_key or next(iter(s.segments.keys()))
         src_tracks = getattr(s, "source_tracks", s.tracks) or s.tracks
         div_tracks = s.segments.get(active, [])
         # nombre editable de la división (playlist derivada)
-        name_field = app_text_field(value=active, label="Nombre división", hint_text=active, height=36, content_padding=ft.Padding.symmetric(horizontal=8, vertical=4))
+        name_field = app_text_field(value=active, label=t("dialogs.division.division_name_label"), hint_text=active, height=36, content_padding=ft.Padding.symmetric(horizontal=8, vertical=4))
         def _on_name(e):
             nonlocal active
             new = (e.control.value or "").strip()
@@ -349,8 +388,8 @@ class DivisionController:
         # listas buscables
         left_sel: set[str] = set()
         right_sel: set[str] = set()
-        left_search = app_text_field(hint_text="Buscar en ORIGINAL…", prefix_icon=PIcons.MAGNIFYING_GLASS, expand=True, height=32, content_padding=ft.Padding.symmetric(horizontal=8, vertical=4))
-        right_search = app_text_field(hint_text="Buscar en División…", prefix_icon=PIcons.MAGNIFYING_GLASS, expand=True, height=32, content_padding=ft.Padding.symmetric(horizontal=8, vertical=4))
+        left_search = app_text_field(hint_text=t("dialogs.division.search_original_hint"), prefix_icon=PIcons.MAGNIFYING_GLASS, expand=True, height=32, content_padding=ft.Padding.symmetric(horizontal=8, vertical=4))
+        right_search = app_text_field(hint_text=t("dialogs.division.search_in_division_hint"), prefix_icon=PIcons.MAGNIFYING_GLASS, expand=True, height=32, content_padding=ft.Padding.symmetric(horizontal=8, vertical=4))
         left_lv = ft.ListView(spacing=SPACE_1, padding=ft.Padding.all(6), expand=True)
         right_lv = ft.ListView(spacing=SPACE_1, padding=ft.Padding.all(6), expand=True)
         left_limit = ft.Text("", size=FS_META, color=TEXT_MUTED, font_family=FONT_TEXT)
@@ -446,20 +485,20 @@ class DivisionController:
         # IconButton + ContextMenu a la IZQUIERDA de cada buscador, icono cambia según criterio.
         add_icon_ctrl = app_icon(PIcons.MUSIC_NOTE, size=16, color=ACCENT)
         add_popup = ft.PopupMenuButton(
-            content=add_icon_ctrl, tooltip="Añadir por",
+            content=add_icon_ctrl, tooltip=t("dialogs.division.add_by_tooltip"),
             items=[
-                ft.PopupMenuItem(content=ft.Row([app_icon(PIcons.USER, size=15, color=TEXT_PRIMARY), ft.Text("Artista", font_family=FONT_TEXT, size=12)], spacing=SPACE_2), on_click=lambda _: _set_add_crit("artist")),
-                ft.PopupMenuItem(content=ft.Row([app_icon(PIcons.DISC, size=15, color=TEXT_PRIMARY), ft.Text("Álbum", font_family=FONT_TEXT, size=12)], spacing=SPACE_2), on_click=lambda _: _set_add_crit("album")),
-                ft.PopupMenuItem(content=ft.Row([app_icon(PIcons.MUSIC_NOTE, size=15, color=TEXT_PRIMARY), ft.Text("Canción", font_family=FONT_TEXT, size=12)], spacing=SPACE_2), on_click=lambda _: _set_add_crit("song")),
+                ft.PopupMenuItem(content=ft.Row([app_icon(PIcons.USER, size=15, color=TEXT_PRIMARY), ft.Text(t("dialogs.organize.sort_artist"), font_family=FONT_TEXT, size=12)], spacing=SPACE_2), on_click=lambda _: _set_add_crit("artist")),
+                ft.PopupMenuItem(content=ft.Row([app_icon(PIcons.DISC, size=15, color=TEXT_PRIMARY), ft.Text(t("dialogs.organize.sort_album"), font_family=FONT_TEXT, size=12)], spacing=SPACE_2), on_click=lambda _: _set_add_crit("album")),
+                ft.PopupMenuItem(content=ft.Row([app_icon(PIcons.MUSIC_NOTE, size=15, color=TEXT_PRIMARY), ft.Text(t("dialogs.division.crit_song"), font_family=FONT_TEXT, size=12)], spacing=SPACE_2), on_click=lambda _: _set_add_crit("song")),
             ],
         )
         remove_icon_ctrl = app_icon(PIcons.MUSIC_NOTE, size=16, color=WARNING)
         remove_popup = ft.PopupMenuButton(
-            content=remove_icon_ctrl, tooltip="Eliminar por",
+            content=remove_icon_ctrl, tooltip=t("dialogs.division.remove_by_tooltip"),
             items=[
-                ft.PopupMenuItem(content=ft.Row([app_icon(PIcons.USER, size=15, color=TEXT_PRIMARY), ft.Text("Artista", font_family=FONT_TEXT, size=12)], spacing=SPACE_2), on_click=lambda _: _set_remove_crit("artist")),
-                ft.PopupMenuItem(content=ft.Row([app_icon(PIcons.DISC, size=15, color=TEXT_PRIMARY), ft.Text("Álbum", font_family=FONT_TEXT, size=12)], spacing=SPACE_2), on_click=lambda _: _set_remove_crit("album")),
-                ft.PopupMenuItem(content=ft.Row([app_icon(PIcons.MUSIC_NOTE, size=15, color=TEXT_PRIMARY), ft.Text("Canción", font_family=FONT_TEXT, size=12)], spacing=SPACE_2), on_click=lambda _: _set_remove_crit("song")),
+                ft.PopupMenuItem(content=ft.Row([app_icon(PIcons.USER, size=15, color=TEXT_PRIMARY), ft.Text(t("dialogs.organize.sort_artist"), font_family=FONT_TEXT, size=12)], spacing=SPACE_2), on_click=lambda _: _set_remove_crit("artist")),
+                ft.PopupMenuItem(content=ft.Row([app_icon(PIcons.DISC, size=15, color=TEXT_PRIMARY), ft.Text(t("dialogs.organize.sort_album"), font_family=FONT_TEXT, size=12)], spacing=SPACE_2), on_click=lambda _: _set_remove_crit("album")),
+                ft.PopupMenuItem(content=ft.Row([app_icon(PIcons.MUSIC_NOTE, size=15, color=TEXT_PRIMARY), ft.Text(t("dialogs.division.crit_song"), font_family=FONT_TEXT, size=12)], spacing=SPACE_2), on_click=lambda _: _set_remove_crit("song")),
             ],
         )
         def _set_add_crit(v: str):
@@ -539,22 +578,22 @@ class DivisionController:
 
         dlg_ref: dict = {}
         dlg = app_dialog(
-            f"Editar división — {active}",
+            t("dialogs.division.edit_title", name=active),
             ft.Container(
                 content=ft.Column([
                     name_field,
                     ft.Row([
-                        ft.Column([ft.Row([add_popup, left_search], spacing=SPACE_1, vertical_alignment=ft.CrossAxisAlignment.CENTER), left_limit, ft.Container(content=left_lv, bgcolor=BG_INSET, border=ft.Border.all(1, BORDER_CONTROL), border_radius=RADIUS_SHARP, shadow=paper_shadow(), min_height=200, max_height=320, min_width=240), _primary_btn("Agregar →", PIcons.ARROW_RIGHT, _add_to_division, height=36)], spacing=SPACE_2, expand=True),
-                        ft.Column([ft.Row([remove_popup, right_search], spacing=SPACE_1, vertical_alignment=ft.CrossAxisAlignment.CENTER), right_limit, ft.Container(content=right_lv, bgcolor=BG_INSET, border=ft.Border.all(1, BORDER_CONTROL), border_radius=RADIUS_SHARP, shadow=paper_shadow(), min_height=200, max_height=320, min_width=240), dialog_action("← Quitar", _remove_from_division, kind="danger", icon=PIcons.ARROW_LEFT)], spacing=SPACE_2, expand=True),
+                        ft.Column([ft.Row([add_popup, left_search], spacing=SPACE_1, vertical_alignment=ft.CrossAxisAlignment.CENTER), left_limit, ft.Container(content=left_lv, bgcolor=BG_INSET, border=ft.Border.all(1, BORDER_CONTROL), border_radius=RADIUS_SHARP, shadow=paper_shadow(), min_height=200, max_height=320, min_width=240), _primary_btn(t("dialogs.division.add_btn"), PIcons.ARROW_RIGHT, _add_to_division, height=36)], spacing=SPACE_2, expand=True),
+                        ft.Column([ft.Row([remove_popup, right_search], spacing=SPACE_1, vertical_alignment=ft.CrossAxisAlignment.CENTER), right_limit, ft.Container(content=right_lv, bgcolor=BG_INSET, border=ft.Border.all(1, BORDER_CONTROL), border_radius=RADIUS_SHARP, shadow=paper_shadow(), min_height=200, max_height=320, min_width=240), dialog_action(t("dialogs.division.remove_btn"), _remove_from_division, kind="danger", icon=PIcons.ARROW_LEFT)], spacing=SPACE_2, expand=True),
                     ], spacing=SPACE_3, vertical_alignment=ft.CrossAxisAlignment.START),
                 ], tight=True, spacing=SPACE_2),
                 min_width=520,
                 max_width=820,
             ),
             [
-                _ghost_btn("Cerrar", None, _close_edit, height=36),
-                _ghost_btn("Revertir", None, _revert_edit, height=36),
-                _primary_btn("Aplicar", None, _apply_edit, height=36),
+                _ghost_btn(t("dialogs.common.close"), None, _close_edit, height=36),
+                _ghost_btn(t("dialogs.division.revert_btn"), None, _revert_edit, height=36),
+                _primary_btn(t("dialogs.common.apply"), None, _apply_edit, height=36),
             ],
             width=None, bgcolor=BG_SURFACE, radius=RADIUS_SM,
         )

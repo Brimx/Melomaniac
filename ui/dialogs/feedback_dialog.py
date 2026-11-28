@@ -18,6 +18,7 @@ from core.config import (
     FEEDBACK_MIN_MESSAGE_CHARS,
     REPO_DISCUSSIONS_URL,
 )
+from core.i18n import t
 from services.feedback_client import (
     FEEDBACK_TYPES,
     FEEDBACK_TYPE_LABELS,
@@ -151,7 +152,7 @@ def open_feedback_dialog(
 
     for key in FEEDBACK_TYPES:
         lbl = app_text(
-            FEEDBACK_TYPE_LABELS[key],
+            t(f"dialogs.feedback.type_{key}"),
             size=FS_SM,
             color=TEXT_MUTED,
             font_family=FONT_HEADLINE,
@@ -176,20 +177,15 @@ def open_feedback_dialog(
     )
 
     msg_field = app_text_field(
-        label="Describe qué pasó o qué propones",
-        hint_text=(
-            "Primera línea = título breve del reporte.\n"
-            "Puedes añadir opcionalmente:\n"
-            "Esperaba: ...\n"
-            "Pasos: ..."
-        ),
+        label=t("dialogs.feedback.msg_label"),
+        hint_text=t("dialogs.feedback.msg_hint"),
         multiline=True,
         min_lines=4,
         max_lines=7,
     )
 
     counter_text = app_text(
-        f"0 / {FEEDBACK_MAX_MESSAGE_CHARS} (mín. {FEEDBACK_MIN_MESSAGE_CHARS})",
+        t("dialogs.feedback.counter", current=0, max=FEEDBACK_MAX_MESSAGE_CHARS, min=FEEDBACK_MIN_MESSAGE_CHARS),
         size=FS_META,
         color=TEXT_MUTED,
         font_family=mono_family("light"),
@@ -197,7 +193,7 @@ def open_feedback_dialog(
 
     # ── Consentimiento y previsualización editable ─────────────────────
     include_ctx_cb = ft.Checkbox(
-        label="Adjuntar diagnóstico técnico (entorno y log reciente)",
+        label=t("dialogs.feedback.include_diag_label"),
         value=False,
         active_color=ACCENT,
         label_style=ft.TextStyle(color=TEXT_PRIMARY, size=FS_SM, font_family=FONT_TEXT),
@@ -211,16 +207,16 @@ def open_feedback_dialog(
     )
 
     last_action_field = app_text_field(
-        label="Última acción (editable)",
+        label=t("dialogs.feedback.last_action_label"),
         value=ctx.ultima_accion,
         text_size=FS_META,
         text_style=ft.TextStyle(font_family=mono_family("light"), color=TEXT_PRIMARY, size=FS_META),
     )
 
     log_preview_field = app_text_field(
-        label="Log reciente redactado (editable)",
+        label=t("dialogs.feedback.log_preview_label"),
         value=ctx.log_tail,
-        hint_text="Sin líneas recientes en el log.",
+        hint_text=t("dialogs.feedback.log_preview_hint"),
         multiline=True,
         min_lines=3,
         max_lines=5,
@@ -240,9 +236,7 @@ def open_feedback_dialog(
                 last_action_field,
                 log_preview_field,
                 app_text(
-                    "Privacidad: tokens, cookies, rutas de usuario y correos se ocultan "
-                    "automáticamente. El log reciente puede contener nombres de pistas o "
-                    "playlists; revísalo en esta previsualización antes de enviarlo.",
+                    t("dialogs.feedback.privacy_note"),
                     size=FS_META,
                     color=TEXT_MUTED,
                 ),
@@ -258,7 +252,7 @@ def open_feedback_dialog(
             controls=[
                 app_icon(PIcons.CARET_RIGHT, size=14, color=TEXT_MUTED),
                 app_text(
-                    "Previsualizar / editar diagnóstico",
+                    t("dialogs.feedback.preview_diag_btn"),
                     size=FS_META,
                     color=TEXT_MUTED,
                     font_family=FONT_HEADLINE,
@@ -319,7 +313,7 @@ def open_feedback_dialog(
             if issue_url:
                 controls.append(
                     _ghost_btn(
-                        "Ver issue",
+                        t("dialogs.feedback.view_issue_btn"),
                         PIcons.ARROW_SQUARE_OUT,
                         lambda _e, u=issue_url: open_external(page, u),
                         height=30,
@@ -346,16 +340,16 @@ def open_feedback_dialog(
             sent_ok[0] = True
             num_str = f" #{res.issue_number}" if res.issue_number is not None else ""
             if res.duplicate:
-                msg_ok = f"Este reporte ya existía (Issue{num_str})."
+                msg_ok = t("dialogs.feedback.duplicate_issue", issue=num_str)
             else:
-                msg_ok = f"¡Gracias! Reporte registrado (Issue{num_str})."
+                msg_ok = t("dialogs.feedback.success_issue", issue=num_str)
             _set_status("success", msg_ok, issue_url=res.issue_url)
-            set_button_text(submit_btn, "Enviado", icon=PIcons.CHECK)
+            set_button_text(submit_btn, t("dialogs.feedback.sent_btn"), icon=PIcons.CHECK)
             submit_btn.disabled = True
             safe_update(submit_btn)
         else:
-            _set_status("error", res.error or "No se pudo enviar el reporte.")
-            set_button_text(submit_btn, "Reintentar", icon=PIcons.ARROWS_CLOCKWISE)
+            _set_status("error", res.error or t("dialogs.feedback.send_error"))
+            set_button_text(submit_btn, t("dialogs.feedback.retry_btn"), icon=PIcons.ARROWS_CLOCKWISE)
             submit_btn.disabled = False
             safe_update(submit_btn)
 
@@ -368,8 +362,11 @@ def open_feedback_dialog(
             col = WARNING
         else:
             col = TEXT_MUTED
-        counter_text.value = (
-            f"{length} / {FEEDBACK_MAX_MESSAGE_CHARS} (mín. {FEEDBACK_MIN_MESSAGE_CHARS})"
+        counter_text.value = t(
+            "dialogs.feedback.counter",
+            current=length,
+            max=FEEDBACK_MAX_MESSAGE_CHARS,
+            min=FEEDBACK_MIN_MESSAGE_CHARS,
         )
         counter_text.color = col
         safe_update(counter_text)
@@ -413,9 +410,9 @@ def open_feedback_dialog(
             try:
                 clip = _ensure_clipboard(page)
                 await clip.set(report_text)
-                notify(page, "Informe copiado al portapapeles.", kind="success")
+                notify(page, t("dialogs.feedback.copied_notice"), kind="success")
             except Exception as exc:
-                notify(page, f"No se pudo copiar al portapapeles: {exc}", kind="error")
+                notify(page, t("dialogs.feedback.copy_failed", error=exc), kind="error")
 
         spawn_task(_copy())
 
@@ -432,12 +429,12 @@ def open_feedback_dialog(
         open_external(page, REPO_DISCUSSIONS_URL)
 
     open_gh_btn = _ghost_btn(
-        "Abrir en GitHub",
+        t("dialogs.feedback.open_github_btn"),
         PIcons.ARROW_SQUARE_OUT,
         _on_open_github_issue,
         height=32,
     )
-    open_gh_btn.tooltip = "Abre un borrador de issue público en GitHub en tu navegador"
+    open_gh_btn.tooltip = t("dialogs.feedback.open_github_tooltip")
 
     fallback_bar = ft.Container(
         bgcolor=BG_LIST,
@@ -447,16 +444,16 @@ def open_feedback_dialog(
         content=ft.Column(
             controls=[
                 app_text(
-                    "Alternativas manuales (sin depender del servidor; «Abrir en GitHub» abre un borrador público):",
+                    t("dialogs.feedback.manual_alternatives"),
                     size=FS_META,
                     color=TEXT_MUTED,
                 ),
                 ft.Row(
                     controls=[
-                        _ghost_btn("Copiar informe", PIcons.EXPORT, _on_copy_report, height=32),
+                        _ghost_btn(t("dialogs.feedback.copy_report_btn"), PIcons.EXPORT, _on_copy_report, height=32),
                         open_gh_btn,
                         _ghost_btn(
-                            "Discussions",
+                            t("dialogs.feedback.discussions_btn"),
                             PIcons.GLOBE,
                             _on_open_discussions,
                             height=32,
@@ -491,13 +488,13 @@ def open_feedback_dialog(
         if len(raw_msg) < FEEDBACK_MIN_MESSAGE_CHARS:
             _set_status(
                 "error",
-                f"Escribe al menos {FEEDBACK_MIN_MESSAGE_CHARS} caracteres para enviar el reporte.",
+                t("dialogs.feedback.min_chars_error", min=FEEDBACK_MIN_MESSAGE_CHARS),
             )
             return
         if len(raw_msg) > FEEDBACK_MAX_MESSAGE_CHARS:
             _set_status(
                 "error",
-                f"El mensaje excede el límite de {FEEDBACK_MAX_MESSAGE_CHARS} caracteres.",
+                t("dialogs.feedback.max_chars_error", max=FEEDBACK_MAX_MESSAGE_CHARS),
             )
             return
 
@@ -505,9 +502,9 @@ def open_feedback_dialog(
         _set_page_attr(page, "_feedback_last_result", None)
         _set_page_attr(page, "_feedback_result_pending", False)
         submit_btn.disabled = True
-        set_button_text(submit_btn, "Enviando…")
+        set_button_text(submit_btn, t("dialogs.feedback.sending_btn"))
         safe_update(submit_btn)
-        _set_status("loading", "Completando verificación y enviando reporte…")
+        _set_status("loading", t("dialogs.feedback.sending_status"))
 
         tipo_snap = selected_tipo[0]
         include_snap = bool(include_ctx_cb.value)
@@ -542,19 +539,19 @@ def open_feedback_dialog(
         spawn_task(_send())
 
     submit_btn = _primary_btn(
-        "Enviar reporte",
+        t("dialogs.feedback.submit_btn"),
         PIcons.CHECK,
         _on_submit,
         height=36,
     )
-    close_btn = dialog_action("Cerrar", _on_close, kind="muted")
+    close_btn = dialog_action(t("dialogs.common.close"), _on_close, kind="muted")
 
     # Restaurar estado si ya hay un envío en curso o un resultado pendiente
     _set_page_attr(page, "_feedback_on_done", _apply_result)
     if bool(getattr(page, "_feedback_sending", False)):
         submit_btn.disabled = True
-        set_button_text(submit_btn, "Enviando…")
-        _set_status("loading", "Completando verificación y enviando reporte…")
+        set_button_text(submit_btn, t("dialogs.feedback.sending_btn"))
+        _set_status("loading", t("dialogs.feedback.sending_status"))
     elif bool(getattr(page, "_feedback_result_pending", False)):
         pending_res = getattr(page, "_feedback_last_result", None)
         _set_page_attr(page, "_feedback_result_pending", False)
@@ -565,8 +562,7 @@ def open_feedback_dialog(
     body_col = ft.Column(
         controls=[
             app_text(
-                "Si envías el reporte, el mensaje se publicará en un issue de GitHub. "
-                "El diagnóstico solo se adjunta si lo activas.",
+                t("dialogs.feedback.intro_note"),
                 size=FS_SM,
                 color=TEXT_MUTED,
             ),
@@ -575,7 +571,7 @@ def open_feedback_dialog(
             ft.Row(
                 controls=[
                     app_text(
-                        "Primera línea = título. Bloques opcionales: «Esperaba:» y «Pasos:».",
+                        t("dialogs.feedback.format_hint"),
                         size=FS_META,
                         color=TEXT_MUTED,
                         expand=True,
@@ -604,7 +600,7 @@ def open_feedback_dialog(
     )
 
     dlg = app_dialog(
-        title="Enviar feedback (F2)",
+        title=t("dialogs.feedback.title"),
         content=body_wrap,
         actions=[close_btn, submit_btn],
         width=_DIALOG_WIDTH,
