@@ -79,6 +79,8 @@ from ui.theme.tokens import (
     CHIP_BG,
     DECOR_LINE,
     FS_META,
+    MOTION_ENTER_MS,
+    MOTION_EXIT_MS,
     MOTION_HOVER_MS,
     MOTION_PANEL_MS,
     PLAYER_PROGRESS_ANIM_MS,
@@ -312,6 +314,8 @@ class NowPlayingScene(ft.Container):
         self._disposed = False
         self._open_gen = 0
         self._amb_gen = 0
+        self._right_gen = 0
+        self._tab_gen = 0
         self._amb_phase = False
         self._amb_cycling = False
         self._last_cover_url: str | None = None
@@ -636,7 +640,12 @@ class NowPlayingScene(ft.Container):
         self._letra_view.visible = (self._active_tab == _TAB_LETRA)
 
         self._right_col = ft.Container(
-            width=_RIGHT_COL_W,
+            width=0,
+            visible=False,
+            opacity=0.0,
+            clip_behavior=ft.ClipBehavior.HARD_EDGE,
+            animate_size=ft.Animation(MOTION_PANEL_MS, ft.AnimationCurve.EASE_IN_OUT),
+            animate_opacity=ft.Animation(MOTION_ENTER_MS, ft.AnimationCurve.EASE_OUT),
             padding=ft.Padding.symmetric(vertical=24),
             content=ft.Column(
                 controls=[
@@ -677,7 +686,15 @@ class NowPlayingScene(ft.Container):
                 alignment=ft.MainAxisAlignment.CENTER,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
+            # Movimiento perceptible al abrir/cerrar: el fondo hace fundido y
+            # el contenido entra con escala + desplazamiento corto (Tier A).
+            offset=ft.Offset(0, 0),
+            scale=ft.Scale(scale_x=1.0, scale_y=1.0),
+            animate_opacity=ft.Animation(MOTION_ENTER_MS, ft.AnimationCurve.EASE_OUT),
+            animate_offset=ft.Animation(MOTION_PANEL_MS, ft.AnimationCurve.EASE_IN_OUT),
+            animate_scale=ft.Animation(MOTION_PANEL_MS, ft.AnimationCurve.EASE_IN_OUT),
         )
+        self._body = body
 
         self._ascii_txt = app_text(
             "",
@@ -801,11 +818,19 @@ class NowPlayingScene(ft.Container):
             overlay.append(self)
 
         reduce = self._reduce_motion_setting
-        self.animate_opacity = None if reduce else ft.Animation(MOTION_PANEL_MS, ft.AnimationCurve.EASE_IN_OUT)
+        self.animate_opacity = None if reduce else ft.Animation(MOTION_ENTER_MS, ft.AnimationCurve.EASE_OUT)
+        self._set_body_motion(None if reduce else MOTION_PANEL_MS)
         self.visible = True
         self.opacity = 1.0 if reduce else 0.0
+        if reduce:
+            self._reset_body_motion()
+        else:
+            self._body.opacity = 0.0
+            self._body.offset = ft.Offset(0, 0.02)
+            self._body.scale = ft.Scale(scale_x=0.985, scale_y=0.985)
         self.refresh()
         self._apply_right_panel()
+        self._apply_tab_styles()
         self._letra_view.set_active_visibility(self._active_tab == _TAB_LETRA)
         self._safe_page_update()
 
@@ -828,8 +853,28 @@ class NowPlayingScene(ft.Container):
         if gen != self._open_gen or not self._is_open:
             return
         self.opacity = 1.0
+        self._reset_body_motion()
         self._sync_motion_state()
         self._safe_update()
+
+    def _set_body_motion(self, duration_ms: int | None) -> None:
+        """Ajusta las animaciones del contenido (apertura más larga que cierre)."""
+        if duration_ms is None:
+            self._body.animate_opacity = None
+            self._body.animate_offset = None
+            self._body.animate_scale = None
+            return
+        self._body.animate_opacity = ft.Animation(
+            min(duration_ms, MOTION_ENTER_MS), ft.AnimationCurve.EASE_OUT
+        )
+        anim = ft.Animation(duration_ms, ft.AnimationCurve.EASE_IN_OUT)
+        self._body.animate_offset = anim
+        self._body.animate_scale = anim
+
+    def _reset_body_motion(self) -> None:
+        self._body.opacity = 1.0
+        self._body.offset = ft.Offset(0, 0)
+        self._body.scale = ft.Scale(scale_x=1.0, scale_y=1.0)
 
     def close(self) -> None:
         if not self._is_open:
@@ -841,7 +886,15 @@ class NowPlayingScene(ft.Container):
         self._sync_motion_state()
 
         reduce = bool(_read_setting("get_reduce_motion", "reduce_motion", False))
+        self.animate_opacity = None if reduce else ft.Animation(
+            MOTION_EXIT_MS, ft.AnimationCurve.EASE_IN_OUT
+        )
+        self._set_body_motion(None if reduce else MOTION_EXIT_MS)
         self.opacity = 0.0
+        if not reduce:
+            self._body.opacity = 0.0
+            self._body.offset = ft.Offset(0, 0.012)
+            self._body.scale = ft.Scale(scale_x=0.99, scale_y=0.99)
         self._safe_update()
         if reduce:
             self.visible = False
@@ -850,15 +903,15 @@ class NowPlayingScene(ft.Container):
         run_task = getattr(self._page_ref, "run_task", None)
         if callable(run_task):
             try:
-                run_task(self._hide_after_close, gen)
+                run_task(self._hide_after_close, gen, MOTION_EXIT_MS)
                 return
             except Exception:
                 pass
         self.visible = False
         self._safe_update()
 
-    async def _hide_after_close(self, gen: int) -> None:
-        await asyncio.sleep(MOTION_PANEL_MS / 1000)
+    async def _hide_after_close(self, gen: int, delay_ms: int = MOTION_PANEL_MS) -> None:
+        await asyncio.sleep(delay_ms / 1000)
         if gen != self._open_gen or self._is_open:
             return
         self.visible = False
@@ -938,14 +991,86 @@ class NowPlayingScene(ft.Container):
         self._apply_right_panel()
 
     def _apply_right_panel(self) -> None:
-        self._right_col.visible = self._show_right_setting
-        active = self._show_right_setting
-        self._right_toggle_btn.icon_text.color = ACCENT if active else TEXT_MUTED
+        """Muestra u oculta el panel derecho (Letra/Cola) con barrido de ancho.
+
+        Igual que la cola de la barra: se monta en ancho 0 y se revela en el
+        frame siguiente para que el motor interpole 0 → ``_RIGHT_COL_W``.
+        """
+        show = self._show_right_setting
+        reduce = self._reduce_motion_setting
+        col = self._right_col
+        self._right_gen += 1
+        gen = self._right_gen
+
+        self._right_toggle_btn.icon_text.color = ACCENT if show else TEXT_MUTED
         self._right_toggle_btn.icon_text.font_family = (
-            FONT_PHOSPHOR_FILL if active else FONT_PHOSPHOR
+            FONT_PHOSPHOR_FILL if show else FONT_PHOSPHOR
         )
-        safe_update(self._right_col)
         safe_update(self._right_toggle_btn)
+
+        col.animate_size = None if reduce else ft.Animation(
+            MOTION_PANEL_MS, ft.AnimationCurve.EASE_IN_OUT
+        )
+        col.animate_opacity = None if reduce else ft.Animation(
+            MOTION_ENTER_MS, ft.AnimationCurve.EASE_OUT
+        )
+
+        if show:
+            if col.visible and col.width == _RIGHT_COL_W:
+                return
+            col.width = _RIGHT_COL_W if reduce else 0
+            col.opacity = 1.0 if reduce else 0.0
+            col.visible = True
+            safe_update(col)
+            if reduce:
+                return
+            run_task = getattr(self._page_ref, "run_task", None)
+            if callable(run_task):
+                try:
+                    run_task(self._reveal_right_panel, gen)
+                    return
+                except Exception:
+                    pass
+            self._reveal_right_panel_now()
+            return
+
+        if not col.visible:
+            return
+        col.width = 0
+        col.opacity = 0.0
+        safe_update(col)
+        if reduce:
+            self._hide_right_panel_now()
+            return
+        run_task = getattr(self._page_ref, "run_task", None)
+        if callable(run_task):
+            try:
+                run_task(self._finish_right_panel_close, gen)
+                return
+            except Exception:
+                pass
+        self._hide_right_panel_now()
+
+    def _reveal_right_panel_now(self) -> None:
+        self._right_col.width = _RIGHT_COL_W
+        self._right_col.opacity = 1.0
+        safe_update(self._right_col)
+
+    async def _reveal_right_panel(self, gen: int) -> None:
+        await asyncio.sleep(0.03)
+        if gen != self._right_gen or not self._show_right_setting:
+            return
+        self._reveal_right_panel_now()
+
+    def _hide_right_panel_now(self) -> None:
+        self._right_col.visible = False
+        safe_update(self._right_col)
+
+    async def _finish_right_panel_close(self, gen: int) -> None:
+        await asyncio.sleep(MOTION_PANEL_MS / 1000)
+        if gen != self._right_gen or self._show_right_setting:
+            return
+        self._hide_right_panel_now()
 
     def _apply_ambient_pair(self, pair: tuple[str, str] | None) -> None:
         self._amb_active_pair = pair
@@ -1048,18 +1173,77 @@ class NowPlayingScene(ft.Container):
 
     def _apply_tab_styles(self) -> None:
         self._tab_bar.content = tab_underline(self._tab_items, self._active_tab, self.set_tab)
-        self._cola_view.visible = self._active_tab == _TAB_COLA
-        self._letra_view.visible = self._active_tab == _TAB_LETRA
+        show_cola = self._active_tab == _TAB_COLA
+        self._cola_view.visible = show_cola
+        self._cola_view.opacity = 1.0 if show_cola else 0.0
+        self._letra_view.visible = not show_cola
+        self._letra_view.opacity = 0.0 if show_cola else 1.0
 
     def set_tab(self, tab: str) -> None:
         normalized = str(tab or _TAB_LETRA).lower()
         if normalized not in _VALID_TABS:
             normalized = _TAB_LETRA
+        if normalized == self._active_tab:
+            return
         self._active_tab = normalized
         _save_queue_prefs(tab=normalized)
-        self._apply_tab_styles()
+        self._tab_bar.content = tab_underline(self._tab_items, self._active_tab, self.set_tab)
         self._letra_view.set_active_visibility(self._is_open and self._active_tab == _TAB_LETRA)
+        self._crossfade_tabs()
         self._safe_update()
+
+    def _crossfade_tabs(self) -> None:
+        """Cruza Cola/Letra por opacidad sin reparentar (conserva el scroll)."""
+        show_cola = self._active_tab == _TAB_COLA
+        incoming = self._cola_view if show_cola else self._letra_view
+        outgoing = self._letra_view if show_cola else self._cola_view
+        if incoming is outgoing:
+            return
+
+        self._tab_gen += 1
+        gen = self._tab_gen
+        if self._reduce_motion_setting:
+            incoming.animate_opacity = None
+            outgoing.animate_opacity = None
+            incoming.visible = True
+            incoming.opacity = 1.0
+            outgoing.visible = False
+            outgoing.opacity = 0.0
+            return
+
+        incoming.animate_opacity = ft.Animation(MOTION_ENTER_MS, ft.AnimationCurve.EASE_OUT)
+        outgoing.animate_opacity = ft.Animation(MOTION_EXIT_MS, ft.AnimationCurve.EASE_IN_OUT)
+        incoming.visible = True
+        incoming.opacity = 0.0
+        outgoing.visible = True
+        outgoing.opacity = 0.0
+
+        run_task = getattr(self._page_ref, "run_task", None)
+        if callable(run_task):
+            try:
+                run_task(self._reveal_tab, gen, incoming, outgoing)
+                return
+            except Exception:
+                pass
+        self._reveal_tab_now(incoming, outgoing)
+
+    def _reveal_tab_now(self, incoming: ft.Control, outgoing: ft.Control) -> None:
+        incoming.opacity = 1.0
+        outgoing.visible = False
+        safe_update(incoming)
+        safe_update(outgoing)
+
+    async def _reveal_tab(self, gen: int, incoming: ft.Control, outgoing: ft.Control) -> None:
+        await asyncio.sleep(0.03)
+        if gen != self._tab_gen:
+            return
+        incoming.opacity = 1.0
+        safe_update(incoming)
+        await asyncio.sleep(MOTION_EXIT_MS / 1000)
+        if gen != self._tab_gen:
+            return
+        outgoing.visible = False
+        safe_update(outgoing)
 
     def _on_reorder(self, e: ft.OnReorderEvent) -> None:
         old_idx = getattr(e, "old_index", None)
