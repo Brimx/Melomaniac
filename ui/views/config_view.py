@@ -18,7 +18,7 @@ from typing import Any, Callable
 
 import flet as ft
 
-from core.config import PLATFORM_ORDER
+from core.config import PLATFORM_ORDER, REPO_URL
 from services import browser_session, desktop_integration, settings_store, update_checker, update_flow
 from services.authentication import (
     PreFlightResult,
@@ -36,6 +36,7 @@ from ui.components.widgets import (
     app_dialog,
     app_text,
     close_dialog,
+    dialog_action,
     kicker,
     notify,
     open_external,
@@ -55,6 +56,7 @@ from ui.theme.tokens import (
     BORDER_CONTROL,
     BORDER_MUTED,
     BORDER_ROW,
+    FS_BODY,
     FS_META,
     MOTION_HOVER_MS,
     RADIUS_SHARP,
@@ -1284,6 +1286,68 @@ class ConfigView(ft.Container):
     def _on_show_welcome(self, e=None) -> None:
         if self._on_welcome is not None:
             self._on_welcome()
+
+    def _on_show_legal_notice(self, e=None) -> None:
+        sections = [
+            (
+                "Uso de Melomaniac",
+                "Melomaniac es un proyecto independiente. El software se ofrece tal cual, "
+                "bajo licencia MIT. Los contenidos musicales se rigen por sus propias condiciones. "
+                "Usa las descargas solo "
+                "para fines personales y no comerciales, con contenido que estés autorizado "
+                "a obtener. Respeta los términos de cada servicio y la legislación aplicable.",
+            ),
+            (
+                "Datos en tu equipo",
+                "Melomaniac guarda preferencias, favoritos, cachés, reportes de transferencia "
+                "y datos para reanudar la reproducción. Si conectas una plataforma, puede usar "
+                "la sesión de tu navegador o las credenciales que guardes manualmente en su configuración.",
+            ),
+            (
+                "Conexiones externas",
+                "Al buscar, sincronizar o transferir, la app contacta a las plataformas elegidas. "
+                "La reproducción remota y las descargas consultan YouTube. Según tus ajustes, "
+                "la app consulta servicios de portadas y LRCLIB para letras, y GitHub para actualizaciones.",
+            ),
+            (
+                "Feedback (F2)",
+                "Los reportes se envían a través de Cloudflare para crear un issue público en GitHub. "
+                "El diagnóstico técnico es opcional. Puedes revisar los datos del entorno "
+                "y el extracto del registro antes de enviarlos. "
+                "Evita incluir datos personales o credenciales en el mensaje o en el diagnóstico.",
+            ),
+        ]
+        try:
+            license_text = (Path(__file__).resolve().parents[2] / "LICENSE").read_text(encoding="utf-8")
+        except OSError:
+            license_text = ""
+        if license_text:
+            sections.append(("Licencia MIT", license_text.strip()))
+
+        body = ft.Column(
+            controls=[
+                ft.Column(
+                    controls=[
+                        app_text(title, size=FS_BODY, font_family=FONT_HEADLINE),
+                        app_text(description, size=FS_BODY, color=TEXT_MUTED, selectable=True),
+                    ],
+                    spacing=SPACE_1,
+                )
+                for title, description in sections
+            ],
+            spacing=SPACE_3,
+            tight=True,
+        )
+        actions = [dialog_action("Cerrar", lambda _: close_dialog(self._page_ref, dlg))]
+        if not license_text:
+            actions.insert(0, dialog_action(
+                "Ver licencia MIT",
+                lambda _: open_external(self._page_ref, f"{REPO_URL}/blob/main/LICENSE"),
+                kind="muted",
+            ))
+        dlg = app_dialog("Aviso legal y privacidad", body, actions, width=520)
+        dlg.scrollable = True
+        show_dialog(self._page_ref, dlg)
 
     def _on_open_feedback(self, e=None) -> None:
         if self._on_feedback is not None:

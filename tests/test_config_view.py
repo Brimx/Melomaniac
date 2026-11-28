@@ -143,6 +143,26 @@ class ConfigViewTests(unittest.TestCase):
         self._p1.stop()
         self._tmp.cleanup()
 
+    def test_about_opens_legal_notice_with_bundled_license(self) -> None:
+        page = _mock_page()
+        view = ConfigView(page)
+        view.select_section("acerca")
+        button = next(
+            control for control in _walk_controls(view)
+            if getattr(getattr(control, "on_click", None), "__name__", "") == "_on_show_legal_notice"
+        )
+        button.on_click(None)
+
+        dlg = page.show_dialog.call_args.args[0]
+        values = [control.value for control in _walk_controls(dlg.content) if isinstance(control, ft.Text)]
+        self.assertTrue(dlg.scrollable)
+        self.assertIn("Datos en tu equipo", values)
+        self.assertTrue(any("issue público en GitHub" in value for value in values))
+        license_text = (Path(__file__).resolve().parents[1] / "LICENSE").read_text(encoding="utf-8")
+        self.assertIn(license_text.strip(), values)
+        dlg.actions[-1].on_click(None)
+        self.assertFalse(dlg.open)
+
     def test_lazy_section_construction_only_instantiates_active_section(self) -> None:
         page = _mock_page(1280)
         with (

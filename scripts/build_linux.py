@@ -95,6 +95,8 @@ def run_flet_pack(root: Path) -> None:
         "Melomaniac",
         "--add-data",
         "resources:resources",
+        "--add-data",
+        "LICENSE:.",
         "--hidden-import",
         "dbus_next",
         "--hidden-import",

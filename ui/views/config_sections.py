@@ -1034,8 +1034,9 @@ def build_acerca_section(view: Any, *, wide: bool = False) -> list[ft.Control]:
                 "Flet, ytmusicapi, spotapi, RapidFuzz, Mutagen, yt-dlp, Pillow, httpx, Phosphor, Stack Sans, IBM Plex.",
             ),
             cfg_row(
-                "Aviso legal",
-                "No descarga audio de plataformas con DRM; resuelve pistas vía YouTube.",
+                "Aviso legal y privacidad",
+                "Licencia MIT, uso de contenidos y datos que utiliza la app.",
+                _ghost_btn("Leer aviso", PIcons.INFO, view._on_show_legal_notice, width=130, height=34),
             ),
         ],
     )

@@ -565,7 +565,8 @@ def open_feedback_dialog(
     body_col = ft.Column(
         controls=[
             app_text(
-                "Reporta un error, sugiere una mejora o haz una pregunta sin necesidad de cuenta de GitHub.",
+                "Si envías el reporte, el mensaje se publicará en un issue de GitHub. "
+                "El diagnóstico solo se adjunta si lo activas.",
                 size=FS_SM,
                 color=TEXT_MUTED,
             ),
