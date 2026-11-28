@@ -7,6 +7,7 @@ from typing import Any, Callable, Sequence
 
 import flet as ft
 
+from core.i18n import t
 from ui.components.widgets import _as_icon, control_page, safe_update
 from ui.theme.fonts import FONT_HEADLINE, FONT_TEXT
 from ui.theme.icons import PIcons, app_icon
@@ -124,7 +125,7 @@ def build_popup_menu_items(
 def build_context_menu_button(
     actions: Sequence[ContextMenuAction] | Callable[[], Sequence[ContextMenuAction]],
     *,
-    tooltip: str | None = "Más opciones",
+    tooltip: str | None = None,
     icon: str = PIcons.DOTS_THREE_VERTICAL,
     icon_size: float = 16,
     icon_color: str = TEXT_MUTED,
@@ -135,6 +136,8 @@ def build_context_menu_button(
     get_page: Callable[[], ft.Page | None] | None = None,
 ) -> ft.GestureDetector:
     """Botón «⋮» OLED ligero que abre ``show_context_menu`` bajo demanda."""
+    if tooltip is None:
+        tooltip = t("components.context_menu.more_options")
     ico_ctrl = app_icon(icon, size=icon_size, color=icon_color)
     tap_pos: dict[str, float | None] = {"x": None, "y": None}
 

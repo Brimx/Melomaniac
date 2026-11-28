@@ -7,6 +7,7 @@ import asyncio
 import flet as ft
 
 from core.config import EXPORT_DEST_LABEL
+from core.i18n import t, tn
 from core.models import LoadState, TransferState
 from core.transfer import KIND_DEFAULT_REASON, _track_payload
 from ui.components.skeletons import PreviewSkeletonRow, SkeletonRow
@@ -72,13 +73,13 @@ class _RegistroDrawer:
         self._tab = "log"
         self._log_lines: list[str] = []
         self._monitor_text = ft.Text(
-            "Sin operaciones activas.",
+            t("manage.log_drawer.no_active_ops"),
             size=FS_META,
             color=TEXT_MUTED,
             font_family=mono_family("light"),
         )
         self._pm_text = ft.Text(
-            "Sin incidencias registradas.",
+            t("manage.log_drawer.no_issues"),
             size=FS_META,
             color=TEXT_MUTED,
             font_family=mono_family("light"),
@@ -91,7 +92,7 @@ class _RegistroDrawer:
         self._tabs_wrap = ft.Container()
         self._body_panel = ft.Container(content=self._log_list)
         self._pm_export_btn = _ghost_btn(
-            "Exportar informe",
+            t("manage.log_drawer.export_report"),
             PIcons.EXPORT,
             lambda _: self._export_postmortem(),
             height=30,
@@ -102,7 +103,11 @@ class _RegistroDrawer:
 
         def _render_tabs() -> None:
             self._tabs_wrap.content = tab_underline(
-                [("log", "Registro"), ("monitor", "Monitor"), ("postmortem", "Post-mortem")],
+                [
+                    ("log", t("manage.log_drawer.tab_log")),
+                    ("monitor", t("manage.log_drawer.tab_monitor")),
+                    ("postmortem", t("manage.log_drawer.tab_postmortem")),
+                ],
                 self._tab,
                 self._set_tab,
             )
@@ -122,8 +127,8 @@ class _RegistroDrawer:
             tight=True,
         )
         self.container = collapsible_drawer(
-            "REGISTRO",
-            "0 eventos",
+            t("manage.log_drawer.title"),
+            tn("manage.log_drawer.events_one", "manage.log_drawer.events_other", 0),
             drawer_content,
             expanded=False,
         )
@@ -152,7 +157,7 @@ class _RegistroDrawer:
 
     def _export_postmortem(self) -> None:
         if not self._pm_rows:
-            notify(self._page, "No hay datos de Post-Mortem para exportar.")
+            notify(self._page, t("components.telemetry.export_empty"))
             return
         try:
             from datetime import datetime
@@ -165,9 +170,9 @@ class _RegistroDrawer:
             out_path = out_dir / f"postmortem_{stamp}.json"
             payload = {"meta": self._pm_meta, "failed": self._pm_rows}
             out_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-            notify(self._page, f"Informe guardado → {out_path}")
+            notify(self._page, t("manage.log_drawer.report_saved", path=out_path))
         except Exception as exc:  # noqa: BLE001
-            notify(self._page, f"Error al exportar informe: {exc}", kind="error")
+            notify(self._page, t("manage.log_drawer.report_export_error", error=exc), kind="error")
 
     def show_postmortem(self) -> None:
         self.container.visible = True
@@ -181,7 +186,7 @@ class _RegistroDrawer:
     def clear_postmortem(self) -> None:
         self._pm_rows = []
         self._pm_meta = {}
-        self._pm_text.value = "Sin incidencias registradas."
+        self._pm_text.value = t("manage.log_drawer.no_issues")
         self._pm_export_btn.visible = False
         safe_update(self._pm_text)
         safe_update(self._pm_export_btn)
@@ -202,17 +207,17 @@ class _RegistroDrawer:
         active_platform: str = "",
     ) -> None:
         parts = [
-            f"Detectadas: {detected or '—'}",
-            f"Candidatas: {candidates or '—'}",
-            f"Procesadas: {processed or '—'}",
-            f"OK: {ok or '—'}",
-            f"Sin match: {not_found or '—'}",
-            f"Errores: {errors or '—'}",
+            t("manage.log_drawer.cnt_detected", val=detected or "—"),
+            t("manage.log_drawer.cnt_candidates", val=candidates or "—"),
+            t("manage.log_drawer.cnt_processed", val=processed or "—"),
+            t("manage.log_drawer.cnt_ok", val=ok or "—"),
+            t("manage.log_drawer.cnt_no_match", val=not_found or "—"),
+            t("manage.log_drawer.cnt_errors", val=errors or "—"),
         ]
         if active_platform:
-            parts.append(f"Plataforma: {active_platform}")
+            parts.append(t("manage.log_drawer.cnt_platform", val=active_platform))
         if eta_str:
-            parts.append(f"ETA: {eta_str}")
+            parts.append(t("manage.log_drawer.cnt_eta", val=eta_str))
         val = " · ".join(parts)
         if self._monitor_text.value != val:
             self._monitor_text.value = val
@@ -220,7 +225,7 @@ class _RegistroDrawer:
 
     def update_log(self, log_lines: list[str]) -> None:
         lines = list(log_lines or ())
-        sub = f"{len(lines)} eventos"
+        sub = tn("manage.log_drawer.events_one", "manage.log_drawer.events_other", len(lines))
         if self._subtitle_ctrl.value != sub:
             self._subtitle_ctrl.value = sub
             safe_update(self._subtitle_ctrl)
@@ -286,17 +291,28 @@ class _RegistroDrawer:
             "playlist_url": playlist_url,
         }
         if not rows:
-            self._pm_text.value = (
-                f"Destino: {destination or '—'} · Confirmadas: {confirmed}/{total_attempted} · Sin fallos."
+            self._pm_text.value = t(
+                "manage.log_drawer.pm_summary_ok",
+                dest=destination or "—",
+                confirmed=confirmed,
+                attempted=total_attempted,
             )
         else:
+            no_detail = t("manage.log_drawer.pm_no_detail")
             preview = [
-                f"• {r.get('name') or '?'} — {r.get('artist') or '?'} ({r.get('reason') or 'sin detalle'})"
+                f"• {r.get('name') or '?'} — {r.get('artist') or '?'} ({r.get('reason') or no_detail})"
                 for r in rows[:20]
             ]
             self._pm_text.value = (
-                f"Destino: {destination or '—'} · Confirmadas: {confirmed}/{total_attempted} · "
-                f"Fallidas: {len(rows)}\n" + "\n".join(preview)
+                t(
+                    "manage.log_drawer.pm_summary_fail",
+                    dest=destination or "—",
+                    confirmed=confirmed,
+                    attempted=total_attempted,
+                    failed=len(rows),
+                )
+                + "\n"
+                + "\n".join(preview)
             )
         self._pm_export_btn.visible = bool(rows) and self._tab == "postmortem"
         safe_update(self._pm_text)
@@ -325,43 +341,43 @@ def compute_contextual_actions_state(
             "visible": is_ready,
             "disabled": (not is_ready) or is_transferring or net_blocked,
             "tooltip": (
-                "Transferencia en curso"
+                t("manage.ctx_bar.transfer_running_tooltip")
                 if is_transferring
                 else (
-                    "Sin conexión (rate limit activo)"
+                    t("manage.ctx_bar.net_blocked_tooltip")
                     if net_blocked
-                    else "Elegir destino y transferir la selección"
+                    else t("manage.sidebar.transfer_btn_tooltip")
                 )
             ),
         },
         "organize": {
             "visible": is_ready,
             "disabled": not is_ready,
-            "tooltip": "Ordenar o agrupar las pistas cargadas",
+            "tooltip": t("manage.ctx_bar.organize_tooltip"),
         },
         "split": {
             "visible": is_ready,
             "disabled": not is_ready,
-            "tooltip": "Dividir la playlist por criterio o grupos manuales",
+            "tooltip": t("manage.ctx_bar.split_tooltip"),
         },
         "reorganize": {
             "visible": is_ready,
             "disabled": not is_ready,
-            "tooltip": "Volver a aplicar los criterios de organización",
+            "tooltip": t("manage.ctx_bar.reorganize_tooltip"),
         },
         "download": {
             "visible": is_ready and not all_local_audio,
             "disabled": (not is_ready) or all_local_audio,
             "tooltip": (
-                "Añadir pistas seleccionadas a la cola de descargas"
+                t("manage.ctx_bar.download_queue_tooltip")
                 if download_busy
-                else "Descargar pistas seleccionadas con yt-dlp"
+                else t("manage.ctx_bar.download_tooltip")
             ),
         },
         "export": {
             "visible": is_ready,
             "disabled": not is_ready,
-            "tooltip": "Exportar a archivo o añadir a una playlist destino",
+            "tooltip": t("manage.ctx_bar.export_tooltip"),
         },
     }
 
@@ -394,7 +410,10 @@ class LayoutController:
         """Control segmentado para elegir Artista-Título vs Título-Artista."""
         return _make_segmented_control(
             current,
-            [("artist-title", "Artista - Título"), ("title-artist", "Título - Artista")],
+            [
+                ("artist-title", t("manage.paste.order_artist_title")),
+                ("title-artist", t("manage.paste.order_title_artist")),
+            ],
             dd_width=200,
             on_change=on_change,
         )
@@ -403,7 +422,11 @@ class LayoutController:
         """Control segmentado Lista|Doble|Preview."""
         return _make_segmented_control(
             current,
-            [("lista", "Lista"), ("doble", "Doble"), ("preview", "Preview")],
+            [
+                ("lista", t("manage.mode.list")),
+                ("doble", t("manage.mode.dual")),
+                ("preview", t("manage.mode.preview")),
+            ],
             dd_width=180,
             on_change=on_change,
         )
@@ -437,7 +460,7 @@ class LayoutController:
                         text_align=ft.TextAlign.CENTER,
                     ),
                     ft.Text(
-                        "Función en desarrollo",
+                        t("manage.common.in_development"),
                         size=11,
                         color=TEXT_MUTED,
                         font_family=FONT_TEXT,
@@ -471,13 +494,13 @@ class LayoutController:
         """Barra contextual unificada encima de la tabla."""
         ui = self._ui
         ui._ctx_organize_btn = _ghost_btn(
-            "Organizar", PIcons.SLIDERS_HORIZONTAL, ui._on_organize, height=34
+            t("manage.ctx_bar.organize"), PIcons.SLIDERS_HORIZONTAL, ui._on_organize, height=34
         )
         ui._ctx_split_btn = _ghost_btn(
-            "Dividir", PIcons.GIT_BRANCH, ui._on_split, height=34
+            t("manage.ctx_bar.split"), PIcons.GIT_BRANCH, ui._on_split, height=34
         )
         ui._ctx_reorganize_btn = _ghost_btn(
-            "Reorganizar", PIcons.ARROWS_CLOCKWISE, ui._on_reorganize, height=34, disabled=True
+            t("manage.ctx_bar.reorganize"), PIcons.ARROWS_CLOCKWISE, ui._on_reorganize, height=34, disabled=True
         )
         ui._organize_btn = ui._ctx_organize_btn
         ui._split_btn = ui._ctx_split_btn
@@ -508,9 +531,9 @@ class LayoutController:
         ui._mode_seg.visible = False
         ui._status_chips_row = ft.Row(
             controls=[
-                status_chip("0 LISTA", kind="ok"),
-                status_chip("0 REVISAR", kind="warn"),
-                status_chip("0 SIN MATCH", kind="err"),
+                status_chip(t("manage.chips.ready", count=0), kind="ok"),
+                status_chip(t("manage.chips.review", count=0), kind="warn"),
+                status_chip(t("manage.chips.no_match", count=0), kind="err"),
             ],
             spacing=SPACE_1,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -603,12 +626,12 @@ class LayoutController:
             return box, num_txt, lbl_txt
 
         step_specs = [
-            ("01", "Origen"),
-            ("02", "Revisar"),
-            ("03", "Destino"),
-            ("04", "Transferir"),
+            ("01", t("manage.steps.source")),
+            ("02", t("manage.steps.review")),
+            ("03", t("manage.steps.dest")),
+            ("04", t("manage.steps.transfer")),
         ]
-        ui._step_items = [_make_step_tab(n, t) for n, t in step_specs]
+        ui._step_items = [_make_step_tab(n, lbl) for n, lbl in step_specs]
         ui._steps_strip = ft.Row(
             controls=[box for box, _, _ in ui._step_items],
             spacing=SPACE_0,
@@ -616,7 +639,7 @@ class LayoutController:
         )
 
         ui._playlist_title = ft.Text(
-            "Cargar una playlist",
+            t("manage.header.load_playlist"),
             size=FS_SEC,
             color=TEXT_PRIMARY,
             font_family=FONT_HEADLINE_BOLD,
@@ -628,7 +651,7 @@ class LayoutController:
             "", size=FS_SM, color=TEXT_MUTED, font_family=mono_family("light"), opacity=1.0
         )
         ui._search_field = app_text_field(
-            hint_text="Buscar título, artista…",
+            hint_text=t("manage.header.search_hint"),
             prefix_icon=PIcons.MAGNIFYING_GLASS,
             width=210,
             height=34,
@@ -636,19 +659,19 @@ class LayoutController:
             on_change=ui._on_search_change,
         )
         ui._merge_btn = _ghost_btn(
-            "Fusionar",
+            t("manage.header.merge"),
             PIcons.QUEUE,
             lambda _: ui._open_merge_dialog(),
             height=34,
         )
-        ui._merge_btn.tooltip = "Fusionar varias playlists o fuentes locales sin duplicados"
+        ui._merge_btn.tooltip = t("manage.header.merge_tooltip")
         ui._catalog_search_btn = _ghost_btn(
-            "Catálogo",
+            t("manage.header.catalog"),
             PIcons.GLOBE,
             lambda _: ui._on_toggle_catalog_search(),
             height=34,
         )
-        ui._catalog_search_btn.tooltip = "Buscar canciones, álbumes o artistas en plataformas"
+        ui._catalog_search_btn.tooltip = t("manage.header.catalog_tooltip")
         ui._segment_dd = ft.Dropdown(
             width=160,
             height=36,
@@ -658,14 +681,14 @@ class LayoutController:
             content_padding=ft.Padding.symmetric(horizontal=SPACE_2, vertical=0),
             on_select=lambda e: ui.state.set_active_segment(e.control.value),
             visible=False,
-            hint_text="Segmento...",
+            hint_text=t("manage.header.segment_hint"),
         )
 
         ui._auth_yt = app_icon_button(
             glyph=PIcons.YOUTUBE_LOGO,
             icon_color=DECOR_LINE,
             size=16,
-            tooltip="YouTube Music · clic = validar sesión ahora",
+            tooltip=t("manage.header.auth_tooltip", platform="YouTube Music"),
             on_click=lambda _: asyncio.create_task(ui._on_auth_probe("YouTube Music")),
             width=26,
             height=26,
@@ -674,7 +697,7 @@ class LayoutController:
             glyph=PIcons.APPLE_LOGO,
             icon_color=DECOR_LINE,
             size=16,
-            tooltip="Apple Music · clic = validar sesión ahora",
+            tooltip=t("manage.header.auth_tooltip", platform="Apple Music"),
             on_click=lambda _: asyncio.create_task(ui._on_auth_probe("Apple Music")),
             width=26,
             height=26,
@@ -683,7 +706,7 @@ class LayoutController:
             glyph=PIcons.SPOTIFY_LOGO,
             icon_color=DECOR_LINE,
             size=16,
-            tooltip="Spotify · clic = validar sesión ahora",
+            tooltip=t("manage.header.auth_tooltip", platform="Spotify"),
             on_click=lambda _: asyncio.create_task(ui._on_auth_probe("Spotify")),
             width=26,
             height=26,
@@ -695,7 +718,7 @@ class LayoutController:
         )
 
         ui._select_all_chk = ft.Checkbox(
-            label="Todo",
+            label=t("manage.header.select_all"),
             label_style=ft.TextStyle(color=TEXT_MUTED, size=FS_META, font_family=FONT_HEADLINE),
             fill_color={ft.ControlState.SELECTED: ACCENT},
             check_color=ON_ACCENT,
@@ -734,7 +757,7 @@ class LayoutController:
             glyph=PIcons.TRASH,
             icon_color=DECOR_LINE,
             size=16,
-            tooltip="Limpiar playlist cargada",
+            tooltip=t("manage.header.clear_session_tooltip"),
             on_click=ui._on_clear_session,
             width=28,
             height=28,
@@ -743,7 +766,7 @@ class LayoutController:
             glyph=PIcons.LIST_DASHES,
             icon_color=DECOR_LINE,
             size=16,
-            tooltip="Mostrar u ocultar registro de actividad",
+            tooltip=t("manage.header.toggle_log_tooltip"),
             on_click=self._toggle_telemetry_manual,
             width=28,
             height=28,
@@ -753,7 +776,7 @@ class LayoutController:
             controls=[
                 ft.Column(
                     controls=[
-                        kicker("GESTIÓN"),
+                        kicker(t("manage.header.kicker")),
                         ft.Row(
                             controls=[ui._playlist_title, ui._track_count],
                             spacing=SPACE_2,
@@ -806,12 +829,12 @@ class LayoutController:
         hdr = table_header(
             [
                 ("", None),
-                ("Nº", None),
-                ("PORTADA", None),
-                ("TÍTULO / ARTISTA", 3),
-                ("ÁLBUM", 2),
-                ("DUR.", None),
-                ("ESTADO", None),
+                (t("manage.table.col_num"), None),
+                (t("manage.table.col_cover"), None),
+                (t("manage.table.col_title_artist"), 3),
+                (t("manage.table.col_album"), 2),
+                (t("manage.table.col_duration"), None),
+                (t("manage.table.col_status"), None),
             ]
         )
         cells = hdr.content.controls
@@ -881,9 +904,9 @@ class LayoutController:
 
         empty_col = empty_state(
             PIcons.PLAYLIST,
-            "Carga una playlist",
-            subtitle="Elige una playlist en el panel izquierdo o pulsa «Avanzado» para cargar por URL o ID.",
-            action_label="Buscar en catálogo",
+            t("manage.empty.title"),
+            subtitle=t("manage.empty.subtitle"),
+            action_label=t("manage.empty.search_catalog"),
             on_action=lambda _: ui._on_toggle_catalog_search(),
         )
         cat_btn = empty_col.controls.pop()
@@ -892,7 +915,7 @@ class LayoutController:
                 controls=[
                     cat_btn,
                     _ghost_btn(
-                        "Fusionar playlists",
+                        t("manage.empty.merge_playlists"),
                         PIcons.QUEUE,
                         lambda _: ui._open_merge_dialog(),
                         height=32,
@@ -938,7 +961,9 @@ class LayoutController:
             "", size=FS_META, color=TEXT_MUTED, font_family=mono_family("light"), opacity=1.0
         )
         ui._preview_empty = self._make_cono_empty(
-            "Preview vacío", "Marca canciones y organiza para ver cómo se va a pasar.", visible=False
+            t("manage.preview.empty_title"),
+            t("manage.preview.empty_subtitle"),
+            visible=False,
         )
         ui._preview_empty_wrap = ft.Container(
             content=ui._preview_empty, bgcolor=BG_LIST, visible=False, **_sf
@@ -963,7 +988,7 @@ class LayoutController:
             expand=True,
         )
         ui._preview_header_text = ft.Text(
-            "Preview — cómo se va a pasar",
+            t("manage.preview.header"),
             size=11,
             color=TEXT_MUTED,
             font_family=FONT_HEADLINE_BOLD,
@@ -1007,7 +1032,7 @@ class LayoutController:
             expand=True,
         )
         ui._lista_header_text = ft.Text(
-            "Lista editable", size=FS_META, color=TEXT_MUTED, font_family=FONT_HEADLINE_BOLD
+            t("manage.list.editable_header"), size=FS_META, color=TEXT_MUTED, font_family=FONT_HEADLINE_BOLD
         )
         ui._lista_header_icon = app_icon(PIcons.LIST_BULLETS, size=14, color=TEXT_MUTED)
         ui._lista_subheader = ft.Container(
@@ -1062,8 +1087,8 @@ class LayoutController:
         ui._mode_seg = self._make_mode_segmented(
             getattr(ui.state, "dual_mode", "lista"), on_change=_on_mode_change
         )
-        ui._division_btn_text = ft.Text("División 1", size=FS_META, color=TEXT_MUTED, font_family=FONT_HEADLINE)
-        ui._division_label = ft.Text("División", size=FS_META, color=TEXT_MUTED, font_family=FONT_HEADLINE_BOLD)
+        ui._division_btn_text = ft.Text(t("manage.division.default_name", n=1), size=FS_META, color=TEXT_MUTED, font_family=FONT_HEADLINE)
+        ui._division_label = ft.Text(t("manage.division.label"), size=FS_META, color=TEXT_MUTED, font_family=FONT_HEADLINE_BOLD)
         ui._division_popup = ft.PopupMenuButton(
             content=ft.Row(
                 [
@@ -1082,23 +1107,21 @@ class LayoutController:
                 shape=ft.RoundedRectangleBorder(radius=RADIUS_SHARP),
                 bgcolor={ft.ControlState.DEFAULT: ft.Colors.TRANSPARENT},
             ),
-            tooltip="División activa — cambia preview",
+            tooltip=t("manage.division.active_tooltip"),
             visible=False,
         )
         ui._division_col = ft.Column([ui._division_label, ui._division_popup], spacing=SPACE_0, tight=True)
         ui._partition_dd = None
         ui._partition_btn = _ghost_btn(
-            "Todos", PIcons.FUNNEL, lambda _: ui._open_partition_picker()
+            t("manage.division.all"), PIcons.FUNNEL, lambda _: ui._open_partition_picker()
         )
         ui._partition_btn.visible = False
-        ui._partition_btn.tooltip = "Seleccionar divisiones para transferir — multi §7"
+        ui._partition_btn.tooltip = t("manage.division.all_tooltip")
         ui._edit_division_btn = _ghost_btn(
-            "Editar", PIcons.PENCIL_SIMPLE, lambda _: ui._open_edit_division_dialog()
+            t("manage.division.edit"), PIcons.PENCIL_SIMPLE, lambda _: ui._open_edit_division_dialog()
         )
         ui._edit_division_btn.visible = False
-        ui._edit_division_btn.tooltip = (
-            "Editar división — quitar/agregar entre ORIGINAL y División activa §4"
-        )
+        ui._edit_division_btn.tooltip = t("manage.division.edit_tooltip")
         ui._mode_bar = None
 
     def _sync_workflow_ui(self, states: dict[str, dict[str, object]] | None = None) -> None:
@@ -1142,14 +1165,19 @@ class LayoutController:
                     lbl_txt.color = TEXT_MUTED
 
         # 2. Destino en sidebar
-        dst_name = getattr(s, "destination", "") or "Elegir al transferir"
+        dst_raw = getattr(s, "destination", "") or ""
+        dst_display = (
+            t("manage.dest.local_export")
+            if dst_raw == EXPORT_DEST_LABEL
+            else (dst_raw or t("manage.sidebar.choose_on_transfer"))
+        )
         route_dst_icon = getattr(ui, "_route_dst_icon", None)
         if route_dst_icon is not None:
-            route_dst_icon.value = platform_icon(dst_name)
+            route_dst_icon.value = platform_icon(dst_raw or dst_display)
             route_dst_icon.color = ACCENT if has_tracks else TEXT_MUTED
         route_dst = getattr(ui, "_route_dst_text", None)
         if route_dst is not None:
-            route_dst.value = dst_name
+            route_dst.value = dst_display
         route_dst_btn = getattr(ui, "_route_dst_btn", None)
         if route_dst_btn is not None:
             route_dst_btn.border = ft.Border.all(
@@ -1179,9 +1207,9 @@ class LayoutController:
             if has_xfer_result and self._last_chip_counts != counts:
                 self._last_chip_counts = counts
                 chips_row.controls = [
-                    status_chip(f"{ok_cnt} LISTA", kind="ok" if ok_cnt else "neutral"),
-                    status_chip(f"{rev_cnt} REVISAR", kind="warn" if rev_cnt else "neutral"),
-                    status_chip(f"{no_cnt} SIN MATCH", kind="err" if no_cnt else "neutral"),
+                    status_chip(t("manage.chips.ready", count=ok_cnt), kind="ok" if ok_cnt else "neutral"),
+                    status_chip(t("manage.chips.review", count=rev_cnt), kind="warn" if rev_cnt else "neutral"),
+                    status_chip(t("manage.chips.no_match", count=no_cnt), kind="err" if no_cnt else "neutral"),
                 ]
 
         # 3b. Selector Lista | Doble | Preview solo si hay transformación/vista doble
@@ -1232,13 +1260,21 @@ class LayoutController:
             if tip:
                 footer_btn.tooltip = tip
             desired_label = (
-                "Transfiriendo…"
+                t("manage.actions.transferring")
                 if is_transferring
-                else ("Exportar" if dst_name == EXPORT_DEST_LABEL else "Transferir")
+                else (
+                    t("manage.actions.export")
+                    if dst_raw == EXPORT_DEST_LABEL
+                    else t("manage.actions.transfer")
+                )
             )
             if self._last_footer_btn_label != desired_label:
                 self._last_footer_btn_label = desired_label
-                btn_icon = PIcons.EXPORT if desired_label == "Exportar" else PIcons.ARROWS_LEFT_RIGHT
+                btn_icon = (
+                    PIcons.EXPORT
+                    if dst_raw == EXPORT_DEST_LABEL and not is_transferring
+                    else PIcons.ARROWS_LEFT_RIGHT
+                )
                 set_button_text(footer_btn, desired_label, icon=btn_icon)
 
     def _assemble_content_area(self, header_bar: ft.Control, col_headers: ft.Container) -> None:
@@ -1316,7 +1352,9 @@ class LayoutController:
                 bgcolor=BG_LIST,
                 alignment=ft.Alignment.CENTER,
                 content=self._make_cono_empty(
-                    "Biblioteca", "Colección local, historial 20 y portadas — pronto.", visible=True
+                    t("manage.fallback.library_title"),
+                    t("manage.fallback.library_subtitle"),
+                    visible=True,
                 ),
             )
 
@@ -1375,7 +1413,9 @@ class LayoutController:
                 bgcolor=BG_LIST,
                 alignment=ft.Alignment.CENTER,
                 content=self._make_cono_empty(
-                    "Descargas", "yt-dlp + progreso — no disponible.", visible=True
+                    t("manage.fallback.downloads_title"),
+                    t("manage.fallback.downloads_subtitle"),
+                    visible=True,
                 ),
             )
 
@@ -1398,7 +1438,9 @@ class LayoutController:
                 bgcolor=BG_LIST,
                 alignment=ft.Alignment.CENTER,
                 content=self._make_cono_empty(
-                    "Configuración", "Preferencias no disponibles.", visible=True
+                    t("manage.fallback.config_title"),
+                    t("manage.fallback.config_subtitle"),
+                    visible=True,
                 ),
             )
 

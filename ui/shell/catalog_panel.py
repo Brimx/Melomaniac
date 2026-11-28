@@ -6,6 +6,7 @@ import asyncio
 
 import flet as ft
 
+from core.i18n import t, tn
 from core.models import LoadState, Track, TransferState
 from core.state import AppState
 from ui.components.song_row import _thumb_content_for
@@ -68,20 +69,20 @@ class CatalogController:
         ui._catalog_platform_dd = organize_dropdown(
             [(p, p) for p in AppState.PLATFORMS],
             default_plat,
-            "Plataforma",
+            t("manage.catalog.platform_label"),
             width=170,
             height=38,
             on_select=self._on_catalog_platform_change,
         )
         ui._catalog_query_field = app_text_field(
-            hint_text="Buscar canciones, álbumes o artistas…",
+            hint_text=t("manage.catalog.search_hint"),
             prefix_icon=PIcons.MAGNIFYING_GLASS,
             expand=True,
             height=38,
             on_submit=lambda _: asyncio.create_task(self._on_catalog_search_submit()),
         )
         ui._catalog_run_btn = _primary_btn(
-            "Buscar",
+            t("manage.catalog.search_btn"),
             PIcons.MAGNIFYING_GLASS,
             lambda _: asyncio.create_task(self._on_catalog_search_submit()),
             height=38,
@@ -91,7 +92,7 @@ class CatalogController:
             icon_color=TEXT_MUTED,
             hover_color_icon=TEXT_PRIMARY,
             size=16,
-            tooltip="Volver a la tabla de playlist",
+            tooltip=t("manage.catalog.close_tooltip"),
             on_click=lambda _: ui._toggle_catalog_panel(False),
             width=32,
             height=32,
@@ -99,7 +100,11 @@ class CatalogController:
         from ui.components.widgets import app_segmented_toggle
 
         ui._catalog_tabs = app_segmented_toggle(
-            [("songs", "Canciones"), ("albums", "Álbumes"), ("artists", "Artistas")],
+            [
+                ("songs", t("manage.catalog.tab_songs")),
+                ("albums", t("manage.catalog.tab_albums")),
+                ("artists", t("manage.catalog.tab_artists")),
+            ],
             "songs",
             on_change=self._on_catalog_tab_change,
             height=34,
@@ -113,19 +118,19 @@ class CatalogController:
             expand=True,
         )
         ui._catalog_detail_load_btn = _primary_btn(
-            "Cargar en Gestión",
+            t("manage.catalog.load_in_manage"),
             PIcons.PLAYLIST,
             lambda _: ui._on_catalog_detail_load(),
             height=32,
         )
         ui._catalog_detail_dl_btn = _ghost_btn(
-            "Descargar",
+            t("manage.actions.download"),
             PIcons.DOWNLOAD_SIMPLE,
             lambda _: self._on_catalog_detail_download(),
             height=32,
         )
         ui._catalog_detail_add_btn = _ghost_btn(
-            "Añadir a playlist",
+            t("manage.catalog.add_to_playlist"),
             PIcons.PLUS,
             lambda _: asyncio.create_task(self._on_catalog_detail_add()),
             height=32,
@@ -138,7 +143,7 @@ class CatalogController:
             padding=ft.Padding.symmetric(horizontal=SPACE_2, vertical=SPACE_2),
             content=ft.Row(
                 [
-                    _ghost_btn("Volver", PIcons.ARROW_LEFT, lambda _: self._on_catalog_back(), height=32),
+                    _ghost_btn(t("manage.catalog.back"), PIcons.ARROW_LEFT, lambda _: self._on_catalog_back(), height=32),
                     ui._catalog_detail_title,
                     ui._catalog_detail_load_btn,
                     ui._catalog_detail_dl_btn,
@@ -149,7 +154,7 @@ class CatalogController:
             ),
         )
         ui._catalog_status = ft.Text(
-            "Elige una pestaña y escribe una búsqueda para explorar el catálogo.",
+            t("manage.catalog.status_initial"),
             size=11,
             color=TEXT_MUTED,
             font_family=FONT_TEXT,
@@ -259,14 +264,14 @@ class CatalogController:
             asyncio.create_task(self._on_catalog_search_submit())
         else:
             ui._catalog_results_lv.controls.clear()
-            ui._catalog_status.value = "Escribe un término y pulsa Buscar."
+            ui._catalog_status.value = t("manage.catalog.status_write_term")
             safe_update(ui._catalog_panel)
 
     async def _on_catalog_search_submit(self, _=None) -> None:
         ui = self._ui
         query = (getattr(ui._catalog_query_field, "value", "") or "").strip()
         if not query:
-            ui._catalog_status.value = "Introduce un texto para buscar en el catálogo."
+            ui._catalog_status.value = t("manage.catalog.status_enter_text")
             safe_update(ui._catalog_status)
             return
         platform = str(getattr(ui._catalog_platform_dd, "value", "") or AppState.PLATFORMS[0])
@@ -282,11 +287,15 @@ class CatalogController:
         ui._catalog_detail_stack.clear()
         if hasattr(ui, "_catalog_detail_bar"):
             ui._catalog_detail_bar.visible = False
-        ui._catalog_status.value = f"Buscando {kind} en {plat}…"
+        ui._catalog_status.value = t(
+            "manage.catalog.status_searching",
+            kind=t(f"manage.catalog.kind_{kind}"),
+            platform=plat,
+        )
         safe_update(ui._catalog_status)
 
         if service is None:
-            ui._catalog_status.value = "Servicio no disponible."
+            ui._catalog_status.value = t("manage.catalog.service_unavailable")
             safe_update(ui._catalog_status)
             return
 
@@ -312,11 +321,11 @@ class CatalogController:
                 ]
             else:
                 ui._catalog_results_lv.controls.clear()
-                ui._catalog_status.value = "Búsqueda de catálogo no disponible en este servicio."
+                ui._catalog_status.value = t("manage.catalog.search_unavailable")
                 safe_update(ui._catalog_panel)
                 return
         except Exception as exc:  # pylint: disable=broad-exception-caught
-            ui._catalog_status.value = f"Error al buscar en {plat}: {exc}"
+            ui._catalog_status.value = t("manage.catalog.search_error", platform=plat, error=exc)
             safe_update(ui._catalog_status)
             return
 
@@ -330,13 +339,18 @@ class CatalogController:
         lv = ui._catalog_results_lv
         lv.controls.clear()
         if not results:
-            ui._catalog_status.value = f"Sin resultados en {platform}."
+            ui._catalog_status.value = t("manage.catalog.no_results", platform=platform)
             safe_update(ui._catalog_panel)
             return
-        ui._catalog_status.value = f"{len(results)} resultados en {platform}"
+        ui._catalog_status.value = tn(
+            "manage.catalog.results_one",
+            "manage.catalog.results_other",
+            len(results),
+            platform=platform,
+        )
         for item in results:
             item_id = str(item.get("id") or "")
-            name = str(item.get("name") or "Sin título")
+            name = str(item.get("name") or t("manage.catalog.untitled"))
             subtitle = str(item.get("subtitle") or item.get("artist") or "")
             img_url = str(item.get("img_url") or "")
             thumb = _catalog_thumb(img_url, box=44, radius=8, icon_size=18)
@@ -378,7 +392,7 @@ class CatalogController:
                     )
                 actions = [
                     _ghost_btn(
-                        "Cargar",
+                        t("manage.sidebar.load_btn"),
                         PIcons.PLAYLIST,
                         lambda _, track=tr, p=platform: self._load_catalog_tracks_into_gestion(
                             [track], track.name, platform=p
@@ -386,13 +400,13 @@ class CatalogController:
                         height=30,
                     ),
                     _ghost_btn(
-                        "Descargar",
+                        t("manage.actions.download"),
                         PIcons.DOWNLOAD_SIMPLE,
                         lambda _, track=tr: self._download_catalog_tracks([track], track.name),
                         height=30,
                     ),
                     _ghost_btn(
-                        "Añadir",
+                        t("manage.catalog.add_btn"),
                         PIcons.PLUS,
                         lambda _, track=tr: self._open_unified_add_dialog([track]),
                         height=30,
@@ -410,34 +424,34 @@ class CatalogController:
                     if pb is not None:
                         ctx_items.extend([
                             ContextMenuAction(
-                                "Reproducir",
+                                t("components.song_row.action_play"),
                                 icon=PIcons.PLAY,
                                 on_click=lambda tr_=track: ui._on_row_play(tr_),
                             ),
                             ContextMenuAction(
-                                "Reproducir siguiente",
+                                t("components.song_row.action_play_next"),
                                 icon=PIcons.SKIP_FORWARD,
                                 on_click=lambda tr_=track: ui._on_row_play_next(tr_),
                             ),
                             ContextMenuAction(
-                                "Añadir a la cola",
+                                t("components.song_row.action_add_queue"),
                                 icon=PIcons.QUEUE,
                                 on_click=lambda tr_=track: ui._on_row_enqueue(tr_),
                             ),
                         ])
                     ctx_items.extend([
                         ContextMenuAction(
-                            "Añadir a playlist…",
+                            t("components.song_row.action_add_playlist"),
                             icon=PIcons.PLAYLIST,
                             on_click=lambda tr_=track: self._open_unified_add_dialog([tr_]),
                         ),
                         ContextMenuAction(
-                            "Descargar canción",
+                            t("components.song_row.action_download"),
                             icon=PIcons.DOWNLOAD_SIMPLE,
                             on_click=lambda tr_=track: self._download_catalog_tracks([tr_], tr_.name),
                         ),
                         ContextMenuAction(
-                            "Cargar en Gestión",
+                            t("manage.catalog.load_in_manage"),
                             icon=PIcons.ARROWS_LEFT_RIGHT,
                             on_click=lambda tr_=track, pl_=p: self._load_catalog_tracks_into_gestion(
                                 [tr_], tr_.name, platform=pl_
@@ -459,7 +473,7 @@ class CatalogController:
             elif kind == "albums":
                 actions = [
                     _ghost_btn(
-                        "Ver álbum",
+                        t("manage.catalog.view_album"),
                         PIcons.DISC,
                         lambda _, aid=item_id, aname=name, p=platform: asyncio.create_task(
                             ui._open_catalog_album(p, aid, aname)
@@ -470,7 +484,7 @@ class CatalogController:
             elif kind == "artists":
                 actions = [
                     _ghost_btn(
-                        "Ver artista",
+                        t("manage.catalog.view_artist"),
                         PIcons.MUSIC_NOTES,
                         lambda _, arid=item_id, arname=name, p=platform: asyncio.create_task(
                             ui._open_catalog_artist(p, arid, arname)
@@ -520,16 +534,16 @@ class CatalogController:
         service = getattr(ui.state, "service", None)
         fetch_fn = getattr(service, "fetch_album_tracks", None) if service is not None else None
         if not callable(fetch_fn):
-            ui._snack("Detalle de álbum no disponible en este servicio", error=True)
+            ui._snack(t("manage.catalog.album_detail_unavailable"), error=True)
             return
-        ui._catalog_status.value = f"Cargando álbum «{fallback_name or album_id}»…"
+        ui._catalog_status.value = t("manage.catalog.loading_album", name=fallback_name or album_id)
         safe_update(ui._catalog_status)
         try:
             meta, tracks = await fetch_fn(platform, album_id)
         except Exception as exc:  # pylint: disable=broad-exception-caught
-            ui._snack(f"No se pudo cargar el álbum: {exc}", error=True)
+            ui._snack(t("manage.catalog.album_load_error", error=exc), error=True)
             return
-        title = str(getattr(meta, "name", "") or fallback_name or "Álbum")
+        title = str(getattr(meta, "name", "") or fallback_name or t("manage.catalog.album_default"))
         ui._catalog_detail_stack.append(
             {
                 "kind": "results",
@@ -549,20 +563,20 @@ class CatalogController:
         service = getattr(ui.state, "service", None)
         fetch_fn = getattr(service, "fetch_artist_overview", None) if service is not None else None
         if not callable(fetch_fn):
-            ui._snack("Detalle de artista no disponible en este servicio", error=True)
+            ui._snack(t("manage.catalog.artist_detail_unavailable"), error=True)
             return
-        ui._catalog_status.value = f"Cargando artista «{fallback_name or artist_id}»…"
+        ui._catalog_status.value = t("manage.catalog.loading_artist", name=fallback_name or artist_id)
         safe_update(ui._catalog_status)
         try:
             overview = await fetch_fn(platform, artist_id) or {}
         except Exception as exc:  # pylint: disable=broad-exception-caught
-            ui._snack(f"No se pudo cargar el artista: {exc}", error=True)
+            ui._snack(t("manage.catalog.artist_load_error", error=exc), error=True)
             return
         artist_info = overview.get("artist")
         if isinstance(artist_info, dict):
-            artist_name = str(artist_info.get("name") or fallback_name or "Artista")
+            artist_name = str(artist_info.get("name") or fallback_name or t("manage.catalog.artist_default"))
         else:
-            artist_name = str(artist_info or fallback_name or "Artista")
+            artist_name = str(artist_info or fallback_name or t("manage.catalog.artist_default"))
         top_tracks = list(overview.get("top_tracks") or [])
         albums = list(overview.get("albums") or [])
 
@@ -577,19 +591,24 @@ class CatalogController:
         ui._catalog_detail_tracks = top_tracks
         ui._catalog_detail_title_str = f"Top · {artist_name}"
         ui._catalog_detail_platform = platform
-        ui._catalog_detail_title.value = f"{artist_name} · {len(top_tracks)} top / {len(albums)} álbumes"
+        ui._catalog_detail_title.value = t(
+            "manage.catalog.artist_detail_title",
+            artist=artist_name,
+            top_count=len(top_tracks),
+            album_count=len(albums),
+        )
         ui._catalog_detail_bar.visible = True
         lv = ui._catalog_results_lv
         lv.controls.clear()
         if top_tracks:
-            lv.controls.append(_section_label("TOP CANCIONES"))
+            lv.controls.append(_section_label(t("manage.catalog.top_songs_section")))
             for idx, tr in enumerate(top_tracks, 1):
                 lv.controls.append(self._build_catalog_track_row(tr, idx, platform))
         if albums:
-            lv.controls.append(_section_label("ÁLBUMES"))
+            lv.controls.append(_section_label(t("manage.catalog.albums_section")))
             for alb in albums:
                 aid = str(alb.get("id") or "")
-                aname = str(alb.get("name") or "Álbum")
+                aname = str(alb.get("name") or t("manage.catalog.album_default"))
                 asub = str(alb.get("subtitle") or alb.get("artist") or "")
                 lv.controls.append(
                     ft.Container(
@@ -609,7 +628,7 @@ class CatalogController:
                                     expand=True,
                                 ),
                                 _ghost_btn(
-                                    "Abrir álbum",
+                                    t("manage.catalog.open_album"),
                                     PIcons.DISC,
                                     lambda _, a_id=aid, a_name=aname, p=platform: asyncio.create_task(
                                         ui._open_catalog_album(p, a_id, a_name)
@@ -622,7 +641,12 @@ class CatalogController:
                         ),
                     )
                 )
-        ui._catalog_status.value = f"{artist_name} · {len(top_tracks)} canciones"
+        ui._catalog_status.value = tn(
+            "manage.catalog.artist_tracks_one",
+            "manage.catalog.artist_tracks_other",
+            len(top_tracks),
+            artist=artist_name,
+        )
         safe_update(ui._catalog_panel)
 
     def _build_catalog_track_row(self, tr: Track, idx: int, platform: str) -> ft.Container:
@@ -660,13 +684,13 @@ class CatalogController:
                     ),
                     ft.Text(tr.duration or "", size=FS_META, color=TEXT_MUTED, font_family=mono_family("light")),
                     _ghost_btn(
-                        "Descargar",
+                        t("manage.actions.download"),
                         PIcons.DOWNLOAD_SIMPLE,
                         lambda _, track=tr: self._download_catalog_tracks([track], track.name),
                         height=28,
                     ),
                     _ghost_btn(
-                        "Añadir",
+                        t("manage.catalog.add_btn"),
                         PIcons.PLUS,
                         lambda _, track=tr: asyncio.create_task(
                             ui._open_add_to_playlist_dialog([track])
@@ -686,13 +710,22 @@ class CatalogController:
         ui._catalog_detail_tracks = list(tracks)
         ui._catalog_detail_title_str = title
         ui._catalog_detail_platform = platform
-        ui._catalog_detail_title.value = f"{title} · {len(tracks)} canciones"
+        ui._catalog_detail_title.value = tn(
+            "manage.catalog.detail_title_one",
+            "manage.catalog.detail_title_other",
+            len(tracks),
+            title=title,
+        )
         ui._catalog_detail_bar.visible = True
         lv = ui._catalog_results_lv
         lv.controls.clear()
         for idx, tr in enumerate(tracks, 1):
             lv.controls.append(self._build_catalog_track_row(tr, idx, platform))
-        ui._catalog_status.value = f"{len(tracks)} canciones"
+        ui._catalog_status.value = tn(
+            "manage.catalog.tracks_count_one",
+            "manage.catalog.tracks_count_other",
+            len(tracks),
+        )
         safe_update(ui._catalog_panel)
 
     def _on_catalog_back(self) -> None:
@@ -713,11 +746,11 @@ class CatalogController:
         ui = self._ui
         tracks = list(getattr(ui, "_catalog_detail_tracks", []) or [])
         if not tracks:
-            ui._snack("No hay canciones para cargar", error=True)
+            ui._snack(t("manage.catalog.no_tracks_to_load"), error=True)
             return
         self._load_catalog_tracks_into_gestion(
             tracks,
-            ui._catalog_detail_title_str or "Catálogo",
+            ui._catalog_detail_title_str or t("manage.catalog.catalog_default"),
             platform=ui._catalog_detail_platform,
         )
 
@@ -725,15 +758,15 @@ class CatalogController:
         ui = self._ui
         tracks = list(getattr(ui, "_catalog_detail_tracks", []) or [])
         if not tracks:
-            ui._snack("No hay canciones para descargar", error=True)
+            ui._snack(t("manage.catalog.no_tracks_to_download"), error=True)
             return
-        self._download_catalog_tracks(tracks, ui._catalog_detail_title_str or "Catálogo")
+        self._download_catalog_tracks(tracks, ui._catalog_detail_title_str or t("manage.catalog.catalog_default"))
 
     async def _on_catalog_detail_add(self) -> None:
         ui = self._ui
         tracks = list(getattr(ui, "_catalog_detail_tracks", []) or [])
         if not tracks:
-            ui._snack("No hay canciones para añadir", error=True)
+            ui._snack(t("manage.catalog.no_tracks_to_add"), error=True)
             return
         await ui._open_add_to_playlist_dialog(tracks)
 
@@ -745,9 +778,16 @@ class CatalogController:
         ui._pm_cleared_for_load = True
         if hasattr(ui, "_telemetry"):
             ui._telemetry.clear_postmortem()
-        ui.state.load_local_tracks(list(tracks), playlist_name=title or "Catálogo")
+        ui.state.load_local_tracks(list(tracks), playlist_name=title or t("manage.catalog.catalog_default"))
         ui._toggle_catalog_panel(False)
-        ui._snack(f"{len(tracks)} canciones cargadas en Gestión desde {platform or 'catálogo'}")
+        ui._snack(
+            tn(
+                "manage.catalog.loaded_into_manage_one",
+                "manage.catalog.loaded_into_manage_other",
+                len(tracks),
+                source=platform or t("manage.catalog.catalog_source_fallback"),
+            )
+        )
 
     def _download_catalog_tracks(self, tracks: list[Track], title: str) -> None:
         ui = self._ui
@@ -762,7 +802,7 @@ class CatalogController:
             platform=platforms.pop() if len(platforms) == 1 else "",
         )
         ui._snack(
-            f"Añadidas {len(tracks)} canciones a la cola de descargas"
+            tn("manage.actions.batch_queued_one", "manage.actions.batch_queued_other", len(tracks))
             if was_running
-            else f"Descargando {len(tracks)} canciones…"
+            else tn("manage.actions.batch_downloading_one", "manage.actions.batch_downloading_other", len(tracks))
         )

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import flet as ft
 
+from core.i18n import t
 from ui.theme.fonts import FONT_HEADLINE, FONT_HEADLINE_SEMI, FONT_TEXT, mono_family
 from ui.theme.icons import PIcons, app_icon
 from ui.theme.tokens import (
@@ -29,7 +30,11 @@ class TelemetryDrawer:
       al hacer clic el panel se expande hacia la derecha via page.overlay.
     """
 
-    _TAB_LABELS  = ["Monitor", "Consola", "Post-Mortem"]
+    _TAB_KEYS = (
+        "components.telemetry.tab_monitor",
+        "components.telemetry.tab_console",
+        "components.telemetry.tab_postmortem",
+    )
     _DEFAULT_TAB = 1  # Consola
 
     def __init__(self, page: ft.Page, sidebar_width: int = 300) -> None:
@@ -120,7 +125,7 @@ class TelemetryDrawer:
     @staticmethod
     def _mk_placeholder() -> ft.Text:
         """Placeholder único para Post-Mortem vacío. Evita duplicar ft.Text."""
-        return ft.Text("Sin errores registrados", size=FS_META, color=TEXT_MUTED,
+        return ft.Text(t("components.telemetry.empty_postmortem"), size=FS_META, color=TEXT_MUTED,
                        font_family=FONT_TEXT, opacity=0.6,
                        text_align=ft.TextAlign.CENTER)
 
@@ -156,11 +161,11 @@ class TelemetryDrawer:
 
         panel_monitor = ft.Container(
             content=ft.Column([
-                _crow("Detectadas",     cnts["detected"]),
-                _crow("Candidatas",     cnts["candidates"]),
-                _crow("Procesadas",     cnts["processed"]),
-                _crow("Confirmadas",    cnts["confirmed"]),
-                _crow("Rechazadas API", cnts["rejected"]),
+                _crow(t("components.telemetry.cnt_detected"),   cnts["detected"]),
+                _crow(t("components.telemetry.cnt_candidates"), cnts["candidates"]),
+                _crow(t("components.telemetry.cnt_processed"),  cnts["processed"]),
+                _crow(t("components.telemetry.cnt_confirmed"),  cnts["confirmed"]),
+                _crow(t("components.telemetry.cnt_rejected"),   cnts["rejected"]),
             ], spacing=SPACE_1),
             padding=ft.Padding.symmetric(horizontal=10, vertical=8),
             expand=True, visible=(self._DEFAULT_TAB == 0),
@@ -173,7 +178,7 @@ class TelemetryDrawer:
         export_btn = ft.Container(
             content=ft.Row([
                 app_icon(PIcons.DOWNLOAD_SIMPLE, size=11, color=ACCENT),
-                ft.Text("Exportar a TXT", size=FS_META, color=ACCENT, font_family=FONT_HEADLINE, opacity=1.0),
+                ft.Text(t("components.telemetry.export_txt"), size=FS_META, color=ACCENT, font_family=FONT_HEADLINE, opacity=1.0),
             ], spacing=SPACE_1, tight=True),
             padding=ft.Padding.symmetric(horizontal=8, vertical=4),
             border_radius=RADIUS_SM,
@@ -198,11 +203,11 @@ class TelemetryDrawer:
         panels = [panel_monitor, panel_consola, panel_postmortem]
 
         tab_btns: list[ft.Container] = []
-        for i, label in enumerate(self._TAB_LABELS):
+        for i, tab_key in enumerate(self._TAB_KEYS):
             active = (i == self._DEFAULT_TAB)
             btn = ft.Container(
                 content=ft.Text(
-                    label, size=FS_META,
+                    t(tab_key), size=FS_META,
                     color=TEXT_PRIMARY if active else TEXT_MUTED,
                     font_family=(FONT_HEADLINE_SEMI if active else FONT_HEADLINE),
                     opacity=1.0,
@@ -279,30 +284,30 @@ class TelemetryDrawer:
 
         tracks = self._last_failed
         if not tracks:
-            self._snack("No hay datos de Post-Mortem para exportar.")
+            self._snack(t("components.telemetry.export_empty"))
             return
         meta = self._pm_meta
         stamp = _dt.datetime.now().strftime("%Y%m%d_%H%M%S")
         log_path = TRANSFER_REPORTS_DIR / f"postmortem_{stamp}.txt"
         elapsed = meta.get("elapsed_s") or 0
         lines = [
-            "# Melomaniac — Reporte Post-Mortem\n",
-            f"# Fecha: {_dt.datetime.now().isoformat()}\n",
-            f"# Destino: {meta.get('destination', '?')}\n",
-            f"# Playlist: {meta.get('title', '?')}\n",
-            f"# Tiempo: {int(elapsed // 60):02d}:{int(elapsed % 60):02d}\n",
-            f"# Confirmadas: {meta.get('confirmed', 0)} / Detectadas: {meta.get('detected', 0)}\n\n",
+            f"{t('components.telemetry.report_header')}\n",
+            f"{t('components.telemetry.report_date', date=_dt.datetime.now().isoformat())}\n",
+            f"{t('components.telemetry.report_dest', dest=meta.get('destination', '?'))}\n",
+            f"{t('components.telemetry.report_playlist', title=meta.get('title', '?'))}\n",
+            f"{t('components.telemetry.report_time', time=f'{int(elapsed // 60):02d}:{int(elapsed % 60):02d}')}\n",
+            f"{t('components.telemetry.report_summary', confirmed=meta.get('confirmed', 0), detected=meta.get('detected', 0))}\n\n",
         ]
-        for t in tracks:
-            reason = (getattr(t, "failure_reason", "") or "").strip()
-            lines.append(f"{t.name} | {t.artist} | {reason or '—'}\n")
+        for track in tracks:
+            reason = (getattr(track, "failure_reason", "") or "").strip()
+            lines.append(f"{track.name} | {track.artist} | {reason or '—'}\n")
         try:
             TRANSFER_REPORTS_DIR.mkdir(parents=True, exist_ok=True)
             with open(log_path, "w", encoding="utf-8") as f:
                 f.writelines(lines)
-            self._snack(f"✓ Reporte guardado → {log_path}")
+            self._snack(t("components.telemetry.export_saved", path=log_path))
         except OSError as exc:
-            self._snack(f"Error al exportar: {exc}")
+            self._snack(t("components.telemetry.export_error", error=exc))
 
     def sync_mode(self) -> None:
         h      = self.page.height or 720

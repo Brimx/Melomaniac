@@ -63,6 +63,7 @@ from core.models import Track, LoadState, TransferState
 from core.playback import is_streamable_track
 from core.state import AppState
 from core.config import EXPORT_DEST_LABEL, LOCAL_LIBRARY_LABEL
+from core.i18n import t, tn
 from services import settings_store
 from ui.components.song_row import (
     SongRow,
@@ -325,20 +326,28 @@ class PlaylistManagerUI:
         try:
             if is_dual:
                 # izq = Playlist original base (§1), der = División activa §6
-                self._lista_header_text.value = "PLAYLIST ORIGINAL"
+                self._lista_header_text.value = t("manage.dual.original_playlist")
                 self._lista_header_icon.value = PIcons.CLOCK
                 if s.segments:
                     seg = s.active_segment_key or ""
                     # §6 una División a la vez; §7 División activa vs seleccionadas
-                    self._preview_header_text.value = f"DIVISIÓN — {seg}" if seg else f"DIVISIONES — {len(s.segments)} divisiones"
+                    self._preview_header_text.value = (
+                        t("manage.dual.division_active", name=seg)
+                        if seg
+                        else tn(
+                            "manage.dual.divisions_one",
+                            "manage.dual.divisions_other",
+                            len(s.segments),
+                        )
+                    )
                     self._preview_header_icon.value = PIcons.GIT_BRANCH
                 else:
-                    self._preview_header_text.value = "RESULTADO — organizado"
+                    self._preview_header_text.value = t("manage.dual.result_organized")
                     self._preview_header_icon.value = PIcons.SORT_ASCENDING
             else:
-                self._lista_header_text.value = "PLAYLIST ORIGINAL"
+                self._lista_header_text.value = t("manage.dual.original_playlist")
                 self._lista_header_icon.value = PIcons.LIST_BULLETS
-                self._preview_header_text.value = "DIVISIÓN ACTIVA — preview"
+                self._preview_header_text.value = t("manage.dual.active_division_preview")
                 self._preview_header_icon.value = PIcons.EYE
         except Exception:
             pass
@@ -399,10 +408,18 @@ class PlaylistManagerUI:
             # Si hay transformación (organizar/dividir), preview es RESULT (display_tracks con segmento activo)
             if is_dual or has_transform:
                 preview_tracks = s.display_tracks
-                label_suffix = f"{len(preview_tracks)} en resultado"
+                label_suffix = tn(
+                    "manage.preview.in_result_one",
+                    "manage.preview.in_result_other",
+                    len(preview_tracks),
+                )
             else:
                 preview_tracks = s.selected_in_scope("visible") if hasattr(s, 'selected_in_scope') else [t for t in s.tracks if t.selected]
-                label_suffix = f"{len(preview_tracks)} seleccionadas"
+                label_suffix = tn(
+                    "manage.preview.selected_one",
+                    "manage.preview.selected_other",
+                    len(preview_tracks),
+                )
             if self._preview_count.value != label_suffix:
                 self._preview_count.value = label_suffix
 
@@ -504,7 +521,7 @@ class PlaylistManagerUI:
         # ──────────────────────────────────────────────────────────────
         
         self._paste_field = app_text_field(
-            hint_text="Pega aquí tu lista  (ej: Título - Artista, una por línea)",
+            hint_text=t("manage.paste.field_hint"),
             multiline=True, min_lines=10, max_lines=10, expand=True,
         )
 
@@ -609,8 +626,8 @@ class PlaylistManagerUI:
     def _open_wizard_for_platform(self, platform: Optional[str] = None) -> None:
         am = getattr(self, "_auth_manager", None)
         if am is None:
-            self.state.log("[ERROR] AuthManager no disponible (wizard).")
-            self._snack("Asistente de credenciales no disponible en este momento.", error=True)
+            self.state.log(t("manage.auth.log_wizard_unavailable"))
+            self._snack(t("manage.auth.wizard_unavailable"), error=True)
             return
         if platform:
             am.open_wizard(platform)
@@ -964,7 +981,7 @@ class PlaylistManagerUI:
         am = getattr(self, "auth_manager", None)
         if not am:
             return
-        self.state.log(f"[INFO] ⏳ Revalidando sesión de {platform}...")
+        self.state.log(t("manage.auth.log_revalidating", platform=platform))
         self.page.update()
         results = await am.check_sessions([platform])
         am.ingest_preflight_results(results)
@@ -972,20 +989,20 @@ class PlaylistManagerUI:
             if r.platform != platform:
                 continue
             if not r.ok:
-                self.state.log(f"[ERROR] ⚠ {platform} falló la validación: {r.error[:400]}")
+                self.state.log(t("manage.auth.log_validation_failed", platform=platform, error=r.error[:400]))
                 if r.expired:
                     am.open_wizard(platform)
                 else:
-                    self._snack(f"No se confirmó la sesión: {r.error[:180]}")
+                    self._snack(t("manage.auth.session_not_confirmed", error=r.error[:180]))
             else:
-                self.state.log(f"[SUCCESS] ✓ {platform} validada correctamente.")
-                self._snack(f"Sesión de {platform} válida y activa.")
+                self.state.log(t("manage.auth.log_validated", platform=platform))
+                self._snack(t("manage.auth.session_valid", platform=platform))
             break
 
     def _on_open_wizard(self, _e: ft.ControlEvent) -> None:
         am = getattr(self, "auth_manager", None)
         if not am:
-            self.state.log("[ERROR] AuthManager no disponible (wizard).")
+            self.state.log(t("manage.auth.log_wizard_unavailable"))
             return
         am.open_wizard()
 
@@ -1128,13 +1145,13 @@ class PlaylistManagerUI:
             self._playlist_section.update()
             self._playlist_divider.update()
         _hint_map = {
-            "Archivo Local": "Elige «Archivo Local» en el panel izquierdo para abrir el explorador.",
-            "Pegar Texto": "Elige «Pegar Texto» en el panel izquierdo para pegar tu lista.",
+            "Archivo Local": t("manage.empty.hint_local_file"),
+            "Pegar Texto": t("manage.empty.hint_paste_text"),
         }
         default_hint = (
-            "Introduce el ID o la URL en el panel izquierdo y pulsa «Cargar»."
+            t("manage.empty.hint_url_mode")
             if getattr(self, "_url_mode", False)
-            else "Elige una playlist en el panel izquierdo o pulsa «Avanzado» para cargar por URL o ID."
+            else t("manage.empty.subtitle")
         )
         new_hint = _hint_map.get(s.source, default_hint)
         if self._empty_hint_text.value != new_hint:
@@ -1149,7 +1166,9 @@ class PlaylistManagerUI:
         n = len(s.display_tracks)
         total = len(s.tracks)
         self._track_count.value = (
-            f"{n} canciones" if not s.search_query else f"{n} de {total} coincidencias"
+            tn("manage.header.tracks_one", "manage.header.tracks_other", n)
+            if not s.search_query
+            else tn("manage.header.matches_one", "manage.header.matches_other", n, total=total)
         )
 
     def _sync_auth_icons(self, s) -> bool:
@@ -1162,8 +1181,12 @@ class PlaylistManagerUI:
             else:
                 ic.icon_color = col
             hint = s.auth_session_hint.get(plat) or ""
-            base = f"{plat}: clic para revalidar ahora"
-            state_txt = "OK" if ok else ("sin validar" if ok is None else "fallo")
+            base = t("manage.auth.icon_base", platform=plat)
+            state_txt = (
+                t("manage.auth.state_ok")
+                if ok
+                else (t("manage.auth.state_unverified") if ok is None else t("manage.auth.state_failed"))
+            )
             ic.tooltip = f"{base} \u00b7 {hint}" if hint else f"{base} \u00b7 {state_txt}"
         # El destino se selecciona y valida con preflight en vivo dentro del diálogo
         # de transferencia (Bloques 2.1 y 2.9), sin bloqueo permanente en el sidebar.
@@ -1172,13 +1195,19 @@ class PlaylistManagerUI:
         if s.source in AppState.PLATFORMS:
             src_ok = s.auth_session_ok.get(s.source)
             self._status_badge.value = (
-                f"\u2713 Origen: {s.source}"
+                t("manage.auth.badge_ok", source=s.source)
                 if src_ok is True
-                else (f"Origen: {s.source}" if src_ok is None else f"\u26a0 Origen: {s.source} (sin sesi\u00f3n)")
+                else (
+                    t("manage.auth.badge_pending", source=s.source)
+                    if src_ok is None
+                    else t("manage.auth.badge_no_session", source=s.source)
+                )
             )
             self._status_badge.color = SUCCESS if src_ok is True else (TEXT_MUTED if src_ok is None else WARNING)
         else:
-            self._status_badge.value = f"Origen: {s.source}"
+            from ui.shell.sidebar import _source_label
+
+            self._status_badge.value = t("manage.auth.badge_pending", source=_source_label(s.source))
             self._status_badge.color = TEXT_MUTED
         self._select_all_chk.value = s.select_all
         return True
@@ -1248,12 +1277,12 @@ class PlaylistManagerUI:
             if is_scan_done:
                 ok_n = sum(1 for t in s.tracks if getattr(t, "transfer_status", "") == "found")
                 fail_n = sum(1 for t in s.tracks if getattr(t, "transfer_status", "") in ("not_found", "error"))
-                self._content_prog_label.value = f"B\u00fasqueda finalizada: {ok_n} \u00c9xitos / {fail_n} Fallos"
+                self._content_prog_label.value = t("manage.progress.scan_done", ok=ok_n, fail=fail_n)
                 self._content_prog_label.color = _accent_ok
                 self._content_eta_label.value = ""
                 self._content_progress.border = ft.Border.all(0.9, _accent_ok)
             else:
-                self._content_prog_label.value = f"B\u00fasqueda en destino\u2026 {int(frac * 100)}%"
+                self._content_prog_label.value = t("manage.progress.scanning_dest", pct=int(frac * 100))
                 self._content_prog_label.color = TEXT_MUTED
                 self._content_eta_label.value = ""
                 self._content_progress.border = ft.Border.all(0.8, BORDER_LIGHT)
@@ -1271,7 +1300,7 @@ class PlaylistManagerUI:
         ejec = len(s.transfer_error_tracks)
         porcentaje = int(frac * 100)
         if s.transfer_state == TransferState.DONE:
-            self._content_prog_label.value = f"Completado \u00b7 {porcentaje}%"
+            self._content_prog_label.value = t("manage.progress.completed", pct=porcentaje)
             self._content_prog_label.color = _accent_ok
             self._content_eta_label.value = ""
             self._content_progress.border = ft.Border.all(0.9, _accent_ok)
@@ -1280,12 +1309,17 @@ class PlaylistManagerUI:
                 fail_n = fallidas + rechazadas + ejec
                 notify(
                     self.page,
-                    f"Transferencia completada: {s.count_confirmed} exitosas, {fail_n} errores",
-                    action="Ver Detalles" if fail_n > 0 else None,
+                    t("manage.progress.transfer_done_snack", confirmed=s.count_confirmed, fail=fail_n),
+                    action=t("manage.progress.view_details") if fail_n > 0 else None,
                     on_action=(lambda _: self._layout.open_postmortem()) if fail_n > 0 else None,
                 )
         elif s.transfer_state == TransferState.ERROR:
-            self._content_prog_label.value = f"{porcentaje}%  \u00b7  error \u00b7 {fallidas + rechazadas} incidencias"
+            self._content_prog_label.value = tn(
+                "manage.progress.error_summary_one",
+                "manage.progress.error_summary_other",
+                fallidas + rechazadas,
+                pct=porcentaje,
+            )
             self._content_prog_label.color = WARNING
             self._content_eta_label.value = ""
             self._content_progress.border = ft.Border.all(0.8, WARNING)
@@ -1296,8 +1330,17 @@ class PlaylistManagerUI:
                 remaining = s.transfer_total - s.transfer_progress
                 eta_s = (elapsed / s.transfer_progress) * remaining
                 if 0 < eta_s < 3600:
-                    eta_text = (f"~{int(eta_s)}s restantes" if eta_s < 60 else f"~{int(eta_s // 60)}m {int(eta_s % 60)}s restantes")
-            self._content_prog_label.value = f"{porcentaje}%  \u00b7  {s.count_processed} ok  /  {fallidas + rechazadas} errores"
+                    eta_text = (
+                        t("manage.progress.eta_s", sec=int(eta_s))
+                        if eta_s < 60
+                        else t("manage.progress.eta_ms", min=int(eta_s // 60), sec=int(eta_s % 60))
+                    )
+            self._content_prog_label.value = t(
+                "manage.progress.running",
+                pct=porcentaje,
+                ok=s.count_processed,
+                err=fallidas + rechazadas,
+            )
             self._content_prog_label.color = TEXT_MUTED
             self._content_eta_label.value = eta_text
             self._content_progress.border = ft.Border.all(0.8, BORDER_LIGHT)
@@ -1318,7 +1361,7 @@ class PlaylistManagerUI:
         try:
             TransferReportDialog(self.page, s, report).show()
         except Exception as exc:  # pylint: disable=broad-exception-caught
-            self.state.log(f"[WARN] No se pudo abrir el reporte de transferencia: {exc}")
+            self.state.log(t("manage.progress.log_report_error", error=exc))
 
     def _sync_telemetry(self, s, xfer_active: bool, is_loading: bool) -> None:
         if xfer_active:
@@ -1360,11 +1403,11 @@ class PlaylistManagerUI:
             self._dst_dd.value = s.destination
         self._id_clear_btn.visible = bool(self._id_field.value)
         if is_transferring:
-            self._transfer_btn.tooltip = "Transferencia en curso"
+            self._transfer_btn.tooltip = t("manage.ctx_bar.transfer_running_tooltip")
         elif net_blocked:
-            self._transfer_btn.tooltip = "Sin conexión (rate limit activo)"
+            self._transfer_btn.tooltip = t("manage.ctx_bar.net_blocked_tooltip")
         else:
-            self._transfer_btn.tooltip = "Elegir destino y transferir o exportar la selección"
+            self._transfer_btn.tooltip = t("manage.sidebar.transfer_export_btn_tooltip")
         layout = getattr(self, "_layout", None)
         if layout is not None and hasattr(layout, "_apply_contextual_actions_state"):
             layout._apply_contextual_actions_state(
@@ -1469,14 +1512,14 @@ class PlaylistManagerUI:
             pb.play_file(track.source_path, track)
             return
         if not is_streamable_track(track):
-            notify(self.page, "Archivo local no disponible en disco", kind="error")
+            notify(self.page, t("manage.player.local_unavailable"), kind="error")
             return
         if not hasattr(pb, "play_remote_track"):
             return
 
         async def _run() -> None:
             if bool(getattr(settings_store, "get_stream_without_download", lambda: True)()):
-                notify(self.page, f"Resolviendo audio: {track.name}…")
+                notify(self.page, t("manage.player.resolving_audio", name=track.name))
             await pb.play_remote_track(track)
 
         try:
@@ -1485,21 +1528,21 @@ class PlaylistManagerUI:
             try:
                 asyncio.create_task(_run())
             except Exception as exc:  # noqa: BLE001
-                notify(self.page, f"No se pudo iniciar la reproducción: {exc}", kind="error")
+                notify(self.page, t("manage.player.play_error", error=exc), kind="error")
 
     def _on_row_play_next(self, track: Track) -> None:
         """Inserta una fila de Gestión como siguiente en la cola (local o streaming)."""
         pb = getattr(self, "player_bar", None)
         if pb is not None and hasattr(pb, "play_next"):
             if pb.play_next(track):
-                notify(self.page, f"Siguiente en cola: {track.name}")
+                notify(self.page, t("manage.player.next_in_queue", name=track.name))
 
     def _on_row_enqueue(self, track: Track) -> None:
         """Añade una fila de Gestión al final de la cola (local o streaming)."""
         pb = getattr(self, "player_bar", None)
         if pb is not None and hasattr(pb, "enqueue_track"):
             if pb.enqueue_track(track):
-                notify(self.page, f"Añadida a la cola: {track.name}")
+                notify(self.page, t("manage.player.added_to_queue", name=track.name))
 
     def _on_row_add_to_playlist(self, track: Track) -> None:
         """Abre el diálogo unificado «Añadir a playlist…» para la pista."""
@@ -1525,7 +1568,9 @@ class PlaylistManagerUI:
         if hasattr(self, "_load_btn"):
             self._load_btn.visible = self._url_mode
         self._url_toggle_label.value = (
-            "Elegir de la biblioteca" if self._url_mode else "Avanzado"
+            t("manage.sidebar.choose_from_library")
+            if self._url_mode
+            else t("manage.sidebar.advanced_btn")
         )
         if self._url_mode:
             self._playlist_pick.visible = False
@@ -1586,15 +1631,13 @@ class PlaylistManagerUI:
         picker.visible = has_items
         self._playlist_help.visible = True
         if has_items:
-            self._playlist_help.value = (
-                "1 playlist sincronizada" if len(items) == 1
-                else f"{len(items)} playlists sincronizadas"
+            self._playlist_help.value = tn(
+                "manage.sidebar.synced_one",
+                "manage.sidebar.synced_other",
+                len(items),
             )
         else:
-            self._playlist_help.value = (
-                "Sin playlists sincronizadas: usa «Avanzado» o sincroniza "
-                "la plataforma en Biblioteca."
-            )
+            self._playlist_help.value = t("manage.sidebar.no_synced_playlists_platform")
         for ctrl in (picker, self._playlist_help):
             try:
                 ctrl.update()
@@ -1677,7 +1720,7 @@ class PlaylistManagerUI:
         banner_text = self._rl_banner.content.controls[1]
         self._rl_banner.visible = is_open
         if is_open:
-            banner_text.value = f"Rate limit en {platform} · {remaining}s"
+            banner_text.value = t("manage.circuit.rate_limit", platform=platform, sec=remaining)
             try:
                 loop = asyncio.get_running_loop()
             except RuntimeError:
@@ -1691,7 +1734,7 @@ class PlaylistManagerUI:
     async def _countdown(self, platform: str, seconds: int) -> None:
         banner_text = self._rl_banner.content.controls[1]
         for rem in range(seconds, 0, -1):
-            banner_text.value = f"Rate limit en {platform} · {rem}s"
+            banner_text.value = t("manage.circuit.rate_limit", platform=platform, sec=rem)
             try:
                 banner_text.update()
             except Exception:  # pylint: disable=broad-exception-caught

@@ -7,6 +7,7 @@ import asyncio
 import flet as ft
 
 from core.config import EXPORT_DEST_LABEL
+from core.i18n import t
 from core.models import LoadState, TransferState
 from core.state import AppState
 from ui.components.widgets import (
@@ -75,16 +76,34 @@ def platform_icon(name: str) -> str:
     return PIcons.MUSIC_NOTES
 
 
+_SOURCE_LABEL_KEYS: dict[str, str] = {
+    "Archivo Local": "manage.source.local_file",
+    "Pegar Texto": "manage.source.paste_text",
+}
+
+
+def _source_label(key: str) -> str:
+    i18n_key = _SOURCE_LABEL_KEYS.get(key)
+    return t(i18n_key) if i18n_key else key
+
+
+def _dest_label(key: str) -> str:
+    if key == EXPORT_DEST_LABEL:
+        return t("manage.dest.local_export")
+    return key
+
+
 def _make_source_selector(ui, current: str, on_select) -> ft.Container:
     """Construye el selector de plataforma origen con ``platform_select``."""
     holder = ft.Container()
 
     def _rebuild(val: str) -> None:
+        opts = [(k, _source_label(k), ico) for k, _lbl, ico in SOURCE_PLATFORM_OPTIONS]
         holder.content = platform_select(
-            SOURCE_PLATFORM_OPTIONS,
+            opts,
             val,
             on_select,
-            label="ORIGEN",
+            label=t("manage.sidebar.source_selector_kicker"),
         )
 
     _rebuild(current)
@@ -101,7 +120,7 @@ def build_sidebar(ui) -> None:
         icon_color=TEXT_MUTED,
         hover_color_icon=TEXT_PRIMARY,
         size=16,
-        tooltip="Configurar credenciales y sesiones",
+        tooltip=t("manage.sidebar.wizard_tooltip"),
         on_click=ui._on_open_wizard,
         width=28,
         height=28,
@@ -141,27 +160,27 @@ def build_sidebar(ui) -> None:
         val = e.control.value
         s.set_destination(val)
         if val == EXPORT_DEST_LABEL:
-            set_button_text(ui._transfer_btn, "Exportar", icon=PIcons.EXPORT)
+            set_button_text(ui._transfer_btn, t("manage.actions.export"), icon=PIcons.EXPORT)
             safe_update(ui._transfer_btn)
             return
-        set_button_text(ui._transfer_btn, "Transferir", icon=PIcons.ARROWS_LEFT_RIGHT)
+        set_button_text(ui._transfer_btn, t("manage.actions.transfer"), icon=PIcons.ARROWS_LEFT_RIGHT)
         safe_update(ui._transfer_btn)
         if val in AppState.PLATFORMS:
             asyncio.create_task(ui._refresh_auth_live(val))
 
     ui._src_dd = ft.Dropdown(
-        label="Origen",
+        label=t("manage.sidebar.source_label"),
         value=s.source,
-        options=[ft.dropdown.Option(key=p, text=p) for p in AppState.SOURCE_OPTIONS],
+        options=[ft.dropdown.Option(key=p, text=_source_label(p)) for p in AppState.SOURCE_OPTIONS],
         on_select=_on_src_select,
         visible=False,
         **_dd_style,
     )
     _dst_opts = [*AppState.PLATFORMS, EXPORT_DEST_LABEL]
     ui._dst_dd = ft.Dropdown(
-        label="Destino",
+        label=t("manage.sidebar.dest_label"),
         value=s.destination,
-        options=[ft.dropdown.Option(key=p, text=p) for p in _dst_opts],
+        options=[ft.dropdown.Option(key=p, text=_dest_label(p)) for p in _dst_opts],
         on_select=_on_dst_select,
         visible=False,
         **_dd_style,
@@ -190,7 +209,7 @@ def build_sidebar(ui) -> None:
 
     header_row = ft.Row(
         controls=[
-            kicker("FUENTE"),
+            kicker(t("manage.sidebar.source_kicker")),
             ft.Container(expand=True),
             ui.btn_wizard,
         ],
@@ -217,7 +236,7 @@ def build_sidebar(ui) -> None:
         size=12,
         width=24,
         height=24,
-        tooltip="Limpiar ID",
+        tooltip=t("manage.sidebar.clear_id_tooltip"),
         visible=False,
         on_click=ui._on_clear_id,
     )
@@ -227,7 +246,7 @@ def build_sidebar(ui) -> None:
         safe_update(ui._id_clear_btn)
 
     ui._id_field = app_text_field(
-        label="ID o URL de la playlist",
+        label=t("manage.sidebar.playlist_id_label"),
         hint_text="pl.xxxx  /  PLxxxx  /  URL",
         suffix=ui._id_clear_btn,
         on_change=_on_id_change,
@@ -236,7 +255,7 @@ def build_sidebar(ui) -> None:
 
     _dd_col_style = {k: v for k, v in _dd_style.items() if k != "expand"}
     ui._playlist_pick = ft.Dropdown(
-        label="Playlist de la biblioteca",
+        label=t("manage.sidebar.library_playlist_label"),
         value="",
         options=[],
         on_select=ui._on_playlist_pick,
@@ -251,7 +270,7 @@ def build_sidebar(ui) -> None:
         visible=False,
     )
     ui._url_toggle_label = ft.Text(
-        "Avanzado",
+        t("manage.sidebar.advanced_btn"),
         size=FS_META,
         color=TEXT_MUTED,
         font_family=FONT_HEADLINE,
@@ -267,13 +286,13 @@ def build_sidebar(ui) -> None:
     ui._url_mode = False
 
     ui._load_btn = _primary_btn(
-        "Cargar", PIcons.DOWNLOAD_SIMPLE, ui._on_load, width=236, height=40
+        t("manage.sidebar.load_btn"), PIcons.DOWNLOAD_SIMPLE, ui._on_load, width=236, height=40
     )
     ui._load_btn.visible = False
 
     ui._playlist_section = ft.Column(
         [
-            kicker("PLAYLIST"),
+            kicker(t("manage.sidebar.playlist_kicker")),
             ui._playlist_pick,
             ui._playlist_help,
             ui._id_field,
@@ -284,9 +303,7 @@ def build_sidebar(ui) -> None:
         visible=(s.source not in AppState.LOCAL_SOURCES),
     )
     ui._id_field.visible = False
-    ui._playlist_help.value = (
-        "Sin playlists sincronizadas: usa «Avanzado» o sincroniza en Biblioteca."
-    )
+    ui._playlist_help.value = t("manage.sidebar.no_synced_playlists")
     ui._playlist_help.visible = True
     ui._playlist_divider = ft.Divider(
         height=1,
@@ -347,7 +364,7 @@ def build_sidebar(ui) -> None:
 
     def _on_sidebar_dest_click(_e=None) -> None:
         if getattr(s, "load_state", LoadState.IDLE) != LoadState.READY or not getattr(s, "tracks", None):
-            notify(ui.page, "Carga una playlist primero para elegir destino.")
+            notify(ui.page, t("manage.sidebar.load_first_dest"))
             return
         if getattr(s, "transfer_state", TransferState.IDLE) == TransferState.RUNNING:
             return
@@ -359,7 +376,7 @@ def build_sidebar(ui) -> None:
         platform_icon(s.destination), size=16, color=TEXT_MUTED
     )
     ui._route_dst_text = ft.Text(
-        s.destination or "Elegir al transferir",
+        _dest_label(s.destination) if s.destination else t("manage.sidebar.choose_on_transfer"),
         size=FS_SM,
         color=TEXT_PRIMARY,
         font_family=FONT_HEADLINE,
@@ -371,7 +388,7 @@ def build_sidebar(ui) -> None:
             controls=[
                 ui._route_dst_icon,
                 ft.Column(
-                    controls=[kicker("DESTINO"), ui._route_dst_text],
+                    controls=[kicker(t("manage.sidebar.dest_kicker")), ui._route_dst_text],
                     spacing=SPACE_0,
                     tight=True,
                     expand=True,
@@ -385,32 +402,32 @@ def build_sidebar(ui) -> None:
         border=ft.Border.all(0.8, BORDER_CONTROL),
         border_radius=RADIUS_SHARP,
         padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_2),
-        tooltip="Elegir plataforma destino y transferir",
+        tooltip=t("manage.sidebar.dest_btn_tooltip"),
         on_click=_on_sidebar_dest_click,
         ink=True,
     )
 
     ui._transfer_btn = _primary_btn(
-        "Transferir",
+        t("manage.actions.transfer"),
         PIcons.ARROWS_LEFT_RIGHT,
         ui._on_transfer,
         width=236,
         height=40,
         disabled=True,
     )
-    ui._transfer_btn.tooltip = "Elegir destino y transferir la selección"
+    ui._transfer_btn.tooltip = t("manage.sidebar.transfer_btn_tooltip")
     ui._footer_transfer_btn = ui._transfer_btn
     ui._ctx_transfer_btn = ui._transfer_btn
 
     ui._ctx_export_btn = _ghost_btn(
-        "Exportar",
+        t("manage.actions.export"),
         PIcons.EXPORT,
         lambda _: asyncio.create_task(ui._open_export_dialog()),
         height=36,
     )
     ui._ctx_export_btn.expand = True
     ui._ctx_download_btn = _ghost_btn(
-        "Descargar",
+        t("manage.actions.download"),
         PIcons.DOWNLOAD_SIMPLE,
         lambda _: ui._on_batch_download(),
         height=36,
@@ -425,7 +442,7 @@ def build_sidebar(ui) -> None:
     )
     ui._sidebar_actions_section = ft.Column(
         controls=[
-            kicker("ACCIONES"),
+            kicker(t("manage.sidebar.actions_kicker")),
             ui._route_dst_btn,
             ui._transfer_btn,
             ft.Row(

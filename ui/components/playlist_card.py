@@ -9,6 +9,7 @@ from typing import Any, Callable, Optional, Sequence
 
 import flet as ft
 
+from core.i18n import t, tn
 from core.library_models import LibraryLoadState, PlaylistSummary
 from ui.theme.fonts import FONT_HEADLINE_BOLD, FONT_TEXT, font_family_for, mono_family
 from ui.theme.icons import PIcons
@@ -38,9 +39,11 @@ def _fmt_duration_short(total_ms: int) -> str:
         return ""
     mins = total_sec // 60
     if mins < 60:
-        return f"{max(1, mins)} min"
+        return t("components.playlist_card.dur_min", mins=max(1, mins))
     hours, rem_mins = divmod(mins, 60)
-    return f"{hours} h {rem_mins:02d} m" if rem_mins else f"{hours} h"
+    if rem_mins:
+        return t("components.playlist_card.dur_hm", hours=hours, mins=f"{rem_mins:02d}")
+    return t("components.playlist_card.dur_h", hours=hours)
 
 
 def _cover_single(url: str, size: int = 140) -> ft.Container:
@@ -115,9 +118,9 @@ class PlaylistCard(ft.Container):
 
         badge = None
         if state == LibraryLoadState.STALE:
-            badge = ft.Container(content=ft.Text("CACHÉ", size=FS_META, color=TEXT_PRIMARY, font_family=FONT_HEADLINE_BOLD), bgcolor=ft.Colors.with_opacity(0.85, WARNING), padding=ft.Padding.symmetric(horizontal=6, vertical=2), border_radius=RADIUS_SM)
+            badge = ft.Container(content=ft.Text(t("components.playlist_card.badge_cache"), size=FS_META, color=TEXT_PRIMARY, font_family=FONT_HEADLINE_BOLD), bgcolor=ft.Colors.with_opacity(0.85, WARNING), padding=ft.Padding.symmetric(horizontal=6, vertical=2), border_radius=RADIUS_SM)
         elif state == LibraryLoadState.ERROR:
-            badge = ft.Container(content=ft.Text("ERROR", size=FS_META, color=TEXT_PRIMARY, font_family=FONT_HEADLINE_BOLD), bgcolor=ft.Colors.with_opacity(0.85, ERROR_COL), padding=ft.Padding.symmetric(horizontal=6, vertical=2), border_radius=RADIUS_SM)
+            badge = ft.Container(content=ft.Text(t("components.playlist_card.badge_error"), size=FS_META, color=TEXT_PRIMARY, font_family=FONT_HEADLINE_BOLD), bgcolor=ft.Colors.with_opacity(0.85, ERROR_COL), padding=ft.Padding.symmetric(horizontal=6, vertical=2), border_radius=RADIUS_SM)
 
         stack_controls: list[ft.Control] = [self._cover_box]
         if badge is not None:
@@ -140,15 +143,20 @@ class PlaylistCard(ft.Container):
         )
         dur_label = _fmt_duration_short(getattr(summary, "total_duration_ms", 0))
         if summary.track_count is not None:
+            tracks_lbl = tn(
+                "components.playlist_card.tracks_one",
+                "components.playlist_card.tracks_other",
+                summary.track_count,
+            )
             line1_text = (
-                f"{summary.track_count} canciones · {dur_label}"
+                f"{tracks_lbl} · {dur_label}"
                 if dur_label
-                else f"{summary.track_count} canciones"
+                else tracks_lbl
             )
         else:
-            line1_text = dur_label or "Conteo al abrir"
+            line1_text = dur_label or t("components.playlist_card.count_on_open")
         line2_default = (
-            f"Sync {summary.synced_at[:10]}"
+            t("components.playlist_card.synced_at", date=summary.synced_at[:10])
             if getattr(summary, "synced_at", "")
             else summary.platform
         )
@@ -174,7 +182,7 @@ class PlaylistCard(ft.Container):
         actions = self.context_actions()
         self._menu_btn = build_context_menu_button(
             self.context_actions,
-            tooltip="Opciones de playlist",
+            tooltip=t("components.playlist_card.options_tooltip"),
             width=24,
             height=24,
             icon_size=15,
@@ -218,7 +226,7 @@ class PlaylistCard(ft.Container):
         if self._on_tap is not None:
             actions.append(
                 ContextMenuAction(
-                    "Abrir playlist",
+                    t("components.playlist_card.action_open"),
                     icon=PIcons.FOLDER_OPEN,
                     on_click=lambda: self._on_tap(summary),
                 )
@@ -226,7 +234,7 @@ class PlaylistCard(ft.Container):
         if self._on_play is not None:
             actions.append(
                 ContextMenuAction(
-                    "Reproducir",
+                    t("components.playlist_card.action_play"),
                     icon=PIcons.PLAY,
                     on_click=lambda: self._on_play(summary),
                 )
@@ -234,7 +242,7 @@ class PlaylistCard(ft.Container):
         if self._on_shuffle_play is not None:
             actions.append(
                 ContextMenuAction(
-                    "Aleatorio",
+                    t("components.playlist_card.action_shuffle"),
                     icon=PIcons.SHUFFLE,
                     on_click=lambda: self._on_shuffle_play(summary),
                 )
@@ -242,7 +250,7 @@ class PlaylistCard(ft.Container):
         if self._on_add_to_queue is not None:
             actions.append(
                 ContextMenuAction(
-                    "Añadir a la cola",
+                    t("components.playlist_card.action_add_queue"),
                     icon=PIcons.QUEUE,
                     on_click=lambda: self._on_add_to_queue(summary),
                 )
@@ -250,7 +258,7 @@ class PlaylistCard(ft.Container):
         if self._on_download is not None:
             actions.append(
                 ContextMenuAction(
-                    "Descargar playlist",
+                    t("components.playlist_card.action_download"),
                     icon=PIcons.DOWNLOAD_SIMPLE,
                     on_click=lambda: self._on_download(summary),
                 )
@@ -258,7 +266,9 @@ class PlaylistCard(ft.Container):
         if self._on_toggle_favorite is not None:
             actions.append(
                 ContextMenuAction(
-                    "Quitar de Favoritos" if self._is_favorite else "Añadir a Favoritos",
+                    t("components.playlist_card.action_unfavorite")
+                    if self._is_favorite
+                    else t("components.playlist_card.action_favorite"),
                     icon=PIcons.HEART,
                     on_click=lambda: self._on_toggle_favorite(summary),
                 )
@@ -272,7 +282,7 @@ class PlaylistCard(ft.Container):
 
             actions.append(
                 ContextMenuAction(
-                    "Ver en plataforma",
+                    t("components.playlist_card.action_open_external"),
                     icon=PIcons.ARROW_SQUARE_OUT,
                     on_click=_open_ext,
                 )
@@ -280,7 +290,7 @@ class PlaylistCard(ft.Container):
         if self._on_remove is not None:
             actions.append(
                 ContextMenuAction(
-                    "Quitar de la Biblioteca",
+                    t("components.playlist_card.action_remove_library"),
                     icon=PIcons.TRASH,
                     on_click=lambda: self._on_remove(summary),
                     danger=True,

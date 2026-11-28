@@ -6,6 +6,7 @@ from typing import Callable, Optional
 
 import flet as ft
 
+from core.i18n import t
 from services.authentication import ENV_KEYS_APPLE
 from ui.components.widgets import (
     app_text_field,
@@ -82,79 +83,32 @@ APPLE_FIELD_SPECS = tuple(
 )
 
 SPOTIFY_FIELD_SPECS = (
-    {"key": "identifier", "label": "Identifier (email o username)"},
+    {"key": "identifier", "label_key": "setup.wizard.field.spotify_identifier"},
     {"key": "sp_dc", "password": True, "can_reveal_password": True, "saved_badge": True},
     {"key": "sp_key", "password": True, "can_reveal_password": True, "saved_badge": True},
 )
 
 YOUTUBE_INSTRUCTIONS = (
-    (
-        "Abre YouTube Music y pulsa F12",
-        "Ve a la pestaña Network en DevTools.",
-    ),
-    (
-        'Filtra por "browse"',
-        "Escribe browse en la barra de filtro de Network.",
-    ),
-    (
-        "Selecciona el POST de mayor peso",
-        "Busca una solicitud con método POST (habitualmente browsing o browse).",
-    ),
-    (
-        "Extrae Authorization",
-        "En Headers → Request Headers copia el valor completo de Authorization "
-        "(empieza con SAPISIDHASH …).",
-    ),
-    (
-        "Extrae Cookie",
-        "En la misma solicitud copia el valor completo del header Cookie.",
-    ),
+    ("setup.wizard.inst.yt_1_title", "setup.wizard.inst.yt_1_body"),
+    ("setup.wizard.inst.yt_2_title", "setup.wizard.inst.yt_2_body"),
+    ("setup.wizard.inst.yt_3_title", "setup.wizard.inst.yt_3_body"),
+    ("setup.wizard.inst.yt_4_title", "setup.wizard.inst.yt_4_body"),
+    ("setup.wizard.inst.yt_5_title", "setup.wizard.inst.yt_5_body"),
 )
 
 APPLE_INSTRUCTIONS = (
-    (
-        "Abre Apple Music Web y pulsa F12",
-        "Ve a music.apple.com y abre DevTools.",
-    ),
-    (
-        'Filtra en Network por "catalog"',
-        "Escribe catalog en la barra de filtro de la pestaña Network.",
-    ),
-    (
-        "Selecciona el GET de mayor peso",
-        "Abre la solicitud GET más pesada y ve a Headers → Request Headers.",
-    ),
-    (
-        "Extrae Authorization (Bearer)",
-        "Copia el valor completo de Authorization (Bearer eyJ…) "
-        "y pégalo en APPLE_AUTH_BEARER.",
-    ),
-    (
-        "Extrae Media-User-Token",
-        "Copia el valor del header media-user-token (o x-apple-music-user-token) "
-        "y pégalo en APPLE_MUSIC_USER_TOKEN.",
-    ),
+    ("setup.wizard.inst.apple_1_title", "setup.wizard.inst.apple_1_body"),
+    ("setup.wizard.inst.apple_2_title", "setup.wizard.inst.apple_2_body"),
+    ("setup.wizard.inst.apple_3_title", "setup.wizard.inst.apple_3_body"),
+    ("setup.wizard.inst.apple_4_title", "setup.wizard.inst.apple_4_body"),
+    ("setup.wizard.inst.apple_5_title", "setup.wizard.inst.apple_5_body"),
 )
 
 SPOTIFY_INSTRUCTIONS = (
-    (
-        "Abre Spotify Web y pulsa F12",
-        "Ve a open.spotify.com e inicia sesión.",
-    ),
-    (
-        "Ve a Application → Cookies",
-        "En DevTools abre Application → Storage → Cookies "
-        "→ https://open.spotify.com.",
-    ),
-    (
-        "Copia sp_dc y sp_key",
-        "Busca las cookies sp_dc y sp_key y copia sus valores en los "
-        "campos correspondientes.",
-    ),
-    (
-        "Pega el identifier",
-        "Escribe tu email o username de Spotify en el campo identifier.",
-    ),
+    ("setup.wizard.inst.spotify_1_title", "setup.wizard.inst.spotify_1_body"),
+    ("setup.wizard.inst.spotify_2_title", "setup.wizard.inst.spotify_2_body"),
+    ("setup.wizard.inst.spotify_3_title", "setup.wizard.inst.spotify_3_body"),
+    ("setup.wizard.inst.spotify_4_title", "setup.wizard.inst.spotify_4_body"),
 )
 
 
@@ -202,7 +156,7 @@ def instructions_box(steps: tuple[tuple[str, str], ...] | list[tuple[str, str]])
             vertical_alignment=ft.CrossAxisAlignment.START,
         )
 
-    rows = [_step(i + 1, lbl, txt) for i, (lbl, txt) in enumerate(steps)]
+    rows = [_step(i + 1, t(lbl), t(txt)) for i, (lbl, txt) in enumerate(steps)]
     return ft.Container(
         content=ft.Column(rows, spacing=SPACE_2),
         bgcolor=BG_INSET,
@@ -271,7 +225,11 @@ def make_expandable_field(
         field.min_lines = min_lines if expanded else 1
         field.max_lines = max_lines if expanded else 1
         toggle.content.value = PIcons.CARET_UP if expanded else PIcons.CARET_DOWN
-        toggle.tooltip = "Contraer campo" if expanded else "Expandir campo"
+        toggle.tooltip = (
+            t("setup.wizard.field_collapse")
+            if expanded
+            else t("setup.wizard.field_expand")
+        )
         if on_toggle_update is not None:
             on_toggle_update()
 
@@ -279,7 +237,7 @@ def make_expandable_field(
         glyph=PIcons.CARET_DOWN,
         icon_color=TEXT_MUTED,
         size=16,
-        tooltip="Expandir campo",
+        tooltip=t("setup.wizard.field_expand"),
         on_click=_toggle,
     )
     return (
@@ -304,7 +262,7 @@ def build_field_controls(
     controls: list[ft.Control] = []
     for spec in specs:
         key = str(spec["key"])
-        label = str(spec.get("label", key))
+        label = t(str(spec["label_key"])) if "label_key" in spec else str(spec.get("label", key))
         raw_value = values.get(key, "") or ""
         value = raw_value if isinstance(raw_value, str) else str(raw_value)
         password = bool(spec.get("password", False))
@@ -341,7 +299,7 @@ def build_field_controls(
             control = field
 
         if bool(spec.get("saved_badge", False)) and value.strip():
-            field.helper = "Sesión guardada"
+            field.helper = t("setup.wizard.saved_session")
             field.helper_style = ft.TextStyle(color=SUCCESS, size=FS_META, font_family=FONT_TEXT)
 
         registry[key] = field

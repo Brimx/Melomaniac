@@ -15,6 +15,7 @@ if TYPE_CHECKING:
 import flet as ft
 
 from core.config import PLATFORM_ORDER
+from core.i18n import t
 from ui.theme.fonts import FONT_HEADLINE, FONT_HEADLINE_BOLD, FONT_HEADLINE_SEMI, FONT_TEXT
 from ui.theme.icons import PIcons, app_icon
 from ui.theme.tokens import (
@@ -268,7 +269,7 @@ class ConfigWizard:
             except Exception as ex:  # pylint: disable=broad-exception-caught
                 self._show_save_error(ex)
                 self._auth_manager.state_log_fn(
-                    f"[ERROR] Configuración: no se pudo guardar: {ex}"
+                    t("setup.wizard.log_save_error", error=ex)
                 )
             finally:
                 self._set_saving(False)
@@ -286,7 +287,7 @@ class ConfigWizard:
 
     def _show_save_error(self, error: Exception) -> None:
         if self._save_error is not None:
-            self._save_error.value = f"No se pudo guardar: {str(error)[:240]}"
+            self._save_error.value = t("setup.wizard.save_error", error=str(error)[:240])
             self._save_error.visible = True
         self._safe_dialog_update()
 
@@ -415,13 +416,13 @@ class ConfigWizard:
         body.controls.append(self._save_error)
 
         self._save_button = _primary_btn(
-            "Guardar y Aplicar",
+            t("setup.wizard.save_apply"),
             PIcons.FLOPPY_DISK,
             self._on_save_click,
             height=36,
         )
         dlg = app_dialog(
-            "Configuración de Credenciales",
+            t("setup.wizard.title"),
             ft.Container(
                 content=body,
                 width=620,
@@ -433,7 +434,7 @@ class ConfigWizard:
             ),
             [
                 self._save_button,
-                _ghost_btn("Cerrar", None, self._on_close_click, height=36),
+                _ghost_btn(t("setup.wizard.close"), None, self._on_close_click, height=36),
             ],
             width=620,
             bgcolor=BG_PANEL,
@@ -448,7 +449,7 @@ class ConfigWizard:
                     fit=ft.BoxFit.CONTAIN,
                 ),
                 app_text(
-                    "Configuración de Credenciales",
+                    t("setup.wizard.title"),
                     size=16,
                     color=TEXT_PRIMARY,
                     font_family=FONT_HEADLINE_BOLD,
@@ -537,18 +538,18 @@ class ConfigWizard:
         if ok:
             icon_ctrl.value = PIcons.CHECK_CIRCLE
             icon_ctrl.color = SUCCESS
-            src_label = source or "sesión activa"
-            text_ctrl.value = f"Verificado con {src_label}"
+            src_label = source or t("setup.wizard.active_session")
+            text_ctrl.value = t("setup.wizard.status_verified", source=src_label)
             text_ctrl.color = SUCCESS
         elif self._is_platform_checking(platform):
             icon_ctrl.value = PIcons.ARROWS_CLOCKWISE
             icon_ctrl.color = TEXT_MUTED
-            text_ctrl.value = "Verificando sesión del navegador…"
+            text_ctrl.value = t("setup.wizard.status_checking")
             text_ctrl.color = TEXT_MUTED
         else:
             icon_ctrl.value = PIcons.WARNING
             icon_ctrl.color = WARNING
-            text_ctrl.value = error or "Sesión no verificada — inicia sesión en el navegador y pulsa Reintentar"
+            text_ctrl.value = error or t("setup.wizard.status_unverified")
             text_ctrl.color = WARNING
 
     def _on_retry_platform(self, platform: str) -> None:
@@ -585,23 +586,23 @@ class ConfigWizard:
         global_pref = settings_store.get_preferred_browser()
         saved_override = settings_store.get_preferred_browser(platform)
         options: list[tuple[str, str]] = [
-            ("__global__", f"Global ({global_pref or 'Automático'})"),
-            ("__auto__", "Automático (todos los navegadores)"),
+            ("__global__", t("setup.wizard.source_global", value=global_pref or t("setup.wizard.source_auto_short"))),
+            ("__auto__", t("setup.wizard.source_auto_all")),
         ]
         for prof in profiles:
             options.append((prof.label, prof.label))
-        options.append((manual_key, f"Manual ({manual_key})"))
+        options.append((manual_key, t("setup.wizard.source_manual", file=manual_key)))
 
         option_keys = {k for k, _ in options}
         if saved_override and saved_override not in option_keys:
-            options.append((saved_override, f"{saved_override} (no detectado)"))
+            options.append((saved_override, t("setup.wizard.source_not_detected", source=saved_override)))
             option_keys.add(saved_override)
         default_val = saved_override if saved_override in option_keys else "__global__"
 
         dd = organize_dropdown(
             options=options,
             value=default_val,
-            label="Origen de sesión",
+            label=t("setup.wizard.session_source_label"),
             width=320,
         )
         dd.on_select = lambda e, p=platform: self._set_preferred_source(p, e.control.value)
@@ -627,13 +628,13 @@ class ConfigWizard:
         actions_row = ft.Row(
             controls=[
                 _primary_btn(
-                    "Abrir y iniciar sesión",
+                    t("setup.wizard.open_login"),
                     PIcons.ARROW_SQUARE_OUT,
                     _open_login,
                     height=38,
                 ),
                 _ghost_btn(
-                    "Reintentar",
+                    t("setup.wizard.retry"),
                     PIcons.ARROWS_CLOCKWISE,
                     lambda _e, p=platform: self._on_retry_platform(p),
                     height=38,
@@ -659,14 +660,13 @@ class ConfigWizard:
         if unsupported:
             controls.append(
                 fixed_note(
-                    f"Navegadores en Flatpak/Snap no soportados por yt-dlp: {', '.join(unsupported)}. "
-                    "Usa Firefox o el modo Avanzado."
+                    t("setup.wizard.unsupported_browsers", browsers=", ".join(unsupported))
                 )
             )
 
         adv_container = ft.Container(content=advanced_body, visible=False, padding=ft.Padding.only(top=6))
         adv_icon = app_icon(PIcons.CARET_DOWN, size=16, color=TEXT_MUTED)
-        adv_label = app_text("Avanzado (credenciales manuales)", size=11, color=TEXT_MUTED, font_family=FONT_HEADLINE)
+        adv_label = app_text(t("setup.wizard.advanced_toggle"), size=11, color=TEXT_MUTED, font_family=FONT_HEADLINE)
 
         def _toggle_adv(_e: ft.ControlEvent) -> None:
             adv_container.visible = not adv_container.visible
@@ -702,12 +702,9 @@ class ConfigWizard:
         )
         adv_controls: list[ft.Control] = [
             instructions_box(YOUTUBE_INSTRUCTIONS),
-            section_header("BROWSER.JSON — CAMPOS VARIABLES"),
+            section_header(t("setup.wizard.yt_section_header")),
             *fields,
-            fixed_note(
-                "Los campos fijos (Accept, Content-Type, X-Goog-AuthUser, x-origin) "
-                "se escriben automáticamente; SAPISIDHASH se recalcula en cada lectura."
-            ),
+            fixed_note(t("setup.wizard.yt_fixed_note")),
         ]
         controls = self._build_browser_session_header(
             "YouTube Music",
@@ -730,17 +727,14 @@ class ConfigWizard:
         self._am_fields = {}
         adv_controls: list[ft.Control] = [
             instructions_box(APPLE_INSTRUCTIONS),
-            section_header("APPLE MUSIC — .env"),
+            section_header(t("setup.wizard.apple_section_header")),
             *build_field_controls(
                 APPLE_FIELD_SPECS,
                 env,
                 self._am_fields,
                 on_toggle_update=self._safe_dialog_update,
             ),
-            fixed_note(
-                'APPLE_AUTH_BEARER puede tener o no el prefijo "Bearer "; '
-                "la app lo normaliza automáticamente."
-            ),
+            fixed_note(t("setup.wizard.apple_fixed_note")),
         ]
         controls = self._build_browser_session_header(
             "Apple Music",
@@ -773,12 +767,9 @@ class ConfigWizard:
         )
         adv_controls: list[ft.Control] = [
             instructions_box(SPOTIFY_INSTRUCTIONS),
-            section_header("SPOTIFY_COOKIES.JSON — CAMPOS VARIABLES"),
+            section_header(t("setup.wizard.spotify_section_header")),
             *fields,
-            fixed_note(
-                "Solo se necesitan cookies para crear playlists y leer tu biblioteca; "
-                "la búsqueda y el fetch de playlists públicas funcionan sin login."
-            ),
+            fixed_note(t("setup.wizard.spotify_fixed_note")),
         ]
         controls = self._build_browser_session_header(
             "Spotify",

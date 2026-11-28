@@ -38,6 +38,7 @@ from typing import Any, Callable, Optional, Sequence
 
 import flet as ft
 
+from core.i18n import t
 from core.models import Track
 from engine.covers import upscale_cover_url
 from services import cover_cache, cover_warmer
@@ -439,7 +440,7 @@ class SongRow(ft.Container):
         self._sync_status_cell()
         self._menu_btn = build_context_menu_button(
             self.context_actions,
-            tooltip="Opciones de pista",
+            tooltip=t("components.song_row.options_tooltip"),
             width=28,
             height=28,
             icon_size=16,
@@ -506,7 +507,7 @@ class SongRow(ft.Container):
         if self._on_play is not None:
             actions.append(
                 ContextMenuAction(
-                    "Reproducir",
+                    t("components.song_row.action_play"),
                     icon=PIcons.PLAY,
                     on_click=lambda: self._on_play(tr),
                 )
@@ -514,7 +515,7 @@ class SongRow(ft.Container):
         if self._on_play_next is not None:
             actions.append(
                 ContextMenuAction(
-                    "Reproducir siguiente",
+                    t("components.song_row.action_play_next"),
                     icon=PIcons.SKIP_FORWARD,
                     on_click=lambda: self._on_play_next(tr),
                 )
@@ -522,7 +523,7 @@ class SongRow(ft.Container):
         if self._on_add_to_queue is not None:
             actions.append(
                 ContextMenuAction(
-                    "Añadir a la cola",
+                    t("components.song_row.action_add_queue"),
                     icon=PIcons.QUEUE,
                     on_click=lambda: self._on_add_to_queue(tr),
                 )
@@ -530,7 +531,7 @@ class SongRow(ft.Container):
         if self._on_add_to_playlist is not None:
             actions.append(
                 ContextMenuAction(
-                    "Añadir a playlist…",
+                    t("components.song_row.action_add_playlist"),
                     icon=PIcons.PLAYLIST,
                     on_click=lambda: self._on_add_to_playlist(tr),
                 )
@@ -538,7 +539,9 @@ class SongRow(ft.Container):
         if self._on_download is not None:
             actions.append(
                 ContextMenuAction(
-                    "Ya descargada" if self._download_done else "Descargar canción",
+                    t("components.song_row.action_downloaded")
+                    if self._download_done
+                    else t("components.song_row.action_download"),
                     icon=PIcons.DOWNLOAD_SIMPLE,
                     on_click=lambda: self._on_download(tr.id),
                     disabled=self._download_busy or self._download_done,
@@ -553,14 +556,16 @@ class SongRow(ft.Container):
 
             actions.append(
                 ContextMenuAction(
-                    "Abrir en plataforma",
+                    t("components.song_row.action_open_external"),
                     icon=PIcons.ARROW_SQUARE_OUT,
                     on_click=_open_ext,
                 )
             )
         actions.append(
             ContextMenuAction(
-                "Deseleccionar" if tr.selected else "Seleccionar",
+                t("components.song_row.action_deselect")
+                if tr.selected
+                else t("components.song_row.action_select"),
                 icon=PIcons.CIRCLE if tr.selected else PIcons.CHECK_CIRCLE,
                 on_click=lambda: self._on_toggle(tr.id),
                 divider_before=bool(actions),
@@ -583,7 +588,7 @@ class SongRow(ft.Container):
                 return
             self._status_cell_state = key
             self._status_cell.content = self._done_icon
-            self._status_cell.tooltip = "Descargada"
+            self._status_cell.tooltip = t("components.song_row.status_downloaded")
             self._status_cell.on_click = None
             self._status_cell.scale = 1.0
             return
@@ -596,7 +601,9 @@ class SongRow(ft.Container):
                 self._hover_dl_busy_icon if self._download_busy else self._hover_dl_icon
             )
             self._status_cell.tooltip = (
-                "Descarga en curso" if self._download_busy else "Descargar canción"
+                t("components.song_row.status_downloading")
+                if self._download_busy
+                else t("components.song_row.action_download")
             )
             self._status_cell.on_click = (
                 None if self._download_busy else self._handle_download_click

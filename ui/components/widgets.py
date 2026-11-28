@@ -39,6 +39,7 @@ from typing import Any, Callable, Sequence
 
 import flet as ft
 
+from core.i18n import t
 from ui.theme.fonts import (
     FONT_HEADLINE, FONT_HEADLINE_BOLD,
     FONT_TEXT, FONT_TEXT_MEDIUM, FONT_TEXT_SEMI, mono_family,
@@ -150,7 +151,7 @@ def fmt_ms(ms: int | None) -> str:
 def limit_label(shown: int, total: int) -> str:
     """Texto de ayuda canónico para listas de diálogo truncadas."""
     return (
-        f"Mostrando {shown} de {total} — escribe para filtrar"
+        t("components.widgets.limit_label", shown=shown, total=total)
         if shown < total else ""
     )
 
@@ -1123,7 +1124,7 @@ def open_in_preferred_browser(
     if target_label and page is not None:
         notify(
             page,
-            f"No se pudo abrir {target_label}; se abrió el navegador predeterminado.",
+            t("components.widgets.browser_fallback", browser=target_label),
             kind="info",
         )
 
@@ -1633,9 +1634,11 @@ def platform_select(
     options: Sequence[tuple[str, str, str]],
     value: str,
     on_change: Callable[[str], None],
-    label: str = "PLATAFORMA",
+    label: str | None = None,
 ) -> ft.PopupMenuButton:
     """Selector de plataforma: ``options`` = [(clave, etiqueta, glifo PIcons)]; kicker + icono + caret."""
+    if label is None:
+        label = t("components.widgets.platform_label")
     by_key = {k: (l, g) for k, l, g in options}
     cur_label, cur_glyph = by_key.get(value, next(iter(by_key.values()), ("", PIcons.INFO)))
     face = ft.Container(

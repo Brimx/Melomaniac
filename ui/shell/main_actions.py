@@ -8,6 +8,7 @@ import os
 
 import flet as ft
 
+from core.i18n import t, tn
 from core.models import Track, TransferState
 from core.state import AppState
 from engine.parsers import build_local_tracks, parse_local_playlist_with_paths
@@ -69,13 +70,13 @@ class ActionsController:
                 **self._playlist_download_context([target]),
             )
             ui._snack(
-                f"En cola de descargas: {target.artist} — {target.name}"
+                t("manage.actions.download_queued", artist=target.artist, name=target.name)
                 if was_running
-                else f"Descargando: {target.artist} — {target.name}"
+                else t("manage.actions.downloading_single", artist=target.artist, name=target.name)
             )
         except Exception as exc:  # noqa: BLE001
             ui._auto_play_download_ids.discard(target.id)
-            ui._snack(f"No se pudo iniciar la descarga: {exc}", error=True)
+            ui._snack(t("manage.actions.download_start_error", error=exc), error=True)
 
     def _on_batch_download(self) -> None:
         """Descarga o encola en lote las pistas seleccionadas que no sean archivos locales."""
@@ -83,11 +84,11 @@ class ActionsController:
         was_running = getattr(ui.state, "download_state", None) == TransferState.RUNNING
         selected = [t for t in ui.state.tracks if t.selected]
         if not selected:
-            ui._snack("Selecciona al menos una canción", error=True)
+            ui._snack(t("manage.actions.select_at_least_one_song"), error=True)
             return
         to_download = [t for t in selected if not getattr(t, "source_path", "")]
         if not to_download:
-            ui._snack("Las canciones seleccionadas ya son archivos locales en disco", error=True)
+            ui._snack(t("manage.actions.selected_already_local"), error=True)
             return
         try:
             ui.state.download_tracks(
@@ -95,12 +96,12 @@ class ActionsController:
                 **self._playlist_download_context(to_download),
             )
             ui._snack(
-                f"Añadidas {len(to_download)} canciones a la cola de descargas"
+                tn("manage.actions.batch_queued_one", "manage.actions.batch_queued_other", len(to_download))
                 if was_running
-                else f"Descargando {len(to_download)} canciones…"
+                else tn("manage.actions.batch_downloading_one", "manage.actions.batch_downloading_other", len(to_download))
             )
         except Exception as exc:  # noqa: BLE001
-            ui._snack(f"No se pudo iniciar la descarga: {exc}", error=True)
+            ui._snack(t("manage.actions.download_start_error", error=exc), error=True)
 
     def _on_load(self, _) -> None:
         ui = self._ui
@@ -120,7 +121,7 @@ class ActionsController:
         if not pid:
             pid = (ui._id_field.value or "").strip()
         if not pid:
-            ui._snack("Elige una playlist o introduce un ID o una URL")
+            ui._snack(t("manage.actions.choose_playlist_or_id"))
             return
         ui._completion_snack_shown = False
         await ui.state.load_playlist(pid)
@@ -139,25 +140,25 @@ class ActionsController:
         ui._id_clear_btn.visible = False
         ui._search_field.value = ""
         ui.state.reset_session()
-        ui._snack("Sesión limpiada")
+        ui._snack(t("manage.actions.session_cleared"))
 
     def _open_folder_in_gestion(self, name: str, tracks: list) -> None:
         """Carga una carpeta local de la Biblioteca en Gestión como playlist."""
         ui = self._ui
         if not tracks:
-            ui._snack("La carpeta no tiene pistas", error=True)
+            ui._snack(t("manage.actions.folder_empty"), error=True)
             return
         ui._completion_snack_shown = False
         ui._pm_cleared_for_load = True
         ui._telemetry.clear_postmortem()
-        ui.state.load_local_tracks(list(tracks), playlist_name=name or "Playlist Local")
+        ui.state.load_local_tracks(list(tracks), playlist_name=name or t("manage.actions.local_playlist_default"))
         ui.state.set_source("Archivo Local")
         if hasattr(ui, "_set_source_display"):
             ui._set_source_display("Archivo Local")
         else:
             ui._src_dd.value = "Archivo Local"
         ui._select_module(0)
-        ui._snack(f"{len(tracks)} pistas de «{name}» cargadas en Gestión")
+        ui._snack(tn("manage.actions.folder_loaded_one", "manage.actions.folder_loaded_other", len(tracks), name=name))
 
     def _open_paste_dialog(self) -> None:
         ui = self._ui
@@ -184,7 +185,7 @@ class ActionsController:
             text = ui._paste_field.value or ""
             _close_paste()
             if not text.strip():
-                ui._snack("El campo de texto está vacío", error=True)
+                ui._snack(t("manage.actions.paste_empty"), error=True)
                 return
             default_ts = _dt.datetime.now().strftime("%H:%M")
             ui._ask_playlist_name_then_ingest(
@@ -194,20 +195,20 @@ class ActionsController:
             )
 
         paste_dlg = app_dialog(
-            "Pegar Texto",
+            t("manage.paste.title"),
             ft.Column(
                 [
                     ft.Container(content=ui._paste_field, width=480, height=220),
                     ft.Row(
                         [
-                            ft.Text("Orden:", size=FS_META, color=TEXT_MUTED, font_family=FONT_HEADLINE),
+                            ft.Text(t("manage.paste.order_label"), size=FS_META, color=TEXT_MUTED, font_family=FONT_HEADLINE),
                             order_seg,
                         ],
                         spacing=SPACE_2,
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
                     ),
                     ft.Text(
-                        "Elige cómo está escrito cada línea (TuneMyMusic usa Artista - Título).",
+                        t("manage.paste.order_hint"),
                         size=FS_META,
                         color=TEXT_MUTED,
                         font_family=FONT_HEADLINE,
@@ -217,8 +218,8 @@ class ActionsController:
                 tight=True,
             ),
             [
-                dialog_action("Procesar", _process, kind="primary", icon=PIcons.PLAY),
-                dialog_action("Cancelar", lambda _: _close_paste(), kind="muted"),
+                dialog_action(t("manage.paste.process_btn"), _process, kind="primary", icon=PIcons.PLAY),
+                dialog_action(t("manage.common.cancel"), lambda _: _close_paste(), kind="muted"),
             ],
             width=520,
         )
@@ -228,8 +229,8 @@ class ActionsController:
         ui = self._ui
         name_field = app_text_field(
             value=suggested_name,
-            hint_text=f"Ej. {suggested_name}",
-            label="Nombre de la Playlist",
+            hint_text=t("manage.paste.name_hint", name=suggested_name),
+            label=t("manage.paste.name_label"),
             autofocus=True,
             on_submit=lambda _: _confirm(None),
         )
@@ -262,11 +263,11 @@ class ActionsController:
             ui._ingest_text(text, label=final_name, filename=filename)
 
         name_dlg = app_dialog(
-            "Nombra esta playlist",
+            t("manage.paste.name_dialog_title"),
             ft.Column(
                 [
                     ft.Text(
-                        "Asigna un nombre antes de importar. Si lo dejas vacío se usará el nombre sugerido.",
+                        t("manage.paste.name_dialog_desc"),
                         size=11,
                         color=TEXT_MUTED,
                         font_family=FONT_HEADLINE,
@@ -274,14 +275,14 @@ class ActionsController:
                     name_field,
                     ft.Row(
                         [
-                            ft.Text("Orden:", size=FS_META, color=TEXT_MUTED, font_family=FONT_HEADLINE),
+                            ft.Text(t("manage.paste.order_label"), size=FS_META, color=TEXT_MUTED, font_family=FONT_HEADLINE),
                             order_seg2,
                         ],
                         spacing=SPACE_2,
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
                     ),
                     ft.Text(
-                        "Confirma el orden de cada línea antes de importar.",
+                        t("manage.paste.confirm_order_hint"),
                         size=FS_META,
                         color=TEXT_MUTED,
                         font_family=FONT_HEADLINE,
@@ -291,8 +292,8 @@ class ActionsController:
                 tight=True,
             ),
             [
-                dialog_action("Importar", _confirm, kind="primary", icon=PIcons.CHECK),
-                dialog_action("Cancelar", lambda _: _close(), kind="muted"),
+                dialog_action(t("manage.paste.import_btn"), _confirm, kind="primary", icon=PIcons.CHECK),
+                dialog_action(t("manage.common.cancel"), lambda _: _close(), kind="muted"),
             ],
             width=460,
             icon=PIcons.PENCIL_SIMPLE,
@@ -302,7 +303,7 @@ class ActionsController:
     async def _do_local_pick(self) -> None:
         ui = self._ui
         files = await ui._file_picker.pick_files(
-            dialog_title="Seleccionar playlist",
+            dialog_title=t("manage.actions.pick_playlist_title"),
             allowed_extensions=[
                 "txt", "csv", "m3u", "m3u8", "pls", "wpl", "xspf", "xml",
                 "mp3", "flac", "aac", "ogg", "wav", "m4a", "wma", "opus", "aiff", "aif",
@@ -320,10 +321,10 @@ class ActionsController:
             with open(f.path, encoding="utf-8", errors="replace") as fh:
                 text = fh.read()
         except OSError as exc:
-            ui.state.log(f"[ERROR] No se pudo leer '{f.name}': {exc}")
-            ui._snack(f"Error leyendo archivo: {exc}", error=True)
+            ui.state.log(t("manage.actions.log_read_error", name=f.name, error=exc))
+            ui._snack(t("manage.actions.read_file_error", error=exc), error=True)
             return
-        base_name = os.path.splitext(os.path.basename(f.name))[0] or "Playlist Local"
+        base_name = os.path.splitext(os.path.basename(f.name))[0] or t("manage.actions.local_playlist_default")
         ui._ask_playlist_name_then_ingest(text=text, filename=f.path, suggested_name=base_name)
 
     def _ingest_text(self, text: str, label: str = "", filename: str = "") -> None:
@@ -335,21 +336,21 @@ class ActionsController:
                 order=ui.state.local_parse_order,
             )
         except Exception as exc:  # pylint: disable=broad-exception-caught
-            ui.state.log(f"[ERROR] Parser ingesta: {exc}")
-            ui._snack(f"Error en el parser: {exc}", error=True)
+            ui.state.log(t("manage.actions.log_parser_error", error=exc))
+            ui._snack(t("manage.actions.parser_error", error=exc), error=True)
             return
         if not pairs:
-            ui.state.log(f"[WARN] No se encontraron pistas en '{label or 'texto'}'")
-            ui._snack("No se reconocieron pistas en el archivo", error=True)
+            ui.state.log(t("manage.actions.log_no_tracks_found", label=label or t("manage.actions.text_fallback")))
+            ui._snack(t("manage.actions.no_tracks_in_file"), error=True)
             return
         tracks = build_local_tracks(pairs)
-        name = label.strip() if label and label.strip() else "Playlist Local"
+        name = label.strip() if label and label.strip() else t("manage.actions.local_playlist_default")
         ui._completion_snack_shown = False
         ui._pm_cleared_for_load = True
         ui._telemetry.clear_postmortem()
         ui.state.load_local_tracks(tracks, playlist_name=name)
-        ui._snack(f"{len(tracks)} canciones importadas de '{name}'")
-        ui.state.log(f"[INFO] Ingesta completa · {len(tracks)} pistas desde '{label}'")
+        ui._snack(tn("manage.actions.imported_one", "manage.actions.imported_other", len(tracks), name=name))
+        ui.state.log(t("manage.actions.log_ingest_complete", count=len(tracks), label=label))
 
     def _ingest_audio_file(self, path: str, label: str) -> None:
         """Importa un archivo de audio leyendo sus tags con Mutagen."""
@@ -357,19 +358,19 @@ class ActionsController:
         try:
             tracks = build_local_tracks([("", os.path.basename(path), path)])
         except Exception as exc:
-            ui.state.log(f"[ERROR] Metadatos de audio: {exc}")
-            ui._snack(f"Error leyendo metadatos: {exc}", error=True)
+            ui.state.log(t("manage.actions.log_audio_meta_error", error=exc))
+            ui._snack(t("manage.actions.audio_meta_error", error=exc), error=True)
             return
         if not tracks:
-            ui._snack("No se pudieron leer los metadatos del audio", error=True)
+            ui._snack(t("manage.actions.audio_meta_empty"), error=True)
             return
-        name = label.strip() or "Archivo de audio"
+        name = label.strip() or t("manage.actions.audio_file_default")
         ui._completion_snack_shown = False
         ui._pm_cleared_for_load = True
         ui._telemetry.clear_postmortem()
         ui.state.load_local_tracks(tracks, playlist_name=name)
-        ui._snack(f"Audio importado: '{name}'")
-        ui.state.log(f"[INFO] Audio local importado · {path}")
+        ui._snack(t("manage.actions.audio_imported", name=name))
+        ui.state.log(t("manage.actions.log_audio_imported", path=path))
 
     def _get_synced_playlists_for(self, dest: str) -> list:
         """Devuelve playlists sincronizadas en Biblioteca para ``dest``."""
@@ -406,12 +407,15 @@ class ActionsController:
         am = getattr(ui, "auth_manager", None)
         if am is None:
             return True
-        ui._snack(f"Comprobando sesión de {dest}…")
+        ui._snack(t("manage.actions.checking_session", dest=dest))
         ok, err, expired = await ui._run_dialog_preflight(dest)
         if ok:
             return True
-        ui.state.log(f"[ERROR] Transferencia bloqueada: sesión de {dest} no válida")
-        ui._snack(f"Sesión de {dest} no válida: {err or 'revisa Configuración'}", error=True)
+        ui.state.log(t("manage.actions.log_transfer_blocked", dest=dest))
+        ui._snack(
+            t("manage.actions.invalid_session", dest=dest, error=err or t("manage.actions.check_config_hint")),
+            error=True,
+        )
         if expired and hasattr(am, "open_wizard"):
             am.open_wizard(dest)
         return False
@@ -424,7 +428,7 @@ class ActionsController:
         """Abre el diálogo unificado de destino + preflight en vivo (2.1 & 2.9)."""
         ui = self._ui
         if not ui.state.tracks:
-            ui._snack("Carga una playlist primero", error=True)
+            ui._snack(t("manage.actions.load_playlist_first"), error=True)
             return
         has_divisions = bool(getattr(ui.state, "segments", {}))
         if has_divisions:
@@ -435,10 +439,10 @@ class ActionsController:
                 else set(ui.state.segments.keys())
             )
             if not sel_divs:
-                ui._snack("Selecciona al menos una división para transferir", error=True)
+                ui._snack(t("manage.actions.select_division"), error=True)
                 return
         elif ui.state.selected_count == 0:
-            ui._snack("Selecciona al menos una canción", error=True)
+            ui._snack(t("manage.actions.select_at_least_one_song"), error=True)
             return
         await ui._open_transfer_dialog(has_divisions=has_divisions)
 

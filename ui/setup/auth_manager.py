@@ -12,6 +12,7 @@ from typing import Optional
 import flet as ft
 
 from core.config import PLATFORM_ORDER
+from core.i18n import t
 from services import browser_session
 from services.authentication import (
     PreFlightResult,
@@ -149,7 +150,7 @@ class AuthManager:
 
     async def run_startup_check(self) -> list[PreFlightResult]:
         """Run preflight on startup, log status and update icons without opening the wizard."""
-        self.state_log_fn("[INFO] Pre-flight: verificando credenciales…")
+        self.state_log_fn(t("setup.auth.preflight_checking"))
         self.startup_checking = True
         try:
             results = await self.check_all_sessions()
@@ -166,7 +167,11 @@ class AuthManager:
                 print(f"[Auth] {r.platform}: OK{src}", flush=True)
             elif r.expired:
                 self.state_log_fn(
-                    f"[ERROR] ⚠ {r.platform}: {r.error or 'credenciales expiradas'}"
+                    t(
+                        "setup.auth.log_expired",
+                        platform=r.platform,
+                        error=r.error or t("setup.auth.expired_default"),
+                    )
                 )
                 print(f"[Auth] {r.platform}: FAIL — {r.error}", flush=True)
             else:
@@ -204,7 +209,7 @@ class AuthManager:
         Hot-reload credentials from browser/disk and reinitialise all services.
         No process restart required.
         """
-        self.state_log_fn("[INFO] Recargando credenciales…")
+        self.state_log_fn(t("setup.auth.reloading"))
         browser_session.clear_cache()
         load_runtime_env(override=True)
 
@@ -212,7 +217,7 @@ class AuthManager:
         for r in chk:
             if r.ok:
                 src = f" ({r.source})" if r.source else ""
-                self.state_log_fn(f"[SUCCESS] ✓ {r.platform}: reconectado{src}")
+                self.state_log_fn(t("setup.auth.reconnected", platform=r.platform, source=src))
             else:
                 self.state_log_fn(f"[ERROR]   – {r.platform}: {r.error}")
 
