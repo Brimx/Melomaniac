@@ -101,7 +101,11 @@ class TransferReportDialog:
         self.state = state
         self.report = report
         self._dlg: ft.AlertDialog | None = None
-        self._body = ft.Column(spacing=SPACE_3, scroll=ft.ScrollMode.AUTO, expand=True)
+        # Sin expand: el cuerpo debe medir lo que ocupa y solo desplazarse
+        # cuando las incidencias superan el alto máximo del diálogo.
+        # El diálogo entero es scrollable (AlertDialog.scrollable): el cuerpo
+        # debe medir su contenido, sin scroll propio ni alto fijo que deje huecos.
+        self._body = ft.Column(spacing=SPACE_3, tight=True)
         self._view = "report"
         self._active_issue: TransferIssue | None = None
         self._search_panel: AlternativeSearchPanel | None = None
@@ -129,12 +133,11 @@ class TransferReportDialog:
                 content=self._body,
                 min_width=360,
                 max_width=680,
-                min_height=300,
-                max_height=540,
             ),
             actions,
             width=None,
             icon=PIcons.CHECK_CIRCLE,
+            scrollable=True,
         )
         self.page.show_dialog(self._dlg)
 

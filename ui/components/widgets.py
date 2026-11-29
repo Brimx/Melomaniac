@@ -614,6 +614,7 @@ def app_dialog(
     actions_alignment: ft.MainAxisAlignment = ft.MainAxisAlignment.END,
     bgcolor: str = BG_PANEL,
     radius: float = RADIUS_SM,
+    scrollable: bool = False,
 ) -> ft.AlertDialog:
     """AlertDialog canónico OLED: modal + BG_PANEL + radius 6."""
     if isinstance(title, str):
@@ -637,6 +638,7 @@ def app_dialog(
         actions_alignment=actions_alignment,
         bgcolor=bgcolor,
         shape=ft.RoundedRectangleBorder(radius=radius),
+        scrollable=scrollable,
     )
 
 
