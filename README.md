@@ -34,6 +34,8 @@ Aplicación de escritorio para **transferir playlists entre YouTube Music, Apple
 
 ---
 
+**Novedad de 5.2.0:** la biblioteca local reutiliza miniaturas guardadas y acelera la lectura de etiquetas y portadas en archivos compatibles. Consulta las [notas de la versión](RELEASE_NOTES.md#v520--biblioteca-local-más-rápida-2026-11-29).
+
 ## Funcionalidades
 
 - 🔄 **Transferencia entre plataformas** — Reconstruye listas entre YouTube Music, Apple Music y Spotify desde una playlist en streaming, un archivo local (`M3U/M3U8`, `PLS`, `WPL`, `XSPF`, `CSV`, `TXT`), un archivo de audio o texto pegado.
@@ -47,31 +49,35 @@ Aplicación de escritorio para **transferir playlists entre YouTube Music, Apple
 - 🛠️ **Organización y exportación** — Vistas Lista/Doble/Preview, ordenación y agrupación por artista, álbum o fecha, división manual en 2–5 bloques y exportación a `TXT`, `CSV`, `M3U/M3U8` o `XSPF`.
 - 🌐 **Sesión desde el navegador** — En la mayoría de los casos no hay nada que configurar: detecta tu sesión activa de Firefox/Chromium en memoria. Credenciales manuales disponibles vía asistente integrado.
 - 🖥️ **Apariencia y accesibilidad** — Seis temas oscuros y Washi claro, con aplicación en vivo, escala de interfaz y texto por separado, foco reforzado y movimiento reducido.
+- 🌍 **Español e inglés** — Elige el idioma de la interfaz en **Config → Apariencia** y reinicia para aplicarlo.
 - 🔔 **Actualizaciones y feedback** — Actualizaciones verificadas en los binarios compatibles. Envía comentarios con `F2` o desde **Config → Acerca de**; el diagnóstico es opcional y el reporte se publica en GitHub.
 
 ## Capturas
 
 | Inicio | Gestión |
 |---|---|
-| ![Inicio de Melomaniac](https://raw.githubusercontent.com/Brimx/Melomaniac/main/assets/screenshots/inicio.png) | ![Gestión de playlists](https://raw.githubusercontent.com/Brimx/Melomaniac/main/assets/screenshots/gestion.png) |
+| ![Inicio de Melomaniac](assets/screenshots/inicio.webp) | ![Gestión de playlists](assets/screenshots/gestion.webp) |
 
 | Biblioteca | Detalle de playlist y letras |
 |---|---|
-| ![Biblioteca musical](https://raw.githubusercontent.com/Brimx/Melomaniac/main/assets/screenshots/biblioteca.png) | ![Detalle de playlist con letras sincronizadas](https://raw.githubusercontent.com/Brimx/Melomaniac/main/assets/screenshots/detalle-playlist-letras.png) |
+| ![Biblioteca musical](assets/screenshots/biblioteca.webp) | ![Detalle de playlist con letras sincronizadas](assets/screenshots/detalle-playlist-letras.webp) |
 
 | Descargas | Reproduciendo |
 |---|---|
-| ![Descargas](https://raw.githubusercontent.com/Brimx/Melomaniac/main/assets/screenshots/descargas.png) | ![Escena Reproduciendo](https://raw.githubusercontent.com/Brimx/Melomaniac/main/assets/screenshots/reproduciendo.png) |
+| ![Descargas](assets/screenshots/descargas.webp) | ![Escena Reproduciendo](assets/screenshots/reproduciendo.webp) |
+
+| Organizar pistas | Reporte de transferencia |
+|---|---|
+| ![Diálogo Organizar con orden por artista](assets/screenshots/organizar-dialog.webp) | ![Reporte de transferencia con pistas confirmadas en Spotify](assets/screenshots/transfer-report.webp) |
+
+[Ver el recorrido de funciones y los siete temas en el sitio oficial](https://melomaniac-music.vercel.app/#funciones).
 
 ## Roadmap
 
-Las próximas prioridades son:
+- **Flow (descubrimiento):** perfil local de recomendaciones basado en tu biblioteca, tus favoritos y el futuro historial de escucha. La meta es sugerir música más allá de lo último que escuchaste y explicar cada recomendación.
+- **Android:** versión móvil prevista para tu biblioteca, tus listas descargadas y Flow. La versión actual es para Windows y Linux.
 
-- **Fundamentos de recomendación:** combinar los favoritos existentes con un futuro historial de escucha como señales para un perfil musical persistente, amplio y local. Debe reconocer varios grupos de gustos, dar peso limitado a la actividad reciente y distinguir la curiosidad de una preferencia sostenida.
-- **Discover — prioridad principal:** construir un algoritmo propio que reciba candidatos y metadatos de las fuentes disponibles, y los ordene según la afinidad personal. El MVP cubrirá canciones, artistas y álbumes, combinando afinidad, familiaridad, diversidad y un nivel configurable de exploración; la popularidad será secundaria y cada recomendación tendrá una explicación respaldada por señales reales. Géneros y estilos podrán añadirse después.
-- **Otras mejoras previstas:** historial de actividad separado del historial de escucha, estadísticas y workspace de playlists.
-
-El perfil no debe tratar una reproducción aislada, una canción guardada o una recomendación ignorada como prueba definitiva de gusto o rechazo. El orden es orientativo; el roadmap detallado está en las notas de producto del proyecto.
+[Ver el roadmap en el sitio oficial](https://melomaniac-music.vercel.app/#roadmap).
 
 ---
 
@@ -143,7 +149,7 @@ Requiere Rust estable (`cargo`) y el Python del entorno activo. Los binarios pub
 ### Actualización
 
 - **Desde `4.12.0` o anterior:** instala el nuevo paquete desde GitHub. El actualizador firmado se incorpora en `5.0.0`.
-- **Binarios compatibles desde `5.0.0`:** abre **Config → Acerca de** para buscar actualizaciones. Si tu instalación admite un parche diferencial y tienes `zstd`, se descarga el delta; de lo contrario, se usa el paquete completo cuando el canal lo permite. El instalador de Windows puede pedir permisos si la instalación los requiere.
+- **Binarios compatibles desde `5.0.0`:** abre **Config → Acerca de** para buscar actualizaciones. El delta de `5.2.0` solo se ofrece para instalaciones compatibles de `5.1.0` con `zstd`; las demás instalaciones compatibles usan el paquete completo. El instalador de Windows puede pedir permisos si la instalación los requiere.
 - **Paquetes `.deb`, `.rpm` y pacman:** el aviso no modifica la instalación; instala la nueva versión con el gestor de tu sistema. El paquete de Arch se descarga desde GitHub, no desde AUR.
 - **Clon del repositorio** (si usaste el ZIP del código fuente, descarga uno nuevo):
 
@@ -179,6 +185,7 @@ La sesión se resuelve en memoria desde tu navegador (Firefox/Chromium). Si nece
 | `config/favorites.json` | Favoritos locales de pistas y playlists |
 | `config/transfer_history.jsonl` | Historial de transferencias y resoluciones |
 | `config/library_playlists.json`, `config/local_index.json` | Metadatos e índice de la Biblioteca local |
+| `config/local_thumbnails.json` | Caché persistente de miniaturas de la Biblioteca local |
 | `config/playlist_cache/`, `config/cover_cache/`, `config/lyrics/` | Cachés de playlists, portadas y letras |
 
 No compartas ni subas a Git `config/`: puede contener credenciales y datos de tu biblioteca. La app contacta a las plataformas que usas y, según tus ajustes, consulta servicios de portadas, LRCLIB para letras y GitHub para actualizaciones. Si envías feedback, pasa por Cloudflare y crea un issue público en GitHub; revisa el contenido y el diagnóstico opcional antes de enviarlo.

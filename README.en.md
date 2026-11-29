@@ -34,6 +34,8 @@ Desktop application to **transfer playlists between YouTube Music, Apple Music, 
 
 ---
 
+**What's new in 5.2.0:** the local library reuses saved thumbnails and reads tags and artwork faster on supported files. See the [release notes](RELEASE_NOTES.md#v520--biblioteca-local-más-rápida-2026-11-29).
+
 ## Features
 
 - 🔄 **Cross-platform transfers** — Rebuild playlists between YouTube Music, Apple Music, and Spotify from a streaming playlist, a local file (`M3U/M3U8`, `PLS`, `WPL`, `XSPF`, `CSV`, `TXT`), an audio file, or pasted text.
@@ -47,31 +49,35 @@ Desktop application to **transfer playlists between YouTube Music, Apple Music, 
 - 🛠️ **Organization and export** — List/Dual/Preview views, sorting and grouping by artist, album, or date, manual splits into 2–5 blocks, and export to `TXT`, `CSV`, `M3U/M3U8`, or `XSPF`.
 - 🌐 **Browser session** — In most cases there is nothing to configure: it detects your active Firefox/Chromium session in memory. Manual credentials are available through the built-in wizard.
 - 🖥️ **Appearance and accessibility** — Six dark themes and the light Washi theme, with live switching, independent UI and text scaling, enhanced focus, and reduced motion.
+- 🌍 **Spanish and English** — Choose your interface language in **Settings → Appearance** and restart to apply it.
 - 🔔 **Updates and feedback** — Verified updates for compatible packages. Send feedback with `F2` or from **Settings → About**; diagnostics are optional and reports become public GitHub issues.
 
 ## Screenshots
 
 | Home | Management |
 |---|---|
-| ![Melomaniac Home](https://raw.githubusercontent.com/Brimx/Melomaniac/main/assets/screenshots/inicio.png) | ![Playlist management](https://raw.githubusercontent.com/Brimx/Melomaniac/main/assets/screenshots/gestion.png) |
+| ![Melomaniac Home](assets/screenshots/inicio.webp) | ![Playlist management](assets/screenshots/gestion.webp) |
 
 | Library | Playlist details and lyrics |
 |---|---|
-| ![Music Library](https://raw.githubusercontent.com/Brimx/Melomaniac/main/assets/screenshots/biblioteca.png) | ![Playlist details with synchronized lyrics](https://raw.githubusercontent.com/Brimx/Melomaniac/main/assets/screenshots/detalle-playlist-letras.png) |
+| ![Music Library](assets/screenshots/biblioteca.webp) | ![Playlist details with synchronized lyrics](assets/screenshots/detalle-playlist-letras.webp) |
 
 | Downloads | Now Playing |
 |---|---|
-| ![Downloads](https://raw.githubusercontent.com/Brimx/Melomaniac/main/assets/screenshots/descargas.png) | ![Now Playing scene](https://raw.githubusercontent.com/Brimx/Melomaniac/main/assets/screenshots/reproduciendo.png) |
+| ![Downloads](assets/screenshots/descargas.webp) | ![Now Playing scene](assets/screenshots/reproduciendo.webp) |
+
+| Organize tracks | Transfer report |
+|---|---|
+| ![Organize dialog sorting tracks by artist](assets/screenshots/organizar-dialog.webp) | ![Transfer report showing tracks confirmed on Spotify](assets/screenshots/transfer-report.webp) |
+
+[See the full feature tour and seven themes on the website](https://melomaniac-music.vercel.app/?lang=en#funciones).
 
 ## Roadmap
 
-Upcoming priorities:
+- **Flow (discovery):** a local recommendation profile based on your library, favorites, and planned listening history. The goal is to recommend music beyond your most recent plays and explain each suggestion.
+- **Android:** planned mobile app for your library, downloaded playlists, and Flow. The current release is for Windows and Linux.
 
-- **Recommendation foundations:** combine existing favorites with a future listening history to build a persistent, broad, local music profile. It should recognize multiple taste clusters, limit the weight of recent activity, and distinguish curiosity from sustained preference.
-- **Discover — primary focus:** build a recommendation algorithm that takes candidates and metadata from available sources, then ranks them for personal relevance. The MVP covers songs, artists, and albums, combining affinity, familiarity, diversity, and a configurable exploration level; popularity remains secondary, and each recommendation must have an explanation grounded in real signals. Genres and styles can follow later.
-- **Other planned improvements:** an activity history separate from listening history, statistics, and a playlist workspace.
-
-The profile should not treat a single play, a saved track, or an ignored recommendation as definitive proof of preference or rejection. The order is indicative; see the project roadmap notes for the full plan.
+[See the roadmap on the website](https://melomaniac-music.vercel.app/?lang=en#roadmap).
 
 ---
 
@@ -141,7 +147,7 @@ Requires stable Rust (`cargo`) and the active environment's Python. Published bi
 ### Updating
 
 - **From `4.12.0` or earlier:** install the new package from GitHub. The signed updater is introduced in `5.0.0`.
-- **Compatible binaries from `5.0.0`:** open **Settings → About** to check for updates. If your installation supports a differential patch and `zstd` is available, it downloads the delta; otherwise it uses the full package if the channel allows it. The Windows installer may request elevation if needed.
+- **Compatible binaries from `5.0.0`:** open **Settings → About** to check for updates. The `5.2.0` delta is only for eligible `5.1.0` installations with `zstd`; other supported installations use the full package. The Windows installer may request elevation if needed.
 - **`.deb`, `.rpm`, and pacman packages:** the notification does not modify the installation; install the new package with your system package manager. The Arch package is a GitHub download, not an AUR package.
 - **Source checkout** (if you used the source ZIP, download a new one):
 
@@ -155,13 +161,13 @@ Start the app again with `scripts/launchers/run.bat`/`run.sh` (they detect `requ
 
 ## Usage
 
-1. In **Management**, choose a source (a synced playlist from your library, local file, pasted text, or URL/ID under «Avanzado»).
+1. In **Management**, choose a source (a synced playlist from your library, local file, pasted text, or URL/ID under **Advanced**).
 2. Load the playlist (or search songs, albums, and artists from **Search**, or combine sources with **Merge**) and review the tracks; uncheck any you do not want.
 3. Optionally: **Organize** (sort/group) or **Split** (manual blocks) from the contextual bar and switch between List, Dual, and Preview views.
 4. Click **Transfer** (pick the destination and validate the session live in the dialog), **Download**, or **Export** to a file or target playlist. When finished, the Post-Mortem report lets you search for alternatives to ambiguous tracks.
 5. Play local and downloaded files, or stream supported remote tracks without downloading, from the bottom bar (with side queue) or the Library.
 
-The first run shows a guided welcome tour (reopenable from Config).
+The first run shows a guided welcome tour you can reopen from Settings.
 
 ### Credentials and configuration
 
@@ -177,6 +183,7 @@ The session is resolved in memory from your browser (Firefox/Chromium). If you n
 | `config/favorites.json` | Local track and playlist favorites |
 | `config/transfer_history.jsonl` | Transfer and resolution history |
 | `config/library_playlists.json`, `config/local_index.json` | Local Library metadata and index |
+| `config/local_thumbnails.json` | Persistent thumbnail cache for the local library |
 | `config/playlist_cache/`, `config/cover_cache/`, `config/lyrics/` | Playlist, artwork, and lyrics caches |
 
 Never share or commit `config/`: it can contain credentials and library data. The app contacts services you use and, depending on your settings, artwork providers, LRCLIB for lyrics, and GitHub for updates. If you send feedback, it goes through Cloudflare and creates a public GitHub issue; review the content and optional diagnostics before sending.
