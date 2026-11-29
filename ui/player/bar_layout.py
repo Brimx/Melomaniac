@@ -753,7 +753,7 @@ class NeoVolumeFader(ft.Container):
             controls=[self._rail, self._knob],
             height=_FADER_HIT_H,
             width=width,
-            expand=expand,
+            expand=True if expand else None,
         )
         self._gesture = ft.GestureDetector(
             mouse_cursor=ft.MouseCursor.CLICK,
@@ -766,7 +766,7 @@ class NeoVolumeFader(ft.Container):
             content=self._gesture,
             width=width,
             height=_FADER_HIT_H,
-            expand=expand,
+            expand=True if expand else None,
             tooltip=self._fmt_tooltip(self._value),
             on_size_change=self._on_size_change,
         )

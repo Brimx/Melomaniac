@@ -552,7 +552,9 @@ def app_text_field(
         min_lines=min_lines,
         max_lines=max_lines,
         width=width,
-        expand=expand,
+        # Flet 1.1.2: `expand=False` se serializa y rompe el layout si el
+        # campo acaba dentro de un Row(wrap=True); None equivale a no expandir.
+        expand=expand or None,
         autofocus=autofocus,
         on_submit=on_submit,
         bgcolor=_bg,
@@ -1289,7 +1291,7 @@ def focus_ring_container(
             ring_color if focused else ft.Colors.TRANSPARENT,
         ),
         border_radius=radius,
-        expand=expand,
+        expand=expand or None,
         animate=None,
     )
 
@@ -1468,7 +1470,9 @@ class SegmentedToggle(ft.Container):
                 padding=ft.Padding.symmetric(horizontal=SPACE_3),
                 alignment=ft.Alignment.CENTER,
                 border_radius=RADIUS_NONE,
-                expand=self._expand_items,
+                # Flet 1.1.2 envuelve en Expanded cualquier `expand` no nulo,
+                # incluso False; dentro de un Row(wrap=True) eso rompe Flutter.
+                expand=True if self._expand_items else None,
                 ink=True,
                 animate=ft.Animation(MOTION_HOVER_MS, ft.AnimationCurve.EASE_OUT),
                 on_click=lambda _e, k=key: self._select(k, emit=True),
@@ -1491,7 +1495,7 @@ class SegmentedToggle(ft.Container):
             border=ft.Border.all(0.8, BORDER_CONTROL),
             border_radius=RADIUS_SHARP,
             clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
-            expand=expand,
+            expand=True if expand else None,
         )
         self._base_height = height
         self._apply_styles()

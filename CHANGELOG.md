@@ -2,6 +2,7 @@
 
 ## Sin publicar
 
+- **Gestión · Lista/Doble/Preview:** organizar o cambiar de vista ya no deja el área de contenido en gris. Los helpers de Flet 1.1.2 dejan de enviar `expand=False`, que el cliente convierte en un `Expanded` inválido dentro de `Row(wrap=True)`; aplica a controles segmentados, campos de texto, anillos de foco y fader de volumen.
 - **Soporte ES/EN:** el cambio de idioma se aplica al reiniciar. Se traducen los mensajes de conexiones, accesos directos, actualizaciones y feedback, y se separan los estados de cancelación e identificadores de división de sus etiquetas visibles.
 - **Catálogos de traducción:** se admiten variantes regionales, se registran errores de carga y se verifica la inclusión de ES y EN al preparar los binarios.
 
