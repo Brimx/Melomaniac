@@ -61,7 +61,7 @@ def build(*, release: bool = True, out_dir: Path = NATIVE_DIR, optional: bool = 
     out_dir.mkdir(parents=True, exist_ok=True)
     destination = out_dir / import_name
     shutil.copy2(produced, destination)
-    print(f"[✓] Extensión nativa copiada a {destination}")
+    print(f"[OK] Extensión nativa copiada a {destination}")
     return destination
 
 
@@ -75,11 +75,21 @@ def check() -> bool:
     if module is None:
         print("[!] La extensión no se pudo cargar", file=sys.stderr)
         return False
-    print(f"[✓] melomaniac_native {getattr(module, '__version__', '?')} cargado")
+    print(f"[OK] melomaniac_native {getattr(module, '__version__', '?')} cargado")
     return True
 
 
+def _configure_stdout() -> None:
+    """Evita UnicodeEncodeError en consolas Windows con cp1252."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError):
+            pass
+
+
 def main() -> None:
+    _configure_stdout()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--debug", action="store_true", help="Compilar sin optimizar")
     parser.add_argument("--optional", action="store_true", help="No fallar si falta cargo o el artefacto")
