@@ -1,10 +1,5 @@
 """
-╔══════════════════════════════════════════════════════════════════════╗
-║                    Melomaniac v4.9.0                               ║
-║                  Widgets UI Reutilizables                            ║
-╚══════════════════════════════════════════════════════════════════════╝
-
-Módulo: ui/widgets.py
+Widgets UI Reutilizables.
 Descripción: Biblioteca de componentes UI reutilizables para la interfaz
             de Melomaniac. Proporciona botones, labels e iconos con
             estilos consistentes siguiendo el sistema de diseño OLED.
@@ -26,7 +21,6 @@ Sistema de Diseño:
     - Elevación y sombras para jerarquía visual
 
 Autor: Melomaniac Team
-Versión: 4.9.0
 Fecha: 2026
 """
 

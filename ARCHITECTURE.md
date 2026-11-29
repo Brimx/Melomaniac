@@ -4,7 +4,7 @@
 
 Melomaniac separa la interfaz Flet, el estado de la aplicación, los servicios de plataforma y el motor de normalización/matching. La versión actual integra YouTube Music, Apple Music y Spotify con archivos/texto locales, Biblioteca local, reproducción de audio y streaming de pistas compatibles.
 
-La versión documentada es `5.0.0` (fuente: `APP_VERSION` en [`core/config.py`](core/config.py)). Sobre `4.12.0`, incorpora favoritos locales, edición de metadatos, temas Neo-Ukiyo, actualizaciones verificadas y feedback desde la app. El detalle por versión está en [CHANGELOG](CHANGELOG.md) y [notas de release](RELEASE_NOTES.md).
+Este documento describe `5.2.0` (ver `APP_VERSION` en [`core/config.py`](core/config.py)). El [changelog](CHANGELOG.md) y las [notas de release](RELEASE_NOTES.md) detallan los cambios por versión.
 
 ## Capas y dependencias
 
@@ -65,6 +65,7 @@ Melomaniac/
 │   ├── downloader.py              # Descarga de audio, metadatos y manifiesto (yt-dlp)
 │   ├── exporters.py               # Exportación local en varios formatos
 │   ├── local_index.py             # Índice local persistente de carpetas de audio
+│   ├── native_audio.py            # Lector Rust opcional de etiquetas y portada
 │   ├── local_manifests.py         # Manifiestos JSON locales y rutas de audio
 │   ├── match.py                   # Validación, scoring y Hunter Recovery
 │   ├── normalizer.py              # Limpieza, ruido, ISRC y cirílico
@@ -125,6 +126,10 @@ Estados principales:
 
 `engine.organizer` permite ordenar internamente por `artist`, `album`, `name`, `duration_ms`, `release_date`, `track_number`, `original_position` y `genre`. `split_tracks` admite `artist`, `album`, `release_date`, `genre` y `name`; los vacíos se agrupan como `Desconocido`. La UI expone un subconjunto: ordenar y agrupar de forma estable, reordenar artistas/álbumes y crear de 2 a 5 divisiones manuales a partir de artistas, álbumes o canciones. `platform` no es criterio.
 
+### Idioma de la interfaz
+
+[`core/i18n.py`](core/i18n.py) carga los catálogos ES/EN de [`resources/i18n/`](resources/i18n). `t()` y `tn()` resuelven mensajes y plurales; si falta una cadena en inglés, se usa la de español. [`services/settings_store.py`](services/settings_store.py) guarda la preferencia y `app.py` la aplica al arrancar. El modo automático usa el idioma del sistema si está disponible.
+
 ## Plataformas y autenticación
 
 | Plataforma | Lectura/búsqueda | Creación | Credenciales |
@@ -132,7 +137,7 @@ Estados principales:
 | YouTube Music | `ytmusicapi` | `YTMusic.create_playlist` | Sesión del navegador (`SAPISID`) o `config/browser.json` |
 | Apple Music | catálogo web `amp-api.music.apple.com` | endpoint de biblioteca | Sesión del navegador (`media-user-token` + bearer del bundle) o `config/.env` |
 | Spotify | `spotapi`/`tracksV2` | `PrivatePlaylist` | Sesión del navegador (`sp_dc`/`sp_key`) o `config/spotify_cookies.json` |
-| Archivo Local | parsers + Mutagen | — | — |
+| Archivo Local | Parsers + lector nativo opcional o Mutagen | — | — |
 | Pegar Texto | parser de líneas | — | — |
 
 `services.browser_session` resuelve primero las sesiones activas del navegador en memoria (Firefox-family copiando `cookies.sqlite` + `-wal`/`-shm` a RAM con `sqlite3`; Chromium-family en rutas estándar mediante `yt-dlp`) sin escribir nada a disco. `services.authentication` es el único dueño de las rutas runtime y de los archivos de override manual en `config/`:
@@ -153,13 +158,19 @@ UI selecciona origen + ID o URL
         │                 → PlaylistMeta + list[Track]
         │
         └── local → parser por extensión/contenido
-                    → Mutagen si hay ruta de audio
+                    → lector nativo opcional o Mutagen si hay ruta de audio
                     → AppState.load_local_tracks()
 ```
 
 Los parsers aceptan `TXT`, `CSV`, `M3U/M3U8`, `PLS`, `WPL`, `XSPF` y XML compatible con XSPF. Las rutas locales solo se resuelven para extensiones de audio conocidas; las URLs remotas no se leen como archivos.
 
 `engine.exporters` genera salida local en `TXT`, `CSV`, `M3U/M3U8` y `XSPF` (la importación también acepta `PLS`, `WPL` y XML compatible con XSPF). Respeta el orden `artist-title` o `title-artist`, sanea el nombre de archivo y conserva el ISRC en XSPF. La UI lo expone como el destino `Archivo Local (Exportar)` y usa `FilePicker` cuando está disponible.
+
+### Biblioteca local
+
+[`services/local_index.py`](services/local_index.py) comparte un solo [`LocalIndex`](engine/local_index.py) y escanea carpetas grandes fuera del hilo de la UI. Guarda las etiquetas en `config/local_index.json` y las miniaturas de 96 px en `config/local_thumbnails.json`, con límites de entradas y bytes. Las miniaturas se invalidan si cambia el audio, el archivo auxiliar de portada, el tamaño de miniatura o el formato de caché.
+
+Si los metadatos no están en el índice, [`engine/parsers.py`](engine/parsers.py) puede leer etiquetas y portada incrustada en una sola apertura de archivos MP3, FLAC, M4A, Opus y Ogg: usa [`engine/native_audio.py`](engine/native_audio.py) para cargar la extensión opcional PyO3/Lofty de [`native/`](native). Mutagen sigue como respaldo, se encarga de WAV y conserva la escritura de etiquetas. Los paquetes compilados para Linux y Windows incluyen la extensión; el ZIP fuente trae el crate y el script de compilación, no el módulo ya compilado.
 
 ## Flujo de búsqueda y transferencia
 

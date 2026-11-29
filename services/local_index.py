@@ -3,8 +3,8 @@ services/local_index.py — Índice local compartido y escaneo en segundo plano
 ═══════════════════════════════════════════════════════════════════════
 Dos piezas que la Biblioteca necesita y que no caben en ``engine`` (que no
 conoce rutas de configuración) ni en la UI (que no debe bloquear el evento):
-el ``LocalIndex`` compartido sobre ``config/local_index.json`` y el escaneo
-de carpetas grandes en un hilo aparte.
+el ``LocalIndex`` compartido (metadatos en ``local_index.json`` y miniaturas
+en ``local_thumbnails.json``) y el escaneo de carpetas grandes en otro hilo.
 """
 
 from __future__ import annotations
@@ -22,8 +22,7 @@ from services.authentication import CONFIG_DIR
 LOCAL_INDEX_JSON = CONFIG_DIR / "local_index.json"
 LOCAL_THUMBNAILS_JSON = CONFIG_DIR / "local_thumbnails.json"
 
-# Una carpeta con más archivos que esto se escanea en segundo plano: leer
-# Mutagen de todo el árbol antes de pintar la primera fila se siente roto.
+# Leer los metadatos de una carpeta grande no debe bloquear la primera fila.
 SYNC_SCAN_LIMIT = 150
 
 _index: Optional[LocalIndex] = None

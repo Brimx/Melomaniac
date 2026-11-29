@@ -1,10 +1,5 @@
 """
-╔══════════════════════════════════════════════════════════════════════╗
-║                    Melomaniac v4.9.0                               ║
-║              Motor de Matching Fuzzy y Validación                    ║
-╚══════════════════════════════════════════════════════════════════════╝
-
-Módulo: engine/match.py
+Motor de Matching Fuzzy y Validación.
 Descripción: Implementa el sistema Hunter Recovery de matching fuzzy para
             validación de resultados de búsqueda entre plataformas.
             Utiliza algoritmos de similitud de cadenas (RapidFuzz) con
@@ -39,7 +34,6 @@ Dependencias Opcionales:
       Si no está disponible, retorna scores perfectos (100) como fallback
 
 Autor: Melomaniac Team
-Versión: 4.9.0
 Fecha: 2026
 """
 

@@ -1,10 +1,5 @@
 """
-╔══════════════════════════════════════════════════════════════════════╗
-║                    Melomaniac v4.9.0                               ║
-║              Parsers de Playlists Locales                            ║
-╚══════════════════════════════════════════════════════════════════════╝
-
-Módulo: engine/parsers.py
+Parsers de Playlists Locales.
 Descripción: Motor de parseo multi-formato para playlists locales.
             Soporta detección automática y extracción de metadatos desde
             archivos CSV, M3U, XSPF, WPL, XML compatible con XSPF y listas de
@@ -46,7 +41,6 @@ Formatos Soportados:
     - Texto plano: Listas simples línea por línea
 
 Autor: Melomaniac Team
-Versión: 4.9.0
 Fecha: 2026
 """
 

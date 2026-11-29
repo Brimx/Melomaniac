@@ -2,11 +2,10 @@
 """Construye el ZIP portátil de un release de Melomaniac.
 
 Uso:
-    python scripts/build_release_bundle.py --version 4.9.0 [--out-dir /tmp/opencode]
+    python scripts/build_release_bundle.py --version X.Y.Z [--out-dir /tmp/melomaniac-release]
 
-Incluye solo archivos trackeados necesarios en runtime:
-app.py, scripts/launchers/, requirements.txt, LICENSE, documentación de usuario y arquitectura,
-config/.gitkeep, core/, engine/, services/, ui/, resources/.
+Incluye solo archivos versionados: código y recursos de la app, lanzadores,
+extensión nativa (fuentes y script de compilación), documentación y sus imágenes.
 Excluye tests/, docs internas, .venv, config/ real y cachés.
 Imprime el SHA-256 del ZIP por consola (GitHub lo muestra por asset).
 """
@@ -34,6 +33,9 @@ BUNDLE_PATHS = [
     "ARCHITECTURE.md",
     "ARCHITECTURE.en.md",
     "DESIGN.md",
+    "assets/brand/og.png",
+    "assets/logo",
+    "assets/screenshots",
     "config/.gitkeep",
     "core",
     "engine",
@@ -89,7 +91,7 @@ def build(version: str, out_dir: str) -> str:
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--version", required=True, help="Versión sin 'v', ej. 4.9.0")
+    ap.add_argument("--version", required=True, help="Versión sin 'v' (X.Y.Z)")
     ap.add_argument("--out-dir", default="/tmp/opencode", help="Carpeta de salida")
     args = ap.parse_args()
     os.makedirs(args.out_dir, exist_ok=True)

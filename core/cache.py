@@ -1,5 +1,5 @@
 """
-core/cache.py — Melomaniac v4.9.0 — Helpers de Caché
+core/cache.py — Helpers de Caché
 ════════════════════════════════════════════════════════
 Funciones comunes para caché de búsquedas (regla 3).
 Evita duplicar `cache_key` y `unwrap` en core/state.py.

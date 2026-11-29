@@ -1,17 +1,8 @@
 """
-╔══════════════════════════════════════════════════════════════════════╗
-║                    Melomaniac v4.9.0                               ║
-║              Componentes de Fila de Canción                          ║
-╚══════════════════════════════════════════════════════════════════════╝
-
-Módulo: ui/song_row.py
+Componentes de Fila de Canción.
 Descripción: Componentes visuales para representar canciones en listas.
-            Incluye SongRow (fila interactiva con hover) y SkeletonRow
-            (placeholder animado durante carga).
-
-Componentes:
-    - SkeletonRow: Fila placeholder con efecto shimmer durante carga
-    - SongRow: Fila interactiva con thumbnail, metadatos, checkbox y estado
+            SongRow reúne miniatura, metadatos, selección y estado.
+            Las filas de carga viven en ui/components/skeletons.py.
 
 Estrategia de Diseño:
     Las filas de canción implementan un sistema de feedback visual multi-nivel:
@@ -26,7 +17,6 @@ Estrategia de Diseño:
     precisos en listas largas (1000+ canciones).
 
 Autor: Melomaniac Team
-Versión: 4.9.0
 Fecha: 2026
 """
 

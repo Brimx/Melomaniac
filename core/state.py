@@ -1,10 +1,5 @@
 """
-╔══════════════════════════════════════════════════════════════════════╗
-║                    Melomaniac v4.9.0                               ║
-║                    Estado Global de la Aplicación                    ║
-╚══════════════════════════════════════════════════════════════════════╝
-
-Módulo: core/state.py
+Estado Global de la Aplicación.
 Descripción: Implementa AppState, el ViewModel central de la aplicación
             siguiendo el patrón BLoC (Business Logic Component). Coordina
             toda la lógica de negocio y actúa como única fuente de verdad
@@ -44,7 +39,6 @@ Funciones Auxiliares:
     - core.availability: resolución de disponibilidad por pista
 
 Autor: Melomaniac Team
-Versión: 4.9.0
 Fecha: 2026
 """
 

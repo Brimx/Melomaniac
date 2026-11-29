@@ -1,10 +1,5 @@
 """
-╔══════════════════════════════════════════════════════════════════════╗
-║                    Melomaniac v4.9.0                               ║
-║                  Patrón Circuit Breaker                              ║
-╚══════════════════════════════════════════════════════════════════════╝
-
-Módulo: services/circuit_breaker.py
+Patrón Circuit Breaker.
 Descripción: Implementa el patrón Circuit Breaker para protección contra
             rate limiting de APIs externas. Detecta errores HTTP 429 y
             desactiva temporalmente las peticiones a la plataforma afectada,
@@ -26,7 +21,6 @@ Estrategia de Diseño:
     con feedback visual del tiempo de espera.
 
 Autor: Melomaniac Team
-Versión: 4.9.0
 Fecha: 2026
 """
 

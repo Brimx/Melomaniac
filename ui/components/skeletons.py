@@ -261,10 +261,8 @@ class SkeletonRow(_BaseSkeletonRow):
     """
     Fila placeholder con Shimmer + zoom sutil (reemplaza opacity pulse).
 
-    Usa ft.Shimmer(base/highlight) para efecto deslizante y mantiene
-    animate_scale 600ms para zoom. Dinámico por viewport se calcula en
-    ui/main_ui.py (_calc_skeleton_count) y se muestra entre cambios de
-    vista / organizar (ver main_ui _show_reload_shimmer).
+    Usa ft.Shimmer para el efecto deslizante y animate_scale para el zoom.
+    PlaylistManagerUI calcula cuántas filas caben en el viewport.
     """
 
     def __init__(self, _index: int, *, reduced_motion: bool | None = None):

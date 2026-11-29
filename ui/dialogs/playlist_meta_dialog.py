@@ -1,16 +1,10 @@
 """
-ui/playlist_meta_dialog.py — Melomaniac v4.9.0
+Diálogo modal de personalización de playlist (nombre y descripción).
 
-Diálogo de personalización de playlist (nombre + descripción).
-
-Unificado con el resto del código (ui/main_ui.py, ui/config_wizard.py):
-usa ft.AlertDialog modal + page.show_dialog, sin Stack/overlay manual.
-El Stack posicionado era el que re-medía los TextFields y les daba
-anchos distintos; con AlertDialog el content fija el ancho una vez y
-ambos fields rellenan igual.
+El contenido fija un ancho común para ambos campos.
 
 Uso:
-    from ui.playlist_meta_dialog import PlaylistMetaDialog
+    from ui.dialogs.playlist_meta_dialog import PlaylistMetaDialog
     meta = await PlaylistMetaDialog(page,
         default_title=state.playlist_name,
         default_description=state.playlist_description).show()

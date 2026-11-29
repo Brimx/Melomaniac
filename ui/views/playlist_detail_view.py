@@ -1,5 +1,5 @@
 """
-ui/playlist_detail_view.py — Detalle playlist Biblioteca: header + Ver en plataforma + lista tracks bajo demanda
+Detalle de playlist en Biblioteca con carga de pistas bajo demanda.
 
 Para playlists de plataforma ofrece «Descargar» (cola yt-dlp de ``AppState``).
 Para carpetas locales (``loader``) ofrece abrir la carpeta y quitarla de la

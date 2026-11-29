@@ -1,10 +1,5 @@
 """
-╔══════════════════════════════════════════════════════════════════════╗
-║                    Melomaniac v4.9.0                               ║
-║              Servicio Unificado de APIs Musicales                    ║
-╚══════════════════════════════════════════════════════════════════════╝
-
-Módulo: services/api_service.py
+Servicio Unificado de APIs Musicales.
 Descripción: Fachada unificada asíncrona sobre YouTube Music, Apple Music
              y Spotify. Abstrae las diferencias entre plataformas y
              proporciona una interfaz consistente para lectura, búsqueda
@@ -50,7 +45,6 @@ Estrategia de Diseño - Patrón Facade:
          fachada unificada, el estado compartido, la caché y el despacho.
 
 Autor: Melomaniac Team
-Versión: 4.9.0
 Fecha: 2026
 """
 

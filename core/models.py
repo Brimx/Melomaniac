@@ -1,10 +1,5 @@
 """
-╔══════════════════════════════════════════════════════════════════════╗
-║                    Melomaniac v4.9.0                               ║
-║                    Modelos de Datos del Core                         ║
-╚══════════════════════════════════════════════════════════════════════╝
-
-Módulo: core/models.py
+Modelos de Datos del Core.
 Descripción: Define las estructuras de datos fundamentales del sistema.
             Contiene dataclasses y enums para representar canciones, resultados
             de búsqueda, y estados de carga/transferencia.
@@ -16,7 +11,6 @@ Componentes:
     - TransferState: Estados del proceso de transferencia entre plataformas
 
 Autor: Melomaniac Team
-Versión: 4.9.0
 Fecha: 2026
 """
 

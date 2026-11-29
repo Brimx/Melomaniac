@@ -1,7 +1,7 @@
 """
 engine/local_index.py — Índice persistente de audio local
 ════════════════════════════════════════════════════════════════════
-Evita releer Mutagen de toda una carpeta en cada apertura del detalle.
+Evita volver a leer los metadatos y las portadas al reabrir el detalle.
 
 Clave de validez: ``path + mtime + size``. Si el archivo cambió, la entrada
 se descarta y se vuelve a leer. El índice no conoce rutas de configuración:

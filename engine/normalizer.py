@@ -1,10 +1,5 @@
 """
-╔══════════════════════════════════════════════════════════════════════╗
-║                    Melomaniac v4.9.0                               ║
-║              Motor de Normalización de Metadatos                     ║
-╚══════════════════════════════════════════════════════════════════════╝
-
-Módulo: engine/normalizer.py
+Motor de Normalización de Metadatos.
 Descripción: Motor de normalización y limpieza de metadatos de canciones.
             Implementa estrategias de preprocesamiento para maximizar la
             precisión del matching fuzzy entre plataformas.
@@ -35,7 +30,6 @@ Umbrales de Confianza:
     - ARTIST_EXACT_MIN (99%): Umbral para considerar artista exacto
 
 Autor: Melomaniac Team
-Versión: 4.9.0
 Fecha: 2026
 """
 

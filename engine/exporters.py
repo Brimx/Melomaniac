@@ -1,10 +1,5 @@
 """
-╔══════════════════════════════════════════════════════════════════════╗
-║                    Melomaniac v4.9.0                                 ║
-║              Exportadores de Playlists Locales                       ║
-╚══════════════════════════════════════════════════════════════════════╝
-
-Módulo: engine/exporters.py
+Exportadores de Playlists Locales.
 Descripción: Espejo de engine/parsers.py para exportación.
               Convierte list[Track] → archivo local (TXT/CSV/M3U/XSPF)
               usando pathlib + FilePicker.save_file. Respeta `order`
@@ -18,7 +13,6 @@ Formatos:
  - XSPF: XML con <title>/<creator>/<album>
 
 Autor: Melomaniac Team
-Versión: 4.9.0
 """
 
 from __future__ import annotations

@@ -1,15 +1,8 @@
 """
-ui/organize_panel.py — Melomaniac v4.9.0 — Paneles separados Organizar / Agrupar
+Diálogos de Gestión para organizar y dividir playlists.
 
-Dos diálogos iguales en estética (tokens OLED) pero separados para UX clara:
-- Organizar: Mantener orden (agrupar sin reordenar) o A→Z/Z→A + agrupar estable;
-  Mantener orden sirve para agrupar dispersos 5+1 sin sort.
-  Persistencia: re-abrir recuerda última config. Limpiar revierte a SOURCE.
-  Personalizado surge al hacer drag&drop (CUSTOM §19) — no es opción manual inicial.
-- Agrupar: dividir en segmentos y elegir artista/álbum con lista counts.
-
-Sin alcance (siempre toda la playlist) y sin letra pequeña (§25 alcance = filtros).
-Genre pendiente biblioteca.
+Organizar ordena y agrupa pistas; Dividir permite distribuirlas en bloques
+manuales. Ambos aplican sus cambios al espacio de trabajo de Gestión.
 """
 
 from __future__ import annotations

@@ -6,10 +6,12 @@ La versión estable documentada es `5.2.0`. El detalle técnico está en [`CHANG
 
 ## v5.2.0 — Biblioteca local más rápida (2026-11-29)
 
+[Descargar Melomaniac 5.2.0](https://github.com/Brimx/Melomaniac/releases/tag/v5.2.0)
+
 - **Carga y navegación más fluidas.** La biblioteca local reutiliza miniaturas persistentes y las invalida cuando cambia el archivo o la portada. Con 1.000 pistas, la primera fila apareció en ~1,2 s en el banco de pruebas, frente a ~4,6 s antes; al reabrir el índice, en ~0,4 s.
 - **Lectura nativa opcional.** Una extensión Rust lee etiquetas y portada en una sola apertura. Si no está disponible, Melomaniac usa Mutagen y muestra el mismo resultado; WAV y la escritura de metadatos siguen en Mutagen.
 - **Empaquetado.** Linux y Windows incluyen la extensión en los binarios. El ZIP fuente trae el crate y `scripts/build_native.py` para compilarla.
-- **Actualización.** Desde `5.1.0` usa **Config → Acerca de**. Si instalaste `.deb`, `.rpm` o pacman, actualiza con tu gestor. Desde `5.0.1` o anterior, descarga e instala el paquete nuevo desde GitHub.
+- **Actualización.** En binarios compatibles desde `5.0.0`, abre **Config → Acerca de**. El delta requiere una instalación compatible de `5.1.0` y `zstd`; en los demás canales compatibles se ofrece el paquete completo. Para `.deb`, `.rpm` o pacman, usa el gestor del sistema. Desde `4.12.0` o anterior, instala el paquete nuevo desde GitHub.
 
 ## v5.1.0 — Multilenguaje ES/EN y correcciones de UI (2026-11-28)
 

@@ -1,10 +1,5 @@
 """
-╔══════════════════════════════════════════════════════════════════════╗
-║                    Melomaniac v4.9.0                                 ║
-║              Motor de Descargas de Audio (yt-dlp)                    ║
-╚══════════════════════════════════════════════════════════════════════╝
-
-Módulo: engine/downloader.py
+Motor de Descargas de Audio (yt-dlp).
 Descripción: Implementa la descarga de audio de pistas de playlist usando
             `yt-dlp` como librería Python. Para cada pista se busca la
             coincidencia en YouTube y se descarga solo audio, nunca video.
@@ -44,7 +39,6 @@ Concurrencia:
     el caller despacha a un hilo.
 
 Autor: Melomaniac Team
-Versión: 4.9.0
 """
 
 from __future__ import annotations

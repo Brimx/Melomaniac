@@ -1,10 +1,5 @@
 """
-╔══════════════════════════════════════════════════════════════════════╗
-║                    Melomaniac v4.9.0                             ║
-║              Interfaz Principal de Usuario                           ║
-╚══════════════════════════════════════════════════════════════════════╝
-
-Módulo: ui/shell/main_ui.py
+Interfaz Principal de Usuario.
 Descripción: Componente principal de la interfaz de usuario. Implementa
             PlaylistManagerUI, la vista principal que orquesta controladores de
             layout, catálogo, acciones y divisiones sin mixins.
@@ -46,7 +41,6 @@ Componentes Principales:
     - Dialogs: Modales para errores y confirmaciones
 
 Autor: Melomaniac Team
-Versión: 4.9.0
 Fecha: 2026
 """
 

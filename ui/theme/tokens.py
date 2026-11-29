@@ -1,11 +1,7 @@
 """
-ui/tokens.py — Melomaniac v4.9.0 — Design Tokens
-═══════════════════════════════════════════════════
-Fuente única de verdad para colores y tokens OLED.
-Antes duplicados en app.py, ui/auth_manager.py, ui/main_ui.py,
-ui/song_row.py, ui/widgets.py, ui/telemetry.py.
+Tokens semánticos del sistema visual Neo-Ukiyo.
 
-Importar desde aquí garantiza consistencia y evita drift.
+Los controles importan estos roles; las variantes de tema cambian sus valores.
 """
 
 import logging

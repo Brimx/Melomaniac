@@ -82,7 +82,7 @@ _MUSICBRAINZ_RELEASE_URL = "https://musicbrainz.org/ws/2/release"
 _COVERART_URL = "https://coverartarchive.org/release/{mbid}/front-500"
 
 # Breaker propio del subsistema de portadas. Deliberadamente fuera de
-# ``AppState.cb``: ``ui/main_ui.py`` suscribe todos los breakers de ahí al
+# ``AppState.cb``: ``ui/shell/main_ui.py`` suscribe todos los breakers de ahí al
 # banner "Rate limit en {platform}" y usa `any(cb.is_open)` como red bloqueada.
 cover_breaker = CircuitBreaker("covers", default_cooldown=COVER_RATE_LIMIT_COOLDOWN)
 

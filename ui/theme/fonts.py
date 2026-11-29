@@ -179,6 +179,6 @@ def build_font_registry(fonts_dir: Path) -> dict[str, str]:
             registry[FONT_PHOSPHOR_FILL] = str(fill_ttf)
 
     # No registrar NotoSansCJK (~19 MB) ni Phosphor-Duotone (555 KB, mapeado a Fill
-    # en ui/icons.py) en el arranque; font_family_for() cae a Stack Sans Text.
+    # en ui/theme/icons.py) en el arranque; font_family_for() cae a Stack Sans Text.
     _CJK_REGISTERED = False
     return registry
