@@ -16,6 +16,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from core.models import Track
+from core.i18n import t
 from core.state import AppState
 from engine import download_search, downloader
 
@@ -40,8 +41,8 @@ class DownloadMissingTest(unittest.TestCase):
         ids = [m["id"] for m in st.download_missing]
         self.assertEqual(ids, ["b", "c"])
         reasons = {m["id"]: m["error"] for m in st.download_missing}
-        self.assertEqual(reasons["b"], "Pausada")
-        self.assertEqual(reasons["c"], "No se intentó")
+        self.assertEqual(reasons["b"], t("downloads.queue.paused"))
+        self.assertEqual(reasons["c"], t("downloads.result.not_attempted"))
 
     def test_skipped_tracks_do_not_count_as_missing(self) -> None:
         st = _state()
@@ -379,6 +380,46 @@ class DownloadQueueLifecycleTest(unittest.TestCase):
                 self.assertTrue(bool(t2.source_path and Path(t2.source_path).is_file()))
                 self.assertFalse(any(e.get("id") == "t2" for e in st.download_failed))
                 self.assertIn("t2", [e["id"] for e in st.download_done])
+
+        asyncio.run(_run())
+
+    def test_cancel_marks_waiting_tracks_without_recording_a_failure(self) -> None:
+        import asyncio
+        import tempfile
+        import threading
+        from types import SimpleNamespace
+
+        async def _run() -> None:
+            started = threading.Event()
+            release = threading.Event()
+            state = _state()
+            first = self._track("first")
+            waiting = self._track("waiting")
+
+            def _fake(track, destination_dir=None, **_kwargs):
+                self.assertIs(track, first)
+                started.set()
+                self.assertTrue(release.wait(2))
+                out = Path(destination_dir) / "first.mp3"
+                out.write_bytes(b"audio")
+                return SimpleNamespace(ok=True, path=str(out), video_id="first", skipped=False, code="", error="")
+
+            p1, p2, p3, p4 = self._patches(_fake)
+            with tempfile.TemporaryDirectory() as tmp, p1, p2, p3, p4, mock.patch(
+                "core.config.DOWNLOAD_CONCURRENCY", 1
+            ):
+                task = state.download_tracks([first, waiting], destination_dir=tmp)
+                try:
+                    self.assertTrue(await asyncio.to_thread(started.wait, 2))
+                    state.cancel_downloads()
+                finally:
+                    release.set()
+                    await asyncio.wait_for(task, timeout=5)
+
+            self.assertEqual(state.download_items[1]["status"], "cancelled")
+            self.assertEqual(state.download_items[1]["error"], "")
+            self.assertEqual(state.download_failed, [])
+            self.assertEqual([entry["id"] for entry in state.download_missing], ["waiting"])
 
         asyncio.run(_run())
 

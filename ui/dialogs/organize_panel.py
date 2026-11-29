@@ -14,6 +14,8 @@ Genre pendiente biblioteca.
 
 from __future__ import annotations
 
+from uuid import uuid4
+
 import flet as ft
 
 from core.i18n import t, tn
@@ -288,7 +290,7 @@ def show_organize_dialog(page: ft.Page, state) -> None:
             # fallback minimal
             try:
                 state.tracks = list(getattr(state, "source_tracks", state.tracks))
-                state.segments = {}
+                state.replace_segments({})
                 state.active_segment_keys = None
                 state.active_segment_key = None
                 state.show_dual = False
@@ -357,30 +359,27 @@ def show_group_dialog(page: ft.Page, state) -> None:
     albums_all = sorted(set(t.album for t in src if t.album), key=lambda x: x.lower())
     songs_all = src[:]  # para buscador canciones
 
-    # estado por división: {División 1: {name, artists:set, albums:set, songs:set(ids)}}
-    divisions_state: dict[str, dict] = {}
+    # Los índices identifican las divisiones mientras se edita el formulario.
+    divisions_state: dict[int, dict] = {}
     def _init_divisions():
         n = int(max_divs["value"])
         divisions_state.clear()
-        for i in range(n):
-            key = t("dialogs.organize.division_default_name", index=i + 1)
-            divisions_state[key] = {"name": key, "artists": set(), "albums": set(), "songs": set()}
+        for index in range(1, n + 1):
+            divisions_state[index] = {"artists": set(), "albums": set(), "songs": set()}
     _init_divisions()
 
     # nombre fields por división
-    name_fields: dict[str, ft.TextField] = {}
+    name_fields: dict[int, ft.TextField] = {}
 
     # contenedor dinámico para divisiones
     divisions_col = ft.Column(spacing=SPACE_3, scroll=ft.ScrollMode.AUTO, height=380)
 
-    def _build_division_panel(div_key: str):
-        st = divisions_state[div_key]
+    def _build_division_panel(index: int):
+        st = divisions_state[index]
+        default_name = t("dialogs.organize.division_default_name", index=index)
         # nombre editable
-        name_tf = track_input_focus(ft.TextField(value=st["name"], label=t("dialogs.organize.division_name_label", division=div_key), width=360, height=36, bgcolor=BG_INPUT, border=input_border(), text_style=ft.TextStyle(size=11, color=TEXT_PRIMARY), label_style=ft.TextStyle(size=FS_META, color=TEXT_MUTED)))
-        def _on_name(e, _k=div_key):
-            divisions_state[_k]["name"] = (e.control.value or _k).strip() or _k
-        name_tf.on_change = _on_name
-        name_fields[div_key] = name_tf
+        name_tf = track_input_focus(ft.TextField(value=default_name, label=t("dialogs.organize.division_name_label", division=default_name), width=360, height=36, bgcolor=BG_INPUT, border=input_border(), text_style=ft.TextStyle(size=11, color=TEXT_PRIMARY), label_style=ft.TextStyle(size=FS_META, color=TEXT_MUTED)))
+        name_fields[index] = name_tf
 
         # buscadores + listas por tipo
         art_search = track_input_focus(ft.TextField(hint_text=t("dialogs.organize.search_artist_hint"), prefix=app_icon(PIcons.MAGNIFYING_GLASS, size=14, color=DECOR_LINE), width=360, height=32, bgcolor=BG_INPUT, border=input_border(), dense=True, content_padding=ft.Padding.symmetric(horizontal=8, vertical=4), text_style=ft.TextStyle(size=11)))
@@ -457,9 +456,9 @@ def show_group_dialog(page: ft.Page, state) -> None:
             try: song_lv.update(); song_limit.update()
             except: pass
 
-        art_search.on_change = lambda e: debounce((div_key, "art"), lambda: _rebuild_art(art_search.value or ""))
-        alb_search.on_change = lambda e: debounce((div_key, "alb"), lambda: _rebuild_alb(alb_search.value or ""))
-        song_search.on_change = lambda e: debounce((div_key, "song"), lambda: _rebuild_song(song_search.value or ""))
+        art_search.on_change = lambda e: debounce((index, "art"), lambda: _rebuild_art(art_search.value or ""))
+        alb_search.on_change = lambda e: debounce((index, "alb"), lambda: _rebuild_alb(alb_search.value or ""))
+        song_search.on_change = lambda e: debounce((index, "song"), lambda: _rebuild_song(song_search.value or ""))
         _rebuild_art(""); _rebuild_alb(""); _rebuild_song("")
 
         # ExpansionPanelList con 3 paneles — más grandes para legibilidad
@@ -493,12 +492,11 @@ def show_group_dialog(page: ft.Page, state) -> None:
     def _rebuild_divisions():
         _init_divisions()
         divisions_col.controls.clear()
-        for k in list(divisions_state.keys()):
-            divisions_col.controls.append(_build_division_panel(k))
+        name_fields.clear()
+        for index in divisions_state:
+            divisions_col.controls.append(_build_division_panel(index))
             divisions_col.controls.append(ft.Divider(height=1, color=BORDER_LIGHT))
         try: divisions_col.update()
-        except: pass
-        try: name_fields.update({k: name_fields.get(k) for k in divisions_state.keys()})
         except: pass
 
     _rebuild_divisions()
@@ -519,25 +517,32 @@ def show_group_dialog(page: ft.Page, state) -> None:
             try: state.split_key_count = str(n)
             except: pass
             new_segs: dict[str, list] = {}
+            names: dict[str, str] = {}
+            used_names: set[str] = set()
             src_all = src  # original tracks para filtrar
-            for div_key, st in divisions_state.items():
-                name = (name_fields.get(div_key).value or div_key).strip() if div_key in name_fields and name_fields[div_key].value else st.get("name", div_key)
-                # evita colisión nombres
-                base = name
-                c = 1
-                while base in new_segs:
-                    c+=1; base = f"{name} ({c})"
+            for index, st in divisions_state.items():
+                name = (name_fields[index].value or "").strip() or t(
+                    "dialogs.organize.division_default_name", index=index
+                )
+                label = name
+                suffix = 2
+                while label in used_names:
+                    label = f"{name} ({suffix})"
+                    suffix += 1
+                used_names.add(label)
+                key = uuid4().hex
+                names[key] = label
                 # reúne tracks según selección
                 sel_art = st.get("artists", set())
                 sel_alb = st.get("albums", set())
                 sel_songs = st.get("songs", set())
                 lst = []
-                for t in src_all:
-                    if t.artist in sel_art or (t.album and t.album in sel_alb) or t.id in sel_songs:
-                        lst.append(t)
-                new_segs[base] = lst
+                for track in src_all:
+                    if track.artist in sel_art or (track.album and track.album in sel_alb) or track.id in sel_songs:
+                        lst.append(track)
+                new_segs[key] = lst
             # si todo vacío y sin selección, deja vacías (usuario puede luego editar)
-            state.segments = new_segs
+            state.replace_segments(new_segs, names)
             # activa primera división para preview
             if new_segs:
                 first = next(iter(new_segs.keys()))
@@ -549,9 +554,9 @@ def show_group_dialog(page: ft.Page, state) -> None:
             state.show_dual = True
             state.dual_mode = "doble"
             state.apply_search(state.search_query)
-            state.log(f"[INFO] Divisiones creadas: {len(new_segs)}")
+            state.log(t("dialogs.organize.log_divisions_created", count=len(new_segs)))
         except Exception as exc:
-            try: state.log(f"[ERROR] Crear divisiones fallo: {exc}")
+            try: state.log(t("dialogs.organize.log_create_failed", error=exc))
             except: pass
         _close_dlg(page, dlg_ref.get("dlg"))
 

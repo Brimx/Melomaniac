@@ -163,7 +163,7 @@ class DivisionController:
                 )
                 self.page.show_dialog(dlg)
             except Exception:
-                self.state.log(f"[ERROR] Organizar fallback falló: {exc}")
+                self.state.log(t("dialogs.division.log_organize_fallback_failed", error=exc))
 
     def _on_reorganize(self, _e: ft.ControlEvent) -> None:
         """Reorganizar por niveles §8 — control específico Artistas/Álbumes drag & drop."""
@@ -171,7 +171,7 @@ class DivisionController:
             from ui.dialogs.organize_panel import show_reorganize_dialog
             show_reorganize_dialog(self.page, self.state)
         except Exception as exc:
-            self.state.log(f"[ERROR] Reorganizar falló: {exc}")
+            self.state.log(t("dialogs.division.log_reorganize_failed", error=exc))
 
     def _on_split(self, _e: ft.ControlEvent) -> None:
         """Dividir — genera Divisiones por Artista/Álbum/Género/Título §2,5."""
@@ -212,7 +212,7 @@ class DivisionController:
                 )
                 self.page.show_dialog(dlg)
             except Exception:
-                self.state.log(f"[ERROR] Dividir fallback falló: {exc}")
+                self.state.log(t("dialogs.division.log_split_fallback_failed", error=exc))
 
     def _partition_btn_label(self) -> str:
         s = self.state
@@ -223,7 +223,7 @@ class DivisionController:
         if active is None or len(active) == total or len(active) == 0:
             return t("dialogs.division.all_count", total=total)
         if len(active) == 1:
-            return next(iter(active))
+            return s.segment_name(next(iter(active)))
         return tn(
             "dialogs.division.selected_count.one",
             "dialogs.division.selected_count.other",
@@ -240,18 +240,18 @@ class DivisionController:
                 ui._division_col.visible = False
                 return
             active = s.active_segment_key or next(iter(s.segments.keys()))
-            ui._division_btn_text.value = active
+            ui._division_btn_text.value = s.segment_name(active)
             items = []
             for k in s.segments.keys():
                 cnt = len(s.segments.get(k, []))
                 def _on_pick(e, _k=k):
                     try:
                         s.set_active_segment(_k)
-                        ui._division_btn_text.value = _k
+                        ui._division_btn_text.value = s.segment_name(_k)
                         ui._division_popup.update()
                     except Exception:
                         pass
-                items.append(ft.PopupMenuItem(content=ft.Text(f"{k} ({cnt})"), data=k, on_click=_on_pick, checked=(k == active)))
+                items.append(ft.PopupMenuItem(content=ft.Text(f"{s.segment_name(k)} ({cnt})"), data=k, on_click=_on_pick, checked=(k == active)))
             ui._division_popup.items = items
             ui._division_popup.visible = True
             ui._division_col.visible = True
@@ -279,13 +279,14 @@ class DivisionController:
             q = (filter_q or "").strip().lower()
             list_view.controls.clear()
             for k in all_keys:
-                if q and q not in k.lower():
+                name = s.segment_name(k)
+                if q and q not in name.lower():
                     continue
                 cnt = len(s.segments.get(k, []))
                 is_checked = k in selected
                 # checkbox por partición — buscable
                 chk = ft.Checkbox(
-                    label=f"{k} ({cnt})",
+                    label=f"{name} ({cnt})",
                     value=is_checked,
                     fill_color={ft.ControlState.SELECTED: ACCENT},
                     check_color=TEXT_PRIMARY,
@@ -364,17 +365,12 @@ class DivisionController:
         src_tracks = getattr(s, "source_tracks", s.tracks) or s.tracks
         div_tracks = s.segments.get(active, [])
         # nombre editable de la división (playlist derivada)
-        name_field = app_text_field(value=active, label=t("dialogs.division.division_name_label"), hint_text=active, height=36, content_padding=ft.Padding.symmetric(horizontal=8, vertical=4))
+        name = s.segment_name(active)
+        name_field = app_text_field(value=name, label=t("dialogs.division.division_name_label"), hint_text=name, height=36, content_padding=ft.Padding.symmetric(horizontal=8, vertical=4))
+
         def _on_name(e):
             nonlocal active
-            new = (e.control.value or "").strip()
-            if new and new != active and new not in s.segments:
-                s.segments[new] = s.segments.pop(active)
-                if s.active_segment_key == active:
-                    s.active_segment_key = new
-                    s.active_segment_keys = {new}
-                # Sin notify por tecla: la UI de fondo se actualiza al aplicar.
-                active = new
+            active = s.rename_segment(active, (e.control.value or "").strip())
         name_field.on_change = _on_name
         name_field.on_submit = _on_name
         # Solo se restauran los miembros de la división; no hace falta copiar
@@ -578,7 +574,7 @@ class DivisionController:
 
         dlg_ref: dict = {}
         dlg = app_dialog(
-            t("dialogs.division.edit_title", name=active),
+            t("dialogs.division.edit_title", name=name),
             ft.Container(
                 content=ft.Column([
                     name_field,

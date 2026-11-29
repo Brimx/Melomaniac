@@ -10,6 +10,7 @@ import logging
 import os
 import time
 
+from core.i18n import t
 from core.models import Track, TransferState
 
 _LOG = logging.getLogger(__name__)
@@ -54,7 +55,7 @@ def summarize_download_groups(items: list[dict]) -> list[dict]:
     """Agrupa los ítems de descarga por ``(playlist_name, platform)`` en orden.
 
     Cada grupo expone conteos separados por estado (``running``, ``queued``,
-    ``paused``, ``done``, ``skipped``, ``failed``) para que la vista muestre
+    ``paused``, ``done``, ``skipped``, ``failed``, ``cancelled``) para que la vista muestre
     playlists en descarga como unidad y separe activos de completados.
     """
     groups: dict[tuple[str, str], dict] = {}
@@ -69,7 +70,7 @@ def summarize_download_groups(items: list[dict]) -> list[dict]:
             grp = {
                 "playlist_name": pl_name,
                 "platform": plat,
-                "label": pl_name or "Pistas individuales",
+                "label": pl_name or t("downloads.job.individual_tracks"),
                 "total": 0,
                 "running": 0,
                 "queued": 0,
@@ -77,12 +78,13 @@ def summarize_download_groups(items: list[dict]) -> list[dict]:
                 "done": 0,
                 "skipped": 0,
                 "failed": 0,
+                "cancelled": 0,
                 "items": [],
             }
             groups[key] = grp
         grp["total"] += 1
         st = str(item.get("status") or "queued")
-        if st in ("running", "queued", "paused", "done", "skipped", "failed"):
+        if st in ("running", "queued", "paused", "done", "skipped", "failed", "cancelled"):
             grp[st] += 1
         else:
             _LOG.warning("Estado de descarga desconocido %r; mapeado a 'queued'", st)
@@ -698,8 +700,7 @@ class DownloadRunner:
             try:
                 async with semaphore:
                     if cancel.is_set():
-                        item["status"] = "failed"
-                        item["error"] = "Cancelada"
+                        item["status"] = "cancelled"
                         return
                     if pause.is_set():
                         item["status"] = "paused"
@@ -920,20 +921,20 @@ class DownloadRunner:
         pending = {id(t) for t in self._state._download_pending_tracks}
         self._state.download_missing = [
             {
-                "id": t.id,
-                "name": t.name,
-                "artist": t.artist,
-                "album": t.album,
-                "platform": t.platform,
-                "duration_ms": t.duration_ms,
-                "isrc": t.isrc,
-                "src_url": t.source_url,
-                "error": "Pausada" if id(t) in pending else "No se intentó",
+                "id": track.id,
+                "name": track.name,
+                "artist": track.artist,
+                "album": track.album,
+                "platform": track.platform,
+                "duration_ms": track.duration_ms,
+                "isrc": track.isrc,
+                "src_url": track.source_url,
+                "error": t("downloads.queue.paused") if id(track) in pending else t("downloads.result.not_attempted"),
                 "format": self._state.audio_format,
-                "_track": t,
+                "_track": track,
             }
-            for t in selected
-            if t.id not in finished
+            for track in selected
+            if track.id not in finished
         ]
 
     def retry_downloads(self, entries: list[dict], *, audio_format: str = "") -> asyncio.Task | None:

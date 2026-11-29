@@ -603,10 +603,10 @@ class DownloadsView(ft.Container):
                 pct.value = t("downloads.queue.paused")
                 icon.value, icon.color = PIcons.PAUSE, TEXT_MUTED
                 icon.font_family = FONT_PHOSPHOR
-            elif status == "failed":
+            elif status in ("failed", "cancelled"):
                 bar.visible = False
                 bar.value, bar.color = 0, ERROR_COL
-                pct.value = item["error"][:12].lower() if item["error"] == "Cancelada" else t("downloads.queue.error")
+                pct.value = t("downloads.queue.cancelled") if status == "cancelled" else t("downloads.queue.error")
                 icon.value, icon.color = PIcons.WARNING_CIRCLE, ERROR_COL
                 icon.font_family = FONT_PHOSPHOR_FILL
             elif status == "skipped":
@@ -658,6 +658,7 @@ class DownloadsView(ft.Container):
                     g["done"],
                     g["skipped"],
                     g["failed"],
+                    g["cancelled"],
                 )
                 for g in groups
             )
@@ -669,6 +670,7 @@ class DownloadsView(ft.Container):
         total = max(1, int(grp.get("total") or 0))
         finished = int(grp.get("done") or 0) + int(grp.get("skipped") or 0)
         failed = int(grp.get("failed") or 0)
+        cancelled = int(grp.get("cancelled") or 0)
         running = int(grp.get("running") or 0)
         pending = int(grp.get("queued") or 0) + int(grp.get("paused") or 0)
         plat = str(grp.get("platform") or "")
@@ -680,6 +682,8 @@ class DownloadsView(ft.Container):
             parts.append(t("downloads.job.pending", count=pending))
         if failed:
             parts.append(t("downloads.job.failed", count=failed))
+        if cancelled:
+            parts.append(t("downloads.job.cancelled", count=cancelled))
         return ft.Container(
             bgcolor=BG_PANEL,
             border=ft.Border.all(0.8, BORDER_MUTED),
@@ -697,7 +701,7 @@ class DownloadsView(ft.Container):
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
                     ),
                     ft.ProgressBar(
-                        value=min(1.0, (finished + failed) / total),
+                        value=min(1.0, (finished + failed + cancelled) / total),
                         height=3,
                         color=SUCCESS if finished == total else ACCENT,
                         bgcolor=BORDER_MUTED,

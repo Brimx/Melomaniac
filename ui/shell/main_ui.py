@@ -332,7 +332,7 @@ class PlaylistManagerUI:
                     seg = s.active_segment_key or ""
                     # §6 una División a la vez; §7 División activa vs seleccionadas
                     self._preview_header_text.value = (
-                        t("manage.dual.division_active", name=seg)
+                        t("manage.dual.division_active", name=s.segment_name(seg))
                         if seg
                         else tn(
                             "manage.dual.divisions_one",
@@ -390,6 +390,15 @@ class PlaylistManagerUI:
             self._sync_skeleton_count()
         except Exception:
             pass
+        # DEBUG TEMPORAL: aislar el subárbol que rompe el layout en doble vista.
+        import os as _dbg_os
+
+        if _dbg_os.getenv("MELO_DBG_HIDE_PREVIEW") == "1":
+            self._preview_panel.visible = False
+        if _dbg_os.getenv("MELO_DBG_HIDE_CTX") == "1":
+            self._contextual_bar.visible = False
+        if _dbg_os.getenv("MELO_DBG_HIDE_MODE") == "1":
+            self._mode_seg.visible = False
 
     def _sync_preview(self, s) -> None:
         """Preview readonly: SOURCE|RESULT (§25) cuando hay transformación, si no selected_in_scope."""

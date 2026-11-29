@@ -66,6 +66,7 @@ from core.config import (
     LOCAL_SOURCES as CFG_LOCAL_SOURCES,
     SOURCE_OPTIONS as CFG_SOURCE_OPTIONS,
 )
+from core.i18n import t
 from core.models import (
     Track,
     LoadState,
@@ -180,6 +181,7 @@ class AppState:
         self.source_tracks: list[Track] = []  # original cargada, nunca mutada por organizar/dividir
         self.filtered:      list[Track] = []
         self.segments:      dict[str, list[Track]] = {}
+        self._segment_names: dict[str, str] = {}
         # Selección partición: None = Todos (default), set = filtrado multi (§16) — sin Row de chips
         self.active_segment_keys: Optional[set[str]] = None
         self.active_segment_key: Optional[str]     = None  # compat single (sincronizado con set de 1)
@@ -448,7 +450,7 @@ class AppState:
         self.tracks        = []
         self.source_tracks = []
         self.filtered      = []
-        self.segments      = {}
+        self.replace_segments({})
         self.active_segment_keys = None
         self.active_segment_key = None
         self.show_dual     = False
@@ -527,19 +529,19 @@ class AppState:
             loading_active = False
             self.notify()
 
-    def load_local_tracks(self, tracks: list, playlist_name: str = "Playlist Local",
+    def load_local_tracks(self, tracks: list, playlist_name: str | None = None,
                              playlist_description: str = "") -> None:
         if self.transfer_state == TransferState.RUNNING:
             self._log("[WARN] Transferencia en curso; no se pueden cargar pistas locales.")
             return
         self.cancel_lazy_scan()
         self.playlist_id   = f"local_{uuid.uuid4().hex[:8]}"
-        self.playlist_name = playlist_name
+        self.playlist_name = t("manage.playlist.default_local") if playlist_name is None else playlist_name
         self.playlist_description = playlist_description or ""
         self.tracks        = list(tracks)
         self.source_tracks = list(tracks)
         self.filtered      = []
-        self.segments      = {}
+        self.replace_segments({})
         self.active_segment_keys = None
         self.active_segment_key = None
         self.show_dual     = False
@@ -556,7 +558,7 @@ class AppState:
     def merge_sources(
         self,
         sources: Iterable[Iterable[Track]],
-        name: str = "Playlist Fusionada",
+        name: str = "",
         description: str = "",
         deduplicate: bool = True,
     ) -> list[Track]:
@@ -570,12 +572,12 @@ class AppState:
         merged = merge_playlists(materialized, deduplicate=deduplicate)
 
         self.playlist_id = f"merged_{uuid.uuid4().hex[:8]}"
-        self.playlist_name = (name or "").strip() or "Playlist Fusionada"
+        self.playlist_name = (name or "").strip() or t("manage.playlist.default_merged")
         self.playlist_description = description or ""
         self.tracks = list(merged)
         self.source_tracks = list(merged)
         self.filtered = []
-        self.segments = {}
+        self.replace_segments({})
         self.active_segment_keys = None
         self.active_segment_key = None
         self.show_dual = False
@@ -610,7 +612,7 @@ class AppState:
         self.tracks        = []
         self.source_tracks = []
         self.filtered      = []
-        self.segments      = {}
+        self.replace_segments({})
         self.active_segment_keys = None
         self.active_segment_key = None
         self.show_dual     = False
@@ -714,7 +716,34 @@ class AppState:
 
     @divisions.setter
     def divisions(self, val: dict[str, list["Track"]]) -> None:
-        self.segments = val
+        self.replace_segments(val)
+
+    def replace_segments(
+        self, segments: dict[str, list[Track]], names: dict[str, str] | None = None,
+    ) -> None:
+        self.segments = segments
+        self._segment_names = names if names is not None else {}
+
+    def segment_name(self, key: str) -> str:
+        return self._segment_names.get(key, key)
+
+    def rename_segment(self, key: str, name: str) -> str:
+        if not name or key not in self.segments or any(
+            other != key and self.segment_name(other) == name for other in self.segments
+        ):
+            return key
+        if key in self._segment_names:
+            self._segment_names[key] = name
+            return key
+        if name == key or name in self.segments:
+            return key
+        self.segments[name] = self.segments.pop(key)
+        if self.active_segment_key == key:
+            self.active_segment_key = name
+        if self.active_segment_keys is not None and key in self.active_segment_keys:
+            self.active_segment_keys.remove(key)
+            self.active_segment_keys.add(name)
+        return name
 
     def organize_split(self, key: str, scope: str = "all") -> None:
         """
@@ -729,7 +758,7 @@ class AppState:
         src = self.tracks
         new_segments = split_tracks(src, key)
         if not new_segments:
-            self.segments = {}
+            self.replace_segments({})
             self.active_segment_keys = None
             self.active_segment_key = None
             self.show_dual = False
@@ -739,7 +768,7 @@ class AppState:
         # preserva active multi si sigue válido (§16) — si reagrupa tras Organizar
         prev_multi = set(self.active_segment_keys) if self.active_segment_keys is not None else None
         prev_single = self.active_segment_key
-        self.segments = new_segments
+        self.replace_segments(new_segments)
         if prev_multi is not None:
             kept = {k for k in prev_multi if k in new_segments}
             if kept:
@@ -759,7 +788,7 @@ class AppState:
         self.apply_search(self.search_query)
 
     def clear_split(self) -> None:
-        self.segments = {}
+        self.replace_segments({})
         self.active_segment_keys = None
         self.active_segment_key = None
         self.apply_search(self.search_query)
@@ -776,7 +805,7 @@ class AppState:
             except Exception:
                 pass
         # limpia también división si la hubiera (limpiar todo)
-        self.segments = {}
+        self.replace_segments({})
         self.active_segment_keys = None
         self.active_segment_key = None
         self.show_dual = False
