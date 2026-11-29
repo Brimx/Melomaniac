@@ -12,8 +12,18 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import httpx
+
 import core.i18n as i18n
 import services.settings_store as settings_store
+from core.state import AppState
+from services.authentication import AuthFailureCode, missing_session_error, preflight_result
+from services.desktop_integration import get_shortcut_status
+from services.feedback_client import submit_feedback
+from services.update_checker import system_package_update_hint
+from services.update_flow import _download_file
+from services.updater import Channel
+from ui.dialogs.organize_panel import show_group_dialog
 from ui.views.config_view import ConfigView
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -58,6 +68,9 @@ class I18nCoreTests(unittest.TestCase):
             self.assertNotIn(top, {"flet", "ui", "services"})
 
     def test_auto_resolution_from_system_locale(self) -> None:
+        env = patch.dict("core.i18n.os.environ", {}, clear=True)
+        env.start()
+        self.addCleanup(env.stop)
         with patch("core.i18n.locale.getlocale", return_value=("en_US", "UTF-8")):
             self.assertEqual(i18n.set_language("auto"), "en")
             self.assertEqual(i18n.get_language(), "en")
@@ -73,11 +86,19 @@ class I18nCoreTests(unittest.TestCase):
             self.assertEqual(i18n.set_language("auto"), "es")
 
     def test_explicit_and_invalid_language(self) -> None:
-        self.assertEqual(i18n.set_language("en"), "en")
-        self.assertEqual(i18n.get_language(), "en")
+        for value in ("en", "en-US", "en_US.UTF-8"):
+            self.assertEqual(i18n.set_language(value), "en")
+            self.assertEqual(i18n.get_language(), "en")
         self.assertEqual(i18n.set_language("es"), "es")
         self.assertEqual(i18n.get_language(), "es")
-        self.assertEqual(i18n.set_language("fr"), "es")
+        with patch.dict("core.i18n.os.environ", {"LC_ALL": "en_GB"}, clear=True):
+            self.assertEqual(i18n.set_language("fr"), "en")
+
+    def test_auto_uses_language_list_and_lc_all_when_lang_is_c(self) -> None:
+        with patch.dict("core.i18n.os.environ", {"LANG": "C", "LANGUAGE": "fr:en-GB:es"}, clear=True):
+            self.assertEqual(i18n.set_language("auto"), "en")
+        with patch.dict("core.i18n.os.environ", {"LANG": "C", "LC_ALL": "en_GB.UTF-8"}, clear=True):
+            self.assertEqual(i18n.set_language("auto"), "en")
 
     def test_t_translation_fallback_and_safe_formatting(self) -> None:
         i18n._CATALOGS["es"] = {
@@ -94,6 +115,18 @@ class I18nCoreTests(unittest.TestCase):
         # Placeholder faltante no lanza KeyError
         self.assertEqual(i18n.t("greet", other="x"), "Hello {name}")
 
+    def test_bad_format_fields_do_not_block_other_values(self) -> None:
+        i18n.set_language("en")
+        i18n._CATALOGS["en"] = {
+            "broken_fields": "{name}: {item.attr} {data[missing]} {n:,} {absent}",
+            "broken_template": "Hello {",
+        }
+        self.assertEqual(
+            i18n.t("broken_fields", name="Ana", item=object(), data={}, n="many"),
+            "Ana: {item.attr} {data[missing]} {n:,} {absent}",
+        )
+        self.assertEqual(i18n.t("broken_template", name="Ana"), "Hello {")
+
     def test_tn_pluralization(self) -> None:
         i18n._CATALOGS["es"] = {
             "items.one": "{n} elemento ({kind})",
@@ -103,6 +136,20 @@ class I18nCoreTests(unittest.TestCase):
         self.assertEqual(i18n.tn("items.one", "items.other", 1, kind="audio"), "1 elemento (audio)")
         self.assertEqual(i18n.tn("items.one", "items.other", 0, kind="audio"), "0 elementos (audio)")
         self.assertEqual(i18n.tn("items.one", "items.other", 3, kind="audio"), "3 elementos (audio)")
+        self.assertEqual(i18n.tn("items.one", "items.other", True, kind="audio"), "1 elemento (audio)")
+        self.assertEqual(i18n.tn("items.one", "items.other", 1.0, kind="audio"), "1 elemento (audio)")
+
+    def test_invalid_catalog_is_logged_and_falls_back_to_spanish(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            broken = Path(tmp) / "en.json"
+            broken.write_text('{"invalid": 3}', encoding="utf-8")
+            paths = {"en": [broken, Path(tmp) / "missing.json"], "es": [_I18N_DIR / "es.json"]}
+            with patch.object(i18n, "_candidate_catalog_paths", side_effect=paths.__getitem__):
+                i18n.set_language("en")
+                with self.assertLogs("core.i18n", level="WARNING") as logs:
+                    self.assertEqual(i18n.t("downloads.queue.cancelled"), "cancelada")
+                self.assertIn(str(broken), logs.output[0])
+                self.assertIn("'en' unavailable", logs.output[1])
 
     def test_meipass_catalog_resolution(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -174,7 +221,7 @@ class I18nSettingsAndConfigTests(unittest.TestCase):
 
     def test_settings_store_language_roundtrip(self) -> None:
         self.assertEqual(settings_store.get_language(), "auto")
-        settings_store.set_language("en")
+        settings_store.set_language("en_US")
         self.assertEqual(settings_store.get_language(), "en")
         settings_store.set_language("es")
         self.assertEqual(settings_store.get_language(), "es")
@@ -191,6 +238,7 @@ class I18nSettingsAndConfigTests(unittest.TestCase):
         page.window.width = 1280.0
         page.run_task = MagicMock()
 
+        i18n.set_language("es")
         view = ConfigView(page)
         view.select_section("apariencia", update=False)
         self.assertIsNotNone(view._language_seg)
@@ -198,5 +246,62 @@ class I18nSettingsAndConfigTests(unittest.TestCase):
         with patch("ui.views.config_view.notify") as mock_notify:
             view._on_language_change(SimpleNamespace(control=SimpleNamespace(value="en", selected=["en"])))
             self.assertEqual(settings_store.get_language(), "en")
-            self.assertEqual(i18n.get_language(), "en")
-            mock_notify.assert_called_once()
+            self.assertEqual(i18n.get_language(), "es")
+            mock_notify.assert_called_once_with(
+                page, i18n.t("config.appearance.language.restart_notice", language="English")
+            )
+        self.assertEqual(i18n.set_language(settings_store.get_language()), "en")
+
+
+class I18nIntegrationTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        language = patch.object(i18n, "_ACTIVE_LANGUAGE", "en")
+        language.start()
+        self.addCleanup(language.stop)
+
+    async def test_visible_service_messages_use_the_active_language(self) -> None:
+        error = missing_session_error("Firefox · Default", "config/browser.json", "cookie file is locked")
+        result = preflight_result("YouTube Music", False, error)
+        self.assertEqual(result.code, AuthFailureCode.NO_CREDENTIALS)
+        self.assertEqual(result.error, "No session in Firefox · Default · cookie file is locked")
+        with patch("services.desktop_integration.get_runtime_environment", return_value=SimpleNamespace(
+            os_name="other", is_windows_installer=False,
+        )):
+            self.assertEqual(get_shortcut_status().summary, "Launcher integration is unavailable on this platform.")
+        self.assertIn("Download the .deb", system_package_update_hint(Channel.APT))
+        self.assertEqual((await submit_feedback("invalid", "report")).error, "Invalid report type.")
+
+    def test_manual_division_keeps_its_key_when_renamed(self) -> None:
+        state = AppState(service=None)
+        page = MagicMock()
+        show_group_dialog(page, state)
+        dialog = page.show_dialog.call_args.args[0]
+        dialog.actions[-1].on_click(None)
+
+        first, second = state.segments
+        self.assertEqual(state.segment_name(first), "Division 1")
+        self.assertEqual(state.segment_name(second), "Division 2")
+        self.assertEqual(state.active_segment_keys, {first})
+        self.assertNotEqual(first, "Division 1")
+        self.assertEqual(state.rename_segment(first, "Favorites"), first)
+        self.assertEqual(state.rename_segment(first, "Division 2"), first)
+        self.assertEqual(state.segment_name(first), "Favorites")
+        self.assertEqual(list(state.segments), [first, second])
+        self.assertEqual(state.active_segment_keys, {first})
+
+        state.load_local_tracks([])
+        self.assertEqual(state.playlist_name, "Local Playlist")
+        self.assertEqual(state.segment_name(first), first)
+        state.merge_sources([])
+        self.assertEqual(state.playlist_name, "Merged Playlist")
+
+    async def test_update_download_progress_is_localized(self) -> None:
+        transport = httpx.MockTransport(lambda request: httpx.Response(200, content=b"update"))
+        progress = []
+        with tempfile.TemporaryDirectory() as tmp:
+            async with httpx.AsyncClient(transport=transport) as client:
+                await _download_file(
+                    client, "https://example.org/update", Path(tmp) / "update",
+                    on_progress=progress.append,
+                )
+        self.assertEqual([step.message for step in progress], ["Downloading update…"])

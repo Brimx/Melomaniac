@@ -38,6 +38,11 @@ def stage(
     channel: str = "portable",
 ) -> Path:
     """Crea el layout y devuelve la carpeta raíz."""
+    for lang in ("es", "en"):
+        catalog = Path("resources") / "i18n" / f"{lang}.json"
+        if not any((base / catalog).is_file() for base in (tree / "_internal", tree)):
+            raise FileNotFoundError(f"Falta el catálogo {catalog} en {tree}")
+
     dest = out_dir / name
     if dest.exists():
         shutil.rmtree(dest)

@@ -11,9 +11,13 @@ from __future__ import annotations
 
 import json
 import locale
+import logging
+import os
+import re
 import sys
 import threading
 from pathlib import Path
+from string import Formatter
 from typing import Any
 
 SUPPORTED_LANGUAGES: tuple[str, ...] = ("auto", "es", "en")
@@ -23,6 +27,9 @@ _DEFAULT_LANGUAGE = "es"
 _LOCK = threading.RLock()
 _ACTIVE_LANGUAGE: str | None = None
 _CATALOGS: dict[str, dict[str, str]] = {}
+_LOGGER = logging.getLogger(__name__)
+_FORMATTER = Formatter()
+_FORMAT_ERRORS = (ValueError, KeyError, IndexError, AttributeError, TypeError)
 
 
 class _SafeFormatDict(dict):
@@ -32,25 +39,37 @@ class _SafeFormatDict(dict):
         return "{" + key + "}"
 
 
+def _locale_base(value: str | None) -> str:
+    return re.split(r"[-_.@]", str(value or "").strip().lower(), maxsplit=1)[0]
+
+
+def normalize_language(value: str | None) -> str:
+    """Normaliza la preferencia persistida y acepta variantes regionales."""
+    base = _locale_base(value)
+    return base if base in _CATALOG_LANGUAGES else "auto"
+
+
 def _resolve_system_language() -> str:
-    """Resuelve el idioma del sistema vía ``locale.getlocale()`` ('en' o 'es')."""
+    for candidate in os.environ.get("LANGUAGE", "").split(":"):
+        base = _locale_base(candidate)
+        if base in _CATALOG_LANGUAGES:
+            return base
+    for key in ("LC_ALL", "LC_MESSAGES", "LANG"):
+        base = _locale_base(os.environ.get(key))
+        if base and base not in ("c", "posix"):
+            return base if base in _CATALOG_LANGUAGES else _DEFAULT_LANGUAGE
     try:
         lang_code = locale.getlocale()[0]
-    except Exception:
+    except ValueError:
         lang_code = None
-    if lang_code and str(lang_code).strip().lower().startswith("en"):
-        return "en"
-    return _DEFAULT_LANGUAGE
+    base = _locale_base(lang_code)
+    return base if base in _CATALOG_LANGUAGES else _DEFAULT_LANGUAGE
 
 
 def _resolve_language(lang: str) -> str:
     """Normaliza ``lang`` a un código de catálogo activo ('es' o 'en')."""
-    norm = str(lang or "auto").strip().lower()
-    if norm == "auto":
-        return _resolve_system_language()
-    if norm in _CATALOG_LANGUAGES:
-        return norm
-    return _DEFAULT_LANGUAGE
+    norm = normalize_language(lang)
+    return _resolve_system_language() if norm == "auto" else norm
 
 
 def _candidate_catalog_paths(lang: str) -> list[Path]:
@@ -75,21 +94,25 @@ def _load_catalog(lang: str) -> dict[str, str]:
         if cached is not None:
             return cached
 
-    loaded: dict[str, str] = {}
-    for path in _candidate_catalog_paths(lang):
-        try:
-            if not path.is_file():
+        paths = _candidate_catalog_paths(lang)
+        for path in paths:
+            try:
+                raw = json.loads(path.read_text(encoding="utf-8"))
+                if not isinstance(raw, dict) or not raw or not all(
+                    isinstance(value, str) and value.strip() for value in raw.values()
+                ):
+                    raise ValueError("expected a nonempty object of translation strings")
+            except FileNotFoundError:
                 continue
-            raw = json.loads(path.read_text(encoding="utf-8"))
-            if isinstance(raw, dict):
-                loaded = {str(k): str(v) for k, v in raw.items()}
-                break
-        except (OSError, ValueError):
-            continue
+            except (OSError, ValueError) as exc:
+                _LOGGER.warning("Could not read translation catalog %s: %s", path, exc)
+                continue
+            _CATALOGS[lang] = raw
+            return raw
 
-    with _LOCK:
-        _CATALOGS[lang] = loaded
-        return loaded
+        _LOGGER.error("Translation catalog %r unavailable. Searched: %s", lang, paths)
+        _CATALOGS[lang] = {}
+        return _CATALOGS[lang]
 
 
 def set_language(lang: str) -> str:
@@ -113,10 +136,32 @@ def get_language() -> str:
 def _format_safe(template: str, kwargs: dict[str, Any]) -> str:
     if not kwargs:
         return template
+    arguments = _SafeFormatDict(kwargs)
     try:
-        return template.format_map(_SafeFormatDict(kwargs))
-    except (ValueError, IndexError):
+        return template.format_map(arguments)
+    except _FORMAT_ERRORS:
+        pass
+    try:
+        fields = list(_FORMATTER.parse(template))
+    except ValueError:
         return template
+    parts = []
+    for literal, field, spec, conversion in fields:
+        parts.append(literal)
+        if field is None:
+            continue
+        placeholder = "{" + field
+        if conversion:
+            placeholder += "!" + conversion
+        if spec:
+            placeholder += ":" + spec
+        placeholder += "}"
+        try:
+            value = placeholder.format_map(arguments)
+        except _FORMAT_ERRORS:
+            value = placeholder
+        parts.append(value)
+    return "".join(parts)
 
 
 def t(key: str, **kwargs: Any) -> str:
@@ -133,6 +178,7 @@ def t(key: str, **kwargs: Any) -> str:
 
 def tn(key_one: str, key_other: str, n: int, **kwargs: Any) -> str:
     """Selecciona forma singular (``n == 1``) o plural e interpola ``n``."""
+    if isinstance(n, bool) or (isinstance(n, float) and n.is_integer()):
+        n = int(n)
     key = key_one if n == 1 else key_other
-    merged = {**kwargs, "n": n}
-    return t(key, **merged)
+    return t(key, n=n, **kwargs)

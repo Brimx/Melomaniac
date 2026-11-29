@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
-from core.i18n import SUPPORTED_LANGUAGES
+from core.i18n import SUPPORTED_LANGUAGES, normalize_language
 from services.authentication import SETTINGS_JSON, ensure_config_dir
 
 logger = logging.getLogger(__name__)
@@ -691,12 +691,12 @@ def set_theme(theme_id: str) -> None:
 
 def get_language() -> str:
     """Idioma preferido de la interfaz ('auto', 'es' o 'en')."""
-    return _get_choice(_KEY_LANGUAGE, "auto", SUPPORTED_LANGUAGES)
+    return normalize_language(str(load_settings().get(_KEY_LANGUAGE) or ""))
 
 
 def set_language(lang: str) -> None:
     """Persiste el idioma preferido de la interfaz ('auto', 'es' o 'en')."""
-    _set_choice(_KEY_LANGUAGE, lang, "auto", SUPPORTED_LANGUAGES)
+    _set_choice(_KEY_LANGUAGE, normalize_language(lang), "auto", SUPPORTED_LANGUAGES)
 
 
 def get_bg_texture() -> str:
