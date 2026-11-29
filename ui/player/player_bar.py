@@ -1491,7 +1491,7 @@ class PlayerBar(ft.Container):
                     if not self._scrubbing:
                         self._update_progress_visual(self._position_ms)
             except Exception as exc:  # noqa: BLE001
-                self._log(f"[AUDIO] No se pudo leer la duración: {exc}")
+                self._log(t("player.log_duration_failed", error=exc))
 
         try:
             self._track_task(asyncio.get_running_loop().create_task(_probe_duration()))

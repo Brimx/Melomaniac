@@ -419,17 +419,16 @@ class TransferReportDialog:
                 self.report.destination, track.id, isrc=track.isrc,
             )
         except Exception as exc:  # pylint: disable=broad-exception-caught
-            self.state.log(f"[WARN] No se pudo actualizar la caché: {exc}")
+            self.state.log(t("dialogs.transfer_report.log_cache_failed", error=exc))
         try:
             append_resolution_log(
                 self.report, issue, track, TRANSFER_HISTORY_JSONL,
                 query=self._last_query,
             )
         except OSError as exc:
-            self.state.log(f"[WARN] No se pudo registrar la resolución: {exc}")
+            self.state.log(t("dialogs.transfer_report.log_resolution_failed", error=exc))
         self.state.log(
-            f"[SUCCESS] Alternativa añadida · "
-            f"{issue.track.name[:36]} → {track.name[:36]}"
+            t("dialogs.transfer_report.log_alternative_added", original=issue.track.name[:36], replacement=track.name[:36])
         )
         notify(self.page, t("dialogs.transfer_report.added_to_playlist", name=track.name))
         self._render_report()

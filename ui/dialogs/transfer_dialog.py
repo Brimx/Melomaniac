@@ -67,23 +67,24 @@ async def execute_new_playlist_transfer(
             )
             if not div_selected:
                 continue
+            name = s.segment_name(div)
             div_dest = overrides.get(div, "Mantener")
             if not div_dest or div_dest == "Mantener":
                 div_dest = dest
             try:
                 ok, msg, confirmed, _rejected = await s.create_remote_playlist(
                     div_dest,
-                    f"{title} — {div}",
+                    f"{title} — {name}",
                     [t.id for t in div_selected if t.id],
                     description,
                 )
                 if ok:
                     successes += 1
-                    s.log(f"[SUCCESS] División '{div}' → {div_dest}: {confirmed} canciones")
+                    s.log(t("dialogs.transfer.log_division_success", division=name, destination=div_dest, count=confirmed))
                 else:
-                    s.log(f"[ERROR] División '{div}' fallo: {msg}")
+                    s.log(t("dialogs.transfer.log_division_failed", division=name, error=msg))
             except Exception as exc:  # pylint: disable=broad-exception-caught
-                s.log(f"[ERROR] División '{div}' excepción: {exc}")
+                s.log(t("dialogs.transfer.log_division_exception", division=name, error=exc))
         host._snack(
             t("dialogs.transfer.divisions_transferred", ok=successes, total=len(sel_divs))
         )

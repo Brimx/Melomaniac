@@ -18,7 +18,6 @@ from typing import Any, Callable
 
 import flet as ft
 
-from core import i18n
 from core.config import PLATFORM_ORDER, REPO_URL
 from core.i18n import t, tn
 from services import browser_session, desktop_integration, settings_store, update_checker, update_flow
@@ -954,15 +953,11 @@ class ConfigView(ft.Container):
         raw = getattr(e.control, "value", None)
         if not raw and getattr(e.control, "selected", None):
             raw = next(iter(e.control.selected), "auto")
-        lang = str(raw or "auto").strip().lower() or "auto"
-        settings_store.set_language(lang)
-        resolved = i18n.set_language(lang)
-        lang_label = i18n.t(f"config.appearance.language.{lang}")
-        if lang_label == f"config.appearance.language.{lang}":
-            lang_label = resolved.upper()
+        settings_store.set_language(str(raw or "auto"))
+        lang = settings_store.get_language()
         notify(
             self._page_ref,
-            i18n.t("config.appearance.language.restart_notice", language=lang_label),
+            t("config.appearance.language.restart_notice", language=t(f"config.appearance.language.{lang}")),
         )
         self._changed()
 
@@ -1537,9 +1532,10 @@ class ConfigView(ft.Container):
 
         ctrls: list[ft.Control] = []
         if not plan.checked:
+            detail = " · ".join(part for part in (plan.instructions, plan.error_message) if part)
             ctrls.append(
                 app_text(
-                    t("config.about.updates.check_error", error=plan.error_message or plan.instructions),
+                    t("config.about.updates.check_error", error=detail),
                     size=11, color=WARNING, font_family=FONT_TEXT,
                 )
             )

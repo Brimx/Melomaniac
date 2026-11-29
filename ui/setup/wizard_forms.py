@@ -57,7 +57,7 @@ PLATFORM_MANUAL_LABELS = {
 YOUTUBE_FIELD_SPECS = (
     {
         "key": "Authorization",
-        "label": "Authorization (SAPISIDHASH …)",
+        "label_key": "setup.wizard.field.youtube_authorization",
         "multiline": True,
         "expandable": True,
         "min_lines": 2,

@@ -316,10 +316,10 @@ async def open_export_dialog(
                         out=out,
                     )
                 )
-                host.state.log(f"[INFO] Export local · {len(src_tracks)} → {out} ({fmt}, {order})")
+                host.state.log(t("dialogs.export.log_exported", count=len(src_tracks), path=out, format=fmt, order=order))
             except Exception as exc:  # pylint: disable=broad-exception-caught
                 host._snack(t("dialogs.export.export_error", error=exc), error=True)
-                host.state.log(f"[ERROR] Export falló: {exc}")
+                host.state.log(t("dialogs.export.log_export_failed", error=exc))
             return
 
         dest = str(target_plat_dd.value or default_plat)

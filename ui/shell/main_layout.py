@@ -408,7 +408,7 @@ class LayoutController:
     def __init__(self, ui) -> None:
         self._ui = ui
         self._last_chip_counts: tuple[int, int, int] | None = None
-        self._last_footer_btn_label: str = "Transferir"
+        self._last_footer_btn_label: str | None = None
         self._telemetry_manual_open: bool | None = None
         self._last_telemetry_xfer_state: TransferState = TransferState.IDLE
 
