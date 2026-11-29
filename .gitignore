@@ -35,3 +35,10 @@ dist/
 dist-release/
 build/
 *.spec
+
+# Extensión nativa opcional (scripts/build_native.py)
+native/target/
+native/*.so
+native/*.pyd
+native/*.dll
+native/*.dylib

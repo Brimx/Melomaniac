@@ -130,6 +130,16 @@ En Windows/PowerShell, si la activación está bloqueada (`running scripts is di
 
 </details>
 
+### Extensión nativa opcional
+
+La lectura masiva de bibliotecas locales puede usar una extensión Rust (`native/`) que abre cada archivo una sola vez para tags y portada. Es opcional: sin artefacto, Melomaniac usa Mutagen y funciona igual.
+
+```bash
+python scripts/build_native.py --check
+```
+
+Requiere Rust estable (`cargo`) y el Python del entorno activo. Los binarios publicados la incluyen; el ZIP del código fuente no trae `.so`/`.pyd` compilados. Para desarrollo, `MELOMANIAC_NATIVE` puede apuntar al artefacto. La escritura de metadatos y letras sigue en Mutagen.
+
 ### Actualización
 
 - **Desde `4.12.0` o anterior:** instala el nuevo paquete desde GitHub. El actualizador firmado se incorpora en `5.0.0`.

@@ -43,6 +43,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libfuse2 file
 
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
@@ -152,6 +155,13 @@ jobs:
           pip install -r requirements.txt
           pip install pyinstaller
 
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build native metadata reader
+        run: |
+          python scripts/build_native.py --check
+
       - name: Patch flet-cli 1.1.2 Windows binary open bug
         shell: bash
         run: |
@@ -171,7 +181,7 @@ jobs:
         env:
           FLET_DESKTOP_FLAVOR: full
         run: |
-          python -m flet_cli.cli pack app.py --onedir --name Melomaniac -i resources\icon.ico --add-data "resources;resources" --add-data "LICENSE;." --hidden-import "mutagen" -y --pyinstaller-build-args="--collect-data=ytmusicapi"
+          python -m flet_cli.cli pack app.py --onedir --name Melomaniac -i resources\icon.ico --add-data "resources;resources" --add-data "LICENSE;." --add-binary "native\melomaniac_native.pyd;." --hidden-import "mutagen" -y --pyinstaller-build-args="--collect-data=ytmusicapi"
 
       - name: Build stable launcher
         run: |

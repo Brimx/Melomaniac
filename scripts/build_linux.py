@@ -28,6 +28,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 # `scripts/` no es un paquete: se añade al path para reutilizar stage_layout.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from stage_layout import stage  # noqa: E402
+from build_native import build as build_native  # noqa: E402
 
 APPIMAGETOOL_URL = "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
 
@@ -82,7 +83,7 @@ def ensure_appimagetool() -> Path:
     return cached_tool
 
 
-def run_flet_pack(root: Path) -> None:
+def run_flet_pack(root: Path, native_artifact: Path | None = None) -> None:
     """Ejecuta flet pack para compilar el árbol onedir."""
     cmd = [
         sys.executable,
@@ -103,6 +104,11 @@ def run_flet_pack(root: Path) -> None:
         "dbus_next",
         "--hidden-import",
         "mutagen",
+    ]
+    if native_artifact is not None and native_artifact.is_file():
+        relative = native_artifact.relative_to(root).as_posix()
+        cmd += ["--add-binary", f"{relative}:."]
+    cmd += [
         "-y",
         "--",
         "--collect-data",
@@ -234,8 +240,11 @@ def main() -> None:
     dist_dir = ROOT_DIR / "dist"
     bundled_app = dist_dir / "Melomaniac"
 
+    # Opcional: si falta cargo o el artefacto, la app sigue usando Mutagen.
+    native_artifact = build_native(optional=True)
+
     if not args.skip_pack or not bundled_app.exists():
-        run_flet_pack(ROOT_DIR)
+        run_flet_pack(ROOT_DIR, native_artifact)
 
     # 1. Layout versionado (launcher + versions/<v> + current.json) y tar.gz
     layout = stage(

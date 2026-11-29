@@ -128,6 +128,16 @@ On Windows/PowerShell, if activation is blocked (`running scripts is disabled`),
 
 </details>
 
+### Optional native extension
+
+Local library scans can use an optional Rust extension (`native/`) that reads tags and cover art in a single file open. Without the artifact, Melomaniac falls back to Mutagen.
+
+```bash
+python scripts/build_native.py --check
+```
+
+Requires stable Rust (`cargo`) and the active environment's Python. Published binaries include it; the source ZIP ships the crate but no compiled `.so`/`.pyd`. `MELOMANIAC_NATIVE` can point to the artifact during development. Metadata and lyrics writing stays in Mutagen.
+
 ### Updating
 
 - **From `4.12.0` or earlier:** install the new package from GitHub. The signed updater is introduced in `5.0.0`.

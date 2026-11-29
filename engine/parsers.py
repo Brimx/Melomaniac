@@ -63,9 +63,14 @@ from hashlib import sha256
 from typing import Optional
 
 from core.models import Track
+from engine import native_audio
 from engine.normalizer import _PURGE_BRACKETS_RE as _NORMALIZER_BRACKETS_RE
 from engine.audio_metadata import read_audio_metadata, track_cover_sidecar_path
 from engine.local_index import LOCAL_THUMBNAIL_PX
+
+# Formatos con paridad comprobada entre Lofty y Mutagen. WAV queda fuera:
+# sus tags no se leen igual y es minoritario en bibliotecas musicales.
+_NATIVE_AUDIO_EXTENSIONS = frozenset({".mp3", ".flac", ".m4a", ".opus", ".ogg"})
 
 # ══════════════════════════════════════════════════════════════════════
 # EXPRESIONES REGULARES PARA LIMPIEZA DE METADATOS LOCALES
@@ -452,6 +457,46 @@ def _coerce_local_entry(item: str | os.PathLike | tuple[str, str] | tuple[str, s
 _SIDECAR_COVER_NAMES = ("cover.jpg", "folder.jpg", "front.jpg")
 
 
+def _cover_uri_from_bytes(
+    raw: bytes,
+    *,
+    target_px: int = LOCAL_THUMBNAIL_PX,
+    recent_uris: dict[bytes, str] | None = None,
+) -> str:
+    """Normaliza una portada ya leída y la devuelve como data URI."""
+    if not raw:
+        return ""
+    key: bytes | None = None
+    if recent_uris is not None:
+        key = sha256(raw).digest()
+        if key in recent_uris:
+            return recent_uris[key]
+    try:
+        from engine.covers import normalize_cover
+    except ImportError:
+        return ""
+    normalized = normalize_cover(raw, target_px=target_px)
+    if not normalized:
+        return ""
+    import base64
+    uri = "data:image/jpeg;base64," + base64.b64encode(normalized).decode("ascii")
+    if recent_uris is not None and key is not None:
+        # Pistas del mismo álbum suelen traer exactamente el mismo JPEG.
+        if len(recent_uris) >= 32:
+            recent_uris.pop(next(iter(recent_uris)))
+        recent_uris[key] = uri
+    return uri
+
+
+def _cover_uri_builder(raw: bytes, recent_uris: dict[bytes, str] | None):
+    """Adapta bytes ya leídos a la firma ``builder(path)`` del índice."""
+
+    def build(_path: str) -> str:
+        return _cover_uri_from_bytes(raw, recent_uris=recent_uris)
+
+    return build
+
+
 def _sidecar_data_uri(path: str, *, target_px: int = LOCAL_THUMBNAIL_PX) -> str:
     """Lee un sidecar ``cover.jpg`` y lo devuelve como data URI (o ``""``)."""
     if not path:
@@ -461,15 +506,7 @@ def _sidecar_data_uri(path: str, *, target_px: int = LOCAL_THUMBNAIL_PX) -> str:
             raw = fh.read()
     except OSError:
         return ""
-    try:
-        from engine.covers import normalize_cover
-    except ImportError:
-        return ""
-    normalized = normalize_cover(raw, target_px=target_px)
-    if not normalized:
-        return ""
-    import base64
-    return "data:image/jpeg;base64," + base64.b64encode(normalized).decode("ascii")
+    return _cover_uri_from_bytes(raw, target_px=target_px)
 
 
 def _extract_embedded_cover(
@@ -484,27 +521,11 @@ def _extract_embedded_cover(
     """
     try:
         from engine.audio_metadata import read_cover
-        from engine.covers import normalize_cover
     except ImportError:
         return ""
-    raw = read_cover(path)
-    if not raw:
-        return ""
-    if recent_uris is not None:
-        key = sha256(raw).digest()
-        if key in recent_uris:
-            return recent_uris[key]
-    normalized = normalize_cover(raw, target_px=target_px)
-    if not normalized:
-        return ""
-    import base64
-    uri = "data:image/jpeg;base64," + base64.b64encode(normalized).decode("ascii")
-    if recent_uris is not None:
-        # Pistas del mismo álbum suelen traer exactamente el mismo JPEG.
-        if len(recent_uris) >= 32:
-            recent_uris.pop(next(iter(recent_uris)))
-        recent_uris[key] = uri
-    return uri
+    return _cover_uri_from_bytes(
+        read_cover(path), target_px=target_px, recent_uris=recent_uris
+    )
 
 
 def _folder_cover(folder: str) -> str:
@@ -553,6 +574,10 @@ def build_local_tracks(
     con una lectura por archivo de la portada incrustada. Se cachea por
     carpeta para no releer cientos de archivos del mismo álbum.
 
+    Si la extensión opcional ``melomaniac_native`` está disponible, tags y
+    portada salen de una sola apertura; si no, se usa Mutagen. La salida es
+    la misma en ambos caminos.
+
     Args:
         pairs: Pares ``(artista, título[, ruta])`` o rutas sueltas.
         index: ``LocalIndex`` opcional. Si se pasa, los tags y la portada de
@@ -563,6 +588,7 @@ def build_local_tracks(
     sidecars: dict[str, str] = {}
     embedded: dict[str, str] = {}
     recent_uris: dict[bytes, str] = {}
+    native_read = native_audio.read_track if native_audio.is_available() else None
 
     def embedded_thumbnail(path: str) -> str:
         return _extract_embedded_cover(path, recent_uris=recent_uris)
@@ -572,8 +598,18 @@ def build_local_tracks(
         if not title.strip():
             continue
         metadata = index.metadata_for(source_path) if index is not None and source_path else None
+        native_cover: bytes | None = None
         if metadata is None:
-            metadata = read_audio_metadata(source_path) if source_path else {}
+            if (
+                native_read is not None
+                and source_path
+                and os.path.splitext(source_path)[1].lower() in _NATIVE_AUDIO_EXTENSIONS
+            ):
+                native_result = native_read(source_path)
+                if native_result is not None:
+                    metadata, native_cover = native_result
+            if metadata is None:
+                metadata = read_audio_metadata(source_path) if source_path else {}
             if index is not None and source_path and metadata:
                 index.remember(source_path, metadata)
         name = metadata.get("title") or title.strip()
@@ -600,14 +636,19 @@ def build_local_tracks(
             if not img_url:
                 img_url = embedded.get(source_path, "")
                 if not img_url:
+                    build_uri = (
+                        _cover_uri_builder(native_cover, recent_uris)
+                        if native_cover is not None
+                        else embedded_thumbnail
+                    )
                     if index is not None:
                         img_url = index.embedded_cover(
                             source_path,
-                            embedded_thumbnail,
+                            build_uri,
                             sidecar=track_cover_sidecar_path(source_path),
                         )
                     else:
-                        img_url = embedded_thumbnail(source_path)
+                        img_url = build_uri(source_path)
                     embedded[source_path] = img_url
 
         tracks.append(Track(

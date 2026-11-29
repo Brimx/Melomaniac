@@ -1,0 +1,13 @@
+[package]
+name = "melomaniac-native"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[lib]
+name = "melomaniac_native"
+crate-type = ["cdylib"]
+
+[dependencies]
+lofty = "=0.25.5"
+pyo3 = { version = "=0.28.3", features = ["extension-module"] }

@@ -24,6 +24,7 @@ import zipfile
 BUNDLE_PATHS = [
     "app.py",
     "scripts/launchers",
+    "scripts/build_native.py",
     "requirements.txt",
     "LICENSE",
     "README.md",
@@ -39,6 +40,7 @@ BUNDLE_PATHS = [
     "services",
     "ui",
     "resources",
+    "native",
 ]
 
 
