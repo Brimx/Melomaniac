@@ -1,11 +1,30 @@
 # Changelog
 
-## Sin publicar
+## 5.1.0 — 2026-11-28 · Multilenguaje ES/EN y correcciones de UI
 
-- **Gestión · Lista/Doble/Preview:** organizar o cambiar de vista ya no deja el área de contenido en gris. Los helpers de Flet 1.1.2 dejan de enviar `expand=False`, que el cliente convierte en un `Expanded` inválido dentro de `Row(wrap=True)`; aplica a controles segmentados, campos de texto, anillos de foco y fader de volumen.
-- **Reporte de transferencia:** el diálogo mide su contenido y desplaza el conjunto solo cuando supera la pantalla; desaparece el alto fijo que dejaba un hueco vacío con pocas incidencias.
-- **Soporte ES/EN:** el cambio de idioma se aplica al reiniciar. Se traducen los mensajes de conexiones, accesos directos, actualizaciones y feedback, y se separan los estados de cancelación e identificadores de división de sus etiquetas visibles.
-- **Catálogos de traducción:** se admiten variantes regionales, se registran errores de carga y se verifica la inclusión de ES y EN al preparar los binarios.
+### Multilenguaje
+
+- **Base i18n y selector:** motor con catálogos ES/EN, `t()`/`tn()` con plurales, fallback a español y preferencia persistida en Config. El cambio se aplica al reiniciar.
+- **Cobertura completa:** migrados los textos visibles de Inicio, Buscar, Gestión, Biblioteca, Descargas, Config, reproductor, onboarding, diálogos, componentes y atajos. Paridad de 1.810 claves entre ambos catálogos.
+- **Mensajes de servicio:** autenticación, plataformas, actualizaciones y feedback respetan el idioma activo. Los estados de cancelación y los identificadores de división se separan de sus etiquetas visibles.
+- **Catálogos robustos:** variantes regionales (`es-CO`, `en-US`), errores de carga registrados y verificación de inclusiones ES/EN al preparar los binarios.
+
+### Correcciones de UI
+
+- **Gestión · Lista/Doble/Preview:** el selector y los cambios de vista ya no dejan el contenido en gris. Los helpers dejan de enviar `expand=False`, que Flet 1.1.2 convertía en un `Expanded` inválido dentro de `Row(wrap=True)`.
+- **Reporte de transferencia:** el diálogo mide su contenido y solo desplaza el conjunto cuando supera la pantalla; sin alto fijo ni hueco vacío con pocas incidencias.
+- **Pestañas:** el subrayado anima el control existente en vez de reconstruirlo.
+- **Letras:** las filas de la pestaña Letra ya no se congelan al cambiar de pista.
+- **Reproduciendo:** apertura, cierre, panel Letra/Cola y pestañas con movimiento contenido y sin tareas huérfanas.
+- **Controles segmentados:** Exportar, Transferir y el respaldo de Organizar usan el segmentado afilado Neo-Ukiyo.
+- **Config:** el volumen reutiliza el fader Neo-Ukiyo; el selector de destino de Gestión responde; el onboarding permite scroll; el diálogo Organizar pierde el bloque vacío.
+- **Escritorio:** los accesos directos actualizan el logo y el tema al cambiar de apariencia.
+
+### Backend y publicación
+
+- **Core:** separación de estados de cancelación e identificadores de división de sus etiquetas, sin cambiar contratos de datos.
+- **Empaquetado:** verificación de catálogos i18n en el bundle y en los binarios.
+- **CI:** base estable para calcular los deltas de actualización.
 
 ## 5.0.1 — 2026-11-28 · Corrección crítica de sesiones y playlists públicas
 

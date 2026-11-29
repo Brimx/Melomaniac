@@ -1,8 +1,15 @@
 # Release Notes — Melomaniac
 
-La versión estable documentada es `5.0.1`. El detalle técnico está en [`CHANGELOG.md`](CHANGELOG.md). Los paquetes se publican en GitHub Releases.
+La versión estable documentada es `5.1.0`. El detalle técnico está en [`CHANGELOG.md`](CHANGELOG.md). Los paquetes se publican en GitHub Releases.
 
 ---
+
+## v5.1.0 — Multilenguaje ES/EN y correcciones de UI (2026-11-28)
+
+- **Interfaz en español e inglés.** Elige el idioma en **Config → Apariencia** y reinicia. Se traducen Inicio, Buscar, Gestión, Biblioteca, Descargas, Config, el reproductor, la bienvenida, los diálogos y los mensajes de conexión, actualizaciones y feedback. Los catálogos admiten variantes regionales.
+- **Gestión más estable.** Cambiar entre Lista, Doble y Preview, organizar o dividir ya no deja el área de canciones en gris. El reporte de transferencia se ajusta a su contenido y deja de mostrar un hueco vacío cuando hay pocas incidencias.
+- **Reproductor y diálogos.** El subrayado de pestañas vuelve a animarse, las letras no se congelan al cambiar de pista y Reproduciendo abre y cierra con movimiento contenido. Exportar, Transferir y Organizar usan el segmentado afilado.
+- **Actualización.** Desde `5.0.1` usa **Config → Acerca de**. Si instalaste `.deb`, `.rpm` o pacman, actualiza con tu gestor. Desde `5.0.0` o anterior, descarga e instala el paquete nuevo desde GitHub.
 
 ## v5.0.1 — Corrección crítica de sesiones y playlists públicas (2026-11-28)
 

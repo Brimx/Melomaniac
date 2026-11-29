@@ -1,5 +1,5 @@
 """
-core/config.py — Melomaniac v5.0.1 — Configuración Centralizada
+core/config.py — Melomaniac v5.1.0 — Configuración Centralizada
 ══════════════════════════════════════════════════════════════════
 Fuente única para constantes compartidas (regla 1).
 Centraliza el orden de plataformas, concurrencia y parámetros de servicios
@@ -9,7 +9,7 @@ sin depender de la capa de autenticación ni de la UI.
 from __future__ import annotations
 
 # ── Identidad de versión y repositorio (single source) ───────────────
-APP_VERSION: str = "5.0.1"
+APP_VERSION: str = "5.1.0"
 REPO_URL: str = "https://github.com/Brimx/Melomaniac"
 RELEASES_API_URL: str = "https://api.github.com/repos/Brimx/Melomaniac/releases/latest"
 REPO_ISSUES_NEW_URL: str = f"{REPO_URL}/issues/new"
