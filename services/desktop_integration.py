@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Tuple
 
+from core.i18n import t
 from services.updater import Channel, detect_channel, resolve_install_root
 
 logger = logging.getLogger(__name__)
@@ -87,9 +88,9 @@ def get_runtime_environment() -> RuntimeEnvironment:
             label = "Linux (AppImage)"
             exe_path = appimage_path
         elif is_frozen:
-            label = "Linux (Paquete binario)"
+            label = t("services.desktop.linux_binary")
         else:
-            label = "Linux (Código fuente / desarrollo)"
+            label = t("services.desktop.linux_source")
         is_win_installer = False
         is_win_portable = False
 
@@ -98,17 +99,17 @@ def get_runtime_environment() -> RuntimeEnvironment:
         if is_frozen:
             is_win_installer = detect_channel(root=install_root) is Channel.INNO
             is_win_portable = not is_win_installer
-            label = "Windows (Instalador)" if is_win_installer else "Windows (ZIP portable)"
+            label = t("services.desktop.windows_installer") if is_win_installer else t("services.desktop.windows_portable")
         else:
             is_win_installer = False
             is_win_portable = False
-            label = "Windows (Código fuente / desarrollo)"
+            label = t("services.desktop.windows_source")
 
     else:
         os_name = sys.platform
         is_win_installer = False
         is_win_portable = False
-        label = f"{sys.platform.capitalize()} (No empaquetado)"
+        label = t("services.desktop.unpackaged", platform=sys.platform.capitalize())
 
     return RuntimeEnvironment(
         os_name=os_name,
@@ -332,7 +333,7 @@ def get_shortcut_status() -> ShortcutStatus:
             is_current=False,
             is_broken=False,
             location_path=None,
-            summary="Integración de lanzador no disponible para esta plataforma.",
+            summary=t("services.desktop.unsupported"),
             warning=None,
         )
 
@@ -345,8 +346,8 @@ def get_shortcut_status() -> ShortcutStatus:
             is_current=True,
             is_broken=False,
             location_path="Menú Inicio y Escritorio (Inno Setup)",
-            summary="Gestionado por el instalador de Windows (Menú Inicio y Escritorio).",
-            warning="Las actualizaciones mediante el instalador conservan los accesos existentes.",
+            summary=t("services.desktop.installer_managed"),
+            warning=t("services.desktop.installer_preserves"),
         )
 
     # Windows Portable (ZIP) o desarrollo
@@ -354,8 +355,7 @@ def get_shortcut_status() -> ShortcutStatus:
         shortcut_file = get_windows_shortcut_path()
         installed = shortcut_file.is_file()
         warning = (
-            "Ubicación portable: si mueves la carpeta de Melomaniac o descomprimes "
-            "una versión nueva en otra ruta, deberás volver a crear el acceso."
+            t("services.desktop.portable_warning")
         ) if env.is_windows_portable else None
 
         if not installed:
@@ -366,7 +366,7 @@ def get_shortcut_status() -> ShortcutStatus:
                 is_current=False,
                 is_broken=False,
                 location_path=str(shortcut_file),
-                summary="Acceso directo en el Escritorio no instalado.",
+                summary=t("services.desktop.shortcut_missing"),
                 warning=warning,
             )
 
@@ -379,7 +379,7 @@ def get_shortcut_status() -> ShortcutStatus:
                 is_current=False,
                 is_broken=True,
                 location_path=str(shortcut_file),
-                summary="Acceso directo presente pero sin destino válido.",
+                summary=t("services.desktop.shortcut_invalid"),
                 warning=warning,
             )
 
@@ -392,11 +392,8 @@ def get_shortcut_status() -> ShortcutStatus:
                 is_current=False,
                 is_broken=True,
                 location_path=str(shortcut_file),
-                summary="Acceso directo roto: apunta a un archivo que ya no existe.",
-                warning=(
-                    f"Apuntaba a: {target_path}. "
-                    "Haz clic en «Actualizar acceso directo» para vincularlo a la versión actual."
-                ),
+                summary=t("services.desktop.shortcut_broken"),
+                warning=t("services.desktop.shortcut_relink", path=target_path),
             )
 
         is_current = Path(target_path).resolve() == env.executable_path.resolve()
@@ -408,11 +405,8 @@ def get_shortcut_status() -> ShortcutStatus:
                 is_current=False,
                 is_broken=False,
                 location_path=str(shortcut_file),
-                summary="Acceso directo apunta a otra ubicación o versión anterior.",
-                warning=(
-                    f"Apunta a: {target_path}. "
-                    "Haz clic en «Actualizar acceso directo» para sincronizarlo con esta versión."
-                ),
+                summary=t("services.desktop.shortcut_outdated"),
+                warning=t("services.desktop.shortcut_sync", path=target_path),
             )
 
         return ShortcutStatus(
@@ -422,16 +416,14 @@ def get_shortcut_status() -> ShortcutStatus:
             is_current=True,
             is_broken=False,
             location_path=str(shortcut_file),
-            summary="Acceso directo instalado y sincronizado con esta versión.",
+            summary=t("services.desktop.shortcut_current"),
             warning=warning,
         )
 
     # Linux (AppImage, paquete binario o script)
     desktop_file = get_linux_desktop_path()
     warning_appimage = (
-        "Ubicación del AppImage: asegúrate de colocar el archivo en una carpeta "
-        "estable (como ~/.local/bin o ~/Aplicaciones). Si lo mueves, el lanzador "
-        "dejará de funcionar hasta que lo actualices aquí."
+        t("services.desktop.appimage_warning")
     ) if env.is_appimage else None
 
     if not desktop_file.is_file():
@@ -442,7 +434,7 @@ def get_shortcut_status() -> ShortcutStatus:
             is_current=False,
             is_broken=False,
             location_path=str(desktop_file),
-            summary="Lanzador no instalado en el menú de aplicaciones.",
+            summary=t("services.desktop.launcher_missing"),
             warning=warning_appimage,
         )
 
@@ -472,7 +464,7 @@ def get_shortcut_status() -> ShortcutStatus:
             is_current=False,
             is_broken=True,
             location_path=str(desktop_file),
-            summary="Lanzador instalado pero con formato inválido.",
+            summary=t("services.desktop.launcher_invalid"),
             warning=warning_appimage,
         )
 
@@ -488,11 +480,8 @@ def get_shortcut_status() -> ShortcutStatus:
             is_current=False,
             is_broken=True,
             location_path=str(desktop_file),
-            summary="Lanzador roto: apunta a un archivo que ya no existe.",
-            warning=(
-                f"El lanzador apuntaba a: {target_path}. "
-                "Haz clic en «Actualizar acceso directo» para vincularlo a la versión actual."
-            ),
+            summary=t("services.desktop.launcher_broken"),
+            warning=t("services.desktop.launcher_relink", path=target_path),
         )
 
     if not is_current:
@@ -503,11 +492,8 @@ def get_shortcut_status() -> ShortcutStatus:
             is_current=False,
             is_broken=False,
             location_path=str(desktop_file),
-            summary="Lanzador apunta a otra versión o ruta anterior.",
-            warning=(
-                f"Apunta a: {Path(target_path).name}. "
-                "Haz clic en «Actualizar acceso directo» para sincronizarlo con esta versión."
-            ),
+            summary=t("services.desktop.launcher_outdated"),
+            warning=t("services.desktop.shortcut_sync", path=Path(target_path).name),
         )
 
     return ShortcutStatus(
@@ -517,7 +503,7 @@ def get_shortcut_status() -> ShortcutStatus:
         is_current=True,
         is_broken=False,
         location_path=str(desktop_file),
-        summary="Lanzador instalado y sincronizado con esta versión.",
+        summary=t("services.desktop.launcher_current"),
         warning=warning_appimage,
     )
 
@@ -529,11 +515,11 @@ def install_shortcut() -> Tuple[bool, str]:
     env = get_runtime_environment()
 
     if not env.os_name in ("linux", "windows"):
-        return False, f"Plataforma no soportada para accesos automáticos ({env.os_name})."
+        return False, t("services.desktop.platform_unsupported", platform=env.os_name)
 
     # En Windows instalado no hace falta tocar nada
     if env.is_windows_installer:
-        return True, "El instalador de Windows ya gestiona los accesos directos."
+        return True, t("services.desktop.shortcut_installer")
 
     # En Windows portátil / ZIP
     if env.os_name == "windows":
@@ -562,10 +548,10 @@ def install_shortcut() -> Tuple[bool, str]:
             )
             if res.returncode == 0 and shortcut_file.is_file():
                 _notify_windows_shell_icon_change()
-                return True, f"Acceso directo creado en el Escritorio ({shortcut_file.name})."
-            return False, f"PowerShell falló al crear el acceso: {res.stderr.strip()}"
+                return True, t("services.desktop.shortcut_created", name=shortcut_file.name)
+            return False, t("services.desktop.powershell_failed", error=res.stderr.strip())
         except Exception as exc:
-            return False, f"No se pudo crear el acceso en Windows: {exc}"
+            return False, t("services.desktop.shortcut_create_failed", error=exc)
 
     # En Linux
     desktop_file = get_linux_desktop_path()
@@ -608,9 +594,9 @@ def install_shortcut() -> Tuple[bool, str]:
             subprocess.run([db_tool, str(desktop_file.parent)],
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
 
-        return True, "Lanzador instalado con éxito en el menú de aplicaciones."
+        return True, t("services.desktop.launcher_created")
     except Exception as exc:
-        return False, f"Error al escribir el archivo .desktop: {exc}"
+        return False, t("services.desktop.desktop_write_failed", error=exc)
 
 
 def remove_shortcut() -> Tuple[bool, str]:
@@ -626,22 +612,22 @@ def remove_shortcut() -> Tuple[bool, str]:
                 if db_tool:
                     subprocess.run([db_tool, str(desktop_file.parent)],
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-                return True, "Lanzador eliminado del menú de aplicaciones."
+                return True, t("services.desktop.launcher_removed")
             except Exception as exc:
-                return False, f"No se pudo eliminar el lanzador: {exc}"
-        return True, "El lanzador no estaba instalado."
+                return False, t("services.desktop.launcher_remove_failed", error=exc)
+        return True, t("services.desktop.launcher_already_missing")
 
     if env.os_name == "windows" and not env.is_windows_installer:
         shortcut_file = get_windows_shortcut_path()
         if shortcut_file.is_file():
             try:
                 shortcut_file.unlink()
-                return True, "Acceso directo del Escritorio eliminado."
+                return True, t("services.desktop.shortcut_removed")
             except Exception as exc:
-                return False, f"No se pudo eliminar el acceso directo: {exc}"
-        return True, "El acceso directo no estaba instalado."
+                return False, t("services.desktop.shortcut_remove_failed", error=exc)
+        return True, t("services.desktop.shortcut_already_missing")
 
-    return False, "La eliminación no es aplicable en esta configuración."
+    return False, t("services.desktop.remove_unsupported")
 
 
 def auto_sync_if_installed() -> bool:

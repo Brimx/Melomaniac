@@ -11,7 +11,9 @@ from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 from engine.match import _fuzzy_scores_triple, _ideal_pass_hunter
+from core.i18n import t
 from core.models import PlaylistMeta, SearchResult, Track
+from services.authentication import MissingCredentialsMessage, missing_session_error
 from services import browser_session
 from engine.normalizer import (
     _normalize_title,
@@ -128,12 +130,7 @@ class AppleClient:
         if not candidates:
             eff = browser_session.effective_preferred_source(self.preferred_source, "Apple Music")
             diag = browser_session.browser_diagnostic_note(eff)
-            base_err = (
-                f"missing credentials (sin sesión en {eff})"
-                if eff
-                else "missing credentials (sin sesión en navegador ni config/.env)"
-            )
-            self.auth_error = f"{base_err} · {diag}" if diag else base_err
+            self.auth_error = missing_session_error(eff, "config/.env", diag)
             self.session_source = ""
             return False
 
@@ -142,7 +139,7 @@ class AppleClient:
             raw = str(cand.get("bearer", "") or "").strip()
             utok = str(cand.get("user_token", "") or "").strip()
             if not raw or not utok:
-                last_err = "APPLE_AUTH_BEARER or APPLE_MUSIC_USER_TOKEN missing"
+                last_err = MissingCredentialsMessage(t("services.auth.apple_tokens_missing"))
                 continue
             bearer = raw if raw.startswith("Bearer ") else f"Bearer {raw}"
             am_headers = {
@@ -166,7 +163,7 @@ class AppleClient:
                     self.auth_error = ""
                     self.session_source = source
                     return True
-                last_err = f"Unexpected HTTP {resp.status_code}"
+                last_err = t("services.auth.unexpected_http", status=resp.status_code)
             except (AppleAuthError, RateLimitError) as exc:
                 last_err = str(exc)
                 print(f"[Apple Music] init failed ({source}): {exc}")
@@ -189,7 +186,7 @@ class AppleClient:
                     return True
                 last_err = msg
                 print(f"[Apple Music] init failed ({source}): {exc}")
-        self.auth_error = last_err or "401 — Apple Music token expired"
+        self.auth_error = last_err or t("services.auth.apple_token_expired")
         self.session_source = ""
         return False
 

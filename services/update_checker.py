@@ -16,6 +16,7 @@ from typing import Any, Tuple
 
 import httpx
 
+from core.i18n import t
 from core.config import APP_VERSION, REPO_URL, RELEASES_API_URL
 from services.desktop_integration import get_runtime_environment
 from services.updater import SYSTEM_CHANNELS, Channel, detect_channel
@@ -68,10 +69,10 @@ class UpdateInfo:
 def system_package_update_hint(channel: Channel) -> str:
     """Los paquetes nativos se publican en GitHub, no en un repositorio de paquetes."""
     return {
-        Channel.AUR: "Descarga el paquete .pkg.tar.zst desde GitHub e instálalo con sudo pacman -U <archivo>.",
-        Channel.APT: "Descarga el paquete .deb desde GitHub e instálalo con sudo apt install ./<archivo>.",
-        Channel.DNF: "Descarga el paquete .rpm desde GitHub e instálalo con sudo dnf install ./<archivo>.",
-    }.get(channel, "Actualiza Melomaniac con el gestor de paquetes de tu sistema.")
+        Channel.AUR: t("services.update.package_aur"),
+        Channel.APT: t("services.update.package_apt"),
+        Channel.DNF: t("services.update.package_dnf"),
+    }.get(channel, t("services.update.package_generic"))
 
 
 def _build_instructions(has_update: bool, latest_ver: str) -> str:
@@ -81,59 +82,32 @@ def _build_instructions(has_update: bool, latest_ver: str) -> str:
     # Instalación gestionada por el sistema: nunca se auto-actualiza.
     if channel in SYSTEM_CHANNELS:
         if not has_update:
-            return (
-                "Tienes la versión más reciente. Esta instalación la gestiona tu "
-                "gestor de paquetes."
-            )
-        return f"Nueva versión {latest_ver} disponible. {system_package_update_hint(channel)}"
+            return t("services.update.current_managed")
+        return t("services.update.available_managed_legacy", version=latest_ver, hint=system_package_update_hint(channel))
 
     env = get_runtime_environment()
 
     if not has_update:
         if env.is_appimage:
-            return (
-                "Tienes la versión más reciente. Al actualizar en el futuro con un nuevo "
-                "AppImage, Melomaniac sincronizará tu acceso directo automáticamente."
-            )
+            return t("services.update.current_appimage")
         if env.is_windows_installer:
-            return (
-                "Tienes la versión más reciente. Las futuras actualizaciones mediante el "
-                "instalador Setup.exe conservarán tus datos y accesos directos."
-            )
-        return "Tienes la versión más reciente de Melomaniac."
+            return t("services.update.current_installer")
+        return t("services.update.current_legacy")
 
     # Si hay actualización disponible:
     if env.is_appimage:
-        return (
-            f"Nueva versión {latest_ver} disponible. Descarga el nuevo archivo .AppImage y "
-            "colócalo en tu carpeta habitual. Al abrir la nueva versión, Melomaniac "
-            "actualizará tu acceso directo del sistema automáticamente sin romper nada."
-        )
+        return t("services.update.available_appimage", version=latest_ver)
 
     if env.is_windows_installer:
-        return (
-            f"Nueva versión {latest_ver} disponible. Descarga y ejecuta el instalador Setup.exe. "
-            "Se instalará sobre la versión actual conservando todas tus listas, ajustes y "
-            "los accesos directos del Menú Inicio y Escritorio."
-        )
+        return t("services.update.available_installer", version=latest_ver)
 
     if env.is_windows_portable:
-        return (
-            f"Nueva versión {latest_ver} disponible. Descarga el ZIP portable y descomprímelo. "
-            "Si cambias la ruta de la carpeta, recuerda abrir Configuración para actualizar "
-            "el acceso directo en tu Escritorio."
-        )
+        return t("services.update.available_portable", version=latest_ver)
 
     if env.is_frozen and env.os_name == "linux":
-        return (
-            f"Nueva versión {latest_ver} disponible en tar.gz. Descomprime la nueva versión "
-            "y ejecuta Melomaniac para refrescar el lanzador del sistema."
-        )
+        return t("services.update.available_tarball", version=latest_ver)
 
-    return (
-        f"Nueva versión {latest_ver} disponible. Para actualizar el código ejecuta:\n"
-        "git pull && pip install -r requirements.txt"
-    )
+    return t("services.update.available_source_legacy", version=latest_ver)
 
 
 async def check_for_updates(timeout_sec: float = 6.0) -> UpdateInfo:
@@ -156,7 +130,7 @@ async def check_for_updates(timeout_sec: float = 6.0) -> UpdateInfo:
                     current_version=APP_VERSION,
                     latest_version=APP_VERSION,
                     release_url=REPO_URL,
-                    release_title="Versión actual de desarrollo",
+                    release_title=t("services.update.development_title"),
                     release_notes="",
                     download_url=None,
                     asset_name=None,
@@ -175,7 +149,7 @@ async def check_for_updates(timeout_sec: float = 6.0) -> UpdateInfo:
                     release_notes="",
                     download_url=None,
                     asset_name=None,
-                    instructions="No se pudo consultar el servidor de actualizaciones.",
+                    instructions=t("services.update.server_unavailable"),
                     error_message=f"HTTP {resp.status_code}",
                 )
 
@@ -246,6 +220,6 @@ async def check_for_updates(timeout_sec: float = 6.0) -> UpdateInfo:
             release_notes="",
             download_url=None,
             asset_name=None,
-            instructions="No se pudo conectar con GitHub para comprobar actualizaciones.",
+            instructions=t("services.update.github_unavailable_legacy"),
             error_message=str(exc),
         )

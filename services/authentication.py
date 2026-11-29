@@ -18,6 +18,7 @@ from pathlib import Path
 from dotenv import dotenv_values, load_dotenv, set_key
 
 from core.config import PLATFORM_ORDER
+from core.i18n import t
 from services.updater import resolve_install_root
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
@@ -231,6 +232,19 @@ class PreFlightResult:
         return f"<PreFlight {self.platform}: {status}>"
 
 
+class MissingCredentialsMessage(str):
+    """Mensaje de autenticación con una causa independiente del idioma."""
+
+
+def missing_session_error(source: str | None, config_path: str, detail: str) -> str:
+    message = (
+        t("services.auth.no_session_in", source=source)
+        if source
+        else t("services.auth.no_session_browser_or_config", path=config_path)
+    )
+    return MissingCredentialsMessage(f"{message} · {detail}" if detail else message)
+
+
 def youtube_http_status(error: BaseException | str) -> int | None:
     """Extract the HTTP status exposed by ytmusicapi or requests errors."""
     response = getattr(error, "response", None)
@@ -255,7 +269,7 @@ def preflight_result(platform: str, ok: bool, error: str = "", source: str = "")
     raw_error = str(error or "").strip()
     lower = raw_error.lower()
 
-    if any(
+    if isinstance(error, MissingCredentialsMessage) or any(
         term in lower
         for term in (
             "missing credentials",
@@ -270,13 +284,13 @@ def preflight_result(platform: str, ok: bool, error: str = "", source: str = "")
     ):
         result.code = AuthFailureCode.NO_CREDENTIALS
         result.expired = True
-        result.error = raw_error or f"Sin credenciales para {platform}"
+        result.error = raw_error or t("services.auth.no_credentials", platform=platform)
         return result
 
     status = youtube_http_status(raw_error)
 
     if platform == "YouTube Music":
-        result.error = raw_error or "No se pudo validar YouTube Music"
+        result.error = raw_error or t("services.auth.check_failed", platform=platform)
         if status == 401 or (
             status is None
             and any(word in lower for word in ("unauthorized", "sign in", "login"))
@@ -284,16 +298,16 @@ def preflight_result(platform: str, ok: bool, error: str = "", source: str = "")
             result.code = AuthFailureCode.YT_EXPIRED
             result.expired = True
             result.error = (
-                "401 — sesión de YouTube Music rechazada"
+                t("services.auth.youtube_rejected")
                 if status == 401
-                else "YouTube Music pide iniciar sesión de nuevo"
+                else t("services.auth.youtube_sign_in")
             )
         elif status == 403:
             result.code = AuthFailureCode.YT_FORBIDDEN
-            result.error = f"403 — YouTube Music rechazó la solicitud: {raw_error[:160]}"
+            result.error = t("services.auth.youtube_forbidden", error=raw_error[:160])
         elif status == 429:
             result.code = AuthFailureCode.YT_RATE_LIMITED
-            result.error = f"429 — límite de solicitudes de YouTube Music: {raw_error[:160]}"
+            result.error = t("services.auth.youtube_rate_limited", error=raw_error[:160])
         elif any(
             term in lower
             for term in (
@@ -310,7 +324,7 @@ def preflight_result(platform: str, ok: bool, error: str = "", source: str = "")
         return result
 
     if platform == "Apple Music":
-        result.error = raw_error or "No se pudo validar Apple Music"
+        result.error = raw_error or t("services.auth.check_failed", platform=platform)
         if status in (401, 403) or any(
             w in lower for w in ("401", "403", "expired", "token", "rechazada", "bloquea")
         ):
@@ -319,7 +333,7 @@ def preflight_result(platform: str, ok: bool, error: str = "", source: str = "")
         return result
 
     if platform == "Spotify":
-        result.error = raw_error or "No se pudo validar Spotify"
+        result.error = raw_error or t("services.auth.check_failed", platform=platform)
         if status in (401, 403) or any(
             w in lower for w in ("401", "403", "unauthorized", "invalid", "cookie", "login", "libraryv3", "falló")
         ):
@@ -327,7 +341,7 @@ def preflight_result(platform: str, ok: bool, error: str = "", source: str = "")
             result.expired = True
         return result
 
-    result.error = raw_error or f"No se pudo validar {platform}"
+    result.error = raw_error or t("services.auth.check_failed", platform=platform)
     return result
 
 
@@ -343,13 +357,15 @@ def auth_failure_tooltip(result: PreFlightResult) -> str:
     if result.platform == "YouTube Music" and not result.expired:
         tag = f"[{result.code}] " if result.code else ""
         return f"{tag}YouTube Music · {result.error}"[:500]
-    hints = {
-        "YouTube Music": "Inicia sesión en el navegador o revisa config/browser.json",
-        "Apple Music": "Inicia sesión en el navegador o revisa config/.env",
-        "Spotify": "Inicia sesión en el navegador o revisa config/spotify_cookies.json",
+    paths = {
+        "YouTube Music": "config/browser.json",
+        "Apple Music": "config/.env",
+        "Spotify": "config/spotify_cookies.json",
     }
+    path = paths.get(result.platform)
+    hint = t("services.auth.browser_or_config_hint", path=path) if path else result.platform
     tag = f"[{result.code}] " if result.code else ""
-    return f"{tag}{hints.get(result.platform, result.platform)} · {result.error}"[:500]
+    return f"{tag}{hint} · {result.error}"[:500]
 
 
 __all__ = [

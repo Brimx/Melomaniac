@@ -9,6 +9,7 @@ from typing import Optional
 
 import requests
 
+from core.i18n import t
 from core.config import DEFAULT_COOLDOWN, YOUTUBE_HTTP_TIMEOUT as CFG_YOUTUBE_HTTP_TIMEOUT
 from engine.match import (
     _fuzzy_scores_triple,
@@ -26,7 +27,7 @@ from services.platforms._common import (
 )
 from core.models import PlaylistMeta, SearchResult, Track
 from services import browser_session
-from services.authentication import youtube_http_status
+from services.authentication import missing_session_error, youtube_http_status
 from services.circuit_breaker import RateLimitError
 from engine.normalizer import _normalize_title, build_search_query, normalize_isrc
 from core.library_models import PlaylistSummary
@@ -160,7 +161,7 @@ class YouTubeClient:
 
     def _sync_init_youtube_locked(self, creds: Optional[dict] = None) -> bool:
         if not HAS_YTMUSIC:
-            self.auth_error = "ytmusicapi no instalado"
+            self.auth_error = t("services.auth.ytmusicapi_missing")
             return False
         candidates = (
             [("manual", creds)]
@@ -170,12 +171,7 @@ class YouTubeClient:
         if not candidates:
             eff = browser_session.effective_preferred_source(self.preferred_source, "YouTube Music")
             diag = browser_session.browser_diagnostic_note(eff)
-            base_err = (
-                f"missing credentials (sin sesión en {eff})"
-                if eff
-                else "missing credentials (sin sesión en navegador ni config/browser.json)"
-            )
-            self.auth_error = f"{base_err} · {diag}" if diag else base_err
+            self.auth_error = missing_session_error(eff, "config/browser.json", diag)
             self.session_source = ""
             self._ytm = None
             return False
@@ -195,7 +191,7 @@ class YouTubeClient:
                 else:
                     print(f"[YouTube Music] init failed ({source}): {exc}")
                 self._ytm = None
-        self.auth_error = last_err or "No se pudo validar YouTube Music"
+        self.auth_error = last_err or t("services.auth.check_failed", platform="YouTube Music")
         self.session_source = ""
         return False
 

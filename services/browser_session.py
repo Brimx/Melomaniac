@@ -25,6 +25,7 @@ from typing import Iterator
 
 import httpx
 
+from core.i18n import t
 from services.authentication import (
     BROWSER_JSON_FIXED,
     read_browser_json,
@@ -481,15 +482,15 @@ def _classify_chromium_read_error(exc: BaseException) -> str:
         or "permission denied" in low
         or "issues/7271" in low
     ):
-        return "archivo de cookies bloqueado (cierra el navegador o su inicio en segundo plano)"
+        return t("services.auth.cookie_db_locked")
     if (
         "dpapi" in low
         or "issues/10927" in low
         or "app-bound" in low
         or "v20" in low
     ):
-        return "cookies protegidas con cifrado App-Bound/DPAPI de Windows (usa Firefox o modo Avanzado)"
-    return "no se pudieron leer las cookies del navegador"
+        return t("services.auth.cookie_db_encrypted")
+    return t("services.auth.cookie_read_failed")
 
 
 def _read_chromium_cookies(

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 
 from core.config import NETWORK_CONCURRENCY
+from core.i18n import t
 from core.models import Track
 
 
@@ -86,7 +87,7 @@ def catalog_artist_item(
     return {
         "id": artist_id,
         "name": name,
-        "subtitle": subtitle or "Artista",
+        "subtitle": subtitle or t("search.detail.artist_fallback"),
         "artist": name,
         "img_url": img_url,
         "kind": "artists",

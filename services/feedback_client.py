@@ -24,6 +24,7 @@ from urllib.parse import urlencode
 
 import httpx
 
+from core.i18n import t
 from core.config import (
     APP_VERSION,
     FEEDBACK_API_URL,
@@ -109,14 +110,14 @@ class FeedbackContext:
     def format_summary(self) -> str:
         """Resumen compacto del entorno (sin log) para vista previa."""
         parts = [
-            f"Versión: {self.version or '—'}",
-            f"SO: {self.so or '—'}",
-            f"Arquitectura: {self.arch or '—'}",
-            f"Canal: {self.canal or '—'}",
-            f"Idioma: {self.idioma or '—'}",
+            t("services.feedback.context_version", value=self.version or '—'),
+            t("services.feedback.context_os", value=self.so or '—'),
+            t("services.feedback.context_arch", value=self.arch or '—'),
+            t("services.feedback.context_channel", value=self.canal or '—'),
+            t("services.feedback.context_language", value=self.idioma or '—'),
         ]
         if self.ultima_accion.strip():
-            parts.append(f"Última acción: {self.ultima_accion.strip()}")
+            parts.append(t("services.feedback.context_last_action", value=self.ultima_accion.strip()))
         return "\n".join(parts)
 
 
@@ -235,9 +236,9 @@ def solve_pow(
 ) -> str:
     """Encuentra un ``nonce`` string tal que ``sha256(challenge + ':' + nonce)`` cumpla ``difficulty``."""
     if not challenge or not isinstance(challenge, str):
-        raise ValueError("Challenge PoW inválido")
+        raise ValueError(t("services.feedback.invalid_challenge"))
     if not isinstance(difficulty, int) or difficulty < 1 or difficulty > _MAX_ALLOWED_DIFFICULTY:
-        raise ValueError(f"Dificultad PoW fuera de rango: {difficulty}")
+        raise ValueError(t("services.feedback.pow_difficulty", difficulty=difficulty))
 
     base = hashlib.sha256(f"{challenge}:".encode("utf-8"))
     for i in range(max_iterations):
@@ -248,7 +249,7 @@ def solve_pow(
         h.update(nonce.encode("ascii"))
         if leading_zero_bits(h.digest()) >= difficulty:
             return nonce
-    raise RuntimeError("No se encontró solución PoW dentro del límite de intentos")
+    raise RuntimeError(t("services.feedback.pow_limit"))
 
 
 def _extract_title(mensaje: str) -> str:
@@ -406,22 +407,22 @@ async def submit_feedback(
 ) -> FeedbackResult:
     """Solicita challenge PoW, lo resuelve en segundo plano y envía el reporte al Worker."""
     if tipo not in FEEDBACK_TYPES:
-        return FeedbackResult(ok=False, error="Tipo de reporte no válido.")
+        return FeedbackResult(ok=False, error=t("services.feedback.invalid_type"))
 
     clean_msg = redact_text(mensaje).strip()
     if len(clean_msg) < FEEDBACK_MIN_MESSAGE_CHARS:
         return FeedbackResult(
             ok=False,
-            error=f"Describe el reporte con al menos {FEEDBACK_MIN_MESSAGE_CHARS} caracteres.",
+            error=t("services.feedback.too_short", minimum=FEEDBACK_MIN_MESSAGE_CHARS),
         )
     if len(clean_msg) > FEEDBACK_MAX_MESSAGE_CHARS:
         return FeedbackResult(
             ok=False,
-            error=f"El mensaje supera el máximo de {FEEDBACK_MAX_MESSAGE_CHARS} caracteres.",
+            error=t("services.feedback.too_long", maximum=FEEDBACK_MAX_MESSAGE_CHARS),
         )
 
     if cancel_event is not None and cancel_event.is_set():
-        return FeedbackResult(ok=False, error="Envío cancelado.")
+        return FeedbackResult(ok=False, error=t("services.feedback.cancelled"))
 
     base_url = api_url.rstrip("/")
     headers = _build_headers()
@@ -439,7 +440,7 @@ async def submit_feedback(
                 detail = _parse_error_message(ch_resp)
                 return FeedbackResult(
                     ok=False,
-                    error=f"No se pudo iniciar el envío ({detail}).",
+                    error=t("services.feedback.start_failed", detail=detail),
                     status_code=ch_resp.status_code,
                 )
             ch_data: Any = ch_resp.json()
@@ -450,7 +451,7 @@ async def submit_feedback(
             ):
                 return FeedbackResult(
                     ok=False,
-                    error="Respuesta de verificación inesperada del servidor.",
+                    error=t("services.feedback.verification_response"),
                     status_code=ch_resp.status_code,
                 )
 
@@ -466,15 +467,15 @@ async def submit_feedback(
                     cancel_event=cancel_event,
                 )
             except PowCancelledError:
-                return FeedbackResult(ok=False, error="Envío cancelado.")
+                return FeedbackResult(ok=False, error=t("services.feedback.cancelled"))
             except Exception as exc:
                 return FeedbackResult(
                     ok=False,
-                    error=f"No se pudo completar la verificación anti-spam: {exc}",
+                    error=t("services.feedback.verification_failed", error=exc),
                 )
 
             if cancel_event is not None and cancel_event.is_set():
-                return FeedbackResult(ok=False, error="Envío cancelado.")
+                return FeedbackResult(ok=False, error=t("services.feedback.cancelled"))
 
             # 3. Enviar reporte
             payload: dict[str, Any] = {
@@ -507,22 +508,22 @@ async def submit_feedback(
             detail = _parse_error_message(post_resp)
             retry_after = _parse_retry_after(post_resp)
             if post_resp.status_code == 429:
-                wait_hint = f" Intenta de nuevo en {retry_after} s." if retry_after else ""
+                wait_hint = t("services.feedback.retry_after", seconds=retry_after) if retry_after else ""
                 return FeedbackResult(
                     ok=False,
-                    error=f"Límite de envíos alcanzado ({detail}).{wait_hint}",
+                    error=t("services.feedback.rate_limited", detail=detail, hint=wait_hint),
                     retry_after=retry_after,
                     status_code=429,
                 )
             if post_resp.status_code == 502:
                 return FeedbackResult(
                     ok=False,
-                    error="GitHub no respondió a tiempo. Puedes copiar el informe y abrirlo manualmente.",
+                    error=t("services.feedback.github_timeout"),
                     status_code=502,
                 )
             return FeedbackResult(
                 ok=False,
-                error=f"No se pudo enviar el reporte ({detail}).",
+                error=t("services.feedback.send_failed", detail=detail),
                 status_code=post_resp.status_code,
             )
 
@@ -530,24 +531,21 @@ async def submit_feedback(
         if post_started:
             return FeedbackResult(
                 ok=False,
-                error=(
-                    "El servidor tardó demasiado en responder al enviar; el reporte pudo haberse "
-                    "registrado. Revisa antes de reintentar o usa «Copiar informe»."
-                ),
+                error=t("services.feedback.submit_timeout_uncertain"),
             )
         return FeedbackResult(
             ok=False,
-            error="El servidor tardó demasiado en responder. Usa «Copiar informe» o reintenta.",
+            error=t("services.feedback.submit_timeout"),
         )
     except httpx.HTTPError:
         return FeedbackResult(
             ok=False,
-            error="Sin conexión con el servidor de feedback. Usa «Copiar informe» o ábrelo en GitHub.",
+            error=t("services.feedback.offline"),
         )
     except Exception as exc:
         return FeedbackResult(
             ok=False,
-            error=f"Error inesperado al enviar: {exc}",
+            error=t("services.feedback.unexpected_error", error=exc),
         )
 
 

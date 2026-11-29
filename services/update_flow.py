@@ -30,6 +30,7 @@ from typing import Any, Callable
 
 import httpx
 
+from core.i18n import t
 from core.config import (
     APP_VERSION,
     REPO_URL,
@@ -65,10 +66,10 @@ from services.updater import (
 
 CHANNEL_LABELS: dict[Channel, str] = {
     Channel.APPIMAGE: "Linux · AppImage",
-    Channel.TARBALL: "Linux · Paquete versionado",
+    Channel.TARBALL: "services.update.channel_tarball",
     Channel.PORTABLE: "Portable",
-    Channel.INNO: "Windows · Instalador",
-    Channel.SOURCE: "Código fuente",
+    Channel.INNO: "services.update.channel_inno",
+    Channel.SOURCE: "services.update.channel_source",
     Channel.AUR: "Arch · pacman",
     Channel.APT: "Debian/Ubuntu · APT",
     Channel.DNF: "Fedora · DNF",
@@ -134,7 +135,7 @@ class UpdatePlan:
 
     @property
     def channel_label(self) -> str:
-        return CHANNEL_LABELS.get(self.channel, self.channel.value)
+        return t(CHANNEL_LABELS.get(self.channel, self.channel.value))
 
 
 @dataclass(frozen=True)
@@ -200,24 +201,18 @@ def _instructions_for(
     needs_elevation: bool,
 ) -> str:
     if not has_update:
-        return "Estás usando la versión más reciente de Melomaniac."
+        return t("services.update.current")
     if channel in SYSTEM_CHANNELS:
-        return f"Versión v{latest_version} disponible. {system_package_update_hint(channel)}"
+        return t("services.update.available_managed", version=latest_version, hint=system_package_update_hint(channel))
     if channel is Channel.SOURCE:
-        return (
-            f"Versión v{latest_version} disponible. Para actualizar desde código fuente ejecuta:\n"
-            "git pull && uv pip install -r requirements.txt"
-        )
+        return t("services.update.available_source", version=latest_version)
     if not signed:
-        return (
-            f"Versión v{latest_version} disponible, pero no se pudo verificar la firma digital. "
-            "Por seguridad, descárgala manualmente desde GitHub Releases."
-        )
+        return t("services.update.unsigned", version=latest_version)
     if can_auto_update:
-        mode = "parche diferencial (delta)" if uses_delta else "paquete completo"
-        uac = " Se solicitarán permisos de administrador (UAC)." if needs_elevation else ""
-        return f"Lista para instalar v{latest_version} mediante {mode}.{uac}"
-    return f"Versión v{latest_version} disponible en GitHub Releases."
+        mode = t("services.update.mode_delta") if uses_delta else t("services.update.mode_full")
+        uac = t("services.update.admin_prompt") if needs_elevation else ""
+        return t("services.update.ready_to_install", version=latest_version, mode=mode, uac=uac)
+    return t("services.update.available_github", version=latest_version)
 
 
 def _headers() -> dict[str, str]:
@@ -308,7 +303,7 @@ async def check_update(
                     asset_sha256="",
                     asset_size=0,
                     notes_url=f"{REPO_URL}/releases",
-                    instructions="No hay metadatos de actualización publicados aún.",
+                    instructions=t("services.update.metadata_missing"),
                 )
 
             if not resp.is_success:
@@ -330,7 +325,7 @@ async def check_update(
                     asset_sha256="",
                     asset_size=0,
                     notes_url=f"{REPO_URL}/releases",
-                    instructions="No se pudo consultar el servidor de actualizaciones.",
+                    instructions=t("services.update.server_unavailable"),
                     error_message=f"HTTP {resp.status_code}",
                 )
 
@@ -373,8 +368,8 @@ async def check_update(
             asset_sha256="",
             asset_size=0,
             notes_url=f"{REPO_URL}/releases",
-            instructions="Tiempo de espera agotado al consultar actualizaciones.",
-            error_message="Timeout de red",
+            instructions=t("services.update.check_timeout"),
+            error_message=t("services.update.network_timeout"),
         )
     except Exception as exc:
         return UpdatePlan(
@@ -395,7 +390,7 @@ async def check_update(
             asset_sha256="",
             asset_size=0,
             notes_url=f"{REPO_URL}/releases",
-            instructions="No se pudo conectar con GitHub Releases.",
+            instructions=t("services.update.github_unavailable"),
             error_message=str(exc),
         )
 
@@ -528,7 +523,7 @@ async def _download_file(
     *,
     expected_size: int = 0,
     on_progress: Callable[[UpdateProgress], None] | None = None,
-    phase_label: str = "Descargando actualización…",
+    phase_label: str = "",
     cancel_event: asyncio.Event | None = None,
 ) -> None:
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -546,7 +541,7 @@ async def _download_file(
                     on_progress(
                         UpdateProgress(
                             phase="downloading",
-                            message=phase_label,
+                            message=phase_label or t("services.update.download"),
                             downloaded_bytes=downloaded,
                             total_bytes=total,
                         )
@@ -586,7 +581,7 @@ async def download_and_apply(
     if not plan.can_auto_update or not plan.signed:
         return ApplyResult(
             ok=False,
-            error="Esta instalación no admite actualización automática o el release no está firmado.",
+            error=t("services.update.apply_unsupported"),
         )
 
     def _emit(phase: str, message: str, done: int = 0, total: int = 0) -> None:
@@ -622,7 +617,7 @@ async def download_and_apply(
                 if not setup_sha:
                     return ApplyResult(
                         ok=False,
-                        error="Falta el SHA-256 firmado del instalador; se aborta por seguridad.",
+                        error=t("services.update.installer_hash_missing"),
                     )
                 tmp_dir = Path(tempfile.mkdtemp(prefix="melomaniac-setup-"))
                 setup_file = tmp_dir / f"Melomaniac-v{plan.latest_version}-Setup.exe"
@@ -634,32 +629,32 @@ async def download_and_apply(
                         setup_file,
                         expected_size=plan.asset_size,
                         on_progress=on_progress,
-                        phase_label="Descargando instalador…",
+                        phase_label=t("services.update.download_installer"),
                         cancel_event=cancel_event,
                     )
-                    _emit("verifying", "Verificando integridad (SHA-256)…")
+                    _emit("verifying", t("services.update.verify_integrity"))
                     actual_sha = await asyncio.to_thread(sha256_file, setup_file)
                     if actual_sha != setup_sha:
                         return ApplyResult(
                             ok=False,
-                            error="El instalador descargado no coincide con el SHA-256 firmado.",
+                            error=t("services.update.installer_hash_invalid"),
                         )
                     _check_cancelled()
 
-                    _emit("applying", "Iniciando instalador silencioso…")
+                    _emit("applying", t("services.update.apply_installer"))
                     if plan.needs_elevation:
                         ok = await asyncio.to_thread(launch_elevated_windows, setup_file, ["/SILENT"])
                         if not ok:
                             return ApplyResult(
                                 ok=False,
-                                error="No se concedieron permisos de administrador (UAC) para instalar.",
+                                error=t("services.update.admin_denied"),
                             )
                         launched = True
-                        _emit("ready", "Instalador iniciado en modo elevado.")
+                        _emit("ready", t("services.update.installer_elevated"))
                     else:
                         subprocess.Popen([str(setup_file), "/SILENT"], cwd=str(tmp_dir))
                         launched = True
-                        _emit("ready", "Instalador iniciado.")
+                        _emit("ready", t("services.update.installer_started"))
                     return ApplyResult(ok=True, requires_restart=True, installer_started=True)
                 finally:
                     if not launched:
@@ -672,7 +667,7 @@ async def download_and_apply(
                     raw_env = os.environ.get("APPIMAGE")
                     target_ai = Path(raw_env).expanduser().resolve() if raw_env else None
                 if target_ai is None or not target_ai.is_file():
-                    return ApplyResult(ok=False, error="No se localizó el archivo .AppImage actual.")
+                    return ApplyResult(ok=False, error=t("services.update.appimage_missing"))
 
                 tmp_ai = target_ai.parent / f".{target_ai.name}.update.tmp"
                 replaced = False
@@ -683,19 +678,19 @@ async def download_and_apply(
                         tmp_ai,
                         expected_size=plan.asset_size,
                         on_progress=on_progress,
-                        phase_label="Descargando nuevo AppImage…",
+                        phase_label=t("services.update.download_appimage"),
                         cancel_event=cancel_event,
                     )
-                    _emit("verifying", "Verificando integridad (SHA-256)…")
+                    _emit("verifying", t("services.update.verify_integrity"))
                     actual_sha = await asyncio.to_thread(sha256_file, tmp_ai)
                     if actual_sha != plan.asset_sha256:
                         return ApplyResult(
                             ok=False,
-                            error="El AppImage descargado no coincide con el SHA-256 firmado.",
+                            error=t("services.update.appimage_hash_invalid"),
                         )
                     _check_cancelled()
 
-                    _emit("applying", "Reemplazando AppImage…")
+                    _emit("applying", t("services.update.apply_appimage"))
                     tmp_ai.chmod(tmp_ai.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
                     os.replace(tmp_ai, target_ai)
                     replaced = True
@@ -703,22 +698,22 @@ async def download_and_apply(
                     if not replaced:
                         tmp_ai.unlink(missing_ok=True)
 
-                _emit("ready", f"v{plan.latest_version} instalada. Reinicia para aplicar.")
+                _emit("ready", t("services.update.installed_restart", version=plan.latest_version))
                 return ApplyResult(ok=True, requires_restart=True, launcher_path=target_ai)
 
             # 3. Layout versionado (TARBALL / PORTABLE / INNO híbrido por usuario)
             if not plan.has_versioned_layout:
                 return ApplyResult(
                     ok=False,
-                    error="Esta instalación no usa un layout versionado compatible con auto-actualización.",
+                    error=t("services.update.layout_unsupported"),
                 )
             root = plan.install_root
             if root is None:
-                return ApplyResult(ok=False, error="No se encontró la carpeta de instalación.")
+                return ApplyResult(ok=False, error=t("services.update.install_folder_missing"))
             if not plan.manifest_url or not plan.manifest_sha256:
                 return ApplyResult(
                     ok=False,
-                    error="Falta el manifiesto o su SHA-256 firmado para verificar la actualización.",
+                    error=t("services.update.manifest_missing"),
                 )
 
             updates_dir = root / "updates"
@@ -734,15 +729,15 @@ async def download_and_apply(
                     client,
                     plan.manifest_url,
                     manifest_path,
-                    phase_label="Descargando manifiesto…",
+                    phase_label=t("services.update.download_manifest"),
                     cancel_event=cancel_event,
                 )
-                _emit("verifying", "Verificando manifiesto (SHA-256)…")
+                _emit("verifying", t("services.update.verify_manifest"))
                 actual_manifest_sha = await asyncio.to_thread(sha256_file, manifest_path)
                 if actual_manifest_sha != plan.manifest_sha256:
                     return ApplyResult(
                         ok=False,
-                        error="El manifiesto descargado no coincide con el SHA-256 firmado.",
+                        error=t("services.update.manifest_hash_invalid"),
                     )
 
                 # 3a. Intento delta
@@ -761,12 +756,12 @@ async def download_and_apply(
                             client,
                             plan.delta_json_url,
                             delta_json_path,
-                            phase_label="Descargando índice delta…",
+                            phase_label=t("services.update.download_delta_index"),
                             cancel_event=cancel_event,
                         )
                         actual_index_sha = await asyncio.to_thread(sha256_file, delta_json_path)
                         if actual_index_sha != plan.delta_index_sha256:
-                            raise ValueError("SHA-256 del índice delta inválido")
+                            raise ValueError(t("services.update.delta_index_hash_invalid"))
 
                         await _download_file(
                             client,
@@ -774,15 +769,15 @@ async def download_and_apply(
                             delta_zip,
                             expected_size=plan.delta_size,
                             on_progress=on_progress,
-                            phase_label="Descargando parche delta…",
+                            phase_label=t("services.update.download_delta"),
                             cancel_event=cancel_event,
                         )
-                        _emit("verifying", "Verificando parche delta (SHA-256)…")
+                        _emit("verifying", t("services.update.verify_delta"))
                         actual_delta_sha = await asyncio.to_thread(sha256_file, delta_zip)
                         if actual_delta_sha != plan.delta_sha256:
-                            raise ValueError("SHA-256 del delta inválido")
+                            raise ValueError(t("services.update.delta_hash_invalid"))
 
-                        _emit("applying", "Aplicando parche delta y verificando archivos…")
+                        _emit("applying", t("services.update.apply_delta"))
 
                         def _run_delta() -> Path:
                             if payload_dir.exists():
@@ -816,18 +811,18 @@ async def download_and_apply(
                             archive_path,
                             expected_size=plan.asset_size,
                             on_progress=on_progress,
-                            phase_label="Descargando paquete completo…",
+                            phase_label=t("services.update.download_full"),
                             cancel_event=cancel_event,
                         )
-                        _emit("verifying", "Verificando integridad del paquete (SHA-256)…")
+                        _emit("verifying", t("services.update.verify_full"))
                         actual_full_sha = await asyncio.to_thread(sha256_file, archive_path)
                         if actual_full_sha != plan.asset_sha256:
                             return ApplyResult(
                                 ok=False,
-                                error="El paquete descargado no coincide con el SHA-256 firmado.",
+                                error=t("services.update.full_hash_invalid"),
                             )
 
-                        _emit("applying", "Extrayendo y verificando versión nueva…")
+                        _emit("applying", t("services.update.apply_full"))
 
                         def _run_full() -> Path:
                             _extract_archive_to_staging(archive_path, staging_expected, plan.latest_version)
@@ -845,7 +840,7 @@ async def download_and_apply(
 
                 # 3c. Commit atómico + poda
                 _check_cancelled()
-                _emit("applying", "Activando nueva versión…")
+                _emit("applying", t("services.update.activate"))
 
                 def _finalize() -> None:
                     _check_cancelled()
@@ -864,7 +859,7 @@ async def download_and_apply(
                         shutil.rmtree(staging_expected, ignore_errors=True)
 
             launcher = resolve_launcher_path(root)
-            _emit("ready", f"v{plan.latest_version} lista. Reinicia para aplicar.")
+            _emit("ready", t("services.update.ready_restart", version=plan.latest_version))
             return ApplyResult(
                 ok=True,
                 requires_restart=True,
@@ -873,11 +868,11 @@ async def download_and_apply(
             )
 
     except asyncio.CancelledError:
-        return ApplyResult(ok=False, cancelled=True, error="Actualización cancelada.")
+        return ApplyResult(ok=False, cancelled=True, error=t("services.update.cancelled"))
     except httpx.HTTPError as exc:
-        return ApplyResult(ok=False, error=f"Error de red durante la descarga: {exc}")
+        return ApplyResult(ok=False, error=t("services.update.download_network_error", error=exc))
     except Exception as exc:
-        return ApplyResult(ok=False, error=f"No se pudo aplicar la actualización: {exc}")
+        return ApplyResult(ok=False, error=t("services.update.apply_failed", error=exc))
 
 
 __all__ = [

@@ -14,7 +14,9 @@ from engine.match import (
     _ideal_pass_hunter,
     score_spotify_match,
 )
+from services.authentication import MissingCredentialsMessage, missing_session_error
 from services import browser_session
+from core.i18n import t
 from core.models import PlaylistMeta, SearchResult, Track
 from engine.normalizer import (
     FUZZY_IDEAL,
@@ -125,7 +127,7 @@ class SpotifyClient:
 
     def _sync_init_spotify(self, creds: Optional[dict] = None) -> bool:
         if not HAS_SPOTIFY:
-            self.auth_error = "spotapi no instalado"
+            self.auth_error = t("services.auth.spotapi_missing")
             return False
         candidates = (
             [("manual", creds)]
@@ -135,12 +137,7 @@ class SpotifyClient:
         if not candidates:
             eff = browser_session.effective_preferred_source(self.preferred_source, "Spotify")
             diag = browser_session.browser_diagnostic_note(eff)
-            base_err = (
-                f"missing credentials (sin sesión en {eff})"
-                if eff
-                else "missing credentials (sin sesión en navegador ni config/spotify_cookies.json)"
-            )
-            self.auth_error = f"{base_err} · {diag}" if diag else base_err
+            self.auth_error = missing_session_error(eff, "config/spotify_cookies.json", diag)
             self.session_source = ""
             self._sp_login = None
             self._sp_song = None
@@ -151,7 +148,7 @@ class SpotifyClient:
             try:
                 cookies = dump.get("cookies") if isinstance(dump, dict) else None
                 if not isinstance(cookies, dict) or not cookies.get("sp_dc"):
-                    last_err = "config/spotify_cookies.json: falta sp_dc"
+                    last_err = MissingCredentialsMessage(t("services.auth.spotify_cookie_missing"))
                     continue
                 cookie_map = {"sp_dc": str(cookies["sp_dc"])}
                 if cookies.get("sp_key"):
@@ -163,7 +160,7 @@ class SpotifyClient:
                 cfg = Config(logger=NoopLogger())
                 login = Login.from_cookies(payload, cfg)
                 if not login.logged_in:
-                    last_err = "401 — cookies inválidas (login falló)"
+                    last_err = t("services.auth.spotify_invalid_cookies")
                     continue
                 self._sp_login = login
                 self._sp_cfg   = cfg
@@ -182,7 +179,7 @@ class SpotifyClient:
                 self._sp_login = None
                 self._sp_cfg   = None
                 self._sp_song  = None
-        self.auth_error = last_err or "401 — cookies de Spotify rechazadas"
+        self.auth_error = last_err or t("services.auth.spotify_cookies_rejected")
         self.session_source = ""
         return False
 
