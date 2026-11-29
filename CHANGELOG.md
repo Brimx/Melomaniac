@@ -1,5 +1,10 @@
 # Changelog
 
+## Sin publicar
+
+- **Soporte ES/EN:** el cambio de idioma se aplica al reiniciar. Se traducen los mensajes de conexiones, accesos directos, actualizaciones y feedback, y se separan los estados de cancelación e identificadores de división de sus etiquetas visibles.
+- **Catálogos de traducción:** se admiten variantes regionales, se registran errores de carga y se verifica la inclusión de ES y EN al preparar los binarios.
+
 ## 5.0.1 — 2026-11-28 · Corrección crítica de sesiones y playlists públicas
 
 - **Playlists públicas sin sesión:** Apple Music respeta el país de la URL, permite reintentar la obtención del token público y reutiliza la primera respuesta cuando contiene todas las pistas. YouTube Music admite la lectura anónima y recurre a ella si la sesión caduca.
