@@ -1,11 +1,12 @@
 # Changelog
 
-## Sin publicar
+## 5.2.0 — 2026-11-29 · Biblioteca local más rápida
 
 ### Rendimiento de biblioteca local
 
 - **Miniaturas persistentes:** las portadas de 96 px se guardan en `config/local_thumbnails.json`, separado del índice de metadatos y limitado en entradas y bytes. Se invalidan por archivo, sidecar, tamaño de miniatura o versión. Con 1.000 pistas y 12 portadas, la primera fila de `PlaylistDetailView` bajó de 4,61 s a 1,19 s en un banco Flet y la reapertura, a 0,38 s; el corpus sintético está en las notas del proyecto.
-- **Lectura nativa opcional:** `native/` compila con PyO3/Lofty una extensión que lee tags y portada incrustada en una sola apertura. `engine/native_audio.py` la carga si existe y Mutagen sigue como respaldo, ruta de escritura y fuente para WAV. En el mismo banco con 1.000 portadas distintas, la primera fila pasó de 4,84 s a 3,78 s. Los binarios la incluyen; el ZIP fuente trae el crate para compilarla con `scripts/build_native.py`.
+- **Lectura nativa opcional:** `native/` compila con PyO3/Lofty una extensión que lee tags y portada incrustada en una sola apertura. `engine/native_audio.py` la carga si existe y Mutagen sigue como respaldo, ruta de escritura y fuente para WAV. En el mismo banco con 1.000 portadas distintas, la primera fila pasó de 4,84 s a 3,78 s.
+- **Empaquetado:** los binarios de Linux y Windows incluyen la extensión en `_internal`; el ZIP fuente trae `native/` y `scripts/build_native.py`. La compilación ya no falla en consolas Windows cp1252.
 
 ## 5.1.0 — 2026-11-28 · Multilenguaje ES/EN y correcciones de UI
 
