@@ -59,11 +59,13 @@ import re
 import uuid
 import unicodedata
 import xml.etree.ElementTree as ET
+from hashlib import sha256
 from typing import Optional
 
 from core.models import Track
 from engine.normalizer import _PURGE_BRACKETS_RE as _NORMALIZER_BRACKETS_RE
-from engine.audio_metadata import read_audio_metadata
+from engine.audio_metadata import read_audio_metadata, track_cover_sidecar_path
+from engine.local_index import LOCAL_THUMBNAIL_PX
 
 # ══════════════════════════════════════════════════════════════════════
 # EXPRESIONES REGULARES PARA LIMPIEZA DE METADATOS LOCALES
@@ -450,7 +452,7 @@ def _coerce_local_entry(item: str | os.PathLike | tuple[str, str] | tuple[str, s
 _SIDECAR_COVER_NAMES = ("cover.jpg", "folder.jpg", "front.jpg")
 
 
-def _sidecar_data_uri(path: str, *, target_px: int = 96) -> str:
+def _sidecar_data_uri(path: str, *, target_px: int = LOCAL_THUMBNAIL_PX) -> str:
     """Lee un sidecar ``cover.jpg`` y lo devuelve como data URI (o ``""``)."""
     if not path:
         return ""
@@ -470,7 +472,9 @@ def _sidecar_data_uri(path: str, *, target_px: int = 96) -> str:
     return "data:image/jpeg;base64," + base64.b64encode(normalized).decode("ascii")
 
 
-def _extract_embedded_cover(path: str, *, target_px: int = 96) -> str:
+def _extract_embedded_cover(
+    path: str, *, target_px: int = LOCAL_THUMBNAIL_PX, recent_uris: dict[bytes, str] | None = None
+) -> str:
     """Portada incrustada como data URI, lista para ``ft.Image``.
 
     ``ft.Image`` acepta URL, asset, base64 o bytes, pero **no** rutas
@@ -486,11 +490,21 @@ def _extract_embedded_cover(path: str, *, target_px: int = 96) -> str:
     raw = read_cover(path)
     if not raw:
         return ""
+    if recent_uris is not None:
+        key = sha256(raw).digest()
+        if key in recent_uris:
+            return recent_uris[key]
     normalized = normalize_cover(raw, target_px=target_px)
     if not normalized:
         return ""
     import base64
-    return "data:image/jpeg;base64," + base64.b64encode(normalized).decode("ascii")
+    uri = "data:image/jpeg;base64," + base64.b64encode(normalized).decode("ascii")
+    if recent_uris is not None:
+        # Pistas del mismo álbum suelen traer exactamente el mismo JPEG.
+        if len(recent_uris) >= 32:
+            recent_uris.pop(next(iter(recent_uris)))
+        recent_uris[key] = uri
+    return uri
 
 
 def _folder_cover(folder: str) -> str:
@@ -548,6 +562,11 @@ def build_local_tracks(
     tracks = []
     sidecars: dict[str, str] = {}
     embedded: dict[str, str] = {}
+    recent_uris: dict[bytes, str] = {}
+
+    def embedded_thumbnail(path: str) -> str:
+        return _extract_embedded_cover(path, recent_uris=recent_uris)
+
     for item in pairs:
         artist, title, source_path = _coerce_local_entry(item)
         if not title.strip():
@@ -582,9 +601,13 @@ def build_local_tracks(
                 img_url = embedded.get(source_path, "")
                 if not img_url:
                     if index is not None:
-                        img_url = index.embedded_cover(source_path, _extract_embedded_cover)
+                        img_url = index.embedded_cover(
+                            source_path,
+                            embedded_thumbnail,
+                            sidecar=track_cover_sidecar_path(source_path),
+                        )
                     else:
-                        img_url = _extract_embedded_cover(source_path)
+                        img_url = embedded_thumbnail(source_path)
                     embedded[source_path] = img_url
 
         tracks.append(Track(

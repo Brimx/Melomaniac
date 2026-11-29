@@ -1591,7 +1591,7 @@ class PlaylistDetailView(ft.Container):
 
                     def _drop() -> None:
                         shared_index().drop(path)
-                        save_shared_index()
+                        save_shared_index(include_thumbnails=False)
 
                     await asyncio.to_thread(_drop)
                 except Exception:

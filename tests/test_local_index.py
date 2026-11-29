@@ -133,12 +133,96 @@ class CoverCacheTest(unittest.TestCase):
         self._tmp.cleanup()
 
     def test_embedded_cover_cached_in_memory(self) -> None:
+        audio = self.dir / "a.mp3"
+        audio.touch()
         calls: list[str] = []
         builder = lambda p: calls.append(p) or "data:image/jpeg;base64,AA=="  # noqa: E731
 
-        self.assertTrue(self.index.embedded_cover("/music/a.mp3", builder))
-        self.assertTrue(self.index.embedded_cover("/music/a.mp3", builder))
+        self.assertTrue(self.index.embedded_cover(str(audio), builder))
+        self.assertTrue(self.index.embedded_cover(str(audio), builder))
         self.assertEqual(len(calls), 1)
+
+    def test_scan_normalizes_identical_artwork_once(self) -> None:
+        paths = [self.dir / f"{number}.mp3" for number in range(3)]
+        for path in paths:
+            path.touch()
+        with (
+            mock.patch.object(parsers, "read_audio_metadata", return_value={}),
+            mock.patch("engine.audio_metadata.read_cover", side_effect=[b"cover", b"cover", b"other"]),
+            mock.patch("engine.covers.normalize_cover", side_effect=[b"normalized", b"other-normalized"]) as normalize,
+        ):
+            tracks = parsers.build_local_tracks(paths, index=self.index)
+        self.assertEqual(normalize.call_count, 2)
+        self.assertEqual(tracks[0].img_url, tracks[1].img_url)
+        self.assertNotEqual(tracks[1].img_url, tracks[2].img_url)
+
+    def test_persistent_thumbnail_invalidates_when_media_or_sidecar_changes(self) -> None:
+        audio = self.dir / "a.mp3"
+        sidecar = self.dir / "a.jpg"
+        audio.touch()
+        cache_path = self.dir / "thumbs.json"
+        uri = "data:image/jpeg;base64,AA=="
+        builder = mock.Mock(return_value=uri)
+        index = LocalIndex(self.index.path, thumbnail_path=cache_path)
+        self.assertEqual(index.embedded_cover(str(audio), builder, sidecar=str(sidecar)), uri)
+        self.assertTrue(index.save())
+        self.assertFalse(self.index.path.exists())
+
+        reopened = LocalIndex(self.index.path, thumbnail_path=cache_path)
+        self.assertEqual(reopened.embedded_cover(str(audio), builder, sidecar=str(sidecar)), uri)
+        self.assertEqual(builder.call_count, 1)
+        audio.write_bytes(b"edit")
+        reopened.embedded_cover(str(audio), builder, sidecar=str(sidecar))
+        self.assertEqual(builder.call_count, 2)
+        sidecar.touch()
+        reopened.embedded_cover(str(audio), builder, sidecar=str(sidecar))
+        self.assertEqual(builder.call_count, 3)
+        self.assertTrue(reopened.save())
+
+    def test_corrupt_thumbnail_cache_rebuilds(self) -> None:
+        audio = self.dir / "a.mp3"
+        audio.touch()
+        cache_path = self.dir / "thumbs.json"
+        cache_path.write_text("{", encoding="utf-8")
+        index = LocalIndex(self.index.path, thumbnail_path=cache_path)
+        uri = "data:image/jpeg;base64,AA=="
+        self.assertEqual(index.embedded_cover(str(audio), lambda _: uri), uri)
+        self.assertTrue(index.save())
+        reopened = LocalIndex(self.index.path, thumbnail_path=cache_path)
+        self.assertEqual(reopened.embedded_cover(str(audio), mock.Mock(side_effect=AssertionError)), uri)
+
+    def test_persistent_thumbnail_cache_respects_byte_limit(self) -> None:
+        cache_path = self.dir / "thumbs.json"
+        index = LocalIndex(self.index.path, thumbnail_path=cache_path)
+        uri = "data:image/jpeg;base64," + "A" * 96
+        for name in ("uno.mp3", "dos.mp3", "tres.mp3"):
+            audio = self.dir / name
+            audio.touch()
+            index.embedded_cover(str(audio), lambda _: uri)
+        with mock.patch("engine.local_index._DISK_COVER_BYTES_MAX", 280):
+            self.assertTrue(index.save())
+            self.assertLessEqual(cache_path.stat().st_size, 280)
+            reopened = LocalIndex(self.index.path, thumbnail_path=cache_path)
+            self.assertEqual(reopened.embedded_cover(str(audio), mock.Mock(side_effect=AssertionError)), uri)
+
+    def test_edit_invalidates_thumbnail_without_rewriting_cache_immediately(self) -> None:
+        audio = self.dir / "a.mp3"
+        audio.touch()
+        cache_path = self.dir / "thumbs.json"
+        uri = "data:image/jpeg;base64,AA=="
+        index = LocalIndex(self.index.path, thumbnail_path=cache_path)
+        index.remember(str(audio), {"title": "original"})
+        index.embedded_cover(str(audio), lambda _: uri)
+        self.assertTrue(index.save())
+        original_cache = cache_path.read_bytes()
+
+        reopened = LocalIndex(self.index.path, thumbnail_path=cache_path)
+        reopened.drop(str(audio))
+        self.assertTrue(reopened.save(include_thumbnails=False))
+        self.assertEqual(cache_path.read_bytes(), original_cache)
+        self.assertIsNone(reopened.metadata_for(str(audio)))
+        self.assertTrue(reopened.save())
+        self.assertEqual(cache_path.read_text(encoding="ascii"), "{}")
 
     def test_folder_cover_invalidated_by_sidecar_mtime(self) -> None:
         sidecar = self.dir / "cover.jpg"
@@ -166,7 +250,11 @@ class ScanFolderAsyncTest(unittest.IsolatedAsyncioTestCase):
             d = Path(tmp)
             audio = d / "Artist - Song.mp3"
             audio.write_bytes(b"x" * 64)
-            with mock.patch.object(parsers, "read_audio_metadata", return_value={"title": "Song", "artist": "Artist"}):
+            index = LocalIndex(d / "index.json")
+            with (
+                mock.patch("services.local_index.shared_index", return_value=index),
+                mock.patch.object(parsers, "read_audio_metadata", return_value={"title": "Song", "artist": "Artist"}),
+            ):
                 tracks = await scan_folder_async(str(d))
             self.assertIsInstance(tracks, list)
             self.assertEqual(len(tracks), 1)

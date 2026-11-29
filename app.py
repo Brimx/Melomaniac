@@ -405,12 +405,11 @@ async def main(page: ft.Page) -> None:
             import gc
             gc.collect()
             
-            # Índice de audio local: solo se escriben los archivos que se
-            # leyeron en esta sesión, así que el guardado es barato.
+            # Guardar el índice y las miniaturas sin bloquear el loop de UI.
             try:
                 library_state = getattr(app_inst, "library_state", None)
                 if library_state is not None:
-                    library_state.forget_local_index()
+                    await asyncio.to_thread(library_state.forget_local_index)
             except Exception:  # pylint: disable=broad-exception-caught
                 pass
 

@@ -667,7 +667,7 @@ class ConfigView(ft.Container):
 
     @staticmethod
     def _probe_data_stats() -> dict[str, str]:
-        from services.local_index import LOCAL_INDEX_JSON
+        from services.local_index import LOCAL_INDEX_JSON, LOCAL_THUMBNAILS_JSON
 
         def _fmt_bytes(num: int) -> str:
             if num < 1024:
@@ -695,8 +695,10 @@ class ConfigView(ft.Container):
         if LOCAL_INDEX_JSON.is_file():
             try:
                 sz = LOCAL_INDEX_JSON.stat().st_size
+                if LOCAL_THUMBNAILS_JSON.is_file():
+                    sz += LOCAL_THUMBNAILS_JSON.stat().st_size
                 raw = json.loads(LOCAL_INDEX_JSON.read_text(encoding="utf-8"))
-                entries = raw.get("entries", raw) if isinstance(raw, dict) else {}
+                entries = raw.get("files", raw.get("entries", raw)) if isinstance(raw, dict) else {}
                 n = len(entries) if isinstance(entries, dict) else 0
                 idx_txt = tn(
                     "config.data.local_index.stats.one",
@@ -1336,10 +1338,11 @@ class ConfigView(ft.Container):
         safe_update(self)
 
         def _reset_file() -> None:
-            try:
-                svc_idx.LOCAL_INDEX_JSON.unlink(missing_ok=True)
-            except OSError:
-                pass
+            for path in (svc_idx.LOCAL_INDEX_JSON, svc_idx.LOCAL_THUMBNAILS_JSON):
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    pass
             svc_idx._index = None
 
         try:

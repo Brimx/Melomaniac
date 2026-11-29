@@ -12,10 +12,8 @@ Qué se persiste:
     - Portada de carpeta (sidecar ``cover.jpg``/``folder.jpg``/``front.jpg``),
       que es una por carpeta y por eso no infla el archivo.
 
-Qué solo vive en memoria: la portada incrustada de cada archivo, que puede
-pesar decenas de KB y multiplicarse por cientos. Se cachea en un dict acotado
-para que reabrir la misma playlist en la sesión no vuelva a decodificarla,
-pero no se escribe a disco.
+Las miniaturas por pista usan una caché acotada, opcionalmente persistida
+en un archivo separado del índice de metadatos.
 """
 
 from __future__ import annotations
@@ -23,13 +21,20 @@ from __future__ import annotations
 import json
 import os
 import threading
+from contextlib import suppress
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Any, Optional
 
 INDEX_VERSION = 1
+LOCAL_THUMBNAIL_PX = 96
 
 # Tope del caché en memoria de portadas incrustadas: ~2000 pistas visibles.
 _COVER_CACHE_MAX = 2000
+_DISK_COVER_CACHE_MAX = 5000
+_DISK_COVER_BYTES_MAX = 16 * 1024 * 1024
+_THUMBNAIL_PREFIX = "data:image/jpeg;base64,"
+_THUMBNAIL_VERSION = 1
 
 
 class LocalIndex:
@@ -40,12 +45,17 @@ class LocalIndex:
             que exista al construir.
     """
 
-    def __init__(self, path: Path | str) -> None:
+    def __init__(self, path: Path | str, *, thumbnail_path: Path | str | None = None) -> None:
         self.path = Path(path)
+        self._thumbnail_path = Path(thumbnail_path) if thumbnail_path is not None else None
         self._lock = threading.RLock()
         self._files: dict[str, dict[str, Any]] = {}
         self._folder_covers: dict[str, dict[str, Any]] = {}
-        self._cover_cache: dict[str, str] = {}
+        self._cover_cache: dict[str, list] = {}
+        self._cover_bytes = 0
+        self._covers_loaded = False
+        self._covers_dirty = False
+        self._invalidated_covers: set[str] = set()
         self._dirty = False
         self.load()
 
@@ -78,11 +88,12 @@ class LocalIndex:
                     if isinstance(v, dict) and isinstance(v.get("uri"), str)
                 }
 
-    def save(self, *, force: bool = False) -> bool:
+    def save(self, *, force: bool = False, include_thumbnails: bool = True) -> bool:
         """Escritura atómica. ``force`` guarda aunque no haya cambios."""
+        covers_saved = self._save_thumbnails() if include_thumbnails else False
         with self._lock:
             if not self._dirty and not force:
-                return False
+                return covers_saved
             payload = {
                 "version": INDEX_VERSION,
                 "files": dict(self._files),
@@ -160,32 +171,114 @@ class LocalIndex:
         current = self._stat(sidecar)
         if current is None:
             return ""
-        entry = self._folder_covers.get(key)
-        if entry and (entry.get("mtime"), entry.get("size")) == current:
+        with self._lock:
+            entry = self._folder_covers.get(key)
+        if entry and entry.get("path") == sidecar and (entry.get("mtime"), entry.get("size")) == current:
             return str(entry.get("uri") or "")
         uri = uri_builder(sidecar)
         if not uri:
             return ""
-        self._folder_covers[key] = {
-            "mtime": current[0], "size": current[1], "uri": uri,
-        }
-        self._dirty = True
+        with self._lock:
+            self._folder_covers[key] = {
+                "path": sidecar, "mtime": current[0], "size": current[1], "uri": uri,
+            }
+            self._dirty = True
         return uri
 
-    def embedded_cover(self, audio_path: str, builder) -> str:
-        """Portada incrustada: caché en memoria por sesión, nunca en disco."""
+    def _load_thumbnails(self) -> None:
+        if self._covers_loaded:
+            return
+        self._covers_loaded = True
+        path = self._thumbnail_path
+        if path is None:
+            return
+        try:
+            with path.open("rb") as file:
+                raw = file.read(_DISK_COVER_BYTES_MAX + 1)
+            if len(raw) > _DISK_COVER_BYTES_MAX:
+                return
+            entries = json.loads(raw)
+            if isinstance(entries, dict):
+                self._cover_cache = {
+                    key: entry for key, entry in list(entries.items())[-_DISK_COVER_CACHE_MAX:]
+                    if isinstance(entry, list) and len(entry) == 2
+                    and isinstance(entry[1], str) and entry[1].startswith(_THUMBNAIL_PREFIX)
+                }
+                self._cover_bytes = sum(len(entry[1]) for entry in self._cover_cache.values())
+                for key in self._invalidated_covers:
+                    self._remove_thumbnail(key)
+        except (OSError, ValueError):
+            pass
+        finally:
+            self._invalidated_covers.clear()
+
+    def _save_thumbnails(self) -> bool:
+        path = self._thumbnail_path
+        with self._lock:
+            if self._invalidated_covers:
+                self._load_thumbnails()
+            if path is None or not self._covers_dirty:
+                return False
+            # Las ausencias pueden ser errores de lectura transitorios.
+            entries = []
+            size = 2
+            for key in reversed(self._cover_cache):
+                entry = self._cover_cache[key]
+                if not entry[1]:
+                    continue
+                record = f"{json.dumps(key)}:{json.dumps(entry, separators=(',', ':'))}"
+                size += len(record) + 1
+                if size > _DISK_COVER_BYTES_MAX:
+                    break
+                entries.append(record)
+            tmp = None
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with NamedTemporaryFile(dir=path.parent, delete=False) as file:
+                    tmp = Path(file.name)
+                    file.write(("{" + ",".join(reversed(entries)) + "}").encode("ascii"))
+                os.replace(tmp, path)
+            except OSError:
+                if tmp is not None:
+                    with suppress(OSError):
+                        tmp.unlink(missing_ok=True)
+                return False
+            self._covers_dirty = False
+            return True
+
+    def _remove_thumbnail(self, key: str) -> None:
+        entry = self._cover_cache.pop(key, None)
+        if entry is not None:
+            self._cover_bytes -= len(entry[1])
+            self._covers_dirty = True
+
+    def embedded_cover(self, audio_path: str, builder, *, sidecar: str = "") -> str:
+        """Reutiliza solo miniaturas del mismo archivo y sidecar sin cambios."""
         if not audio_path:
             return ""
         key = os.path.abspath(audio_path)
-        cached = self._cover_cache.get(key)
-        if cached is not None:
-            return cached
+        audio_stat = self._stat(key)
+        if audio_stat is None:
+            return ""
+        sidecar_stat = self._stat(sidecar) if sidecar else None
+        signature = [
+            _THUMBNAIL_VERSION, LOCAL_THUMBNAIL_PX,
+            *audio_stat, sidecar, list(sidecar_stat) if sidecar_stat else None,
+        ]
+        with self._lock:
+            self._load_thumbnails()
+            entry = self._cover_cache.get(key)
+            if entry is not None and entry[0] == signature:
+                return entry[1]
         uri = builder(key)
-        if len(self._cover_cache) >= _COVER_CACHE_MAX:
-            # Descarta la mitad más antigua: dict conserva orden de inserción.
-            for old in list(self._cover_cache)[: _COVER_CACHE_MAX // 2]:
-                self._cover_cache.pop(old, None)
-        self._cover_cache[key] = uri
+        with self._lock:
+            limit = _DISK_COVER_CACHE_MAX if self._thumbnail_path is not None else _COVER_CACHE_MAX
+            self._remove_thumbnail(key)
+            self._cover_cache[key] = [signature, uri]
+            self._cover_bytes += len(uri)
+            while len(self._cover_cache) > limit or self._cover_bytes > _DISK_COVER_BYTES_MAX:
+                self._remove_thumbnail(next(iter(self._cover_cache)))
+            self._covers_dirty = True
         return uri
 
     # ── mantenimiento ─────────────────────────────────────────────────
@@ -205,7 +298,11 @@ class LocalIndex:
             ]
             for path in dead:
                 self._files.pop(path, None)
-                self._cover_cache.pop(path, None)
+            for path in tuple(self._cover_cache):
+                if (path == root or path.startswith(prefix)) and path not in live_paths:
+                    self._remove_thumbnail(path)
+            if not self._covers_loaded and self._thumbnail_path is not None:
+                self._invalidated_covers.update(dead)
             if dead:
                 self._dirty = True
 
@@ -213,6 +310,8 @@ class LocalIndex:
         """Olvida un archivo concreto (por ejemplo, borrado o reemplazado)."""
         key = os.path.abspath(audio_path)
         with self._lock:
+            if not self._covers_loaded and self._thumbnail_path is not None:
+                self._invalidated_covers.add(key)
             if self._files.pop(key, None) is not None:
                 self._dirty = True
-            self._cover_cache.pop(key, None)
+            self._remove_thumbnail(key)

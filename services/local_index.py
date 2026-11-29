@@ -20,6 +20,7 @@ from engine.parsers import list_audio_files, scan_audio_folder
 from services.authentication import CONFIG_DIR
 
 LOCAL_INDEX_JSON = CONFIG_DIR / "local_index.json"
+LOCAL_THUMBNAILS_JSON = CONFIG_DIR / "local_thumbnails.json"
 
 # Una carpeta con más archivos que esto se escanea en segundo plano: leer
 # Mutagen de todo el árbol antes de pintar la primera fila se siente roto.
@@ -32,13 +33,13 @@ def shared_index() -> LocalIndex:
     """``LocalIndex`` perezoso y único por proceso."""
     global _index
     if _index is None:
-        _index = LocalIndex(LOCAL_INDEX_JSON)
+        _index = LocalIndex(LOCAL_INDEX_JSON, thumbnail_path=LOCAL_THUMBNAILS_JSON)
     return _index
 
 
-def save_shared_index() -> bool:
+def save_shared_index(*, include_thumbnails: bool = True) -> bool:
     """Persiste el índice compartido; ``False`` si no había nada nuevo."""
-    return shared_index().save()
+    return shared_index().save(include_thumbnails=include_thumbnails)
 
 
 def quick_count(folder: str, *, limit: int = SYNC_SCAN_LIMIT) -> int:
