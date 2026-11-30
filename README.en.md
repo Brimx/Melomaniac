@@ -36,7 +36,7 @@ Desktop application to **transfer playlists between YouTube Music, Apple Music, 
   <img src="assets/screenshots/demo.gif" alt="Melomaniac demo: transfer and matching" width="720" />
 </p>
 
-*Transfer, matching and organization in 14 s. The full video is on [the website](https://melomaniac-music.vercel.app/?lang=en).*
+*Transfer, matching and organization in 14 s. More screenshots and clips on [the website](https://melomaniac-music.vercel.app/?lang=en).*
 
 ---
 
