@@ -30,7 +30,7 @@
 
 <br />
 
-Desktop application to **transfer playlists between YouTube Music, Apple Music, and Spotify**, manage local music files, download audio for personal use, and play it in the app.
+Desktop application to **transfer playlists between YouTube Music, Apple Music, and Spotify**, organize your library, and play it. You can also save audio for personal use.
 
 ---
 
@@ -43,10 +43,10 @@ Desktop application to **transfer playlists between YouTube Music, Apple Music, 
 - 🏠 **Home and Library** — Quick actions, playback resume, recent playlists, persistent favorites, search, and filters. Playlist cards show total duration when available. Brings together synced playlists, local folders, downloads, and imported manifests without audio.
 - 🔎 **Search and playlist management** — Find songs, albums, and artists in a dedicated view; merge sources, add tracks to playlists, transfer, and export from Management or the Library.
 - 🎵 **Integrated player** — Global player bar, reorderable queue, shuffle/repeat, synchronized lyrics, MPRIS on Linux, and a Now Playing scene. Plays local files and streams supported tracks without downloading or using FFmpeg. Includes crossfade, resume of the last local track, and a decorative player-bar animation.
-- ⬇️ **Downloads (personal use)** — Save audio with `yt-dlp` in MP3, M4A, Opus, FLAC, or WAV, with metadata, 800 px artwork, pause and resume of the track in progress, a queue grouped by playlist, a completed section, and a saved option to skip existing files. Requires `ffmpeg`.
 - ✏️ **Metadata and lyrics** — Edit tags, artwork, and lyrics (plain text or LRC) for local files from a track’s Library menu. You can look up lyrics on LRCLIB and save synced lyrics in `.lrc`, depending on format and settings.
-- 🔎 **Results panel** — When a batch finishes you see what was downloaded, what already existed, what failed, and what was missing; you can re-search the track on YouTube, pick another candidate, or retry in another format.
 - 🛠️ **Organization and export** — List/Dual/Preview views, sorting and grouping by artist, album, or date, manual splits into 2–5 blocks, and export to `TXT`, `CSV`, `M3U/M3U8`, or `XSPF`.
+- ⬇️ **Downloads (personal use)** — Save audio with `yt-dlp` in MP3, M4A, Opus, FLAC, or WAV, with metadata, 800 px artwork, pause and resume of the track in progress, a queue grouped by playlist, a completed section, and a saved option to skip existing files. Requires `ffmpeg`.
+- 🔎 **Results panel** — When a batch finishes you see what was downloaded, what already existed, what failed, and what was missing; you can re-search the track on YouTube, pick another candidate, or retry in another format.
 - 🌐 **Browser session** — In most cases there is nothing to configure: it detects your active Firefox/Chromium session in memory. Manual credentials are available through the built-in wizard.
 - 🖥️ **Appearance and accessibility** — Six dark themes and the light Washi theme, with live switching, independent UI and text scaling, enhanced focus, and reduced motion.
 - 🌍 **Spanish and English** — Choose your interface language in **Settings → Appearance** and restart to apply it.

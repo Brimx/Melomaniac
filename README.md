@@ -30,7 +30,7 @@
 
 <br />
 
-Aplicación de escritorio para **transferir playlists entre YouTube Music, Apple Music y Spotify**, gestionar archivos locales de música, descargar audio para uso personal y reproducirlo en la propia app.
+Aplicación de escritorio para **transferir playlists entre YouTube Music, Apple Music y Spotify**, organizar tu biblioteca y reproducirla. También puedes guardar audio para uso personal.
 
 ---
 
@@ -43,10 +43,10 @@ Aplicación de escritorio para **transferir playlists entre YouTube Music, Apple
 - 🏠 **Inicio y Biblioteca** — Accesos rápidos, reanudación de reproducción, playlists recientes, favoritos persistentes, búsqueda y filtros. Las tarjetas muestran la duración total cuando está disponible. Reúne playlists sincronizadas, carpetas locales, descargas y manifiestos importados sin audio.
 - 🔎 **Buscar y Gestión** — Busca canciones, álbumes y artistas en la vista dedicada; fusiona fuentes, añade pistas a playlists, transfiere y exporta desde Gestión o la Biblioteca.
 - 🎵 **Reproductor integrado** — Barra global, cola reordenable, shuffle/repeat, letras sincronizadas, MPRIS en Linux y escena Reproduciendo. Reproduce archivos locales y pistas remotas compatibles sin descargarlas ni usar FFmpeg. Incluye crossfade, reanudación de la última pista local y animación decorativa en la barra.
-- ⬇️ **Descargas (uso personal)** — Guarda audio con `yt-dlp` en MP3, M4A, Opus, FLAC o WAV, con metadatos, carátula a 800 px, pausa y reanudación de la pista en curso, cola agrupada por playlist, sección de completadas y opción persistente para omitir archivos existentes. Requiere `ffmpeg`.
 - ✏️ **Metadatos y letras** — Edita etiquetas, portada y letra (texto o LRC) de archivos locales desde el menú de una pista en Biblioteca. Puedes buscar letras en LRCLIB y guardar las sincronizadas en `.lrc`, según el formato y los ajustes.
-- 🔎 **Panel de resultados** — Al terminar una descarga ves qué se descargó, qué ya existía, qué falló y qué faltó; puedes rebuscar la pista en YouTube, elegir otro candidato o reintentar en otro formato.
 - 🛠️ **Organización y exportación** — Vistas Lista/Doble/Preview, ordenación y agrupación por artista, álbum o fecha, división manual en 2–5 bloques y exportación a `TXT`, `CSV`, `M3U/M3U8` o `XSPF`.
+- ⬇️ **Descargas (uso personal)** — Guarda audio con `yt-dlp` en MP3, M4A, Opus, FLAC o WAV, con metadatos, carátula a 800 px, pausa y reanudación de la pista en curso, cola agrupada por playlist, sección de completadas y opción persistente para omitir archivos existentes. Requiere `ffmpeg`.
+- 🔎 **Panel de resultados** — Al terminar una descarga ves qué se descargó, qué ya existía, qué falló y qué faltó; puedes rebuscar la pista en YouTube, elegir otro candidato o reintentar en otro formato.
 - 🌐 **Sesión desde el navegador** — En la mayoría de los casos no hay nada que configurar: detecta tu sesión activa de Firefox/Chromium en memoria. Credenciales manuales disponibles vía asistente integrado.
 - 🖥️ **Apariencia y accesibilidad** — Seis temas oscuros y Washi claro, con aplicación en vivo, escala de interfaz y texto por separado, foco reforzado y movimiento reducido.
 - 🌍 **Español e inglés** — Elige el idioma de la interfaz en **Config → Apariencia** y reinicia para aplicarlo.
