@@ -32,6 +32,12 @@
 
 Desktop application to **transfer playlists between YouTube Music, Apple Music, and Spotify**, organize your library, and play it. You can also save audio for personal use.
 
+<p align="center">
+  <img src="assets/screenshots/demo.gif" alt="Melomaniac demo: transfer and matching" width="720" />
+</p>
+
+*Transfer, matching and organization in 14 s. The full video is on [the website](https://melomaniac-music.vercel.app/?lang=en).*
+
 ---
 
 **What's new in 5.2.0:** the local library reuses saved thumbnails and reads tags and artwork faster on supported files. See the [release notes](RELEASE_NOTES.md#v520--biblioteca-local-más-rápida-2026-11-29).
