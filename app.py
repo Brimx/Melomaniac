@@ -13,7 +13,12 @@ La versión se define en `core.config.APP_VERSION`.
 import asyncio
 import os
 import sys
+import time
 from pathlib import Path
+
+# Punto de referencia para medir el arranque completo (imports + UI) cuando
+# MELOMANIAC_STARTUP_LOG=1. No altera el comportamiento normal.
+_PROCESS_T0 = time.perf_counter()
 
 # El flavor "light" del cliente de escritorio no incluye el plugin de audio de
 # flet_audio, así que el reproductor queda mudo sin ningún error visible.
@@ -36,7 +41,6 @@ from services.api_service import MusicApiService
 from services import settings_store
 from services.authentication import ensure_config_dir, load_runtime_env
 from services.circuit_breaker import CircuitBreaker
-from ui.setup.auth_manager import AuthManager
 from ui.theme.fonts import FONT_TEXT, build_font_registry
 from ui.shell.main_ui import PlaylistManagerUI
 from ui.theme.tokens import BG_LIST
@@ -202,6 +206,8 @@ async def main(page: ft.Page) -> None:
                     ui._module_stack.controls[1] = ui._panel_biblioteca
         except Exception:
             pass
+        from ui.setup.auth_manager import AuthManager
+
         auth_manager = AuthManager(page, service, state)
 
         # ──────────────────────────────────────────────────────────────
@@ -259,6 +265,12 @@ async def main(page: ft.Page) -> None:
         ui.on_show_welcome = show_onboarding
         if not settings_store.get_onboarding_done():
             show_onboarding()
+
+        if os.environ.get("MELOMANIAC_STARTUP_LOG") == "1":
+            print(
+                f"[STARTUP] UI lista en {time.perf_counter() - _PROCESS_T0:.2f}s",
+                flush=True,
+            )
 
         async def _startup() -> None:
             """

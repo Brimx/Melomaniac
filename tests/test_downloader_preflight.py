@@ -14,7 +14,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from engine import downloader
+from engine import download_paths, downloader
 from engine.downloader import DOWNLOAD_ERROR_NO_FFMPEG
 from engine.parsers import build_local_tracks
 
@@ -22,23 +22,23 @@ from engine.parsers import build_local_tracks
 class FfmpegAvailableTest(unittest.TestCase):
     def setUp(self) -> None:
         # La detección se cachea por proceso; se aísla en cada prueba.
-        self._original = downloader._ffmpeg_path_cache
-        downloader._ffmpeg_path_cache = False
+        self._original = download_paths._ffmpeg_path_cache
+        download_paths._ffmpeg_path_cache = False
 
     def tearDown(self) -> None:
-        downloader._ffmpeg_path_cache = self._original
+        download_paths._ffmpeg_path_cache = self._original
 
     def test_detects_ffmpeg_on_path(self) -> None:
-        with mock.patch.object(downloader.shutil, "which", return_value="/usr/bin/ffmpeg"):
+        with mock.patch.object(download_paths.shutil, "which", return_value="/usr/bin/ffmpeg"):
             self.assertTrue(downloader.ffmpeg_available())
 
     def test_missing_ffmpeg_returns_false(self) -> None:
-        with mock.patch.object(downloader.shutil, "which", return_value=None):
+        with mock.patch.object(download_paths.shutil, "which", return_value=None):
             self.assertFalse(downloader.ffmpeg_available())
 
     def test_result_is_cached(self) -> None:
         with mock.patch.object(
-            downloader.shutil, "which", return_value="/usr/bin/ffmpeg"
+            download_paths.shutil, "which", return_value="/usr/bin/ffmpeg"
         ) as which:
             downloader.ffmpeg_available()
             downloader.ffmpeg_available()
@@ -47,11 +47,11 @@ class FfmpegAvailableTest(unittest.TestCase):
 
 class DownloadWithoutFfmpegTest(unittest.TestCase):
     def setUp(self) -> None:
-        self._original = downloader._ffmpeg_path_cache
-        downloader._ffmpeg_path_cache = None  # simula ausencia sin tocar PATH
+        self._original = download_paths._ffmpeg_path_cache
+        download_paths._ffmpeg_path_cache = None  # simula ausencia sin tocar PATH
 
     def tearDown(self) -> None:
-        downloader._ffmpeg_path_cache = self._original
+        download_paths._ffmpeg_path_cache = self._original
 
     def test_returns_stable_error_code(self) -> None:
         with mock.patch.object(downloader, "search_video_id") as search:
@@ -69,13 +69,13 @@ class SkipExistingTest(unittest.TestCase):
     def setUp(self) -> None:
         import tempfile
 
-        self._original = downloader._ffmpeg_path_cache
-        downloader._ffmpeg_path_cache = "/usr/bin/ffmpeg"  # preflight pasa
+        self._original = download_paths._ffmpeg_path_cache
+        download_paths._ffmpeg_path_cache = "/usr/bin/ffmpeg"  # preflight pasa
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self.tmp.name)
 
     def tearDown(self) -> None:
-        downloader._ffmpeg_path_cache = self._original
+        download_paths._ffmpeg_path_cache = self._original
         self.tmp.cleanup()
 
     def _track(self):

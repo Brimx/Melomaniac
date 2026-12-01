@@ -63,6 +63,11 @@ from core.config import (
     YTDLP_FORMAT_SELECTOR,
 )
 from engine.download_cookies import _apply_cookie_jar, _load_cookie_jar
+from engine.download_paths import (
+    ffmpeg_available,
+    open_in_file_manager,
+    resolve_download_dir,
+)
 from engine.download_search import (
     MAX_VIDEO_DURATION_S,
     _probe_video_info,
@@ -101,23 +106,6 @@ class DownloadPaused(Exception):
     """
 # Código de éxito con matiz: el archivo ya existía y se conservó tal cual.
 DOWNLOAD_SKIPPED = "SKIPPED"
-
-_ffmpeg_path_cache: str | None | bool = False
-
-
-def ffmpeg_available() -> bool:
-    """Indica si ``ffmpeg`` está en ``PATH``. El resultado se cachea.
-
-    ``yt-dlp`` resuelve el binario una sola vez por proceso, así que
-    comprobarlo en cada pista cuesta poco, pero cachearlo evita llamadas
-    repetidas a ``shutil.which`` en una cola de cientos de pistas. La
-    caché es por proceso: no cambia si el usuario instala FFmpeg sin
-    reiniciar.
-    """
-    global _ffmpeg_path_cache
-    if _ffmpeg_path_cache is False:
-        _ffmpeg_path_cache = shutil.which("ffmpeg")
-    return bool(_ffmpeg_path_cache)
 
 
 _ILLEGAL_CHARS = re.compile(r'[\\/:*?"<>|]')
@@ -229,57 +217,6 @@ def read_playlist_manifest(folder: Path | str) -> dict[str, Any]:
     except (OSError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}
-
-
-def resolve_download_dir(preferred: Path | str | None = None, *, create: bool = True) -> Path:
-    """Devuelve el directorio de caché de audio, creándolo si no existe.
-
-    Sigue la misma resolución que ``engine.exporters``: prefiere
-    ``~/Documentos/Melomaniac/Descargas`` y cae a ``./downloads`` cuando
-    ``~/Documentos`` no existe (entornos portables).
-
-    Args:
-        preferred: Ruta preferida (directorio o archivo). Vacío usa el default.
-        create: Si False solo calcula la ruta; no toca el disco. La UI lo usa
-            para mostrar el destino sin crear carpetas vacías al arrancar.
-    """
-    if preferred:
-        target = Path(preferred).expanduser()
-        if target.suffix:
-            # Es un archivo: el directorio es su padre.
-            target = target.parent
-    else:
-        preferred_dir = Path.home() / "Documentos" / "Melomaniac" / "Descargas"
-        target = (
-            preferred_dir
-            if preferred_dir.parent.exists()
-            else Path.cwd() / "downloads"
-        )
-    if create:
-        target.mkdir(parents=True, exist_ok=True)
-    return target
-
-
-def open_in_file_manager(path: Path | str) -> bool:
-    """Abre una carpeta en el explorador del sistema. Devuelve False si falla."""
-    import subprocess
-    import sys
-
-    target = Path(path).expanduser()
-    if target.is_file():
-        target = target.parent
-    try:
-        if not target.is_dir():
-            return False
-        if sys.platform.startswith("win"):
-            os.startfile(str(target))  # type: ignore[attr-defined]
-        elif sys.platform == "darwin":
-            subprocess.Popen(["open", str(target)])
-        else:
-            subprocess.Popen(["xdg-open", str(target)])
-        return True
-    except OSError:
-        return False
 
 
 def sanitize_filename(name: str, fallback: str = "audio") -> str:

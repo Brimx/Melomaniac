@@ -11,7 +11,7 @@ import flet as ft
 from core.i18n import t
 from core.models import Track
 from core.playback import is_streamable_track
-from engine.downloader import open_in_file_manager
+from engine.download_paths import open_in_file_manager
 from services import settings_store
 from ui.components.context_menu import ContextMenuAction, build_context_menu_button, wrap_with_context_menu
 from ui.components.song_row import ITEM_H, _thumb_content_for

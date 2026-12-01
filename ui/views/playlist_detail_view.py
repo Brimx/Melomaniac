@@ -21,7 +21,7 @@ from core.i18n import t, tn
 from core.library_models import PlaylistSummary
 from core.models import Track, TransferState, filter_tracks
 from core.playback import is_streamable_track
-from engine.downloader import open_in_file_manager
+from engine.download_paths import open_in_file_manager
 from services import settings_store
 from ui.views.download_recovery import (
     candidate_to_recovery,

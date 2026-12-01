@@ -25,7 +25,7 @@ import flet as ft
 from core.config import AUDIO_FORMATS, DEFAULT_AUDIO_FORMAT
 from core.i18n import t, tn
 from core.models import Track, TransferState
-from engine.downloader import ffmpeg_available, open_in_file_manager, resolve_download_dir
+from engine.download_paths import ffmpeg_available, open_in_file_manager, resolve_download_dir
 from engine.parsers import list_audio_files
 from services import settings_store
 from ui.theme.fonts import (

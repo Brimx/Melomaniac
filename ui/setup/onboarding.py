@@ -634,7 +634,7 @@ class OnboardingView(ft.Container):
 
     @staticmethod
     def download_dir() -> str:
-        from engine.downloader import resolve_download_dir
+        from engine.download_paths import resolve_download_dir
         try:
             return str(resolve_download_dir(settings_store.get_download_dir() or None, create=False))
         except Exception:
