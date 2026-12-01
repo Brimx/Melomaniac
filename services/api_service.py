@@ -345,7 +345,7 @@ class MusicApiService:
         (sincronización de Biblioteca) y actualiza la copia en disco.
         Una URL de catálogo de Apple Music identifica también el país.
         """
-        client = self._require_client(platform)
+        client = await asyncio.to_thread(self._require_client, platform)
         storefront = apple_playlist_storefront(playlist_id) if platform == "Apple Music" else None
         playlist_id = normalize_playlist_id(platform, playlist_id)
         if not playlist_id:
@@ -400,7 +400,7 @@ class MusicApiService:
     # ── Biblioteca: listado de playlists (solo metadatos) ───────────────
 
     async def list_library_playlists(self, platform: str) -> list[PlaylistSummary]:
-        client = self._require_client(platform)
+        client = await asyncio.to_thread(self._require_client, platform)
         self._cb[platform].check_or_raise()
         return await asyncio.to_thread(client.list_library)
 
@@ -416,7 +416,7 @@ class MusicApiService:
         local_is_explicit: bool = False,
         local_isrc: str | None = None,
     ) -> SearchResult:
-        client = self._clients.get(platform)
+        client = await asyncio.to_thread(self._clients.get, platform)
         if client is None:
             return SearchResult(None, False)
         ct, ca = clean_metadata(name, artist)
@@ -474,7 +474,7 @@ class MusicApiService:
         limit: int = 20,
     ) -> list[dict]:
         """Busca canciones, álbumes o artistas en el catálogo de ``platform``."""
-        client = self._require_client(platform)
+        client = await asyncio.to_thread(self._require_client, platform)
         kind_norm = (kind or "").strip().lower()
         if kind_norm not in self.CATALOG_KINDS:
             raise ValueError(f"Unsupported catalog kind: {kind}")
@@ -495,7 +495,7 @@ class MusicApiService:
         album_id: str,
     ) -> tuple[PlaylistMeta, list[Track]]:
         """Carga los metadatos y pistas de un álbum desde ``platform``."""
-        client = self._require_client(platform)
+        client = await asyncio.to_thread(self._require_client, platform)
         self._cb[platform].check_or_raise()
         normalized = self._normalize_catalog_id(platform, album_id, "album")
         if not normalized:
@@ -505,7 +505,7 @@ class MusicApiService:
 
     async def fetch_artist_overview(self, platform: str, artist_id: str) -> dict:
         """Carga perfil, canciones destacadas y álbumes de un artista."""
-        client = self._require_client(platform)
+        client = await asyncio.to_thread(self._require_client, platform)
         self._cb[platform].check_or_raise()
         normalized = self._normalize_catalog_id(platform, artist_id, "artist")
         if not normalized:
@@ -519,7 +519,7 @@ class MusicApiService:
         query = (query or "").strip()
         if not query:
             return []
-        client = self._clients.get(platform)
+        client = await asyncio.to_thread(self._clients.get, platform)
         if client is None:
             return []
         self._cb[platform].check_or_raise()
@@ -619,7 +619,7 @@ class MusicApiService:
 
     async def create_playlist(self, platform: str, title: str, track_ids: list[str],
                               description: str = "") -> tuple[bool, str, int, list[str]]:
-        client = self._clients.get(platform)
+        client = await asyncio.to_thread(self._clients.get, platform)
         if client is None:
             return False, "Platform not supported", 0, []
         self._cb[platform].check_or_raise()
@@ -628,7 +628,7 @@ class MusicApiService:
     async def add_track(self, platform: str, playlist_id: str,
                         track_id: str) -> tuple[bool, str]:
         """Inserta una sola canción en una playlist ya creada."""
-        client = self._clients.get(platform)
+        client = await asyncio.to_thread(self._clients.get, platform)
         if client is None:
             return False, "Platform not supported"
         self._cb[platform].check_or_raise()
@@ -644,7 +644,7 @@ class MusicApiService:
         tracks: list[Track],
     ) -> int:
         """Inserta un lote de pistas en una playlist existente de ``platform``."""
-        client = self._require_client(platform)
+        client = await asyncio.to_thread(self._require_client, platform)
         self._cb[platform].check_or_raise()
         playlist_id = normalize_playlist_id(platform, playlist_id)
         if not playlist_id:
@@ -692,7 +692,7 @@ class MusicApiService:
 
     # ── Playlist Deletion (reemplazar) §11 ───────────────────────────────
     async def delete_playlist(self, platform: str, playlist_id: str) -> tuple[bool, str]:
-        client = self._clients.get(platform)
+        client = await asyncio.to_thread(self._clients.get, platform)
         if client is None:
             return False, "Platform not supported"
         self._cb[platform].check_or_raise()
