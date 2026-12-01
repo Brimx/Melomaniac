@@ -51,9 +51,11 @@ Fecha: 2026
 from __future__ import annotations
 
 import asyncio
+from collections import UserDict
 from functools import partial
 import json
 import os
+from threading import Lock
 from typing import Callable, Optional
 
 import httpx
@@ -80,9 +82,6 @@ from services.authentication import (
 from services.circuit_breaker import CircuitBreaker
 from services import playlist_cache
 from services.platforms._common import GLOBAL_API_SEMAPHORE
-from services.platforms.apple import AppleClient
-from services.platforms.spotify import SpotifyClient
-from services.platforms.youtube import YouTubeClient
 
 SEARCH_CACHE_JSON = str(AUTH_SEARCH_CACHE_JSON)
 load_runtime_env()
@@ -100,6 +99,50 @@ def _client_prop(client_attr: str, field_name: str) -> property:
     )
 
 
+def _platform_client(platform: str) -> property:
+    return property(
+        lambda self: self._require_client(platform),
+        lambda self, client: self._clients.__setitem__(platform, client),
+    )
+
+
+class _PlatformClients(UserDict):
+    """Conserva las claves de plataforma y crea cada cliente al consultarlo."""
+
+    def __init__(self, http_session: httpx.Client):
+        super().__init__({"YouTube Music": None, "Apple Music": None, "Spotify": None})
+        self._http_session = http_session
+        self._lock = Lock()
+
+    def __getitem__(self, platform: str):
+        with self._lock:
+            client = self.data[platform]
+            if client is None:
+                client = self.data[platform] = self._create(platform)
+            return client
+
+    def _create(self, platform: str):
+        if platform == "YouTube Music":
+            from services.platforms.youtube import YouTubeClient
+
+            return YouTubeClient()
+        if platform == "Apple Music":
+            from services.platforms.apple import AppleClient
+
+            return AppleClient(self._http_session)
+        if platform == "Spotify":
+            from services.platforms.spotify import SpotifyClient
+
+            return SpotifyClient(self._http_session)
+        raise KeyError(platform)
+
+    def cleanup(self) -> None:
+        with self._lock:
+            for client in self.data.values():
+                if client is not None:
+                    client.cleanup()
+
+
 class MusicApiService:
     """
     Fachada unificada asíncrona sobre APIs de plataformas de streaming.
@@ -108,6 +151,10 @@ class MusicApiService:
     diferencias de sus APIs y manejando circuit breakers, caché y límites de
     red de forma unificada.
     """
+
+    _youtube = _platform_client("YouTube Music")
+    _apple = _platform_client("Apple Music")
+    _spotify = _platform_client("Spotify")
 
     youtube_auth_error = _client_prop("_youtube", "auth_error")
     apple_auth_error = _client_prop("_apple", "auth_error")
@@ -143,14 +190,7 @@ class MusicApiService:
             timeout=10.0,
             follow_redirects=True,
         )
-        self._youtube = YouTubeClient()
-        self._apple = AppleClient(self._http_session)
-        self._spotify = SpotifyClient(self._http_session)
-        self._clients = {
-            "YouTube Music": self._youtube,
-            "Apple Music": self._apple,
-            "Spotify": self._spotify,
-        }
+        self._clients = _PlatformClients(self._http_session)
 
     def _require_client(self, platform: str):
         client = self._clients.get(platform)
@@ -170,27 +210,30 @@ class MusicApiService:
             if not task.done():
                 task.cancel()
         self._playlist_refresh_tasks.clear()
-        for client in self._clients.values():
-            client.cleanup()
+        self._clients.cleanup()
 
     def cleanup_sessions(self) -> None:
         self._cleanup_sessions()
 
     async def init_youtube(self, creds: Optional[dict] = None) -> bool:
         """Inicializa y valida el cliente de YouTube Music."""
-        return await self._youtube.init(creds)
+        client = await asyncio.to_thread(getattr, self, "_youtube")
+        return await client.init(creds)
 
     async def init_apple(self, creds: Optional[dict] = None) -> bool:
         """Inicializa y valida el cliente de Apple Music."""
-        return await self._apple.init(creds)
+        client = await asyncio.to_thread(getattr, self, "_apple")
+        return await client.init(creds)
 
     async def init_spotify(self, creds: Optional[dict] = None) -> bool:
         """Inicializa y valida el cliente de Spotify."""
-        return await self._spotify.init(creds)
+        client = await asyncio.to_thread(getattr, self, "_spotify")
+        return await client.init(creds)
 
     async def search_by_isrcs(self, isrcs: list[str]) -> dict[str, SearchResult]:
         """Resuelve lotes de ISRCs en Apple Music."""
-        return await self._apple.search_by_isrcs(isrcs)
+        client = await asyncio.to_thread(getattr, self, "_apple")
+        return await client.search_by_isrcs(isrcs)
 
     @property
     def search_cache(self) -> dict:
@@ -657,4 +700,3 @@ class MusicApiService:
         if not playlist_id:
             return False, "Playlist sin identificador"
         return await asyncio.to_thread(client.delete_playlist, playlist_id)
-
