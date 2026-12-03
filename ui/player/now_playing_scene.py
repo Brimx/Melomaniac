@@ -794,7 +794,7 @@ class NowPlayingScene(ft.Container):
             self._sync_motion_state()
         elif ev_name in ("focus", "show", "restore"):
             self._window_focused = True
-            self._sync_motion_state()
+            self._sync_motion_state(force_disc=True)
 
     def _on_keyboard_event(self, e: ft.KeyboardEvent) -> None:
         if self._is_open and getattr(e, "key", None) == "Escape":
@@ -843,7 +843,7 @@ class NowPlayingScene(ft.Container):
         self._safe_page_update()
 
         if reduce:
-            self._sync_motion_state()
+            self._sync_motion_state(force_disc=True)
         else:
             run_task = getattr(self._page_ref, "run_task", None)
             if callable(run_task):
@@ -853,7 +853,7 @@ class NowPlayingScene(ft.Container):
                 except Exception:
                     pass
             self.opacity = 1.0
-            self._sync_motion_state()
+            self._sync_motion_state(force_disc=True)
             self._safe_update()
 
     async def _reveal_open(self, gen: int) -> None:
@@ -862,7 +862,7 @@ class NowPlayingScene(ft.Container):
             return
         self.opacity = 1.0
         self._reset_body_motion()
-        self._sync_motion_state()
+        self._sync_motion_state(force_disc=True)
         self._safe_update()
 
     def _set_body_motion(self, duration_ms: int | None) -> None:
@@ -956,11 +956,14 @@ class NowPlayingScene(ft.Container):
             and not self._reduce_motion_setting
         )
 
-    def _sync_motion_state(self) -> None:
+    def _sync_motion_state(self, *, force_disc: bool = False) -> None:
         self._reload_motion_settings()
         show_disc = self._show_disc_setting
         self._disc_holder.visible = show_disc
-        self._disc.set_spinning(self._should_spin_disc())
+        want_spin = self._should_spin_disc()
+        self._disc.set_spinning(want_spin)
+        if force_disc and want_spin and hasattr(self._disc, "refresh_spin"):
+            self._disc.refresh_spin()
 
         show_amb = self._show_amb_setting
         reduce = self._reduce_motion_setting
@@ -1388,7 +1391,8 @@ class NowPlayingScene(ft.Container):
             safe_update(self._queue_empty)
 
         self._disc_holder.visible = self._show_disc_setting
-        self._disc.set_spinning(self._should_spin_disc())
+        if self.visible and (self.opacity or 0.0) > 0.0:
+            self._disc.set_spinning(self._should_spin_disc())
         if not self._scrubbing:
             pos = int(getattr(self.player_bar, "position_ms", 0) or 0)
             dur = int(getattr(self.player_bar, "duration_ms", 0) or 0)

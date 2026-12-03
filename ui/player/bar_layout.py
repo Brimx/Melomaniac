@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import math
 import time
 from types import SimpleNamespace
@@ -103,6 +104,8 @@ class VinylDisc(ft.Stack):
         self._spin_started_at = 0.0
         self._spinning = False
         self._should_spin = False
+        self._spin_gen = 0
+        self._retry_scheduled = False
 
         center = size / 2.0
         static_shapes = self._build_static_shapes(center, size, compact)
@@ -279,27 +282,76 @@ class VinylDisc(ft.Stack):
 
     def did_mount(self) -> None:
         if self._should_spin and not self._spinning:
+            self._spin_gen += 1
             self._spinning = True
-            self._advance_rotation()
+            self._advance_rotation(self._spin_gen)
+
+    def _is_spin_stale(self) -> bool:
+        if not self._spinning or self._spin_started_at <= 0.0:
+            return False
+        elapsed_ms = (time.monotonic() - self._spin_started_at) * 1000.0
+        return elapsed_ms > (MOTION_DISC_SPIN_MS + 1500)
+
+    def _schedule_retry(self, gen: int) -> None:
+        if self._retry_scheduled or not self._should_spin or gen != self._spin_gen:
+            return
+        try:
+            page = self.page
+        except Exception:
+            page = None
+        run_task = getattr(page, "run_task", None) if page is not None else None
+        if not callable(run_task):
+            return
+        self._retry_scheduled = True
+
+        async def _retry() -> None:
+            try:
+                await asyncio.sleep(0.06)
+                if self._should_spin and gen == self._spin_gen and not self._spinning:
+                    self._spinning = True
+                    self._advance_rotation(gen)
+            finally:
+                self._retry_scheduled = False
+
+        try:
+            run_task(_retry)
+        except Exception:
+            self._retry_scheduled = False
+
+    def refresh_spin(self) -> None:
+        """Relanza el giro si el disco debe estar activo (tras reabrir escena o recuperar foco)."""
+        if not self._should_spin:
+            return
+        self._spin_gen += 1
+        self._spinning = True
+        self._advance_rotation(self._spin_gen)
 
     def set_spinning(self, active: bool) -> None:
         self._should_spin = bool(active)
         if self._should_spin:
-            if not self._spinning:
+            if not self._spinning or self._is_spin_stale():
+                self._spin_gen += 1
                 self._spinning = True
-                self._advance_rotation()
-        elif self._spinning:
-            self._spinning = False
-            elapsed_ms = max(0.0, (time.monotonic() - self._spin_started_at) * 1000.0)
-            frac = min(1.0, elapsed_ms / max(1, MOTION_DISC_SPIN_MS))
-            self._angle = self._spin_start_angle + frac * math.tau
-            self._rotator.animate_rotation = None
-            self._rotator.rotate = ft.Rotate(self._angle, alignment=ft.Alignment.CENTER)
-            safe_update(self._rotator)
+                self._advance_rotation(self._spin_gen)
+        else:
+            self._spin_gen += 1
+            if self._spinning:
+                self._spinning = False
+                elapsed_ms = max(0.0, (time.monotonic() - self._spin_started_at) * 1000.0)
+                frac = min(1.0, elapsed_ms / max(1, MOTION_DISC_SPIN_MS))
+                self._angle = self._spin_start_angle + frac * math.tau
+                self._rotator.animate_rotation = None
+                self._rotator.rotate = ft.Rotate(self._angle, alignment=ft.Alignment.CENTER)
+                safe_update(self._rotator)
 
-    def _advance_rotation(self) -> None:
-        if not self._should_spin or not is_mounted(self):
+    def _advance_rotation(self, gen: int | None = None) -> None:
+        active_gen = self._spin_gen if gen is None else gen
+        if not self._should_spin or active_gen != self._spin_gen:
             self._spinning = False
+            return
+        if not is_mounted(self):
+            self._spinning = False
+            self._schedule_retry(active_gen)
             return
         self._spin_start_angle = self._angle
         self._spin_started_at = time.monotonic()
@@ -310,12 +362,17 @@ class VinylDisc(ft.Stack):
         self._rotator.rotate = ft.Rotate(self._angle, alignment=ft.Alignment.CENTER)
         if not safe_update(self._rotator):
             self._spinning = False
+            self._schedule_retry(active_gen)
 
     def _on_spin_end(self, _e=None) -> None:
-        if self._should_spin:
-            self._advance_rotation()
-        else:
+        if not self._should_spin or not self._spinning:
             self._spinning = False
+            return
+        # Ignora callbacks tardíos o de una animación recién cancelada.
+        elapsed_ms = (time.monotonic() - self._spin_started_at) * 1000.0
+        if self._spin_started_at > 0.0 and elapsed_ms < (MOTION_DISC_SPIN_MS * 0.5):
+            return
+        self._advance_rotation(self._spin_gen)
 
 
 def build_player_bar_layout(bar, *, default_track_width: float = 240.0) -> None:
