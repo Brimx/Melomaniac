@@ -31,6 +31,7 @@ from typing import Any, Callable
 import httpx
 
 from core.i18n import t
+from engine.download_paths import resolve_zstd_path
 from core.config import (
     APP_VERSION,
     REPO_URL,
@@ -425,7 +426,7 @@ async def check_update(
         and delta_info is not None
         and str(delta_info.get("from") or "").lstrip("vV") == active_ver.lstrip("vV")
         and (root / "versions" / active_ver).is_dir()
-        and shutil.which("zstd") is not None
+        and resolve_zstd_path() is not None
         and manifest_url
         and manifest_sha256
     ):

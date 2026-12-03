@@ -40,9 +40,11 @@ DEPENDS = {
         "libasound2t64 | libasound2",
         "libx11-6",
         "libxkbcommon0",
+        "ffmpeg",
+        "zstd",
     ],
-    "rpm": ["gtk3", "mesa-libEGL", "mesa-libGL", "alsa-lib", "libX11", "libxkbcommon"],
-    "archlinux": ["gtk3", "mesa", "alsa-lib", "libx11", "libxkbcommon"],
+    "rpm": ["gtk3", "mesa-libEGL", "mesa-libGL", "alsa-lib", "libX11", "libxkbcommon", "ffmpeg-free", "zstd"],
+    "archlinux": ["gtk3", "mesa", "alsa-lib", "libx11", "libxkbcommon", "ffmpeg", "zstd"],
 }
 
 # «aur» es el identificador interno del canal pacman; el paquete se distribuye en GitHub.

@@ -145,9 +145,9 @@ jobs:
           python-version: "3.12"
           cache: "pip"
 
-      - name: Install Inno Setup
+      - name: Install Inno Setup and zstd
         run: |
-          choco install innosetup --no-progress
+          choco install innosetup zstandard --no-progress
 
       - name: Install Python dependencies
         run: |
@@ -182,6 +182,19 @@ jobs:
           FLET_DESKTOP_FLAVOR: full
         run: |
           python -m flet_cli.cli pack app.py --onedir --name Melomaniac -i resources\icon.ico --add-data "resources;resources" --add-data "LICENSE;." --add-binary "native\melomaniac_native.pyd;." --hidden-import "mutagen" -y --pyinstaller-build-args="--collect-data=ytmusicapi"
+
+      - name: Bundle zstd.exe for delta updates
+        run: |
+          $zstd = (Get-Command zstd -ErrorAction SilentlyContinue).Source
+          if (-not $zstd) {
+            $zstd = Get-ChildItem -Path "C:\ProgramData\chocolatey\lib\zstandard" -Filter "zstd.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+          }
+          if (-not $zstd) {
+            Write-Error "zstd.exe no fue encontrado tras instalar zstandard."
+            exit 1
+          }
+          Copy-Item -Path $zstd -Destination "dist\Melomaniac\zstd.exe" -Force
+          Write-Host "Bundled $zstd -> dist\Melomaniac\zstd.exe"
 
       - name: Build stable launcher
         run: |

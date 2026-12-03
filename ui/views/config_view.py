@@ -219,6 +219,8 @@ class ConfigView(ft.Container):
         self._update_result_col: ft.Column | None = None
         self._shortcut_status_text: ft.Text | None = None
         self._deps_status_text: ft.Text | None = None
+        self._deps_install_btn: ft.Control | None = None
+        self._installing_ffmpeg: bool = False
         self._shortcut_location_text: ft.Text | None = None
         self._shortcut_warning_text: ft.Text | None = None
         self._shortcut_actions_row: ft.Row | None = None
@@ -1471,13 +1473,58 @@ class ConfigView(ft.Container):
     def _apply_deps_ui(self, deps: list[Any]) -> None:
         if self._deps_status_text is None:
             return
+        from services.ffmpeg_installer import can_auto_install_ffmpeg
+
         parts = [
             f"{d.name}: {t('config.about.deps_available') if d.available else t('config.about.deps_missing')}"
             for d in deps
         ]
+        ffmpeg_missing = any(d.name == "FFmpeg" and not d.available for d in deps)
         missing_req = any(d.required and not d.available for d in deps)
         self._deps_status_text.value = " · ".join(parts)
         self._deps_status_text.color = WARNING if missing_req else TEXT_MUTED
+        if self._deps_install_btn is not None:
+            self._deps_install_btn.visible = ffmpeg_missing and can_auto_install_ffmpeg()
+
+    def _on_install_ffmpeg(self, _e=None) -> None:
+        if self._installing_ffmpeg:
+            return
+        self._installing_ffmpeg = True
+        if self._deps_install_btn is not None:
+            self._deps_install_btn.disabled = True
+        if self._deps_status_text is not None:
+            self._deps_status_text.value = t("config.about.deps_installing_ffmpeg")
+            self._deps_status_text.color = TEXT_MUTED
+        safe_update(self)
+
+        async def _run() -> None:
+            from engine.download_paths import check_external_dependencies
+            from services.ffmpeg_installer import install_ffmpeg
+
+            last_pct = [-1]
+
+            def _prog(done: int, total: int) -> None:
+                if total <= 0 or self._deps_status_text is None:
+                    return
+                pct = min(100, int(done * 100 / total))
+                if pct - last_pct[0] >= 5 or pct == 100:
+                    last_pct[0] = pct
+                    self._deps_status_text.value = t("config.about.deps_install_ffmpeg_progress", pct=pct)
+                    safe_update(self._deps_status_text)
+
+            res = await install_ffmpeg(on_progress=_prog)
+            self._installing_ffmpeg = False
+            if self._deps_install_btn is not None:
+                self._deps_install_btn.disabled = False
+            deps = await asyncio.to_thread(check_external_dependencies)
+            self._apply_deps_ui(deps)
+            safe_update(self)
+            if res.ok:
+                notify(self._page_ref, t("config.about.deps_install_ffmpeg_done"), kind="success")
+            else:
+                notify(self._page_ref, res.error or t("config.about.deps_missing"), kind="error")
+
+        self._page_ref.run_task(_run)
 
     def _apply_shortcut_ui(
         self,

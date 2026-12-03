@@ -25,6 +25,7 @@ import httpx
 import yt_dlp
 
 from engine.download_cookies import _load_cookie_jar
+from engine.download_paths import resolve_ffmpeg_path
 from engine.match import _fuzzy_scores_triple
 from engine.normalizer import clean_metadata
 from core.config import (
@@ -88,7 +89,7 @@ def _remux_audio_only(stream_url: str, cache_key: str, *, timeout_s: int = 20) -
     Evita que GStreamer/audioplayers abra una ventana de video cuando YouTube
     solo ofrece contenedores con video (como ``itag=18``).
     """
-    ffmpeg = shutil.which("ffmpeg")
+    ffmpeg = resolve_ffmpeg_path() or shutil.which("ffmpeg")
     if not ffmpeg:
         return ""
     tmp_dir = _stream_temp_dir()
@@ -493,7 +494,7 @@ def _resolve_watch_url(
     """Intenta resolver un ``watch_url`` probando clientes y sin cookies primero."""
     last_error = ""
     ffmpeg_error = ""
-    has_ffmpeg = bool(shutil.which("ffmpeg"))
+    has_ffmpeg = bool(shutil.which("ffmpeg") or resolve_ffmpeg_path())
     needs_remux = _requires_ffmpeg_remux()
     allow_video = has_ffmpeg or not needs_remux
     fmt_selector = YTDLP_STREAM_FORMAT_SELECTOR if allow_video else _AUDIO_ONLY_STREAM_FORMAT_SELECTOR

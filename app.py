@@ -291,8 +291,10 @@ async def main(page: ft.Page) -> None:
             asyncio.create_task(run_startup_update_check(page))
             try:
                 from engine.download_paths import check_external_dependencies
+                from services.ffmpeg_installer import register_managed_bin_dir
                 from ui.components.widgets import notify
 
+                register_managed_bin_dir()
                 deps = await asyncio.to_thread(check_external_dependencies)
                 missing = [d.name for d in deps if d.required and not d.available]
                 if missing:

@@ -359,10 +359,18 @@ class DownloadsView(ft.Container):
         )
 
         # Condición persistente que el usuario debe resolver; no un toast.
+        self._installing_ffmpeg = False
+        self._install_ffmpeg_btn = _ghost_btn(
+            t("config.about.deps_install_ffmpeg_btn"),
+            PIcons.DOWNLOAD_SIMPLE,
+            self._on_install_ffmpeg,
+            height=28,
+        )
         self._ffmpeg_banner = status_banner(
             t("downloads.ffmpeg.banner"),
             icon=PIcons.WARNING,
             kind="warning",
+            action=self._install_ffmpeg_btn,
         )
 
         self.content = ft.Container(
@@ -378,6 +386,42 @@ class DownloadsView(ft.Container):
         )
 
     # ── acciones ───────────────────────────────────────────────────────
+
+    def _on_install_ffmpeg(self, _e=None) -> None:
+        if self._installing_ffmpeg:
+            return
+        self._installing_ffmpeg = True
+        self._install_ffmpeg_btn.disabled = True
+        banner_txt = self._ffmpeg_banner.content.controls[1]
+        banner_txt.value = t("config.about.deps_installing_ffmpeg")
+        safe_update(self._ffmpeg_banner)
+
+        async def _run() -> None:
+            from services.ffmpeg_installer import install_ffmpeg
+
+            last_pct = [-1]
+
+            def _prog(done: int, total: int) -> None:
+                if total <= 0:
+                    return
+                pct = min(100, int(done * 100 / total))
+                if pct - last_pct[0] >= 5 or pct == 100:
+                    last_pct[0] = pct
+                    banner_txt.value = t("config.about.deps_install_ffmpeg_progress", pct=pct)
+                    safe_update(self._ffmpeg_banner)
+
+            res = await install_ffmpeg(on_progress=_prog)
+            self._installing_ffmpeg = False
+            self._install_ffmpeg_btn.disabled = False
+            if res.ok:
+                notify(self._page_ref, t("config.about.deps_install_ffmpeg_done"), kind="success")
+                self._refresh()
+            else:
+                banner_txt.value = t("downloads.ffmpeg.banner")
+                safe_update(self._ffmpeg_banner)
+                notify(self._page_ref, res.error or t("downloads.ffmpeg.banner"), kind="error")
+
+        self._page_ref.run_task(_run)
 
     def _on_format_change(self, e=None) -> None:
         """Persiste el formato elegido para que Config y la próxima cola lo usen."""

@@ -67,6 +67,7 @@ from engine.download_paths import (
     ffmpeg_available,
     open_in_file_manager,
     resolve_download_dir,
+    resolve_ffmpeg_path,
 )
 from engine.download_search import (
     MAX_VIDEO_DURATION_S,
@@ -329,6 +330,9 @@ def build_audio_opts(
         # pausada y reanudada sigue escribiendo el mismo archivo.
         "continuedl": True,
     }
+    ffmpeg_path = resolve_ffmpeg_path()
+    if ffmpeg_path:
+        opts["ffmpeg_location"] = os.path.dirname(ffmpeg_path)
     if progress_hook is not None:
         opts["progress_hooks"] = [progress_hook]
     if cookies:

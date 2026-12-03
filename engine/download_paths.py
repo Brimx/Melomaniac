@@ -20,13 +20,17 @@ __all__ = [
     "check_external_dependencies",
     "ffmpeg_available",
     "open_in_file_manager",
+    "register_bin_dir",
+    "reset_ffmpeg_cache",
     "resolve_download_dir",
+    "resolve_ffmpeg_path",
+    "resolve_zstd_path",
 ]
 
 
 @dataclass(frozen=True)
 class ExternalDependency:
-    """Estado de una dependencia externa en el PATH del sistema."""
+    """Estado de una dependencia externa en el PATH o en el directorio gestionado."""
 
     name: str
     available: bool
@@ -35,18 +39,58 @@ class ExternalDependency:
 
 
 _ffmpeg_path_cache: str | None | bool = False
+_extra_bin_dirs: list[Path] = []
+
+
+def register_bin_dir(path: Path | str) -> None:
+    """Registra un directorio adicional donde buscar binarios gestionados (ffmpeg/zstd)."""
+    target = Path(path).expanduser()
+    if target not in _extra_bin_dirs:
+        _extra_bin_dirs.append(target)
+    reset_ffmpeg_cache()
+
+
+def reset_ffmpeg_cache() -> None:
+    """Limpia la caché de resolución de FFmpeg (p. ej. tras instalarlo en caliente)."""
+    global _ffmpeg_path_cache
+    _ffmpeg_path_cache = False
+
+
+def _find_managed_binary(base_name: str) -> str | None:
+    exe_name = f"{base_name}.exe" if os.name == "nt" else base_name
+    candidates: list[Path] = list(_extra_bin_dirs)
+    if getattr(sys, "frozen", False):
+        try:
+            exe_dir = Path(sys.executable).resolve().parent
+            candidates.extend([exe_dir, exe_dir / "_internal", exe_dir / "bin"])
+        except OSError:
+            pass
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            candidates.append(Path(meipass))
+    for directory in candidates:
+        candidate = directory / exe_name
+        if candidate.is_file() and (os.name == "nt" or os.access(candidate, os.X_OK)):
+            return str(candidate)
+    return None
+
+
+def resolve_ffmpeg_path() -> str | None:
+    """Devuelve la ruta ejecutable de ``ffmpeg`` (gestionado, empaquetado o ``PATH``)."""
+    global _ffmpeg_path_cache
+    if _ffmpeg_path_cache is False:
+        _ffmpeg_path_cache = _find_managed_binary("ffmpeg") or shutil.which("ffmpeg")
+    return _ffmpeg_path_cache if isinstance(_ffmpeg_path_cache, str) else None
+
+
+def resolve_zstd_path() -> str | None:
+    """Devuelve la ruta ejecutable de ``zstd`` (empaquetado, gestionado o ``PATH``)."""
+    return _find_managed_binary("zstd") or shutil.which("zstd")
 
 
 def ffmpeg_available() -> bool:
-    """Indica si ``ffmpeg`` está en ``PATH``. El resultado se cachea.
-
-    La caché es por proceso: no cambia si el usuario instala FFmpeg sin
-    reiniciar.
-    """
-    global _ffmpeg_path_cache
-    if _ffmpeg_path_cache is False:
-        _ffmpeg_path_cache = shutil.which("ffmpeg")
-    return bool(_ffmpeg_path_cache)
+    """Indica si ``ffmpeg`` está disponible en el directorio gestionado o en ``PATH``."""
+    return bool(resolve_ffmpeg_path())
 
 
 def check_external_dependencies() -> list[ExternalDependency]:
@@ -60,7 +104,7 @@ def check_external_dependencies() -> list[ExternalDependency]:
         ),
         ExternalDependency(
             name="zstd",
-            available=bool(shutil.which("zstd")),
+            available=bool(resolve_zstd_path()),
             required=False,
             purpose="delta_updates",
         ),

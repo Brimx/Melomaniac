@@ -492,7 +492,9 @@ def _replace_from(src: Path, dst: Path) -> None:
 
 def _apply_patch(old: Path, patch: Path, out: Path) -> None:
     """Aplica un parche zstd. Lanza si zstd falla o no existe."""
-    zstd = shutil.which("zstd")
+    from engine.download_paths import resolve_zstd_path
+
+    zstd = resolve_zstd_path()
     if not zstd:
         raise RuntimeError("zstd no está disponible")
     old_mode = stat.S_IMODE(old.stat().st_mode) if old.exists() else None

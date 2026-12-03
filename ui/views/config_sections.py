@@ -1042,6 +1042,19 @@ def build_acerca_section(view: Any, *, wide: bool = False) -> list[ft.Control]:
         color=TEXT_MUTED,
         font_family=mono_family("light"),
     )
+    view._deps_install_btn = _ghost_btn(
+        t("config.about.deps_install_ffmpeg_btn"),
+        PIcons.DOWNLOAD_SIMPLE,
+        view._on_install_ffmpeg,
+        height=30,
+    )
+    view._deps_install_btn.visible = False
+    view._deps_control_row = ft.Row(
+        controls=[view._deps_status_text, view._deps_install_btn],
+        spacing=SPACE_2,
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        tight=True,
+    )
     brand_header = ft.Row(
         controls=[
             ft.Image(
@@ -1095,7 +1108,7 @@ def build_acerca_section(view: Any, *, wide: bool = False) -> list[ft.Control]:
                 _ghost_btn(t("config.about.feedback.btn"), PIcons.QUESTION, view._on_open_feedback, width=165, height=34),
             ),
             cfg_row(t("config.about.environment_label"), "", app_text(env_str, size=11, color=TEXT_MUTED, font_family=mono_family("light"))),
-            cfg_row(t("config.about.deps_label"), "", view._deps_status_text),
+            cfg_row(t("config.about.deps_label"), "", view._deps_control_row),
             cfg_row(
                 t("config.about.credits_label"),
                 "Flet, ytmusicapi, spotapi, RapidFuzz, Mutagen, yt-dlp, Pillow, httpx, Phosphor, Stack Sans, IBM Plex.",
