@@ -46,6 +46,9 @@ def build(*, release: bool = True, out_dir: Path = NATIVE_DIR, optional: bool = 
         cmd.append("--release")
     env = os.environ.copy()
     env.setdefault("PYO3_PYTHON", sys.executable)
+    if sys.platform == "darwin":
+        extra = "-C link-arg=-undefined -C link-arg=dynamic_lookup"
+        env["RUSTFLAGS"] = f"{env.get('RUSTFLAGS', '').strip()} {extra}".strip()
     print(f"[*] Compilando extensión nativa: {' '.join(cmd)}")
     subprocess.run(cmd, check=True, cwd=ROOT_DIR, env=env)
 
