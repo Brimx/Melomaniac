@@ -24,7 +24,7 @@
 
 <br />
 
-<img src="assets/brand/og.png" alt="Melomaniac — Your music, untethered" width="840" />
+<img src="assets/brand/og-en.png" alt="Melomaniac — Your music, untethered" width="840" />
 
 </div>
 
@@ -32,11 +32,13 @@
 
 Desktop application to **transfer playlists between YouTube Music, Apple Music, and Spotify**, organize your library, and play it. You can also save audio for personal use.
 
+**Performance on low-spec computers.** Between releases, Melomaniac is actively optimized to start faster, use less memory, and load libraries more quickly, so it can run well even on hardware with limited resources.
+
 <p align="center">
-  <img src="assets/screenshots/demo.gif" alt="Melomaniac demo: transfer and matching" width="720" />
+  <img src="assets/screenshots/demo-en.gif" alt="Melomaniac demo: playlist transfer and track matching" width="720" />
 </p>
 
-*Transfer, matching and organization in 14 s. More screenshots and clips on [the website](https://melomaniac-music.vercel.app/?lang=en).*
+*Playlist transfer and track matching in 14 seconds. More screenshots and clips on [the website](https://melomaniac-music.vercel.app/?lang=en).*
 
 ---
 
@@ -80,8 +82,10 @@ Desktop application to **transfer playlists between YouTube Music, Apple Music, 
 
 ## Roadmap
 
+- **Playlist sync:** link a source playlist to a destination and apply source changes using the same matching engine as transfers. Start with checks when the app opens, then evaluate an optional lightweight background service.
+- **Automatic downloads for new tracks:** follow a downloaded playlist to queue new tracks in the same folder without downloading existing files again.
 - **Flow (discovery):** a local recommendation profile based on your library, favorites, and planned listening history. The goal is to recommend music beyond your most recent plays and explain each suggestion.
-- **Android:** planned mobile app for your library, downloaded playlists, and Flow. The current release is for Windows and Linux.
+- **Android:** planned mobile app for your library, downloaded playlists, and Flow.
 
 [See the roadmap on the website](https://melomaniac-music.vercel.app/?lang=en#roadmap).
 
