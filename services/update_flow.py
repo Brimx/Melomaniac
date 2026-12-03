@@ -188,6 +188,8 @@ def _select_platform_key(channel: Channel) -> str:
         return "windows-x86_64-setup"
     if sys.platform == "win32":
         return "windows-x86_64"
+    if sys.platform == "darwin":
+        return "macos-arm64"
     return "linux-x86_64"
 
 

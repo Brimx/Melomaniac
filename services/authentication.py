@@ -63,10 +63,11 @@ def _resolve_config_dir() -> Path:
             appdata = os.environ.get("APPDATA")
             base = Path(appdata) if appdata else Path.home() / "AppData" / "Roaming"
             return base / "Melomaniac"
-        else:
-            xdg = os.environ.get("XDG_CONFIG_HOME")
-            base = Path(xdg) if xdg else Path.home() / ".config"
-            return base / "melomaniac"
+        if sys.platform == "darwin":
+            return Path.home() / "Library" / "Application Support" / "Melomaniac"
+        xdg = os.environ.get("XDG_CONFIG_HOME")
+        base = Path(xdg) if xdg else Path.home() / ".config"
+        return base / "melomaniac"
 
     # Modo estándar en desarrollo / repo local
     return PROJECT_DIR / "config"

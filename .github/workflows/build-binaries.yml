@@ -234,9 +234,76 @@ jobs:
             dist-release/*-windows-x64-Setup.exe
             dist-release/*-windows-x64.zip
 
+  build-macos:
+    name: Build macOS (Apple Silicon .dmg)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine Version
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "VERSION=${{ github.event.inputs.version }}" >> $GITHUB_ENV
+          else
+            TAG="${GITHUB_REF_NAME#v}"
+            echo "VERSION=$TAG" >> $GITHUB_ENV
+          fi
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pyinstaller
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build native metadata reader
+        run: |
+          python scripts/build_native.py --check
+
+      - name: Build macOS .app with Flet pack
+        env:
+          FLET_DESKTOP_FLAVOR: full
+        run: |
+          python -m flet_cli.cli pack app.py \
+            --name Melomaniac \
+            --icon resources/icon.png \
+            --add-data "resources:resources" \
+            --add-data "LICENSE:." \
+            --add-binary "native/melomaniac_native.so:." \
+            --hidden-import "mutagen" \
+            -y \
+            --pyinstaller-build-args="--collect-data=ytmusicapi"
+
+      - name: Create macOS DMG
+        run: |
+          mkdir -p dist-dmg dist-release
+          cp -R dist/Melomaniac.app dist-dmg/Melomaniac.app
+          ln -s /Applications dist-dmg/Applications
+          hdiutil create \
+            -volname "Melomaniac" \
+            -srcfolder dist-dmg \
+            -ov \
+            -format UDZO \
+            "dist-release/Melomaniac-v${{ env.VERSION }}-macos-arm64.dmg"
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-binaries
+          path: dist-release/*-macos-arm64.dmg
+
   publish-to-release:
     name: Upload Binaries to GitHub Release
-    needs: [build-linux, build-windows, test-packages]
+    needs: [build-linux, build-windows, build-macos, test-packages]
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     steps:
@@ -267,6 +334,12 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: windows-binaries
+          path: dist-release
+
+      - name: Download macOS artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: macos-binaries
           path: dist-release
 
       - name: Install zstd and minisign
