@@ -107,6 +107,7 @@ MOTION_REVEAL_MS   = 400    # barrido ASCII acotado al activar skeletons
 MOTION_SKELETON_MS = 600    # pulso de carga
 MOTION_SHIMMER_MS  = 1500   # barrido shimmer de skeleton
 MOTION_DISC_SPIN_MS = 1800  # giro continuo de vinilo (33⅓ rpm, rotación GPU lineal)
+MOTION_DISC_STOP_MS = 1     # pausa inmediata de vinilo sin desmontar AnimatedRotation en Flutter
 MOTION_AMBIENT_MS  = 24000  # deriva ambiental en escena Reproduciendo
 
 # Medidas del rail de navegación e Inicio

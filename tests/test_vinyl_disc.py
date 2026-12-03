@@ -8,10 +8,29 @@ import unittest
 from unittest.mock import patch
 
 from ui.player.bar_layout import VinylDisc
-from ui.theme.tokens import MOTION_DISC_SPIN_MS
+from ui.theme.tokens import MOTION_DISC_SPIN_MS, MOTION_DISC_STOP_MS
 
 
 class TestVinylDiscSpin(unittest.TestCase):
+    def test_pause_keeps_animated_rotation_mounted_and_resume_advances(self) -> None:
+        disc = VinylDisc(size=64, compact=True)
+        with (
+            patch("ui.player.bar_layout.is_mounted", return_value=True),
+            patch("ui.player.bar_layout.safe_update", return_value=True),
+        ):
+            disc.set_spinning(True)
+            disc.set_spinning(False)
+            # Nunca debe ser None: en Flet/Flutter eso desmonta AnimatedRotation
+            # y al reanudar el widget nuevo nace en el ángulo destino sin animar.
+            self.assertIsNotNone(disc._rotator.animate_rotation)
+            self.assertEqual(disc._rotator.animate_rotation.duration, MOTION_DISC_STOP_MS)
+            paused_angle = disc._angle
+
+            disc.set_spinning(True)
+            self.assertTrue(disc._spinning)
+            self.assertEqual(disc._rotator.animate_rotation.duration, MOTION_DISC_SPIN_MS)
+            self.assertAlmostEqual(disc._angle, paused_angle + math.tau)
+
     def test_ignores_early_stale_on_animation_end(self) -> None:
         disc = VinylDisc(size=64, compact=True)
         with (

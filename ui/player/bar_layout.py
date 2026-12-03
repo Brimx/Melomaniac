@@ -31,6 +31,7 @@ from ui.theme.tokens import (
     CHIP_BG,
     FS_META,
     MOTION_DISC_SPIN_MS,
+    MOTION_DISC_STOP_MS,
     MOTION_HOVER_MS,
     MOTION_PANEL_MS,
     OVERLAY_08,
@@ -340,7 +341,9 @@ class VinylDisc(ft.Stack):
                 elapsed_ms = max(0.0, (time.monotonic() - self._spin_started_at) * 1000.0)
                 frac = min(1.0, elapsed_ms / max(1, MOTION_DISC_SPIN_MS))
                 self._angle = self._spin_start_angle + frac * math.tau
-                self._rotator.animate_rotation = None
+                self._rotator.animate_rotation = ft.Animation(
+                    MOTION_DISC_STOP_MS, ft.AnimationCurve.LINEAR
+                )
                 self._rotator.rotate = ft.Rotate(self._angle, alignment=ft.Alignment.CENTER)
                 safe_update(self._rotator)
 
