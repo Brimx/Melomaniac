@@ -1,6 +1,6 @@
 ---
 name: Melomaniac
-description: Sistema visual Neo-Ukiyo de Melomaniac en Flet: seis temas oscuros, Washi claro y detalles de papel, obi y sello hanko.
+description: Melomaniac's Neo-Ukiyo visual system in Flet, with six dark themes, the light Washi theme, and paper, obi, and hanko details.
 colors:
   background: "#000000"
   panel: "#080808"
@@ -50,115 +50,117 @@ spacing:
   7: 48px
 ---
 
-## Dirección visual
+**English** · [Español](DESIGN.es.md)
 
-La interfaz combina un lienzo OLED oscuro con acentos cálidos inspirados en papel, lomos *obi* y sellos *hanko*. La jerarquía se construye con espacio, contraste, alineación y relieve medido. Las superficies oscuras mantienen continuidad; las bandas de papel resaltan contenido seleccionado o editorial, y el azul identifica acciones y foco.
+## Visual direction
 
-Las decisiones de producto deben conservar legibilidad en listas largas y ventanas compactas. La portada acompaña la información de la pista; no debe desplazar las acciones ni los metadatos que permiten organizar una biblioteca.
+The interface combines a dark OLED canvas with warm details inspired by paper, *obi* spines, and *hanko* seals. Spacing, contrast, alignment, and subtle relief establish hierarchy. Dark surfaces provide continuity, paper bands highlight selected or editorial content, and blue identifies actions and focus.
 
-## Colores
+Product decisions should keep long lists and compact windows legible. Cover art complements track information; it must leave room for the actions and metadata people use to organize a library.
 
-`ui/theme/tokens.py` es la fuente única de colores. La paleta de este documento es **Sala**, el tema oscuro base; no es una paleta fija para toda la app. `apply_theme_tokens` y `reload_theme_live` aplican las variantes Neo-Ukiyo en vivo, incluido Washi claro. Usa los roles semánticos de `tokens.py`, no copies los valores de esta tabla en controles nuevos.
+## Colors
 
-| Token de código | Hex | Uso |
+`ui/theme/tokens.py` is the source of truth for colors. The palette below is **Sala**, the base dark theme; the app also supports other palettes. `apply_theme_tokens` and `reload_theme_live` apply Neo-Ukiyo variants live, including light Washi. Use semantic roles from `tokens.py` rather than copying these values into new controls.
+
+| Code token | Hex | Usage |
 |---|---|---|
-| `BG_DEEP` | `#000000` | Fondo principal |
-| `BG_PANEL` | `#080808` | Paneles profundos |
-| `BG_INSET` | `#050608` | Superficies interiores |
-| `BG_SURFACE` | `#111118` | Superficie elevada y skeletons |
-| `BG_INPUT` | `#16161F` | Campos de entrada |
-| `BG_LIST` | `#161622` | Filas de listas |
-| `BG_HOVER` | `#1E1E28` | Hover de filas |
-| `SIDEBAR_BG` | `#0E0E15` | Rail lateral |
-| `CHIP_BG` | `#1A1A22` | Chips y etiquetas |
-| `PAPER_BG` | `#E9E2D0` | Papel, bandas *obi* y superficies claras |
-| `HANKO` | `#D9443B` | Sello bermellón |
-| `ACCENT` | `#4F8BFF` | Acción principal y foco |
-| `ACCENT_HOVER` | `#6BA3FF` | Acción principal en hover |
-| `ACCENT_DIM` | `#2D5FCC` | Acción presionada |
-| `ACCENT_HALO` | `#2A3F5C` | Relieve azul de acciones |
-| `TEXT_PRIMARY` | `#F2EDE4` | Texto principal cálido |
-| `TEXT_MUTED` | `#848DA1` | Texto secundario |
-| `TEXT_DIM` | `#3D4455` | Marcas decorativas, no texto informativo |
-| `BORDER_LIGHT` | `#3D4455` | Borde visible |
-| `BORDER_MUTED` | `#2A3040` | Borde discreto |
-| `BORDER_CONTROL` | `#5A6478` | Contorno de controles interactivos |
-| `BORDER_ROW` | `#252530` | Separador de filas |
-| `SUCCESS` / `WARNING` / `ERROR_COL` | `#00D084` / `#FFA500` / `#FF4444` | Estados semánticos |
+| `BG_DEEP` | `#000000` | Main background |
+| `BG_PANEL` | `#080808` | Deep panels |
+| `BG_INSET` | `#050608` | Inset surfaces |
+| `BG_SURFACE` | `#111118` | Raised surfaces and skeletons |
+| `BG_INPUT` | `#16161F` | Input fields |
+| `BG_LIST` | `#161622` | List rows |
+| `BG_HOVER` | `#1E1E28` | Hovered rows |
+| `SIDEBAR_BG` | `#0E0E15` | Side rail |
+| `CHIP_BG` | `#1A1A22` | Chips and labels |
+| `PAPER_BG` | `#E9E2D0` | Paper, *obi* bands, and light surfaces |
+| `HANKO` | `#D9443B` | Vermilion seal |
+| `ACCENT` | `#4F8BFF` | Primary actions and focus |
+| `ACCENT_HOVER` | `#6BA3FF` | Hovered primary action |
+| `ACCENT_DIM` | `#2D5FCC` | Pressed action |
+| `ACCENT_HALO` | `#2A3F5C` | Blue relief for actions |
+| `TEXT_PRIMARY` | `#F2EDE4` | Warm primary text |
+| `TEXT_MUTED` | `#848DA1` | Secondary text |
+| `TEXT_DIM` | `#3D4455` | Decorative marks only |
+| `BORDER_LIGHT` | `#3D4455` | Visible border |
+| `BORDER_MUTED` | `#2A3040` | Subtle border |
+| `BORDER_CONTROL` | `#5A6478` | Interactive control outline |
+| `BORDER_ROW` | `#252530` | Row divider |
+| `SUCCESS` / `WARNING` / `ERROR_COL` | `#00D084` / `#FFA500` / `#FF4444` | Semantic states |
 
-`ON_ACCENT` (`#06101F`) define texto e iconos sobre el azul. `SHADOW_INK` y `SHADOW_INK_2` crean el relieve de papel. Los overlays blancos y de advertencia también están centralizados en `tokens.py`; no se inventan valores locales.
+`ON_ACCENT` (`#06101F`) defines text and icons on blue. `SHADOW_INK` and `SHADOW_INK_2` create the paper relief. White and warning overlays also live in `tokens.py`; use those tokens instead of local values.
 
-## Tipografía
+## Typography
 
-`ui/theme/fonts.py` selecciona la familia por escritura, no por idioma del sistema:
+`ui/theme/fonts.py` selects the family by writing system, independent of the system language:
 
-- **Stack Sans Notch:** marca.
-- **Stack Sans Headline:** encabezados y etiquetas de interfaz.
-- **Stack Sans Text:** texto general latino.
-- **IBM Plex Sans:** texto cirílico.
-- **IBM Plex Mono:** logs y datos técnicos.
-- **CJK:** se usa cuando hay una fuente compatible disponible; si no, se conserva el fallback del sistema.
+- **Stack Sans Notch:** branding.
+- **Stack Sans Headline:** headings and interface labels.
+- **Stack Sans Text:** general Latin-script text.
+- **IBM Plex Sans:** Cyrillic text.
+- **IBM Plex Mono:** logs and technical data.
+- **CJK:** uses a compatible font when available; otherwise the system fallback remains in place.
 
-La escala tipográfica canónica (`FS_*` en `tokens.py`) es: meta 11 px, pequeña 12 px, cuerpo 14 px, fila 16 px, sección 20 px, página 28 px y display 40 px. Los componentes pueden definir tamaños puntuales cuando su función lo exige, pero los valores compartidos deben salir de esta escala.
+The standard type scale (`FS_*` in `tokens.py`) is: meta 11 px, small 12 px, body 14 px, row 16 px, section 20 px, page 28 px, and display 40 px. Components can define a specific size when their function calls for it; shared sizes come from this scale.
 
-## Espaciado y medidas
+## Spacing and dimensions
 
-La escala de espacio vive en `SPACE_0`–`SPACE_7`: `0`, `4`, `8`, `12`, `16`, `24`, `32` y `48` px.
+The spacing scale lives in `SPACE_0`–`SPACE_7`: `0`, `4`, `8`, `12`, `16`, `24`, `32`, and `48` px.
 
-| Elemento | Medida de referencia |
+| Element | Reference size |
 |---|---:|
-| Fila de pista (`ITEM_H`) | 64 px |
-| Rail colapsado / expandido | 68 / 220 px |
-| Barra de reproducción | 72 px |
-| Panel lateral de cola | 340 px |
-| Tarjeta de playlist | 160 px |
+| Track row (`ITEM_H`) | 64 px |
+| Collapsed / expanded rail | 68 / 220 px |
+| Player bar | 72 px |
+| Side queue panel | 340 px |
+| Playlist card | 160 px |
 
-Las listas de altura uniforme mantienen `item_extent=ITEM_H` y una caché de scroll acotada. El rail desplaza el contenido; el panel de cola se integra al layout. En ventanas estrechas, se priorizan controles utilizables y texto sin recortes.
+Uniform-height lists use `item_extent=ITEM_H` and a bounded scroll cache. The rail pushes content aside, and the queue panel participates in the layout. On narrow windows, prioritize usable controls and text that stays visible.
 
-## Formas y profundidad
+## Shape and depth
 
-Los únicos radios canónicos son `RADIUS_NONE` (0 px), `RADIUS_SHARP` (3 px), `RADIUS_SM` (6 px) y `RADIUS_PILL` (999 px, solo discos e indicadores circulares). No se deben documentar radios de 10 o 14 px como norma global.
+The standard radii are `RADIUS_NONE` (0 px), `RADIUS_SHARP` (3 px), `RADIUS_SM` (6 px), and `RADIUS_PILL` (999 px, only for discs and circular indicators). Do not document 10 px or 14 px radii as global rules.
 
-El relieve de papel usa desplazamientos y sombras centralizados (`PAPER_LIFT`, `PAPER_LIFT_SM`, `PAPER_CANTO_PX`, `SHADOW_INK*`). Las filas y paneles oscuros se separan sobre todo por tono, espacio y divisores; la sombra se reserva para elementos que representan papel elevado.
+Paper relief uses centralized offsets and shadows (`PAPER_LIFT`, `PAPER_LIFT_SM`, `PAPER_CANTO_PX`, `SHADOW_INK*`). Tone, space, and dividers separate dark rows and panels. Reserve shadows for elements that represent raised paper.
 
-## Componentes y estados
+## Components and states
 
-- **Acción primaria:** azul `ACCENT`, texto `ON_ACCENT`; hover y presión usan sus tokens propios.
-- **Acción secundaria:** superficie discreta y texto secundario, con borde de control donde haga falta.
-- **Entrada:** `BG_INPUT`, texto principal y contorno visible al recibir foco.
-- **Fila:** `BG_LIST`, altura `ITEM_H`, divisor `BORDER_ROW`; selección y hover conservan una señal visible además del color.
-- **Papel y obi:** `PAPER_BG` con texto oscuro, filete/canto y sombra de papel según el componente.
-- **Sello:** `HANKO` se reserva para acentos de identidad.
-- **Foco de teclado:** anillo azul de `FOCUS_RING_WIDTH=2` y separación `FOCUS_RING_OFFSET=2`.
-- **Estado:** éxito, advertencia y error se acompañan con texto o iconografía; el color no es la única señal.
+- **Primary action:** blue `ACCENT` with `ON_ACCENT` text; hover and press have dedicated tokens.
+- **Secondary action:** a subtle surface and secondary text, with a control border where needed.
+- **Input:** `BG_INPUT`, primary text, and a visible focus outline.
+- **Row:** `BG_LIST`, `ITEM_H` height, and a `BORDER_ROW` divider. Selection and hover have a visible cue besides color.
+- **Paper and obi:** `PAPER_BG` with dark text, a fine border or edge, and a paper shadow as appropriate.
+- **Seal:** `HANKO` is reserved for branding accents.
+- **Keyboard focus:** a blue ring with `FOCUS_RING_WIDTH=2` and `FOCUS_RING_OFFSET=2`.
+- **State:** success, warning, and error use text or icons as well as color.
 
-El foco reforzado y la escala de texto e interfaz se controlan por separado en Accesibilidad. El rail usa la variante del logotipo adecuada al tema; los originales viven en `assets/logo/` y los recursos de ejecución en `resources/`.
+Enhanced focus, text scaling, and interface scaling have separate controls in Accessibility. The rail uses the logo variant appropriate to the theme. Source artwork lives in `assets/logo/`, and runtime assets live in `resources/`.
 
-Los helpers visuales compartidos viven en `ui/components/widgets.py`; las vistas reutilizan esos helpers y los tokens en `ui/theme/tokens.py`.
+Shared visual helpers live in `ui/components/widgets.py`. Views use those helpers and the tokens from `ui/theme/tokens.py`.
 
-## Movimiento
+## Motion
 
-Las duraciones están centralizadas en `tokens.py`; se reutilizan por propósito y con las curvas de transición definidas por el componente.
+Durations live in `tokens.py` and are reused by purpose. Components define the easing for their transitions.
 
-| Token | Duración | Uso |
+| Token | Duration | Usage |
 |---|---:|---|
-| `MOTION_PRESS_MS` | 90 ms | Compresión al pulsar |
-| `MOTION_HOVER_MS` | 120 ms | Hover y respuesta breve |
-| `MOTION_EXIT_MS` | 167 ms | Salida o cierre |
-| `MOTION_ENTER_MS` | 200 ms | Entrada y cambio de estado |
-| `MOTION_PANEL_MS` | 300 ms | Rail, paneles y vistas |
-| `MOTION_REVEAL_MS` | 400 ms | Reveal ASCII de skeletons |
-| `MOTION_SKELETON_MS` | 600 ms | Pulso de carga |
+| `MOTION_PRESS_MS` | 90 ms | Compression on press |
+| `MOTION_HOVER_MS` | 120 ms | Hover and brief feedback |
+| `MOTION_EXIT_MS` | 167 ms | Exit or close |
+| `MOTION_ENTER_MS` | 200 ms | Entrance and state change |
+| `MOTION_PANEL_MS` | 300 ms | Rail, panels, and views |
+| `MOTION_REVEAL_MS` | 400 ms | ASCII skeleton reveal |
+| `MOTION_SKELETON_MS` | 600 ms | Loading pulse |
 | `MOTION_SHIMMER_MS` | 1500 ms | Shimmer |
-| `MOTION_AMBIENT_MS` | 24000 ms | Deriva ambiental de Reproduciendo |
+| `MOTION_AMBIENT_MS` | 24000 ms | Ambient drift in Now Playing |
 
-El degradado de la barra toma colores de la carátula; sus barras de estilo CAVA son decorativas y no representan frecuencias del audio. Seigaiha pertenece al fondo global. Las animaciones respetan movimiento reducido. No se asignan duraciones numéricas ad hoc en `ui/`; si aparece un propósito nuevo y reutilizable, se añade un token con su justificación.
+The player-bar gradient takes its colors from the cover. Its CAVA-style bars are decorative and do not represent audio frequencies. Seigaiha belongs to the global background. Animations respect reduced motion. Use tokens instead of ad hoc numeric durations in `ui/`; add a token with its rationale only for a new, reusable purpose.
 
-## Criterios de implementación
+## Implementation criteria
 
-- Colores, escalas, radios, medidas repetidas y movimiento tienen una sola fuente de verdad en `ui/theme/tokens.py`.
-- Tipografías y selección por script pasan por `ui/theme/fonts.py`.
-- La jerarquía se resuelve primero con espacio, contraste y alineación; tarjetas, bordes y sombras se usan cuando comunican agrupación o elevación.
-- El texto dim es decorativo: no se usa para información que el usuario debe leer.
-- El foco debe ser visible, los estados no dependen solo del color y los ajustes de accesibilidad respetan movimiento reducido.
-- No se añaden superficies alrededor de cada fila ni se usa el azul como decoración sin función.
+- Colors, scales, radii, repeated dimensions, and motion have a single source of truth in `ui/theme/tokens.py`.
+- Font families and writing-system selection go through `ui/theme/fonts.py`.
+- Establish hierarchy with spacing, contrast, and alignment first. Use cards, borders, and shadows when they communicate grouping or elevation.
+- Dim text is decorative. Do not use it for information the user must read.
+- Focus must be visible, states must not rely on color alone, and accessibility settings must respect reduced motion.
+- Do not add a separate surface around every row or use blue as decoration without a purpose.

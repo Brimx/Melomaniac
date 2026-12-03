@@ -1,28 +1,28 @@
-# Melomaniac v5.0.0 — Arquitectura
+# Melomaniac v5.2.0 — Architecture
 
-[← README](README.md) · [English](ARCHITECTURE.en.md) · [Diseño](DESIGN.md) · [Cambios](CHANGELOG.md)
+[← README](README.md) · [Español](ARCHITECTURE.es.md) · [Design](DESIGN.md) · [Changes](CHANGELOG.md)
 
-Melomaniac separa la interfaz Flet, el estado de la aplicación, los servicios de plataforma y el motor de normalización/matching. La versión actual integra YouTube Music, Apple Music y Spotify con archivos/texto locales, Biblioteca local, reproducción de audio y streaming de pistas compatibles.
+Melomaniac separates the Flet UI, application state, platform services, and metadata normalization/matching engine. The current version integrates YouTube Music, Apple Music, and Spotify with local files/text, the local Library, audio playback, and streaming for supported remote tracks.
 
-Este documento describe `5.2.0` (ver `APP_VERSION` en [`core/config.py`](core/config.py)). El [changelog](CHANGELOG.md) y las [notas de release](RELEASE_NOTES.md) detallan los cambios por versión.
+This document describes `5.2.0`. See `APP_VERSION` in [`core/config.py`](core/config.py) for the current app version, and the [changelog](CHANGELOG.md) and [release notes](RELEASE_NOTES.md) for changes by version.
 
-## Capas y dependencias
+## Layers and dependencies
 
 ```text
 app.py
-├── AppState                 # estado reactivo, progreso y transferencia
-├── MusicApiService          # APIs, caché, sesiones y creación de playlists
-├── AuthManager              # pre-flight, wizard y hot reload
-└── PlaylistManagerUI        # Flet, navegación, eventos y telemetría
-    └── LibraryState         # sincronización/caché de metadatos de Biblioteca
+├── AppState                 # reactive state, progress, transfer
+├── MusicApiService          # APIs, cache, sessions, playlist creation
+├── AuthManager              # pre-flight, wizard, hot reload
+└── PlaylistManagerUI        # Flet, navigation, events, telemetry
+    └── LibraryState         # Library metadata synchronization/cache
 
 ui ───────> core / engine / services
-core ─────> engine / services (authentication, circuit_breaker; covers y settings_store en import perezoso)
+core ─────> engine / services (authentication, circuit_breaker; covers and settings_store via lazy imports)
 services ─> core / engine
-engine ───> core (models, config); services.browser_session solo en import perezoso
+engine ───> core (models, config); services.browser_session via lazy import only
 ```
 
-La composición real en `app.py` es:
+The actual composition in `app.py` is:
 
 ```python
 state = AppState(service=None)
@@ -34,64 +34,64 @@ ui.auth_manager = auth_manager
 service.auth_manager = auth_manager
 ```
 
-`AppState` crea los circuit breakers una sola vez y los comparte con `MusicApiService`. Así, las operaciones de carga, búsqueda y creación usan el mismo cooldown por plataforma.
+`AppState` creates the circuit breakers once and shares them with `MusicApiService`. Loading, searching, and playlist creation therefore use the same per-platform cooldown.
 
-`LibraryState` es un estado separado de transferencias. `PlaylistManagerUI` lo crea para Biblioteca y `app.py` inyecta el `MusicApiService` real; la Biblioteca conserva resúmenes de playlists por plataforma, mientras el detalle carga las canciones bajo demanda.
+`LibraryState` is separate from transfers. `PlaylistManagerUI` creates it for the Library, and `app.py` injects the real `MusicApiService`; the Library keeps playlist summaries by platform while details load tracks on demand.
 
-## Estructura
+## Structure
 
 ```text
 Melomaniac/
-├── app.py                         # Entrada, composición y ciclo de vida
-├── scripts/launchers/             # run.sh / run.bat: respaldo para desarrollo y último recurso
-├── config/                        # Runtime ignorado por Git (credenciales, ajustes, cachés)
+├── app.py                         # Entry point, composition, and lifecycle
+├── scripts/launchers/             # run.sh / run.bat: fallback for development and last resort
+├── config/                        # Git-ignored runtime files (credentials, settings, caches)
 ├── core/
-│   ├── availability.py            # Escaneo lazy y precarga ISRC de Apple
-│   ├── cache.py                   # make_cache_key y compatibilidad legacy
-│   ├── config.py                  # Plataformas, límites y tamaños de lote
-│   ├── library_models.py          # PlaylistSummary, LibrarySnapshot y estado
-│   ├── library_store.py           # Persistencia atómica de metadatos locales
+│   ├── availability.py            # Lazy scan and Apple ISRC preload
+│   ├── cache.py                   # make_cache_key and legacy compatibility
+│   ├── config.py                  # Platforms, limits, and batch sizes
+│   ├── library_models.py          # PlaylistSummary, LibrarySnapshot, states
+│   ├── library_store.py           # Atomic local metadata persistence
 │   ├── models.py                  # Track, PlaylistMeta, SearchResult, enums
-│   ├── playback.py                # Cola PlayQueue, audio y modos repeat/shuffle
-│   ├── download_flow.py           # DownloadRunner: cola yt-dlp, pausa y reintentos
-│   ├── state.py                   # AppState y flujo BLoC/Observer
-│   ├── transfer.py                # Reporte de transferencia y búsqueda con rate limit
-│   └── transfer_flow.py           # TransferRunner: búsqueda, creación y verificación
+│   ├── playback.py                # PlayQueue, audio engine, repeat/shuffle modes
+│   ├── download_flow.py           # DownloadRunner: yt-dlp queue, pause, and retries
+│   ├── state.py                   # AppState and BLoC/Observer workflow
+│   ├── transfer.py                # Transfer report and rate-limit aware search
+│   └── transfer_flow.py           # TransferRunner: search, creation, and verification
 ├── engine/
-│   ├── audio_metadata.py          # Tags de audio con Mutagen
-│   ├── covers.py                  # Normalización de carátulas a 800 px cuadrados
-│   ├── download_cookies.py        # Cookie jar en memoria para yt-dlp
-│   ├── download_search.py         # Búsqueda y ranking de coincidencias en YouTube
-│   ├── downloader.py              # Descarga de audio, metadatos y manifiesto (yt-dlp)
-│   ├── exporters.py               # Exportación local en varios formatos
-│   ├── local_index.py             # Índice local persistente de carpetas de audio
-│   ├── native_audio.py            # Lector Rust opcional de etiquetas y portada
-│   ├── local_manifests.py         # Manifiestos JSON locales y rutas de audio
-│   ├── match.py                   # Validación, scoring y Hunter Recovery
-│   ├── normalizer.py              # Limpieza, ruido, ISRC y cirílico
-│   ├── organizer.py               # sort_tracks y split_tracks en memoria
-│   └── parsers.py                 # Formatos locales y Track local
+│   ├── audio_metadata.py          # Mutagen audio tag reading and writing
+│   ├── covers.py                  # Artwork normalization to 800 px squares
+│   ├── download_cookies.py        # In-memory cookie jar for yt-dlp
+│   ├── download_search.py         # YouTube candidate search and ranking
+│   ├── downloader.py              # Audio download, metadata, and manifest (yt-dlp)
+│   ├── exporters.py               # Multi-format local export (M3U8, CSV, TXT, XSPF)
+│   ├── local_index.py             # Persistent local audio folder index
+│   ├── native_audio.py            # Optional Rust reader for tags and cover art
+│   ├── local_manifests.py         # Local JSON manifests and track file paths
+│   ├── match.py                   # Validation, scoring, and Hunter Recovery
+│   ├── normalizer.py              # Cleanup, noise, ISRC, and Cyrillic transliteration
+│   ├── organizer.py               # In-memory sort_tracks and split_tracks
+│   └── parsers.py                 # Local formats and local Track creation
 ├── services/
-│   ├── api_service.py             # Fachada YouTube/Apple/Spotify (estado, caché y despacho)
-│   ├── platforms/                 # Clientes compuestos (youtube.py, apple.py, spotify.py, _common.py)
-│   ├── authentication.py          # Archivos runtime y resultado de pre-flight
-│   ├── browser_session.py         # Detección de navegador y sesión en memoria
-│   ├── circuit_breaker.py         # RateLimitError y cooldowns
-│   ├── cover_cache.py             # Caché de portadas en disco
-│   ├── cover_warmer.py            # Descarga en segundo plano de portadas al caché
-│   ├── covers.py                  # Resolución inteligente de portadas por álbum
-│   ├── desktop_integration.py     # Lanzadores .desktop/.lnk y auto-sync en binarios
-│   ├── lyrics.py                  # Búsqueda y caché de letras sincronizadas
-│   ├── library_state.py           # Sincronización de la Biblioteca
-│   ├── local_index.py             # Fachada de índice local y manifiestos
-│   ├── mpris_service.py           # Servicio D-Bus MPRIS para control en Linux
-│   ├── playlist_cache.py          # Caché en disco de playlists de plataforma (TTL)
-│   ├── settings_store.py          # Persistencia de ajustes y preferencias
-│   ├── favorites_store.py         # Favoritos persistentes de pistas y playlists
-│   ├── feedback_client.py         # Envío voluntario de feedback
-│   ├── update_flow.py             # Plan, descarga y aplicación por canal
-│   ├── updater.py                 # Verificación, staging y rollback
-│   └── update_checker.py          # Comprobación de actualizaciones contra GitHub Releases
+│   ├── api_service.py             # YouTube/Apple/Spotify facade (state, cache, dispatch)
+│   ├── platforms/                 # Composed platform clients (youtube.py, apple.py, spotify.py, _common.py)
+│   ├── authentication.py          # Runtime paths and pre-flight checks
+│   ├── browser_session.py         # In-memory browser cookie extraction
+│   ├── circuit_breaker.py         # RateLimitError and monotonic cooldowns
+│   ├── cover_cache.py             # Atomic artwork cache storage on disk
+│   ├── cover_warmer.py            # Background artwork prefetch into the cache
+│   ├── covers.py                  # Multi-source album artwork resolution pipeline
+│   ├── desktop_integration.py     # .desktop/.lnk launchers and binary auto-sync
+│   ├── lyrics.py                  # Synchronized lyrics lookup and cache
+│   ├── library_state.py           # Library synchronization and state management
+│   ├── local_index.py             # Facade over local index and manifests
+│   ├── mpris_service.py           # Linux D-Bus MPRIS service for media controls
+│   ├── playlist_cache.py          # Disk cache for platform playlists (TTL)
+│   ├── settings_store.py          # User settings persistence
+│   ├── favorites_store.py         # Persistent track and playlist favorites
+│   ├── feedback_client.py         # Opt-in feedback submission
+│   ├── update_flow.py             # Per-channel update plan, download, and apply
+│   ├── updater.py                 # Verification, staging, and rollback
+│   └── update_checker.py          # Update checking against GitHub Releases
 ├── ui/
 │   ├── theme/                     # tokens.py, fonts.py, icons.py
 │   ├── components/                # widgets.py, song_row.py, skeletons.py, playlist_card.py, context_menu.py, telemetry.py
@@ -100,205 +100,205 @@ Melomaniac/
 │   ├── views/                     # home_view.py, library_view.py, playlist_detail_*, downloads_view.py, search_view.py, config_*
 │   ├── player/                    # player_bar.py, bar_layout.py, player_queue.py, now_playing_scene.py, player_mpris.py
 │   └── shell/                     # main_ui.py, main_layout.py, main_actions.py, catalog_panel.py, nav_rail.py, sidebar.py, keymap.py
-├── resources/fonts/               # Stack Sans e IBM Plex; CJK opcional
-├── scripts/                       # Empaquetado standalone y bundle portátil
-│   ├── build_linux.py             # AppImage + tar.gz (digest SHA-256 vía GitHub)
+├── resources/fonts/               # Stack Sans and IBM Plex fonts; optional CJK
+├── scripts/                       # Standalone packaging and portable bundle
+│   ├── build_linux.py             # AppImage + tar.gz (SHA-256 digest via GitHub)
 │   ├── build_packages.py          # .deb, .rpm, pacman (nfpm)
 │   ├── build_update_metadata.py   # latest.json, minisign, manifests, deltas
-│   ├── build_release_bundle.py    # ZIP portátil del código fuente
-│   └── windows/installer.iss      # Inno Setup para Windows
-└── tests/                         # Suite unittest y regresiones
+│   ├── build_release_bundle.py    # Portable source ZIP bundle
+│   └── windows/installer.iss      # Inno Setup script for Windows
+└── tests/                         # unittest suite and regressions
 ```
 
-## Modelos y estado
+## Models and state
 
-`Track` es el modelo universal. Además de título, artista, álbum, duración, plataforma y portada, puede incluir `duration_ms`, `is_explicit`, `isrc`, `source_path`, `source_url`, `genre`, `album_artist`, `track_number` y `release_date`. `PlaylistSummary` y `LibrarySnapshot` mantienen solo metadatos de Biblioteca; no persisten pistas.
+`Track` is the universal track model. In addition to title, artist, album, duration, platform, and artwork, it may include `duration_ms`, `is_explicit`, `isrc`, `source_path`, `source_url`, `genre`, `album_artist`, `track_number`, and `release_date`. `PlaylistSummary` and `LibrarySnapshot` store Library metadata only; they do not persist tracks.
 
-`PlaylistMeta` conserva el nombre y la descripción de la playlist de origen. `SearchResult` conserva `track_id`, `needs_review`, `low_confidence` e `isrc`.
+`PlaylistMeta` preserves the source playlist name and description. `SearchResult` preserves `track_id`, `needs_review`, `low_confidence`, and `isrc`.
 
-Estados principales:
+Main states:
 
-- `LoadState`: `IDLE → LOADING_META → LOADING_TRACKS → READY` o `ERROR`.
-- `TransferState`: `IDLE → RUNNING → DONE` o `ERROR`.
-- `Track.transfer_status`: `pending`, `searching`, `found`, `not_found`, `revision_necesaria`, `transferred`, `error` y `local_pending`.
+- `LoadState`: `IDLE → LOADING_META → LOADING_TRACKS → READY` or `ERROR`.
+- `TransferState`: `IDLE → RUNNING → DONE` or `ERROR`.
+- `Track.transfer_status`: `pending`, `searching`, `found`, `not_found`, `revision_necesaria`, `transferred`, `error`, and `local_pending`.
 
-`AppState` mantiene la lista de trabajo, `source_tracks`, filtros, segmentos, selección, progreso, logs, fallos y candidatos para revisión. Expone `visible_tracks()` y `selected_in_scope()`; la UI de Organizar/Dividir no tiene actualmente un selector explícito Todo/Visibles/Seleccionadas. `dual_mode` controla `lista`, `doble` y `preview`; la UI escucha cambios con `subscribe()`/`notify()`.
+`AppState` owns the working list, `source_tracks`, filters, segments, selection, progress, logs, failures, and review candidates. It provides `visible_tracks()` and `selected_in_scope()`; the current Organize/Split UI has no explicit All/Visible/Selected scope selector. `dual_mode` controls `list`, `dual`, and `preview`; the UI listens for changes through `subscribe()`/`notify()`.
 
-`engine.organizer` permite ordenar internamente por `artist`, `album`, `name`, `duration_ms`, `release_date`, `track_number`, `original_position` y `genre`. `split_tracks` admite `artist`, `album`, `release_date`, `genre` y `name`; los vacíos se agrupan como `Desconocido`. La UI expone un subconjunto: ordenar y agrupar de forma estable, reordenar artistas/álbumes y crear de 2 a 5 divisiones manuales a partir de artistas, álbumes o canciones. `platform` no es criterio.
+`engine.organizer` supports internal sort keys `artist`, `album`, `name`, `duration_ms`, `release_date`, `track_number`, `original_position`, and `genre`. `split_tracks` supports `artist`, `album`, `release_date`, `genre`, and `name`; empty values are grouped as `Desconocido`. The UI exposes a subset: stable grouping, sorting, artist/album reordering, and 2–5 manual divisions by artist, album, or track. `platform` is not a criterion.
 
-### Idioma de la interfaz
+### Localization
 
-[`core/i18n.py`](core/i18n.py) carga los catálogos ES/EN de [`resources/i18n/`](resources/i18n). `t()` y `tn()` resuelven mensajes y plurales; si falta una cadena en inglés, se usa la de español. [`services/settings_store.py`](services/settings_store.py) guarda la preferencia y `app.py` la aplica al arrancar. El modo automático usa el idioma del sistema si está disponible.
+[`core/i18n.py`](core/i18n.py) loads the ES/EN catalogs in [`resources/i18n/`](resources/i18n). `t()` and `tn()` resolve messages and plurals; missing English strings fall back to Spanish. [`services/settings_store.py`](services/settings_store.py) stores the language preference; `app.py` applies it on startup. The system language is used in automatic mode when supported.
 
-## Plataformas y autenticación
+## Platforms and authentication
 
-| Plataforma | Lectura/búsqueda | Creación | Credenciales |
+| Platform | Read/search | Create | Credentials |
 |---|---|---|---|
-| YouTube Music | `ytmusicapi` | `YTMusic.create_playlist` | Sesión del navegador (`SAPISID`) o `config/browser.json` |
-| Apple Music | catálogo web `amp-api.music.apple.com` | endpoint de biblioteca | Sesión del navegador (`media-user-token` + bearer del bundle) o `config/.env` |
-| Spotify | `spotapi`/`tracksV2` | `PrivatePlaylist` | Sesión del navegador (`sp_dc`/`sp_key`) o `config/spotify_cookies.json` |
-| Archivo Local | Parsers + lector nativo opcional o Mutagen | — | — |
-| Pegar Texto | parser de líneas | — | — |
+| YouTube Music | `ytmusicapi` | `YTMusic.create_playlist` | Browser session (`SAPISID`) or `config/browser.json` |
+| Apple Music | `amp-api.music.apple.com` web catalog | library endpoint | Browser session (`media-user-token` + bundle bearer) or `config/.env` |
+| Spotify | `spotapi`/`tracksV2` | `PrivatePlaylist` | Browser session (`sp_dc`/`sp_key`) or `config/spotify_cookies.json` |
+| Local File | Parsers + optional native reader or Mutagen | — | — |
+| Pasted Text | line parser | — | — |
 
-`services.browser_session` resuelve primero las sesiones activas del navegador en memoria (Firefox-family copiando `cookies.sqlite` + `-wal`/`-shm` a RAM con `sqlite3`; Chromium-family en rutas estándar mediante `yt-dlp`) sin escribir nada a disco. `services.authentication` es el único dueño de las rutas runtime y de los archivos de override manual en `config/`:
+`services.browser_session` first resolves active browser sessions in memory (Firefox-family: copies `cookies.sqlite` + `-wal`/`-shm` to RAM via `sqlite3`; Chromium-family: standard paths via `yt-dlp`) without writing anything to disk. `services.authentication` is the single owner of runtime paths and manual-override files in `config/`:
 
-- YouTube: `Cookie` y `SAPISIDHASH` recalculado en cada lectura desde `SAPISID` (el `Authorization` legacy guardado se ignora); los campos fijos (`Accept`, `Content-Type`, `X-Goog-AuthUser`, `x-origin`) se completan automáticamente.
-- Apple: `media-user-token` de la cookie y bearer derivado del bundle público (`kid == "WebPlayKid"` e `iss == "AMPWebPlay"`) o `APPLE_AUTH_BEARER` / `APPLE_MUSIC_USER_TOKEN` en `config/.env`.
-- Spotify: `cookies.sp_dc` y `cookies.sp_key` (con `identifier` opcional en `config/spotify_cookies.json`).
+- YouTube: `Cookie` and `SAPISIDHASH` recomputed on each read from `SAPISID` (a saved legacy `Authorization` is ignored); fixed fields (`Accept`, `Content-Type`, `X-Goog-AuthUser`, `x-origin`) are filled in automatically.
+- Apple: `media-user-token` from the cookie and a bearer derived from the public bundle (`kid == "WebPlayKid"` and `iss == "AMPWebPlay"`) or `APPLE_AUTH_BEARER` / `APPLE_MUSIC_USER_TOKEN` in `config/.env`.
+- Spotify: `cookies.sp_dc` and `cookies.sp_key` (with optional `identifier` in `config/spotify_cookies.json`).
 
-`AuthManager` valida las tres plataformas mediante `MusicApiService.init_youtube()`, `init_apple()` e `init_spotify()`, que iteran los candidatos (`*_candidates()`) y verifican contra la API real (`/v1/me/storefront` en Apple, `get_library_playlists(limit=1)` en YouTube y `_spotify_library_page(limit=1)` en Spotify). El preflight del arranque registra el origen ganador y actualiza los iconos sin abrir automáticamente el wizard. YouTube distingue rechazo de sesión (`401`/`403`) de límite (`429`) y fallos transitorios; estos últimos no cambian el estado de autenticación. Guardar o reintentar en el wizard vacía la caché de `browser_session` y recarga sin reinicio.
+`AuthManager` validates all three platforms via `MusicApiService.init_youtube()`, `init_apple()`, and `init_spotify()`, which iterate the candidates (`*_candidates()`) and verify against the real API (`/v1/me/storefront` on Apple, `get_library_playlists(limit=1)` on YouTube, `_spotify_library_page(limit=1)` on Spotify). Startup preflight records the winning source and refreshes the icons without opening the wizard automatically. YouTube distinguishes session rejection (`401`/`403`) from rate limits (`429`) and transient failures; the latter do not change authentication state. Saving or retrying in the wizard clears the `browser_session` cache and reloads without a restart.
 
-## Flujo de carga
+## Loading flow
 
 ```text
-UI selecciona origen + ID o URL
+UI selects source + ID or URL
         │
         ├── streaming → AppState.load_playlist()
         │                 → MusicApiService.fetch_playlist()
         │                 → PlaylistMeta + list[Track]
         │
-        └── local → parser por extensión/contenido
-                    → lector nativo opcional o Mutagen si hay ruta de audio
+        └── local → parser by extension/content
+                    → optional native reader or Mutagen for audio paths
                     → AppState.load_local_tracks()
 ```
 
-Los parsers aceptan `TXT`, `CSV`, `M3U/M3U8`, `PLS`, `WPL`, `XSPF` y XML compatible con XSPF. Las rutas locales solo se resuelven para extensiones de audio conocidas; las URLs remotas no se leen como archivos.
+Parsers accept `TXT`, `CSV`, `M3U/M3U8`, `PLS`, `WPL`, `XSPF`, and XSPF-compatible XML. Local paths are resolved only for known audio extensions; remote URLs are not read as local files.
 
-`engine.exporters` genera salida local en `TXT`, `CSV`, `M3U/M3U8` y `XSPF` (la importación también acepta `PLS`, `WPL` y XML compatible con XSPF). Respeta el orden `artist-title` o `title-artist`, sanea el nombre de archivo y conserva el ISRC en XSPF. La UI lo expone como el destino `Archivo Local (Exportar)` y usa `FilePicker` cuando está disponible.
+`engine.exporters` writes local output in `TXT`, `CSV`, `M3U/M3U8`, and `XSPF` (imports also accept `PLS`, `WPL`, and XSPF-compatible XML). It supports `artist-title` and `title-artist` order, sanitizes filenames, and preserves ISRC in XSPF. The UI exposes it as the `Local File (Export)` destination and uses `FilePicker` when available.
 
-### Biblioteca local
+### Local library
 
-[`services/local_index.py`](services/local_index.py) comparte un solo [`LocalIndex`](engine/local_index.py) y escanea carpetas grandes fuera del hilo de la UI. Guarda las etiquetas en `config/local_index.json` y las miniaturas de 96 px en `config/local_thumbnails.json`, con límites de entradas y bytes. Las miniaturas se invalidan si cambia el audio, el archivo auxiliar de portada, el tamaño de miniatura o el formato de caché.
+[`services/local_index.py`](services/local_index.py) shares a single [`LocalIndex`](engine/local_index.py) and scans large folders off the UI thread. It stores tags in `config/local_index.json` and bounded 96 px thumbnails in `config/local_thumbnails.json`. Thumbnails are invalidated when the audio file, cover sidecar, thumbnail size, or cache format changes.
 
-Si los metadatos no están en el índice, [`engine/parsers.py`](engine/parsers.py) puede leer etiquetas y portada incrustada en una sola apertura de archivos MP3, FLAC, M4A, Opus y Ogg: usa [`engine/native_audio.py`](engine/native_audio.py) para cargar la extensión opcional PyO3/Lofty de [`native/`](native). Mutagen sigue como respaldo, se encarga de WAV y conserva la escritura de etiquetas. Los paquetes compilados para Linux y Windows incluyen la extensión; el ZIP fuente trae el crate y el script de compilación, no el módulo ya compilado.
+On a metadata cache miss, [`engine/parsers.py`](engine/parsers.py) can read tags and embedded artwork in one pass for MP3, FLAC, M4A, Opus, and Ogg via [`engine/native_audio.py`](engine/native_audio.py) and the optional [`native/`](native) PyO3/Lofty extension. Mutagen remains the fallback, handles WAV, and is still used for writing tags. Prebuilt Linux and Windows packages bundle the extension; the source ZIP includes the crate and build script, not the compiled module.
 
-## Flujo de búsqueda y transferencia
+## Search and transfer flow
 
 ```text
-selección de Track
-  → make_cache_key(título, artista, destino)
-  → caché o búsqueda con rate-limit
-  → normalización + hunter de la plataforma
-  → SearchResult y estado visual
-  → IDs válidos agrupados
-  → create_playlist(nombre, descripción, IDs)
-  → confirmación, rechazados y Post-Mortem
+selected Track
+  → make_cache_key(title, artist, destination)
+  → cache or rate-limit aware search
+  → platform hunter and metadata normalization
+  → SearchResult and UI status
+  → collect valid destination IDs
+  → create_playlist(name, description, IDs)
+  → confirmation, rejected IDs, Post-Mortem
 ```
 
-`search_with_fallback()` intenta, sin duplicar consultas equivalentes:
+`search_with_fallback()` tries equivalent-free query passes:
 
-1. metadatos limpios;
-2. título/artista originales;
-3. título normalizado;
-4. transliteración latina si hay cirílico;
-5. solo título como último recurso.
+1. cleaned metadata;
+2. original title/artist;
+3. normalized title;
+4. Latin transliteration when Cyrillic is present;
+5. title only as the last resort.
 
-Un `SingleFlight` por plataforma y metadatos evita que dos pistas equivalentes busquen a la vez. El bucle conserva el mejor resultado (`sin match` < `needs_review` < `low_confidence` < alta confianza) y solo sigue probando mientras no haya match o el match requiera revisión. La caché de búsquedas se persiste cada `25` entradas y al cerrar la transferencia.
+A per-platform, per-metadata `SingleFlight` prevents two equivalent tracks from searching at the same time. The loop keeps the best result (`no match` < `needs_review` < `low_confidence` < high confidence) and only continues while there is no match or the match needs review. The search cache is persisted every `25` entries and when the transfer closes.
 
-YouTube usa consultas de canciones y valida hasta los primeros tres candidatos, prefiriendo `resultType == song` y la duración más cercana en un margen de cinco segundos. Apple usa el catálogo web y selecciona por similitud y duración. Spotify consulta `tracksV2`, puntúa 40 puntos de título + 20 de artista, 30 de duración y 10 de coincidencia de `explicit`.
+YouTube searches songs and validates up to the first three candidates, preferring `resultType == song` and the closest duration within five seconds. Apple searches the web catalog and selects by similarity and duration. Spotify queries `tracksV2` and scores 40 title points + 20 artist points, 30 duration points, and 10 explicit-match points.
 
-Antes de buscar en Apple se resuelven ISRC en lotes secuenciales de `25`. Las coincidencias exactas se escriben en la caché.
+Before Apple searches, available ISRCs are resolved in sequential batches of `25`; exact matches are written to the cache.
 
-El matching común usa estos umbrales:
+The shared matcher uses these thresholds:
 
-| Umbral | Uso |
+| Threshold | Meaning |
 |---:|---|
-| `85` | match ideal |
-| `70–84` | baja confianza; se acepta en pistas de plataforma y se rechaza para pistas locales |
+| `85` | ideal match |
+| `70–84` | low confidence; accepted for platform tracks and rejected for local tracks |
 | `<40` | `needs_review` / `revision_necesaria` |
-| `99` de artista + `60` de título | salvamento por artista exacto |
+| artist `99` + title `60` | exact-artist rescue path |
 
-En pistas locales, un resultado `low_confidence` también se rechaza para evitar transferencias ambiguas.
+For local tracks, a `low_confidence` result is also rejected to avoid ambiguous transfers.
 
-El diálogo Organizar conserva el orden actual o permite ordenar A→Z/Z→A y agrupar por artista, álbum o fecha de lanzamiento. Dividir crea de 2 a 5 divisiones manuales seleccionando artistas, álbumes o canciones; ambas operaciones actúan sobre la playlist completa. El usuario puede mostrar la lista, el preview o ambas columnas. El rail lateral flotante es un control docked: desplaza el contenido en vez de superponerlo, arranca colapsado en `68 px` y se expande a `220 px`. Expone Inicio, Gestión, Biblioteca, Descargas y Config. Config organiza conexiones, reproducción, descargas, Biblioteca, accesibilidad, apariencia, datos y Acerca de. Biblioteca sincroniza playlists, filtra/busca su contenido e indexa carpetas locales; Descargas ofrece cola con pausa/reanudación y reporte de resultados.
+The Organize dialog preserves the current order or sorts A→Z/Z→A, then groups by artist, album, or release date. Split creates 2–5 manual divisions by selecting artists, albums, or tracks. These operations apply to the playlist as a whole. The floating side rail is docked: it pushes the content instead of overlaying it, starts collapsed at `68 px`, and expands to `220 px`. It exposes Home, Management, Library, Downloads, and Config. Config covers connections, playback, downloads, Library, accessibility, appearance, data, and About. The Library syncs playlists, searches/filters their contents, and indexes local music folders; Downloads provides a queue with pause/resume and a results report.
 
-### Descargas de audio
+### Audio downloads
 
-`AppState.download_selected()` coordina la cola y ejecuta las llamadas bloqueantes de `yt-dlp` en hilos (`asyncio.to_thread`), con concurrencia máxima `DOWNLOAD_CONCURRENCY=2`. `engine.downloader` reutiliza la URL de origen para pistas de YouTube Music o busca una coincidencia en YouTube para las demás fuentes; valida título y duración, extrae solo audio con FFmpeg y escribe metadatos/portada con Mutagen. El archivo se publica mediante renombrado atómico tras superar el tamaño mínimo. Se ofrecen MP3 (predeterminado), M4A, Opus, FLAC y WAV con omisión inteligente de archivos existentes, pausa/reanudación y recuperación de faltantes.
+`AppState.download_selected()` coordinates the queue and runs blocking `yt-dlp` calls in threads (`asyncio.to_thread`), with maximum concurrency `DOWNLOAD_CONCURRENCY=2`. `engine.downloader` reuses the source URL for YouTube Music tracks or searches YouTube for a match for other sources; it validates title and duration, extracts audio only with FFmpeg, and writes metadata/artwork with Mutagen. The file is published via atomic rename after passing a minimum-size check. MP3 (default), M4A, Opus, FLAC, and WAV are available, with skip-existing, pause/resume, and recovery for missing tracks.
 
-La UI agrupa la cola por playlist y separa las completadas de la sesión. `services.settings_store` persiste la preferencia de omitir archivos existentes.
+The UI groups queue entries by playlist and separates jobs completed in the current session. `services.settings_store` persists the skip-existing preference.
 
-### Favoritos y edición local
+### Favorites and local editing
 
-`services.favorites_store` persiste favoritos de pistas y playlists en `CONFIG_DIR/favorites.json` y notifica a Inicio, Biblioteca y el reproductor. El diálogo `ui.dialogs.metadata_editor` escribe etiquetas con `engine.audio_metadata`, que selecciona etiquetas incrustadas o archivos auxiliares según el formato: por ejemplo, `.jpg` para la portada de Opus/WAV y `.lrc` para letras sincronizadas. El detalle de Biblioteca refresca los metadatos e invalida el índice local tras el guardado.
+`services.favorites_store` persists track and playlist favorites in `CONFIG_DIR/favorites.json` and notifies Home, Library, and the player. The `ui.dialogs.metadata_editor` dialog writes tags through `engine.audio_metadata`, which chooses embedded tags or sidecar files by format: for example, `.jpg` artwork for Opus/WAV and `.lrc` for synchronized lyrics. Library details refresh metadata and invalidate the local index after saving.
 
-### Reproductor de audio y MPRIS
+### Integrated Audio Player and MPRIS
 
-El reproductor vive en `ui.player.player_bar.PlayerBar` y usa `flet-audio` con `FLET_DESKTOP_FLAVOR=full`. Reproduce archivos locales y pistas remotas compatibles resueltas bajo demanda, mantiene la cola reordenable en `core.playback.PlayQueue` y admite repeat, shuffle, crossfade, letras sincronizadas y reanudación de la última pista local. En Linux, `services.mpris_service.MPRISService` (`org.mpris.MediaPlayer2.melomaniac`) sincroniza estado, posición, carátulas y metadatos con el bus D-Bus vía `ui.player.player_mpris.MprisController`.
+Playback is handled by `ui.player.player_bar.PlayerBar` using `flet-audio` with `FLET_DESKTOP_FLAVOR=full`. It plays local files and supported remote tracks resolved on demand, keeps a reorderable queue in `core.playback.PlayQueue`, and supports repeat, shuffle, crossfade, synchronized lyrics, and resuming the last local track. On Linux, `services.mpris_service.MPRISService` (`org.mpris.MediaPlayer2.melomaniac`) synchronizes state, position, artwork, and metadata with the session D-Bus through `ui.player.player_mpris.MprisController`.
 
-## Concurrencia, caché y resiliencia
+## Concurrency, caching, and resilience
 
-Los valores están centralizados en `core/config.py`:
+Values are centralized in `core/config.py`:
 
-| Constante | Valor | Uso |
+| Constant | Value | Use |
 |---|---:|---|
-| `NETWORK_CONCURRENCY` | `2` | semáforo global de API |
-| `TRANSFER_CONCURRENCY[Apple Music]` | `2` | límite de transferencia Apple |
-| `TRANSFER_CONCURRENCY[default]` | `3` | límite de transferencia restante |
-| `APPLE_ISRC_BATCH` | `25` | consulta de ISRC |
-| `APPLE_TRANSFER_BATCH` | `100` | creación/inserción Apple |
-| `APPLE_REQUEST_BURST` | `50` | contador preventivo Apple |
-| `APPLE_REQUEST_PAUSE` | `60 s` | pausa tras el burst |
-| `SPOTIFY_ADD_CHUNK` | `50` | inserción Spotify |
+| `NETWORK_CONCURRENCY` | `2` | global API semaphore |
+| `TRANSFER_CONCURRENCY[Apple Music]` | `2` | Apple transfer limit |
+| `TRANSFER_CONCURRENCY[default]` | `3` | other transfer limit |
+| `APPLE_ISRC_BATCH` | `25` | ISRC lookup |
+| `APPLE_TRANSFER_BATCH` | `100` | Apple creation/insertion |
+| `APPLE_REQUEST_BURST` | `50` | Apple preventive counter |
+| `APPLE_REQUEST_PAUSE` | `60 s` | pause after burst |
+| `SPOTIFY_ADD_CHUNK` | `50` | Spotify insertion |
 
-La caché se carga al iniciar desde `config/search_cache.json` y se guarda con archivo temporal + `os.replace`. Soporta objetos `SearchResult` serializados y valores legacy que solo contienen un `track_id`.
+The cache loads at startup from `config/search_cache.json` and is saved using a temporary file plus `os.replace`. It accepts serialized `SearchResult` objects and legacy values containing only `track_id`.
 
-`CircuitBreaker` usa reloj monotónico, notifica el estado, crea un auto-reset y puede cancelar su tarea durante el cierre. `429` abre el breaker; Apple convierte `423` en rate limit con mínimo de `120` segundos y trata `401/403` como errores de autenticación. Spotify detecta `429/423` en los errores de SpotAPI.
+`CircuitBreaker` uses a monotonic clock, notifies listeners, schedules an auto-reset, and can cancel its task during shutdown. `429` opens the breaker; Apple converts `423` to a rate limit with a minimum of `120` seconds and treats `401/403` as authentication failures. Spotify detects `429/423` in SpotAPI errors.
 
-Apple procesa la transferencia de forma secuencial para evitar ráfagas. El resto usa tareas acotadas por semáforo. Las búsquedas no asociadas a rate limit tienen hasta tres intentos en `AppState`, con esperas de `1` y `2` segundos.
+Apple processes transfers sequentially to avoid bursts. Other platforms use tasks bounded by a semaphore. Non-rate-limit searches get up to three attempts in `AppState`, with one- and two-second waits.
 
-## Bienvenida guiada (onboarding)
+## Guided onboarding
 
-Al primer arranque, `ui.setup.onboarding.OnboardingView` muestra un overlay a pantalla completa con los pasos de `ONBOARDING_STEPS` (única lista: toda función visible nueva añade o actualiza un paso ahí; ocho, incluido «Sistema y actualizaciones»). El fondo vive en `ui.setup.onboarding_bg`. Al finalizar se guarda `onboarding_done` en `services.settings_store` (`config/settings.json`); la bienvenida se reabre desde Config. Medidas en `ui.theme.tokens` (`ONBOARDING_*`).
+On first run, `ui.setup.onboarding.OnboardingView` shows a full-screen overlay with the steps in `ONBOARDING_STEPS` (single list: any new visible feature adds or updates a step there; eight, including “System and updates”). The animated background lives in `ui.setup.onboarding_bg`. On completion, `onboarding_done` is stored via `services.settings_store` (`config/settings.json`); the tour reopens from Config. Measurements live in `ui.theme.tokens` (`ONBOARDING_*`).
 
-## Integración con el sistema y actualizaciones
+## System integration and updates
 
-`services.desktop_integration` crea e instala lanzadores `.desktop` en Linux (`$XDG_DATA_HOME/applications` + iconos hicolor desde `resources/icon.png`) y accesos directos `.lnk` en Windows. Distingue AppImage (detecta `$APPIMAGE`), binario, instalador de Inno Setup (que preserva accesos en actualización) y ZIP portable. En el arranque (`app.py`) auto-sincroniza silenciosamente el lanzador si la ruta del ejecutable cambia tras una actualización; solo actúa en builds empaquetadas (`sys.frozen`), nunca desde código fuente.
+`services.desktop_integration` creates and installs `.desktop` launchers on Linux (`$XDG_DATA_HOME/applications` + hicolor icons from `resources/icon.png`) and `.lnk` shortcuts on Windows. It distinguishes AppImage (detects `$APPIMAGE`), binary, Inno Setup installer (preserves shortcuts on update), and portable ZIP. At startup (`app.py`) it silently auto-syncs the launcher if the executable path changed after an update; it only acts on packaged builds (`sys.frozen`), never from source.
 
-Al arrancar y desde Config, `services.update_flow` consulta los metadatos de GitHub Releases. Verifica la firma de `latest.json` con la clave pública minisign empaquetada y protege las descargas con SHA-256. Los launchers de `launcher/` usan `current.json` para abrir `versions/<v>`; el actualizador prepara y verifica la versión antes del cambio atómico y el launcher puede volver a la anterior. El delta requiere un layout versionado, coincidencia de la versión base y `zstd`. AppImage usa reemplazo del archivo; los paquetes nativos solo reciben instrucciones. Releases sin metadatos firmados no se aplican automáticamente; `services.update_checker` permite mostrar avisos para releases anteriores.
+At startup and from Settings, `services.update_flow` checks metadata from GitHub Releases. It verifies the signature of `latest.json` using the bundled minisign public key and checks downloads with SHA-256. Launchers under `launcher/` use `current.json` to open `versions/<v>`; the updater stages and verifies that version before switching atomically, and the launcher can fall back to the previous version. Deltas require a versioned layout, matching base version, and `zstd`. AppImage uses file replacement; native packages only display instructions. Releases without signed metadata are not applied automatically; `services.update_checker` can show notices for older releases.
 
-## Feedback y privacidad
+## Feedback and privacy
 
-`ui.dialogs.feedback_dialog` se abre con `F2` o desde Config → Acerca de. `services.feedback_client` prepara el contexto opcional y redacta el log antes del envío autorizado; el Worker de Cloudflare recibe el formulario y abre un issue público en GitHub. Los datos del diagnóstico pueden revisarse antes de enviarlo.
+`ui.dialogs.feedback_dialog` opens with `F2` or from Settings → About. `services.feedback_client` prepares optional context and redacts logs before the user authorizes submission; the Cloudflare Worker receives the form and opens a public GitHub issue. Users can review diagnostics before sending.
 
-## Releases standalone
+## Standalone releases
 
-Cada tag `v*` (o `workflow_dispatch` manual) dispara `.github/workflows/build-binaries.yml`, que compila los binarios en GitHub Actions y los sube a los assets del release. **No se publican archivos `.txt` de hashes**: el SHA-256 verificable es el `digest` que GitHub muestra por asset:
+Every `v*` tag (or manual `workflow_dispatch`) triggers `.github/workflows/build-binaries.yml`, which builds the binaries in GitHub Actions and uploads them to the release assets. **No `.txt` hash files are published**: the verifiable SHA-256 is the `digest` GitHub shows per asset:
 
-| Paquete | Script | Salida |
+| Package | Script | Output |
 |---|---|---|
-| ZIP portátil del fuente | `scripts/build_release_bundle.py` | `Melomaniac-vX.Y.Z.zip` (incluye `scripts/launchers/`) |
+| Portable source ZIP | `scripts/build_release_bundle.py` | `Melomaniac-vX.Y.Z.zip` (includes `scripts/launchers/`) |
 | Linux | `scripts/build_linux.py` (PyInstaller + appimagetool) | `Melomaniac-vX.Y.Z-x86_64.AppImage`, `Melomaniac-vX.Y.Z-linux-x64.tar.gz` |
 | Windows | `python -m flet_cli.cli pack` + Inno Setup (`scripts/windows/installer.iss`) | `Melomaniac-vX.Y.Z-windows-x64-Setup.exe`, `Melomaniac-vX.Y.Z-windows-x64.zip` |
-| Linux nativo | `scripts/build_packages.py` (nfpm) | `.deb`, `.rpm`, `.pkg.tar.zst` |
+| Native Linux | `scripts/build_packages.py` (nfpm) | `.deb`, `.rpm`, `.pkg.tar.zst` |
 
-El workflow prueba la instalación en Debian, Fedora y Arch. La release de GitHub debe existir para adjuntar los archivos. Antes de publicar, verifica que `MINISIGN_SECRET_KEY` esté configurada y que se genere `latest.json.minisig`; sin firma, el cliente no puede aplicar la actualización.
+The workflow checks installation on Debian, Fedora, and Arch. The GitHub release must exist before assets can be attached. Before publishing, verify that `MINISIGN_SECRET_KEY` is configured and `latest.json.minisig` is generated; without a signature the client cannot apply the update.
 
-En modo `sys.frozen` (binarios), `services.authentication` desacopla `CONFIG_DIR` de la carpeta de instalación: `$XDG_CONFIG_HOME/melomaniac` en Linux y `%APPDATA%\Melomaniac` en Windows. Se preserva el modo portable si existe una carpeta `config/` escribible o un `portable.flag` junto al lanzador estable, fuera de `versions/`.
+In `sys.frozen` mode (binaries), `services.authentication` decouples `CONFIG_DIR` from the install folder: `$XDG_CONFIG_HOME/melomaniac` on Linux and `%APPDATA%\Melomaniac` on Windows. Portable mode is preserved if a writable `config/` folder or a `portable.flag` file exists beside the stable launcher, outside `versions/`.
 
-## Ciclo de vida
+## Lifecycle
 
-1. `app.py` prepara `config/`, entorno, ventana, tema y fuentes.
-2. Se crean `AppState`, `MusicApiService`, `PlaylistManagerUI` y `AuthManager`.
-3. La UI se monta y se ejecuta el pre-flight asíncrono.
-4. Un sondeo de sesión actualiza los iconos cada `90` segundos.
-5. Al cerrar, se cancelan breakers, escaneo lazy, recargas y tareas, se cierran sesiones HTTP y se libera la UI.
+1. `app.py` prepares `config/`, the environment, window, theme, and fonts.
+2. It creates `AppState`, `MusicApiService`, `PlaylistManagerUI`, and `AuthManager`.
+3. The UI is mounted and the asynchronous pre-flight starts.
+4. A session poll refreshes the auth icons every `90` seconds.
+5. On close, breakers, lazy scans, reloads, and tasks are cancelled, HTTP sessions are closed, and the UI is released.
 
-## Aviso legal
+## Legal notice
 
-Melomaniac es una aplicación local para gestionar, organizar, transferir y descubrir música a partir de información proporcionada por servicios de terceros.
+Melomaniac is a local application for managing, organizing, transferring, and discovering music using information provided by third-party services.
 
-Melomaniac no aloja, proporciona ni redistribuye contenido musical protegido por derechos de autor. Las funciones de adquisición de archivos utilizan herramientas y fuentes de terceros y no implican acceso directo al contenido de los servicios de streaming.
+Melomaniac does not host, provide, or redistribute copyrighted music content. File-acquisition features use third-party tools and sources and do not imply direct access to streaming service content.
 
-El usuario es responsable de asegurarse de que cualquier contenido que obtenga, almacene o utilice mediante Melomaniac esté autorizado para dicho uso y de cumplir las leyes aplicables y los términos de los servicios de origen.
+The user is responsible for ensuring that any content obtained, stored, or used through Melomaniac is authorized for that use and for complying with applicable laws and the terms of the source services.
 
-Melomaniac no está afiliado, patrocinado ni respaldado por Spotify, Apple, Google, YouTube ni otros servicios de terceros.
+Melomaniac is not affiliated with, sponsored by, or endorsed by Spotify, Apple, Google, YouTube, or any other third-party service.
 
-## Verificación
+## Verification
 
 ```bash
 python -m compileall -q app.py core engine services ui scripts
 python -m unittest discover -s tests -t .
 ```
 
-La suite unitaria en `tests/` cubre el motor, la concurrencia, la composición de capas y las reglas/flujos de la UI; los flujos gráficos completos se validan manualmente (modos Lista/Doble/Preview, diálogos Organizar/Dividir, navegación responsive, skeleton animado y exportación local).
+The unit test suite in `tests/` covers the engine, concurrency, layer composition, and UI rules/flows; end-to-end Flet UI flows are validated manually (List/Dual/Preview modes, Organize/Split dialogs, responsive navigation, animated skeletons, and local export).

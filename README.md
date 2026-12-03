@@ -9,9 +9,9 @@
   Melomaniac
 </h1>
 
-**Tu música. Tu librería. Tu elección.**
+**Your music. Your library. Your way.**
 
-**Español** · [English](README.en.md)
+**English** · [Español](README.es.md)
 
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![Flet](https://img.shields.io/badge/UI-Flet-7C3AED)](https://flet.dev/)
@@ -20,116 +20,116 @@
 [![Spotify](https://img.shields.io/badge/Spotify-Supported-1DB954?logo=spotify&logoColor=white)](https://open.spotify.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-4c1f9e.svg)](LICENSE)
 
-[Sitio oficial](https://melomaniac-music.vercel.app/) · [Descargas](https://github.com/Brimx/Melomaniac/releases/latest) · [Arquitectura](ARCHITECTURE.md) · [Diseño](DESIGN.md) · [Cambios](CHANGELOG.md) · [Notas de release](RELEASE_NOTES.md)
+[Official site](https://melomaniac-music.vercel.app/?lang=en) · [Downloads](https://github.com/Brimx/Melomaniac/releases/latest) · [Architecture](ARCHITECTURE.md) · [Design](DESIGN.md) · [Changes](CHANGELOG.md) · [Release Notes](RELEASE_NOTES.md)
 
 <br />
 
-<img src="assets/brand/og.png" alt="Melomaniac — Tu música, sin ataduras" width="840" />
+<img src="assets/brand/og-en.png" alt="Melomaniac — Your music, unchained" width="840" />
 
 </div>
 
 <br />
 
-Aplicación de escritorio para **transferir playlists entre YouTube Music, Apple Music y Spotify**, organizar tu biblioteca y reproducirla. También puedes guardar audio para uso personal.
+Desktop application to **transfer playlists between YouTube Music, Apple Music, and Spotify**, organize your library, and play it. You can also save audio for personal use.
 
-**Rendimiento en equipos modestos.** Entre versiones, se trabaja activamente para reducir el tiempo de arranque y el consumo de memoria, y agilizar la carga de bibliotecas, para que Melomaniac funcione bien incluso en equipos con recursos limitados.
+**Performance on low-spec computers.** Between releases, Melomaniac is actively optimized to start faster, use less memory, and load libraries more quickly, so it can run well even on hardware with limited resources.
 
 <p align="center">
-  <img src="assets/screenshots/demo.gif" alt="Demo de Melomaniac: transferencia y matching" width="720" />
+  <img src="assets/screenshots/demo-en.gif" alt="Melomaniac demo: playlist transfer and track matching" width="720" />
 </p>
 
-*Transferencia y comparación de versiones en 14 s. Más capturas y clips en [la web](https://melomaniac-music.vercel.app/).*
+*Playlist transfer and track matching in 14 seconds. More screenshots and clips on [the website](https://melomaniac-music.vercel.app/?lang=en).*
 
 ---
 
-**Novedad de 5.3.0:** soporte para macOS Apple Silicon (`.dmg`), barra de título integrada al tema, instalador automático de FFmpeg en 1 clic y correcciones críticas en streaming, feedback y reproductor. Consulta las [notas de la versión](RELEASE_NOTES.md#v530--macos-barra-personalizada-ffmpeg-en-1-clic-y-correcciones-críticas-2026-12-03).
+**What's new in 5.3.0:** macOS Apple Silicon (`.dmg`) support, theme-integrated custom title bar, 1-click FFmpeg installer, and critical fixes for streaming, feedback, and the player. See the [release notes](RELEASE_NOTES.md#v530--macos-custom-title-bar-one-click-ffmpeg-and-critical-fixes-2026-12-03).
 
-## Funcionalidades
+## Features
 
-- **Transferencia entre plataformas** — Reconstruye listas entre YouTube Music, Apple Music y Spotify desde una playlist en streaming, un archivo local (`M3U/M3U8`, `PLS`, `WPL`, `XSPF`, `CSV`, `TXT`), un archivo de audio o texto pegado.
-- **Motor de coincidencia** — Matching multi-fase con RapidFuzz, ISRC exacto (Apple Music), duración y flag explícito. Incluye transliteración cirílica, deduplicación de consultas y reporte Post-Mortem para resolver pistas dudosas.
-- **Inicio y Biblioteca** — Accesos rápidos, reanudación de reproducción, playlists recientes, favoritos persistentes, búsqueda y filtros. Las tarjetas muestran la duración total cuando está disponible. Reúne playlists sincronizadas, carpetas locales, descargas y manifiestos importados sin audio.
-- **Buscar y Gestión** — Busca canciones, álbumes y artistas en la vista dedicada; fusiona fuentes, añade pistas a playlists, transfiere y exporta desde Gestión o la Biblioteca.
-- **Reproductor integrado** — Barra global, cola reordenable, shuffle/repeat, letras sincronizadas, MPRIS en Linux y escena Reproduciendo. Reproduce archivos locales y pistas remotas compatibles sin descargarlas ni usar FFmpeg. Incluye crossfade, reanudación de la última pista local y animación decorativa en la barra.
-- **Metadatos y letras** — Edita etiquetas, portada y letra (texto o LRC) de archivos locales desde el menú de una pista en Biblioteca. Puedes buscar letras en LRCLIB y guardar las sincronizadas en `.lrc`, según el formato y los ajustes.
-- **Organización y exportación** — Vistas Lista/Doble/Preview, ordenación y agrupación por artista, álbum o fecha, división manual en 2–5 bloques y exportación a `TXT`, `CSV`, `M3U/M3U8` o `XSPF`.
-- **Descargas** — Guarda audio con `yt-dlp` en MP3, M4A, Opus, FLAC o WAV, con metadatos, carátula a 800 px, pausa y reanudación de la pista en curso, cola agrupada por playlist, sección de completadas y opción persistente para omitir archivos existentes. Requiere `ffmpeg`.
-- **Panel de resultados** — Al terminar una descarga ves qué se descargó, qué ya existía, qué falló y qué faltó; puedes rebuscar la pista en YouTube, elegir otro candidato o reintentar en otro formato.
-- **Sesión desde el navegador** — En la mayoría de los casos no hay nada que configurar: detecta tu sesión activa de Firefox/Chromium en memoria. Credenciales manuales disponibles vía asistente integrado.
-- **Apariencia y accesibilidad** — Seis temas oscuros y Washi claro, con aplicación en vivo, escala de interfaz y texto por separado, foco reforzado y movimiento reducido.
-- **Español e inglés** — Elige el idioma de la interfaz en **Config → Apariencia** y reinicia para aplicarlo.
-- **Actualizaciones y feedback** — Actualizaciones verificadas en los binarios compatibles. Envía comentarios con `F2` o desde **Config → Acerca de**; el diagnóstico es opcional y el reporte se publica en GitHub.
+- **Cross-platform transfers** — Rebuild playlists between YouTube Music, Apple Music, and Spotify from a streaming playlist, a local file (`M3U/M3U8`, `PLS`, `WPL`, `XSPF`, `CSV`, `TXT`), an audio file, or pasted text.
+- **Matching engine** — Multi-stage matching with RapidFuzz, exact ISRC (Apple Music), duration, and explicit flags. Includes Cyrillic transliteration, query deduplication, and a Post-Mortem report to resolve ambiguous tracks.
+- **Home and Library** — Quick actions, playback resume, recent playlists, persistent favorites, search, and filters. Playlist cards show total duration when available. Brings together synced playlists, local folders, downloads, and imported manifests without audio.
+- **Search and playlist management** — Find songs, albums, and artists in a dedicated view; merge sources, add tracks to playlists, transfer, and export from Management or the Library.
+- **Integrated player** — Global player bar, reorderable queue, shuffle/repeat, synchronized lyrics, MPRIS on Linux, and a Now Playing scene. Plays local files and streams supported tracks without downloading or using FFmpeg. Includes crossfade, resume of the last local track, and a decorative player-bar animation.
+- **Metadata and lyrics** — Edit tags, artwork, and lyrics (plain text or LRC) for local files from a track’s Library menu. You can look up lyrics on LRCLIB and save synced lyrics in `.lrc`, depending on format and settings.
+- **Organization and export** — List/Dual/Preview views, sorting and grouping by artist, album, or date, manual splits into 2–5 blocks, and export to `TXT`, `CSV`, `M3U/M3U8`, or `XSPF`.
+- **Downloads** — Save audio with `yt-dlp` in MP3, M4A, Opus, FLAC, or WAV, with metadata, 800 px artwork, pause and resume of the track in progress, a queue grouped by playlist, a completed section, and a saved option to skip existing files. Requires `ffmpeg`.
+- **Results panel** — When a batch finishes you see what was downloaded, what already existed, what failed, and what was missing; you can re-search the track on YouTube, pick another candidate, or retry in another format.
+- **Browser session** — In most cases there is nothing to configure: it detects your active Firefox/Chromium session in memory. Manual credentials are available through the built-in wizard.
+- **Appearance and accessibility** — Six dark themes and the light Washi theme, with live switching, independent UI and text scaling, enhanced focus, and reduced motion.
+- **Spanish and English** — Choose your interface language in **Settings → Appearance** and restart to apply it.
+- **Updates and feedback** — Verified updates for compatible packages. Send feedback with `F2` or from **Settings → About**; diagnostics are optional and reports become public GitHub issues.
 
-## Capturas
+## Screenshots
 
-| Inicio | Gestión |
+| Home | Management |
 |---|---|
-| ![Inicio de Melomaniac](assets/screenshots/inicio.webp) | ![Gestión de playlists](assets/screenshots/gestion.webp) |
+| ![Melomaniac Home](assets/screenshots/inicio.webp) | ![Playlist management](assets/screenshots/gestion.webp) |
 
-| Biblioteca | Detalle de playlist y letras |
+| Library | Playlist details and lyrics |
 |---|---|
-| ![Biblioteca musical](assets/screenshots/biblioteca.webp) | ![Detalle de playlist con letras sincronizadas](assets/screenshots/detalle-playlist-letras.webp) |
+| ![Music Library](assets/screenshots/biblioteca.webp) | ![Playlist details with synchronized lyrics](assets/screenshots/detalle-playlist-letras.webp) |
 
-| Descargas | Reproduciendo |
+| Downloads | Now Playing |
 |---|---|
-| ![Descargas](assets/screenshots/descargas.webp) | ![Escena Reproduciendo](assets/screenshots/reproduciendo.webp) |
+| ![Downloads](assets/screenshots/descargas.webp) | ![Now Playing scene](assets/screenshots/reproduciendo.webp) |
 
-| Organizar pistas | Reporte de transferencia |
+| Organize tracks | Transfer report |
 |---|---|
-| ![Diálogo Organizar con orden por artista](assets/screenshots/organizar-dialog.webp) | ![Reporte de transferencia con pistas confirmadas en Spotify](assets/screenshots/transfer-report.webp) |
+| ![Organize dialog sorting tracks by artist](assets/screenshots/organizar-dialog.webp) | ![Transfer report showing tracks confirmed on Spotify](assets/screenshots/transfer-report.webp) |
 
-[Ver el recorrido de funciones y los siete temas en el sitio oficial](https://melomaniac-music.vercel.app/#funciones).
+[See the full feature tour and seven themes on the website](https://melomaniac-music.vercel.app/?lang=en#funciones).
 
 ## Roadmap
 
-- **Sincronización entre playlists:** vincular una playlist de origen con otra de destino y reflejar los cambios del origen usando el mismo motor de coincidencia que en las transferencias. Primero al abrir la app; después, evaluar un servicio ligero y opcional en segundo plano.
-- **Descarga automática de nuevas pistas:** seguir una playlist descargada para encolar las canciones nuevas en la misma carpeta, sin volver a descargar las existentes.
-- **Flow (descubrimiento):** perfil local de recomendaciones basado en tu biblioteca, tus favoritos y el futuro historial de escucha. La meta es sugerir música más allá de lo último que escuchaste y explicar cada recomendación.
-- **Android:** versión móvil prevista para tu biblioteca, tus listas descargadas y Flow.
+- **Playlist sync:** link a source playlist to a destination and apply source changes using the same matching engine as transfers. Start with checks when the app opens, then evaluate an optional lightweight background service.
+- **Automatic downloads for new tracks:** follow a downloaded playlist to queue new tracks in the same folder without downloading existing files again.
+- **Flow (discovery):** a local recommendation profile based on your library, favorites, and planned listening history. The goal is to recommend music beyond your most recent plays and explain each suggestion.
+- **Android:** planned mobile app for your library, downloaded playlists, and Flow.
 
-[Ver el roadmap en el sitio oficial](https://melomaniac-music.vercel.app/#roadmap).
-
----
-
-## Aviso legal y licencia
-
-- **Código MIT:** Melomaniac se distribuye bajo licencia MIT (ver [`LICENSE`](LICENSE)). La licencia cubre el software, no los contenidos musicales.
-- **Uso personal:** la función de Descargas es solo para uso estrictamente personal y sin fines comerciales. No distribuyas, vendas, publiques ni pongas a disposición de terceros el audio descargado, ni lo uses con fines comerciales.
-- **Sin alojamiento de contenido:** Melomaniac no aloja, proporciona ni redistribuye contenido musical protegido por derechos de autor.
-- **Responsabilidad del usuario:** eres responsable de que cualquier contenido que obtengas, almacenes o utilices mediante Melomaniac esté autorizado, y de cumplir los términos de YouTube, YouTube Music, Apple Music y Spotify, así como la legislación local aplicable (incluida la colombiana: Ley 23 de 1982 y Ley 1915 de 2018).
-- **Sin afiliación:** no está afiliado ni respaldado por Google, YouTube, Apple, Spotify ni sus titulares de licencia.
-- **Sin garantía:** el software se proporciona «tal cual», sin garantía expresa o implícita; en la máxima medida permitida por la ley, los autores no responden por daños derivados de su uso.
+[See the roadmap on the website](https://melomaniac-music.vercel.app/?lang=en#roadmap).
 
 ---
 
-## Instalación
+## Legal notice and license
 
-### Paquetes para Windows y Linux (recomendado)
+- **MIT code:** Melomaniac is distributed under the MIT License (see [`LICENSE`](LICENSE)). The license covers the software, not any music content.
+- **Personal use:** the Downloads feature is for strictly personal, non-commercial use. Do not distribute, sell, publish, or make downloaded audio available to third parties, and do not use it for commercial purposes.
+- **No content hosting:** Melomaniac does not host, provide, or redistribute copyrighted music content.
+- **User responsibility:** you are responsible for ensuring that any content you obtain, store, or use through Melomaniac is authorized, and for complying with the Terms of YouTube, YouTube Music, Apple Music, and Spotify, as well as applicable local law (including Colombian law: Ley 23 de 1982 and Ley 1915 de 2018).
+- **No affiliation:** it is not affiliated with or endorsed by Google, YouTube, Apple, Spotify, or their licensors.
+- **No warranty:** the software is provided "as is", without warranty of any kind; to the maximum extent permitted by law, the authors are not liable for damages arising from its use.
 
-Los [paquetes publicados en GitHub](https://github.com/Brimx/Melomaniac/releases/latest) no requieren instalar Python, salvo el ZIP del código fuente. Formatos disponibles en `5.3.0`:
+---
 
-| Paquete | Archivo |
+## Installation
+
+### Packages for Windows and Linux (recommended)
+
+[Published GitHub packages](https://github.com/Brimx/Melomaniac/releases/latest) do not require a separate Python installation, except for the source ZIP. Available formats in `5.3.0`:
+
+| Package | File |
 |---|---|
-| Código fuente portátil | `Melomaniac-vX.Y.Z.zip` |
+| Portable source bundle | `Melomaniac-vX.Y.Z.zip` |
 | Linux | `Melomaniac-vX.Y.Z-x86_64.AppImage`, `Melomaniac-vX.Y.Z-linux-x64.tar.gz` |
 | Windows x64 | `Melomaniac-vX.Y.Z-windows-x64-Setup.exe`, `Melomaniac-vX.Y.Z-windows-x64.zip` |
 | Debian/Ubuntu · Fedora · Arch Linux | `Melomaniac-vX.Y.Z-amd64.deb`, `Melomaniac-vX.Y.Z-x86_64.rpm`, `melomaniac-bin-X.Y.Z-1-x86_64.pkg.tar.zst` |
 
-El hash verificable de cada paquete es el `digest` SHA-256 que GitHub muestra por asset (no se publican archivos `.txt` de hashes).
+The verifiable hash of each package is the SHA-256 `digest` GitHub shows per asset (no `.txt` hash files are published).
 
-En los binarios, la configuración se guarda fuera de la carpeta de instalación (`$XDG_CONFIG_HOME/melomaniac` en Linux, `%APPDATA%\Melomaniac` en Windows), salvo modo portable (carpeta `config/` escribible o `portable.flag` junto al lanzador, fuera de `versions/`). Si cambias de carpeta al actualizar un paquete portátil, conserva esa carpeta `config/`.
+In the binaries, configuration is stored outside the install folder (`$XDG_CONFIG_HOME/melomaniac` on Linux, `%APPDATA%\Melomaniac` on Windows), unless portable mode is active (a writable `config/` folder or `portable.flag` alongside the launcher, outside `versions/`). If you move a portable install to another folder when upgrading, keep its `config/` folder.
 
-### Desde el código
+### From source
 
-**Requisitos:** Python 3.10+, `ffmpeg` 6+ en el `PATH` (para Descargas) y las dependencias fijadas en [`requirements.txt`](requirements.txt).
+**Requirements:** Python 3.10+, `ffmpeg` 6+ on `PATH` (for Downloads), and the pinned dependencies in [`requirements.txt`](requirements.txt).
 
-Los lanzadores automáticos crean el entorno `.venv`, instalan dependencias en el primer arranque y ejecutan la app:
+The launchers create the `.venv` environment, install dependencies on first run, and start the app:
 
-- **Windows:** doble clic en `scripts\launchers\run.bat`.
+- **Windows:** double-click `scripts\launchers\run.bat`.
 - **Linux / macOS:** `./scripts/launchers/run.sh`
 
 <details>
-<summary><b>Instalación manual paso a paso</b></summary>
+<summary><b>Manual step-by-step installation</b></summary>
 
 ```bash
 git clone https://github.com/Brimx/Melomaniac.git
@@ -140,77 +140,75 @@ pip install -r requirements.txt
 python app.py
 ```
 
-Con [`uv`](https://docs.astral.sh/uv/) (más rápido, mismo resultado): `uv venv` y `uv pip install -r requirements.txt`; `requirements.txt` sigue siendo la fuente única, así que `uv pip sync` **no** se usa (el archivo no es un volcado completo: `flet-cli` arrastra `pyinstaller`, `flet-web` u otros que no están listados).
-
-En Windows/PowerShell, si la activación está bloqueada (`running scripts is disabled`), usa `scripts\launchers\run.bat` o la ruta directa: `.\.venv\Scripts\python app.py`. En Ubuntu/Debian, si aparece `ensurepip is not available`, instala `sudo apt install python3-venv`.
+On Windows/PowerShell, if activation is blocked (`running scripts is disabled`), use `scripts\launchers\run.bat` or the direct path: `.\.venv\Scripts\python app.py`. On Ubuntu/Debian, if you see `ensurepip is not available`, install `sudo apt install python3-venv`.
 
 </details>
 
-### Extensión nativa opcional
+### Optional native extension
 
-La lectura masiva de bibliotecas locales puede usar una extensión Rust (`native/`) que abre cada archivo una sola vez para tags y portada. Es opcional: sin artefacto, Melomaniac usa Mutagen y funciona igual.
+Local library scans can use an optional Rust extension (`native/`) that reads tags and cover art in a single file open. Without the artifact, Melomaniac falls back to Mutagen.
 
 ```bash
 python scripts/build_native.py --check
 ```
 
-Requiere Rust estable (`cargo`) y el Python del entorno activo. Los binarios publicados la incluyen; el ZIP del código fuente no trae `.so`/`.pyd` compilados. Para desarrollo, `MELOMANIAC_NATIVE` puede apuntar al artefacto. La escritura de metadatos y letras sigue en Mutagen.
+Requires stable Rust (`cargo`) and the active environment's Python. Published binaries include it; the source ZIP ships the crate but no compiled `.so`/`.pyd`. `MELOMANIAC_NATIVE` can point to the artifact during development. Metadata and lyrics writing stays in Mutagen.
 
-### Actualización
+### Updating
 
-- **Desde `4.12.0` o anterior:** instala el nuevo paquete desde GitHub. El actualizador firmado se incorpora en `5.0.0`.
-- **Binarios compatibles desde `5.0.0`:** abre **Config → Acerca de** para buscar actualizaciones. El delta de `5.3.0` solo se ofrece para instalaciones compatibles de `5.2.0` con `zstd`; las demás instalaciones compatibles usan el paquete completo. El instalador de Windows puede pedir permisos si la instalación los requiere.
-- **Paquetes `.deb`, `.rpm` y pacman:** el aviso no modifica la instalación; instala la nueva versión con el gestor de tu sistema. El paquete de Arch se descarga desde GitHub, no desde AUR.
-- **Clon del repositorio** (si usaste el ZIP del código fuente, descarga uno nuevo):
+- **From `4.12.0` or earlier:** install the new package from GitHub. The signed updater is introduced in `5.0.0`.
+- **Compatible binaries from `5.0.0`:** open **Settings → About** to check for updates. The `5.3.0` delta is only for eligible `5.2.0` installations with `zstd`; other supported installations use the full package. The Windows installer may request elevation if needed.
+- **`.deb`, `.rpm`, and pacman packages:** the notification does not modify the installation; install the new package with your system package manager. The Arch package is a GitHub download, not an AUR package.
+- **Source checkout** (if you used the source ZIP, download a new one):
 
 ```bash
 git pull
 ```
 
-Vuelve a arrancar con `scripts/launchers/run.bat`/`run.sh` (detectan cambios en `requirements.txt` e instalan dependencias automáticamente). `config/`, descargas y cachés están ignorados por Git y no se tocan. Si `ffmpeg` no se detecta en Descargas, reinicia la terminal para que cargue el nuevo `PATH`.
+Start the app again with `scripts/launchers/run.bat`/`run.sh` (they detect `requirements.txt` changes and install dependencies automatically). `config/`, downloads, and caches are git-ignored and untouched. If `ffmpeg` is not detected in Downloads, restart your terminal so the new `PATH` is loaded.
 
 ---
 
-## Uso
+## Usage
 
-1. En **Gestión**, elige el origen (plataforma sincronizada de tu biblioteca, archivo local, texto pegado o URL/ID bajo «Avanzado»).
-2. Carga la playlist (o busca canciones, álbumes y artistas desde **Buscar**, o combina fuentes con **Fusionar**) y revisa las pistas; desmarca las que no quieras.
-3. Opcional: **Organizar** (ordenar/agrupar) o **Dividir** (bloques manuales) desde la barra contextual y alterna entre vistas Lista, Doble y Preview.
-4. Pulsa **Transferir** (elige el destino y valida la sesión en vivo en el mismo diálogo), **Descargar** o **Exportar** a archivo o a una playlist destino. Al terminar, el reporte Post-Mortem permite buscar alternativas para las pistas dudosas.
-5. Reproduce archivos locales y descargados, o transmite pistas remotas compatibles sin descargarlas, desde la barra inferior (con cola lateral) o desde Biblioteca.
+1. In **Management**, choose a source (a synced playlist from your library, local file, pasted text, or URL/ID under **Advanced**).
+2. Load the playlist (or search songs, albums, and artists from **Search**, or combine sources with **Merge**) and review the tracks; uncheck any you do not want.
+3. Optionally: **Organize** (sort/group) or **Split** (manual blocks) from the contextual bar and switch between List, Dual, and Preview views.
+4. Click **Transfer** (pick the destination and validate the session live in the dialog), **Download**, or **Export** to a file or target playlist. When finished, the Post-Mortem report lets you search for alternatives to ambiguous tracks.
+5. Play local and downloaded files, or stream supported remote tracks without downloading, from the bottom bar (with side queue) or the Library.
 
-La primera ejecución muestra una bienvenida guiada (reabrible desde Config).
+The first run shows a guided welcome tour you can reopen from Settings.
 
-### Credenciales y configuración
+### Credentials and configuration
 
-La sesión se resuelve en memoria desde tu navegador (Firefox/Chromium). Si necesitas credenciales manuales, el asistente (icono de engranaje del rail lateral) las guarda en `config/`:
+The session is resolved in memory from your browser (Firefox/Chromium). If you need manual credentials, the wizard (gear icon in the side rail) stores them in `config/`:
 
-| Archivo | Uso |
+| File | Purpose |
 |---|---|
-| `config/browser.json` | YouTube Music: cookies de sesión (`Cookie`); `SAPISIDHASH` se calcula en cada lectura |
+| `config/browser.json` | YouTube Music: session cookies (`Cookie`); `SAPISIDHASH` is computed on each read |
 | `config/.env` | Apple Music: `APPLE_AUTH_BEARER`, `APPLE_MUSIC_USER_TOKEN` |
 | `config/spotify_cookies.json` | Spotify: `sp_dc`, `sp_key` |
-| `config/settings.json` | Preferencias de reproducción, descargas, Biblioteca, apariencia, accesibilidad y navegador |
-| `config/search_cache.json` | Caché de búsquedas previas |
-| `config/favorites.json` | Favoritos locales de pistas y playlists |
-| `config/transfer_history.jsonl` | Historial de transferencias y resoluciones |
-| `config/library_playlists.json`, `config/local_index.json` | Metadatos e índice de la Biblioteca local |
-| `config/local_thumbnails.json` | Caché persistente de miniaturas de la Biblioteca local |
-| `config/playlist_cache/`, `config/cover_cache/`, `config/lyrics/` | Cachés de playlists, portadas y letras |
+| `config/settings.json` | Playback, download, Library, appearance, accessibility, and browser preferences |
+| `config/search_cache.json` | Cached search results |
+| `config/favorites.json` | Local track and playlist favorites |
+| `config/transfer_history.jsonl` | Transfer and resolution history |
+| `config/library_playlists.json`, `config/local_index.json` | Local Library metadata and index |
+| `config/local_thumbnails.json` | Persistent thumbnail cache for the local library |
+| `config/playlist_cache/`, `config/cover_cache/`, `config/lyrics/` | Playlist, artwork, and lyrics caches |
 
-No compartas ni subas a Git `config/`: puede contener credenciales y datos de tu biblioteca. La app contacta a las plataformas que usas y, según tus ajustes, consulta servicios de portadas, LRCLIB para letras y GitHub para actualizaciones. Si envías feedback, pasa por Cloudflare y crea un issue público en GitHub; revisa el contenido y el diagnóstico opcional antes de enviarlo.
+Never share or commit `config/`: it can contain credentials and library data. The app contacts services you use and, depending on your settings, artwork providers, LRCLIB for lyrics, and GitHub for updates. If you send feedback, it goes through Cloudflare and creates a public GitHub issue; review the content and optional diagnostics before sending.
 
 ---
 
-## Verificación
+## Verification
 
 ```bash
 python -m compileall -q app.py core engine services ui scripts
 python -m unittest discover -s tests -t .
 ```
 
-La UI de Flet se valida también manualmente en escritorio (modos de vista, diálogos Organizar/Dividir, navegación responsive, Biblioteca y exportación). La carpeta `tests/` reúne las pruebas unitarias y de regresión del motor, servicios y controladores UI.
+The Flet UI is also validated manually on desktop (view modes, Organize/Split dialogs, responsive navigation, Library, and export). The `tests/` folder contains the unit and regression suites for engine, services, and UI controllers.
 
-## Agradecimientos
+## Thanks
 
 [Flet](https://flet.dev) · [ytmusicapi](https://github.com/sigma67/ytmusicapi) · [spotapi](https://github.com/spotapi) · [RapidFuzz](https://github.com/maxbachmann/RapidFuzz) · [Mutagen](https://mutagen.readthedocs.io/)

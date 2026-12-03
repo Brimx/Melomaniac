@@ -1,0 +1,373 @@
+# Historial de cambios
+
+[English](CHANGELOG.md) · **Español**
+
+## 5.3.0 — 2026-12-03 · macOS, barra de título personalizada, FFmpeg automático y correcciones críticas
+
+### Empaquetado y plataformas
+
+- **macOS Apple Silicon (`.app` / `.dmg`):** nuevo job `build-macos` en GitHub Actions que compila la extensión nativa Rust (`melomaniac_native.so` con `dynamic_lookup`), genera `Melomaniac.app` y publica `Melomaniac-v5.3.0-macos-arm64.dmg`. Persistencia en `~/Library/Application Support/Melomaniac` y entrada `macos-arm64` en `latest.json`.
+- **Dependencias externas sin pasos manuales:** instalador automático de FFmpeg LGPL (`services/ffmpeg_installer.py`) verificado por SHA-256 con botón en 1 clic desde *Descargas* y *Config → Acerca de* (sin tocar el `PATH` ni reiniciar), `zstd.exe` empaquetado en Windows para deltas de fábrica y dependencias `ffmpeg`/`ffmpeg-free` + `zstd` en `.deb`, `.rpm` y `pacman`.
+
+### UI y reproductor
+
+- **Custom Title Bar:** barra de título integrada al tema (`ui/shell/title_bar.py`) con arrastre nativo (`ft.WindowDragArea`), logo y controles minimizar/maximizar/cerrar.
+- **Feedback y editor de metadatos (#7):** corregida la vista en blanco/gris en release causada por hijos `expand=True` dentro de `Row(wrap=True)` (`ui/dialogs/feedback_dialog.py`, `ui/dialogs/metadata_editor.py`), con prueba AST de regresión en `tests/test_expand_false_wrap.py`.
+- **Disco de vinilo (#4):** corregida la detención del giro al pausar/reanudar (manteniendo `AnimatedRotation` montado con `MOTION_DISC_STOP_MS = 1`) y al reabrir *Reproduciendo* o perder `on_animation_end` (`ui/player/bar_layout.py`, `ui/player/now_playing_scene.py`).
+- **Onboarding:** explicación de FFmpeg automático en Preferencias y chips de estado compactos en Conectar con el perfil completo en `tooltip`.
+
+### Streaming y rendimiento
+
+- **Streaming sin FFmpeg en Windows/macOS (#6):** se restringe el bloqueo de contenedores mixtos (`itag=18`) sin FFmpeg solo a Linux (único sistema donde GStreamer abre ventana de vídeo) y se preserva el error accionable de FFmpeg en Linux.
+- **Arranque más ligero:** carga diferida de clientes de plataforma, `AuthManager` y rutas de descarga fuera del loop inicial (`d75662c`, `faee828`, `8e5ef2b`).
+
+## 5.2.0 — 2026-11-29 · Biblioteca local más rápida
+
+### Rendimiento de biblioteca local
+
+- **Miniaturas persistentes:** las portadas de 96 px se guardan en `config/local_thumbnails.json`, separado del índice de metadatos y limitado en entradas y bytes. Se invalidan por archivo, sidecar, tamaño de miniatura o versión. Con 1.000 pistas y 12 portadas, la primera fila de `PlaylistDetailView` bajó de 4,61 s a 1,19 s en un banco Flet y la reapertura, a 0,38 s; el corpus sintético está en las notas del proyecto.
+- **Lectura nativa opcional:** `native/` compila con PyO3/Lofty una extensión que lee tags y portada incrustada en una sola apertura. `engine/native_audio.py` la carga si existe y Mutagen sigue como respaldo, ruta de escritura y fuente para WAV. En el mismo banco con 1.000 portadas distintas, la primera fila pasó de 4,84 s a 3,78 s.
+- **Empaquetado:** los binarios de Linux y Windows incluyen la extensión en `_internal`; el ZIP fuente trae `native/` y `scripts/build_native.py`. La compilación ya no falla en consolas Windows cp1252.
+
+## 5.1.0 — 2026-11-28 · Multilenguaje ES/EN y correcciones de UI
+
+### Multilenguaje
+
+- **Base i18n y selector:** motor con catálogos ES/EN, `t()`/`tn()` con plurales, fallback a español y preferencia persistida en Config. El cambio se aplica al reiniciar.
+- **Cobertura completa:** migrados los textos visibles de Inicio, Buscar, Gestión, Biblioteca, Descargas, Config, reproductor, onboarding, diálogos, componentes y atajos. Paridad de 1.810 claves entre ambos catálogos.
+- **Mensajes de servicio:** autenticación, plataformas, actualizaciones y feedback respetan el idioma activo. Los estados de cancelación y los identificadores de división se separan de sus etiquetas visibles.
+- **Catálogos robustos:** variantes regionales (`es-CO`, `en-US`), errores de carga registrados y verificación de inclusiones ES/EN al preparar los binarios.
+
+### Correcciones de UI
+
+- **Gestión · Lista/Doble/Preview:** el selector y los cambios de vista ya no dejan el contenido en gris. Los helpers dejan de enviar `expand=False`, que Flet 1.1.2 convertía en un `Expanded` inválido dentro de `Row(wrap=True)`.
+- **Reporte de transferencia:** el diálogo mide su contenido y solo desplaza el conjunto cuando supera la pantalla; sin alto fijo ni hueco vacío con pocas incidencias.
+- **Pestañas:** el subrayado anima el control existente en vez de reconstruirlo.
+- **Letras:** las filas de la pestaña Letra ya no se congelan al cambiar de pista.
+- **Reproduciendo:** apertura, cierre, panel Letra/Cola y pestañas con movimiento contenido y sin tareas huérfanas.
+- **Controles segmentados:** Exportar, Transferir y el respaldo de Organizar usan el segmentado afilado Neo-Ukiyo.
+- **Config:** el volumen reutiliza el fader Neo-Ukiyo; el selector de destino de Gestión responde; el onboarding permite scroll; el diálogo Organizar pierde el bloque vacío.
+- **Escritorio:** los accesos directos actualizan el logo y el tema al cambiar de apariencia.
+
+### Backend y publicación
+
+- **Core:** separación de estados de cancelación e identificadores de división de sus etiquetas, sin cambiar contratos de datos.
+- **Empaquetado:** verificación de catálogos i18n en el bundle y en los binarios.
+- **CI:** base estable para calcular los deltas de actualización.
+
+## 5.0.1 — 2026-11-28 · Corrección crítica de sesiones y playlists públicas
+
+- **Playlists públicas sin sesión:** Apple Music respeta el país de la URL, permite reintentar la obtención del token público y reutiliza la primera respuesta cuando contiene todas las pistas. YouTube Music admite la lectura anónima y recurre a ella si la sesión caduca.
+- **Sesión del navegador:** detección de perfiles de Firefox en Windows, incluidos los de Microsoft Store, y diagnóstico de fallos de Chromium. Al elegir un perfil, Config y los mensajes de conexión muestran solo errores de ese origen.
+- **Marca:** imagen Open Graph para la vista previa del repositorio en GitHub.
+
+## 5.0.0 — 2026-11-27 · Biblioteca local, nueva identidad y actualizaciones firmadas
+
+> Cambios desde `4.12.0`: favoritos, editor de metadatos y letras, siete temas Neo-Ukiyo, nueva marca, actualizaciones verificadas, feedback dentro de la app y nuevos paquetes Linux.
+
+### Actualizaciones
+
+- **Updater propio (`services/updater.py`, `services/update_flow.py`):** layout `launcher` + `versions/<v>` + `current.json`, delta por diff con parches `zstd --long=27`, verificación SHA-256 por archivo, staging con hardlinks, flip atómico, rollback y poda.
+- **Verificación:** `latest.json` se firma con `minisign` en CI cuando la clave de firma está configurada. La app no aplica actualizaciones sin firma válida. Los paquetes gestionados por el sistema solo reciben un aviso.
+- **UI y canales:** comprobación al arrancar y desde Config, diálogo con notas y progreso, delta cuando hay instalación versionada y `zstd`, o descarga completa. AppImage se reemplaza de forma atómica; Windows puede usar el instalador si hace falta elevación.
+- **CI:** genera manifiestos SHA-256, deltas si existe un paquete base y metadatos de actualización. Desde `4.12.0` el salto a `5.0.0` es manual.
+
+### Feedback in-app
+
+- **`F2` y Config → Acerca de:** formulario por tipo (error, idea o pregunta), consentimiento explícito y diagnóstico opcional con vista previa del log recortado y redactado.
+- **Sin cuenta de GitHub:** el Worker de Cloudflare valida PoW y rate limit, redacta y crea el issue con las etiquetas `from-app` + tipo.
+
+### Paquetes
+
+- **`.deb`, `.rpm` y `melomaniac-bin` (pacman)** con `nfpm`; instalación en `/opt/melomaniac` + `/usr/bin/melomaniac` + `.desktop` e icono.
+- **CI:** los paquetes se instalan y verifican en contenedores Debian, Fedora y Arch antes de publicar.
+
+### Biblioteca, descargas y metadatos
+
+- **Favoritos** de pistas y playlists guardados localmente, con acceso desde el reproductor, sección en Inicio y filtro en Biblioteca. Las tarjetas muestran la duración total cuando está disponible.
+- **Descargas** agrupadas por playlist, con cola activa, completadas de la sesión y preferencia persistente para omitir archivos existentes. Se corrigieron la caché de la cola, el historial y la detección de archivos ya presentes.
+- **Editor local** de etiquetas, carátula y letras desde el menú de una pista en Biblioteca. Permite buscar en LRCLIB, pegar texto o LRC, borrar etiquetas y conservar los cambios no guardados cuando falla parte del guardado. M4A admite género, número/total de pista y elección de formato para la letra incrustada.
+- Poda de caché de portadas al arrancar y carga de Biblioteca más robusta.
+
+### Identidad, reproductor y accesibilidad
+
+- **Neo-Ukiyo:** seis temas oscuros y Washi claro, con selector en vivo y tema aplicado al asistente. Seigaiha pasa al fondo global y se retira la vista Rejilla.
+- **Accesibilidad:** foco reforzado, escala de texto y zoom de interfaz independientes, con compensación del viewport. Ajustes de contraste, botones y controles segmentados.
+- **Reproducción:** reanudación inicial activada por defecto, degradado de la portada en la barra y animación decorativa tipo CAVA (no analiza audio). Giro del vinilo más legible en barra, Reproduciendo y bienvenida.
+- **Marca:** nuevo logotipo en el rail e iconos de aplicación, instalador y lanzador.
+- **Privacidad:** nuevo aviso en Config → Acerca de sobre datos locales, servicios externos y el carácter público de los reportes.
+
+### Correcciones
+
+- Audio: streaming sin FFmpeg, fundido con decimales, portadas auxiliares para Opus/WAV y limpieza de letras incrustadas y archivos `.lrc`.
+- Diálogos: estado global, privacidad, PoW cancelable y scroll en feedback y actualizaciones.
+- Actualizaciones: manejo de firmas, validación de rutas, preservación de permisos de ejecución, rollback y comparación SemVer. Windows empaqueta con `FLET_DESKTOP_FLAVOR=full`.
+
+## 4.12.0 — 2026-11-20 · Uso diario, Neo-Ukiyo, Vista Buscar y Streaming fiable
+
+> Cierra las Fases 1–4 del plan de evolución (sesiones opcionales, Recientes reales, estética *Neo-Ukiyo*, control completo de cola, diálogo unificado «Añadir a playlist…» y vista dedicada «Buscar»), junto con la corrección del almacén plano de descargas y el streaming sin ventana de vídeo.
+
+### Vista dedicada «Buscar» y Gestión
+
+- **Vista «Buscar» en el rail lateral (`ui/views/search_view.py`):** nuevo módulo de primer nivel (`Inicio → Buscar → Gestión → Biblioteca → Descargas → Config`), accesible también con `Ctrl+K` y `Ctrl+1..6`, con pestañas `Canciones / Álbumes / Artistas`, vista de detalle de álbum/artista y acciones completas (reproducir en streaming, `Reproducir siguiente`, `Añadir a la cola`, `Añadir a playlist…`, descargar, guardar colección en Biblioteca Local y cargar en Gestión). El buscador de catálogo dentro de Gestión se mantiene disponible.
+- **Diálogo unificado «Añadir a playlist…» (`ui/dialogs/add_to_playlist_dialog.py`):** pestaña **Local** siempre disponible sin sesión (añade a manifiestos existentes en `Local > Playlists` o crea una nueva playlist) y pestaña **Plataformas** filtrada solo a cuentas con sesión activa.
+
+### Reproducción, Streaming y Cola
+
+- **Streaming sin descarga corregido (`engine/download_search.py`, `core/playback.py`, `ui/views/playlist_detail_rows.py`):** habilitado en filas de plataformas, manifiestos locales, playlists descargadas parcialmente y Gestión; priorización del cliente `android` con validación `GET` directo sin `Range`, y extracción de solo pista de audio (`ffmpeg -vn -c:a copy`) en caché efímero (`tempfile.gettempdir()/melomaniac_stream_cache/`, limpiado al cerrar) cuando el formato incluye vídeo para evitar ventanas adicionales de GStreamer.
+- **Control de cola y rendimiento (`core/playback.py`, `ui/player/player_bar.py`, `ui/player/player_queue.py`):** `PlayQueue.insert_next()` y `PlayerBar.play_next()` / `enqueue_track()` para pistas locales y streaming; menús contextuales completos en Gestión, Biblioteca y Buscar; panel de cola separado en **Reproduciendo** (fijo arriba), **A continuación** (reordenable) e **Historial** (pistas anteriores); y encolado rápido sin lectura Mutagen síncrona en lote (`probe_file=(idx == start_index)`), con feedback inmediato «Resolviendo audio…».
+
+### Sesiones inteligentes, Biblioteca, Descargas y Onboarding
+
+- **Recientes reales (`services/settings_store.py`, `ui/views/home_view.py`, `ui/views/library_view.py`):** persistencia de `recent_playlists` al abrir detalle o reproducir y relleno balanceado en *round-robin* en Inicio.
+- **Biblioteca filtrada por sesión real (`services/library_state.py`, `ui/views/library_view.py`):** muestra solo plataformas con sesión activa o caché previa más `Local` (abriendo directo en `Local` cuando no hay sesiones) con acceso discreto `+ Conectar cuenta`.
+- **Almacén plano de descargas y exportación por playlist (`core/download_flow.py`, `engine/downloader.py`, `services/settings_store.py`, `ui/views/playlist_detail_view.py`):** todas las descargas van a la carpeta fija configurada sin crear subcarpetas por playlist; cambiar la carpeta de descargas conserva la anterior en `local_folders`; nueva acción **«Exportar audios»** en el detalle de playlist para copiar solo las pistas descargadas numeradas en orden a cualquier carpeta destino.
+- **Onboarding claro (`ui/setup/onboarding.py`):** explica qué funciona sin cuenta, qué exige sesión y las dos vías (sesión del navegador en RAM vs credenciales manuales en `config/`).
+
+### Estética *Neo-Ukiyo* y pulido UI
+
+- **Controles *Neo-Ukiyo* (`ui/player/bar_layout.py`, `ui/player/now_playing_scene.py`, `ui/components/widgets.py`):** nuevo fader rectangular de volumen (`NeoVolumeFader`), helper `app_segmented_toggle()` con `RADIUS_SHARP` aplicado en `Organizar`, `Catálogo`, `Buscar` y selector `Lista/Doble/Preview`, textura opcional `Seigaiha` en la cabecera del rail, y toast `notify()` en esquina inferior derecha con `persist=False` y duración máxima acotada.
+- **Nuevo diálogo `Organizar` (`ui/dialogs/organize_panel.py`):** simplificado en dos modos excluyentes (`Ordenar lista` vs `Solo agrupar dispersos`) con resumen en vivo de 1 línea y sin fuentes hardcodeadas.
+- **Skeletons `ascii-reveal` (`ui/components/skeletons.py`, `ui/shell/main_ui.py`):** barrido diagonal determinista en 3 `TextSpan` con un único loop compartido (respetando `reduce_motion`) y cierre automático del catálogo al cargar una playlist.
+
+## 4.11.1 — 2026-11-18 · Fiabilidad de transferencias, matching, descargas y onboarding
+
+> Versión de mantenimiento con correcciones de concurrencia, coincidencia entre plataformas, descargas, streaming en Biblioteca y detección de sesiones en el onboarding acumuladas desde `4.11.0`.
+
+### Transferencias, matching y plataformas
+
+- **Sesión y destino inmutables (`AppState` / `TransferRunner`):** bloqueo de reentrada y de `load_playlist`, `load_local_tracks`, `merge_sources` y `reset_session` mientras `transfer_state == RUNNING`; captura local de destino, selección y título al iniciar `transfer_playlist`, y marshaling de `_progress` en `load_playlist` al event loop con `call_soon_threadsafe`.
+- **Umbrales y validación de coincidencia (`engine/match.py`):** `_fuzzy_flags_elastic` marca `low_confidence` por debajo de `85%` (incluida la banda `40–69` sin salvamento), `_transfer_one` rechaza realmente las pistas locales `< 85%` también en caché sin enviarlas a `create_playlist`, `validar_match` elimina el bypass L0, exige título/artista no vacíos en L1 y evalúa `_LETHAL_WORDS` antes de L1; `score_spotify_match` neutraliza el delta de duración si falta alguna duración y los fetchers de YouTube/Spotify pueblan `duration_ms`.
+- **Rate limits, auth y verificación:** mapeo de `429/423` a `RateLimitError` en los hunters de YouTube y Spotify; inspección de resultados tras `asyncio.gather` para abortar ante el primer `RateLimitError` o `401/403` sin crear playlists parciales; fallo rápido en `_am_request` ante `429` delegando el cooldown al `CircuitBreaker`, propagación de `RateLimitError`/`AppleAuthError` en `_apple_playlist_total` y `_am_delete`, y `CircuitBreaker.trip()` thread-safe desde `to_thread` con expiración por tiempo.
+- **Lotes parciales, ISRC y reportes:** `_sp_add_tracks` continúa con el resto de lotes ante fallos no-429 y `_sp_create` adjunta `playlist_id`/`confirmed_ids`/`pending_ids`; normalización con `normalize_isrc` en el prelookup Apple; racha `TRANSFER_MAX_CONSECUTIVE_ERRORS` limitada a errores de red/timeout/5xx; deduplicación de `dest_ids` con mapeo múltiple por ID; e indicador `verification_pending` («Pendiente») cuando falla la lectura de verificación tras crear en YouTube.
+
+### Reproducción, descargas y Biblioteca
+
+- **Streaming de playlists completas y refresco de Biblioteca:** `PlayQueue` y `PlayerBar` soportan reproducción continua de playlists remotas por streaming sin descarga previa, y `LibraryView` se refresca automáticamente al completarse las descargas.
+- **Descargas paralelas e índice local:** serialización por `(target_dir, stem)` en `download_audio` y limpieza de temporales de procesos ya detenidos; filtro de directos y duración máxima también en URL directa de YouTube; `resume_downloads()` limpia `download_paused` tras cerrar la sesión previa; y el cruce previo en `download_flow` respeta el formato pedido, propaga `source_path` a alias y lee `LocalIndex.snapshot_files()` bajo `RLock`.
+
+### Onboarding y sesiones
+
+- **Detección de Spotify y feedback en vivo:** `spotify_candidates` y `SpotifyClient` aceptan sesiones abiertas con `sp_dc` sin exigir `sp_key`; el paso «Conectar plataformas» de `OnboardingView` muestra en vivo el estado de sesión detectado; `ConfigWizard` indica «Verificando sesión del navegador…» mientras corre el preflight inicial y se refresca al terminar; y `_restore_key_handler` restaura los atajos globales comparando con `==` sobre la referencia instalada.
+
+### Ajustes, letras en vivo, caché y estabilidad UI
+
+- **Concurrencia de `settings_store` y navegador preferido:** todos los setters read-modify-write de `settings_store` (`set_download_dir`, `add_local_folder`, `remove_local_folder`, `set_volume`, `set_download_format`, `set_preferred_browser`, `_set_choice`, `reset_settings`) quedan protegidos de punta a punta con `_LOCK`; `browser_session` consulta `get_preferred_browser()` al ordenar candidatos y `ConfigView` propaga el cambio en vivo sobre los clientes.
+- **Letras en vivo y cachés:** `LyricsPane` se suscribe a `settings_store` (limpiando caché y recargando la pista activa al cambiar proveedor o apagar letras) y se desuscribe en `dispose()`; `MusicApiService` retiene referencias de las tareas de refresco del caché de playlists en `_playlist_refresh_tasks` y marca `PlaylistMeta.from_stale_cache`; y `cover_warmer` retiene sus tareas y solo marca en `_done` las portadas descargadas con éxito.
+- **Descargas y estabilidad UI:** `download_flow` escribe `item["percent"]` en el loop `asyncio` vía `call_soon_threadsafe`, el clic en la tarjeta `DESTINO` sin playlist cargada muestra aviso al usuario, y `spawn_task` retiene referencias de tareas asíncronas lanzadas desde `ui/`.
+- **Selección y apertura de navegador por plataforma:** `settings_store` soporta overrides/excepciones por plataforma sobre `preferred_browser` (`__global__`, `__auto__` o navegador concreto); `ConfigWizard` persiste el selector al pulsar «Guardar y Aplicar» y «Abrir y iniciar sesión» lanza el navegador elegido (`open_in_preferred_browser` / `resolve_browser_launch_command`) con fallback al navegador del sistema si no está instalado o falla al abrir; `browser_session._order_candidates` respeta de forma estricta el navegador instalado elegido (incluyendo `apple_candidates`) y solo cae al resto si el navegador guardado no está detectado.
+
+## 4.11.0 — 2026-11-17 · Sala de escucha, Reproduciendo, Letras, Streaming y Caché
+
+> Cierra la migración visual **Sala de escucha**, incorpora **Inicio**, **Biblioteca** renovada, **Configuración** en 8 secciones, **Letras sincronizadas**, **escena Reproduciendo**, **streaming sin descargar**, **crossfade**, **cachés persistentes** de playlists/portadas y las correcciones de estabilidad y ciclo de vida acumuladas desde `4.10.0`.
+
+### Interfaz «Sala de escucha», Inicio y Navegación
+
+- **Estética y tokens canónicos:** migración completa de vistas, diálogos, tarjetas y barra reproductora a `ui/theme/tokens.py` (radios afilados `RADIUS_SHARP`, relieve de papel, texto cálido, `app_switch` cuadrado, sello hanko y reveal ASCII acotado en skeletons respetando `reduce_motion`).
+- **Rail lateral e Inicio:** rail colapsable (`68/220 px`), nueva vista **Inicio** (`ui/views/home_view.py`) con accesos rápidos y última pista/reanudación, navegación por regiones con foco y atajos de teclado (`Ctrl+K`, `/`, `Q`, `M`, `Espacio`, `Esc`) sin interferir al escribir en campos de texto.
+- **Gestión reorganizada:** selector de origen, destino y acciones principales unificados en el sidebar; acceso directo a **Fusionar playlists** también en el estado vacío (`IDLE`); diálogo **Post-mortem** con motivos reales de fallo, apertura automática al pulsar «Ver Detalles» y exportación JSON a `config/transfer_reports/`.
+- **Onboarding:** bienvenida renovada con fondo animado `disco`/constelación sensible a foco y movimiento reducido, más paso actualizado de reproducción, streaming y fundido.
+
+### Reproducción, Escena Reproduciendo, Letras y Streaming
+
+- **Escena Reproduciendo (`NowPlayingScene`):** vista inmersiva a pantalla completa al pulsar la miniatura del reproductor, con vinilo giratorio, fondo ambiental OLED extraído de la portada, cola/letra lateral ocultable (`scene_right_panel_open`) y portadas locales re-extraídas a alta resolución.
+- **Letras sincronizadas:** backend `LRCLIB`, parser `.lrc` e incrustación/guardado opcional de letras (`.lrc` y etiquetas) al descargar; pestaña `Letra` en vivo en el panel lateral y en la escena, con invalidación de consultas obsoletas al cambiar de pista.
+- **Reproducción sin descargar (`yt-dlp`):** disponible desde el menú contextual de pistas remotas en Biblioteca y filas de Gestión (`SongRow`), con verificación de candidatos, descarte de directos/vídeos largos, detección de caducidad de URL (`expire=` / TTL) y re-resolución ante fallo de arranque o clics rápidos.
+- **Fundido / Crossfade y Reanudar al abrir:** crossfade real entre dos decks (`0–3 s`), pausa/parada limpia de ambos decks sin dejar el saliente sonando, ticker continuo tras crossfade automático, conservación de la última pista sin corte temprano y restauración segura de la última pista/posición local al abrir.
+
+### Biblioteca, Configuración y Cachés
+
+- **Biblioteca:** tarjetas de 160 px con lomo obi, búsqueda instantánea de playlists y búsqueda por título/artista/álbum dentro de cualquier playlist o carpeta local (`PlaylistDetailView`), filtros (`Con canciones`, `+100 pistas`, `Sincronizada hoy`) con reseteo al cambiar de fuente, pestañas `Carpetas` / `Playlists` en Local y orden de estantes (`Recientes`, `A a Z`, `Z a A`) persistido entre Biblioteca y Config.
+- **Caché persistente de playlists y portadas:** `services/playlist_cache.py` guarda playlists de plataforma (`TTL 600 s`, tope 200 archivos) con patrón *stale-while-revalidate*; `services/cover_cache.py` + `services/cover_warmer.py` memorizan el índice de portadas en disco y precargan en segundo plano.
+- **Configuración en 8 secciones:** `Conexiones`, `Reproducción`, `Descargas`, `Biblioteca`, `Accesibilidad`, `Apariencia`, `Datos` y `Acerca de` con `settings_store` cacheado en memoria (sin I/O repetido en el hilo de UI) y opción **Aviso al abrir** para comprobar nuevas releases en GitHub al iniciar.
+
+### Descargas
+
+- **Ciclo de vida de la cola:** encolar durante la pausa o justo después de cancelar abre una sesión nueva en vez de meterse en la que está cerrando, que marcaba las pistas como «Pausada»/«Cancelada» sin intentarlas y al terminar pisaba el estado y los eventos de la siguiente. La cola nueva hereda la pausa si el usuario había pausado.
+- **Contexto por pista:** formato, carpeta, playlist y plataforma se guardan por pista y se agrupan antes de reencolar, así reanudar y reintentar con playlists mezcladas devuelve cada una a su destino en vez de a la carpeta de la primera.
+- **Duplicados del mismo track:** cuando el detalle se recarga y la misma canción llega como otro objeto `Track`, la descarga compartida ahora propaga `source_path` al duplicado; antes se quedaba sin ruta y sin reproducción.
+- **Manifiesto por playlist:** se escribe una sola vez al cerrar la sesión en lugar de reescribir el archivo por cada pista (E/S síncrona en el hilo de la UI y O(n²)), y se elimina la rama muerta de `_run_downloads` que duplicaba la inicialización de la sesión.
+- **Acciones de lote:** «Reproducir» y «Descargar» de la selección múltiple comprueban el archivo en disco con `os.path.isfile`; la caché `_has_file_by_id` daba por bueno un archivo ya borrado.
+
+### Reproducción, portadas y caché
+
+- **Caché de playlists de plataforma:** `services/playlist_cache.py` guarda metadatos y pistas en `config/playlist_cache/` (TTL de 600 s, tope de 200 archivos con poda de los más antiguos). Reabrir una playlist dentro del TTL ya no pagina la API; una entrada vencida se sirve al instante y se refresca en segundo plano (stale-while-revalidate), conservando la copia anterior si el refresco falla. La sincronización de Biblioteca fuerza la descarga (`use_cache=False`) para no importar un manifiesto desactualizado.
+- **Portadas persistentes y nítidas:** `services/cover_cache.py` memoriza el índice por archivo+mtime y expone data URIs ya cacheados, y `services/cover_warmer.py` descarga en segundo plano las portadas que faltan. Las miniaturas grandes (≥96 px) suben las URLs del CDN de Google a `=s1000` y usan el data URI local cuando existe; las filas pequeñas conservan el bitmap de 120 px para no multiplicar el tráfico. En la escena Reproduciendo las portadas locales se re-extraen del audio a alta resolución en vez de ampliar el data URI de 96 px de las filas.
+- **Escena Reproduciendo:** se retira el botón duplicado de la barra (el acceso queda en el clic de la miniatura), el layout fija 540 px para la columna izquierda, portada de 340 px y columna derecha de 680 px, y añade junto al volumen un botón para ocultar o mostrar Letra y Cola, persistido como `scene_right_panel_open` (visible por defecto).
+- **Cola con portada:** las filas del panel de cola muestran la portada de 40 px, como el resto de listas.
+
+## 4.10.0 — 2026-11-13 · Bloque 2 de gestión, Flet 1.1.2, arquitectura modular y reconocimiento cruzado
+
+> Consolida el **Bloque 2 — Flujos de gestión** (`2.1`–`2.11`), el pulido UX de Gestión (`3.5`), la actualización a **Flet `1.1.2`**, la modularización de la capa UI/core/services por composición, el panel de cola lateral `D26`, optimizaciones de rendimiento y el reconocimiento cruzado sin descargas duplicadas.
+>
+> **Nota de numeración:** el bloque se publicó brevemente como `5.0.0` y se renumeró a `4.10.0` el mismo día; el tag y la release `v5.0.0` se borraron (0 descargas) y se republicaron como `v4.10.0`. Criterio: una versión menor por bloque, sin subversiones ni parches intermedios.
+
+### Flujos de gestión y workspace (Bloque 2 + 3.5)
+
+- **Selector de biblioteca, barra contextual y destino en diálogo:** Gestión reemplaza el pegado permanente de ID/URL y el bloqueo de destino en el sidebar por el selector de playlists sincronizadas por plataforma (`_playlist_pick`, con entrada manual plegada bajo «Avanzado»), un diálogo de transferencia con selección de destino y preflight de sesión en vivo (`ui/dialogs/transfer_dialog.py`), y una barra de acciones contextuales sobre la tabla (`Transferir`, `Organizar`, `Dividir`, `Reorganizar`, `Descargar`, `Exportar`) oculta automáticamente cuando no hay playlist cargada.
+- **Fusión y exportación a plataformas:** `merge_playlists` y `AppState.merge_sources` permiten unir playlists de plataforma, carpetas locales o manifiestos con deduplicación en cascada (`ISRC → ID → título/artista/duración`) desde `ui/dialogs/merge_dialog.py` (botón `Fusionar` en la cabecera). `add_tracks_to_playlist` y `ui/dialogs/export_dialog.py` permiten añadir canciones o exportar carpetas/listas locales directamente a una playlist de YouTube Music, Apple Music o Spotify.
+- **Búsqueda de catálogo en Gestión:** `search_catalog`, `fetch_album_tracks` y `fetch_artist_overview` por plataforma alimentan `ui/shell/catalog_panel.py` con pestañas `Canciones`, `Álbumes` y `Artistas` para explorar e incorporar pistas directamente.
+
+### Biblioteca, descargas y reconocimiento cruzado
+
+- **Manifiestos sin descarga y acciones en detalle:** `engine/local_manifests.py` permite importar playlists de plataformas en Local sin descargar audio, manteniendo orden y portadas. `PlaylistDetailView` incorpora menús contextuales bajo demanda (`ui/components/context_menu.py`), selección múltiple, reproducción aleatoria contextual (`PlayQueue.shuffle_from_context`) y recuperación de faltantes (`ui/views/download_recovery.py`).
+- **Reconocimiento cruzado y contrato de manifiestos:** `match_tracks_against_library` (`services/local_index.py`) resuelve pistas contra su carpeta, playlists hermanas descargadas y carpetas locales indexadas; el guard en `core/download_flow.py` evita redescargar pistas ya existentes en disco y `_write_download_manifest` conserva las entradas externas con `path` vacío para no contaminar `playlist.json` con rutas ajenas.
+- **Cierre de descargas y portadas:** corregido el falso error al pausar descargas, preservada la portada exacta al quitar manifiestos y ocultos los campos de URL/origen interno en los candidatos de alternativas.
+
+### UI, Flet 1.1.2 y rendimiento
+
+- **Migración a Flet `1.1.2` y teclado:** actualizados `flet`, `flet-desktop`, `flet-cli` y `flet-audio` a `1.1.2` (con `FLET_DESKTOP_FLAVOR="full"` en Linux), `Theme.input_decoration_theme`, constraints nativos en diálogos, `Dropdown.on_select`, `ui/shell/keymap.py` y onboarding con `NO_AT_BRIDGE=1` en Linux para evitar bloqueos AT-SPI en arranque.
+- **Panel de cola por empuje (`D26`) y Biblioteca en wrap fijo:** `PlayerQueuePanel` (`ui/player/player_queue.py`) anima el ancho del tercer hijo del `Row` raíz (`0 ↔ PLAYER_QUEUE_W`) con pestañas `Cola`/`Letra` y oculta la columna `ÁLBUM` en Gestión al abrirse; Biblioteca usa tarjetas fijas de `160 px` con selector de fuente persistente al volver del detalle.
+- **Fluidez y estabilidad de loop:** marshaling de `_schedule_state_render` al loop principal (`call_soon_threadsafe`), menús contextuales alojados en un único overlay bajo demanda, eliminación de repintados ocultos y `page.update()` globales, caché del fallback TOTP de Spotify, virtualización de listas con `item_extent=ITEM_H` y retirada de hover/scale/tooltips pesados en filas repetidas.
+- **Pulido de formularios:** etiquetas «Criterio secundario/terciario» en `organize_panel.py` e indicador «Sesión guardada» en `sp_dc`/`sp_key` dentro del asistente de credenciales.
+
+### Arquitectura modular
+
+- **Composición y desacoplamiento por capas:** `engine/` y `services/` desacoplados de `core.transfer`; `MusicApiService` y `AppState` migrados de mixins a composición (`services/platforms/`, `TransferRunner`, `DownloadRunner`); capa `ui/` reorganizada en `theme/`, `components/`, `player/`, `setup/`, `dialogs/`, `views/` y `shell/` (documentación bilingüe de arquitectura actualizada y suite `unittest` de 133 pruebas).
+
+## 4.9.0 — 2026-11-08 · Phosphor Icons y Bloque 1 de fiabilidad
+
+> Cierra el **Bloque 1 — Fiabilidad** del roadmap (1.1–1.11) y la migración de la interfaz a Phosphor Icons que ya estaba en `main`. Los pendientes de los bloques 2 a 5 quedan fuera a propósito.
+
+### Identidad visual
+
+- **Migración a Phosphor Icons:** `ui/icons.py` centraliza los glifos de Phosphor 2.1.2 en `PIcons` y `ui/fonts.py` registra `Phosphor` y `Phosphor Fill`. Se migraron bienvenida, rail de navegación, reproductor, paneles de Config/reportes, listas, Biblioteca y Descargas, y se desactivó el splash nativo de Material. `app_icon` y `app_icon_button` normalizan la geometría de los glifos y el padding de los botones.
+- **Animaciones de paneles:** el panel de cola de reproducción pasa a ser un overlay deslizante por transformación (`offset`/opacidad) en vez de animar su ancho dentro del `Row`, así que abrirlo ya no redimensiona las listas ni la grilla de Biblioteca. El colapso del rail recorta las etiquetas por ancho/opacidad con clip. Las tarjetas de Biblioteca conservan su tamaño fijo dentro de la celda de grilla.
+
+### Fiabilidad
+
+- **1.1 Validación de sesión antes de transferir:** `auth_session_ok` nace en `None` (sin validar) en lugar de `True`, y los iconos de sesión distinguen «sin validar» de «expirada». `_on_transfer` hace un preflight real del destino (`check_sessions`) después de comprobar selección y divisiones, y bloquea con un mensaje accionable si la sesión no responde.
+- **1.2 Metadatos con Mutagen:** cuando la pista no trae artista, se deriva de `album_artist` o del nombre `Artista - Título` del archivo en vez de escribirse vacío. Se verificó MP3, M4A, Opus, FLAC y WAV; Opus y WAV conservan su `cover.jpg` lateral.
+- **1.3 Portadas con prioridad 1:1:** las miniaturas de vídeo de YouTube (`i.ytimg.com`, `img.youtube.com`) se identifican por host y ruta y ya no entran como respaldo cuando existe cualquier artwork de álbum. `_resolve_artwork` exige además que la portada pase la validación de tamaño.
+- **1.4 Recorte de barras:** `normalize_cover` detecta letterbox y pillarbox y recorta solo el borde uniforme, con topes por eje (12 px de tolerancia, 30 % máximo) y una guarda que impide recortar una imagen completamente uniforme. Se aplica antes de la rama cuadrada, así que un 1:1 con barras internas también se corrige.
+- **1.5 Recalcular portadas existentes:** Config añade «Recalcular portadas», que informa cuántas cambiarían, agrupa por origen y pide confirmación antes de sobrescribir. `write_cover` escribe solo la portada, sin depender de que haya otros metadatos.
+- **1.6 Mejor selección de yt-dlp:** la búsqueda pide `ytsearch5`, filtra directos y vídeos de más de 20 minutos y ordena por similitud de título/artista más cercanía de duración, en lugar de quedarse con el primer resultado. La resolución automática y la búsqueda manual comparten el mismo ranking.
+- **1.7 Conservar playlist, orden y portada:** cada playlist descargada va a su subcarpeta con `playlist.json` (nombre, plataforma, orden original y ruta de cada pista). La Biblioteca lista esas subcarpetas como playlists descargadas dentro de Local y respeta el orden del manifiesto al abrirlas.
+- **1.8 Pausa real de descargas:** pausar detiene también la pista en curso. yt-dlp no tiene pausa nativa, así que se aborta desde el progress hook, se conserva el `.part` y se reanuda con `continuedl` desde donde estaba. La UI muestra «En pausa · N pendientes» y alterna entre Pausar y Reanudar.
+- **1.9 Rendimiento de bibliotecas locales:** índice persistente en `config/local_index.json` con validez por `path + mtime + size`, caché de portadas por carpeta y escaneo del detalle en un worker. El recuento de las tarjetas se detiene a 150 archivos. Medido con 300 archivos: 0,571 s la primera lectura y 0,014 s la segunda.
+- **1.10 Animación de selección en Biblioteca:** la fila de una playlist restaura `scale` y `opacity` en `finally` y libera el task al terminar, así que un cambio de vista durante la animación ya no deja la fila encogida.
+- **1.11 Panel de resultados de descarga:** el cierre de la cola agrupa descargadas, omitidas, fallidas y faltantes con formato, duración, ruta y motivo por pista. Las fallidas y las que nunca se intentaron permiten rebuscar en YouTube, ver los cinco candidatos con su duración y descargar otro, o reintentar la pista en otro contenedor.
+
+## 4.8.2 — 2026-11-06 · Bienvenida guiada, bundle ZIP y empaquetado standalone
+
+- **Bienvenida de primera ejecución:** overlay a pantalla completa (`ui/onboarding.py`, pasos en `ONBOARDING_STEPS`, fondo en `ui/onboarding_bg.py`) con siete pasos (bienvenida, Gestión, Biblioteca/Descargas, preferencias, sistema y actualizaciones, conectar plataformas, listo). Al finalizar guarda `onboarding_done` en `config/settings.json`; se reabre desde Config.
+- **Integración con el sistema y accesos directos (`services/desktop_integration.py`):** creación e instalación de lanzadores `.desktop` en Linux (`$XDG_DATA_HOME/applications` e iconos hicolor) y accesos directos `.lnk` en Windows. Distingue entre AppImage (detecta `$APPIMAGE`), paquete binario, instalador de Inno Setup (que preserva accesos en actualización) y ZIP portable. Auto-sincroniza silenciosamente el lanzador en el arranque (`app.py`) si la ruta del AppImage o ejecutable cambia tras una actualización; solo actúa en builds empaquetadas, nunca al ejecutar desde el código fuente.
+- **Comprobación de actualizaciones (`services/update_checker.py`):** consulta a GitHub Releases desde Config con instrucciones contextuales según el modo de empaquetado del usuario.
+- **Bundle ZIP portátil:** `scripts/build_release_bundle.py` genera `Melomaniac-vX.Y.Z.zip` con los lanzadores `run.sh`/`run.bat` incluidos, reutilizable para cualquier versión.
+- **Empaquetado standalone Linux y Windows con CI:** `scripts/build_linux.py` (PyInstaller + appimagetool) produce el AppImage y el `tar.gz`; `scripts/windows/installer.iss` (Inno Setup) y `python -m flet_cli.cli pack` producen el instalador y el ZIP de Windows. El workflow `.github/workflows/build-binaries.yml` compila ambos en GitHub Actions ante cada tag `v*` y sube los binarios a los assets del release (sin archivos `.txt` de hashes: GitHub muestra el SHA-256 de cada asset). El comando de empaquetado es `python -m flet_cli.cli pack` y `flet-cli==1.0.5` queda fijado en `requirements.txt`. En binarios (`sys.frozen`), `services/authentication.py` desacopla `CONFIG_DIR` de la carpeta de instalación (`$XDG_CONFIG_HOME/melomaniac` en Linux, `%APPDATA%\Melomaniac` en Windows), preservando el modo portable si existe `config/` escribible o `portable.flag`.
+
+## 4.8.0 — 2026-10-29 · Reproductor integrado, sesión de navegador y MPRIS
+
+> Versión de trabajo consolidada que incorpora el reproductor de audio nativo, derivación de sesiones de navegador en memoria y exposición D-Bus/MPRIS para el escritorio. Tag anterior: `v4.6.0`.
+
+- **Lanzadores rápidos de un clic:** `run.bat` (Windows) y `run.sh` (Linux/macOS) automatizan la comprobación de Python, creación del entorno virtual `.venv`, instalación de dependencias y ejecución de la app en un solo paso.
+- **Reproductor de audio integrado:** barra inferior persistente `PlayerBar` con `flet-audio` 1.0.5 (`FLET_DESKTOP_FLAVOR=full`), cola de reproducción reordenable `PlayQueue` y panel `PlayerQueuePanel`. Soporte de reproducción para FLAC, MP3, M4A, Opus y WAV. Control de volumen, mute, shuffle y modos repeat persistidos.
+- **Exposición MPRIS (D-Bus) en Linux:** nuevo servicio `services/mpris_service.py` (`org.mpris.MediaPlayer2.melomaniac`) que expone las interfaces estándar `MediaPlayer2` y `Player`. Permite control por teclas multimedia y widgets de escritorio (Caelestia/Quickshell, playerctl, Waybar, GNOME/KDE). Incluye señal `Seeked`, sincronización de estado, métodos de transporte y conversión de portadas locales en Data URIs a archivos en caché `config/cover_cache/embedded_{hash}.jpg` (`file:///...`).
+- **Sesión de navegador en memoria (Plan A):** `services/browser_session.py` resuelve sesiones activas de YouTube Music y Spotify directamente desde Firefox (copia en RAM de `cookies.sqlite`) y Chromium vía `yt-dlp`. Elimina la necesidad de exportar cookies manuales sin persistir `SAPISIDHASH` ni credenciales sensibles en disco.
+- **Módulo Config y portadas:** vista `ui/config_view.py` para preferencias de descargas, carpetas destino y caché de portadas. Cadena de resolución de portadas por álbum (`services/covers.py`) con CircuitBreaker dedicado y caché atómica.
+- **Biblioteca y Gestión:** integración de «Crear playlist» desde el detalle de carpetas locales en Biblioteca, selector de fuentes compacto y acciones de reproducción directa por pista en Biblioteca y Descargas.
+
+## 4.7.0 — 2026-10-25 · Descargas de audio y mejoras de Biblioteca
+
+> Versión de trabajo que consolida los commits posteriores al tag `v4.6.0`.
+
+- Descargas: nueva cola de audio con `yt-dlp`; resuelve pistas en YouTube, extrae solo audio, escribe metadatos/portada y admite MP3, M4A, Opus, FLAC y WAV. La UI incluye progreso, resultados y cancelación.
+- Descargas: preflight de FFmpeg. Sin `ffmpeg` en `PATH` la cola falla en bloque con un banner accionable y el botón de descarga deshabilitado, en lugar de fallar pista por pista. `DownloadResult.code` expone `NO_FFMPEG`.
+- Portadas: nueva cadena de resolución por álbum (`services/covers.py`) sobre `services/cover_cache.py`: portada de la plataforma (subiendo la resolución del CDN de YouTube), ISRC en MusicBrainz/CAA, iTunes y Deezer, con validación de álbum/artista para descartar homónimos. Una sola consulta por `album_artist|album|año`.
+- Portadas: todo se normaliza a JPEG cuadrado de 800 px. Una imagen no cuadrada se rellena con fondo neutro, nunca se recorta: un thumbnail 16:9 de YouTube ya no se usa como artwork.
+- Portadas: `read_cover` lee el APIC de cualquier MP3 real (antes solo lo hacía si el objeto cargado ya era `ID3`) y `write_cover_sidecar` deja `cover.jpg` en Opus y WAV, que no admiten portada incrustada fiable.
+- Descargas: estado «omitida» para archivos que ya existían, con resumen `OK / Fallidas / Omitidas`, y el formato elegido se persiste en `settings.json`.
+- Config: el cuarto destino del rail deja de ser un placeholder. Ajusta formato de descarga, permiso de portadas online, carpeta destino y limpieza del caché de portadas. El wizard de credenciales sigue en el engranaje.
+- Descargas reutiliza `source_url` para pistas de YouTube Music y la sesión existente en memoria si necesita cookies; no crea `cookies.txt`. No incluye reproducción integrada ni poda automática de caché.
+- YouTube Music: estabiliza el preflight y la renovación de sesión; corrige la Biblioteca cuando el servidor responde con pantalla de inicio de sesión.
+- Spotify: reduce el bloqueo durante la sincronización de Biblioteca al diferir la carga del detalle y aplicar timeout por página.
+- Diseño: se probaron `#3B5AFF`, `#214AFF` y `#1B4CB6`; se restauró el acento original `#4F8BFF`.
+- Dependencias: alinea `flet`, `flet-desktop` y `flet-audio` en `1.0.5`, e incorpora `yt-dlp`.
+- Reproductor: el servicio `flet_audio.Audio` se crea en la primera reproducción y siempre con `src`. Crearlo vacío hacía que su `update()` en Dart lanzara `Audio must have "src" specified` y dejara el servicio inservible: la barra mostraba `0:00 / 0:00` y no sonaba nada. Los errores de `play` dejan de silenciarse y se registran en el panel de Consola.
+- Escritorio: `app.py` fija `FLET_DESKTOP_FLAVOR=full` antes de lanzar el cliente. El flavor `light` (el predeterminado en Linux) no incluye el plugin de audio y el reproductor quedaba mudo sin ningún error visible.
+- Bibliotecas y portadas: el orden de proveedores depende del origen. Apple Music y Spotify usan su artwork cuadrado; las URL del CDN de YouTube pasan detrás de iTunes/Deezer, porque son miniaturas de vídeo y no carátulas de álbum.
+- Portadas: la miniatura de fila, tarjeta y detalle recibe el tamaño de su recuadro (`_thumb_content_for(..., box=N)`). `ft.Image` no admite `alignment` en Flet 1.0.5 y una portada con dimensiones inesperadas quedaba descentrada.
+- Biblioteca: selector de fuente compacto de una sola fila con cuatro segmentos (YouTube / Apple / Spotify / Local), en lugar de etiquetas largas que se partían en tres filas.
+- Biblioteca: el detalle de una carpeta local ofrece «Crear playlist», que carga sus pistas en Gestión con origen «Archivo Local» listo para elegir destino y transferir.
+- Config: la vista usa el mismo chasis que Descargas (padding de 16, cabecera fija y divisoria) y la carpeta destino aparece desde el primer render.
+
+## 4.6.0 — 2026-10-23 · Búsqueda deduplicada, variantes cirílicas y aborto temprano
+
+> Release que consolida la versión de trabajo `4.5.2` (nunca etiquetada) y los cambios posteriores. Tag anterior: `v4.5.1`.
+
+- Búsqueda: `SingleFlight` deduplica pistas equivalentes concurrentes por plataforma, metadatos limpios, duración, explicit e ISRC. Los errores no se cachean y cancelar un seguidor no cancela al líder.
+- Matching: variantes de consulta ampliadas con transliteración cirílica (ruso, ucraniano, bielorruso y serbio) y fallback solo título. Se conserva el mejor resultado y solo se sigue buscando si no hay match o hay `needs_review`.
+- Caché: `search_cache.json` se persiste cada `SEARCH_CACHE_FLUSH_EVERY=25` entradas y al cerrar la transferencia, en lugar de reescribirse por cada pista.
+- Robustez: tras `TRANSFER_MAX_CONSECUTIVE_ERRORS=8` errores de red consecutivos se aborta la transferencia; las pistas no procesadas quedan `pending` y el reporte las marca como interrumpidas. Los fallos transitorios ya no se guardan como `not_found`.
+- Consolida el trabajo de `4.5.2`: reporte de cierre con alternativas, rail flotante, normalización de IDs/URLs, paginación paralela de Apple, migración a Flet 1.0.1 y correcciones de Biblioteca/Spotify.
+
+### Commits incluidos desde v4.5.1
+
+- `a3744c4` fix: elimina playlists de Spotify con el ID correcto
+- `4f8efab` fix: normaliza IDs y URLs de playlists
+- `03c3980` docs: documenta rail flotante y siguientes pasos
+- `65ecc69` feat(ui): rail flotante colapsable con Config al fondo
+- `483a108` fix: recuerda alternativas resueltas en la caché de búsquedas
+- `8e24020` fix: acelera inserciones de Spotify y ajusta UI del reporte
+- `95fd270` perf: optimiza renders y operaciones masivas en la UI
+- `a02b392` Update documentation and design specifications for Melomaniac v4.5.2
+- `4f4784f` feat: reporte de cierre con búsqueda de alternativas y verificación Apple
+- `040bbe2` fix: Solucionados errores en la biblioteca relacionados a spotify y apple music
+- `536de83` chore: deja AGENTS.md fuera del repo (local + ignorado)
+- `9a98fbc` chore: gitignore actualized
+- `06fa308` chore: bump 4.5.1 -> 4.5.2
+- `bde17a3` docs: agrega AGENTS.md con reglas del proyecto
+- `a0247d6` chore: flet 0.86.5 -> 1.0.1 + gitignore opencode.json
+- `f132995` fix(ui): migracion Flet 1.0 con input_border canonico + import faltante en song_row
+- `8f939dc` fix(biblioteca): skeleton paridad Inicio + album + scale + Apple count + Spotify ctor + launch_url
+- `bff3cff` fix: PopupMenuItem content= en vez de text= (Flet 0.86) + Editar queda Outlined aparte
+- `11fc6d0` feat: division preview popup, transfer por division con guardar/siguiente, editar expand con aplicar/revertir
+- `c5ca5e3` fix: mejoras Dividir, correcciones, UI, lógica y experiencia
+
+## 4.5.2 — 2026-10-05 · F6 + migración Flet 1.0
+
+> Versión de trabajo documentada; no se creó un tag `v4.5.2`. Su contenido se consolida en `4.6.0`.
+
+- Migra a `flet==1.0.1`: helper canónico `input_border()` en `ui/widgets.py`, `Icon.name` → `Icon.icon`, `PopupMenuButton` con `icon=` nativo.
+- Corrige `NameError` por import faltante de `input_border` en `ui/song_row.py` que rompía `_sync_list_view`.
+
+- Refina las vistas **Lista**, **Doble** y **Preview**, los skeletons responsive y la navegación `NavigationRail`.
+- 2026-10-22: rail de navegación flotante y docked (`68 px` colapsado / `220 px` expandido), con «Gestión» en lugar de «Inicio», Config al fondo y labels animados sin saltos. Reutiliza radios canónicos en inputs, botones y diálogos.
+- 2026-10-22: normaliza IDs y URLs de playlist (`spotify:playlist:<id>`, enlaces web de Spotify/Apple/YouTube) al cargar, crear, insertar y borrar. Corrige el doble prefijo de Spotify en la inserción manual y la URL de «Abrir playlist»; la UI de carga acepta ID o URL.
+- 2026-10-22: corrige la eliminación de playlists de Spotify: `PrivatePlaylist.delete_playlist()` no recibe el ID; se construye con el ID y se invoca sin argumentos. Verificado con una playlist temporal creada y eliminada en vivo.
+- Mejora Organizar/Dividir: preview por división, transferencia secuencial por división, y aplicar/revertir ajustes; la UI actual no tiene selector de alcance y `platform` no es criterio.
+- Corrige la Biblioteca existente: skeletons, metadatos de álbum, conteo Apple Music, inicialización Spotify y apertura de URLs externas; Descargas sigue en desarrollo.
+- Migra a Flet 1.0.1 y corrige compatibilidad de controles, incluido `PopupMenuItem`.
+- Actualiza reglas locales de `AGENTS.md`, `.gitignore` y documentación bilingüe para reflejar el estado vigente.
+- Documenta `4.5.2` como versión de trabajo actual.
+- 2026-10-16: corrige errores de Biblioteca relacionados con Spotify y Apple Music.
+- 2026-10-22: Apple Music pasa a `httpx.Client` y las playlists de más de 100 pistas se paginan por `offset` en paralelo (`APPLE_PAGE_WORKERS=5`), reutilizando la primera página de `include=tracks`. Lectura de 1.022 pistas: 8,5 s → 2,1 s con resultado y orden idénticos. `requests` se mantiene para YouTube Music porque `ytmusicapi` exige `requests.Session`.
+- 2026-10-22: reporte de cierre de transferencia siempre visible (`ui/transfer_report.py`): nombre/descripción, confirmadas, tiempo y faltantes agrupados (`not_found`, `revision`, `api_rejected`, `error`). Permite re-buscar alternativas con consulta editable e insertarlas en la playlist recién creada. Historial append-only en `config/transfer_history.jsonl`.
+- 2026-10-22: Apple verifica la playlist creada (`_am_playlist_track_ids`) y devuelve los IDs realmente rechazados; las playlists de catálogo sin `meta.total` se paginan por olas hasta la primera página incompleta.
+- 2026-10-22: retira `spotipy`, `pymemcache` y `fonttools` de `requirements.txt` (sin imports ni dependencias activas).
+- 2026-10-23: adopta patrones de la investigación externa sin copiar código: singleflight de búsquedas en `MusicApiService.search_with_fallback` (clave por plataforma, metadatos limpios, duración, explicit e ISRC), persistencia de `search_cache.json` por lotes (`SEARCH_CACHE_FLUSH_EVERY=25`) con flush al cerrar la transferencia, transliteración cirílica + fallback solo título con ranking del mejor resultado, y aborto temprano tras 8 errores de red consecutivos (`TRANSFER_MAX_CONSECUTIVE_ERRORS=8`) sin cachear fallos transitorios como `not_found`. Validado con `compileall` y pruebas ad hoc; medición con playlists reales pendiente.
+
+## 4.0.0 — 2026-09-19 · Export local + orden configurable + preparación navegación
+
+- **BREAKING**: Bump semver a `4.0.0` por cambios de arquitectura (export/import con orden, destino local, base para Rail/Tabs/Drawer y doble vista Organizar/Dividir). Renombrado visible a **Melomaniac** (sin sufijo Pass).
+- `engine/parsers.py`: añade `order="artist-title"|"title-artist"` a `_parse_local_line/_parse_csv/_parse_wpl/parse_local_playlist` con correct handling NFC y fallback posicional; default `artist-title` compatible TuneMyMusic.
+- `engine/exporters.py` nuevo espejo de parsers: `export_tracks`/`default_export_path` con `pathlib` + `FilePicker.save_file`, formatos TXT/CSV/M3U8/XSPF, headers según orden, saneado de nombres, ISRC en XSPF.
+- `core/config.py`: `EXPORT_DEST_LABEL`, `EXPORT_FORMATS/ORDERS`, `DEFAULT_EXPORT_ORDER/FORMAT`.
+- `core/state.py`: `local_parse_order/local_export_order/local_export_format/local_export_dir` en `AppState`.
+- `ui/main_ui.py`: destino `Archivo Local (Exportar)` en dropdown, botón `Transferir↔Exportar` dinámico, diálogos `Pegar Texto` y `Nombra playlist` con `SegmentedButton` de orden, `_open_export_dialog` con formato/orden/ruta + `FilePicker`.
+- Actualiza `ARCHITECTURE.md`/`README.md` y headers a `v4.0.0`.
+
+## 4.0.0 — 2026-09-16 · Actualización documental
+
+- Sincroniza ambos README con las funcionalidades actuales: importación de audio y metadatos Mutagen, escaneo de disponibilidad, caché, límites de concurrencia y lotes por plataforma.
+- Actualiza ambas versiones de la arquitectura con la composición real de `AppState`, `MusicApiService`, `AuthManager` y la UI.
+- Documenta el comportamiento actual de descripciones en Spotify, la resolución de ISRC en Apple Music y los formatos locales soportados.
+
+## 4.0.0 — 2026-09-09
+
+- Permite editar el nombre y la descripción de la playlist antes de iniciar la transferencia.
+- Añade el álbum como metadato visible en cada fila de la playlist.
+- Corrige el diálogo modal de metadatos: el backdrop ahora es hijo directo del `Stack` raíz, gestiona `on_click` directamente y usa `ink=False`.
+- Reorganiza la configuración runtime en `config/` y mueve autenticación, metadatos de audio y resiliencia a sus paquetes correspondientes.
+- Mantiene la versión del proyecto alineada en `4.0.0`.
+- Incluye pruebas unitarias para ISRC, Mutagen y Apple Music; la UI continúa validándose manualmente.
