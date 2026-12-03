@@ -158,6 +158,11 @@ def _step_prefs(view: "OnboardingView") -> list[ft.Control]:
         ft.Container(height=SPACE_1),
         fmt,
         covers,
+        _feature(
+            PIcons.DOWNLOAD_SIMPLE,
+            t("setup.onboarding.prefs.ffmpeg_title"),
+            t("setup.onboarding.prefs.ffmpeg_desc"),
+        ),
         app_text(t("setup.onboarding.prefs.config_hint"), size=FS_SM, color=TEXT_MUTED,
                  font_family=FONT_TEXT),
     ]

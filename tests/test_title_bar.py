@@ -45,6 +45,14 @@ class TestCustomTitleBar(unittest.TestCase):
         bar._on_close()
         page.window.close.assert_called_once()
 
+    def test_on_close_callback_takes_precedence(self) -> None:
+        page = self._make_page()
+        called = MagicMock()
+        bar = CustomTitleBar(page, on_close=called)  # type: ignore[arg-type]
+        bar._on_close()
+        called.assert_called_once()
+        page.window.close.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

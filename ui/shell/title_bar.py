@@ -8,6 +8,7 @@ minimizar, maximizar/restaurar y cerrar con los tokens de Melomaniac.
 from __future__ import annotations
 
 import asyncio
+import inspect
 from typing import Any
 
 import flet as ft
@@ -37,8 +38,9 @@ from ui.theme.tokens import (
 class CustomTitleBar(ft.Container):
     """Barra superior de ventana con arrastre nativo y controles de ventana."""
 
-    def __init__(self, page: ft.Page) -> None:
+    def __init__(self, page: ft.Page, *, on_close: Any = None) -> None:
         self._page_ref = page
+        self._on_close_cb = on_close
         self._maximized = bool(getattr(getattr(page, "window", None), "maximized", False))
 
         self._brand_txt = app_text(
@@ -187,18 +189,37 @@ class CustomTitleBar(ft.Container):
             pass
 
     def _on_close(self, _e: Any = None) -> None:
+        if callable(self._on_close_cb):
+            try:
+                self._on_close_cb()
+                return
+            except Exception:
+                pass
         win = getattr(self._page_ref, "window", None)
         close_fn = getattr(win, "close", None) if win is not None else None
         if not callable(close_fn):
             return
+        if inspect.iscoroutinefunction(close_fn):
+            async def _do_close() -> None:
+                try:
+                    await close_fn()
+                except Exception:
+                    pass
+
+            run_task = getattr(self._page_ref, "run_task", None)
+            if callable(run_task):
+                try:
+                    run_task(_do_close)
+                    return
+                except Exception:
+                    pass
+            try:
+                asyncio.get_running_loop().create_task(_do_close())
+            except RuntimeError:
+                pass
+            return
         try:
-            res = close_fn()
-            if asyncio.iscoroutine(res):
-                run_task = getattr(self._page_ref, "run_task", None)
-                if callable(run_task):
-                    run_task(lambda: res)
-                else:
-                    asyncio.get_running_loop().create_task(res)
+            close_fn()
         except Exception:
             pass
 

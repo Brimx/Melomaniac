@@ -476,6 +476,9 @@ async def main(page: ft.Page) -> None:
                 tb.sync_maximized(ev_name == "maximize")
 
         page.window.on_event = _on_window_state
+        tb = getattr(ui, "_title_bar", None)
+        if tb is not None:
+            tb._on_close_cb = lambda: _on_close(None)
         page.on_close = _on_close
         await shutdown_event.wait()
 
