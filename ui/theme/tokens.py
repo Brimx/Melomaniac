@@ -149,8 +149,8 @@ DIALOG_OPTION_LIMIT = 80
 
 # Onboarding (primera ejecución): recuadro fijo + fondo de red de puntos.
 # Los colores salen de ACCENT/BORDER_MUTED/TEXT_DIM; aquí solo medidas y alfas.
-ONBOARDING_CARD_W      = 720
-ONBOARDING_CARD_H      = 500
+ONBOARDING_CARD_W      = 740
+ONBOARDING_CARD_H      = 580
 ONBOARDING_CARD_ALPHA  = 0.92   # opacidad de BG_SURFACE: deja ver la red detrás
 ONBOARDING_SLIDE       = 0.04   # desplazamiento horizontal relativo entre pasos
 ONBOARDING_STAGGER_MS  = 70     # retraso entre elementos al entrar un paso
