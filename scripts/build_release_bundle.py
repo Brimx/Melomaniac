@@ -33,7 +33,7 @@ BUNDLE_PATHS = [
     "ARCHITECTURE.md",
     "ARCHITECTURE.en.md",
     "DESIGN.md",
-    "assets/brand/og.png",
+    "assets/brand",
     "assets/logo",
     "assets/screenshots",
     "config/.gitkeep",
