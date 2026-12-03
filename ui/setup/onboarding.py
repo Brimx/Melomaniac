@@ -271,6 +271,7 @@ def _step_system(view: "OnboardingView") -> list[ft.Control]:
 
 def _step_connect(view: "OnboardingView") -> list[ft.Control]:
     controls: list[ft.Control] = [
+
         _feature(
             PIcons.LOCK,
             t("setup.onboarding.connect.no_account_title"),
@@ -291,10 +292,14 @@ def _step_connect(view: "OnboardingView") -> list[ft.Control]:
             t("setup.onboarding.connect.manual_title"),
             t("setup.onboarding.connect.manual_desc"),
         ),
+        ft.Row(controls=[
+            _primary_btn(t("setup.onboarding.connect.configure_btn"), PIcons.GEAR,
+                         view.connect, width=240, height=40),
+        ]),
     ]
     if view._state is not None:
         view._connect_status_row = ft.Row(
-            spacing=SPACE_2,
+            spacing=SPACE_1,
             run_spacing=SPACE_1,
             wrap=True,
         )
@@ -305,10 +310,6 @@ def _step_connect(view: "OnboardingView") -> list[ft.Control]:
         view._connect_status_row = None
     controls.extend([
         ft.Container(height=SPACE_1),
-        ft.Row(controls=[
-            _primary_btn(t("setup.onboarding.connect.configure_btn"), PIcons.GEAR,
-                         view.connect, width=240, height=40),
-        ]),
     ])
     return controls
 
@@ -516,23 +517,23 @@ class OnboardingView(ft.Container):
             if status is True:
                 icon_name, color = PIcons.CHECK_CIRCLE, SUCCESS
                 detail = hint.split("·", 1)[1].strip() if "·" in hint else t("setup.onboarding.status.active")
-                label = f"{platform}: {detail}"
             elif status is False:
                 icon_name, color = PIcons.WARNING, WARNING
-                label = f"{platform}: {t('setup.onboarding.status.none')}"
+                detail = t("setup.onboarding.status.none")
             else:
                 icon_name, color = PIcons.ARROWS_CLOCKWISE, TEXT_MUTED
-                label = f"{platform}: {t('setup.onboarding.status.checking')}"
+                detail = t("setup.onboarding.status.checking")
             chips.append(
                 ft.Container(
                     bgcolor=BG_PANEL,
                     border=ft.Border.all(1, BORDER_CONTROL),
                     border_radius=RADIUS_SM,
                     padding=ft.Padding.symmetric(horizontal=SPACE_2, vertical=SPACE_1),
+                    tooltip=f"{platform}: {detail}",
                     content=ft.Row(
                         controls=[
                             app_icon(icon_name, size=FS_SM, color=color, fill=(status is True)),
-                            app_text(label, size=FS_META, color=color if status is not None else TEXT_MUTED,
+                            app_text(platform, size=FS_META, color=color if status is not None else TEXT_MUTED,
                                      font_family=FONT_TEXT),
                         ],
                         spacing=SPACE_1,
