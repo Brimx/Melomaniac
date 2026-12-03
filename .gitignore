@@ -8,6 +8,7 @@ opencode.json
 .flet/
 .venv/
 /AGENTS.md
+/skills/
 
 # Archivos generados por Python y herramientas de calidad
 __pycache__/
