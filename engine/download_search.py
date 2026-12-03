@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -475,6 +476,11 @@ def _stream_strategies(jar: Any) -> list[tuple[list[str], Any]]:
     return strategies
 
 
+def _requires_ffmpeg_remux() -> bool:
+    """True en Linux, donde GStreamer abre una ventana de vídeo con contenedores mixtos (itag 18)."""
+    return sys.platform.startswith("linux")
+
+
 def _resolve_watch_url(
     watch_url: str,
     track: Any,
@@ -486,8 +492,11 @@ def _resolve_watch_url(
 ) -> tuple[dict[str, Any] | None, str, bool]:
     """Intenta resolver un ``watch_url`` probando clientes y sin cookies primero."""
     last_error = ""
+    ffmpeg_error = ""
     has_ffmpeg = bool(shutil.which("ffmpeg"))
-    fmt_selector = YTDLP_STREAM_FORMAT_SELECTOR if has_ffmpeg else _AUDIO_ONLY_STREAM_FORMAT_SELECTOR
+    needs_remux = _requires_ffmpeg_remux()
+    allow_video = has_ffmpeg or not needs_remux
+    fmt_selector = YTDLP_STREAM_FORMAT_SELECTOR if allow_video else _AUDIO_ONLY_STREAM_FORMAT_SELECTOR
     for clients, cookie_jar in _stream_strategies(jar):
         opts: dict[str, Any] = {
             "quiet": True,
@@ -517,14 +526,15 @@ def _resolve_watch_url(
             if cand_dur > 0 and not _accept_result(track, cand_title, cand_dur):
                 return None, "Ningún candidato verificado coincide con la pista", True
 
-        stream_url, chosen = _extract_stream_url(info, allow_video=has_ffmpeg)
+        stream_url, chosen = _extract_stream_url(info, allow_video=allow_video)
         if not stream_url:
-            if not has_ffmpeg and str(info.get("vcodec") or "none").strip().lower() not in ("none", ""):
+            if not allow_video and str(info.get("vcodec") or "none").strip().lower() not in ("none", ""):
                 logger.warning(
                     "Flujo con pista de vídeo descartado para %s: FFmpeg no está disponible para extraer solo audio",
                     watch_url,
                 )
-                last_error = "FFmpeg no está disponible para extraer audio de un flujo con vídeo"
+                ffmpeg_error = "FFmpeg no está disponible para extraer audio de un flujo con vídeo"
+                last_error = ffmpeg_error
             else:
                 last_error = "No se encontró flujo de audio reproducible"
             continue
@@ -532,31 +542,34 @@ def _resolve_watch_url(
             last_error = "URL de streaming rechazada o inaccesible"
             continue
 
-        # Si el formato elegido contiene pista de video (p. ej. itag=18),
-        # GStreamer abre una ventana adicional al reproducirlo. Remuxeamos
-        # solo el audio (-vn -c:a copy, ~0.3s) en caché efímero.
+        # En Linux, si el formato elegido contiene pista de video (p. ej. itag=18),
+        # GStreamer abre una ventana adicional al reproducirlo. Remuxeamos solo el
+        # audio (-vn -c:a copy, ~0.3s) en caché efímero cuando FFmpeg está disponible.
+        # En Windows/macOS el backend nativo reproduce el audio directo sin ventana.
         vcodec = str(chosen.get("vcodec") or info.get("vcodec") or "none").strip().lower()
         final_url = stream_url
         final_ext = str(chosen.get("ext") or info.get("ext") or "mp4").lower()
         if vcodec not in ("none", ""):
-            if not has_ffmpeg:
+            if not allow_video:
                 logger.warning(
                     "Stream con pista de vídeo (%s) descartado para %s: FFmpeg no está disponible",
                     vcodec,
                     watch_url,
                 )
-                last_error = "FFmpeg no está disponible para extraer audio de un flujo con vídeo"
+                ffmpeg_error = "FFmpeg no está disponible para extraer audio de un flujo con vídeo"
+                last_error = ffmpeg_error
                 continue
-            remuxed = _remux_audio_only(stream_url, cache_key or watch_url, timeout_s=timeout_s)
-            if remuxed:
-                final_url = remuxed
-                final_ext = "m4a"
-            else:
-                logger.warning(
-                    "No se pudo remuxear solo audio con FFmpeg para %s (vcodec=%s)",
-                    watch_url,
-                    vcodec,
-                )
+            if has_ffmpeg:
+                remuxed = _remux_audio_only(stream_url, cache_key or watch_url, timeout_s=timeout_s)
+                if remuxed:
+                    final_url = remuxed
+                    final_ext = "m4a"
+                else:
+                    logger.warning(
+                        "No se pudo remuxear solo audio con FFmpeg para %s (vcodec=%s)",
+                        watch_url,
+                        vcodec,
+                    )
 
         duration_s = float(info.get("duration") or 0.0)
         duration_ms = (
@@ -577,7 +590,7 @@ def _resolve_watch_url(
             "error": "",
         }, "", False
 
-    return None, last_error, False
+    return None, ffmpeg_error or last_error, False
 
 
 def resolve_stream_info(

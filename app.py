@@ -289,6 +289,19 @@ async def main(page: ft.Page) -> None:
                 await library_state.sync_source(library_state.selected_platform)
             state.notify()
             asyncio.create_task(run_startup_update_check(page))
+            try:
+                from engine.download_paths import check_external_dependencies
+                from ui.components.widgets import notify
+
+                deps = await asyncio.to_thread(check_external_dependencies)
+                missing = [d.name for d in deps if d.required and not d.available]
+                if missing:
+                    missing_str = ", ".join(missing)
+                    msg = t("config.about.deps_missing_warn", deps=missing_str)
+                    state.log(f"[WARN] {msg}")
+                    notify(page, msg, kind="warn")
+            except Exception:  # pylint: disable=broad-exception-caught
+                pass
             auto_close = float(os.environ.get("MELOMANIAC_AUTO_CLOSE_S") or 0)
             if auto_close > 0:
                 await asyncio.sleep(auto_close)

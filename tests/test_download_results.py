@@ -644,6 +644,7 @@ class Ola4AudioAndSettingsTest(unittest.TestCase):
         )
         with (
             mock.patch("engine.download_search.shutil.which", return_value=None),
+            mock.patch("engine.download_search._requires_ffmpeg_remux", return_value=True),
             mock.patch("engine.download_search.yt_dlp.YoutubeDL", _VideoThenAudioYDL),
             mock.patch("engine.download_search._load_cookie_jar", return_value=None),
             mock.patch("engine.download_search._verify_stream_url", return_value=True),
@@ -677,6 +678,7 @@ class Ola4AudioAndSettingsTest(unittest.TestCase):
 
         with (
             mock.patch("engine.download_search.shutil.which", return_value=None),
+            mock.patch("engine.download_search._requires_ffmpeg_remux", return_value=True),
             mock.patch("engine.download_search.yt_dlp.YoutubeDL", _VideoOnlyYDL),
             mock.patch("engine.download_search._load_cookie_jar", return_value=None),
             mock.patch("engine.download_search._verify_stream_url", return_value=True),
@@ -687,6 +689,37 @@ class Ola4AudioAndSettingsTest(unittest.TestCase):
         self.assertEqual(res_fail["url"], "")
         self.assertIn("FFmpeg", res_fail["error"])
         download_search.clear_stream_cache()
+
+        # En Windows/macOS sin FFmpeg (sin ventana emergente de GStreamer), itag 18 se reproduce directo.
+        with (
+            mock.patch("engine.download_search.shutil.which", return_value=None),
+            mock.patch("engine.download_search._requires_ffmpeg_remux", return_value=False),
+            mock.patch("engine.download_search.yt_dlp.YoutubeDL", _VideoOnlyYDL),
+            mock.patch("engine.download_search._load_cookie_jar", return_value=None),
+            mock.patch("engine.download_search._verify_stream_url", return_value=True),
+        ):
+            res_win = download_search.resolve_stream_info(tr, force_refresh=True)
+
+        self.assertEqual(res_win["url"], "https://cdn.example/only18.mp4")
+        self.assertEqual(res_win["error"], "")
+        download_search.clear_stream_cache()
+
+    def test_check_external_dependencies_reports_ffmpeg_and_zstd(self) -> None:
+        from engine import download_paths
+
+        with (
+            mock.patch.object(download_paths, "_ffmpeg_path_cache", False),
+            mock.patch("engine.download_paths.shutil.which", side_effect=lambda name: None if name == "ffmpeg" else "/usr/bin/zstd"),
+        ):
+            deps = download_paths.check_external_dependencies()
+
+        by_name = {d.name: d for d in deps}
+        self.assertIn("FFmpeg", by_name)
+        self.assertFalse(by_name["FFmpeg"].available)
+        self.assertTrue(by_name["FFmpeg"].required)
+        self.assertIn("zstd", by_name)
+        self.assertTrue(by_name["zstd"].available)
+        self.assertFalse(by_name["zstd"].required)
 
     def test_settings_store_fade_float_strings_and_unknown_format_warning(self) -> None:
         import json

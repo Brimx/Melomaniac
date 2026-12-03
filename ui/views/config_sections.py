@@ -1036,6 +1036,12 @@ def build_acerca_section(view: Any, *, wide: bool = False) -> list[ft.Control]:
         f"Python {sys.version_info.major}.{sys.version_info.minor} · "
         f"Flet {getattr(ft, '__version__', '1.1.2')} · {platform.system()}"
     )
+    view._deps_status_text = app_text(
+        t("config.about.deps_checking"),
+        size=11,
+        color=TEXT_MUTED,
+        font_family=mono_family("light"),
+    )
     brand_header = ft.Row(
         controls=[
             ft.Image(
@@ -1089,6 +1095,7 @@ def build_acerca_section(view: Any, *, wide: bool = False) -> list[ft.Control]:
                 _ghost_btn(t("config.about.feedback.btn"), PIcons.QUESTION, view._on_open_feedback, width=165, height=34),
             ),
             cfg_row(t("config.about.environment_label"), "", app_text(env_str, size=11, color=TEXT_MUTED, font_family=mono_family("light"))),
+            cfg_row(t("config.about.deps_label"), "", view._deps_status_text),
             cfg_row(
                 t("config.about.credits_label"),
                 "Flet, ytmusicapi, spotapi, RapidFuzz, Mutagen, yt-dlp, Pillow, httpx, Phosphor, Stack Sans, IBM Plex.",

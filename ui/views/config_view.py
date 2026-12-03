@@ -218,6 +218,7 @@ class ConfigView(ft.Container):
         self._update_check_btn: ft.Control | None = None
         self._update_result_col: ft.Column | None = None
         self._shortcut_status_text: ft.Text | None = None
+        self._deps_status_text: ft.Text | None = None
         self._shortcut_location_text: ft.Text | None = None
         self._shortcut_warning_text: ft.Text | None = None
         self._shortcut_actions_row: ft.Row | None = None
@@ -590,12 +591,19 @@ class ConfigView(ft.Container):
             if self._history_text is not None:
                 self._history_text.value = stats["history"]
         elif section == "acerca":
-            env, st = await asyncio.to_thread(
-                lambda: (desktop_integration.get_runtime_environment(), desktop_integration.get_shortcut_status())
+            from engine.download_paths import check_external_dependencies
+
+            env, st, deps = await asyncio.to_thread(
+                lambda: (
+                    desktop_integration.get_runtime_environment(),
+                    desktop_integration.get_shortcut_status(),
+                    check_external_dependencies(),
+                )
             )
             if gen != self._refresh_gen or not self._is_mounted() or self._active_section != "acerca":
                 return
             self._apply_shortcut_ui(env, st)
+            self._apply_deps_ui(deps)
         safe_update(self)
 
     # ── Probes síncronos ejecutados en asyncio.to_thread ───────────────
@@ -1459,6 +1467,17 @@ class ConfigView(ft.Container):
         )
         self._apply_shortcut_ui(env, st)
         safe_update(self)
+
+    def _apply_deps_ui(self, deps: list[Any]) -> None:
+        if self._deps_status_text is None:
+            return
+        parts = [
+            f"{d.name}: {t('config.about.deps_available') if d.available else t('config.about.deps_missing')}"
+            for d in deps
+        ]
+        missing_req = any(d.required and not d.available for d in deps)
+        self._deps_status_text.value = " · ".join(parts)
+        self._deps_status_text.color = WARNING if missing_req else TEXT_MUTED
 
     def _apply_shortcut_ui(
         self,

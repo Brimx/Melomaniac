@@ -12,9 +12,27 @@ import os
 import shutil
 import subprocess
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
-__all__ = ["ffmpeg_available", "open_in_file_manager", "resolve_download_dir"]
+__all__ = [
+    "ExternalDependency",
+    "check_external_dependencies",
+    "ffmpeg_available",
+    "open_in_file_manager",
+    "resolve_download_dir",
+]
+
+
+@dataclass(frozen=True)
+class ExternalDependency:
+    """Estado de una dependencia externa en el PATH del sistema."""
+
+    name: str
+    available: bool
+    required: bool
+    purpose: str
+
 
 _ffmpeg_path_cache: str | None | bool = False
 
@@ -29,6 +47,24 @@ def ffmpeg_available() -> bool:
     if _ffmpeg_path_cache is False:
         _ffmpeg_path_cache = shutil.which("ffmpeg")
     return bool(_ffmpeg_path_cache)
+
+
+def check_external_dependencies() -> list[ExternalDependency]:
+    """Comprueba dependencias externas del sistema sin importar ``yt_dlp``."""
+    return [
+        ExternalDependency(
+            name="FFmpeg",
+            available=ffmpeg_available(),
+            required=True,
+            purpose="downloads_and_linux_remux",
+        ),
+        ExternalDependency(
+            name="zstd",
+            available=bool(shutil.which("zstd")),
+            required=False,
+            purpose="delta_updates",
+        ),
+    ]
 
 
 def resolve_download_dir(preferred: Path | str | None = None, *, create: bool = True) -> Path:
