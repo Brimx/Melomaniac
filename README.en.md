@@ -40,7 +40,7 @@ Desktop application to **transfer playlists between YouTube Music, Apple Music, 
 
 ---
 
-**What's new in 5.2.0:** the local library reuses saved thumbnails and reads tags and artwork faster on supported files. See the [release notes](RELEASE_NOTES.md#v520--biblioteca-local-más-rápida-2026-11-29).
+**What's new in 5.3.0:** macOS Apple Silicon (`.dmg`) support, theme-integrated custom title bar, 1-click FFmpeg installer, and critical fixes for streaming, feedback, and the player. See the [release notes](RELEASE_NOTES.md#v530--macos-barra-personalizada-ffmpeg-en-1-clic-y-correcciones-críticas-2026-12-03).
 
 ## Features
 
@@ -102,7 +102,7 @@ Desktop application to **transfer playlists between YouTube Music, Apple Music, 
 
 ### Packages for Windows and Linux (recommended)
 
-[Published GitHub packages](https://github.com/Brimx/Melomaniac/releases/latest) do not require a separate Python installation, except for the source ZIP. Available formats in `5.2.0`:
+[Published GitHub packages](https://github.com/Brimx/Melomaniac/releases/latest) do not require a separate Python installation, except for the source ZIP. Available formats in `5.3.0`:
 
 | Package | File |
 |---|---|
@@ -153,7 +153,7 @@ Requires stable Rust (`cargo`) and the active environment's Python. Published bi
 ### Updating
 
 - **From `4.12.0` or earlier:** install the new package from GitHub. The signed updater is introduced in `5.0.0`.
-- **Compatible binaries from `5.0.0`:** open **Settings → About** to check for updates. The `5.2.0` delta is only for eligible `5.1.0` installations with `zstd`; other supported installations use the full package. The Windows installer may request elevation if needed.
+- **Compatible binaries from `5.0.0`:** open **Settings → About** to check for updates. The `5.3.0` delta is only for eligible `5.2.0` installations with `zstd`; other supported installations use the full package. The Windows installer may request elevation if needed.
 - **`.deb`, `.rpm`, and pacman packages:** the notification does not modify the installation; install the new package with your system package manager. The Arch package is a GitHub download, not an AUR package.
 - **Source checkout** (if you used the source ZIP, download a new one):
 

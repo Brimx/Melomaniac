@@ -1,8 +1,18 @@
 # Release Notes — Melomaniac
 
-La versión estable documentada es `5.2.0`. El detalle técnico está en [`CHANGELOG.md`](CHANGELOG.md). Los paquetes se publican en GitHub Releases.
+La versión estable documentada es `5.3.0`. El detalle técnico está en [`CHANGELOG.md`](CHANGELOG.md). Los paquetes se publican en GitHub Releases.
 
 ---
+
+## v5.3.0 — macOS, barra personalizada, FFmpeg en 1 clic y correcciones críticas (2026-12-03)
+
+[Descargar Melomaniac 5.3.0](https://github.com/Brimx/Melomaniac/releases/tag/v5.3.0)
+
+- **Streaming sin FFmpeg en Windows y macOS (#6).** Reproducir canciones sin descargar vuelve a funcionar sin exigir FFmpeg en Windows/macOS. Si usas *Descargas*, Melomaniac detecta las dependencias externas y ofrece instalar FFmpeg LGPL (verificado por SHA-256) en 1 clic desde la propia app; los paquetes nativos de Linux ya incluyen `ffmpeg` y `zstd`, y Windows incluye `zstd.exe` para parches delta.
+- **Soporte para macOS Apple Silicon.** Nuevo paquete `Melomaniac-v5.3.0-macos-arm64.dmg` (sin notarizar; aplica Gatekeeper en el primer arranque).
+- **Barra de título personalizada.** Ventana integrada al tema activo con arrastre nativo y controles propios.
+- **Correcciones de UI y reproductor.** Resuelta la vista en blanco/gris al enviar feedback o mostrar alertas en el editor de metadatos (#7), el giro continuo del vinilo al pausar/reanudar y reabrir *Reproduciendo* (#4), y chips compactos en el onboarding.
+- **Arranque más rápido.** Clientes de plataforma y autenticación se difieren fuera del loop inicial.
 
 ## v5.2.0 — Biblioteca local más rápida (2026-11-29)
 

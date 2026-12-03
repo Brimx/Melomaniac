@@ -1,5 +1,24 @@
 # Changelog
 
+## 5.3.0 — 2026-12-03 · macOS, barra de título personalizada, FFmpeg automático y correcciones críticas
+
+### Empaquetado y plataformas
+
+- **macOS Apple Silicon (`.app` / `.dmg`):** nuevo job `build-macos` en GitHub Actions que compila la extensión nativa Rust (`melomaniac_native.so` con `dynamic_lookup`), genera `Melomaniac.app` y publica `Melomaniac-v5.3.0-macos-arm64.dmg`. Persistencia en `~/Library/Application Support/Melomaniac` y entrada `macos-arm64` en `latest.json`.
+- **Dependencias externas sin pasos manuales:** instalador automático de FFmpeg LGPL (`services/ffmpeg_installer.py`) verificado por SHA-256 con botón en 1 clic desde *Descargas* y *Config → Acerca de* (sin tocar el `PATH` ni reiniciar), `zstd.exe` empaquetado en Windows para deltas de fábrica y dependencias `ffmpeg`/`ffmpeg-free` + `zstd` en `.deb`, `.rpm` y `pacman`.
+
+### UI y reproductor
+
+- **Custom Title Bar:** barra de título integrada al tema (`ui/shell/title_bar.py`) con arrastre nativo (`ft.WindowDragArea`), logo y controles minimizar/maximizar/cerrar.
+- **Feedback y editor de metadatos (#7):** corregida la vista en blanco/gris en release causada por hijos `expand=True` dentro de `Row(wrap=True)` (`ui/dialogs/feedback_dialog.py`, `ui/dialogs/metadata_editor.py`), con prueba AST de regresión en `tests/test_expand_false_wrap.py`.
+- **Disco de vinilo (#4):** corregida la detención del giro al pausar/reanudar (manteniendo `AnimatedRotation` montado con `MOTION_DISC_STOP_MS = 1`) y al reabrir *Reproduciendo* o perder `on_animation_end` (`ui/player/bar_layout.py`, `ui/player/now_playing_scene.py`).
+- **Onboarding:** explicación de FFmpeg automático en Preferencias y chips de estado compactos en Conectar con el perfil completo en `tooltip`.
+
+### Streaming y rendimiento
+
+- **Streaming sin FFmpeg en Windows/macOS (#6):** se restringe el bloqueo de contenedores mixtos (`itag=18`) sin FFmpeg solo a Linux (único sistema donde GStreamer abre ventana de vídeo) y se preserva el error accionable de FFmpeg en Linux.
+- **Arranque más ligero:** carga diferida de clientes de plataforma, `AuthManager` y rutas de descarga fuera del loop inicial (`d75662c`, `faee828`, `8e5ef2b`).
+
 ## 5.2.0 — 2026-11-29 · Biblioteca local más rápida
 
 ### Rendimiento de biblioteca local

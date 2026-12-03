@@ -40,7 +40,7 @@ Aplicación de escritorio para **transferir playlists entre YouTube Music, Apple
 
 ---
 
-**Novedad de 5.2.0:** la biblioteca local reutiliza miniaturas guardadas y acelera la lectura de etiquetas y portadas en archivos compatibles. Consulta las [notas de la versión](RELEASE_NOTES.md#v520--biblioteca-local-más-rápida-2026-11-29).
+**Novedad de 5.3.0:** soporte para macOS Apple Silicon (`.dmg`), barra de título integrada al tema, instalador automático de FFmpeg en 1 clic y correcciones críticas en streaming, feedback y reproductor. Consulta las [notas de la versión](RELEASE_NOTES.md#v530--macos-barra-personalizada-ffmpeg-en-1-clic-y-correcciones-críticas-2026-12-03).
 
 ## Funcionalidades
 
@@ -102,7 +102,7 @@ Aplicación de escritorio para **transferir playlists entre YouTube Music, Apple
 
 ### Paquetes para Windows y Linux (recomendado)
 
-Los [paquetes publicados en GitHub](https://github.com/Brimx/Melomaniac/releases/latest) no requieren instalar Python, salvo el ZIP del código fuente. Formatos disponibles en `5.2.0`:
+Los [paquetes publicados en GitHub](https://github.com/Brimx/Melomaniac/releases/latest) no requieren instalar Python, salvo el ZIP del código fuente. Formatos disponibles en `5.3.0`:
 
 | Paquete | Archivo |
 |---|---|
@@ -155,7 +155,7 @@ Requiere Rust estable (`cargo`) y el Python del entorno activo. Los binarios pub
 ### Actualización
 
 - **Desde `4.12.0` o anterior:** instala el nuevo paquete desde GitHub. El actualizador firmado se incorpora en `5.0.0`.
-- **Binarios compatibles desde `5.0.0`:** abre **Config → Acerca de** para buscar actualizaciones. El delta de `5.2.0` solo se ofrece para instalaciones compatibles de `5.1.0` con `zstd`; las demás instalaciones compatibles usan el paquete completo. El instalador de Windows puede pedir permisos si la instalación los requiere.
+- **Binarios compatibles desde `5.0.0`:** abre **Config → Acerca de** para buscar actualizaciones. El delta de `5.3.0` solo se ofrece para instalaciones compatibles de `5.2.0` con `zstd`; las demás instalaciones compatibles usan el paquete completo. El instalador de Windows puede pedir permisos si la instalación los requiere.
 - **Paquetes `.deb`, `.rpm` y pacman:** el aviso no modifica la instalación; instala la nueva versión con el gestor de tu sistema. El paquete de Arch se descarga desde GitHub, no desde AUR.
 - **Clon del repositorio** (si usaste el ZIP del código fuente, descarga uno nuevo):
 
