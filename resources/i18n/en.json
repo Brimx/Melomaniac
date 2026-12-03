@@ -1817,5 +1817,9 @@
   "shortcuts.remove_item": "Remove focused item from queue or selection",
   "shortcuts.select_all": "Select all visible rows",
   "shortcuts.toggle_queue": "Show or hide the queue panel",
-  "shortcuts.toggle_rail": "Expand or collapse navigation rail"
+  "shortcuts.toggle_rail": "Expand or collapse navigation rail",
+  "window.close": "Close",
+  "window.maximize": "Maximize",
+  "window.minimize": "Minimize",
+  "window.restore": "Restore"
 }

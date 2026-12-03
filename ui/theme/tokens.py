@@ -134,6 +134,8 @@ RAIL_ITEM_ANIM_MS = MOTION_ENTER_MS
 
 # Medidas del reproductor integrado y panel de cola
 PLAYER_BAR_H            = 72
+TITLE_BAR_H             = 36
+TITLE_BAR_BTN_W         = 42
 PLAYER_THUMB_SIZE       = 44
 PLAYER_PROGRESS_H       = 4
 PLAYER_PROGRESS_ANIM_MS = RAIL_ITEM_ANIM_MS

@@ -1465,7 +1465,9 @@ class LayoutController:
         )
 
         from ui.shell.nav_rail import apply_bg_texture
+        from ui.shell.title_bar import CustomTitleBar
 
+        ui._title_bar = CustomTitleBar(ui.page)
         ui._bg_texture_layer = ft.Container(
             expand=True,
             opacity=0.14,
@@ -1473,13 +1475,14 @@ class LayoutController:
         )
         apply_bg_texture(ui._bg_texture_layer)
 
-        # Layout principal: textura sutil de fondo + rail flotante + módulo + cola lateral por empuje, y reproductor abajo.
+        # Layout principal: textura sutil de fondo + barra de título + rail flotante + módulo + cola lateral por empuje, y reproductor abajo.
         ui.root = ft.Container(
             content=ft.Stack(
                 controls=[
                     ui._bg_texture_layer,
                     ft.Column(
                         controls=[
+                            ui._title_bar,
                             ft.Row(
                                 controls=[
                                     ui._nav_rail,

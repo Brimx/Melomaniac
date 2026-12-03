@@ -63,6 +63,8 @@ class PIcons:
     MAGNIFYING_GLASS = "\ue30c"  # magnifying-glass (búsqueda)
     PLUS = "\ue3d4"  # plus
     MINUS = "\ue32a"  # minus
+    SQUARE = "\ue466"  # square (maximizar ventana)
+    COPY = "\ue1ca"  # copy (restaurar ventana)
     X = "\ue4f6"  # x (cerrar / cancelar)
     TRASH = "\ue4a6"  # trash (eliminar)
     PENCIL_SIMPLE = "\ue3b4"  # pencil-simple (editar)

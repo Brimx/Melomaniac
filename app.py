@@ -128,6 +128,8 @@ async def main(page: ft.Page) -> None:
         page.height            = 650
         page.padding           = 0
         page.spacing           = 0
+        page.window.title_bar_hidden = True
+        page.window.title_bar_buttons_hidden = (sys.platform != "darwin")
         from ui.theme.tokens import is_light_theme
         page.theme_mode        = ft.ThemeMode.LIGHT if is_light_theme() else ft.ThemeMode.DARK
 
@@ -466,6 +468,14 @@ async def main(page: ft.Page) -> None:
             """
             asyncio.create_task(hard_cleanup(ui, state, auth_manager, service))
 
+        def _on_window_state(e) -> None:
+            ev_type = getattr(e, "type", None) or getattr(e, "data", None)
+            ev_name = str(getattr(ev_type, "value", ev_type) or "").lower()
+            tb = getattr(ui, "_title_bar", None)
+            if tb is not None and ev_name in ("maximize", "unmaximize", "restore"):
+                tb.sync_maximized(ev_name == "maximize")
+
+        page.window.on_event = _on_window_state
         page.on_close = _on_close
         await shutdown_event.wait()
 

@@ -1817,5 +1817,9 @@
   "shortcuts.remove_item": "Quitar el elemento enfocado de la cola o selección",
   "shortcuts.select_all": "Seleccionar todas las filas visibles",
   "shortcuts.toggle_queue": "Mostrar u ocultar el panel de cola",
-  "shortcuts.toggle_rail": "Expandir o colapsar el rail de navegación"
+  "shortcuts.toggle_rail": "Expandir o colapsar el rail de navegación",
+  "window.close": "Cerrar",
+  "window.maximize": "Maximizar",
+  "window.minimize": "Minimizar",
+  "window.restore": "Restaurar"
 }
