@@ -265,11 +265,12 @@ def open_feedback_dialog(
     )
 
     # ── Banner de estado (enviando / éxito / error) ────────────────────
+    # Row normal (sin wrap=True): los mensajes usan expand=True y un Wrap
+    # de Flutter rechaza hijos Expanded pintando ErrorWidget en release.
     status_row = ft.Row(
         controls=[],
         spacing=SPACE_2,
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
-        wrap=True,
     )
     status_box = ft.Container(
         visible=False,

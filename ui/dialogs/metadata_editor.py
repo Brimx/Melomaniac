@@ -245,11 +245,12 @@ def open_metadata_editor_dialog(
     )
 
     # ── Banner de estado (solo lectura / errores / progreso) ───────────
+    # Row normal (sin wrap=True): los mensajes usan expand=True y un Wrap
+    # de Flutter rechaza hijos Expanded pintando ErrorWidget en release.
     status_row = ft.Row(
         controls=[],
         spacing=SPACE_2,
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
-        wrap=True,
     )
     status_box = ft.Container(
         visible=False,
@@ -796,10 +797,10 @@ def open_metadata_editor_dialog(
         controls=[
             lyrics_source_badge,
             lrclib_btn,
-            ft.Container(expand=True),
             save_lrc_switch,
         ],
         spacing=SPACE_2,
+        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
         wrap=True,
     )

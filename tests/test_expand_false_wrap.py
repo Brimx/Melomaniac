@@ -55,6 +55,56 @@ class TestExpandNoneInsteadOfFalse(unittest.TestCase):
             msg=f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}",
         )
 
+    def test_no_expanded_child_inside_row_wrap_in_ui(self) -> None:
+        """Ningún Row(wrap=True) en ui/ puede contener hijos con expand=... (rompe Flutter Wrap)."""
+        import ast
+        from pathlib import Path
+
+        offenders: list[str] = []
+        for py_file in sorted(Path("ui").rglob("*.py")):
+            tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+            # 1) Hijos directos en Row(..., wrap=True, controls=[...])
+            wrap_vars: set[str] = set()
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
+                    fn = node.value.func
+                    name = fn.attr if isinstance(fn, ast.Attribute) else (fn.id if isinstance(fn, ast.Name) else "")
+                    if name == "Row" and any(
+                        kw.arg == "wrap" and isinstance(kw.value, ast.Constant) and kw.value.value is True
+                        for kw in node.value.keywords
+                    ):
+                        for tgt in node.targets:
+                            if isinstance(tgt, ast.Name):
+                                wrap_vars.add(tgt.id)
+                if isinstance(node, ast.Call):
+                    fn = node.func
+                    name = fn.attr if isinstance(fn, ast.Attribute) else (fn.id if isinstance(fn, ast.Name) else "")
+                    if name == "Row" and any(
+                        kw.arg == "wrap" and isinstance(kw.value, ast.Constant) and kw.value.value is True
+                        for kw in node.keywords
+                    ):
+                        ctrl_kw = next((kw.value for kw in node.keywords if kw.arg == "controls"), None)
+                        if isinstance(ctrl_kw, ast.List):
+                            for elt in ctrl_kw.elts:
+                                if isinstance(elt, ast.Call) and any(kw.arg == "expand" for kw in elt.keywords):
+                                    offenders.append(f"{py_file}:{elt.lineno} (hijo expand en Row(wrap=True))")
+            # 2) Asignaciones posteriores a <wrap_var>.controls = [...]
+            if wrap_vars:
+                for node in ast.walk(tree):
+                    if isinstance(node, ast.Assign):
+                        for tgt in node.targets:
+                            if (
+                                isinstance(tgt, ast.Attribute)
+                                and tgt.attr == "controls"
+                                and isinstance(tgt.value, ast.Name)
+                                and tgt.value.id in wrap_vars
+                                and isinstance(node.value, ast.List)
+                            ):
+                                for elt in node.value.elts:
+                                    if isinstance(elt, ast.Call) and any(kw.arg == "expand" for kw in elt.keywords):
+                                        offenders.append(f"{py_file}:{elt.lineno} (expand en {tgt.value.id}.controls)")
+        self.assertEqual(offenders, [], msg="Controles con expand dentro de Row(wrap=True):\n" + "\n".join(offenders))
+
 
 if __name__ == "__main__":
     unittest.main()
