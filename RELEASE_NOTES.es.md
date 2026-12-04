@@ -2,9 +2,17 @@
 
 [English](RELEASE_NOTES.md) · **Español**
 
-La versión estable documentada es `5.3.0`. El detalle técnico está en [`CHANGELOG.es.md`](CHANGELOG.es.md). Los paquetes se publican en GitHub Releases.
+La versión estable documentada es `5.3.1`. El detalle técnico está en [`CHANGELOG.es.md`](CHANGELOG.es.md). Los paquetes se publican en GitHub Releases.
 
 ---
+
+## v5.3.1 — Corrección de runtime a Python 3.14 en binarios standalone (2026-12-04)
+
+[Descargar Melomaniac 5.3.1](https://github.com/Brimx/Melomaniac/releases/tag/v5.3.1)
+
+- **Python 3.14 empaquetado en todas las plataformas.** Los binarios standalone para Windows, Linux y macOS ahora se compilan y empaquetan con Python `3.14` en lugar de `3.12`, igualando el runtime validado para Flet `1.1.2` y corrigiendo regresiones presentes en los builds con `3.12`.
+- **Desarrollo local consistente.** Se añadió `.python-version` (`3.14`) para mantener alineados los entornos de desarrollo.
+- **Actualización.** En binarios compatibles desde `5.0.0`, abre **Config → Acerca de**. Para `.deb`, `.rpm` o pacman, usa tu gestor de paquetes.
 
 ## v5.3.0 — macOS, barra personalizada, FFmpeg en 1 clic y correcciones críticas (2026-12-03)
 

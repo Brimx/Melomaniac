@@ -2,6 +2,13 @@
 
 **English** · [Español](CHANGELOG.es.md)
 
+## 5.3.1 — 2026-12-04 · Python 3.14 runtime in standalone binaries
+
+### Packaging and build
+
+- **Python 3.14 in CI and standalone binaries:** updated `build-linux`, `build-windows`, and `build-macos` in `.github/workflows/build-binaries.yml` from Python `3.12` to `3.14`, aligning release builds with the development runtime where Flet `1.1.2` and dependencies run smoothly.
+- **Pinned development version:** added `.python-version` (`3.14`) so local environments stay aligned across Windows, Linux, and macOS.
+
 ## 5.3.0 — 2026-12-03 · macOS, custom title bar, automatic FFmpeg, and critical fixes
 
 ### Packaging and platforms
