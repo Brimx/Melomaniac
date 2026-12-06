@@ -767,7 +767,7 @@ class PlaylistDetailView(ft.Container):
         no hay manifiesto o no se puede emparejar nada, se respeta el orden
         del sistema de archivos.
         """
-        from engine.downloader import read_playlist_manifest
+        from engine.download_paths import read_playlist_manifest
 
         variant = self.summary.id
         if variant not in self._manifest_cache:

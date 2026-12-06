@@ -278,15 +278,26 @@ async def main(page: ft.Page) -> None:
             """
             Rutina de inicialización post-renderizado.
             
-            Ejecuta verificación de sesiones de autenticación, sincronización
-            automática de accesos directos tras actualización y notifica
-            al estado para actualizar la UI con el estado inicial.
+            Ejecuta verificación de sesiones de autenticación solo para las
+            plataformas activas (escalonada tras el primer frame para evitar
+            picos de importación de SDKs), sincronización de accesos directos
+            y comprobación de dependencias externas.
             """
-            await auth_manager.run_startup_check()
+            await asyncio.sleep(0.15)
+            library_state = getattr(ui, "library_state", None)
+            startup_platforms: list[str] = []
+            for candidate in (
+                getattr(state, "src_platform", ""),
+                getattr(library_state, "selected_platform", "") if library_state is not None else "",
+            ):
+                if candidate in PLATFORM_ORDER and candidate not in startup_platforms:
+                    startup_platforms.append(candidate)
+            if not startup_platforms:
+                startup_platforms = [PLATFORM_ORDER[0]]
+            await auth_manager.run_startup_check(startup_platforms, stagger_s=0.25)
             state.notify()
             from services import desktop_integration
             desktop_integration.auto_sync_if_installed()
-            library_state = getattr(ui, "library_state", None)
             if library_state is not None and library_state.selected_platform:
                 await library_state.sync_source(library_state.selected_platform)
             state.notify()

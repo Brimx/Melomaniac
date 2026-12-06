@@ -148,17 +148,41 @@ class AuthManager:
                 f"{r.platform} · {r.source}" if (r.ok and r.source) else ("" if r.ok else auth_failure_tooltip(r))
             )
 
-    async def run_startup_check(self) -> list[PreFlightResult]:
-        """Run preflight on startup, log status and update icons without opening the wizard."""
+    async def run_startup_check(
+        self,
+        platforms: Optional[list[str]] = None,
+        *,
+        stagger_s: float = 0.0,
+    ) -> list[PreFlightResult]:
+        """Run preflight on startup, log status and update icons without opening the wizard.
+
+        If *platforms* is given, validates only that subset (leaving the rest as
+        unverified ``None``) and optionally spaces checks by *stagger_s* so the
+        first UI frame is not contended by heavy platform SDK imports.
+        """
+        target = (
+            [p for p in PLATFORM_ORDER if p in set(platforms)]
+            if platforms is not None
+            else list(PLATFORM_ORDER)
+        )
+        if not target:
+            return []
         self.state_log_fn(t("setup.auth.preflight_checking"))
         self.startup_checking = True
+        results: list[PreFlightResult] = []
         try:
-            results = await self.check_all_sessions()
+            if stagger_s > 0 and len(target) > 1:
+                for idx, plat in enumerate(target):
+                    if idx > 0:
+                        await asyncio.sleep(stagger_s)
+                    batch = await self.check_sessions([plat])
+                    results.extend(batch)
+                    self.ingest_preflight_results(batch)
+            else:
+                results = await self.check_sessions(target)
+                self.ingest_preflight_results(results)
         finally:
             self.startup_checking = False
-        self._last_results = results
-        self._sync_auth_ui_state(results)
-        self._wizard.refresh_results(results)
 
         for r in results:
             if r.ok:

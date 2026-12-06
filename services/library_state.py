@@ -102,7 +102,7 @@ class LibraryState:
 
     def remove_downloaded_playlist(self, folder: str) -> bool:
         """Quita el manifiesto ``playlist.json`` de una subcarpeta descargada sin borrar audios."""
-        from engine.downloader import PLAYLIST_MANIFEST_NAME
+        from engine.download_paths import PLAYLIST_MANIFEST_NAME
 
         target = Path(folder) / PLAYLIST_MANIFEST_NAME
         if not target.is_file():
@@ -349,7 +349,7 @@ class LibraryState:
     @staticmethod
     def _playlist_subfolders(folder: str) -> list[str]:
         """Subcarpetas de ``folder`` que contienen un manifiesto de playlist."""
-        from engine.downloader import PLAYLIST_MANIFEST_NAME
+        from engine.download_paths import PLAYLIST_MANIFEST_NAME
 
         try:
             return sorted(
@@ -362,7 +362,7 @@ class LibraryState:
     @staticmethod
     def _summary_for(folder: str, *, playlist_folder: bool = False) -> PlaylistSummary:
         """Tarjeta de una carpeta; con manifiesto usa su nombre y su orden."""
-        from engine.downloader import read_playlist_manifest
+        from engine.download_paths import read_playlist_manifest
         from services.local_index import quick_count, shared_index
 
         manifest = read_playlist_manifest(folder) if playlist_folder else {}

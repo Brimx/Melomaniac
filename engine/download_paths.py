@@ -8,23 +8,34 @@ al cargarse; separarlas evita pagar ese import hasta que se descarga algo.
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import shutil
 import subprocess
 import sys
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 __all__ = [
     "ExternalDependency",
+    "PLAYLIST_MANIFEST_NAME",
     "check_external_dependencies",
     "ffmpeg_available",
     "open_in_file_manager",
+    "playlist_folder_name",
+    "read_playlist_manifest",
     "register_bin_dir",
     "reset_ffmpeg_cache",
     "resolve_download_dir",
     "resolve_ffmpeg_path",
+    "resolve_playlist_dir",
     "resolve_zstd_path",
+    "sanitize_filename",
+    "write_playlist_manifest",
+    "_target_stem",
 ]
 
 
@@ -157,3 +168,85 @@ def open_in_file_manager(path: Path | str) -> bool:
         return True
     except OSError:
         return False
+
+
+PLAYLIST_MANIFEST_NAME = "playlist.json"
+"""Manifiesto que conserva el orden original de una playlist descargada."""
+
+_ILLEGAL_CHARS = re.compile(r'[\\/:*?"<>|]')
+
+
+def sanitize_filename(name: str, fallback: str = "audio") -> str:
+    """Convierte un texto en nombre de archivo seguro y estable."""
+    value = unicodedata.normalize("NFC", str(name or "")).strip()
+    value = _ILLEGAL_CHARS.sub("_", value)
+    value = " ".join(value.split())
+    return value[:120] or fallback
+
+
+def playlist_folder_name(playlist_name: str, platform: str = "") -> str:
+    """Nombre de subcarpeta por playlist."""
+    base = sanitize_filename(playlist_name, "") or "Playlist"
+    plat = sanitize_filename(platform, "")
+    return f"{base} [{plat}]" if plat else base
+
+
+def resolve_playlist_dir(
+    base_dir: Path | str | None,
+    playlist_name: str,
+    platform: str = "",
+    *,
+    create: bool = True,
+) -> Path:
+    """Carpeta de destino de una playlist dentro de la carpeta configurada."""
+    base = resolve_download_dir(base_dir, create=create)
+    target = base / playlist_folder_name(playlist_name, platform)
+    if create:
+        target.mkdir(parents=True, exist_ok=True)
+    return target
+
+
+def write_playlist_manifest(
+    folder: Path | str,
+    *,
+    name: str,
+    platform: str = "",
+    entries: list[dict[str, Any]],
+) -> str:
+    """Escribe ``playlist.json`` con el orden original de las pistas de forma atómica."""
+    target = Path(folder) / PLAYLIST_MANIFEST_NAME
+    payload = {
+        "name": name,
+        "platform": platform,
+        "count": len(entries),
+        "tracks": entries,
+    }
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, target)
+        return str(target)
+    except (OSError, TypeError, ValueError):
+        return ""
+
+
+def read_playlist_manifest(folder: Path | str) -> dict[str, Any]:
+    """Lee ``playlist.json`` de ``folder``; ``{}`` si no existe o está roto."""
+    target = Path(folder) / PLAYLIST_MANIFEST_NAME
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _target_stem(track: Any) -> str:
+    """Nombre base ``artista - título`` para el archivo final."""
+    title = sanitize_filename(getattr(track, "name", ""), "")
+    artist = sanitize_filename(
+        str(getattr(track, "artist", "") or getattr(track, "album_artist", "") or ""), ""
+    )
+    if artist and title:
+        return f"{artist} - {title}"
+    return title or artist or "audio"

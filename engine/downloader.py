@@ -64,10 +64,18 @@ from core.config import (
 )
 from engine.download_cookies import _apply_cookie_jar, _load_cookie_jar
 from engine.download_paths import (
+    PLAYLIST_MANIFEST_NAME,
+    _ILLEGAL_CHARS,
+    _target_stem,
     ffmpeg_available,
     open_in_file_manager,
+    playlist_folder_name,
+    read_playlist_manifest,
     resolve_download_dir,
     resolve_ffmpeg_path,
+    resolve_playlist_dir,
+    sanitize_filename,
+    write_playlist_manifest,
 )
 from engine.download_search import (
     MAX_VIDEO_DURATION_S,
@@ -109,9 +117,6 @@ class DownloadPaused(Exception):
 DOWNLOAD_SKIPPED = "SKIPPED"
 
 
-_ILLEGAL_CHARS = re.compile(r'[\\/:*?"<>|]')
-
-
 class DownloadError(RuntimeError):
     """Fallo de descarga con un motivo legible por la UI."""
 
@@ -141,99 +146,6 @@ class DownloadResult:
     skipped: bool = False
 
 
-# ──────────────────────────────────────────────────────────────────────
-# Rutas y nombres
-# ──────────────────────────────────────────────────────────────────────
-
-PLAYLIST_MANIFEST_NAME = "playlist.json"
-"""Manifiesto que conserva el orden original de una playlist descargada."""
-
-
-def playlist_folder_name(playlist_name: str, platform: str = "") -> str:
-    """Nombre de subcarpeta por playlist.
-
-    Una carpeta plana mezcla pistas de listas distintas y todos los ``cover.jpg``
-    del mismo álbum. La subcarpeta conserva la unidad de la playlist; el nombre
-    se sanea igual que un archivo para no romper el sistema de archivos.
-    """
-    base = sanitize_filename(playlist_name, "") or "Playlist"
-    plat = sanitize_filename(platform, "")
-    return f"{base} [{plat}]" if plat else base
-
-
-def resolve_playlist_dir(
-    base_dir: Path | str | None,
-    playlist_name: str,
-    platform: str = "",
-    *,
-    create: bool = True,
-) -> Path:
-    """Carpeta de destino de una playlist dentro de la carpeta configurada."""
-    base = resolve_download_dir(base_dir, create=create)
-    target = base / playlist_folder_name(playlist_name, platform)
-    if create:
-        target.mkdir(parents=True, exist_ok=True)
-    return target
-
-
-def write_playlist_manifest(
-    folder: Path | str,
-    *,
-    name: str,
-    platform: str = "",
-    entries: list[dict[str, Any]],
-) -> str:
-    """Escribe ``playlist.json`` con el orden original de las pistas.
-
-    ``entries`` es la lista de pistas en el orden de la playlist, cada una con
-    al menos ``name``/``artist``/``path``. Se escribe de forma atómica para no
-    dejar un manifiesto a medias si la app se cierra durante la descarga.
-    """
-    import json
-
-    target = Path(folder) / PLAYLIST_MANIFEST_NAME
-    payload = {
-        "name": name,
-        "platform": platform,
-        "count": len(entries),
-        "tracks": entries,
-    }
-    try:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        tmp = target.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-        os.replace(tmp, target)
-        return str(target)
-    except (OSError, TypeError, ValueError):
-        return ""
-
-
-def read_playlist_manifest(folder: Path | str) -> dict[str, Any]:
-    """Lee ``playlist.json`` de ``folder``; ``{}`` si no existe o está roto."""
-    import json
-
-    target = Path(folder) / PLAYLIST_MANIFEST_NAME
-    try:
-        data = json.loads(target.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
-
-
-def sanitize_filename(name: str, fallback: str = "audio") -> str:
-    """Convierte un texto en nombre de archivo seguro y estable.
-
-    Normaliza a NFC para no romper diacríticos, sustituye caracteres
-    ilegales y recorta a 120 caracteres. Mantiene el estilo de
-    ``engine.exporters._sane_filename`` para que ambos flujos generen
-    nombres comparables.
-    """
-    value = unicodedata.normalize("NFC", str(name or "")).strip()
-    value = _ILLEGAL_CHARS.sub("_", value)
-    value = " ".join(value.split())
-    return value[:120] or fallback
-
-
 _STEM_LOCKS_GUARD = threading.Lock()
 _STEM_LOCKS: dict[tuple[str, str], tuple[threading.Lock, int]] = {}
 
@@ -258,21 +170,6 @@ def _acquire_stem_lock(target_dir: Path, stem: str):
                     _STEM_LOCKS.pop(key, None)
                 else:
                     _STEM_LOCKS[key] = (cur_lock, cur_refs - 1)
-
-
-def _target_stem(track: Any) -> str:
-    """Nombre base ``artista - título`` para el archivo final.
-
-    Si la pista no trae ``artist`` se usa ``album_artist``; el nombre del
-    archivo y el tag deben coincidir.
-    """
-    title = sanitize_filename(getattr(track, "name", ""), "")
-    artist = sanitize_filename(
-        str(getattr(track, "artist", "") or getattr(track, "album_artist", "") or ""), ""
-    )
-    if artist and title:
-        return f"{artist} - {title}"
-    return title or artist or "audio"
 
 
 # ──────────────────────────────────────────────────────────────────────

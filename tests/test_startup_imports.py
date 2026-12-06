@@ -27,6 +27,25 @@ assert not loaded, f"imports de arranque inesperados: {loaded}"
 """
 
 
+_LOCAL_INDEX_CHECK = r"""
+import sys
+import tempfile
+
+from core.models import Track
+from services import library_state, local_index
+
+with tempfile.TemporaryDirectory() as tmp:
+    tr = Track(id="1", name="Song", artist="Band", album="", duration="", img_url="", platform="")
+    local_index.match_tracks_against_library([tr], download_dir=tmp)
+    ls = library_state.LibraryState(service=None)
+    ls.local_summaries()
+
+forbidden = ("engine.downloader", "yt_dlp", "spotapi", "ytmusicapi")
+loaded = [name for name in forbidden if name in sys.modules]
+assert not loaded, f"índice local importó módulos pesados: {loaded}"
+"""
+
+
 class StartupImportTest(unittest.TestCase):
     def test_startup_does_not_load_platform_clients(self) -> None:
         proc = subprocess.run(
@@ -40,6 +59,61 @@ class StartupImportTest(unittest.TestCase):
             0,
             msg=f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}",
         )
+
+    def test_local_index_and_library_do_not_load_ytdlp(self) -> None:
+        proc = subprocess.run(
+            [sys.executable, "-c", _LOCAL_INDEX_CHECK],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(
+            proc.returncode,
+            0,
+            msg=f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}",
+        )
+
+    def test_startup_check_only_validates_requested_platforms(self) -> None:
+        import asyncio
+        from unittest import mock
+
+        from core.state import AppState
+        from ui.setup.auth_manager import AuthManager
+
+        class _FakeService:
+            def __init__(self) -> None:
+                self.called: list[str] = []
+                self.apple_auth_error = ""
+                self.apple_session_source = "browser"
+                self.youtube_auth_error = ""
+                self.youtube_session_source = ""
+                self.spotify_auth_error = ""
+                self.spotify_session_source = ""
+
+            async def init_apple(self) -> bool:
+                self.called.append("Apple Music")
+                return True
+
+            async def init_youtube(self) -> bool:
+                self.called.append("YouTube Music")
+                return True
+
+            async def init_spotify(self) -> bool:
+                self.called.append("Spotify")
+                return True
+
+        state = AppState(service=None)
+        svc = _FakeService()
+        fake_page = mock.MagicMock()
+        with mock.patch("ui.setup.auth_manager.ConfigWizard"):
+            mgr = AuthManager(fake_page, svc, state)
+            results = asyncio.run(mgr.run_startup_check(["Apple Music"], stagger_s=0.0))
+
+        self.assertEqual(svc.called, ["Apple Music"])
+        self.assertEqual([r.platform for r in results], ["Apple Music"])
+        self.assertIs(state.auth_session_ok["Apple Music"], True)
+        self.assertIsNone(state.auth_session_ok["YouTube Music"])
+        self.assertIsNone(state.auth_session_ok["Spotify"])
 
 
 if __name__ == "__main__":

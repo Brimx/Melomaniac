@@ -88,7 +88,7 @@ def match_tracks_against_library(
     Preserva el orden propio de ``tracks`` y rellena ``track.source_path`` cuando
     encuentra el archivo ya existente en disco para evitar descargas duplicadas.
     """
-    from engine.downloader import (
+    from engine.download_paths import (
         _target_stem,
         read_playlist_manifest,
         resolve_download_dir,

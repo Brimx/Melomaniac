@@ -112,7 +112,7 @@ class DownloadRunner:
         platform: str,
     ):
         from core.config import AUDIO_BITRATES, DEFAULT_AUDIO_FORMAT
-        from engine.downloader import resolve_download_dir
+        from engine.download_paths import resolve_download_dir
 
         del playlist_name, platform
         fmt = (audio_format or DEFAULT_AUDIO_FORMAT).lower().lstrip(".")
