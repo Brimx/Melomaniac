@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import colorsys
 import io
 import math
 import os
@@ -120,32 +121,20 @@ def _rgb_luminance_y(rgb: tuple[int, int, int]) -> float:
     return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
 
 
-def _rgb_hue_deg(rgb: tuple[int, int, int]) -> float:
-    """Tono HSV en grados [0, 360)."""
-    r, g, b = (v / 255.0 for v in rgb)
-    hi, lo = max(r, g, b), min(r, g, b)
-    delta = hi - lo
-    if delta <= 0:
-        return 0.0
-    if hi == r:
-        hue = ((g - b) / delta) % 6.0
-    elif hi == g:
-        hue = (b - r) / delta + 2.0
-    else:
-        hue = (r - g) / delta + 4.0
-    return (hue * 60.0) % 360.0
-
-
 def cap_oled_luminance(rgb: tuple[int, int, int], *, max_y: float = _OLED_MAX_Y) -> str:
     """Aplica el tope OLED una sola vez al color y devuelve ``#FFRRGGBB``."""
-    t = 1.0
     r, g, b = rgb
-    while t > 0.02:
-        cand = (int(round(r * t)), int(round(g * t)), int(round(b * t)))
+    if _rgb_luminance_y(rgb) <= max_y:
+        return f"#FF{r:02x}{g:02x}{b:02x}"
+    lo, hi = 0.0, 1.0
+    for _ in range(14):
+        mid = (lo + hi) * 0.5
+        cand = (int(round(r * mid)), int(round(g * mid)), int(round(b * mid)))
         if _rgb_luminance_y(cand) <= max_y:
-            return f"#FF{cand[0]:02x}{cand[1]:02x}{cand[2]:02x}"
-        t -= 0.04
-    cand = (int(round(r * 0.02)), int(round(g * 0.02)), int(round(b * 0.02)))
+            lo = mid
+        else:
+            hi = mid
+    cand = (int(round(r * lo)), int(round(g * lo)), int(round(b * lo)))
     return f"#FF{cand[0]:02x}{cand[1]:02x}{cand[2]:02x}"
 
 
@@ -178,12 +167,19 @@ def _decode_data_uri(data_uri: str) -> bytes | None:
         return None
 
 
+def _normalize_chromatic_rgb(rgb: tuple[int, int, int]) -> tuple[int, int, int]:
+    """Lleva un color cromático a valor pleno antes de aplicar el tope OLED."""
+    h, s, _v = colorsys.rgb_to_hsv(rgb[0] / 255.0, rgb[1] / 255.0, rgb[2] / 255.0)
+    r, g, b = colorsys.hsv_to_rgb(h, max(s, 0.35), 1.0)
+    return (int(round(r * 255)), int(round(g * 255)), int(round(b * 255)))
+
+
 def extract_ambient_pair(
     image: str | Path | bytes,
     *,
     max_y: float = _OLED_MAX_Y,
 ) -> tuple[str, str] | None:
-    """Extrae 2 colores dominantes con mayor separación de tono y tope OLED.
+    """Extrae 2 colores dominantes filtrando negros/grises en HSV antes de agrupar.
 
     Acepta una ruta local o los bytes de una portada (el caso de las pistas
     locales, cuyo ``img_url`` es un data URI). Devuelve ``None`` si la portada
@@ -195,47 +191,80 @@ def extract_ambient_pair(
         return None
     try:
         with opened as img:
-            quant = (
+            raw = (
                 img.convert("RGB")
                 .resize((64, 64), Image.Resampling.BILINEAR)
-                .quantize(8, method=Image.Quantize.MEDIANCUT)
-                .convert("RGB")
+                .tobytes()
             )
-            counts = quant.getcolors(4096) or []
     except Exception:
         return None
 
-    counts.sort(key=lambda item: item[0], reverse=True)
-    palette: list[tuple[int, int, int]] = []
-    for _count, color in counts:
-        if not isinstance(color, tuple) or len(color) < 3:
-            continue
-        rgb = (int(color[0]), int(color[1]), int(color[2]))
-        avg = sum(rgb) / 3.0
-        chroma = max(rgb) - min(rgb)
-        lum = _rgb_luminance_y(rgb)
-        if 20.0 < avg < 235.0 and chroma > 6 and 0.004 < lum < 0.85:
-            palette.append(rgb)
-            if len(palette) >= 4:
-                break
+    bins = 36
+    bin_w = [0.0] * bins
+    bin_r = [0.0] * bins
+    bin_g = [0.0] * bins
+    bin_b = [0.0] * bins
+    chromatic_px = 0
 
-    if len(palette) < 2:
+    for i in range(0, len(raw), 3):
+        r, g, b = raw[i], raw[i + 1], raw[i + 2]
+        h, s, v = colorsys.rgb_to_hsv(r / 255.0, g / 255.0, b / 255.0)
+        if s < 0.18 or v < 0.12:
+            continue
+        chromatic_px += 1
+        weight = s * (0.4 + 0.6 * v)
+        idx = int(h * bins) % bins
+        bin_w[idx] += weight
+        bin_r[idx] += r * weight
+        bin_g[idx] += g * weight
+        bin_b[idx] += b * weight
+
+    # Menos de ~1.5% de píxeles con color real -> portada acromática (B/N)
+    if chromatic_px < 60:
         return None
 
-    best_pair = (palette[0], palette[1])
-    best_sep = -1.0
-    for i, c1 in enumerate(palette):
-        h1 = _rgb_hue_deg(c1)
-        for c2 in palette[i + 1:]:
-            diff = abs(h1 - _rgb_hue_deg(c2))
-            sep = min(diff, 360.0 - diff)
-            if sep > best_sep:
-                best_sep = sep
-                best_pair = (c1, c2)
+    smoothed = [
+        bin_w[(i - 1) % bins] + bin_w[i] + bin_w[(i + 1) % bins]
+        for i in range(bins)
+    ]
+
+    def _cluster_rgb(center: int) -> tuple[int, int, int]:
+        idxs = ((center - 1) % bins, center, (center + 1) % bins)
+        tw = sum(bin_w[k] for k in idxs)
+        if tw <= 0.0:
+            return (128, 128, 128)
+        return (
+            int(round(sum(bin_r[k] for k in idxs) / tw)),
+            int(round(sum(bin_g[k] for k in idxs) / tw)),
+            int(round(sum(bin_b[k] for k in idxs) / tw)),
+        )
+
+    peak1 = max(range(bins), key=lambda i: smoothed[i])
+    c1 = _normalize_chromatic_rgb(_cluster_rgb(peak1))
+
+    # Segundo pico separado >= 40° (4 bins) con peso relevante
+    best_peak2 = -1
+    best_score2 = 0.0
+    for i in range(bins):
+        dist = min((i - peak1) % bins, (peak1 - i) % bins)
+        if dist < 4:
+            continue
+        score = smoothed[i] * (1.0 + 0.25 * (dist / (bins / 2.0)))
+        if score > best_score2:
+            best_score2 = score
+            best_peak2 = i
+
+    if best_peak2 >= 0 and smoothed[best_peak2] >= 0.12 * smoothed[peak1]:
+        c2 = _normalize_chromatic_rgb(_cluster_rgb(best_peak2))
+    else:
+        # Portada con fondo oscuro + 1 solo color dominante -> deriva tono análogo
+        h1, s1, _ = colorsys.rgb_to_hsv(c1[0] / 255.0, c1[1] / 255.0, c1[2] / 255.0)
+        r2, g2, b2 = colorsys.hsv_to_rgb((h1 + 28.0 / 360.0) % 1.0, max(0.35, s1 * 0.85), 1.0)
+        c2 = (int(round(r2 * 255)), int(round(g2 * 255)), int(round(b2 * 255)))
 
     return (
-        cap_oled_luminance(best_pair[0], max_y=max_y),
-        cap_oled_luminance(best_pair[1], max_y=max_y),
+        cap_oled_luminance(c1, max_y=max_y),
+        cap_oled_luminance(c2, max_y=max_y),
     )
 
 

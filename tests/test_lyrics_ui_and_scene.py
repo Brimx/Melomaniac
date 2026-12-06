@@ -282,7 +282,7 @@ class TestAmbientExtractionAndNowPlayingScene(unittest.TestCase):
                 b = int(hex_col[7:9], 16)
                 self.assertLessEqual(_rgb_luminance_y((r, g, b)), _OLED_MAX_Y + 1e-6)
 
-            # Portada B/N -> sin 2 colores cromáticos -> ambiente apagado (None)
+            # Portada B/N -> sin píxeles cromáticos -> ambiente apagado (None)
             bw_img = Path(tmp) / "bw.png"
             bw = Image.new("RGB", (64, 64), (30, 30, 30))
             for x in range(32, 64):
@@ -290,6 +290,22 @@ class TestAmbientExtractionAndNowPlayingScene(unittest.TestCase):
                     bw.putpixel((x, y), (200, 200, 200))
             bw.save(bw_img)
             self.assertIsNone(extract_ambient_pair(bw_img))
+
+            # Portada 85% negra + 1 solo color vibrante -> extrae ese color y deriva par
+            dark_red_img = Path(tmp) / "dark_red.png"
+            dr = Image.new("RGB", (64, 64), (8, 8, 10))
+            for x in range(20, 44):
+                for y in range(20, 44):
+                    dr.putpixel((x, y), (210, 35, 35))
+            dr.save(dark_red_img)
+            dr_pair = extract_ambient_pair(dark_red_img)
+            self.assertIsNotNone(dr_pair)
+            c1 = dr_pair[0]
+            r1, g1, b1 = int(c1[3:5], 16), int(c1[5:7], 16), int(c1[7:9], 16)
+            self.assertGreater(r1, g1 * 2)
+            self.assertGreater(r1, b1 * 2)
+            self.assertLessEqual(_rgb_luminance_y((r1, g1, b1)), _OLED_MAX_Y + 1e-6)
+            self.assertGreater(_rgb_luminance_y((r1, g1, b1)), _OLED_MAX_Y * 0.7)
 
     def test_scene_open_close_focus_reduce_motion_and_thumb_trigger(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
