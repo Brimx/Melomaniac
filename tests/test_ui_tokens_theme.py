@@ -84,6 +84,8 @@ assert dd.border[ft.ControlState.FOCUSED].side.color == tokens.ACCENT
 import asyncio
 import os
 from unittest.mock import patch
+
+import flet as ft
 from core.models import Track
 from ui.components.song_row import (
     SongRow,
@@ -101,13 +103,20 @@ from ui.components.skeletons import (
 async def _run() -> None:
     for cls in (SkeletonRow, PreviewSkeletonRow, LibrarySkeletonRow):
         sk = cls(0, reduced_motion=False)
+        assert isinstance(sk.content, ft.Row), f"{cls.__name__} debe usar Row directo sin overlay Stack"
+        assert len(sk._ascii_cells) >= 8, f"{cls.__name__} debe tener celdas ASCII por columna"
         assert len(sk._reveal_text.spans) == 3
         seen_bands = []
-        for phase in range(12):
+        touched_cells = set()
+        for phase in range(60):
             sk.render_ascii_frame(phase)
             if sk._span_band.text:
                 seen_bands.append((sk._span_left.text, sk._span_band.text, sk._span_right.text))
+            for idx, cell in enumerate(sk._ascii_cells):
+                if cell.span_band.text:
+                    touched_cells.add(idx)
         assert len(seen_bands) >= 3, (cls.__name__, seen_bands)
+        assert len(touched_cells) == len(sk._ascii_cells), (cls.__name__, touched_cells)
 
     # Un único loop compartido para todas las filas
     shared_rows = [SkeletonRow(i, reduced_motion=False) for i in range(4)]
