@@ -166,6 +166,42 @@ class SearchCandidatesTest(unittest.TestCase):
         self.assertEqual(result.video_id, "bbb")
         self.assertEqual(result.duration_s, 200)
 
+    def test_topic_and_audio_outrank_official_video(self) -> None:
+        track = Track(id="t", name="Song", artist="Band", album="", duration="",
+                      img_url="", platform="", duration_ms=200000)
+        entries = [
+            {"id": "vid1", "title": "Band - Song (Official Music Video)", "channel": "BandVEVO", "duration": 200, "is_live": False},
+            {"id": "aud1", "title": "Song", "channel": "Band - Topic", "duration": 200, "is_live": False},
+            {"id": "rem1", "title": "Song (Slowed Remix)", "channel": "Random", "duration": 200, "is_live": False},
+        ]
+        with mock.patch.object(download_search, "_search_entries", return_value=(entries, "")):
+            found = downloader.search_candidates(track)
+
+        self.assertEqual(found["candidates"][0]["video_id"], "aud1")
+        self.assertGreater(found["candidates"][0]["score"], found["candidates"][1]["score"] + 30)
+
+    def test_live_track_does_not_penalize_live_marker(self) -> None:
+        track = Track(id="t", name="Song (Live)", artist="Band", album="", duration="",
+                      img_url="", platform="", duration_ms=200000)
+        entry = {"id": "liv1", "title": "Song (Live)", "channel": "Band - Topic", "duration": 200, "is_live": False}
+        self.assertFalse(download_search._has_unwanted_version_marker(entry["title"], track.name))
+
+    def test_search_entries_prefers_ytmusic_songs_before_ytdlp(self) -> None:
+        track = Track(id="t", name="Song", artist="Band", album="", duration="",
+                      img_url="", platform="", duration_ms=200000)
+        ytm_hit = [
+            {"id": "ytm12345678", "title": "Song", "channel": "Band", "duration": 200, "is_live": False, "is_ytmusic_song": True}
+        ]
+        with (
+            mock.patch.object(download_search, "_search_ytmusic_songs", return_value=ytm_hit),
+            mock.patch.object(download_search.yt_dlp, "YoutubeDL") as ydl_mock,
+        ):
+            entries, err = download_search._search_entries(track, timeout_s=10)
+
+        self.assertEqual(err, "")
+        self.assertEqual(entries[0]["id"], "ytm12345678")
+        ydl_mock.assert_not_called()
+
 
 class CrossDownloadManifestTest(unittest.TestCase):
     def test_write_download_manifest_clears_external_source_path(self) -> None:

@@ -195,6 +195,102 @@ def _accept_result(track: Any, title: str, duration_s: int) -> bool:
 # duración fija y descargar sus horas de metraje es peor que no descargar.
 _LIVE_MARKERS = ("is_live", "isLive", "live_status")
 
+# Marcadores de video musical o versión alterna que se penalizan en el ranking
+# salvo que ya formen parte del título original de la pista.
+_UNWANTED_VERSION_RE: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
+    (label, re.compile(pattern, re.IGNORECASE))
+    for label, pattern in (
+        ("official music video", r"\bofficial\s+music\s+video\b"),
+        ("official video", r"\bofficial\s+video\b"),
+        ("music video", r"\bmusic\s+video\b"),
+        ("video oficial", r"\bvideo\s+oficial\b"),
+        ("clip oficial", r"\bclip\s+oficial\b"),
+        ("m/v", r"\bm/v\b"),
+        ("mv", r"(?:^|[\s(\[-])mv(?:$|[\s)\]-])"),
+        ("live", r"\blive\b"),
+        ("en vivo", r"\ben\s+vivo\b"),
+        ("karaoke", r"\bkaraoke\b"),
+        ("cover", r"\bcover\b"),
+        ("remix", r"\bremix\b"),
+        ("slowed", r"\bslowed\b"),
+        ("nightcore", r"\bnightcore\b"),
+        ("reaction", r"\breaction\b"),
+        ("teaser", r"\bteaser\b"),
+    )
+)
+_OFFICIAL_AUDIO_RE = re.compile(
+    r"\bofficial\s+audio\b|[\(\[]\s*audio\s*[\)\]]", re.IGNORECASE
+)
+
+_YTM_ANON_LOCK = threading.Lock()
+_YTM_ANON_CLIENT: Any = None
+
+
+def _get_ytmusic_anon_client() -> Any:
+    """Devuelve un cliente anónimo de ``ytmusicapi`` creado de forma perezosa."""
+    global _YTM_ANON_CLIENT
+    with _YTM_ANON_LOCK:
+        if _YTM_ANON_CLIENT is None:
+            from ytmusicapi import YTMusic
+
+            _YTM_ANON_CLIENT = YTMusic()
+        return _YTM_ANON_CLIENT
+
+
+def _parse_duration_text(text: str) -> int:
+    """Convierte ``m:ss`` o ``h:mm:ss`` a segundos (0 si es inválido)."""
+    parts = [p.strip() for p in str(text or "").split(":") if p.strip()]
+    if not parts or not all(p.isdigit() for p in parts):
+        return 0
+    total = 0
+    for part in parts:
+        total = total * 60 + int(part)
+    return total
+
+
+def _search_ytmusic_songs(query: str) -> list[dict[str, Any]]:
+    """Busca pistas de audio de estudio en YouTube Music (``filter='songs'``)."""
+    try:
+        client = _get_ytmusic_anon_client()
+        raw_items = client.search(query, filter="songs", limit=SEARCH_RESULT_COUNT) or []
+    except Exception:
+        return []
+
+    entries: list[dict[str, Any]] = []
+    for item in raw_items:
+        if not isinstance(item, dict):
+            continue
+        vid = str(item.get("videoId") or "").strip()
+        if not vid:
+            continue
+        artists = [
+            str(a.get("name") or "").strip()
+            for a in (item.get("artists") or [])
+            if isinstance(a, dict) and a.get("name")
+        ]
+        duration_s = int(item.get("duration_seconds") or 0)
+        if not duration_s:
+            duration_s = _parse_duration_text(str(item.get("duration") or ""))
+        entries.append(
+            {
+                "id": vid,
+                "title": str(item.get("title") or ""),
+                "channel": ", ".join(artists),
+                "duration": duration_s,
+                "is_live": False,
+                "is_ytmusic_song": True,
+            }
+        )
+    return entries
+
+
+def _has_unwanted_version_marker(candidate_title: str, original_title: str) -> bool:
+    """``True`` si el candidato contiene un marcador de video/versión ausente en el original."""
+    for _label, pattern in _UNWANTED_VERSION_RE:
+        if pattern.search(candidate_title) and not pattern.search(original_title):
+            return True
+    return False
+
 
 def _reject_live(entry: dict[str, Any]) -> bool:
     """``True`` si el resultado es un directo o un video demasiado largo."""
@@ -209,14 +305,15 @@ def _reject_live(entry: dict[str, Any]) -> bool:
 def _score_entry(track: Any, entry: dict[str, Any]) -> float:
     """Puntúa un resultado de búsqueda contra la pista original.
 
-    Combina similitud de título/artista con cercanía de duración: dos vídeos
-    del mismo tema con títulos parecidos se distinguen por durar lo que la
-    pista. Un resultado sin duración pierde frente a uno que coincide.
+    Combina similitud de título/artista con cercanía de duración, priorizando
+    pistas de audio de estudio (YouTube Music ``songs``, canales ``- Topic``,
+    ``Official Audio``) y penalizando videos musicales o versiones alternas.
     """
+    original_title = str(getattr(track, "name", "") or "")
     title = str(entry.get("title") or "")
     channel = str(entry.get("channel") or entry.get("uploader") or "")
     combined, title_score, _ = _fuzzy_scores_triple(
-        str(getattr(track, "name", "") or ""),
+        original_title,
         str(getattr(track, "artist", "") or ""),
         title,
         channel,
@@ -230,11 +327,22 @@ def _score_entry(track: Any, entry: dict[str, Any]) -> float:
         delta = abs(original_s - duration_s)
         # Hasta 5 s es lo mismo; más allá, penalización proporcional.
         score += 15.0 if delta <= 5 else max(-30.0, 15.0 - delta)
+
+    if entry.get("is_ytmusic_song"):
+        score += 25.0
+    elif channel.strip().lower().endswith("- topic"):
+        score += 18.0
+    elif _OFFICIAL_AUDIO_RE.search(title):
+        score += 10.0
+
+    if _has_unwanted_version_marker(title, original_title):
+        score -= 35.0
+
     return score
 
 
 def _search_entries(track: Any, timeout_s: int) -> tuple[list[dict[str, Any]], str]:
-    """Consulta ``ytsearchN:`` y devuelve ``(entradas, error)``.
+    """Resuelve candidatos priorizando YouTube Music ``songs`` con respaldo ``ytsearchN:``.
 
     Compartida por la resolución automática y por la búsqueda manual del
     panel de resultados: ambas deben ver exactamente los mismos candidatos.
@@ -242,6 +350,14 @@ def _search_entries(track: Any, timeout_s: int) -> tuple[list[dict[str, Any]], s
     query = _search_query(track)
     if not query:
         return [], "Metadatos vacíos"
+
+    ytm_entries = _search_ytmusic_songs(query)
+    if ytm_entries and any(
+        not _reject_live(e)
+        and _accept_result(track, str(e.get("title") or ""), int(e.get("duration") or 0))
+        for e in ytm_entries
+    ):
+        return ytm_entries, ""
 
     opts: dict[str, Any] = {
         "quiet": True,
@@ -261,10 +377,14 @@ def _search_entries(track: Any, timeout_s: int) -> tuple[list[dict[str, Any]], s
                 f"ytsearch{SEARCH_RESULT_COUNT}:{query}", download=False
             )
     except Exception as exc:  # yt-dlp lanza DownloadError y variantes
+        if ytm_entries:
+            return ytm_entries, ""
         return [], f"Búsqueda fallida: {exc}"
 
     entries = [e for e in (info.get("entries") or []) if isinstance(e, dict)]
     if not entries:
+        if ytm_entries:
+            return ytm_entries, ""
         return [], "Sin resultados en YouTube"
     return entries, ""
 
