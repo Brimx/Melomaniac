@@ -446,20 +446,27 @@ def _search_entries(
         "default_search": f"ytsearch{SEARCH_RESULT_COUNT}",
     }
     jar = _load_cookie_jar()
-    try:
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            if jar is not None:
-                ydl.cookiejar = jar
-            info = ydl.extract_info(
-                f"ytsearch{SEARCH_RESULT_COUNT}:{query}", download=False
-            )
-    except Exception as exc:  # yt-dlp lanza DownloadError y variantes
-        return [], f"Búsqueda fallida: {exc}"
+    attempts: list[Any] = [None]
+    if jar is not None:
+        attempts.append(jar)
 
-    entries = [e for e in (info.get("entries") or []) if isinstance(e, dict)]
-    if not entries:
-        return [], "Sin resultados en YouTube"
-    return entries, ""
+    last_err = ""
+    for cookie_jar in attempts:
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                if cookie_jar is not None:
+                    ydl.cookiejar = cookie_jar
+                info = ydl.extract_info(
+                    f"ytsearch{SEARCH_RESULT_COUNT}:{query}", download=False
+                )
+        except Exception as exc:  # yt-dlp lanza DownloadError y variantes
+            last_err = f"Búsqueda fallida: {exc}"
+            continue
+        entries = [e for e in (info.get("entries") or []) if isinstance(e, dict)]
+        if entries:
+            return entries, ""
+        last_err = "Sin resultados en YouTube"
+    return [], last_err or "Sin resultados en YouTube"
 
 
 def _probe_video_info(video_id: str, timeout_s: int = 30) -> dict[str, Any] | None:

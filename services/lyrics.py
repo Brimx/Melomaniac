@@ -24,6 +24,8 @@ from services.authentication import CONFIG_DIR
 
 CACHE_DIR = CONFIG_DIR / "lyrics"
 LRCLIB_GET_URL = "https://lrclib.net/api/get"
+LRCLIB_SEARCH_URL = "https://lrclib.net/api/search"
+_DURATION_MISMATCH_S = 12.0
 _USER_AGENT = "Melomaniac/4.9 (https://github.com/santireyes/melomaniac)"
 _NEGATIVE_CACHE_TTL_S = 86400
 _DEFAULT_RETRY_AFTER_S = 60.0
@@ -402,6 +404,18 @@ def fetch_lyrics(
     if not isinstance(body, dict):
         return None
 
+    # Si /api/get devolvió una edición con duración muy distinta (ej. radio edit),
+    # buscamos en /api/search una versión sincronizada más cercana en duración.
+    if q_duration_ms > 0:
+        target_s = q_duration_ms / 1000.0
+        got_dur = body.get("duration")
+        if isinstance(got_dur, (int, float)) and abs(float(got_dur) - target_s) > _DURATION_MISMATCH_S:
+            better = _search_lrclib_by_duration(
+                q_title, q_artist, q_album, target_s, timeout_s=timeout_s
+            )
+            if better is not None:
+                body = better
+
     synced_raw = str(body.get("syncedLyrics") or "")
     plain = str(body.get("plainLyrics") or "").strip()
     instrumental = bool(body.get("instrumental", False))
@@ -431,6 +445,55 @@ def fetch_lyrics(
         instrumental=instrumental,
         source="lrclib",
     )
+
+
+def _search_lrclib_by_duration(
+    title: str,
+    artist: str,
+    album: str,
+    target_s: float,
+    *,
+    timeout_s: float = 10.0,
+) -> dict[str, Any] | None:
+    """Consulta ``/api/search`` en LRCLIB y devuelve la versión más cercana en duración."""
+    params: dict[str, Any] = {"track_name": title, "artist_name": artist}
+    if album:
+        params["album_name"] = album
+    try:
+        resp = requests.get(
+            LRCLIB_SEARCH_URL,
+            params=params,
+            headers={"User-Agent": _USER_AGENT},
+            timeout=timeout_s,
+        )
+    except requests.RequestException:
+        return None
+    if resp.status_code != 200:
+        return None
+    try:
+        items = resp.json()
+    except ValueError:
+        return None
+    if not isinstance(items, list):
+        return None
+
+    best: dict[str, Any] | None = None
+    best_score: tuple[int, float] | None = None
+    for cand in items:
+        if not isinstance(cand, dict):
+            continue
+        dur = cand.get("duration")
+        if not isinstance(dur, (int, float)):
+            continue
+        diff = abs(float(dur) - target_s)
+        has_synced = 0 if str(cand.get("syncedLyrics") or "").strip() else 1
+        score = (has_synced, diff)
+        if best_score is None or score < best_score:
+            best_score = score
+            best = cand
+    if best is not None and best_score is not None and best_score[1] <= _DURATION_MISMATCH_S:
+        return best
+    return None
 
 
 def get_lyrics(
