@@ -38,6 +38,7 @@ from engine.parsers import local_cover_data_uri
 from services import cover_cache, settings_store
 from ui.components.song_row import ITEM_H, _thumb_content_for
 from ui.components.widgets import (
+    apply_paper_relief,
     app_text,
     empty_state,
     fmt_ms as _fmt_ms,
@@ -76,7 +77,6 @@ from ui.theme.tokens import (
     BG_INPUT,
     BG_PANEL,
     BG_SURFACE,
-    BORDER_LIGHT,
     BORDER_MUTED,
     CHIP_BG,
     DECOR_LINE,
@@ -103,6 +103,7 @@ from ui.theme.tokens import (
 _OLED_MAX_Y = 0.0136
 _AMBIENT_FADE_MS = 24_000
 _COVER_SIZE = 340
+_COVER_ART_SIZE = _COVER_SIZE - 2 * SPACE_1
 _DISC_SIZE = 300
 _DISC_PEEK = 72
 _LEFT_COL_W = 540
@@ -405,12 +406,12 @@ class NowPlayingScene(ft.Container):
             content=self._disc,
         )
         self._cover_thumb = ft.Container(
-            width=_COVER_SIZE,
-            height=_COVER_SIZE,
+            width=_COVER_ART_SIZE,
+            height=_COVER_ART_SIZE,
             border_radius=RADIUS_SM,
             clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
             alignment=ft.Alignment.CENTER,
-            content=_thumb_content_for("", box=_COVER_SIZE, icon_size=56),
+            content=_thumb_content_for("", box=_COVER_ART_SIZE, icon_size=56),
         )
         self._format_badge_txt = app_text(
             "", size=FS_META, color=TEXT_MUTED, font_family=mono_family("medium")
@@ -431,7 +432,7 @@ class NowPlayingScene(ft.Container):
             top=_DISC_PEEK,
             left=0,
             bgcolor=BG_SURFACE,
-            border=ft.Border.all(1.0, BORDER_LIGHT),
+            padding=SPACE_1,
             border_radius=RADIUS_SM,
             alignment=ft.Alignment.CENTER,
             content=ft.Stack(
@@ -442,6 +443,7 @@ class NowPlayingScene(ft.Container):
                 expand=True,
             ),
         )
+        apply_paper_relief(self._cover_box)
         self._sleeve_stack = ft.Stack(
             width=_COVER_SIZE,
             height=_COVER_SIZE + _DISC_PEEK,
@@ -1318,7 +1320,7 @@ class NowPlayingScene(ft.Container):
                     self._rendered_cover_url = tr.img_url
                     self._cover_thumb.content = _thumb_content_for(
                         _display_cover_src(tr.img_url, cur.path),
-                        box=_COVER_SIZE,
+                        box=_COVER_ART_SIZE,
                         icon_size=56,
                     )
                     safe_update(self._cover_thumb)
@@ -1336,7 +1338,7 @@ class NowPlayingScene(ft.Container):
                 if self._rendered_cover_url is not None:
                     self._rendered_cover_url = None
                     self._cover_thumb.content = _thumb_content_for(
-                        "", box=_COVER_SIZE, icon_size=56
+                        "", box=_COVER_ART_SIZE, icon_size=56
                     )
                     safe_update(self._cover_thumb)
                 self._format_badge.visible = False
