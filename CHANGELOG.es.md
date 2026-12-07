@@ -12,10 +12,9 @@
 - **Editor de metadatos locales:** el lápiz junto a Favoritos abre el editor de la pista local actual. Guardar actualiza el reproductor e invalida la entrada del índice de la biblioteca local.
 - **Título del reproductor:** los nombres largos se desplazan solos en la barra, sin arrastre manual.
 - **Reproduciendo:** la funda usa el borde y la sombra de papel compartidos, con espacio alrededor de la portada para que se vea el marco.
-
 - **Reproduciendo en ventana estrecha:** el panel Cola/Letra ocupa todo el ancho (una columna, como en móvil) en lugar de quedar cortado.
-
 - **Panel de Reproduciendo:** en ventana estrecha el panel añade una flecha para volver al cover y al transporte.
+- **Cola de Reproduciendo:** las filas se renderizan en una ventana alrededor de la pista actual con claves únicas por generación, y las pistas remotas próximas se precargan en segundo plano.
 
 ## 5.3.1 — 2026-12-04 · Runtime Python 3.14 en binarios standalone
 

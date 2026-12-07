@@ -50,6 +50,7 @@ from ui.components.widgets import (
 from ui.player.bar_layout import VinylDisc as _VinylDisc
 from ui.player.player_queue import (
     LyricsPane,
+    QUEUE_RENDER_WINDOW,
     _TAB_COLA,
     _TAB_LETRA,
     _VALID_TABS,
@@ -361,6 +362,8 @@ class NowPlayingScene(ft.Container):
         self._last_transport_sig: Any = None
         self._last_vol_sig: Any = None
         self._last_queue_sig: Any = None
+        self._queue_row_gen: int = 0
+        self._queue_window_offset: int = 0
         self._show_disc_setting = True
         self._show_amb_setting = True
         self._reduce_motion_setting = False
@@ -1337,7 +1340,8 @@ class NowPlayingScene(ft.Container):
         new_idx = getattr(e, "new_index", None)
         if old_idx is None or new_idx is None:
             return
-        self.player_bar.move_queue_item(int(old_idx), int(new_idx))
+        base = self._queue_window_offset
+        self.player_bar.move_queue_item(base + int(old_idx), base + int(new_idx))
 
     def refresh(self) -> None:
         if not self._is_open:
@@ -1471,14 +1475,31 @@ class NowPlayingScene(ft.Container):
         )
         if queue_sig != self._last_queue_sig:
             self._last_queue_sig = queue_sig
+            self._queue_row_gen += 1
+            gen_prefix = f"np{self._queue_row_gen}"
             self._queue_count_txt.value = tn(
                 "player.queue.track_count_one",
                 "player.queue.track_count_other",
                 len(items),
             )
+            cur_pos = int(getattr(q, "pos", -1))
+            if len(items) > QUEUE_RENDER_WINDOW:
+                start = max(0, cur_pos - 10) if cur_pos >= 0 else 0
+                end = min(len(items), start + QUEUE_RENDER_WINDOW)
+                start = max(0, end - QUEUE_RENDER_WINDOW)
+            else:
+                start, end = 0, len(items)
+            self._queue_window_offset = start
             self._queue_list.controls = [
-                build_queue_row(idx, pt, pt is cur, self.player_bar, reorderable=True)
-                for idx, pt in enumerate(items)
+                build_queue_row(
+                    idx,
+                    items[idx],
+                    items[idx] is cur,
+                    self.player_bar,
+                    reorderable=True,
+                    key_prefix=gen_prefix,
+                )
+                for idx in range(start, end)
             ]
             self._queue_empty.visible = not items
             self._queue_list.visible = bool(items)

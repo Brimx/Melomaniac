@@ -12,10 +12,9 @@
 - **Local metadata editor:** the pencil next to Favorites opens the editor for the current local track. Saving refreshes the player and invalidates the local library index entry.
 - **Player title:** long names scroll automatically in the bar instead of waiting for a manual drag.
 - **Now Playing:** the album sleeve uses the shared paper edge and shadow, with space around the cover so the frame stays visible.
-
 - **Now Playing on narrow windows:** the queue/lyrics panel takes the full width (one column, like mobile) instead of being cut off.
-
 - **Now Playing panel:** on a narrow window the panel adds a back arrow that returns to the cover and transport.
+- **Now Playing queue:** rows render in a window around the current track with generation-unique keys, and upcoming remote tracks are prefetched in the background.
 
 ## 5.3.1 — 2026-12-04 · Python 3.14 runtime in standalone binaries
 
