@@ -17,6 +17,7 @@ import sys
 import tempfile
 import threading
 import time
+from functools import partial
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
@@ -26,10 +27,11 @@ import yt_dlp
 
 from engine.download_cookies import _load_cookie_jar
 from engine.download_paths import resolve_ffmpeg_path
-from engine.match import _fuzzy_scores_triple
+from engine.match import _fuzzy_scores_triple, duration_to_seconds
 from engine.normalizer import clean_metadata
 from core.config import (
     YOUTUBE_PLAYER_CLIENT,
+    ARTIST_EXACT_MIN,
     YTDLP_STREAM_FORMAT_SELECTOR,
     YTDLP_STREAM_PLAYER_CLIENTS,
 )
@@ -133,9 +135,6 @@ def _remux_audio_only(stream_url: str, cache_key: str, *, timeout_s: int = 20) -
 # Margen de duración aceptable frente a la pista original. Un video con
 # diferencia mayor suele ser otra versión (live, remix, extended).
 DURATION_MARGIN_S: int = 20
-# Puntaje mínimo del título frente a la pista original para aceptar el
-# primer resultado de búsqueda. Por debajo se marca como no encontrado.
-MIN_TITLE_SCORE: int = 55
 # Resultados que se piden por búsqueda. Con uno solo se aceptaba el primer
 # hit de YouTube, que suele ser el vídeo oficial o un live.
 SEARCH_RESULT_COUNT: int = 5
@@ -159,26 +158,33 @@ def _youtube_video_id(track: Any) -> str:
 
 def _search_query(track: Any) -> str:
     """Consulta de búsqueda ``artista título`` sin ruido de metadatos."""
+    original_title = str(getattr(track, "name", "") or "")
     title, artist = clean_metadata(
-        str(getattr(track, "name", "") or ""),
+        original_title,
         str(getattr(track, "artist", "") or ""),
     )
+    if _recording_qualifiers(original_title):
+        title = original_title
     query = f"{artist} {title}".strip()
     return query or str(getattr(track, "name", "") or "")
 
 
-def _accept_result(track: Any, title: str, duration_s: int) -> bool:
-    """Decide si el resultado de búsqueda corresponde a la pista original.
-
-    Usa el mismo motor fuzzy que la transferencia entre plataformas y añade
-    un filtro de duración. Evita bajar covers, lives o versiones distintas.
-    """
+def _accept_result(track: Any, title: str, duration_s: int, artists: list[str] | None) -> bool:
+    """Exige la misma canción y grabación antes de reproducir o descargar."""
     original_title = str(getattr(track, "name", "") or "")
-    original_artist = str(getattr(track, "artist", "") or "")
-    combined, title_score, _ = _fuzzy_scores_triple(
-        original_title, original_artist, title, original_artist
-    )
-    if title_score < MIN_TITLE_SCORE and combined < MIN_TITLE_SCORE:
+    original_artist = str(getattr(track, "artist", "") or "").strip()
+    if not original_title or not title:
+        return False
+    prefix, sep, song = title.partition(" - ")
+    if sep and original_artist and _same_artist(original_artist, prefix):
+        title = song
+    _, title_score, _ = _fuzzy_scores_triple(original_title, "", title, "")
+    if title_score < ARTIST_EXACT_MIN or _recording_qualifiers(title) != _recording_qualifiers(original_title):
+        return False
+    # None: el candidato ya fue validado y el extractor no declara artista.
+    if artists is not None and original_artist and not any(
+        _same_artist(original_artist, artist) for artist in [*artists, ", ".join(artists)]
+    ):
         return False
 
     original_s = 0
@@ -189,6 +195,13 @@ def _accept_result(track: Any, title: str, duration_s: int) -> bool:
         if abs(original_s - duration_s) > DURATION_MARGIN_S:
             return False
     return True
+
+
+def _same_artist(original: str, candidate: str) -> bool:
+    artist = re.sub(r"(?:\s+-\s+topic|vevo)$", "", candidate.strip(), flags=re.IGNORECASE).strip()
+    if not artist:
+        return False
+    return _fuzzy_scores_triple("", original, "", artist)[2] >= ARTIST_EXACT_MIN
 
 
 # Marcadores de video en directo o de duración anómala. Un live no tiene
@@ -221,38 +234,30 @@ _UNWANTED_VERSION_RE: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
 _OFFICIAL_AUDIO_RE = re.compile(
     r"\bofficial\s+audio\b|[\(\[]\s*audio\s*[\)\]]", re.IGNORECASE
 )
-
-_YTM_ANON_LOCK = threading.Lock()
-_YTM_ANON_CLIENT: Any = None
-
-
-def _get_ytmusic_anon_client() -> Any:
-    """Devuelve un cliente anónimo de ``ytmusicapi`` creado de forma perezosa."""
-    global _YTM_ANON_CLIENT
-    with _YTM_ANON_LOCK:
-        if _YTM_ANON_CLIENT is None:
-            from ytmusicapi import YTMusic
-
-            _YTM_ANON_CLIENT = YTMusic()
-        return _YTM_ANON_CLIENT
+_RECORDING_MARKER_RE = re.compile(
+    r"\b(?:live|en vivo|cover|karaoke|tribute|parody|remix|mix|slowed|sped up|nightcore|"
+    r"version|versión|edit|edition|part|parte|instrumental|acoustic|acústic[oa]|demo|remaster(?:ed|izado)?|"
+    r"reaction|teaser)\b",
+    re.IGNORECASE,
+)
 
 
-def _parse_duration_text(text: str) -> int:
-    """Convierte ``m:ss`` o ``h:mm:ss`` a segundos (0 si es inválido)."""
-    parts = [p.strip() for p in str(text or "").split(":") if p.strip()]
-    if not parts or not all(p.isdigit() for p in parts):
-        return 0
-    total = 0
-    for part in parts:
-        total = total * 60 + int(part)
-    return total
+def _recording_qualifiers(title: str) -> set[str]:
+    """Conserva descriptores que el normalizador general borra para transferencias."""
+    parts = re.split(r"[\[\]()]|\s+[-–—]\s+", title.casefold().replace("’", "'"))
+    return {" ".join(part.split()) for part in parts if _RECORDING_MARKER_RE.search(part)}
 
 
-def _search_ytmusic_songs(query: str) -> list[dict[str, Any]]:
+def _search_ytmusic_songs(query: str, timeout_s: int) -> list[dict[str, Any]]:
     """Busca pistas de audio de estudio en YouTube Music (``filter='songs'``)."""
     try:
-        client = _get_ytmusic_anon_client()
-        raw_items = client.search(query, filter="songs", limit=SEARCH_RESULT_COUNT) or []
+        import requests
+        from ytmusicapi import YTMusic
+
+        with requests.Session() as session:
+            session.request = partial(session.request, timeout=timeout_s)
+            client = YTMusic(requests_session=session)
+            raw_items = client.search(query, filter="songs", limit=SEARCH_RESULT_COUNT) or []
     except Exception:
         return []
 
@@ -268,20 +273,27 @@ def _search_ytmusic_songs(query: str) -> list[dict[str, Any]]:
             for a in (item.get("artists") or [])
             if isinstance(a, dict) and a.get("name")
         ]
-        duration_s = int(item.get("duration_seconds") or 0)
-        if not duration_s:
-            duration_s = _parse_duration_text(str(item.get("duration") or ""))
+        duration_s = item.get("duration_seconds") or duration_to_seconds(item.get("duration", "")) or 0
         entries.append(
             {
                 "id": vid,
                 "title": str(item.get("title") or ""),
                 "channel": ", ".join(artists),
+                "artists": artists,
                 "duration": duration_s,
                 "is_live": False,
                 "is_ytmusic_song": True,
             }
         )
     return entries
+
+
+def _entry_matches_track(track: Any, entry: dict[str, Any]) -> bool:
+    artist = str(entry.get("artist") or entry.get("channel") or entry.get("uploader") or "")
+    artists = entry.get("artists") or [artist]
+    return not _reject_live(entry) and _accept_result(
+        track, str(entry.get("title") or ""), int(entry.get("duration") or 0), artists,
+    )
 
 
 def _has_unwanted_version_marker(candidate_title: str, original_title: str) -> bool:
@@ -341,7 +353,9 @@ def _score_entry(track: Any, entry: dict[str, Any]) -> float:
     return score
 
 
-def _search_entries(track: Any, timeout_s: int) -> tuple[list[dict[str, Any]], str]:
+def _search_entries(
+    track: Any, timeout_s: int, *, prefer_ytmusic: bool = True,
+) -> tuple[list[dict[str, Any]], str]:
     """Resuelve candidatos priorizando YouTube Music ``songs`` con respaldo ``ytsearchN:``.
 
     Compartida por la resolución automática y por la búsqueda manual del
@@ -351,13 +365,10 @@ def _search_entries(track: Any, timeout_s: int) -> tuple[list[dict[str, Any]], s
     if not query:
         return [], "Metadatos vacíos"
 
-    ytm_entries = _search_ytmusic_songs(query)
-    if ytm_entries and any(
-        not _reject_live(e)
-        and _accept_result(track, str(e.get("title") or ""), int(e.get("duration") or 0))
-        for e in ytm_entries
-    ):
-        return ytm_entries, ""
+    if prefer_ytmusic:
+        ytm_entries = [e for e in _search_ytmusic_songs(query, timeout_s) if _entry_matches_track(track, e)]
+        if ytm_entries:
+            return ytm_entries, ""
 
     opts: dict[str, Any] = {
         "quiet": True,
@@ -377,14 +388,10 @@ def _search_entries(track: Any, timeout_s: int) -> tuple[list[dict[str, Any]], s
                 f"ytsearch{SEARCH_RESULT_COUNT}:{query}", download=False
             )
     except Exception as exc:  # yt-dlp lanza DownloadError y variantes
-        if ytm_entries:
-            return ytm_entries, ""
         return [], f"Búsqueda fallida: {exc}"
 
     entries = [e for e in (info.get("entries") or []) if isinstance(e, dict)]
     if not entries:
-        if ytm_entries:
-            return ytm_entries, ""
         return [], "Sin resultados en YouTube"
     return entries, ""
 
@@ -418,7 +425,9 @@ def _probe_video_info(video_id: str, timeout_s: int = 30) -> dict[str, Any] | No
     return None
 
 
-def search_candidates(track: Any, timeout_s: int = 30) -> dict[str, Any]:
+def search_candidates(
+    track: Any, timeout_s: int = 30, *, prefer_ytmusic: bool = True,
+) -> dict[str, Any]:
     """Lista los mejores resultados de YouTube para una pista, sin descargar.
 
     Devuelve todos los candidatos que pasan el filtro con su puntuación, en
@@ -431,7 +440,7 @@ def search_candidates(track: Any, timeout_s: int = 30) -> dict[str, Any]:
         url}], "error"}``.
     """
     query = _search_query(track)
-    entries, error = _search_entries(track, timeout_s)
+    entries, error = _search_entries(track, timeout_s, prefer_ytmusic=prefer_ytmusic)
     if error:
         return {"query": query, "candidates": [], "error": error}
 
@@ -446,7 +455,7 @@ def search_candidates(track: Any, timeout_s: int = 30) -> dict[str, Any]:
             continue
         title = str(entry.get("title") or "")
         duration_s = int(entry.get("duration") or 0)
-        if not _accept_result(track, title, duration_s):
+        if not _entry_matches_track(track, entry):
             continue
         candidates.append({
             "video_id": video_id,
@@ -455,6 +464,7 @@ def search_candidates(track: Any, timeout_s: int = 30) -> dict[str, Any]:
             "duration_s": duration_s,
             "score": round(_score_entry(track, entry), 1),
             "url": f"https://www.youtube.com/watch?v={video_id}",
+            "is_ytmusic_song": bool(entry.get("is_ytmusic_song")),
         })
 
     if not candidates:
@@ -609,7 +619,6 @@ def _resolve_watch_url(
     is_direct: bool,
     timeout_s: int,
     jar: Any,
-    cache_key: str = "",
 ) -> tuple[dict[str, Any] | None, str, bool]:
     """Intenta resolver un ``watch_url`` probando clientes y sin cookies primero."""
     last_error = ""
@@ -644,7 +653,8 @@ def _resolve_watch_url(
         if not is_direct:
             cand_title = str(info.get("title") or getattr(track, "name", "") or "")
             cand_dur = int(info.get("duration") or 0)
-            if cand_dur > 0 and not _accept_result(track, cand_title, cand_dur):
+            cand_artist = str(info.get("artist") or "").strip()
+            if not _accept_result(track, cand_title, cand_dur, [cand_artist] if cand_artist else None):
                 return None, "Ningún candidato verificado coincide con la pista", True
 
         stream_url, chosen = _extract_stream_url(info, allow_video=allow_video)
@@ -681,7 +691,7 @@ def _resolve_watch_url(
                 last_error = ffmpeg_error
                 continue
             if has_ffmpeg:
-                remuxed = _remux_audio_only(stream_url, cache_key or watch_url, timeout_s=timeout_s)
+                remuxed = _remux_audio_only(stream_url, watch_url, timeout_s=timeout_s)
                 if remuxed:
                     final_url = remuxed
                     final_ext = "m4a"
@@ -760,6 +770,7 @@ def resolve_stream_info(
 
     try:
         targets: list[tuple[str, bool]] = []
+        retry_with_ytdlp = False
         if vid:
             targets.append((f"https://www.youtube.com/watch?v={vid}", True))
         else:
@@ -772,27 +783,38 @@ def resolve_stream_info(
                 for c in candidates
                 if c.get("url")
             ]
+            retry_with_ytdlp = any(c.get("is_ytmusic_song") for c in candidates)
         if not targets:
             return {"url": "", "error": "URL de reproducción no disponible"}
 
         jar = _load_cookie_jar()
         last_error = ""
-        for watch_url, is_direct in targets:
-            payload, err, hard_reject = _resolve_watch_url(
-                watch_url,
-                track,
-                is_direct=is_direct,
-                timeout_s=timeout_s,
-                jar=jar,
-                cache_key=cache_key,
-            )
-            if payload is not None:
-                _put_cached_stream(cache_key, payload)
-                return payload
-            if err:
-                last_error = err
-            if is_direct and hard_reject:
+        tried_urls: set[str] = set()
+        while targets:
+            for watch_url, is_direct in targets:
+                tried_urls.add(watch_url)
+                payload, err, hard_reject = _resolve_watch_url(
+                    watch_url,
+                    track,
+                    is_direct=is_direct,
+                    timeout_s=timeout_s,
+                    jar=jar,
+                )
+                if payload is not None:
+                    _put_cached_stream(cache_key, payload)
+                    return payload
+                if err:
+                    last_error = err
+                if is_direct and hard_reject:
+                    break
+            if not retry_with_ytdlp:
                 break
+            retry_with_ytdlp = False
+            fallback = search_candidates(track, timeout_s=timeout_s, prefer_ytmusic=False)
+            targets = [
+                (c["url"], False) for c in fallback["candidates"]
+                if c.get("url") and c["url"] not in tried_urls
+            ]
 
         return {"url": "", "error": last_error or "No se encontró flujo de audio reproducible"}
     finally:

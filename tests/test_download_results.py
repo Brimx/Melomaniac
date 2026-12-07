@@ -121,7 +121,7 @@ class RetryDownloadsTest(unittest.TestCase):
 class SearchCandidatesTest(unittest.TestCase):
     def _entry(self, video_id: str, title: str, duration: int) -> dict:
         return {
-            "id": video_id, "title": title, "channel": "Canal",
+            "id": video_id, "title": title, "channel": "Band - Topic",
             "duration": duration, "is_live": False,
         }
 
@@ -201,6 +201,78 @@ class SearchCandidatesTest(unittest.TestCase):
         self.assertEqual(err, "")
         self.assertEqual(entries[0]["id"], "ytm12345678")
         ydl_mock.assert_not_called()
+
+    def test_unrelated_ytmusic_results_do_not_hide_verified_ytdlp_match(self) -> None:
+        track = Track(id="t", name="Aerodynamic", artist="Daft Punk", album="Discovery",
+                      duration="3:32", img_url="", platform="Spotify", duration_ms=212000)
+        unrelated = [
+            {"id": "wrong-song", "title": "Aerodynamite", "channel": "Daft Punk", "duration": 212},
+            {"id": "wrong-artist", "title": "Aerodynamic", "channel": "Another Artist", "duration": 212},
+            {"id": "wrong-version", "title": "Aerodynamic (Remix)", "channel": "Daft Punk", "duration": 212},
+        ]
+        correct = {"id": "right", "title": "Daft Punk - Aerodynamic (Official Audio)",
+                   "channel": "Daft Punk - Topic", "duration": 212}
+        with (
+            mock.patch.object(download_search, "_search_ytmusic_songs", return_value=unrelated),
+            mock.patch.object(download_search, "_load_cookie_jar", return_value=None),
+            mock.patch.object(download_search.yt_dlp, "YoutubeDL") as ydl_mock,
+        ):
+            ydl_mock.return_value.__enter__.return_value.extract_info.return_value = {"entries": [correct]}
+            result = downloader.search_video_id(track)
+
+        self.assertTrue(result.ok, result.error)
+        self.assertEqual(result.video_id, "right")
+
+    def test_requested_edition_must_match(self) -> None:
+        track = Track(id="t", name="Love Story (Taylor’s Version)", artist="Taylor Swift",
+                      album="", duration="", img_url="", platform="Spotify", duration_ms=235000)
+        entries = [
+            {"id": "old", "title": "Love Story", "channel": "Taylor Swift", "duration": 235},
+            {"id": "new", "title": "Love Story (Taylor's Version)", "channel": "Taylor Swift", "duration": 235},
+        ]
+        with mock.patch.object(download_search, "_search_entries", return_value=(entries, "")):
+            result = downloader.search_candidates(track)
+
+        self.assertEqual([candidate["video_id"] for candidate in result["candidates"]], ["new"])
+
+    def test_same_title_by_another_artist_is_not_a_match(self) -> None:
+        track = Track(id="t", name="Gimme Love", artist="Joji", album="Nectar", duration="3:35",
+                      img_url="", platform="Spotify", duration_ms=215000)
+        entries = [
+            {"id": "homonym", "title": "Gimme Love", "channel": "Middle C", "duration": 202},
+            {"id": "studio", "title": "Gimme Love", "channel": "Joji - Topic", "duration": 215},
+        ]
+        with mock.patch.object(download_search, "_search_entries", return_value=(entries, "")):
+            result = downloader.search_candidates(track)
+
+        self.assertEqual([candidate["video_id"] for candidate in result["candidates"]], ["studio"])
+
+    def test_stream_uses_ytdlp_search_when_verified_ytmusic_match_cannot_play(self) -> None:
+        track = Track(id="t", name="Song", artist="Band", album="", duration="",
+                      img_url="", platform="Spotify", duration_ms=200000)
+        initial = dict(self._entry("preferred", "Song", 200), is_ytmusic_song=True)
+        backup = self._entry("fallback", "Song", 200)
+        attempts = []
+
+        def resolve(url, *_args, **_kwargs):
+            attempts.append(url.rsplit("=", 1)[-1])
+            if url.endswith("fallback"):
+                return {"url": "https://cdn.example/audio.m4a", "error": ""}, "", False
+            return None, "Audio inaccesible", False
+
+        self.addCleanup(download_search.clear_stream_cache)
+        with (
+            mock.patch.object(download_search, "_search_ytmusic_songs", return_value=[initial]) as ytm,
+            mock.patch.object(download_search, "_load_cookie_jar", return_value=None),
+            mock.patch.object(download_search, "_resolve_watch_url", side_effect=resolve),
+            mock.patch.object(download_search.yt_dlp, "YoutubeDL") as ydl,
+        ):
+            ydl.return_value.__enter__.return_value.extract_info.return_value = {"entries": [initial, backup]}
+            result = download_search.resolve_stream_info(track, timeout_s=5, force_refresh=True)
+
+        self.assertEqual(result["url"], "https://cdn.example/audio.m4a")
+        self.assertEqual(attempts, ["preferred", "fallback"])
+        ytm.assert_called_once_with("Band Song", 5)
 
 
 class CrossDownloadManifestTest(unittest.TestCase):
