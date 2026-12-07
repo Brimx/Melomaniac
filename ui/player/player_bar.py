@@ -54,6 +54,9 @@ from ui.theme.tokens import (
     PLAYER_PROGRESS_ANIM_MS,
     PLAYER_PROGRESS_H,
     PLAYER_THUMB_SIZE,
+    PLAYER_TITLE_MARQUEE_HOLD_MS,
+    PLAYER_TITLE_MARQUEE_PARK_MS,
+    PLAYER_TITLE_MARQUEE_SLIDE_MS,
     RADIUS_NONE,
     SPACE_2,
     SPACE_4,
@@ -133,6 +136,9 @@ class PlayerBar(ft.Container):
         self._on_toggle_queue = on_toggle_queue
         self._on_open_lyrics = on_open_lyrics
         self._last_thumb_url: str | None = None
+        self._title_marquee_task: asyncio.Task | None = None
+        self._title_marquee_seq: int = 0
+        self._marquee_title: str | None = None
         self._ambient_cache: dict[str, tuple[str, str] | None] = {}
         self._ambient_gen: int = 0
         self._ambient_loaded_url: str | None = None
@@ -378,6 +384,60 @@ class PlayerBar(ft.Container):
         open_metadata_editor_dialog(
             self._page_ref, cur.track, audio_path=cur.path, on_saved=refresh_metadata
         )
+
+    def _restart_title_marquee(self) -> None:
+        """Recorre el título cuando no cabe, sin exigir scroll manual.
+
+        ``scroll_to(offset=-1)`` no hace nada si el texto cabe, así que el
+        recorrido solo se ve en nombres largos.
+        """
+        self._title_marquee_seq += 1
+        task = self._title_marquee_task
+        if task is not None and not task.done():
+            task.cancel()
+        self._title_marquee_task = None
+        if self._disposed:
+            return
+        from services import settings_store
+
+        if bool(getattr(settings_store, "get_reduce_motion", lambda: False)()):
+            return
+        self._title_marquee_task = self._spawn_ui_task(
+            self._run_title_marquee(self._title_marquee_seq)
+        )
+
+    async def _run_title_marquee(self, seq: int) -> None:
+        row = getattr(self, "_title_row", None)
+        if row is None:
+            return
+        try:
+            await asyncio.sleep(PLAYER_TITLE_MARQUEE_PARK_MS / 1000.0)
+            while not self._disposed and seq == self._title_marquee_seq:
+                await row.scroll_to(
+                    offset=-1,
+                    duration=PLAYER_TITLE_MARQUEE_SLIDE_MS,
+                    curve=ft.AnimationCurve.EASE_IN_OUT,
+                )
+                await asyncio.sleep(
+                    (PLAYER_TITLE_MARQUEE_SLIDE_MS + PLAYER_TITLE_MARQUEE_HOLD_MS) / 1000.0
+                )
+                if self._disposed or seq != self._title_marquee_seq:
+                    return
+                await row.scroll_to(
+                    offset=0,
+                    duration=PLAYER_TITLE_MARQUEE_SLIDE_MS,
+                    curve=ft.AnimationCurve.EASE_IN_OUT,
+                )
+                await asyncio.sleep(
+                    (PLAYER_TITLE_MARQUEE_SLIDE_MS + PLAYER_TITLE_MARQUEE_PARK_MS) / 1000.0
+                )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            return
+        finally:
+            if self._title_marquee_task is asyncio.current_task():
+                self._title_marquee_task = None
 
     def seek_to(self, target_ms: int) -> None:
         """Salta a ``target_ms`` si hay pista cargada con duración conocida."""
@@ -1939,6 +1999,9 @@ class PlayerBar(ft.Container):
             self._title_txt.value = title
             self._title_txt.tooltip = title
             self._title_txt.font_family = font_family_for(title, "bold")
+            if title != self._marquee_title:
+                self._marquee_title = title
+                self._restart_title_marquee()
             self._artist_txt.value = artist
             self._artist_txt.font_family = font_family_for(artist)
             img_url = tr.img_url or ""
@@ -1963,6 +2026,13 @@ class PlayerBar(ft.Container):
             self._title_txt.font_family = FONT_HEADLINE_BOLD
             self._artist_txt.value = t("player.bar.select_downloaded_track")
             self._artist_txt.font_family = FONT_TEXT
+            if self._marquee_title is not None:
+                self._marquee_title = None
+                self._title_marquee_seq += 1
+                task = self._title_marquee_task
+                if task is not None and not task.done():
+                    task.cancel()
+                self._title_marquee_task = None
             if self._last_thumb_url != "":
                 self._last_thumb_url = ""
                 self._thumb_box.content = _thumb_content_for(

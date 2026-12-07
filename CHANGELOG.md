@@ -10,6 +10,7 @@
 - **Audio matching:** verify the song title, artist, recording version, and available duration before using a search result. If a verified YouTube Music result cannot be played, try another match from YouTube.
 - **Linux streaming:** if FFmpeg cannot extract the audio from a video stream, try another playback source instead of opening a video window.
 - **Local metadata editor:** the pencil next to Favorites opens the editor for the current local track. Saving refreshes the player and invalidates the local library index entry.
+- **Player title:** long names scroll automatically in the bar instead of waiting for a manual drag.
 - **Now Playing:** the album sleeve uses the shared paper edge and shadow, with space around the cover so the frame stays visible.
 
 ## 5.3.1 — 2026-12-04 · Python 3.14 runtime in standalone binaries

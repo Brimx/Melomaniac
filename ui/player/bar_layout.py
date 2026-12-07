@@ -36,7 +36,6 @@ from ui.theme.tokens import (
     MOTION_PANEL_MS,
     OVERLAY_08,
     PLAYER_BAR_TOOLS_MAX_W,
-    PLAYER_BAR_WIDE_W,
     PLAYER_CENTER_MAX_W,
     PLAYER_PROGRESS_ANIM_MS,
     PLAYER_PROGRESS_H,
@@ -475,11 +474,12 @@ def _build_now_playing_section(bar) -> tuple[ft.Stack, ft.Container]:
         tooltip=t("player.bar.format_tooltip"),
         visible=False,
     )
+    bar._title_row = ft.Row(controls=[bar._title_txt], scroll=ft.ScrollMode.HIDDEN)
     meta_col = ft.Container(
         expand=True,
         content=ft.Column(
             controls=[
-                ft.Row(controls=[bar._title_txt], scroll=ft.ScrollMode.AUTO),
+                bar._title_row,
                 ft.Row(
                     controls=[bar._artist_txt, bar._badge_box],
                     spacing=SPACE_1,
@@ -1004,11 +1004,14 @@ def _assemble_bar_row(
     meta_col: ft.Container,
     right_row: ft.Row,
 ) -> None:
+    # Laterales con el mismo peso: el transporte queda centrado respecto al
+    # ancho de la ventana sin depender de eventos de tamaño.
+    bar._center_host.expand = 3
     left_row = ft.Row(
         controls=[thumb_wrap, meta_col, bar._fav_btn, bar._metadata_btn],
         spacing=SPACE_1,
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
-        expand=True,
+        expand=2,
     )
     bar._ambient_wash = ft.Container(
         left=0,
@@ -1026,7 +1029,7 @@ def _assemble_bar_row(
             ft.Container(
                 content=ft.Container(content=right_row, max_width=PLAYER_BAR_TOOLS_MAX_W),
                 alignment=ft.Alignment.CENTER_RIGHT,
-                expand=True,
+                expand=2,
             ),
         ],
         spacing=SPACE_2,
@@ -1034,15 +1037,6 @@ def _assemble_bar_row(
         expand=True,
     )
 
-    def _on_bar_resize(e: ft.LayoutSizeChangeEvent) -> None:
-        center_weight = 2 if e.width >= PLAYER_BAR_WIDE_W else True
-        if bar._center_host.expand != center_weight:
-            bar._center_host.expand = center_weight
-            safe_update(bar_row)
-
-    # El observador va en la barra: Flet pierde el posicionamiento si se pone
-    # en el hijo anclado del Stack.
-    bar.on_size_change = _on_bar_resize
     bar.content = ft.Stack(
         controls=[
             bar._ambient_wash,

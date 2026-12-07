@@ -112,6 +112,31 @@ class TestMetadataLyricsEditor(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(dialog.actions[1].disabled)
 
 
+class TestBarTitleMarquee(unittest.IsolatedAsyncioTestCase):
+    async def test_long_title_starts_marquee_and_reduce_motion_skips_it(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            settings_path = Path(tmp) / "settings.json"
+            with (
+                mock.patch.object(settings_store, "SETTINGS_JSON", settings_path),
+                mock.patch.object(settings_store, "ensure_config_dir", lambda: None),
+            ):
+                page = _FakePage()
+                bar = PlayerBar(page)
+                bar.queue.set_tracks([_make_playable(1)], start_index=0)
+
+                bar._sync_ui()
+                task = bar._title_marquee_task
+                self.assertIsNotNone(task)
+                task.cancel()
+                await asyncio.sleep(0)
+
+                with mock.patch.object(settings_store, "get_reduce_motion", return_value=True):
+                    bar._restart_title_marquee()
+                self.assertIsNone(bar._title_marquee_task)
+
+                bar.release()
+
+
 class TestLyricsPaneAndSync(unittest.TestCase):
     def test_empty_state_when_no_track(self) -> None:
         page = SimpleNamespace(services=[], run_task=lambda *_a, **_k: None)
