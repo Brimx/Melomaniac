@@ -1661,7 +1661,7 @@
   "setup.onboarding.gestion.organize_title": "Organiza, divide y edita",
   "setup.onboarding.gestion.transfer_desc": "Las coincidencias dudosas se confirman antes y las faltantes permiten buscar alternativas en el reporte.",
   "setup.onboarding.gestion.transfer_title": "Transfiere con revisión",
-  "setup.onboarding.library.covers_desc": "Resuelve portadas por álbum o ISRC (iTunes, Deezer, MusicBrainz), edita metadatos, portadas y letras en tus archivos locales o recalcula portadas en Config.",
+  "setup.onboarding.library.covers_desc": "Edita metadatos, portadas y letras desde el menú de una pista local o el lápiz junto a Favoritos. Recalcula portadas en Config.",
   "setup.onboarding.library.covers_title": "Portadas y metadatos",
   "setup.onboarding.library.downloads_desc": "Cola agrupada por playlist, con MP3, M4A, Opus, FLAC o WAV desde coincidencias en YouTube.",
   "setup.onboarding.library.downloads_title": "Descargas",

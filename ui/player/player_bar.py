@@ -363,6 +363,22 @@ class PlayerBar(ft.Container):
         except Exception:
             pass
 
+    def _on_edit_metadata_click(self, _e=None) -> None:
+        cur = self.queue.current
+        if cur is None or cur.is_stream or not cur.path:
+            return
+
+        from ui.dialogs.metadata_editor import open_metadata_editor_dialog
+
+        def refresh_metadata(_track: Track) -> None:
+            self._sync_ui()
+            self._notify_listeners()
+            self._notify_mpris()
+
+        open_metadata_editor_dialog(
+            self._page_ref, cur.track, audio_path=cur.path, on_saved=refresh_metadata
+        )
+
     def seek_to(self, target_ms: int) -> None:
         """Salta a ``target_ms`` si hay pista cargada con duración conocida."""
         if self.queue.current is None or self._duration_ms <= 0:
@@ -1990,6 +2006,7 @@ class PlayerBar(ft.Container):
             self._repeat_btn.tooltip = t("player.bar.repeat_off")
 
         self._queue_count_txt.value = str(len(self.queue.order))
+        self._metadata_btn.visible = bool(cur and not cur.is_stream and cur.path)
         is_fav = self._is_current_favorite()
         if hasattr(self, "_fav_btn"):
             self._fav_btn.icon_text.color = ACCENT if is_fav else TEXT_MUTED

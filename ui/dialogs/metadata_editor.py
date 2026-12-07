@@ -173,6 +173,7 @@ def open_metadata_editor_dialog(
     page: ft.Page,
     track: Track,
     *,
+    audio_path: str | None = None,
     on_saved: Callable[[Track], None] | None = None,
     service: Any = None,
 ) -> ft.AlertDialog | None:
@@ -183,7 +184,7 @@ def open_metadata_editor_dialog(
     if active_dlg is not None and bool(getattr(active_dlg, "open", False)):
         return active_dlg
 
-    audio_path = str(getattr(track, "source_path", "") or "").strip()
+    audio_path = str(audio_path or track.source_path or "").strip()
     if not audio_path:
         notify(page, t("dialogs.metadata.no_local_file"), kind="error")
         return None
@@ -1067,11 +1068,22 @@ def open_metadata_editor_dialog(
                 state["had_lrc_file"] = False
                 state["initial_save_lrc"] = False
 
-            if any_written and callable(on_saved):
+            if any_written:
+                def invalidate_local_index() -> None:
+                    from services.local_index import save_shared_index, shared_index
+
+                    shared_index().drop(audio_path)
+                    save_shared_index(include_thumbnails=False)
+
                 try:
-                    on_saved(track)
+                    await asyncio.to_thread(invalidate_local_index)
                 except Exception:
                     pass
+                if on_saved is not None:
+                    try:
+                        on_saved(track)
+                    except Exception:
+                        pass
 
             if state["closed"]:
                 return

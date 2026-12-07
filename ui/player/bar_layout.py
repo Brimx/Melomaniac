@@ -443,15 +443,26 @@ def _build_now_playing_section(bar) -> tuple[ft.Stack, ft.Container]:
         ),
     )
 
-    # [favoritos junto a carátula/título]
+    # Acciones de la pista junto a la carátula y el título.
+    track_action_size = 28
     bar._fav_btn = app_icon_button(
         glyph=PIcons.HEART,
         size=16,
         icon_color=TEXT_MUTED,
         tooltip=t("player.bar.favorite_add"),
         on_click=bar._on_favorite_click,
-        width=28,
-        height=28,
+        width=track_action_size,
+        height=track_action_size,
+    )
+    bar._metadata_btn = app_icon_button(
+        glyph=PIcons.PENCIL_SIMPLE,
+        size=16,
+        icon_color=TEXT_MUTED,
+        tooltip=t("playlist_detail.menu.edit_metadata"),
+        on_click=bar._on_edit_metadata_click,
+        width=track_action_size,
+        height=track_action_size,
+        visible=False,
     )
 
     # [badge formato]
@@ -984,7 +995,7 @@ def _assemble_bar_row(
     right_row: ft.Row,
 ) -> None:
     left_row = ft.Row(
-        controls=[thumb_wrap, meta_col, bar._fav_btn, bar._badge_box],
+        controls=[thumb_wrap, meta_col, bar._fav_btn, bar._metadata_btn, bar._badge_box],
         spacing=SPACE_3,
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
         tight=True,

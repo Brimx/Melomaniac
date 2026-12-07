@@ -1581,27 +1581,8 @@ class PlaylistDetailView(ft.Container):
             service=self.service,
         )
 
-    def _on_track_metadata_saved(self, track: Track) -> None:
-        """Invalida el índice local del archivo editado y refresca las filas visibles."""
-        path = str(getattr(track, "source_path", "") or "")
-        if path:
-            async def _invalidate_index() -> None:
-                try:
-                    from services.local_index import save_shared_index, shared_index
-
-                    def _drop() -> None:
-                        shared_index().drop(path)
-                        save_shared_index(include_thumbnails=False)
-
-                    await asyncio.to_thread(_drop)
-                except Exception:
-                    pass
-
-            try:
-                self._page_ref.run_task(_invalidate_index)
-            except Exception:
-                spawn_task(_invalidate_index())
-
+    def _on_track_metadata_saved(self, _track: Track) -> None:
+        """Refresca las filas visibles tras editar una pista."""
         if not self._unmounted and not self._loading:
             self._render_visible_tracks(update_ui=True)
 

@@ -1661,7 +1661,7 @@
   "setup.onboarding.gestion.organize_title": "Organize, split, and edit",
   "setup.onboarding.gestion.transfer_desc": "Uncertain matches are confirmed first and missing tracks let you search for alternatives in the report.",
   "setup.onboarding.gestion.transfer_title": "Transfer with review",
-  "setup.onboarding.library.covers_desc": "Resolve covers by album or ISRC (iTunes, Deezer, MusicBrainz), edit metadata, covers, and lyrics on your local files, or recalculate covers in Settings.",
+  "setup.onboarding.library.covers_desc": "Edit tags, covers, and lyrics from a local track's menu or the pencil next to Favorites. Refresh covers in Settings.",
   "setup.onboarding.library.covers_title": "Covers and metadata",
   "setup.onboarding.library.downloads_desc": "Queue grouped by playlist, with MP3, M4A, Opus, FLAC, or WAV from YouTube matches.",
   "setup.onboarding.library.downloads_title": "Downloads",
