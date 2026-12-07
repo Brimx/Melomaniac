@@ -13,6 +13,8 @@
 - **Título del reproductor:** los nombres largos se desplazan solos en la barra, sin arrastre manual.
 - **Reproduciendo:** la funda usa el borde y la sombra de papel compartidos, con espacio alrededor de la portada para que se vea el marco.
 
+- **Reproduciendo en ventana estrecha:** el panel Cola/Letra ocupa todo el ancho (una columna, como en móvil) en lugar de quedar cortado.
+
 ## 5.3.1 — 2026-12-04 · Runtime Python 3.14 en binarios standalone
 
 ### Empaquetado y compilación

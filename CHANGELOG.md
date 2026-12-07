@@ -13,6 +13,8 @@
 - **Player title:** long names scroll automatically in the bar instead of waiting for a manual drag.
 - **Now Playing:** the album sleeve uses the shared paper edge and shadow, with space around the cover so the frame stays visible.
 
+- **Now Playing on narrow windows:** the queue/lyrics panel takes the full width (one column, like mobile) instead of being cut off.
+
 ## 5.3.1 — 2026-12-04 · Python 3.14 runtime in standalone binaries
 
 ### Packaging and build

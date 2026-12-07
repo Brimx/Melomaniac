@@ -90,6 +90,7 @@ from ui.theme.tokens import (
     RADIUS_PILL,
     RADIUS_SHARP,
     RADIUS_SM,
+    SCENE_COMPACT_MAX_W,
     SIDEBAR_BG,
     SPACE_1,
     SPACE_2,
@@ -108,6 +109,7 @@ _DISC_SIZE = 300
 _DISC_PEEK = 72
 _LEFT_COL_W = 540
 _RIGHT_COL_W = 680
+_BODY_PAD_X = 56
 _ASCII_RAMP = " .:-=+*#%@"
 _ASCII_COLS = 96
 _ASCII_ROWS = 48
@@ -365,6 +367,11 @@ class NowPlayingScene(ft.Container):
         self._show_right_setting = True
         self._reload_motion_settings()
         self._track_width = 360.0
+        self._scene_w = float(
+            getattr(page, "width", 0)
+            or getattr(getattr(page, "window", None), "width", 0)
+            or 0
+        )
         self._scrubbing = False
         self._scrub_ms = 0
         self._prev_win_handler: Any = None
@@ -619,6 +626,7 @@ class NowPlayingScene(ft.Container):
                 horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
             ),
         )
+        self._left_col = left_col
 
         # ── Columna derecha compartiendo Cola y Letra ──────────────────
         self._tab_items = [
@@ -717,7 +725,7 @@ class NowPlayingScene(ft.Container):
 
         body = ft.Container(
             expand=True,
-            padding=ft.Padding.symmetric(horizontal=56, vertical=28),
+            padding=ft.Padding.symmetric(horizontal=_BODY_PAD_X, vertical=28),
             content=ft.Row(
                 controls=[left_col, self._right_col],
                 spacing=SPACE_7,
@@ -734,6 +742,7 @@ class NowPlayingScene(ft.Container):
             animate_scale=ft.Animation(MOTION_PANEL_MS, ft.AnimationCurve.EASE_IN_OUT),
         )
         self._body = body
+        self._body.on_size_change = self._on_scene_resize
 
         self._ascii_txt = app_text(
             "",
@@ -1032,15 +1041,25 @@ class NowPlayingScene(ft.Container):
                 pass
         self._apply_right_panel()
 
-    def _apply_right_panel(self) -> None:
-        """Despliega el panel derecho (Letra/Cola) con un barrido de ancho.
+    def _on_scene_resize(self, e: ft.LayoutSizeChangeEvent) -> None:
+        """Reacomoda las columnas cuando cambia el ancho de la escena."""
+        width = float(getattr(e, "width", 0) or 0)
+        if width <= 0 or abs(width - self._scene_w) < 4:
+            return
+        self._scene_w = width
+        self._apply_right_panel()
 
-        Solo se anima la apertura: al cerrar se oculta de golpe, para que el
-        despliegue no compita con un cierre a medias ni con el resto de updates.
+    def _apply_right_panel(self) -> None:
+        """Reparte el ancho entre reproductor y panel Letra/Cola.
+
+        En escritorio conviven en dos columnas; por debajo de
+        ``SCENE_COMPACT_MAX_W`` el panel ocupa todo el ancho (una sola columna,
+        como en móvil), de modo que reducir la ventana no corta el contenido.
         """
         show = self._show_right_setting
         reduce = self._reduce_motion_setting
         col = self._right_col
+        compact = 0 < self._scene_w < SCENE_COMPACT_MAX_W
         self._right_gen += 1
         gen = self._right_gen
 
@@ -1050,16 +1069,38 @@ class NowPlayingScene(ft.Container):
         )
         safe_update(self._right_toggle_btn)
 
+        self._body.padding = ft.Padding.symmetric(
+            horizontal=SPACE_4 if compact else _BODY_PAD_X, vertical=28
+        )
+        self._left_col.visible = not (compact and show)
+        self._left_col.width = None if compact else _LEFT_COL_W
+        self._left_col.expand = True if compact else None
+
         if not show:
             col.animate_size = None
             col.animate_opacity = None
-            col.width = 0
+            col.expand = True if compact else None
+            col.width = None if compact else 0
             col.opacity = 0.0
             col.visible = False
             safe_update(col)
+            safe_update(self._left_col)
             return
 
+        if compact:
+            col.animate_size = None
+            col.animate_opacity = None
+            col.expand = True
+            col.width = None
+            col.opacity = 1.0
+            col.visible = True
+            safe_update(col)
+            safe_update(self._left_col)
+            return
+
+        col.expand = None
         if col.visible and col.width == _RIGHT_COL_W:
+            safe_update(self._left_col)
             return
 
         col.animate_size = None if reduce else ft.Animation(
@@ -1072,6 +1113,7 @@ class NowPlayingScene(ft.Container):
         col.opacity = 1.0 if reduce else 0.0
         col.visible = True
         safe_update(col)
+        safe_update(self._left_col)
         if reduce:
             return
         run_task = getattr(self._page_ref, "run_task", None)

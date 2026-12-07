@@ -425,6 +425,78 @@ class TestAmbientExtractionAndNowPlayingScene(unittest.TestCase):
 
                 bar.release()
 
+    def test_scene_layout_matrix_across_widths_panel_and_tab(self) -> None:
+        from ui.player import now_playing_scene as nps
+        from ui.player.now_playing_scene import _LEFT_COL_W, _RIGHT_COL_W
+        from ui.player.player_queue import _TAB_COLA, _TAB_LETRA
+
+        t = float(nps.SCENE_COMPACT_MAX_W)
+        # (ancho, panel, pestaña, izq_visible, izq_width, izq_expand,
+        #  der_visible, der_width, der_expand)
+        cases = (
+            (t + 200, True, _TAB_LETRA, True, _LEFT_COL_W, None, True, _RIGHT_COL_W, None),
+            (t + 200, True, _TAB_COLA, True, _LEFT_COL_W, None, True, _RIGHT_COL_W, None),
+            (t + 200, False, _TAB_LETRA, True, _LEFT_COL_W, None, False, 0, None),
+            (t + 1, True, _TAB_LETRA, True, _LEFT_COL_W, None, True, _RIGHT_COL_W, None),
+            (t - 1, True, _TAB_LETRA, False, None, True, True, None, True),
+            (t - 200, True, _TAB_LETRA, False, None, True, True, None, True),
+            (t - 200, True, _TAB_COLA, False, None, True, True, None, True),
+            (t - 200, False, _TAB_COLA, True, None, True, False, None, True),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            settings_path = Path(tmp) / "settings.json"
+            with (
+                mock.patch.object(settings_store, "SETTINGS_JSON", settings_path),
+                mock.patch.object(settings_store, "ensure_config_dir", lambda: None),
+            ):
+                page = _FakePage()
+                bar = PlayerBar(page)
+                bar.queue.set_tracks([_make_playable(1), _make_playable(2)], start_index=0)
+                bar._thumb_box.on_click(None)
+                scene = bar._now_playing_scene
+
+                for width, show, tab, lv, lw, le, rv, rw, re_ in cases:
+                    scene._scene_w = float(width)
+                    scene._show_right_setting = show
+                    scene.set_tab(tab)
+                    scene._apply_right_panel()
+                    label = f"w={width} panel={show} tab={tab}"
+                    self.assertEqual(scene._left_col.visible, lv, label)
+                    self.assertEqual(scene._left_col.width, lw, label)
+                    self.assertEqual(scene._left_col.expand, le, label)
+                    self.assertEqual(scene._right_col.visible, rv, label)
+                    self.assertEqual(scene._right_col.width, rw, label)
+                    self.assertEqual(scene._right_col.expand, re_, label)
+
+                # Solo el panel activo queda visible, también en una columna
+                scene._scene_w = t - 200
+                scene._show_right_setting = True
+                scene._apply_right_panel()
+                scene.set_tab(_TAB_LETRA)
+                self.assertTrue(scene._letra_view.visible)
+                self.assertFalse(scene._cola_view.visible)
+                scene.set_tab(_TAB_COLA)
+                self.assertFalse(scene._letra_view.visible)
+                self.assertTrue(scene._cola_view.visible)
+
+                # Con movimiento reducido no se anima el despliegue
+                scene._reduce_motion_setting = True
+                scene._scene_w = t + 200
+                scene._apply_right_panel()
+                self.assertIsNone(scene._right_col.animate_size)
+                self.assertEqual(scene._right_col.width, _RIGHT_COL_W)
+
+                # El observador ignora anchos nulos o cambios menores a 4 px
+                stable = scene._scene_w
+                scene._on_scene_resize(SimpleNamespace(width=0))
+                self.assertEqual(scene._scene_w, stable)
+                scene._on_scene_resize(SimpleNamespace(width=stable + 1))
+                self.assertEqual(scene._scene_w, stable)
+                scene._on_scene_resize(SimpleNamespace(width=stable + 50))
+                self.assertEqual(scene._scene_w, stable + 50)
+
+                bar.release()
+
     def test_bar_mini_disc_and_scene_disc_spin_with_playback(self) -> None:
         import flet.canvas as cv
         from flet_audio import AudioState
