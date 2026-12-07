@@ -1330,6 +1330,7 @@
   "player.queue.tab_up_next": "Up next",
   "player.queue.track_count_one": "{n} track",
   "player.queue.track_count_other": "{n} tracks",
+  "player.scene.back_to_player": "Back to player",
   "player.scene.close_esc": "Close (Esc)",
   "player.scene.previous": "Previous",
   "player.scene.repeat": "Repeat",

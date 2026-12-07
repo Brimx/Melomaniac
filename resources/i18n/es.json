@@ -1330,6 +1330,7 @@
   "player.queue.tab_up_next": "A continuación",
   "player.queue.track_count_one": "{n} pista",
   "player.queue.track_count_other": "{n} pistas",
+  "player.scene.back_to_player": "Volver al reproductor",
   "player.scene.close_esc": "Cerrar (Esc)",
   "player.scene.previous": "Anterior",
   "player.scene.repeat": "Repetir",

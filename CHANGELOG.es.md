@@ -15,6 +15,8 @@
 
 - **Reproduciendo en ventana estrecha:** el panel Cola/Letra ocupa todo el ancho (una columna, como en móvil) en lugar de quedar cortado.
 
+- **Panel de Reproduciendo:** en ventana estrecha el panel añade una flecha para volver al cover y al transporte.
+
 ## 5.3.1 — 2026-12-04 · Runtime Python 3.14 en binarios standalone
 
 ### Empaquetado y compilación

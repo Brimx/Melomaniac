@@ -467,7 +467,21 @@ class TestAmbientExtractionAndNowPlayingScene(unittest.TestCase):
                     self.assertEqual(scene._right_col.visible, rv, label)
                     self.assertEqual(scene._right_col.width, rw, label)
                     self.assertEqual(scene._right_col.expand, re_, label)
+                    self.assertEqual(
+                        scene._panel_back_btn.visible, bool(show and width < t), label
+                    )
 
+                # La flecha del panel devuelve al cover cuando el panel tapa todo
+                scene._scene_w = t - 200
+                scene._show_right_setting = True
+                scene._apply_right_panel()
+                self.assertFalse(scene._left_col.visible)
+                self.assertTrue(scene._panel_back_btn.visible)
+                scene._panel_back_btn.on_click(None)
+                self.assertFalse(scene._show_right_setting)
+                self.assertTrue(scene._left_col.visible)
+                self.assertFalse(scene._right_col.visible)
+                self.assertFalse(scene._panel_back_btn.visible)
                 # Solo el panel activo queda visible, también en una columna
                 scene._scene_w = t - 200
                 scene._show_right_setting = True

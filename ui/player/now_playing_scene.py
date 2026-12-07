@@ -634,7 +634,27 @@ class NowPlayingScene(ft.Container):
             (_TAB_COLA, t("player.tabs.queue")),
         ]
         self._tab_control = tab_underline(self._tab_items, self._active_tab, self.set_tab)
-        self._tab_bar = ft.Container(content=self._tab_control)
+        # En modo compacto el panel ocupa todo el ancho y su botón vive en la
+        # columna izquierda, que queda oculta: esta flecha devuelve al cover.
+        self._panel_back_btn = app_icon_button(
+            PIcons.ARROW_LEFT,
+            size=18,
+            icon_color=TEXT_MUTED,
+            hover_color_icon=TEXT_PRIMARY,
+            tooltip=t("player.scene.back_to_player"),
+            on_click=lambda _e: self._toggle_right_panel(),
+            width=34,
+            height=34,
+            visible=False,
+        )
+        self._tab_bar = ft.Container(
+            content=ft.Row(
+                controls=[self._tab_control, self._panel_back_btn],
+                spacing=SPACE_2,
+                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            )
+        )
 
         self._queue_count_txt = app_text(
             tn("player.queue.track_count_one", "player.queue.track_count_other", 0),
@@ -1075,6 +1095,9 @@ class NowPlayingScene(ft.Container):
         self._left_col.visible = not (compact and show)
         self._left_col.width = None if compact else _LEFT_COL_W
         self._left_col.expand = True if compact else None
+        # La flecha solo hace falta cuando el panel tapa el reproductor.
+        self._panel_back_btn.visible = bool(compact and show)
+        safe_update(self._panel_back_btn)
 
         if not show:
             col.animate_size = None

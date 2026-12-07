@@ -15,6 +15,8 @@
 
 - **Now Playing on narrow windows:** the queue/lyrics panel takes the full width (one column, like mobile) instead of being cut off.
 
+- **Now Playing panel:** on a narrow window the panel adds a back arrow that returns to the cover and transport.
+
 ## 5.3.1 — 2026-12-04 · Python 3.14 runtime in standalone binaries
 
 ### Packaging and build
