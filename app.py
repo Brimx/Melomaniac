@@ -36,7 +36,6 @@ import flet as ft
 from core import i18n
 from core.i18n import t
 from core.state import AppState
-from core.config import PLATFORM_ORDER
 from services.api_service import MusicApiService
 from services import settings_store
 from services.authentication import ensure_config_dir, load_runtime_env
@@ -275,27 +274,9 @@ async def main(page: ft.Page) -> None:
             )
 
         async def _startup() -> None:
-            """
-            Rutina de inicialización post-renderizado.
-            
-            Ejecuta verificación de sesiones de autenticación solo para las
-            plataformas activas (escalonada tras el primer frame para evitar
-            picos de importación de SDKs), sincronización de accesos directos
-            y comprobación de dependencias externas.
-            """
-            await asyncio.sleep(0.15)
+            """Verifica todas las sesiones después de montar la interfaz."""
+            await auth_manager.run_startup_check()
             library_state = getattr(ui, "library_state", None)
-            startup_platforms: list[str] = []
-            for candidate in (
-                getattr(state, "src_platform", ""),
-                getattr(library_state, "selected_platform", "") if library_state is not None else "",
-            ):
-                if candidate in PLATFORM_ORDER and candidate not in startup_platforms:
-                    startup_platforms.append(candidate)
-            if not startup_platforms:
-                startup_platforms = [PLATFORM_ORDER[0]]
-            await auth_manager.run_startup_check(startup_platforms, stagger_s=0.25)
-            state.notify()
             from services import desktop_integration
             desktop_integration.auto_sync_if_installed()
             if library_state is not None and library_state.selected_platform:

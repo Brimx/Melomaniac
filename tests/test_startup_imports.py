@@ -73,11 +73,12 @@ class StartupImportTest(unittest.TestCase):
             msg=f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}",
         )
 
-    def test_startup_check_only_validates_requested_platforms(self) -> None:
+    def test_startup_check_resolves_every_platform_status(self) -> None:
         import asyncio
         from unittest import mock
 
         from core.state import AppState
+        from core.config import PLATFORM_ORDER
         from ui.setup.auth_manager import AuthManager
 
         class _FakeService:
@@ -100,20 +101,20 @@ class StartupImportTest(unittest.TestCase):
 
             async def init_spotify(self) -> bool:
                 self.called.append("Spotify")
-                return True
+                return False
 
         state = AppState(service=None)
         svc = _FakeService()
         fake_page = mock.MagicMock()
         with mock.patch("ui.setup.auth_manager.ConfigWizard"):
             mgr = AuthManager(fake_page, svc, state)
-            results = asyncio.run(mgr.run_startup_check(["Apple Music"], stagger_s=0.0))
+            results = asyncio.run(mgr.run_startup_check())
 
-        self.assertEqual(svc.called, ["Apple Music"])
-        self.assertEqual([r.platform for r in results], ["Apple Music"])
+        self.assertCountEqual(svc.called, PLATFORM_ORDER)
+        self.assertEqual([r.platform for r in results], list(PLATFORM_ORDER))
         self.assertIs(state.auth_session_ok["Apple Music"], True)
-        self.assertIsNone(state.auth_session_ok["YouTube Music"])
-        self.assertIsNone(state.auth_session_ok["Spotify"])
+        self.assertIs(state.auth_session_ok["YouTube Music"], True)
+        self.assertIs(state.auth_session_ok["Spotify"], False)
 
 
 if __name__ == "__main__":
