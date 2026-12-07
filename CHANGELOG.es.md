@@ -5,6 +5,7 @@
 ## Sin publicar
 
 - **Conexiones al arrancar:** YouTube Music, Apple Music y Spotify se comprueban después de montar la ventana para que Inicio muestre su estado de sesión.
+- **Barra del reproductor:** la ventana de escritorio tiene un mínimo de 960 × 640; el transporte se mantiene centrado, los títulos largos se pueden desplazar y el formato local ocupa menos espacio junto al artista.
 - **Coincidencias de audio:** se comprueban el título, el artista, la versión y la duración disponible antes de usar un resultado. Si un resultado verificado de YouTube Music no se puede reproducir, se busca otra coincidencia en YouTube.
 - **Streaming en Linux:** si FFmpeg no puede extraer el audio de un flujo con video, se intenta otra fuente de reproducción en lugar de abrir una ventana de video.
 - **Editor de metadatos locales:** el lápiz junto a Favoritos abre el editor de la pista local actual. Guardar actualiza el reproductor e invalida la entrada del índice de la biblioteca local.

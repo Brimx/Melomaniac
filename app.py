@@ -42,7 +42,7 @@ from services.authentication import ensure_config_dir, load_runtime_env
 from services.circuit_breaker import CircuitBreaker
 from ui.theme.fonts import FONT_TEXT, build_font_registry
 from ui.shell.main_ui import PlaylistManagerUI
-from ui.theme.tokens import BG_LIST
+from ui.theme.tokens import BG_LIST, WINDOW_MIN_H, WINDOW_MIN_W
 
 # Recursos empaquetados: fuentes, logotipo y clave pública de actualizaciones.
 ASSETS_DIR = Path(__file__).resolve().parent / "resources"
@@ -127,6 +127,8 @@ async def main(page: ft.Page) -> None:
         page.height            = 650
         page.padding           = 0
         page.spacing           = 0
+        page.window.min_width = WINDOW_MIN_W
+        page.window.min_height = WINDOW_MIN_H
         page.window.title_bar_hidden = True
         page.window.title_bar_buttons_hidden = (sys.platform != "darwin")
         from ui.theme.tokens import is_light_theme

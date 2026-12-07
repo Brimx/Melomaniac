@@ -35,6 +35,8 @@ from ui.theme.tokens import (
     MOTION_HOVER_MS,
     MOTION_PANEL_MS,
     OVERLAY_08,
+    PLAYER_BAR_TOOLS_MAX_W,
+    PLAYER_BAR_WIDE_W,
     PLAYER_CENTER_MAX_W,
     PLAYER_PROGRESS_ANIM_MS,
     PLAYER_PROGRESS_H,
@@ -423,8 +425,7 @@ def _build_now_playing_section(bar) -> tuple[ft.Stack, ft.Container]:
         size=12,
         color=TEXT_PRIMARY,
         font_family=FONT_HEADLINE_BOLD,
-        max_lines=1,
-        overflow=ft.TextOverflow.ELLIPSIS,
+        no_wrap=True,
     )
     bar._artist_txt = app_text(
         t("player.bar.select_downloaded_track"),
@@ -433,14 +434,7 @@ def _build_now_playing_section(bar) -> tuple[ft.Stack, ft.Container]:
         font_family=FONT_TEXT,
         max_lines=1,
         overflow=ft.TextOverflow.ELLIPSIS,
-    )
-    meta_col = ft.Container(
-        width=190,
-        content=ft.Column(
-            controls=[bar._title_txt, bar._artist_txt],
-            spacing=SPACE_0,
-            alignment=ft.MainAxisAlignment.CENTER,
-        ),
+        expand=True,
     )
 
     # Acciones de la pista junto a la carátula y el título.
@@ -476,10 +470,25 @@ def _build_now_playing_section(bar) -> tuple[ft.Stack, ft.Container]:
         bgcolor=CHIP_BG,
         border=ft.Border.all(1, BORDER_MUTED),
         border_radius=RADIUS_NONE,
-        padding=ft.Padding.symmetric(horizontal=SPACE_2, vertical=SPACE_1),
+        padding=ft.Padding.symmetric(horizontal=SPACE_1),
         content=bar._badge_txt,
         tooltip=t("player.bar.format_tooltip"),
         visible=False,
+    )
+    meta_col = ft.Container(
+        expand=True,
+        content=ft.Column(
+            controls=[
+                ft.Row(controls=[bar._title_txt], scroll=ft.ScrollMode.AUTO),
+                ft.Row(
+                    controls=[bar._artist_txt, bar._badge_box],
+                    spacing=SPACE_1,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+            ],
+            spacing=SPACE_0,
+            alignment=ft.MainAxisAlignment.CENTER,
+        ),
     )
 
     return bar._thumb_wrap, meta_col
@@ -922,7 +931,8 @@ def _build_volume_and_queue_section(bar) -> ft.Row:
     )
     bar._vol_slider = NeoVolumeFader(
         value=0.0 if bar._muted else bar._volume,
-        width=96,
+        width=None,
+        expand=True,
         on_change=bar._on_volume_change,
         on_change_end=bar._on_volume_change_end,
     )
@@ -930,7 +940,7 @@ def _build_volume_and_queue_section(bar) -> ft.Row:
         controls=[bar._mute_btn, bar._vol_slider],
         spacing=SPACE_0,
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
-        tight=True,
+        expand=True,
     )
 
     # [letra] [escena] [cola]
@@ -995,10 +1005,10 @@ def _assemble_bar_row(
     right_row: ft.Row,
 ) -> None:
     left_row = ft.Row(
-        controls=[thumb_wrap, meta_col, bar._fav_btn, bar._metadata_btn, bar._badge_box],
-        spacing=SPACE_3,
+        controls=[thumb_wrap, meta_col, bar._fav_btn, bar._metadata_btn],
+        spacing=SPACE_1,
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
-        tight=True,
+        expand=True,
     )
     bar._ambient_wash = ft.Container(
         left=0,
@@ -1013,12 +1023,26 @@ def _assemble_bar_row(
         controls=[
             left_row,
             bar._center_host,
-            right_row,
+            ft.Container(
+                content=ft.Container(content=right_row, max_width=PLAYER_BAR_TOOLS_MAX_W),
+                alignment=ft.Alignment.CENTER_RIGHT,
+                expand=True,
+            ),
         ],
-        spacing=SPACE_4,
+        spacing=SPACE_2,
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
         expand=True,
     )
+
+    def _on_bar_resize(e: ft.LayoutSizeChangeEvent) -> None:
+        center_weight = 2 if e.width >= PLAYER_BAR_WIDE_W else True
+        if bar._center_host.expand != center_weight:
+            bar._center_host.expand = center_weight
+            safe_update(bar_row)
+
+    # El observador va en la barra: Flet pierde el posicionamiento si se pone
+    # en el hijo anclado del Stack.
+    bar.on_size_change = _on_bar_resize
     bar.content = ft.Stack(
         controls=[
             bar._ambient_wash,

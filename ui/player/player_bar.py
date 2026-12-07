@@ -1937,6 +1937,7 @@ class PlayerBar(ft.Container):
             fallback_artist = t("player.common.unknown_artist") if is_stream else t("player.common.local_file")
             artist = tr.artist or fallback_artist
             self._title_txt.value = title
+            self._title_txt.tooltip = title
             self._title_txt.font_family = font_family_for(title, "bold")
             self._artist_txt.value = artist
             self._artist_txt.font_family = font_family_for(artist)
@@ -1951,13 +1952,14 @@ class PlayerBar(ft.Container):
             if is_stream:
                 self._badge_box.visible = False
             else:
-                self._badge_txt.value = cur.badge_text
+                self._badge_txt.value = (cur.container or cur.codec or "audio").upper()
                 self._badge_box.tooltip = cur.stream_tooltip
                 self._badge_box.visible = True
             if self._duration_ms <= 0 and cur.duration_ms > 0:
                 self._duration_ms = cur.duration_ms
         else:
             self._title_txt.value = t("player.bar.no_playback")
+            self._title_txt.tooltip = None
             self._title_txt.font_family = FONT_HEADLINE_BOLD
             self._artist_txt.value = t("player.bar.select_downloaded_track")
             self._artist_txt.font_family = FONT_TEXT
