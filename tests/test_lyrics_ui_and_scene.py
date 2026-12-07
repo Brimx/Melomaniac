@@ -80,6 +80,38 @@ class _FakePage:
         return asyncio.get_running_loop().create_task(fn(*args, **kwargs))
 
 
+class TestMetadataLyricsEditor(unittest.IsolatedAsyncioTestCase):
+    async def test_lrclib_result_populates_editor_and_enables_save(self) -> None:
+        from services.lyrics import LyricsResult
+        from ui.dialogs import metadata_editor
+
+        tasks = []
+        track = _make_playable().track
+        with tempfile.TemporaryDirectory() as tmp:
+            audio = Path(tmp) / "track.mp3"
+            audio.touch()
+            track.source_path = str(audio)
+            with (
+                mock.patch.object(metadata_editor, "show_dialog"),
+                mock.patch.object(metadata_editor, "notify"),
+                mock.patch.object(metadata_editor, "spawn_task", side_effect=tasks.append),
+                mock.patch.object(
+                    metadata_editor, "fetch_lyrics",
+                    return_value=LyricsResult(lines=[], plain_text="A lyric from LRCLIB", synced=False),
+                ),
+            ):
+                dialog = metadata_editor.open_metadata_editor_dialog(_FakePage(), track)
+                await tasks.pop(0)
+                body = dialog.content.content
+                body.controls[1].controls[1].on_click(None)
+                toolbar, editor, _helper = body.controls[-1].controls
+                toolbar.controls[1].on_click(None)
+                await tasks.pop(0)
+
+            self.assertEqual(editor.value, "A lyric from LRCLIB")
+            self.assertFalse(dialog.actions[1].disabled)
+
+
 class TestLyricsPaneAndSync(unittest.TestCase):
     def test_empty_state_when_no_track(self) -> None:
         page = SimpleNamespace(services=[], run_task=lambda *_a, **_k: None)

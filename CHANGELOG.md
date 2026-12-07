@@ -6,6 +6,7 @@
 
 - **Startup connections:** YouTube Music, Apple Music, and Spotify are checked after the window mounts so Home can show their session status.
 - **Player layout:** the desktop window has a 960 × 640 minimum; transport controls stay centered, long titles scroll horizontally, and the local format badge fits beside the artist.
+- **Metadata and lyrics:** the editor fits the active tab, the lyrics field uses the full width, and looking up lyrics no longer fails during tag validation.
 - **Audio matching:** verify the song title, artist, recording version, and available duration before using a search result. If a verified YouTube Music result cannot be played, try another match from YouTube.
 - **Linux streaming:** if FFmpeg cannot extract the audio from a video stream, try another playback source instead of opening a video window.
 - **Local metadata editor:** the pencil next to Favorites opens the editor for the current local track. Saving refreshes the player and invalidates the local library index entry.

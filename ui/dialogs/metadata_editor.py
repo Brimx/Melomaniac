@@ -68,7 +68,6 @@ from ui.theme.tokens import (
 )
 
 _DIALOG_WIDTH = 620
-_DIALOG_MAX_H = 560
 _COVER_SIZE = 88
 
 _META_KEYS: tuple[str, ...] = (
@@ -393,8 +392,8 @@ def open_metadata_editor_dialog(
         label=t("dialogs.metadata.lyrics_label"),
         hint_text=t("dialogs.metadata.lyrics_hint"),
         multiline=True,
-        min_lines=8,
-        max_lines=10,
+        min_lines=10,
+        max_lines=14,
     )
 
     lyrics_helper_text = app_text(
@@ -407,43 +406,27 @@ def open_metadata_editor_dialog(
     def _current_meta_values() -> dict[str, str]:
         return {k: str(field.value or "").strip() for k, field in meta_fields.items()}
 
+    def _validate_field(field: ft.TextField, message: str | None) -> bool:
+        if field.error != message:
+            field.error = message
+            safe_update(field)
+        return message is None
+
     def _is_isrc_valid() -> bool:
         raw = str(isrc_field.value or "").strip()
-        if not raw:
-            if isrc_field.error_text is not None:
-                isrc_field.error_text = None
-                safe_update(isrc_field)
-            return True
-        if normalize_isrc(raw) is None:
-            msg = t("dialogs.metadata.invalid_isrc")
-            if isrc_field.error_text != msg:
-                isrc_field.error_text = msg
-                safe_update(isrc_field)
-            return False
-        if isrc_field.error_text is not None:
-            isrc_field.error_text = None
-            safe_update(isrc_field)
-        return True
+        message = t("dialogs.metadata.invalid_isrc") if raw and normalize_isrc(raw) is None else None
+        return _validate_field(isrc_field, message)
 
     def _is_track_number_valid() -> bool:
         from engine.audio_metadata import parse_track_number_pair
 
         raw = str(track_num_field.value or "").strip()
-        if not raw:
-            if track_num_field.error_text is not None:
-                track_num_field.error_text = None
-                safe_update(track_num_field)
-            return True
-        if parse_track_number_pair(raw) is None:
-            msg = t("dialogs.metadata.invalid_track_number")
-            if track_num_field.error_text != msg:
-                track_num_field.error_text = msg
-                safe_update(track_num_field)
-            return False
-        if track_num_field.error_text is not None:
-            track_num_field.error_text = None
-            safe_update(track_num_field)
-        return True
+        message = (
+            t("dialogs.metadata.invalid_track_number")
+            if raw and parse_track_number_pair(raw) is None
+            else None
+        )
+        return _validate_field(track_num_field, message)
 
     def _is_dirty() -> bool:
         if state["loading"]:
@@ -813,6 +796,7 @@ def open_metadata_editor_dialog(
             lyrics_helper_text,
         ],
         spacing=SPACE_2,
+        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
         tight=True,
         visible=False,
     )
@@ -836,9 +820,7 @@ def open_metadata_editor_dialog(
         metadata_pane.visible = key == "metadata"
         lyrics_pane.visible = key == "lyrics"
         _style_tabs()
-        safe_update(tabs_row)
-        safe_update(metadata_pane)
-        safe_update(lyrics_pane)
+        safe_update(body_col)
 
     tabs_resolved = [(key, t(label_key)) for key, label_key in _TAB_DEFS]
     for key, label in tabs_resolved:
@@ -1120,41 +1102,27 @@ def open_metadata_editor_dialog(
     )
     save_btn.disabled = True
 
-    # ── Cuerpo con scroll interno ──────────────────────────────────────
-    scroll_body = ft.Column(
+    body_col = ft.Column(
         controls=[
+            header_box,
+            tabs_row,
             status_box,
             metadata_pane,
             lyrics_pane,
         ],
         spacing=SPACE_3,
         tight=True,
-        scroll=ft.ScrollMode.AUTO,
-    )
-
-    body_col = ft.Column(
-        controls=[
-            header_box,
-            tabs_row,
-            ft.Container(content=scroll_body, expand=True),
-        ],
-        spacing=SPACE_3,
-        tight=True,
-    )
-
-    body_wrap = ft.Container(
-        content=body_col,
-        max_height=_DIALOG_MAX_H,
     )
 
     dlg = app_dialog(
         title=t("dialogs.metadata.title"),
-        content=body_wrap,
+        content=body_col,
         actions=[cancel_btn, save_btn],
         actions_alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
         width=_DIALOG_WIDTH,
         icon=PIcons.PENCIL_SIMPLE,
         radius=RADIUS_SM,
+        scrollable=True,
     )
     dlg.modal = False
     dlg.on_dismiss = _detach_dialog
@@ -1299,7 +1267,7 @@ def open_metadata_editor_dialog(
         _update_lyrics_helper(update_ui=False)
         _sync_save_button(update_ui=False)
 
-        safe_update(body_wrap)
+        safe_update(body_col)
         safe_update(save_btn)
 
     spawn_task(_load_initial())
