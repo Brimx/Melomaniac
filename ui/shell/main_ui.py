@@ -569,20 +569,52 @@ class PlaylistManagerUI:
         state.subscribe(self._schedule_state_render)
         for platform, cb in state.cb.items():
             cb.subscribe(lambda is_open, rem, p=platform: self._on_circuit_change(p, is_open, rem))
+        def _sync_queue_compact_layout(effective_w: float | None = None) -> None:
+            from ui.theme.tokens import QUEUE_COMPACT_MAX_W
+
+            pq = getattr(self, "player_queue", None)
+            stack = getattr(self, "_module_stack", None)
+            if pq is None or stack is None:
+                return
+            if effective_w is None:
+                from ui.components.widgets import sync_ui_scale_viewport
+
+                sf = sync_ui_scale_viewport(self.page)
+                raw_w = float(
+                    getattr(self.page, "width", 0)
+                    or getattr(getattr(self.page, "window", None), "width", 0)
+                    or 0
+                )
+                effective_w = (raw_w / max(0.5, sf)) if raw_w > 0 else 0.0
+            compact = bool(0 < effective_w < QUEUE_COMPACT_MAX_W)
+            is_open = bool(getattr(pq, "is_open", False))
+            want_full = compact and is_open
+            if hasattr(pq, "set_compact_full"):
+                pq.set_compact_full(want_full, update=True)
+            if stack.visible != (not want_full):
+                stack.visible = not want_full
+                try:
+                    stack.update()
+                except Exception:
+                    pass
+
+        self._sync_queue_compact_layout = _sync_queue_compact_layout
+
         def _on_resize(_):
             from ui.components.widgets import sync_ui_scale_viewport
 
             scale_factor = sync_ui_scale_viewport(self.page)
             self._telemetry.sync_mode()
             try:
-                if hasattr(self, "_sync_rail_breakpoint"):
-                    page_w = float(
-                        getattr(self.page, "width", 0)
-                        or getattr(getattr(self.page, "window", None), "width", 0)
-                        or 0
-                    )
-                    if page_w > 0:
-                        self._sync_rail_breakpoint(page_w / max(0.5, scale_factor))
+                page_w = float(
+                    getattr(self.page, "width", 0)
+                    or getattr(getattr(self.page, "window", None), "width", 0)
+                    or 0
+                )
+                eff_w = (page_w / max(0.5, scale_factor)) if page_w > 0 else 0.0
+                if eff_w > 0 and hasattr(self, "_sync_rail_breakpoint"):
+                    self._sync_rail_breakpoint(eff_w)
+                _sync_queue_compact_layout(eff_w)
                 self._sync_skeleton_count()
                 self._sync_dual_view(self.state)
             except Exception:

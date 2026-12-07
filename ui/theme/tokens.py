@@ -149,6 +149,7 @@ PLAYER_TITLE_MARQUEE_HOLD_MS  = 1200
 PLAYER_TITLE_MARQUEE_PARK_MS  = 2400
 # Reproduciendo: por debajo de este ancho el panel Letra/Cola ocupa todo.
 SCENE_COMPACT_MAX_W     = 1380
+QUEUE_COMPACT_MAX_W     = 1100
 PLAYER_QUEUE_W          = 340
 PLAYER_QUEUE_ANIM_MS    = RAIL_ANIM_MS
 

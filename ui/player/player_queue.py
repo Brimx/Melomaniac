@@ -697,8 +697,8 @@ class LyricsPane(ft.Container):
         self._row_gen += 1
         self._row_key_prefix = f"lyr{self._row_gen}"
         size = 24 if self._large else 15
-        pad_top = 140 if self._large else 64
-        pad_bottom = 260 if self._large else 120
+        pad_top = 140 if self._large else 110
+        pad_bottom = 260 if self._large else 180
         reduce = _is_reduce_motion()
         seek_fn = getattr(self.player_bar, "seek_to", None)
 
@@ -792,7 +792,7 @@ class LyricsPane(ft.Container):
             dur = 0 if (force or _is_reduce_motion()) else MOTION_PANEL_MS
             # Alinea 1-2 líneas antes para ubicar el verso activo a ~1/4 desde arriba
             # (zona 3/4) en lugar de pegarlo al borde superior.
-            lead = 2 if self._large else 1
+            lead = 2
             target_key = (
                 f"{self._row_key_prefix}_{idx - lead}"
                 if idx >= lead
@@ -893,6 +893,7 @@ class PlayerQueuePanel(ft.Container):
         self.player_bar = player_bar
         self._on_open_change = on_open_change
         self._is_open: bool = init_open
+        self._compact_full: bool = False
         self._active_tab: str = init_tab
         self._open_gen: int = 0
 
@@ -1135,8 +1136,52 @@ class PlayerQueuePanel(ft.Container):
                 except Exception:
                     pass
 
+    def set_compact_full(self, compact: bool, *, update: bool = True) -> None:
+        """En ventanas estrechas el panel abierto ocupa todo el ancho disponible."""
+        target = bool(compact)
+        if target == self._compact_full and (
+            (target and self._is_open and self.expand is True)
+            or (not target and self.expand is None)
+        ):
+            return
+        self._compact_full = target
+        if self._is_open:
+            if target:
+                self.animate = None
+                self.width = None
+                self.expand = True
+                self._body_box.width = None
+                self._body_box.expand = True
+                self._body_box.opacity = 1.0
+            else:
+                self.expand = None
+                self.width = PLAYER_QUEUE_W
+                self._body_box.expand = None
+                self._body_box.width = PLAYER_QUEUE_W
+                self.animate = (
+                    None
+                    if _is_reduce_motion()
+                    else ft.Animation(MOTION_PANEL_MS, ft.AnimationCurve.EASE_IN_OUT)
+                )
+        else:
+            self.expand = None
+            self.width = 0
+            self._body_box.expand = None
+            self._body_box.width = PLAYER_QUEUE_W
+        if update:
+            safe_update(self)
+
     def _apply_open_state(self) -> None:
-        self.width = PLAYER_QUEUE_W
+        if self._compact_full:
+            self.width = None
+            self.expand = True
+            self._body_box.width = None
+            self._body_box.expand = True
+        else:
+            self.expand = None
+            self.width = PLAYER_QUEUE_W
+            self._body_box.expand = None
+            self._body_box.width = PLAYER_QUEUE_W
         self._body_box.opacity = 1.0
         try:
             self.update()

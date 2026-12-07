@@ -18,6 +18,7 @@ from ui.theme.tokens import (
     BG_INPUT,
     BORDER_CONTROL,
     BORDER_LIGHT,
+    BORDER_MUTED,
     ACCENT,
     ON_ACCENT,
     RADIUS_SHARP,
@@ -213,10 +214,7 @@ def show_organize_dialog(page: ft.Page, state) -> None:
     summary_txt.value = _build_summary()
     summary_box = ft.Container(
         content=summary_txt,
-        bgcolor=BG_INSET,
-        border=ft.Border.all(0.8, BORDER_CONTROL),
-        border_radius=RADIUS_SHARP,
-        padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_2),
+        padding=ft.Padding.only(top=SPACE_1),
     )
 
     content = ft.Column(
@@ -314,9 +312,9 @@ def show_organize_dialog(page: ft.Page, state) -> None:
 
     dlg = app_dialog(
         t("dialogs.organize.title"),
-        ft.Container(content=content, width=380, padding=ft.Padding.all(SPACE_2)),
+        ft.Container(content=content, width=400, padding=ft.Padding.all(SPACE_2)),
         actions,
-        width=420,
+        width=440,
         actions_alignment=ft.MainAxisAlignment.SPACE_BETWEEN if len(actions) == 3 else ft.MainAxisAlignment.END,
         bgcolor=BG_SURFACE, radius=RADIUS_SM,
     )
@@ -364,20 +362,20 @@ def show_group_dialog(page: ft.Page, state) -> None:
     # nombre fields por división
     name_fields: dict[int, ft.TextField] = {}
 
-    # contenedor dinámico para divisiones
-    divisions_col = ft.Column(spacing=SPACE_3, scroll=ft.ScrollMode.AUTO, height=380)
+    # contenedor dinámico para divisiones (ocupa todo el alto restante sin espacio muerto)
+    divisions_col = ft.Column(spacing=SPACE_3, scroll=ft.ScrollMode.AUTO, expand=True)
 
     def _build_division_panel(index: int):
         st = divisions_state[index]
         default_name = t("dialogs.organize.division_default_name", index=index)
         # nombre editable
-        name_tf = track_input_focus(ft.TextField(value=default_name, label=t("dialogs.organize.division_name_label", division=default_name), width=360, height=36, bgcolor=BG_INPUT, border=input_border(), text_style=ft.TextStyle(size=11, color=TEXT_PRIMARY), label_style=ft.TextStyle(size=FS_META, color=TEXT_MUTED)))
+        name_tf = track_input_focus(ft.TextField(value=default_name, label=t("dialogs.organize.division_name_label", division=default_name), height=36, bgcolor=BG_INPUT, border=input_border(), text_style=ft.TextStyle(size=11, color=TEXT_PRIMARY), label_style=ft.TextStyle(size=FS_META, color=TEXT_MUTED)))
         name_fields[index] = name_tf
 
         # buscadores + listas por tipo
-        art_search = track_input_focus(ft.TextField(hint_text=t("dialogs.organize.search_artist_hint"), prefix=app_icon(PIcons.MAGNIFYING_GLASS, size=14, color=DECOR_LINE), width=360, height=32, bgcolor=BG_INPUT, border=input_border(), dense=True, content_padding=ft.Padding.symmetric(horizontal=8, vertical=4), text_style=ft.TextStyle(size=11)))
-        alb_search = track_input_focus(ft.TextField(hint_text=t("dialogs.organize.search_album_hint"), prefix=app_icon(PIcons.MAGNIFYING_GLASS, size=14, color=DECOR_LINE), width=360, height=32, bgcolor=BG_INPUT, border=input_border(), dense=True, content_padding=ft.Padding.symmetric(horizontal=8, vertical=4), text_style=ft.TextStyle(size=11)))
-        song_search = track_input_focus(ft.TextField(hint_text=t("dialogs.organize.search_song_hint"), prefix=app_icon(PIcons.MAGNIFYING_GLASS, size=14, color=DECOR_LINE), width=360, height=36, bgcolor=BG_INPUT, border=input_border(), dense=True, content_padding=ft.Padding.symmetric(horizontal=8, vertical=4), text_style=ft.TextStyle(size=11)))
+        art_search = track_input_focus(ft.TextField(hint_text=t("dialogs.organize.search_artist_hint"), prefix=app_icon(PIcons.MAGNIFYING_GLASS, size=14, color=DECOR_LINE), height=32, bgcolor=BG_INPUT, border=input_border(), dense=True, content_padding=ft.Padding.symmetric(horizontal=8, vertical=4), text_style=ft.TextStyle(size=11)))
+        alb_search = track_input_focus(ft.TextField(hint_text=t("dialogs.organize.search_album_hint"), prefix=app_icon(PIcons.MAGNIFYING_GLASS, size=14, color=DECOR_LINE), height=32, bgcolor=BG_INPUT, border=input_border(), dense=True, content_padding=ft.Padding.symmetric(horizontal=8, vertical=4), text_style=ft.TextStyle(size=11)))
+        song_search = track_input_focus(ft.TextField(hint_text=t("dialogs.organize.search_song_hint"), prefix=app_icon(PIcons.MAGNIFYING_GLASS, size=14, color=DECOR_LINE), height=32, bgcolor=BG_INPUT, border=input_border(), dense=True, content_padding=ft.Padding.symmetric(horizontal=8, vertical=4), text_style=ft.TextStyle(size=11)))
         art_limit = ft.Text("", size=FS_META, color=TEXT_MUTED, font_family=FONT_TEXT)
         alb_limit = ft.Text("", size=FS_META, color=TEXT_MUTED, font_family=FONT_TEXT)
         song_limit = ft.Text("", size=FS_META, color=TEXT_MUTED, font_family=FONT_TEXT)
@@ -454,10 +452,12 @@ def show_group_dialog(page: ft.Page, state) -> None:
         song_search.on_change = lambda e: debounce((index, "song"), lambda: _rebuild_song(song_search.value or ""))
         _rebuild_art(""); _rebuild_alb(""); _rebuild_song("")
 
-        # ExpansionPanelList con 3 paneles — más grandes para legibilidad
+        # ExpansionPanelList compacto (sin padding/spacing exagerado al expandir)
         exp = ft.ExpansionPanelList(
             expand_icon_color=TEXT_MUTED,
             elevation=0,
+            spacing=0,
+            expanded_header_padding=ft.Padding.all(0),
             divider_color=BORDER_LIGHT,
             controls=[
                 ft.ExpansionPanel(
@@ -479,7 +479,10 @@ def show_group_dialog(page: ft.Page, state) -> None:
         )
         return ft.Container(
             content=ft.Column([name_tf, exp], spacing=SPACE_2),
-            bgcolor=BG_SURFACE, border=ft.Border.all(1, BORDER_CONTROL), border_radius=RADIUS_SM, shadow=paper_shadow(), padding=ft.Padding.all(8),
+            bgcolor=BG_SURFACE,
+            border=ft.Border.all(1, BORDER_MUTED),
+            border_radius=RADIUS_SM,
+            padding=ft.Padding.all(SPACE_2),
         )
 
     def _rebuild_divisions():
@@ -499,7 +502,7 @@ def show_group_dialog(page: ft.Page, state) -> None:
         count_hint,
         ft.Divider(height=1, color=BORDER_LIGHT),
         divisions_col,
-    ], tight=True, spacing=SPACE_3, scroll=ft.ScrollMode.AUTO)
+    ], spacing=SPACE_3, expand=True)
 
     dlg_ref: dict = {}
 
@@ -567,9 +570,9 @@ def show_group_dialog(page: ft.Page, state) -> None:
 
     dlg = app_dialog(
         t("dialogs.organize.split_title"),
-        ft.Container(content=content, width=520, height=520, padding=ft.Padding.all(8)),
+        ft.Container(content=content, width=560, height=560, padding=ft.Padding.all(SPACE_2)),
         actions,
-        width=560, actions_alignment=ft.MainAxisAlignment.SPACE_BETWEEN if len(actions)==3 else ft.MainAxisAlignment.END,
+        width=600, actions_alignment=ft.MainAxisAlignment.SPACE_BETWEEN if len(actions)==3 else ft.MainAxisAlignment.END,
         bgcolor=BG_SURFACE, radius=RADIUS_SM,
     )
     dlg_ref["dlg"] = dlg
@@ -611,36 +614,93 @@ def show_reorganize_dialog(page: ft.Page, state) -> None:
     try:
         art_items = artists[:]
         alb_items = albums[:]
+        row_h = 38
+        gen_state = {"art": 0, "alb": 0}
+
+        def _build_reorg_row(prefix: str, idx: int, label: str) -> ft.Container:
+            return ft.Container(
+                key=f"reorg_{prefix}_{idx}_{label}",
+                height=row_h,
+                padding=ft.Padding.symmetric(horizontal=SPACE_2),
+                border=ft.Border.only(bottom=ft.BorderSide(0.5, BORDER_MUTED)),
+                alignment=ft.Alignment.CENTER_LEFT,
+                content=ft.Row(
+                    controls=[
+                        ft.ReorderableDragHandle(
+                            mouse_cursor=ft.MouseCursor.GRAB,
+                            content=ft.Container(
+                                width=20,
+                                height=row_h - 4,
+                                alignment=ft.Alignment.CENTER,
+                                content=app_icon(PIcons.DOTS_SIX_VERTICAL, size=14, color=DECOR_LINE),
+                            ),
+                        ),
+                        ft.Text(
+                            label,
+                            size=12,
+                            color=TEXT_PRIMARY,
+                            font_family=FONT_TEXT,
+                            max_lines=1,
+                            overflow=ft.TextOverflow.ELLIPSIS,
+                            expand=True,
+                        ),
+                    ],
+                    spacing=SPACE_1,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+            )
 
         def _art_on_reorder(e):
             try:
                 oi = e.old_index; ni = e.new_index
                 if 0 <= oi < len(art_items) and 0 <= ni < len(art_items):
                     val = art_items.pop(oi); art_items.insert(ni, val)
+                    gen_state["art"] += 1
                     try:
-                        art_lv.controls = [ft.ListTile(title=ft.Text(a, size=11, color=TEXT_PRIMARY, font_family=FONT_TEXT), leading=app_icon(PIcons.DOTS_SIX_VERTICAL, size=14, color=DECOR_LINE)) for a in art_items]
+                        art_lv.controls = [
+                            _build_reorg_row(f"a{gen_state['art']}", i, a)
+                            for i, a in enumerate(art_items)
+                        ]
                         art_lv.update()
                     except Exception:
                         pass
             except Exception:
                 pass
 
-        art_lv = ft.ReorderableListView(controls=[ft.ListTile(title=ft.Text(a, size=11, color=TEXT_PRIMARY, font_family=FONT_TEXT), leading=app_icon(PIcons.DOTS_SIX_VERTICAL, size=14, color=DECOR_LINE)) for a in art_items], on_reorder=_art_on_reorder, height=180)
+        art_lv = ft.ReorderableListView(
+            controls=[_build_reorg_row("a0", i, a) for i, a in enumerate(art_items)],
+            on_reorder=_art_on_reorder,
+            item_extent=row_h,
+            build_controls_on_demand=True,
+            show_default_drag_handles=False,
+            height=196,
+        )
 
         def _alb_on_reorder(e):
             try:
                 oi = e.old_index; ni = e.new_index
                 if 0 <= oi < len(alb_items) and 0 <= ni < len(alb_items):
                     val = alb_items.pop(oi); alb_items.insert(ni, val)
+                    gen_state["alb"] += 1
                     try:
-                        alb_lv.controls = [ft.ListTile(title=ft.Text(a, size=11, color=TEXT_PRIMARY, font_family=FONT_TEXT), leading=app_icon(PIcons.DOTS_SIX_VERTICAL, size=14, color=DECOR_LINE)) for a in alb_items]
+                        alb_lv.controls = [
+                            _build_reorg_row(f"b{gen_state['alb']}", i, a)
+                            for i, a in enumerate(alb_items)
+                        ]
                         alb_lv.update()
                     except Exception:
                         pass
             except Exception:
                 pass
 
-        alb_lv = ft.ReorderableListView(controls=[ft.ListTile(title=ft.Text(a, size=11, color=TEXT_PRIMARY, font_family=FONT_TEXT), leading=app_icon(PIcons.DOTS_SIX_VERTICAL, size=14, color=DECOR_LINE)) for a in alb_items], on_reorder=_alb_on_reorder, height=180)
+        alb_lv = ft.ReorderableListView(
+            controls=[_build_reorg_row("b0", i, a) for i, a in enumerate(alb_items)],
+            on_reorder=_alb_on_reorder,
+            item_extent=row_h,
+            build_controls_on_demand=True,
+            show_default_drag_handles=False,
+            height=196,
+        )
 
         def _apply(_e):
             if art_items != artists:
@@ -650,15 +710,24 @@ def show_reorganize_dialog(page: ft.Page, state) -> None:
             _close_dlg(page, dlg_ref.get("dlg"))
 
         content = ft.Column([
-            ft.Text(t("dialogs.organize.reorganize_drag_hint"), size=11, color=TEXT_PRIMARY, font_family=FONT_HEADLINE_MEDIUM),
-            kicker(t("dialogs.organize.kicker_artists")),
-            ft.Container(content=art_lv, bgcolor=BG_INSET, border=ft.Border.all(1, BORDER_CONTROL), border_radius=RADIUS_SHARP, shadow=paper_shadow(), padding=ft.Padding.all(4)),
-            kicker(t("dialogs.organize.kicker_albums")),
-            ft.Container(content=alb_lv, bgcolor=BG_INSET, border=ft.Border.all(1, BORDER_CONTROL), border_radius=RADIUS_SHARP, shadow=paper_shadow(), padding=ft.Padding.all(4)),
             ft.Text(t("dialogs.organize.reorganize_footer_note"), size=FS_META, color=TEXT_MUTED, font_family=FONT_TEXT),
-        ], tight=True, spacing=SPACE_3, scroll=ft.ScrollMode.AUTO)
+            kicker(t("dialogs.organize.kicker_artists")),
+            ft.Container(content=art_lv, bgcolor=BG_INSET, border=ft.Border.all(1, BORDER_MUTED), border_radius=RADIUS_SHARP, padding=ft.Padding.symmetric(vertical=SPACE_1)),
+            kicker(t("dialogs.organize.kicker_albums")),
+            ft.Container(content=alb_lv, bgcolor=BG_INSET, border=ft.Border.all(1, BORDER_MUTED), border_radius=RADIUS_SHARP, padding=ft.Padding.symmetric(vertical=SPACE_1)),
+        ], tight=True, spacing=SPACE_2, scroll=ft.ScrollMode.AUTO)
 
-        dlg = app_dialog(t("dialogs.organize.reorganize_title"), ft.Container(content=content, width=420, height=460, padding=ft.Padding.all(8)), [_ghost_btn(t("dialogs.common.cancel"), None, lambda _: _close_dlg(page, dlg_ref.get("dlg")), height=36), _primary_btn(t("dialogs.common.apply"), None, _apply, height=36)], width=460, bgcolor=BG_SURFACE, radius=RADIUS_SM)
+        dlg = app_dialog(
+            t("dialogs.organize.reorganize_title"),
+            ft.Container(content=content, width=500, height=500, padding=ft.Padding.all(SPACE_2)),
+            [
+                _ghost_btn(t("dialogs.common.cancel"), None, lambda _: _close_dlg(page, dlg_ref.get("dlg")), height=36),
+                _primary_btn(t("dialogs.common.apply"), None, _apply, height=36),
+            ],
+            width=540,
+            bgcolor=BG_SURFACE,
+            radius=RADIUS_SM,
+        )
         dlg_ref["dlg"] = dlg
         page.show_dialog(dlg)
         return

@@ -1378,10 +1378,16 @@ class LayoutController:
             from services.mpris_service import MPRISService
 
             ui.player_bar.attach_mpris(MPRISService())
+        def _on_queue_open_change(is_open: bool) -> None:
+            self._sync_queue_album_column(is_open, update=True)
+            sync_compact = getattr(ui, "_sync_queue_compact_layout", None)
+            if callable(sync_compact):
+                sync_compact()
+
         ui.player_queue = PlayerQueuePanel(
             ui.page,
             ui.player_bar,
-            on_open_change=self._sync_queue_album_column,
+            on_open_change=_on_queue_open_change,
         )
         self._sync_queue_album_column(ui.player_queue.is_open, update=False)
         ui.player_bar.log_audio_services_count("init")

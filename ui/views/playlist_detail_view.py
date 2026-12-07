@@ -34,14 +34,15 @@ from ui.views.playlist_detail_rows import (
     build_track_context_actions,
 )
 from ui.theme.fonts import FONT_HEADLINE, FONT_HEADLINE_BOLD, FONT_TEXT, mono_family
-from ui.theme.icons import PIcons, app_icon, app_icon_button
+from ui.theme.icons import PIcons, app_icon, app_icon_button, set_icon_button_state
 from ui.components.song_row import (
     ITEM_H,
     _thumb_content_for,
 )
 from ui.components.skeletons import LibrarySkeletonRow
 from ui.theme.tokens import (
-    ACCENT, BG_HOVER, BG_LIST, BG_SURFACE, BORDER_LIGHT, BORDER_MUTED, BORDER_ROW,
+    ACCENT, ACCENT_HALO, BG_HOVER, BG_LIST, BG_PANEL, BG_SURFACE,
+    BORDER_CONTROL, BORDER_LIGHT, BORDER_MUTED, BORDER_ROW,
     DECOR_LINE, FS_META, RADIUS_SHARP, RADIUS_SM, SKELETON_DARK,
     SPACE_0, SPACE_1, SPACE_2, SPACE_4, TEXT_MUTED, TEXT_PRIMARY,
     MOTION_HOVER_MS,
@@ -145,91 +146,189 @@ class PlaylistDetailView(ft.Container):
             font_family=mono_family("light"),
         )
 
-        self._open_btn = _ghost_btn(t("playlist_detail.btn.open_platform"), PIcons.ARROW_SQUARE_OUT, lambda e: self._launch(summary.external_url), width=260, height=40) if summary.external_url else ft.Container()
+        def _header_icon_btn(
+            glyph: str,
+            tooltip_txt: str,
+            on_click,
+            *,
+            disabled: bool = False,
+            visible: bool = True,
+        ) -> ft.Container:
+            return app_icon_button(
+                glyph,
+                size=18,
+                icon_color=TEXT_MUTED,
+                hover_color_icon=TEXT_PRIMARY,
+                tooltip=tooltip_txt,
+                on_click=on_click,
+                width=40,
+                height=40,
+                bgcolor=BG_PANEL,
+                hover_bgcolor=BG_HOVER,
+                border=ft.Border.all(1, BORDER_MUTED),
+                hover_border=ft.Border.all(1, BORDER_CONTROL),
+                border_radius=RADIUS_SHARP,
+                disabled=disabled,
+                visible=visible,
+            )
+
+        if summary.external_url:
+            open_icon = app_icon(PIcons.ARROW_SQUARE_OUT, size=14, color=TEXT_MUTED)
+            open_lbl = app_text(
+                t("playlist_detail.btn.open_platform"),
+                size=FS_META,
+                color=TEXT_MUTED,
+                font_family=FONT_TEXT,
+            )
+
+            def _on_open_hover(e: ft.HoverEvent) -> None:
+                is_h = e.data == "true" or e.data is True
+                col = TEXT_PRIMARY if is_h else TEXT_MUTED
+                open_icon.color = col
+                open_lbl.color = col
+                safe_update(self._open_btn)
+
+            self._open_btn = ft.Container(
+                padding=ft.Padding.symmetric(horizontal=SPACE_1, vertical=2),
+                border_radius=RADIUS_SHARP,
+                ink=True,
+                on_click=lambda _e: self._launch(summary.external_url),
+                on_hover=_on_open_hover,
+                content=ft.Row(
+                    controls=[open_icon, open_lbl],
+                    spacing=SPACE_1,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    tight=True,
+                ),
+            )
+        else:
+            self._open_btn = ft.Container()
+
         self._shuffle_btn = _ghost_btn(t("playlist_detail.btn.shuffle"), PIcons.SHUFFLE, self._on_shuffle_play, height=40)
         self._shuffle_btn.disabled = True
-        self._select_mode_btn = _ghost_btn(
-            t("playlist_detail.btn.select"),
+        self._select_mode_btn = _header_icon_btn(
             PIcons.CHECK_CIRCLE,
+            t("playlist_detail.btn.select"),
             lambda _e: self._toggle_selection_mode(),
-            height=40,
             disabled=True,
         )
-
-        self._export_audio_btn = _ghost_btn(
-            t("playlist_detail.btn.export_audios"), PIcons.EXPORT, self._on_export_audios, height=40,
+        self._export_audio_btn = _header_icon_btn(
+            PIcons.EXPORT,
+            t("playlist_detail.btn.export_audios"),
+            self._on_export_audios,
+            visible=False,
         )
-        self._export_audio_btn.visible = False
 
+        right_actions: list[ft.Control] = []
         if self._is_manifest:
             self._play_all_btn = _primary_btn(t("playlist_detail.btn.play"), PIcons.PLAY, self._on_play_all, height=40)
             self._play_all_btn.visible = False
             self._shuffle_btn.visible = False
-            self._download_btn = _primary_btn(t("playlist_detail.btn.download_playlist"), PIcons.DOWNLOAD_SIMPLE, self._on_download, height=40)
-            self._download_btn.disabled = True
-            self._create_btn = _ghost_btn(
-                t("playlist_detail.btn.create_playlist"), PIcons.PLAYLIST,
-                lambda e: self._on_create_playlist(), height=40,
+            self._download_btn = _header_icon_btn(
+                PIcons.DOWNLOAD_SIMPLE,
+                t("playlist_detail.btn.download_playlist"),
+                self._on_download,
+                disabled=True,
             )
-            self._create_btn.disabled = True
-            actions = [
-                self._play_all_btn,
-                self._shuffle_btn,
+            self._create_btn = _header_icon_btn(
+                PIcons.PLAYLIST,
+                t("playlist_detail.btn.create_playlist"),
+                lambda _e: self._on_create_playlist(),
+                disabled=True,
+            )
+            right_actions = [
                 self._download_btn,
                 self._export_audio_btn,
                 self._select_mode_btn,
                 self._create_btn,
             ]
             if on_remove is not None:
-                actions.append(
-                    _ghost_btn(t("playlist_detail.btn.remove_from_library"), PIcons.TRASH, lambda e: on_remove(), height=40)
+                right_actions.append(
+                    _header_icon_btn(
+                        PIcons.TRASH,
+                        t("playlist_detail.btn.remove_from_library"),
+                        lambda _e: on_remove(),
+                    )
                 )
         elif self._is_local:
             self._play_all_btn = _primary_btn(t("playlist_detail.btn.play"), PIcons.PLAY, self._on_play_all, height=40)
             self._play_all_btn.disabled = True
-            self._create_btn = _ghost_btn(
-                t("playlist_detail.btn.create_playlist"), PIcons.PLAYLIST,
-                lambda e: self._on_create_playlist(), height=40,
+            self._create_btn = _header_icon_btn(
+                PIcons.PLAYLIST,
+                t("playlist_detail.btn.create_playlist"),
+                lambda _e: self._on_create_playlist(),
+                disabled=True,
             )
-            self._create_btn.disabled = True
-            actions = [
-                self._play_all_btn,
-                self._shuffle_btn,
+            right_actions = [
                 self._export_audio_btn,
                 self._select_mode_btn,
                 self._create_btn,
-                _ghost_btn(t("playlist_detail.btn.open_folder"), PIcons.FOLDER_OPEN, lambda e: self._open_folder(), height=40),
-                _ghost_btn(t("playlist_detail.btn.remove_from_library"), PIcons.TRASH, lambda e: on_remove() if on_remove else None, height=40),
+                _header_icon_btn(
+                    PIcons.FOLDER_OPEN,
+                    t("playlist_detail.btn.open_folder"),
+                    lambda _e: self._open_folder(),
+                ),
             ]
+            if on_remove is not None:
+                right_actions.append(
+                    _header_icon_btn(
+                        PIcons.TRASH,
+                        t("playlist_detail.btn.remove_from_library"),
+                        lambda _e: on_remove(),
+                    )
+                )
             self._download_btn = None
         else:
             self._create_btn = None
             self._play_all_btn = _primary_btn(t("playlist_detail.btn.play"), PIcons.PLAY, self._on_play_all, height=40)
             self._play_all_btn.visible = False
             self._shuffle_btn.visible = False
-            self._download_btn = _primary_btn(t("playlist_detail.btn.download_playlist"), PIcons.DOWNLOAD_SIMPLE, self._on_download, height=40)
-            self._download_btn.disabled = True
-            actions = [
-                self._play_all_btn,
-                self._shuffle_btn,
+            self._download_btn = _header_icon_btn(
+                PIcons.DOWNLOAD_SIMPLE,
+                t("playlist_detail.btn.download_playlist"),
+                self._on_download,
+                disabled=True,
+            )
+            right_actions = [
                 self._download_btn,
                 self._export_audio_btn,
                 self._select_mode_btn,
             ]
-        if summary.external_url:
-            actions.append(self._open_btn)
-        actions_row = ft.Row(controls=actions, spacing=SPACE_2, wrap=True)
+
+        left_actions = ft.Row(
+            controls=[self._play_all_btn, self._shuffle_btn],
+            spacing=SPACE_2,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            tight=True,
+        )
+        right_actions_row = ft.Row(
+            controls=right_actions,
+            spacing=SPACE_2,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            tight=True,
+        )
+        actions_row = ft.Row(
+            controls=[left_actions, right_actions_row],
+            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            spacing=SPACE_2,
+        )
+        top_kicker_row = ft.Row(
+            controls=[header_kicker, self._open_btn],
+            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        )
 
         header = ft.Container(
             bgcolor=BG_SURFACE,
-            border=ft.Border.all(0.8, BORDER_MUTED),
+            border=ft.Border.all(1, BORDER_MUTED),
             border_radius=RADIUS_SM,
             padding=ft.Padding.all(14),
             content=ft.Row(
                 controls=[
                     cover_box,
                     ft.Column(
-                        controls=[header_kicker, self._title, self._count, self._desc, actions_row],
+                        controls=[top_kicker_row, self._title, self._count, self._desc, actions_row],
                         spacing=SPACE_1,
                         expand=True,
                         alignment=ft.MainAxisAlignment.CENTER,
@@ -1271,8 +1370,18 @@ class PlaylistDetailView(ft.Container):
             row = self._row_containers.get(tid)
             if row is not None:
                 self._apply_row_visual_state(row, selected=is_sel)
+                safe_update(row)
         self._batch_bar.visible = target
         self._header_chk_spacer.visible = target
+        if hasattr(self, "_select_mode_btn"):
+            set_icon_button_state(
+                self._select_mode_btn,
+                color=ACCENT if target else TEXT_MUTED,
+                fill=target,
+            )
+            self._select_mode_btn.bgcolor = ACCENT_HALO if target else BG_PANEL
+            self._select_mode_btn.border = ft.Border.all(1, ACCENT if target else BORDER_MUTED)
+            safe_update(self._select_mode_btn)
         self._sync_selection_ui(notify_ui=False)
         for ctrl in (self._batch_bar, self._header_chk_spacer, self._list_view):
             try:
