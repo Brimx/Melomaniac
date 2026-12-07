@@ -2,6 +2,10 @@
 
 [English](CHANGELOG.md) · **Español**
 
+## Sin publicar
+
+- **Streaming en Linux:** si FFmpeg no puede extraer el audio de un flujo con video, se intenta otra fuente de reproducción en lugar de abrir una ventana de video.
+
 ## 5.3.1 — 2026-12-04 · Runtime Python 3.14 en binarios standalone
 
 ### Empaquetado y compilación

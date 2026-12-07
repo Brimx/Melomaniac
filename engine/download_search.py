@@ -691,6 +691,10 @@ def _resolve_watch_url(
                         watch_url,
                         vcodec,
                     )
+                    if needs_remux:
+                        ffmpeg_error = "FFmpeg no pudo extraer solo el audio del flujo con vídeo"
+                        last_error = ffmpeg_error
+                        continue
 
         duration_s = float(info.get("duration") or 0.0)
         duration_ms = (

@@ -726,6 +726,20 @@ class Ola4AudioAndSettingsTest(unittest.TestCase):
         self.assertIn("FFmpeg", res_fail["error"])
         download_search.clear_stream_cache()
 
+        with (
+            mock.patch("engine.download_search.shutil.which", return_value="/usr/bin/ffmpeg"),
+            mock.patch("engine.download_search._requires_ffmpeg_remux", return_value=True),
+            mock.patch("engine.download_search.yt_dlp.YoutubeDL", _VideoOnlyYDL),
+            mock.patch("engine.download_search._load_cookie_jar", return_value=None),
+            mock.patch("engine.download_search._verify_stream_url", return_value=True),
+            mock.patch("engine.download_search._remux_audio_only", return_value=""),
+            self.assertLogs("engine.download_search", level="WARNING"),
+        ):
+            res_remux_failed = download_search.resolve_stream_info(tr, force_refresh=True)
+
+        self.assertEqual(res_remux_failed["url"], "")
+        self.assertIn("FFmpeg", res_remux_failed["error"])
+
         # En Windows/macOS sin FFmpeg (sin ventana emergente de GStreamer), itag 18 se reproduce directo.
         with (
             mock.patch("engine.download_search.shutil.which", return_value=None),
