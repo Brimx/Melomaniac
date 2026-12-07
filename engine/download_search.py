@@ -169,6 +169,9 @@ def _search_query(track: Any) -> str:
     return query or str(getattr(track, "name", "") or "")
 
 
+_TITLE_MATCH_MIN = 92
+
+
 def _accept_result(track: Any, title: str, duration_s: int, artists: list[str] | None) -> bool:
     """Exige la misma canción y grabación antes de reproducir o descargar."""
     original_title = str(getattr(track, "name", "") or "")
@@ -179,7 +182,7 @@ def _accept_result(track: Any, title: str, duration_s: int, artists: list[str] |
     if sep and original_artist and _same_artist(original_artist, prefix):
         title = song
     _, title_score, _ = _fuzzy_scores_triple(original_title, "", title, "")
-    if title_score < ARTIST_EXACT_MIN or _recording_qualifiers(title) != _recording_qualifiers(original_title):
+    if title_score < _TITLE_MATCH_MIN or _recording_qualifiers(title) != _recording_qualifiers(original_title):
         return False
     # None: el candidato ya fue validado y el extractor no declara artista.
     if artists is not None and original_artist and not any(
@@ -197,11 +200,69 @@ def _accept_result(track: Any, title: str, duration_s: int, artists: list[str] |
     return True
 
 
+_ARTIST_SPLIT_RE = re.compile(
+    r"\s*(?:,|;|&|\bfeat\.?\b|\bft\.?\b|\band\b|\bx\b|/)\s*",
+    re.IGNORECASE,
+)
+_ARTIST_SUFFIX_RE = re.compile(
+    r"(?:\s+-\s+topic|\s*vevo|\s+official|\s+oficial)$",
+    re.IGNORECASE,
+)
+_NEUTRAL_RECORDING_QUALIFIERS = frozenset({
+    "album version",
+    "original version",
+    "original mix",
+    "explicit",
+    "clean",
+    "official audio",
+    "audio",
+    "audio oficial",
+})
+
+
+def _artist_parts(raw: str) -> list[str]:
+    cleaned = _ARTIST_SUFFIX_RE.sub("", str(raw or "").strip()).strip()
+    if not cleaned:
+        return []
+    parts = [p.strip() for p in _ARTIST_SPLIT_RE.split(cleaned) if p.strip()]
+    return parts or [cleaned]
+
+
+def _artist_words(text: str) -> list[str]:
+    return re.findall(r"[a-z0-9]+", text.casefold())
+
+
 def _same_artist(original: str, candidate: str) -> bool:
-    artist = re.sub(r"(?:\s+-\s+topic|vevo)$", "", candidate.strip(), flags=re.IGNORECASE).strip()
+    artist = _ARTIST_SUFFIX_RE.sub("", candidate.strip()).strip()
     if not artist:
         return False
-    return _fuzzy_scores_triple("", original, "", artist)[2] >= ARTIST_EXACT_MIN
+    if _fuzzy_scores_triple("", original, "", artist)[2] >= ARTIST_EXACT_MIN:
+        return True
+
+    orig_words = _artist_words(original)
+    cand_words = _artist_words(artist)
+    if not orig_words or not cand_words:
+        return False
+    # Canales sin espacios (p. ej. "ImagineDragons" vs "Imagine Dragons") o
+    # separadores equivalentes ("Juan Luis Guerra & 4.40" vs "Juan Luis Guerra 4.40").
+    if "".join(orig_words) == "".join(cand_words):
+        return True
+    # Colaboraciones: "A & B" vs "A, B", lista que contiene todos los originales,
+    # o canal oficial del artista principal ("Hanumankind" para "Hanumankind & Kalmi").
+    orig_parts_list = ["".join(_artist_words(p)) for p in _artist_parts(original) if _artist_words(p)]
+    orig_parts = set(orig_parts_list)
+    cand_parts = {"".join(_artist_words(p)) for p in _artist_parts(artist) if _artist_words(p)}
+    if orig_parts and cand_parts:
+        if orig_parts == cand_parts or orig_parts.issubset(cand_parts):
+            return True
+        if len(orig_parts_list) >= 2 and cand_parts.issubset(orig_parts) and orig_parts_list[0] in cand_parts:
+            return True
+    # Variante con sufijo de banda (p. ej. "Juan Luis Guerra" vs "Juan Luis Guerra 4.40").
+    if len(orig_words) >= 2 and cand_words[: len(orig_words)] == orig_words:
+        return True
+    if len(cand_words) >= 2 and orig_words[: len(cand_words)] == cand_words:
+        return True
+    return False
 
 
 # Marcadores de video en directo o de duración anómala. Un live no tiene
@@ -236,7 +297,7 @@ _OFFICIAL_AUDIO_RE = re.compile(
 )
 _RECORDING_MARKER_RE = re.compile(
     r"\b(?:live|en vivo|cover|karaoke|tribute|parody|remix|mix|slowed|sped up|nightcore|"
-    r"version|versión|edit|edition|part|parte|instrumental|acoustic|acústic[oa]|demo|remaster(?:ed|izado)?|"
+    r"version|versión|edit|edition|part|parte|instrumental|acoustic|acústic[oa]|demo|"
     r"reaction|teaser)\b",
     re.IGNORECASE,
 )
@@ -245,7 +306,12 @@ _RECORDING_MARKER_RE = re.compile(
 def _recording_qualifiers(title: str) -> set[str]:
     """Conserva descriptores que el normalizador general borra para transferencias."""
     parts = re.split(r"[\[\]()]|\s+[-–—]\s+", title.casefold().replace("’", "'"))
-    return {" ".join(part.split()) for part in parts if _RECORDING_MARKER_RE.search(part)}
+    qualifiers: set[str] = set()
+    for part in parts:
+        norm = " ".join(part.split())
+        if norm and norm not in _NEUTRAL_RECORDING_QUALIFIERS and _RECORDING_MARKER_RE.search(norm):
+            qualifiers.add(norm)
+    return qualifiers
 
 
 def _search_ytmusic_songs(query: str, timeout_s: int) -> list[dict[str, Any]]:
@@ -653,8 +719,16 @@ def _resolve_watch_url(
         if not is_direct:
             cand_title = str(info.get("title") or getattr(track, "name", "") or "")
             cand_dur = int(info.get("duration") or 0)
-            cand_artist = str(info.get("artist") or "").strip()
-            if not _accept_result(track, cand_title, cand_dur, [cand_artist] if cand_artist else None):
+            cand_artists: list[str] = []
+            for a in (info.get("artists") or []):
+                s = str(a or "").strip()
+                if s and s not in cand_artists:
+                    cand_artists.append(s)
+            for field in ("artist", "uploader", "channel"):
+                s = str(info.get(field) or "").strip()
+                if s and s not in cand_artists:
+                    cand_artists.append(s)
+            if not _accept_result(track, cand_title, cand_dur, cand_artists or None):
                 return None, "Ningún candidato verificado coincide con la pista", True
 
         stream_url, chosen = _extract_stream_url(info, allow_video=allow_video)

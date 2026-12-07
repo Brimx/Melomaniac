@@ -274,6 +274,66 @@ class SearchCandidatesTest(unittest.TestCase):
         self.assertEqual(attempts, ["preferred", "fallback"])
         ytm.assert_called_once_with("Band Song", 5)
 
+    def test_artist_matching_accepts_collaborations_band_suffix_and_compact_channel(self) -> None:
+        # Colaboraciones "&" vs "," y canal oficial del artista principal
+        big_dawgs = Track(id="t1", name="Big Dawgs", artist="Hanumankind & Kalmi", album="",
+                          duration="3:10", img_url="", platform="Apple Music", duration_ms=190000)
+        self.assertTrue(download_search._entry_matches_track(
+            big_dawgs, {"title": "Big Dawgs", "artists": ["Hanumankind", "Kalmi"], "duration": 191},
+        ))
+        self.assertTrue(download_search._entry_matches_track(
+            big_dawgs, {"title": "Big Dawgs", "channel": "Hanumankind", "duration": 191},
+        ))
+        self.assertFalse(download_search._entry_matches_track(
+            big_dawgs, {"title": "Big Dawgs", "channel": "Pizza Music", "duration": 191},
+        ))
+
+        still_hot = Track(id="t2", name="Still Hot", artist="Nic D & Connor Price", album="",
+                          duration="2:11", img_url="", platform="Apple Music", duration_ms=131000)
+        self.assertTrue(download_search._entry_matches_track(
+            still_hot, {"title": "Still Hot", "artists": ["Nic D", "Connor Price"], "duration": 131},
+        ))
+
+        # Sufijo de banda ("Juan Luis Guerra" vs "Juan Luis Guerra 4.40")
+        jlg = Track(id="t3", name="A Pedir Su Mano", artist="Juan Luis Guerra", album="",
+                    duration="4:54", img_url="", platform="Apple Music", duration_ms=294000)
+        self.assertTrue(download_search._entry_matches_track(
+            jlg, {"title": "A Pedir Su Mano", "artists": ["Juan Luis Guerra 4.40"], "duration": 296},
+        ))
+        self.assertFalse(download_search._entry_matches_track(
+            jlg, {"title": "A Pedir Su Mano", "artists": ["Hugo Liscano", "Javier Galué"], "duration": 296},
+        ))
+
+        # Canal sin espacios ("Imagine Dragons" vs "ImagineDragons")
+        sharks = Track(id="t4", name="Sharks", artist="Imagine Dragons", album="",
+                       duration="3:10", img_url="", platform="Apple Music", duration_ms=190000)
+        self.assertTrue(download_search._entry_matches_track(
+            sharks, {"title": "Sharks", "channel": "ImagineDragons", "duration": 191},
+        ))
+
+        # "(Album Version)" es grabación estándar de estudio, no versión alterna
+        qotsa = Track(id="t5", name="God Is In The Radio", artist="Queens of the Stone Age", album="",
+                      duration="6:04", img_url="", platform="Apple Music", duration_ms=364000)
+        self.assertTrue(download_search._accept_result(
+            qotsa, "God Is In The Radio (Album Version)", 365, ["Queens Of The Stone Age"],
+        ))
+
+        # Varianzas menores de título (remaster, acentos/apóstrofos) sí pasan;
+        # otros títulos parecidos ("Sharks" vs "Shark", "Aerodynamic" vs "Aerodynamite") no.
+        queen = Track(id="t6", name="Bohemian Rhapsody", artist="Queen", album="",
+                      duration="5:55", img_url="", platform="Spotify", duration_ms=355000)
+        self.assertTrue(download_search._accept_result(
+            queen, "Bohemian Rhapsody (Remastered 2011)", 355, ["Queen"],
+        ))
+        accents = Track(id="t7", name="A Dónde se Fue", artist="Canserbero", album="",
+                        duration="3:50", img_url="", platform="Spotify", duration_ms=230000)
+        self.assertTrue(download_search._accept_result(
+            accents, "A Donde Se Fue", 230, ["Canserbero"],
+        ))
+        self.assertFalse(download_search._accept_result(
+            sharks, "Shark", 190, ["Imagine Dragons"],
+        ))
+
 
 class CrossDownloadManifestTest(unittest.TestCase):
     def test_write_download_manifest_clears_external_source_path(self) -> None:
