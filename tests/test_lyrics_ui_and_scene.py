@@ -182,13 +182,14 @@ class TestLyricsPaneAndSync(unittest.TestCase):
         self.assertEqual(pane._status, "synced")
         self.assertEqual(len(pane._line_controls), 4)
 
-        # Posición 5200 ms -> línea índice 1 activa (opacity 1.0)
+        # Posición 5200 ms -> línea índice 1 activa (1.0), pasada con fade out (0.28),
+        # próximas legibles (0.58, 0.38).
         pane.sync_position(5200, force=True)
         self.assertEqual(pane._active_idx, 1)
         self.assertAlmostEqual(pane._line_controls[1][0].opacity, 1.0)
-        self.assertAlmostEqual(pane._line_controls[0][0].opacity, 0.55)
-        self.assertAlmostEqual(pane._line_controls[2][0].opacity, 0.55)
-        self.assertAlmostEqual(pane._line_controls[3][0].opacity, 0.34)
+        self.assertAlmostEqual(pane._line_controls[0][0].opacity, 0.28)
+        self.assertAlmostEqual(pane._line_controls[2][0].opacity, 0.58)
+        self.assertAlmostEqual(pane._line_controls[3][0].opacity, 0.38)
 
         # Clic en la tercera línea busca al timestamp exacto
         pane._line_controls[2][0].on_click(None)
@@ -468,37 +469,54 @@ class TestAmbientExtractionAndNowPlayingScene(unittest.TestCase):
                     self.assertEqual(scene._right_col.width, rw, label)
                     self.assertEqual(scene._right_col.expand, re_, label)
                     self.assertEqual(
-                        scene._panel_back_btn.visible, bool(show and width < t), label
+                        scene._compact_header.visible, bool(show and width < t), label
                     )
+                    self.assertEqual(scene._left_col.max_width, _LEFT_COL_W, label)
 
-                # La flecha del panel devuelve al cover cuando el panel tapa todo
+                # Comportamiento toggle estilo Apple Music (dos botones en el dock inferior)
                 scene._scene_w = t - 200
-                scene._show_right_setting = True
+                scene._show_right_setting = False
                 scene._apply_right_panel()
-                self.assertFalse(scene._left_col.visible)
-                self.assertTrue(scene._panel_back_btn.visible)
-                scene._panel_back_btn.on_click(None)
-                self.assertFalse(scene._show_right_setting)
                 self.assertTrue(scene._left_col.visible)
                 self.assertFalse(scene._right_col.visible)
-                self.assertFalse(scene._panel_back_btn.visible)
-                # Solo el panel activo queda visible, también en una columna
-                scene._scene_w = t - 200
-                scene._show_right_setting = True
-                scene._apply_right_panel()
-                scene.set_tab(_TAB_LETRA)
+
+                # Pulsar Letra abre el panel en Letra y muestra la mini-cabecera compacta
+                scene._lyrics_mode_btn.on_click(None)
+                self.assertTrue(scene._show_right_setting)
+                self.assertEqual(scene.active_tab, _TAB_LETRA)
+                self.assertFalse(scene._left_col.visible)
+                self.assertTrue(scene._right_col.visible)
+                self.assertTrue(scene._compact_header.visible)
                 self.assertTrue(scene._letra_view.visible)
                 self.assertFalse(scene._cola_view.visible)
-                scene.set_tab(_TAB_COLA)
+
+                # Pulsar Cola cambia directamente a Cola sin cerrar el panel
+                scene._queue_mode_btn.on_click(None)
+                self.assertTrue(scene._show_right_setting)
+                self.assertEqual(scene.active_tab, _TAB_COLA)
                 self.assertFalse(scene._letra_view.visible)
                 self.assertTrue(scene._cola_view.visible)
 
-                # Con movimiento reducido no se anima el despliegue
+                # Volver a pulsar Cola (el botón activo) cierra el panel y devuelve al reproductor
+                scene._queue_mode_btn.on_click(None)
+                self.assertFalse(scene._show_right_setting)
+                self.assertTrue(scene._left_col.visible)
+                self.assertFalse(scene._right_col.visible)
+                self.assertFalse(scene._compact_header.visible)
+
+                # Con movimiento reducido no se anima el despliegue ni el cambio de portada
                 scene._reduce_motion_setting = True
                 scene._scene_w = t + 200
+                scene._show_right_setting = True
                 scene._apply_right_panel()
-                self.assertIsNone(scene._right_col.animate_size)
+                self.assertIsNone(scene._right_col.animate)
                 self.assertEqual(scene._right_col.width, _RIGHT_COL_W)
+
+                # Cola larga: mantiene ventana acotada sin botón «Mostrar más»
+                long_tracks = [_make_playable(i) for i in range(nps.QUEUE_RENDER_WINDOW + 15)]
+                bar.queue.set_tracks(long_tracks, start_index=0)
+                scene.toggle_panel(_TAB_COLA) if scene.active_tab != _TAB_COLA else scene.refresh()
+                self.assertEqual(len(scene._queue_list.controls), nps.QUEUE_RENDER_WINDOW)
 
                 # El observador ignora anchos nulos o cambios menores a 4 px
                 stable = scene._scene_w
@@ -561,6 +579,104 @@ class TestAmbientExtractionAndNowPlayingScene(unittest.TestCase):
 
                 bar.release()
                 self.assertFalse(bar._disc_peek._should_spin)
+
+
+class TestSpectrumRepeatAndQueueEnhancements(unittest.TestCase):
+    def test_compute_spectrum_from_pcm_and_resample(self) -> None:
+        from array import array
+        import math
+        from engine.audio_spectrum import compute_spectrum_from_pcm
+
+        # Genera 0.5 s de onda sinusoidal de 440 Hz a 8000 Hz
+        sr = 8000
+        pcm = array("h", (int(20000 * math.sin(2.0 * math.pi * 440.0 * i / sr)) for i in range(sr // 2)))
+        spec = compute_spectrum_from_pcm(pcm.tobytes(), sample_rate=sr, bands=16, fps=12)
+        self.assertIsNotNone(spec)
+        self.assertGreaterEqual(len(spec.frames), 4)
+        bars = spec.sample_at(200, 10)
+        self.assertIsNotNone(bars)
+        self.assertEqual(len(bars), 10)
+        self.assertGreater(max(bars), 0.7)
+
+    def test_repeat_button_preserves_accent_on_hover_and_shows_dot(self) -> None:
+        from core.playback import RepeatMode
+        from ui.theme.icons import PIcons
+        from ui.theme.tokens import ACCENT, TEXT_MUTED
+
+        with tempfile.TemporaryDirectory() as tmp:
+            settings_path = Path(tmp) / "settings.json"
+            with (
+                mock.patch.object(settings_store, "SETTINGS_JSON", settings_path),
+                mock.patch.object(settings_store, "ensure_config_dir", lambda: None),
+            ):
+                page = _FakePage()
+                bar = PlayerBar(page)
+                self.assertEqual(bar._lyrics_btn.icon_text.value, PIcons.QUOTES)
+
+                bar.queue.repeat = RepeatMode.ALL
+                bar._sync_ui()
+                self.assertEqual(bar._repeat_btn.icon_text.color, ACCENT)
+                self.assertEqual(bar._repeat_btn._base_icon_color, ACCENT)
+                self.assertTrue(bar._repeat_dot.visible)
+
+                bar.queue.repeat = RepeatMode.ONE
+                bar._sync_ui()
+                self.assertEqual(bar._repeat_btn.icon_text.value, PIcons.REPEAT_ONCE)
+                self.assertEqual(bar._repeat_btn._base_icon_color, ACCENT)
+                self.assertTrue(bar._repeat_dot.visible)
+
+                bar.queue.repeat = RepeatMode.OFF
+                bar._sync_ui()
+                self.assertEqual(bar._repeat_btn._base_icon_color, TEXT_MUTED)
+                self.assertFalse(bar._repeat_dot.visible)
+
+                bar.release()
+
+    def test_persist_playback_state_keeps_more_than_50_tracks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            settings_path = Path(tmp) / "settings.json"
+            saved_payloads: list[dict] = []
+            tracks = []
+            from dataclasses import replace
+
+            for idx in range(75):
+                p = Path(tmp) / f"song_{idx}.mp3"
+                p.touch()
+                it = _make_playable(idx)
+                it.track.source_path = str(p)
+                tracks.append(replace(it, path=str(p)))
+
+            with (
+                mock.patch.object(settings_store, "SETTINGS_JSON", settings_path),
+                mock.patch.object(settings_store, "ensure_config_dir", lambda: None),
+                mock.patch.object(settings_store, "set_last_playback", side_effect=saved_payloads.append),
+            ):
+                bar = PlayerBar(_FakePage())
+                bar.queue.set_tracks(tracks, start_index=0)
+                bar._persist_playback_state(sync=True)
+                self.assertEqual(len(saved_payloads), 1)
+                self.assertEqual(len(saved_payloads[0]["queue_items"]), 75)
+                bar.release()
+
+    def test_queue_row_has_context_menu_and_compact_height(self) -> None:
+        from ui.player.player_queue import QUEUE_ROW_H, build_queue_row
+
+        bar = SimpleNamespace(
+            queue=PlayQueue([_make_playable(1), _make_playable(2)]),
+            select_queue_index=lambda _i: None,
+            remove_queue_index=lambda _i: None,
+            move_queue_item=lambda _a, _b: None,
+            play_queue_item_next=lambda _i: None,
+            toggle_favorite_for_item=lambda _it: None,
+            is_item_favorite=lambda _it: False,
+            open_metadata_editor_for_item=lambda _it: None,
+            _on_add_to_playlist=lambda _tr: None,
+            _page_ref=_FakePage(),
+        )
+        row = build_queue_row(0, bar.queue.ordered_tracks()[0], True, bar, key_prefix="t1")
+        self.assertEqual(row.height, QUEUE_ROW_H)
+        self.assertIsInstance(row.content, ft.GestureDetector)
+        self.assertIsNotNone(row.content.on_secondary_tap_down)
 
 
 if __name__ == "__main__":

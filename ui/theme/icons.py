@@ -36,6 +36,7 @@ class PIcons:
     EQUALIZER = "\uebbc"  # equalizer
     WAVEFORM = "\ue802"  # waveform
     QUEUE = "\ue6ac"  # queue
+    QUOTES = "\ue660"  # quotes (letra / lyrics)
     DISC = "\ue564"  # disc
     MUSIC_NOTE = "\ue33c"  # music-note
     MUSIC_NOTES = "\ue340"  # music-notes
@@ -246,7 +247,9 @@ def app_icon_button(
             is_h = e.data == "true" or e.data is True
             if hover_scale != 1.0:
                 btn.scale = hover_scale if is_h else 1.0
-            text_ctrl.color = target_hover_color if is_h else base_color
+            cur_base = getattr(btn, "_base_icon_color", base_color)
+            cur_hover = getattr(btn, "_hover_icon_color", target_hover_color)
+            text_ctrl.color = cur_hover if is_h else cur_base
             if hover_bgcolor is not None:
                 btn.bgcolor = target_hover_bg if is_h else base_bg
             if hover_border is not None:
@@ -280,4 +283,25 @@ def app_icon_button(
     )
     # Guarda referencia al texto interno para mutaciones dinámicas de icono/color
     btn.icon_text = text_ctrl  # type: ignore[attr-defined]
+    btn._base_icon_color = base_color  # type: ignore[attr-defined]
+    btn._hover_icon_color = target_hover_color  # type: ignore[attr-defined]
     return btn
+
+
+def set_icon_button_state(
+    btn: ft.Container,
+    *,
+    color: str,
+    fill: bool = False,
+    glyph: Optional[str] = None,
+    hover_color: Optional[str] = None,
+) -> None:
+    """Actualiza icono/color de un ``app_icon_button`` preservándolo al salir del hover."""
+    text_ctrl = getattr(btn, "icon_text", None)
+    if text_ctrl is not None:
+        if glyph is not None:
+            text_ctrl.value = glyph
+        text_ctrl.font_family = _resolve_font_family(fill=fill)
+        text_ctrl.color = color
+    btn._base_icon_color = color  # type: ignore[attr-defined]
+    btn._hover_icon_color = hover_color or (color if color != TEXT_MUTED else TEXT_PRIMARY)  # type: ignore[attr-defined]

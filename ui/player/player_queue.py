@@ -28,10 +28,11 @@ from ui.theme.fonts import (
     FONT_TEXT, font_family_for, mono_family,
 )
 from ui.theme.icons import PIcons, app_icon, app_icon_button
-from ui.components.song_row import ITEM_H, _thumb_content_for
+from ui.components.context_menu import ContextMenuAction, wrap_with_context_menu
+from ui.components.song_row import _thumb_content_for
 from ui.theme.tokens import (
     ACCENT, ACCENT_HALO, BG_PANEL, BG_SURFACE, BORDER_MUTED,
-    CHIP_BG, DECOR_LINE, FS_META, MOTION_ENTER_MS, MOTION_HOVER_MS,
+    DECOR_LINE, FS_META, MOTION_ENTER_MS, MOTION_HOVER_MS,
     MOTION_PANEL_MS, PLAYER_QUEUE_W, RADIUS_SHARP, RADIUS_SM,
     SPACE_0, SPACE_1, SPACE_2, SPACE_3, SPACE_4,
     TEXT_MUTED, TEXT_PRIMARY,
@@ -44,6 +45,7 @@ from ui.components.widgets import (
     is_mounted,
     safe_update,
     section_label,
+    selection_border,
     spawn_task,
     tab_underline,
 )
@@ -54,9 +56,10 @@ _TAB_COLA = "cola"
 _TAB_LETRA = "letra"
 _VALID_TABS = (_TAB_COLA, _TAB_LETRA)
 QUEUE_RENDER_WINDOW = 80
+QUEUE_ROW_H = 52
 _TAB_SPECS = (
     (_TAB_COLA, "player.tabs.queue", PIcons.QUEUE),
-    (_TAB_LETRA, "player.tabs.lyrics", PIcons.MUSIC_NOTES),
+    (_TAB_LETRA, "player.tabs.lyrics", PIcons.QUOTES),
 )
 _SOURCE_LABELS = {
     "local_lrc": "player.lyrics.source_local_lrc",
@@ -165,33 +168,23 @@ def build_queue_row(
             ft.ReorderableDragHandle(
                 mouse_cursor=ft.MouseCursor.GRAB,
                 content=ft.Container(
-                    width=24,
-                    height=ITEM_H - 12,
+                    width=18,
+                    height=QUEUE_ROW_H - 12,
                     alignment=ft.Alignment.CENTER,
-                    content=app_icon(PIcons.DOTS_SIX_VERTICAL, size=16, color=DECOR_LINE),
+                    content=app_icon(PIcons.DOTS_SIX_VERTICAL, size=14, color=DECOR_LINE),
                 ),
             )
         )
 
-    lead_icon = app_icon(
-        PIcons.WAVEFORM if is_current else PIcons.PLAY,
-        size=14,
-        color=ACCENT if is_current else TEXT_MUTED,
-        fill=is_current,
+    sub_text = (
+        f"{artist} · {ext_badge}"
+        if not bool(getattr(item, "is_stream", False)) and ext_badge
+        else artist
     )
-    lead_btn = ft.Container(
-        width=26,
-        height=26,
-        border_radius=RADIUS_SHARP,
-        alignment=ft.Alignment.CENTER,
-        tooltip=t("player.queue.play_track"),
-        on_click=lambda _e, pos=queue_pos: player_bar.select_queue_index(pos),
-        content=lead_icon,
-    )
-
     meta = ft.Container(
         expand=True,
         ink=True,
+        padding=ft.Padding.only(left=SPACE_1),
         on_click=lambda _e, pos=queue_pos: player_bar.select_queue_index(pos),
         content=ft.Column(
             controls=[
@@ -204,7 +197,7 @@ def build_queue_row(
                     overflow=ft.TextOverflow.ELLIPSIS,
                 ),
                 app_text(
-                    artist,
+                    sub_text,
                     size=FS_META,
                     color=TEXT_MUTED,
                     font_family=font_family_for(artist),
@@ -218,55 +211,110 @@ def build_queue_row(
     )
 
     thumb = ft.Container(
-        width=40,
-        height=40,
-        border_radius=RADIUS_SM,
+        width=36,
+        height=36,
+        border_radius=RADIUS_SHARP,
         bgcolor=BG_SURFACE,
         clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
-        content=_thumb_content_for(tr.img_url, box=40, icon_size=16),
+        on_click=lambda _e, pos=queue_pos: player_bar.select_queue_index(pos),
+        content=_thumb_content_for(tr.img_url, box=36, icon_size=15),
     )
 
-    row_controls: list[ft.Control] = [*leading_controls, lead_btn, thumb, meta]
-    if not bool(getattr(item, "is_stream", False)):
-        fmt_chip = ft.Container(
-            bgcolor=CHIP_BG,
-            border=ft.Border.all(0.6, BORDER_MUTED),
-            border_radius=RADIUS_SHARP,
-            padding=ft.Padding.symmetric(horizontal=6, vertical=2),
-            tooltip=item.stream_tooltip,
-            content=app_text(
-                ext_badge,
-                size=FS_META,
-                color=TEXT_MUTED,
-                font_family=mono_family("medium"),
-            ),
-        )
-        row_controls.append(fmt_chip)
+    row_controls: list[ft.Control] = [*leading_controls, thumb, meta]
 
     remove_btn = app_icon_button(
         PIcons.X,
-        size=14,
+        size=13,
         icon_color=DECOR_LINE,
         hover_color_icon=ACCENT,
         tooltip=t("player.queue.remove_track"),
         on_click=lambda _e, pos=queue_pos: player_bar.remove_queue_index(pos),
-        width=24,
-        height=24,
+        width=22,
+        height=22,
     )
     row_controls.append(remove_btn)
 
+    def _build_menu_actions() -> list[ContextMenuAction]:
+        actions: list[ContextMenuAction] = []
+        total = len(getattr(getattr(player_bar, "queue", None), "order", []) or [])
+        if not is_current and hasattr(player_bar, "play_queue_item_next"):
+            actions.append(
+                ContextMenuAction(
+                    label=t("player.queue.menu_play_next"),
+                    icon=PIcons.QUEUE,
+                    on_click=lambda pos=queue_pos: player_bar.play_queue_item_next(pos),
+                )
+            )
+        if reorderable and queue_pos > 0:
+            actions.append(
+                ContextMenuAction(
+                    label=t("player.queue.menu_move_up"),
+                    icon=PIcons.ARROW_UP,
+                    on_click=lambda pos=queue_pos: player_bar.move_queue_item(pos, pos - 1),
+                )
+            )
+        if reorderable and queue_pos < total - 1:
+            actions.append(
+                ContextMenuAction(
+                    label=t("player.queue.menu_move_down"),
+                    icon=PIcons.ARROW_DOWN,
+                    on_click=lambda pos=queue_pos: player_bar.move_queue_item(pos, pos + 1),
+                )
+            )
+        if callable(getattr(player_bar, "_on_add_to_playlist", None)):
+            actions.append(
+                ContextMenuAction(
+                    label=t("manage.catalog.add_to_playlist"),
+                    icon=PIcons.PLUS,
+                    on_click=lambda track=tr: player_bar.open_add_to_playlist(track),
+                    divider_before=bool(actions),
+                )
+            )
+        if hasattr(player_bar, "toggle_favorite_for_item"):
+            is_fav = bool(
+                getattr(player_bar, "is_item_favorite", lambda _it: False)(item)
+            )
+            actions.append(
+                ContextMenuAction(
+                    label=(
+                        t("player.bar.favorite_remove")
+                        if is_fav
+                        else t("player.bar.favorite_add")
+                    ),
+                    icon=PIcons.HEART,
+                    on_click=lambda it=item: player_bar.toggle_favorite_for_item(it),
+                )
+            )
+        if (
+            not bool(getattr(item, "is_stream", False))
+            and item.path
+            and hasattr(player_bar, "open_metadata_editor_for_item")
+        ):
+            actions.append(
+                ContextMenuAction(
+                    label=t("playlist_detail.menu.edit_metadata"),
+                    icon=PIcons.PENCIL_SIMPLE,
+                    on_click=lambda it=item: player_bar.open_metadata_editor_for_item(it),
+                )
+            )
+        return actions
+
+    inner_row = ft.Row(
+        controls=row_controls,
+        spacing=SPACE_1,
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+    )
     row = ft.Container(
         key=stable_key,
-        height=ITEM_H,
-        bgcolor=ACCENT_HALO if is_current else BG_SURFACE,
-        border=ft.Border.all(0.6, ACCENT if is_current else BORDER_MUTED),
-        border_radius=RADIUS_SHARP,
-        padding=ft.Padding.symmetric(horizontal=6, vertical=4),
-        margin=ft.Margin.only(bottom=4),
-        content=ft.Row(
-            controls=row_controls,
-            spacing=SPACE_2,
-            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        height=QUEUE_ROW_H,
+        bgcolor=ACCENT_HALO if is_current else ft.Colors.TRANSPARENT,
+        border=selection_border(is_current),
+        padding=ft.Padding.symmetric(horizontal=SPACE_1, vertical=SPACE_1),
+        content=wrap_with_context_menu(
+            inner_row,
+            _build_menu_actions,
+            title=title,
+            get_page=lambda: getattr(player_bar, "_page_ref", None),
         ),
     )
     row._isolated = True
@@ -649,11 +697,17 @@ class LyricsPane(ft.Container):
         self._row_gen += 1
         self._row_key_prefix = f"lyr{self._row_gen}"
         size = 24 if self._large else 15
-        pad_v = 96 if self._large else 44
+        pad_top = 140 if self._large else 64
+        pad_bottom = 260 if self._large else 120
         reduce = _is_reduce_motion()
         seek_fn = getattr(self.player_bar, "seek_to", None)
 
-        controls: list[ft.Control] = [ft.Container(height=pad_v)]
+        controls: list[ft.Control] = [
+            ft.Container(
+                key=ft.ScrollKey(f"{self._row_key_prefix}_top"),
+                height=pad_top,
+            )
+        ]
         for idx, line in enumerate(lines):
             text = str(getattr(line, "text", "") or "").strip() or "♪"
             time_ms = int(getattr(line, "time_ms", 0) or 0)
@@ -666,7 +720,7 @@ class LyricsPane(ft.Container):
             row = ft.Container(
                 key=ft.ScrollKey(f"{self._row_key_prefix}_{idx}"),
                 opacity=0.35,
-                animate_opacity=None if reduce else ft.Animation(MOTION_ENTER_MS, ft.AnimationCurve.EASE_OUT),
+                animate_opacity=None if reduce else ft.Animation(MOTION_PANEL_MS, ft.AnimationCurve.EASE_OUT),
                 padding=ft.Padding.symmetric(horizontal=6, vertical=4 if self._large else 2),
                 border_radius=RADIUS_SHARP,
                 ink=callable(seek_fn),
@@ -675,7 +729,7 @@ class LyricsPane(ft.Container):
             )
             self._line_controls.append((row, txt, text, time_ms))
             controls.append(row)
-        controls.append(ft.Container(height=pad_v))
+        controls.append(ft.Container(height=pad_bottom))
 
         self._scroll_col.controls = controls
         self._scroll_col.visible = True
@@ -708,21 +762,27 @@ class LyricsPane(ft.Container):
                 txt.color = TEXT_MUTED
                 txt.font_family = font_family_for(raw_text)
                 continue
-            dist = abs(i - idx)
-            if dist == 0:
+            delta = i - idx
+            if delta == 0:
                 row.opacity = 1.0
                 txt.color = TEXT_PRIMARY
                 txt.font_family = font_family_for(raw_text, "bold")
-            elif dist == 1:
-                row.opacity = 0.55
+            elif delta < 0:
+                # Líneas ya pasadas: fade out progresivo.
+                past = -delta
+                row.opacity = 0.28 if past == 1 else (0.14 if past == 2 else 0.06)
+                txt.color = TEXT_MUTED
+                txt.font_family = font_family_for(raw_text)
+            elif delta == 1:
+                row.opacity = 0.58
                 txt.color = TEXT_PRIMARY
                 txt.font_family = font_family_for(raw_text)
-            elif dist == 2:
-                row.opacity = 0.34
+            elif delta == 2:
+                row.opacity = 0.38
                 txt.color = TEXT_MUTED
                 txt.font_family = font_family_for(raw_text)
             else:
-                row.opacity = 0.22
+                row.opacity = 0.24
                 txt.color = TEXT_MUTED
                 txt.font_family = font_family_for(raw_text)
 
@@ -730,9 +790,17 @@ class LyricsPane(ft.Container):
 
         if 0 <= idx < len(self._line_controls) and self._actively_visible and is_mounted(self._scroll_col):
             dur = 0 if (force or _is_reduce_motion()) else MOTION_PANEL_MS
+            # Alinea 1-2 líneas antes para ubicar el verso activo a ~1/4 desde arriba
+            # (zona 3/4) en lugar de pegarlo al borde superior.
+            lead = 2 if self._large else 1
+            target_key = (
+                f"{self._row_key_prefix}_{idx - lead}"
+                if idx >= lead
+                else f"{self._row_key_prefix}_top"
+            )
             try:
                 coro = self._scroll_col.scroll_to(
-                    scroll_key=f"{self._row_key_prefix}_{idx}",
+                    scroll_key=target_key,
                     duration=dur,
                     curve=ft.AnimationCurve.EASE_IN_OUT,
                 )
@@ -863,18 +931,6 @@ class PlayerQueuePanel(ft.Container):
         self._queue_dirty: bool = True
         self._last_queue_sig: Any = None
         self._last_queue_base_sig: Any = None
-        self._render_limit: int = QUEUE_RENDER_WINDOW
-
-        self._now_playing_slot = ft.Container()
-        self._now_playing_wrap = ft.Column(
-            controls=[
-                section_label(t("player.queue.section_now_playing")),
-                self._now_playing_slot,
-            ],
-            spacing=SPACE_1,
-            tight=True,
-            visible=False,
-        )
 
         self._section_toggle = app_segmented_toggle(
             [
@@ -892,7 +948,7 @@ class PlayerQueuePanel(ft.Container):
         )
 
         self._list_view = ft.ReorderableListView(
-            item_extent=ITEM_H,
+            item_extent=QUEUE_ROW_H,
             build_controls_on_demand=True,
             show_default_drag_handles=False,
             on_reorder=self._on_reorder,
@@ -901,7 +957,7 @@ class PlayerQueuePanel(ft.Container):
         )
 
         self._history_list = ft.ListView(
-            item_extent=ITEM_H,
+            item_extent=QUEUE_ROW_H,
             expand=True,
             padding=ft.Padding.symmetric(horizontal=SPACE_1, vertical=SPACE_1),
             visible=False,
@@ -932,19 +988,6 @@ class PlayerQueuePanel(ft.Container):
             ),
         )
 
-        self._show_more_btn = _ghost_btn(
-            "",
-            PIcons.CARET_DOWN,
-            self._on_show_more,
-            height=30,
-        )
-        self._show_more_wrap = ft.Container(
-            content=self._show_more_btn,
-            alignment=ft.Alignment.CENTER,
-            padding=ft.Padding.only(top=SPACE_1),
-            visible=False,
-        )
-
         self._cola_view = ft.Column(
             controls=[
                 ft.Row(
@@ -961,7 +1004,6 @@ class PlayerQueuePanel(ft.Container):
                     ],
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
-                self._now_playing_wrap,
                 self._section_toggle_wrap,
                 ft.Stack(
                     controls=[
@@ -973,7 +1015,6 @@ class PlayerQueuePanel(ft.Container):
                     expand=True,
                     fit=ft.StackFit.EXPAND,
                 ),
-                self._show_more_wrap,
             ],
             spacing=SPACE_2,
             expand=True,
@@ -1120,27 +1161,8 @@ class PlayerQueuePanel(ft.Container):
 
     def _on_queue_section_change(self, e) -> None:
         self._queue_section = str(getattr(e.control, "value", "up_next") or "up_next")
-        self._render_limit = QUEUE_RENDER_WINDOW
         self._queue_dirty = True
         self.refresh()
-
-    def _on_show_more(self, _e=None) -> None:
-        self._render_limit += QUEUE_RENDER_WINDOW
-        self._queue_dirty = True
-        self.refresh()
-
-    def _set_show_more_label(self, remaining: int) -> None:
-        if remaining <= 0:
-            self._show_more_wrap.visible = False
-            return
-        label = t("player.queue.show_more", n=remaining)
-        content = getattr(self._show_more_btn, "content", None)
-        controls = getattr(content, "controls", None)
-        if isinstance(controls, list) and len(controls) >= 2 and hasattr(controls[1], "value"):
-            controls[1].value = label
-        elif hasattr(content, "value"):
-            content.value = label
-        self._show_more_wrap.visible = True
 
     def _on_reorder(self, e: ft.OnReorderEvent) -> None:
         old_idx = getattr(e, "old_index", None)
@@ -1179,9 +1201,8 @@ class PlayerQueuePanel(ft.Container):
         base_sig = (tuple(id(pt) for pt in items), cur_pos)
         if base_sig != self._last_queue_base_sig:
             self._last_queue_base_sig = base_sig
-            self._render_limit = QUEUE_RENDER_WINDOW
 
-        queue_sig = (base_sig, self._queue_section, self._render_limit)
+        queue_sig = (base_sig, self._queue_section)
         if not self._queue_dirty and queue_sig == self._last_queue_sig:
             return
         self._queue_dirty = False
@@ -1196,25 +1217,18 @@ class PlayerQueuePanel(ft.Container):
 
         if not items:
             self._up_next_offset = 0
-            self._now_playing_slot.content = None
-            self._now_playing_wrap.visible = False
             self._section_toggle_wrap.visible = False
             self._list_view.controls = []
             self._history_list.controls = []
             self._list_view.visible = False
             self._history_list.visible = False
             self._section_empty_box.visible = False
-            self._show_more_wrap.visible = False
             self._empty_box.visible = True
         else:
             self._row_gen += 1
             gen_prefix = f"p{self._row_gen}"
             self._empty_box.visible = False
             if cur is not None and cur_pos >= 0:
-                self._now_playing_slot.content = self._build_row(
-                    cur_pos, cur, True, reorderable=False, key_prefix=f"{gen_prefix}_cur"
-                )
-                self._now_playing_wrap.visible = True
                 self._section_toggle_wrap.visible = True
                 self._up_next_offset = cur_pos + 1
                 up_next = [
@@ -1226,19 +1240,16 @@ class PlayerQueuePanel(ft.Container):
                     for idx in range(cur_pos - 1, -1, -1)
                 ]
             else:
-                self._now_playing_slot.content = None
-                self._now_playing_wrap.visible = False
                 self._section_toggle_wrap.visible = False
                 self._up_next_offset = 0
                 up_next = list(enumerate(items))
                 history = []
 
             show_history = self._queue_section == "history" and self._section_toggle_wrap.visible
-            limit = max(QUEUE_RENDER_WINDOW, int(self._render_limit))
             if show_history:
                 self._list_view.controls = []
                 self._list_view.visible = False
-                visible_hist = history[:limit]
+                visible_hist = history[:QUEUE_RENDER_WINDOW]
                 history_rows: list[ft.Control] = []
                 for idx, pt in visible_hist:
                     row = self._build_row(
@@ -1250,11 +1261,10 @@ class PlayerQueuePanel(ft.Container):
                 self._history_list.visible = bool(history_rows)
                 self._section_empty_txt.value = t("player.queue.empty_history")
                 self._section_empty_box.visible = not history_rows
-                self._set_show_more_label(len(history) - len(visible_hist))
             else:
                 self._history_list.controls = []
                 self._history_list.visible = False
-                visible_next = up_next[:limit]
+                visible_next = up_next[:QUEUE_RENDER_WINDOW]
                 self._list_view.controls = [
                     self._build_row(
                         idx, pt, False, reorderable=True, key_prefix=f"{gen_prefix}_n"
@@ -1264,7 +1274,6 @@ class PlayerQueuePanel(ft.Container):
                 self._list_view.visible = bool(visible_next)
                 self._section_empty_txt.value = t("player.queue.empty_up_next")
                 self._section_empty_box.visible = not visible_next
-                self._set_show_more_label(len(up_next) - len(visible_next))
 
         if update:
             try:

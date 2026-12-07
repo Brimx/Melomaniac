@@ -20,15 +20,12 @@ import asyncio
 import base64
 import colorsys
 import io
-import math
 import os
 from pathlib import Path
-import time
 from typing import Any
 from urllib.parse import unquote, urlparse
 
 import flet as ft
-import flet.canvas as cv
 from PIL import Image
 
 from core.i18n import t, tn
@@ -45,12 +42,12 @@ from ui.components.widgets import (
     is_mounted,
     safe_update,
     section_label,
-    tab_underline,
 )
 from ui.player.bar_layout import VinylDisc as _VinylDisc
 from ui.player.player_queue import (
     LyricsPane,
     QUEUE_RENDER_WINDOW,
+    QUEUE_ROW_H,
     _TAB_COLA,
     _TAB_LETRA,
     _VALID_TABS,
@@ -68,42 +65,44 @@ from ui.theme.fonts import (
     font_family_for,
     mono_family,
 )
-from ui.theme.icons import PIcons, app_icon, app_icon_button
+from ui.theme.icons import PIcons, app_icon, app_icon_button, set_icon_button_state
 from ui.theme.tokens import (
     ACCENT,
-    ACCENT_DIM,
     ACCENT_HALO,
-    ACCENT_HOVER,
     BG_DEEP,
-    BG_INPUT,
     BG_PANEL,
     BG_SURFACE,
     BORDER_MUTED,
     CHIP_BG,
-    DECOR_LINE,
     FS_META,
+    FS_SM,
+    MOTION_AMBIENT_MS,
     MOTION_ENTER_MS,
     MOTION_EXIT_MS,
     MOTION_HOVER_MS,
     MOTION_PANEL_MS,
     PLAYER_PROGRESS_ANIM_MS,
     PLAYER_PROGRESS_H,
+    PLAYER_TITLE_MARQUEE_HOLD_MS,
+    PLAYER_TITLE_MARQUEE_PARK_MS,
+    PLAYER_TITLE_MARQUEE_SLIDE_MS,
     RADIUS_PILL,
     RADIUS_SHARP,
     RADIUS_SM,
     SCENE_COMPACT_MAX_W,
-    SIDEBAR_BG,
     SPACE_1,
     SPACE_2,
     SPACE_3,
     SPACE_4,
+    SPACE_5,
+    SPACE_6,
     SPACE_7,
     TEXT_MUTED,
     TEXT_PRIMARY,
+    is_light_theme,
 )
 
 _OLED_MAX_Y = 0.0136
-_AMBIENT_FADE_MS = 24_000
 _COVER_SIZE = 340
 _COVER_ART_SIZE = _COVER_SIZE - 2 * SPACE_1
 _DISC_SIZE = 300
@@ -111,6 +110,7 @@ _DISC_PEEK = 72
 _LEFT_COL_W = 540
 _RIGHT_COL_W = 680
 _BODY_PAD_X = 56
+_MINI_COVER_SIZE = 40
 _ASCII_RAMP = " .:-=+*#%@"
 _ASCII_COLS = 96
 _ASCII_ROWS = 48
@@ -362,8 +362,14 @@ class NowPlayingScene(ft.Container):
         self._last_transport_sig: Any = None
         self._last_vol_sig: Any = None
         self._last_queue_sig: Any = None
+        self._last_queue_base_sig: Any = None
+        self._queue_dirty: bool = True
         self._queue_row_gen: int = 0
         self._queue_window_offset: int = 0
+        self._cover_gen: int = 0
+        self._title_marquee_task: asyncio.Task | None = None
+        self._title_marquee_seq: int = 0
+        self._marquee_title: str | None = None
         self._show_disc_setting = True
         self._show_amb_setting = True
         self._reduce_motion_setting = False
@@ -392,14 +398,14 @@ class NowPlayingScene(ft.Container):
         self._amb_a = ft.Stack(
             expand=True,
             opacity=1.0,
-            animate_opacity=ft.Animation(_AMBIENT_FADE_MS, ft.AnimationCurve.EASE_IN_OUT),
+            animate_opacity=ft.Animation(MOTION_AMBIENT_MS, ft.AnimationCurve.EASE_IN_OUT),
             on_animation_end=self._on_ambient_cycle_end,
             controls=[self._amb_a1, self._amb_a2],
         )
         self._amb_b = ft.Stack(
             expand=True,
             opacity=0.0,
-            animate_opacity=ft.Animation(_AMBIENT_FADE_MS, ft.AnimationCurve.EASE_IN_OUT),
+            animate_opacity=ft.Animation(MOTION_AMBIENT_MS, ft.AnimationCurve.EASE_IN_OUT),
             controls=[self._amb_b1, self._amb_b2],
         )
         self._amb_host = ft.Stack(
@@ -415,24 +421,38 @@ class NowPlayingScene(ft.Container):
             top=0,
             content=self._disc,
         )
+        self._cover_switcher = ft.AnimatedSwitcher(
+            content=ft.Container(
+                key="cov_0",
+                width=_COVER_ART_SIZE,
+                height=_COVER_ART_SIZE,
+                alignment=ft.Alignment.CENTER,
+                content=_thumb_content_for("", box=_COVER_ART_SIZE, icon_size=56),
+            ),
+            duration=0 if self._reduce_motion_setting else MOTION_ENTER_MS,
+            reverse_duration=0 if self._reduce_motion_setting else MOTION_EXIT_MS,
+            switch_in_curve=ft.AnimationCurve.EASE_OUT,
+            switch_out_curve=ft.AnimationCurve.EASE_IN_OUT,
+            transition=ft.AnimatedSwitcherTransition.FADE,
+        )
         self._cover_thumb = ft.Container(
             width=_COVER_ART_SIZE,
             height=_COVER_ART_SIZE,
-            border_radius=RADIUS_SM,
+            border_radius=RADIUS_SHARP,
             clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
             alignment=ft.Alignment.CENTER,
-            content=_thumb_content_for("", box=_COVER_ART_SIZE, icon_size=56),
+            content=self._cover_switcher,
         )
         self._format_badge_txt = app_text(
             "", size=FS_META, color=TEXT_MUTED, font_family=mono_family("medium")
         )
         self._format_badge = ft.Container(
             bgcolor=CHIP_BG,
-            border=ft.Border.all(0.8, BORDER_MUTED),
-            border_radius=RADIUS_SM,
-            padding=ft.Padding.symmetric(horizontal=8, vertical=3),
-            right=10,
-            bottom=10,
+            border=ft.Border.all(1, BORDER_MUTED),
+            border_radius=RADIUS_SHARP,
+            padding=ft.Padding.symmetric(horizontal=SPACE_2, vertical=SPACE_1),
+            right=SPACE_3,
+            bottom=SPACE_3,
             visible=False,
             content=self._format_badge_txt,
         )
@@ -466,9 +486,9 @@ class NowPlayingScene(ft.Container):
             size=20,
             color=TEXT_PRIMARY,
             font_family=FONT_HEADLINE_BOLD,
-            max_lines=1,
-            overflow=ft.TextOverflow.ELLIPSIS,
+            no_wrap=True,
         )
+        self._title_row = ft.Row(controls=[self._title_txt], scroll=ft.ScrollMode.HIDDEN)
         self._artist_txt = app_text(
             t("player.scene.select_track"),
             size=13,
@@ -558,6 +578,21 @@ class NowPlayingScene(ft.Container):
             width=36,
             height=36,
         )
+        self._repeat_dot = ft.Container(
+            width=4,
+            height=4,
+            border_radius=RADIUS_PILL,
+            bgcolor=ACCENT,
+            bottom=2,
+            left=16,
+            visible=False,
+            ignore_interactions=True,
+        )
+        repeat_slot = ft.Stack(
+            width=36,
+            height=38,
+            controls=[self._repeat_btn, self._repeat_dot],
+        )
 
         self._mute_btn = app_icon_button(
             PIcons.SPEAKER_HIGH,
@@ -578,18 +613,9 @@ class NowPlayingScene(ft.Container):
             on_change_end=self._on_volume_change_end,
         )
 
-        self._right_toggle_btn = app_icon_button(
-            PIcons.SIDEBAR_SIMPLE,
-            size=18,
-            icon_color=TEXT_MUTED,
-            tooltip=t("player.scene.toggle_right_panel"),
-            on_click=lambda _e: self._toggle_right_panel(),
-            width=34,
-            height=34,
-        )
-
         left_col = ft.Container(
             width=_LEFT_COL_W,
+            max_width=_LEFT_COL_W,
             alignment=ft.Alignment.CENTER,
             content=ft.Column(
                 controls=[
@@ -597,10 +623,10 @@ class NowPlayingScene(ft.Container):
                         alignment=ft.Alignment.CENTER,
                         content=self._sleeve_stack,
                     ),
-                    ft.Container(height=16),
-                    self._title_txt,
+                    ft.Container(height=SPACE_4),
+                    self._title_row,
                     self._artist_txt,
-                    ft.Container(height=10),
+                    ft.Container(height=SPACE_2),
                     ft.Row(
                         controls=[self._pos_txt, self._progress_gesture, self._rem_txt],
                         spacing=SPACE_3,
@@ -612,14 +638,14 @@ class NowPlayingScene(ft.Container):
                             self._prev_btn,
                             self._play_btn,
                             self._next_btn,
-                            self._repeat_btn,
+                            repeat_slot,
                         ],
                         spacing=SPACE_4,
                         alignment=ft.MainAxisAlignment.CENTER,
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
                     ),
                     ft.Row(
-                        controls=[self._mute_btn, self._vol_slider, self._right_toggle_btn],
+                        controls=[self._mute_btn, self._vol_slider],
                         spacing=SPACE_2,
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
                     ),
@@ -631,47 +657,89 @@ class NowPlayingScene(ft.Container):
         )
         self._left_col = left_col
 
-        # ── Columna derecha compartiendo Cola y Letra ──────────────────
-        self._tab_items = [
-            (_TAB_LETRA, t("player.tabs.lyrics")),
-            (_TAB_COLA, t("player.tabs.queue")),
-        ]
-        self._tab_control = tab_underline(self._tab_items, self._active_tab, self.set_tab)
-        # En modo compacto el panel ocupa todo el ancho y su botón vive en la
-        # columna izquierda, que queda oculta: esta flecha devuelve al cover.
-        self._panel_back_btn = app_icon_button(
-            PIcons.ARROW_LEFT,
-            size=18,
-            icon_color=TEXT_MUTED,
-            hover_color_icon=TEXT_PRIMARY,
-            tooltip=t("player.scene.back_to_player"),
-            on_click=lambda _e: self._toggle_right_panel(),
-            width=34,
-            height=34,
-            visible=False,
+        # ── Mini-cabecera compacta (ventana estrecha / móvil con panel abierto) ──
+        self._mini_cover = ft.Container(
+            width=_MINI_COVER_SIZE,
+            height=_MINI_COVER_SIZE,
+            border_radius=RADIUS_SHARP,
+            clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+            alignment=ft.Alignment.CENTER,
+            content=_thumb_content_for("", box=_MINI_COVER_SIZE, icon_size=18),
         )
-        self._tab_bar = ft.Container(
+        self._mini_title = app_text(
+            t("player.bar.no_playback"),
+            size=FS_SM,
+            color=TEXT_PRIMARY,
+            font_family=FONT_HEADLINE_BOLD,
+            max_lines=1,
+            overflow=ft.TextOverflow.ELLIPSIS,
+        )
+        self._mini_artist = app_text(
+            t("player.scene.select_track"),
+            size=FS_META,
+            color=TEXT_MUTED,
+            font_family=FONT_TEXT,
+            max_lines=1,
+            overflow=ft.TextOverflow.ELLIPSIS,
+        )
+        self._mini_play_btn = app_icon_button(
+            PIcons.PLAY,
+            fill=True,
+            size=20,
+            icon_color=ACCENT,
+            hover_color_icon=ACCENT,
+            tooltip=t("player.bar.play_pause"),
+            on_click=self.player_bar._on_play_pause_click,
+            width=36,
+            height=36,
+        )
+        self._compact_header = ft.Container(
+            visible=False,
+            padding=ft.Padding.only(bottom=SPACE_2),
+            border=ft.Border.only(bottom=ft.BorderSide(1, BORDER_MUTED)),
             content=ft.Row(
-                controls=[self._tab_control, self._panel_back_btn],
+                controls=[
+                    ft.Container(
+                        expand=True,
+                        ink=True,
+                        border_radius=RADIUS_SHARP,
+                        tooltip=t("player.scene.back_to_player"),
+                        on_click=lambda _e: self._close_right_panel(),
+                        content=ft.Row(
+                            controls=[
+                                self._mini_cover,
+                                ft.Column(
+                                    controls=[self._mini_title, self._mini_artist],
+                                    spacing=2,
+                                    expand=True,
+                                    tight=True,
+                                ),
+                            ],
+                            spacing=SPACE_3,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        ),
+                    ),
+                    self._mini_play_btn,
+                ],
                 spacing=SPACE_2,
-                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            )
+            ),
         )
 
+        # ── Columna derecha compartiendo Cola y Letra (sin pestañas duplicadas) ──
         self._queue_count_txt = app_text(
             tn("player.queue.track_count_one", "player.queue.track_count_other", 0),
-            size=11,
+            size=FS_META,
             color=TEXT_MUTED,
             font_family=FONT_TEXT,
         )
         self._queue_list = ft.ReorderableListView(
-            item_extent=ITEM_H,
+            item_extent=QUEUE_ROW_H,
             build_controls_on_demand=True,
             show_default_drag_handles=False,
             on_reorder=self._on_reorder,
             expand=True,
-            padding=ft.Padding.symmetric(horizontal=4, vertical=4),
+            padding=ft.Padding.symmetric(horizontal=SPACE_1, vertical=SPACE_1),
         )
         self._queue_empty = ft.Container(
             expand=True,
@@ -699,6 +767,7 @@ class NowPlayingScene(ft.Container):
             spacing=SPACE_2,
             expand=True,
             visible=(self._active_tab == _TAB_COLA),
+            offset=ft.Offset(0, 0),
         )
 
         self._letra_view = LyricsPane(
@@ -708,19 +777,15 @@ class NowPlayingScene(ft.Container):
             initially_visible=False,
         )
         self._letra_view.visible = (self._active_tab == _TAB_LETRA)
+        self._letra_view.offset = ft.Offset(0, 0)
 
-        self._right_col = ft.Container(
-            width=0,
-            visible=False,
-            opacity=0.0,
-            clip_behavior=ft.ClipBehavior.HARD_EDGE,
-            animate_size=ft.Animation(MOTION_PANEL_MS, ft.AnimationCurve.EASE_IN_OUT),
-            animate_opacity=ft.Animation(MOTION_ENTER_MS, ft.AnimationCurve.EASE_OUT),
-            padding=ft.Padding.symmetric(vertical=24),
+        self._right_inner = ft.Container(
+            width=_RIGHT_COL_W,
+            expand=True,
+            padding=ft.Padding.symmetric(vertical=SPACE_4),
             content=ft.Column(
                 controls=[
-                    self._tab_bar,
-                    ft.Divider(height=1, color=BORDER_MUTED),
+                    self._compact_header,
                     ft.Stack(
                         controls=[self._cola_view, self._letra_view],
                         expand=True,
@@ -729,6 +794,36 @@ class NowPlayingScene(ft.Container):
                 ],
                 spacing=SPACE_3,
                 expand=True,
+            ),
+        )
+        self._right_col = ft.Container(
+            width=0,
+            visible=False,
+            opacity=0.0,
+            offset=ft.Offset(0, 0),
+            clip_behavior=ft.ClipBehavior.HARD_EDGE,
+            animate=ft.Animation(MOTION_PANEL_MS, ft.AnimationCurve.EASE_IN_OUT),
+            animate_opacity=ft.Animation(MOTION_PANEL_MS, ft.AnimationCurve.EASE_IN_OUT),
+            animate_offset=ft.Animation(MOTION_PANEL_MS, ft.AnimationCurve.EASE_IN_OUT),
+            content=self._right_inner,
+        )
+
+        # ── Dock inferior estilo Apple Music: dos botones toggle (Letra / Cola) ──
+        self._lyrics_mode_btn = self._build_mode_toggle_btn(
+            _TAB_LETRA, PIcons.QUOTES, t("player.tabs.lyrics")
+        )
+        self._queue_mode_btn = self._build_mode_toggle_btn(
+            _TAB_COLA, PIcons.QUEUE, t("player.tabs.queue")
+        )
+        self._mode_dock = ft.Container(
+            alignment=ft.Alignment.CENTER,
+            padding=ft.Padding.only(top=SPACE_3),
+            content=ft.Row(
+                controls=[self._lyrics_mode_btn, self._queue_mode_btn],
+                spacing=SPACE_3,
+                alignment=ft.MainAxisAlignment.CENTER,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                tight=True,
             ),
         )
 
@@ -742,27 +837,33 @@ class NowPlayingScene(ft.Container):
             width=40,
             height=40,
             bgcolor=BG_PANEL,
-            border=ft.Border.all(0.8, BORDER_MUTED),
+            border=ft.Border.all(1, BORDER_MUTED),
             border_radius=RADIUS_SHARP,
         )
 
+        self._columns_row = ft.Row(
+            controls=[left_col, self._right_col],
+            spacing=SPACE_7,
+            expand=True,
+            alignment=ft.MainAxisAlignment.CENTER,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        )
         body = ft.Container(
             expand=True,
-            padding=ft.Padding.symmetric(horizontal=_BODY_PAD_X, vertical=28),
-            content=ft.Row(
-                controls=[left_col, self._right_col],
-                spacing=SPACE_7,
+            padding=ft.Padding.symmetric(horizontal=_BODY_PAD_X, vertical=SPACE_5),
+            content=ft.Column(
+                controls=[self._columns_row, self._mode_dock],
+                spacing=SPACE_2,
                 expand=True,
-                alignment=ft.MainAxisAlignment.CENTER,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
             ),
             # Movimiento perceptible al abrir/cerrar: el fondo hace fundido y
             # el contenido entra con escala + desplazamiento corto (Tier A).
             offset=ft.Offset(0, 0),
             scale=ft.Scale(scale_x=1.0, scale_y=1.0),
             animate_opacity=ft.Animation(MOTION_ENTER_MS, ft.AnimationCurve.EASE_OUT),
-            animate_offset=ft.Animation(MOTION_PANEL_MS, ft.AnimationCurve.EASE_IN_OUT),
-            animate_scale=ft.Animation(MOTION_PANEL_MS, ft.AnimationCurve.EASE_IN_OUT),
+            animate_offset=ft.Animation(MOTION_PANEL_MS, ft.AnimationCurve.EASE_OUT),
+            animate_scale=ft.Animation(MOTION_PANEL_MS, ft.AnimationCurve.EASE_OUT),
         )
         self._body = body
         self._body.on_size_change = self._on_scene_resize
@@ -889,20 +990,22 @@ class NowPlayingScene(ft.Container):
             overlay.append(self)
 
         reduce = self._reduce_motion_setting
-        self.animate_opacity = None if reduce else ft.Animation(MOTION_ENTER_MS, ft.AnimationCurve.EASE_OUT)
-        self._set_body_motion(None if reduce else MOTION_PANEL_MS)
+        self.animate_opacity = None if reduce else ft.Animation(MOTION_PANEL_MS, ft.AnimationCurve.EASE_OUT)
+        self._set_body_motion(None if reduce else MOTION_PANEL_MS, opening=True)
         self.visible = True
         self.opacity = 1.0 if reduce else 0.0
         if reduce:
             self._reset_body_motion()
         else:
             self._body.opacity = 0.0
-            self._body.offset = ft.Offset(0, 0.02)
-            self._body.scale = ft.Scale(scale_x=0.985, scale_y=0.985)
+            self._body.offset = ft.Offset(0, 0.05)
+            self._body.scale = ft.Scale(scale_x=0.96, scale_y=0.96)
         self.refresh()
-        self._apply_right_panel()
+        self._apply_right_panel(animate=False)
         self._apply_tab_styles()
-        self._letra_view.set_active_visibility(self._active_tab == _TAB_LETRA)
+        self._letra_view.set_active_visibility(
+            self._show_right_setting and self._active_tab == _TAB_LETRA
+        )
         self._safe_page_update()
 
         if reduce:
@@ -920,7 +1023,7 @@ class NowPlayingScene(ft.Container):
             self._safe_update()
 
     async def _reveal_open(self, gen: int) -> None:
-        await asyncio.sleep(0.03)
+        await asyncio.sleep(0.05)
         if gen != self._open_gen or not self._is_open:
             return
         self.opacity = 1.0
@@ -928,17 +1031,16 @@ class NowPlayingScene(ft.Container):
         self._sync_motion_state(force_disc=True)
         self._safe_update()
 
-    def _set_body_motion(self, duration_ms: int | None) -> None:
-        """Ajusta las animaciones del contenido (apertura más larga que cierre)."""
+    def _set_body_motion(self, duration_ms: int | None, *, opening: bool = True) -> None:
+        """Ajusta las animaciones del contenido (misma curva/duración para todo el cuerpo)."""
         if duration_ms is None:
             self._body.animate_opacity = None
             self._body.animate_offset = None
             self._body.animate_scale = None
             return
-        self._body.animate_opacity = ft.Animation(
-            min(duration_ms, MOTION_ENTER_MS), ft.AnimationCurve.EASE_OUT
-        )
-        anim = ft.Animation(duration_ms, ft.AnimationCurve.EASE_IN_OUT)
+        curve = ft.AnimationCurve.EASE_OUT if opening else ft.AnimationCurve.EASE_IN_OUT
+        anim = ft.Animation(duration_ms, curve)
+        self._body.animate_opacity = anim
         self._body.animate_offset = anim
         self._body.animate_scale = anim
 
@@ -953,6 +1055,7 @@ class NowPlayingScene(ft.Container):
         self._open_gen += 1
         gen = self._open_gen
         self._is_open = False
+        self._stop_title_marquee()
         self._letra_view.set_active_visibility(False)
         self._sync_motion_state()
 
@@ -960,12 +1063,12 @@ class NowPlayingScene(ft.Container):
         self.animate_opacity = None if reduce else ft.Animation(
             MOTION_EXIT_MS, ft.AnimationCurve.EASE_IN_OUT
         )
-        self._set_body_motion(None if reduce else MOTION_EXIT_MS)
+        self._set_body_motion(None if reduce else MOTION_EXIT_MS, opening=False)
         self.opacity = 0.0
         if not reduce:
             self._body.opacity = 0.0
-            self._body.offset = ft.Offset(0, 0.012)
-            self._body.scale = ft.Scale(scale_x=0.99, scale_y=0.99)
+            self._body.offset = ft.Offset(0, 0.03)
+            self._body.scale = ft.Scale(scale_x=0.97, scale_y=0.97)
         self._safe_update()
         if reduce:
             self.visible = False
@@ -991,6 +1094,7 @@ class NowPlayingScene(ft.Container):
     def dispose(self) -> None:
         self._disposed = True
         self._is_open = False
+        self._stop_title_marquee()
         self._disc.set_spinning(False)
         self._uninstall_page_hooks()
         self.player_bar.unsubscribe(self.refresh)
@@ -1008,6 +1112,7 @@ class NowPlayingScene(ft.Container):
             and self._amb_active_pair is not None
             and self._show_amb_setting
             and not self._reduce_motion_setting
+            and not is_light_theme()
         )
 
     def _should_spin_disc(self) -> bool:
@@ -1028,8 +1133,10 @@ class NowPlayingScene(ft.Container):
         if force_disc and want_spin and hasattr(self._disc, "refresh_spin"):
             self._disc.refresh_spin()
 
-        show_amb = self._show_amb_setting
+        show_amb = self._show_amb_setting and not is_light_theme()
         reduce = self._reduce_motion_setting
+        self._cover_switcher.duration = 0 if reduce else MOTION_ENTER_MS
+        self._cover_switcher.reverse_duration = 0 if reduce else MOTION_EXIT_MS
         self._ascii_layer.visible = show_amb and bool(self._ascii_txt.value)
         if not show_amb or self._amb_active_pair is None:
             self._amb_host.visible = False
@@ -1043,7 +1150,7 @@ class NowPlayingScene(ft.Container):
                 self._amb_a.opacity = 0.5
                 self._amb_b.opacity = 0.5
             else:
-                anim = ft.Animation(_AMBIENT_FADE_MS, ft.AnimationCurve.EASE_IN_OUT)
+                anim = ft.Animation(MOTION_AMBIENT_MS, ft.AnimationCurve.EASE_IN_OUT)
                 self._amb_a.animate_opacity = anim
                 self._amb_b.animate_opacity = anim
                 if self._should_animate_ambient():
@@ -1053,16 +1160,96 @@ class NowPlayingScene(ft.Container):
                     self._amb_cycling = False
         self._safe_update()
 
-    def _toggle_right_panel(self) -> None:
-        """Muestra u oculta el panel derecho (Letra/Cola) y persiste la elección."""
-        self._show_right_setting = not self._show_right_setting
+    # ── Dock estilo Apple Music (dos botones toggle: Letra / Cola) ─────
+
+    def _build_mode_toggle_btn(self, mode: str, glyph: str, label: str) -> ft.Container:
+        icon_ctrl = app_icon(glyph, size=18, color=TEXT_MUTED)
+        label_ctrl = app_text(
+            label,
+            size=FS_SM,
+            color=TEXT_MUTED,
+            font_family=FONT_TEXT,
+        )
+        btn = ft.Container(
+            height=36,
+            padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_1),
+            bgcolor=BG_PANEL,
+            border=ft.Border.all(1, BORDER_MUTED),
+            border_radius=RADIUS_SHARP,
+            alignment=ft.Alignment.CENTER,
+            ink=True,
+            animate=ft.Animation(MOTION_HOVER_MS, ft.AnimationCurve.EASE_OUT),
+            tooltip=label,
+            on_click=lambda _e, m=mode: self.toggle_panel(m),
+            data=(mode, icon_ctrl, label_ctrl),
+            content=ft.Row(
+                controls=[icon_ctrl, label_ctrl],
+                spacing=SPACE_2,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                tight=True,
+            ),
+        )
+        return btn
+
+    def _sync_mode_dock_styles(self, *, update: bool = True) -> None:
+        for btn in (self._lyrics_mode_btn, self._queue_mode_btn):
+            mode, icon_ctrl, label_ctrl = btn.data
+            active = bool(self._show_right_setting and self._active_tab == mode)
+            btn.bgcolor = ACCENT_HALO if active else BG_PANEL
+            btn.border = ft.Border.all(1, ACCENT if active else BORDER_MUTED)
+            icon_ctrl.color = ACCENT if active else TEXT_MUTED
+            icon_ctrl.font_family = FONT_PHOSPHOR_FILL if active else FONT_PHOSPHOR
+            label_ctrl.color = TEXT_PRIMARY if active else TEXT_MUTED
+            label_ctrl.font_family = FONT_HEADLINE_BOLD if active else FONT_TEXT
+            if update:
+                safe_update(btn)
+
+    def _persist_right_open(self, is_open: bool) -> None:
         setter = getattr(settings_store, "set_scene_right_open", None)
         if callable(setter):
             try:
-                setter(self._show_right_setting)
+                setter(is_open)
             except Exception:
                 pass
+
+    def toggle_panel(self, tab: str) -> None:
+        """Alterna Letra o Cola: pulsar el activo cierra; pulsar el otro cambia."""
+        normalized = str(tab or _TAB_LETRA).lower()
+        if normalized not in _VALID_TABS:
+            normalized = _TAB_LETRA
+        if self._show_right_setting and self._active_tab == normalized:
+            self._close_right_panel()
+            return
+
+        was_open = self._show_right_setting
+        tab_changed = normalized != self._active_tab
+        self._active_tab = normalized
+        _save_queue_prefs(tab=normalized)
+        self._show_right_setting = True
+        self._persist_right_open(True)
+
+        if self._active_tab == _TAB_COLA and self._queue_dirty:
+            self._refresh_queue_view(update=False)
+        self._letra_view.set_active_visibility(self._is_open and self._active_tab == _TAB_LETRA)
+
+        if was_open and tab_changed:
+            self._sync_mode_dock_styles()
+            self._crossfade_tabs()
+        else:
+            self._apply_tab_styles()
+            self._apply_right_panel()
+
+    def _close_right_panel(self) -> None:
+        if not self._show_right_setting:
+            return
+        self._show_right_setting = False
+        self._persist_right_open(False)
+        self._letra_view.set_active_visibility(False)
         self._apply_right_panel()
+
+    def _toggle_right_panel(self) -> None:
+        """Compatibilidad: alterna la visibilidad del panel actual."""
+        self.toggle_panel(self._active_tab)
 
     def _on_scene_resize(self, e: ft.LayoutSizeChangeEvent) -> None:
         """Reacomoda las columnas cuando cambia el ancho de la escena."""
@@ -1072,53 +1259,100 @@ class NowPlayingScene(ft.Container):
         self._scene_w = width
         self._apply_right_panel()
 
-    def _apply_right_panel(self) -> None:
+    def _apply_right_panel(self, *, animate: bool = True) -> None:
         """Reparte el ancho entre reproductor y panel Letra/Cola.
 
         En escritorio conviven en dos columnas; por debajo de
-        ``SCENE_COMPACT_MAX_W`` el panel ocupa todo el ancho (una sola columna,
-        como en móvil), de modo que reducir la ventana no corta el contenido.
+        ``SCENE_COMPACT_MAX_W`` el panel ocupa todo el ancho con una
+        mini-cabecera de pista y el mismo dock inferior de dos botones.
         """
         show = self._show_right_setting
-        reduce = self._reduce_motion_setting
+        reduce = self._reduce_motion_setting or not animate
         col = self._right_col
         compact = 0 < self._scene_w < SCENE_COMPACT_MAX_W
         self._right_gen += 1
         gen = self._right_gen
 
-        self._right_toggle_btn.icon_text.color = ACCENT if show else TEXT_MUTED
-        self._right_toggle_btn.icon_text.font_family = (
-            FONT_PHOSPHOR_FILL if show else FONT_PHOSPHOR
-        )
-        safe_update(self._right_toggle_btn)
+        self._sync_mode_dock_styles()
 
-        self._body.padding = ft.Padding.symmetric(
-            horizontal=SPACE_4 if compact else _BODY_PAD_X, vertical=28
+        # En modo compacto dejamos franja superior libre para el botón × (top=20..60).
+        self._body.padding = (
+            ft.Padding.only(left=SPACE_4, right=SPACE_4, top=64, bottom=SPACE_4)
+            if compact
+            else ft.Padding.symmetric(horizontal=_BODY_PAD_X, vertical=SPACE_5)
         )
+        self._columns_row.spacing = 0 if compact else SPACE_7
         self._left_col.visible = not (compact and show)
         self._left_col.width = None if compact else _LEFT_COL_W
         self._left_col.expand = True if compact else None
-        # La flecha solo hace falta cuando el panel tapa el reproductor.
-        self._panel_back_btn.visible = bool(compact and show)
-        safe_update(self._panel_back_btn)
+        self._right_inner.width = None if compact else _RIGHT_COL_W
+        self._compact_header.visible = bool(compact and show)
+        safe_update(self._compact_header)
+
+        if show and self._active_tab == _TAB_COLA and self._queue_dirty:
+            self._refresh_queue_view(update=False)
 
         if not show:
-            col.animate_size = None
+            if not compact and col.visible and not reduce:
+                run_task = getattr(self._page_ref, "run_task", None)
+                if callable(run_task):
+                    try:
+                        anim_out = ft.Animation(MOTION_EXIT_MS, ft.AnimationCurve.EASE_IN_OUT)
+                        col.animate = anim_out
+                        col.animate_opacity = anim_out
+                        col.animate_offset = anim_out
+                        col.width = 0
+                        col.opacity = 0.0
+                        col.offset = ft.Offset(0.03, 0)
+                        safe_update(col)
+                        safe_update(self._left_col)
+                        run_task(self._hide_right_panel, gen)
+                        return
+                    except Exception:
+                        pass
+            col.animate = None
             col.animate_opacity = None
+            col.animate_offset = None
             col.expand = True if compact else None
             col.width = None if compact else 0
             col.opacity = 0.0
+            col.offset = ft.Offset(0, 0)
             col.visible = False
             safe_update(col)
             safe_update(self._left_col)
             return
 
         if compact:
-            col.animate_size = None
-            col.animate_opacity = None
             col.expand = True
             col.width = None
+            col.animate = None
+            if reduce:
+                col.animate_opacity = None
+                col.animate_offset = None
+                col.opacity = 1.0
+                col.offset = ft.Offset(0, 0)
+                col.visible = True
+                safe_update(col)
+                safe_update(self._left_col)
+                return
+            anim_in = ft.Animation(MOTION_PANEL_MS, ft.AnimationCurve.EASE_OUT)
+            col.animate_opacity = anim_in
+            col.animate_offset = anim_in
+            if not col.visible:
+                col.opacity = 0.0
+                col.offset = ft.Offset(0, 0.04)
+                col.visible = True
+                safe_update(col)
+                safe_update(self._left_col)
+                run_task = getattr(self._page_ref, "run_task", None)
+                if callable(run_task):
+                    try:
+                        run_task(self._reveal_compact_panel, gen)
+                        return
+                    except Exception:
+                        pass
             col.opacity = 1.0
+            col.offset = ft.Offset(0, 0)
             col.visible = True
             safe_update(col)
             safe_update(self._left_col)
@@ -1126,17 +1360,21 @@ class NowPlayingScene(ft.Container):
 
         col.expand = None
         if col.visible and col.width == _RIGHT_COL_W:
+            col.offset = ft.Offset(0, 0)
+            col.opacity = 1.0
+            safe_update(col)
             safe_update(self._left_col)
             return
 
-        col.animate_size = None if reduce else ft.Animation(
+        anim_panel = None if reduce else ft.Animation(
             MOTION_PANEL_MS, ft.AnimationCurve.EASE_IN_OUT
         )
-        col.animate_opacity = None if reduce else ft.Animation(
-            MOTION_ENTER_MS, ft.AnimationCurve.EASE_OUT
-        )
+        col.animate = anim_panel
+        col.animate_opacity = anim_panel
+        col.animate_offset = anim_panel
         col.width = _RIGHT_COL_W if reduce else 0
         col.opacity = 1.0 if reduce else 0.0
+        col.offset = ft.Offset(0, 0) if reduce else ft.Offset(0.03, 0)
         col.visible = True
         safe_update(col)
         safe_update(self._left_col)
@@ -1154,13 +1392,30 @@ class NowPlayingScene(ft.Container):
     def _reveal_right_panel_now(self) -> None:
         self._right_col.width = _RIGHT_COL_W
         self._right_col.opacity = 1.0
+        self._right_col.offset = ft.Offset(0, 0)
         safe_update(self._right_col)
 
     async def _reveal_right_panel(self, gen: int) -> None:
-        await asyncio.sleep(0.03)
+        await asyncio.sleep(0.05)
         if gen != self._right_gen or not self._show_right_setting:
             return
         self._reveal_right_panel_now()
+
+    async def _reveal_compact_panel(self, gen: int) -> None:
+        await asyncio.sleep(0.05)
+        if gen != self._right_gen or not self._show_right_setting:
+            return
+        self._right_col.opacity = 1.0
+        self._right_col.offset = ft.Offset(0, 0)
+        safe_update(self._right_col)
+
+    async def _hide_right_panel(self, gen: int) -> None:
+        await asyncio.sleep(MOTION_EXIT_MS / 1000)
+        if gen != self._right_gen or self._show_right_setting:
+            return
+        self._right_col.visible = False
+        self._right_col.offset = ft.Offset(0, 0)
+        safe_update(self._right_col)
 
     def _apply_ambient_pair(self, pair: tuple[str, str] | None) -> None:
         self._amb_active_pair = pair
@@ -1262,28 +1517,35 @@ class NowPlayingScene(ft.Container):
     # ── Pestañas Cola/Letra y sincronización de barra ──────────────────
 
     def _apply_tab_styles(self) -> None:
-        self._tab_control.set_active(self._active_tab, update=False)
+        self._sync_mode_dock_styles(update=False)
         show_cola = self._active_tab == _TAB_COLA
         self._cola_view.visible = show_cola
         self._cola_view.opacity = 1.0 if show_cola else 0.0
+        self._cola_view.offset = ft.Offset(0, 0)
         self._letra_view.visible = not show_cola
         self._letra_view.opacity = 0.0 if show_cola else 1.0
+        self._letra_view.offset = ft.Offset(0, 0)
 
     def set_tab(self, tab: str) -> None:
         normalized = str(tab or _TAB_LETRA).lower()
         if normalized not in _VALID_TABS:
             normalized = _TAB_LETRA
         if normalized == self._active_tab:
+            self._sync_mode_dock_styles()
             return
         self._active_tab = normalized
         _save_queue_prefs(tab=normalized)
-        self._tab_control.set_active(self._active_tab, update=False)
-        self._letra_view.set_active_visibility(self._is_open and self._active_tab == _TAB_LETRA)
+        self._sync_mode_dock_styles(update=False)
+        if self._show_right_setting and self._active_tab == _TAB_COLA and self._queue_dirty:
+            self._refresh_queue_view(update=False)
+        self._letra_view.set_active_visibility(
+            self._is_open and self._show_right_setting and self._active_tab == _TAB_LETRA
+        )
         self._crossfade_tabs()
         self._safe_update()
 
     def _crossfade_tabs(self) -> None:
-        """Cruza Cola/Letra por opacidad sin reparentar (conserva el scroll)."""
+        """Cruza Cola/Letra con desplazamiento corto y opacidad sin reparentar."""
         show_cola = self._active_tab == _TAB_COLA
         incoming = self._cola_view if show_cola else self._letra_view
         outgoing = self._letra_view if show_cola else self._cola_view
@@ -1294,19 +1556,28 @@ class NowPlayingScene(ft.Container):
         gen = self._tab_gen
         if self._reduce_motion_setting:
             incoming.animate_opacity = None
+            incoming.animate_offset = None
             outgoing.animate_opacity = None
+            outgoing.animate_offset = None
             incoming.visible = True
             incoming.opacity = 1.0
+            incoming.offset = ft.Offset(0, 0)
             outgoing.visible = False
             outgoing.opacity = 0.0
+            outgoing.offset = ft.Offset(0, 0)
             return
 
+        dx = 0.03 if show_cola else -0.03
         incoming.animate_opacity = ft.Animation(MOTION_ENTER_MS, ft.AnimationCurve.EASE_OUT)
+        incoming.animate_offset = ft.Animation(MOTION_ENTER_MS, ft.AnimationCurve.EASE_OUT)
         outgoing.animate_opacity = ft.Animation(MOTION_EXIT_MS, ft.AnimationCurve.EASE_IN_OUT)
+        outgoing.animate_offset = ft.Animation(MOTION_EXIT_MS, ft.AnimationCurve.EASE_IN_OUT)
         incoming.visible = True
         incoming.opacity = 0.0
+        incoming.offset = ft.Offset(dx, 0)
         outgoing.visible = True
         outgoing.opacity = 0.0
+        outgoing.offset = ft.Offset(-dx, 0)
 
         run_task = getattr(self._page_ref, "run_task", None)
         if callable(run_task):
@@ -1319,21 +1590,72 @@ class NowPlayingScene(ft.Container):
 
     def _reveal_tab_now(self, incoming: ft.Control, outgoing: ft.Control) -> None:
         incoming.opacity = 1.0
+        incoming.offset = ft.Offset(0, 0)
         outgoing.visible = False
+        outgoing.offset = ft.Offset(0, 0)
         safe_update(incoming)
         safe_update(outgoing)
 
     async def _reveal_tab(self, gen: int, incoming: ft.Control, outgoing: ft.Control) -> None:
-        await asyncio.sleep(0.03)
+        await asyncio.sleep(0.05)
         if gen != self._tab_gen:
             return
         incoming.opacity = 1.0
+        incoming.offset = ft.Offset(0, 0)
         safe_update(incoming)
         await asyncio.sleep(MOTION_EXIT_MS / 1000)
         if gen != self._tab_gen:
             return
         outgoing.visible = False
+        outgoing.offset = ft.Offset(0, 0)
         safe_update(outgoing)
+
+    def _refresh_queue_view(self, *, update: bool = True) -> None:
+        q = self.player_bar.queue
+        items = q.ordered_tracks()
+        cur: PlayableTrack | None = q.current
+        cur_pos = int(getattr(q, "pos", -1))
+
+        queue_sig = (
+            tuple((id(pt), pt.path, pt.track.id) for pt in items),
+            id(cur) if cur is not None else None,
+        )
+        if not self._queue_dirty and queue_sig == self._last_queue_sig:
+            return
+        self._queue_dirty = False
+        self._last_queue_sig = queue_sig
+
+        self._queue_row_gen += 1
+        gen_prefix = f"np{self._queue_row_gen}"
+        self._queue_count_txt.value = tn(
+            "player.queue.track_count_one",
+            "player.queue.track_count_other",
+            len(items),
+        )
+        if len(items) > QUEUE_RENDER_WINDOW:
+            start = max(0, cur_pos - 10) if cur_pos >= 0 else 0
+            end = min(len(items), start + QUEUE_RENDER_WINDOW)
+            start = max(0, end - QUEUE_RENDER_WINDOW)
+        else:
+            start, end = 0, len(items)
+        self._queue_window_offset = start
+        self._queue_list.controls = [
+            build_queue_row(
+                idx,
+                items[idx],
+                items[idx] is cur,
+                self.player_bar,
+                reorderable=True,
+                key_prefix=gen_prefix,
+            )
+            for idx in range(start, end)
+        ]
+        self._queue_empty.visible = not items
+        self._queue_list.visible = bool(items)
+        if update:
+            safe_update(self._queue_count_txt)
+            safe_update(self._queue_list)
+            safe_update(self._queue_empty)
 
     def _on_reorder(self, e: ft.OnReorderEvent) -> None:
         old_idx = getattr(e, "old_index", None)
@@ -1342,6 +1664,74 @@ class NowPlayingScene(ft.Container):
             return
         base = self._queue_window_offset
         self.player_bar.move_queue_item(base + int(old_idx), base + int(new_idx))
+
+    def _stop_title_marquee(self) -> None:
+        self._title_marquee_seq += 1
+        task = self._title_marquee_task
+        if task is not None and not task.done():
+            task.cancel()
+        self._title_marquee_task = None
+
+    def _restart_title_marquee(self) -> None:
+        self._stop_title_marquee()
+        if self._disposed or not self._is_open or self._reduce_motion_setting:
+            return
+        run_task = getattr(self._page_ref, "run_task", None)
+        if callable(run_task):
+            try:
+                self._title_marquee_task = run_task(
+                    self._run_title_marquee, self._title_marquee_seq
+                )
+            except Exception:
+                self._title_marquee_task = None
+
+    async def _run_title_marquee(self, seq: int) -> None:
+        row = getattr(self, "_title_row", None)
+        if row is None:
+            return
+        try:
+            await asyncio.sleep(PLAYER_TITLE_MARQUEE_PARK_MS / 1000.0)
+            while not self._disposed and self._is_open and seq == self._title_marquee_seq:
+                await row.scroll_to(
+                    offset=-1,
+                    duration=PLAYER_TITLE_MARQUEE_SLIDE_MS,
+                    curve=ft.AnimationCurve.EASE_IN_OUT,
+                )
+                await asyncio.sleep(
+                    (PLAYER_TITLE_MARQUEE_SLIDE_MS + PLAYER_TITLE_MARQUEE_HOLD_MS) / 1000.0
+                )
+                if self._disposed or not self._is_open or seq != self._title_marquee_seq:
+                    return
+                await row.scroll_to(
+                    offset=0,
+                    duration=PLAYER_TITLE_MARQUEE_SLIDE_MS,
+                    curve=ft.AnimationCurve.EASE_IN_OUT,
+                )
+                await asyncio.sleep(
+                    (PLAYER_TITLE_MARQUEE_SLIDE_MS + PLAYER_TITLE_MARQUEE_PARK_MS) / 1000.0
+                )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            return
+        finally:
+            if self._title_marquee_task is asyncio.current_task():
+                self._title_marquee_task = None
+
+    def _set_cover_art(self, src: str) -> None:
+        self._cover_gen += 1
+        self._cover_switcher.content = ft.Container(
+            key=f"cov_{self._cover_gen}",
+            width=_COVER_ART_SIZE,
+            height=_COVER_ART_SIZE,
+            alignment=ft.Alignment.CENTER,
+            content=_thumb_content_for(src, box=_COVER_ART_SIZE, icon_size=56),
+        )
+        self._mini_cover.content = _thumb_content_for(
+            src, box=_MINI_COVER_SIZE, icon_size=18
+        )
+        safe_update(self._cover_thumb)
+        safe_update(self._mini_cover)
 
     def refresh(self) -> None:
         if not self._is_open:
@@ -1383,16 +1773,18 @@ class NowPlayingScene(ft.Container):
                 sub = f"{artist} — {tr.album}" if tr.album else artist
                 self._title_txt.value = title
                 self._title_txt.font_family = font_family_for(title, "bold")
+                if title != self._marquee_title:
+                    self._marquee_title = title
+                    self._restart_title_marquee()
                 self._artist_txt.value = sub
                 self._artist_txt.font_family = font_family_for(sub)
+                self._mini_title.value = title
+                self._mini_title.font_family = font_family_for(title, "bold")
+                self._mini_artist.value = artist
+                self._mini_artist.font_family = font_family_for(artist)
                 if tr.img_url != self._rendered_cover_url:
                     self._rendered_cover_url = tr.img_url
-                    self._cover_thumb.content = _thumb_content_for(
-                        _display_cover_src(tr.img_url, cur.path),
-                        box=_COVER_ART_SIZE,
-                        icon_size=56,
-                    )
-                    safe_update(self._cover_thumb)
+                    self._set_cover_art(_display_cover_src(tr.img_url, cur.path))
                 if is_stream:
                     self._format_badge.visible = False
                 else:
@@ -1402,54 +1794,80 @@ class NowPlayingScene(ft.Container):
             else:
                 self._title_txt.value = t("player.bar.no_playback")
                 self._title_txt.font_family = FONT_HEADLINE_BOLD
+                if self._marquee_title is not None:
+                    self._marquee_title = None
+                    self._stop_title_marquee()
                 self._artist_txt.value = t("player.bar.select_downloaded_track")
                 self._artist_txt.font_family = FONT_TEXT
+                self._mini_title.value = t("player.bar.no_playback")
+                self._mini_title.font_family = FONT_HEADLINE_BOLD
+                self._mini_artist.value = t("player.scene.select_track")
+                self._mini_artist.font_family = FONT_TEXT
                 if self._rendered_cover_url is not None:
                     self._rendered_cover_url = None
-                    self._cover_thumb.content = _thumb_content_for(
-                        "", box=_COVER_ART_SIZE, icon_size=56
-                    )
-                    safe_update(self._cover_thumb)
+                    self._set_cover_art("")
                 self._format_badge.visible = False
                 self._refresh_ambient_for_cover("")
             safe_update(self._title_txt)
             safe_update(self._artist_txt)
+            safe_update(self._mini_title)
+            safe_update(self._mini_artist)
             safe_update(self._format_badge)
             self._letra_view.refresh_track()
 
         transport_sig = (playing, has_queue, q.shuffle, q.repeat)
         if transport_sig != self._last_transport_sig:
             self._last_transport_sig = transport_sig
-            self._play_btn.icon_text.value = PIcons.PAUSE if playing else PIcons.PLAY
+            play_glyph = PIcons.PAUSE if playing else PIcons.PLAY
+            self._play_btn.icon_text.value = play_glyph
             self._play_btn.icon_text.font_family = FONT_PHOSPHOR_FILL
             self._play_btn.disabled = not has_queue
             self._play_btn.opacity = 0.4 if not has_queue else 1.0
+            self._mini_play_btn.icon_text.value = play_glyph
+            self._mini_play_btn.icon_text.font_family = FONT_PHOSPHOR_FILL
+            self._mini_play_btn.disabled = not has_queue
+            self._mini_play_btn.opacity = 0.4 if not has_queue else 1.0
             self._prev_btn.disabled = not has_queue
             self._prev_btn.opacity = 0.4 if not has_queue else 1.0
             self._next_btn.disabled = not has_queue
             self._next_btn.opacity = 0.4 if not has_queue else 1.0
 
-            self._shuffle_btn.icon_text.color = ACCENT if q.shuffle else TEXT_MUTED
-            self._shuffle_btn.icon_text.font_family = FONT_PHOSPHOR_FILL if q.shuffle else FONT_PHOSPHOR
+            set_icon_button_state(
+                self._shuffle_btn,
+                color=ACCENT if q.shuffle else TEXT_MUTED,
+                fill=bool(q.shuffle),
+            )
 
             if q.repeat == RepeatMode.ONE:
-                self._repeat_btn.icon_text.value = PIcons.REPEAT_ONCE
-                self._repeat_btn.icon_text.font_family = FONT_PHOSPHOR_FILL
-                self._repeat_btn.icon_text.color = ACCENT
+                set_icon_button_state(
+                    self._repeat_btn,
+                    glyph=PIcons.REPEAT_ONCE,
+                    color=ACCENT,
+                    fill=True,
+                )
             elif q.repeat == RepeatMode.ALL:
-                self._repeat_btn.icon_text.value = PIcons.REPEAT
-                self._repeat_btn.icon_text.font_family = FONT_PHOSPHOR_FILL
-                self._repeat_btn.icon_text.color = ACCENT
+                set_icon_button_state(
+                    self._repeat_btn,
+                    glyph=PIcons.REPEAT,
+                    color=ACCENT,
+                    fill=True,
+                )
             else:
-                self._repeat_btn.icon_text.value = PIcons.REPEAT
-                self._repeat_btn.icon_text.font_family = FONT_PHOSPHOR
-                self._repeat_btn.icon_text.color = TEXT_MUTED
+                set_icon_button_state(
+                    self._repeat_btn,
+                    glyph=PIcons.REPEAT,
+                    color=TEXT_MUTED,
+                    fill=False,
+                )
+            self._repeat_dot.visible = q.repeat != RepeatMode.OFF
 
             safe_update(self._play_btn)
+            safe_update(self._mini_play_btn)
             safe_update(self._prev_btn)
             safe_update(self._next_btn)
             safe_update(self._shuffle_btn)
             safe_update(self._repeat_btn)
+            safe_update(self._repeat_dot)
 
         muted = bool(getattr(self.player_bar, "_muted", False))
         vol = float(getattr(self.player_bar, "_volume", 1.0))
@@ -1469,43 +1887,10 @@ class NowPlayingScene(ft.Container):
             safe_update(self._vol_slider)
             safe_update(self._mute_btn)
 
-        queue_sig = (
-            tuple((id(pt), pt.path, pt.track.id) for pt in items),
-            id(cur) if cur is not None else None,
-        )
-        if queue_sig != self._last_queue_sig:
-            self._last_queue_sig = queue_sig
-            self._queue_row_gen += 1
-            gen_prefix = f"np{self._queue_row_gen}"
-            self._queue_count_txt.value = tn(
-                "player.queue.track_count_one",
-                "player.queue.track_count_other",
-                len(items),
-            )
-            cur_pos = int(getattr(q, "pos", -1))
-            if len(items) > QUEUE_RENDER_WINDOW:
-                start = max(0, cur_pos - 10) if cur_pos >= 0 else 0
-                end = min(len(items), start + QUEUE_RENDER_WINDOW)
-                start = max(0, end - QUEUE_RENDER_WINDOW)
-            else:
-                start, end = 0, len(items)
-            self._queue_window_offset = start
-            self._queue_list.controls = [
-                build_queue_row(
-                    idx,
-                    items[idx],
-                    items[idx] is cur,
-                    self.player_bar,
-                    reorderable=True,
-                    key_prefix=gen_prefix,
-                )
-                for idx in range(start, end)
-            ]
-            self._queue_empty.visible = not items
-            self._queue_list.visible = bool(items)
-            safe_update(self._queue_count_txt)
-            safe_update(self._queue_list)
-            safe_update(self._queue_empty)
+        if self._show_right_setting and self._active_tab == _TAB_COLA:
+            self._refresh_queue_view(update=True)
+        else:
+            self._queue_dirty = True
 
         self._disc_holder.visible = self._show_disc_setting
         if self.visible and (self.opacity or 0.0) > 0.0:

@@ -556,7 +556,8 @@ class TestPlayerBarEnsureAudio(unittest.TestCase):
         self.assertFalse(bar._badge_box.visible)
 
         qrow_stream = build_queue_row(0, pending, True, bar, reorderable=False)
-        self.assertEqual(len(qrow_stream.content.controls), 4)  # lead, thumb, meta, remove (sin chip STREAM)
+        inner_row = qrow_stream.content.content
+        self.assertEqual(len(inner_row.controls), 3)  # thumb, meta, remove (sin botón ▶ ni chip STREAM)
         bar.release()
 
 
@@ -1261,7 +1262,6 @@ class TestPlayerBarLifecycleAndEdgeCases(unittest.IsolatedAsyncioTestCase):
         panel.refresh()
 
         self.assertEqual(len(panel._list_view.controls), QUEUE_RENDER_WINDOW)
-        self.assertTrue(panel._show_more_wrap.visible)
         first_rows = list(panel._list_view.controls)
 
         # Al barajar, las filas nuevas deben tener keys de nueva generación y no quedar _frozen

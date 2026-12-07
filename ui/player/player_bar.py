@@ -41,7 +41,7 @@ from ui.theme.fonts import (
     FONT_HEADLINE_BOLD, FONT_TEXT, FONT_PHOSPHOR, FONT_PHOSPHOR_FILL,
     font_family_for, mono_family
 )
-from ui.theme.icons import PIcons, app_icon, app_icon_button
+from ui.theme.icons import PIcons, app_icon, app_icon_button, set_icon_button_state
 from ui.theme.tokens import (
     ACCENT,
     BG_HOVER,
@@ -77,6 +77,8 @@ _TICKER_INTERVAL_S = 0.25
 _CAVA_INTERVAL_S = 1.0 / 12.0
 _POSITION_BACKSTEP_MS = 1500
 _DEFAULT_TRACK_WIDTH = 240.0
+_MAX_PERSISTED_QUEUE = 2000
+_SPECTRUM_CACHE_MAX = 12
 _STREAM_PREFETCH_AHEAD = 2
 _STREAM_PREFETCH_DELAY_S = 0.35
 _POS_LOG_ENV = "MELOMANIAC_AUDIO_POS_LOG"
@@ -137,10 +139,15 @@ class PlayerBar(ft.Container):
         self.app_state = app_state
         self._on_toggle_queue = on_toggle_queue
         self._on_open_lyrics = on_open_lyrics
+        self._on_add_to_playlist: Callable[[Any], Any] | None = None
         self._last_thumb_url: str | None = None
         self._title_marquee_task: asyncio.Task | None = None
         self._title_marquee_seq: int = 0
         self._marquee_title: str | None = None
+        self._spectrum_cache: dict[str, Any] = {}
+        self._spectrum_gen: int = 0
+        self._spectrum_path: str = ""
+        self._current_spectrum: Any = None
         self._ambient_cache: dict[str, tuple[str, str] | None] = {}
         self._ambient_gen: int = 0
         self._ambient_loaded_url: str | None = None
@@ -373,21 +380,63 @@ class PlayerBar(ft.Container):
         except Exception:
             pass
 
-    def _on_edit_metadata_click(self, _e=None) -> None:
-        cur = self.queue.current
-        if cur is None or cur.is_stream or not cur.path:
+    def open_metadata_editor_for_item(self, item: PlayableTrack | None) -> None:
+        """Abre el editor de metadatos para una pista local arbitraria de la cola."""
+        if item is None or item.is_stream or not item.path:
             return
 
         from ui.dialogs.metadata_editor import open_metadata_editor_dialog
 
         def refresh_metadata(_track: Track) -> None:
-            self._sync_ui()
+            if item is self.queue.current:
+                self._sync_ui()
+                self._notify_mpris()
             self._notify_listeners()
-            self._notify_mpris()
 
         open_metadata_editor_dialog(
-            self._page_ref, cur.track, audio_path=cur.path, on_saved=refresh_metadata
+            self._page_ref, item.track, audio_path=item.path, on_saved=refresh_metadata
         )
+
+    def open_add_to_playlist(self, track: Any) -> None:
+        cb = getattr(self, "_on_add_to_playlist", None)
+        if callable(cb) and track is not None:
+            cb(track)
+
+    def play_queue_item_next(self, pos: int) -> None:
+        """Mueve el ítem ``pos`` justo después de la pista actual en la cola."""
+        cur_pos = int(getattr(self.queue, "pos", -1))
+        if cur_pos < 0:
+            self.move_queue_item(pos, 0)
+            return
+        target = cur_pos + 1 if pos > cur_pos else cur_pos
+        if target != pos:
+            self.move_queue_item(pos, target)
+
+    def is_item_favorite(self, item: PlayableTrack | None) -> bool:
+        if item is None:
+            return False
+        from services import favorites_store
+
+        try:
+            return bool(favorites_store.is_favorite(item.track))
+        except Exception:
+            return False
+
+    def toggle_favorite_for_item(self, item: PlayableTrack | None) -> None:
+        if item is None:
+            return
+        from services import favorites_store
+
+        try:
+            favorites_store.toggle_favorite(item.track)
+        except Exception:
+            return
+        if item is self.queue.current:
+            self._sync_ui()
+        self._notify_listeners()
+
+    def _on_edit_metadata_click(self, _e=None) -> None:
+        self.open_metadata_editor_for_item(self.queue.current)
 
     def _restart_title_marquee(self) -> None:
         """Recorre el título cuando no cabe, sin exigir scroll manual.
@@ -956,7 +1005,7 @@ class PlayerBar(ft.Container):
         cur_is_stream = bool(getattr(cur, "is_stream", False))
         abs_path = "" if cur_is_stream else os.path.abspath(cur.path)
 
-        ordered = self.queue.ordered_tracks()[:50]
+        ordered = self.queue.ordered_tracks()[:_MAX_PERSISTED_QUEUE]
         raw_items: list[tuple[bool, dict]] = []
         for it in ordered:
             serialized = self._serialize_playback_item(it)
@@ -1855,13 +1904,50 @@ class PlayerBar(ft.Container):
                 except Exception:
                     pass
 
+    def _refresh_track_spectrum(self, path: str) -> None:
+        """Extrae en segundo plano el espectro real (Opción A) de una pista local."""
+        norm = (path or "").strip()
+        if norm == self._spectrum_path:
+            return
+        self._spectrum_path = norm
+        self._spectrum_gen += 1
+        gen = self._spectrum_gen
+        if not norm:
+            self._current_spectrum = None
+            return
+        if norm in self._spectrum_cache:
+            self._current_spectrum = self._spectrum_cache[norm]
+            return
+        self._current_spectrum = None
+
+        async def _load() -> None:
+            from engine.audio_spectrum import extract_track_spectrum
+
+            spec = await asyncio.to_thread(extract_track_spectrum, norm)
+            if gen != self._spectrum_gen or self._disposed:
+                return
+            if len(self._spectrum_cache) >= _SPECTRUM_CACHE_MAX:
+                oldest = next(iter(self._spectrum_cache))
+                self._spectrum_cache.pop(oldest, None)
+            self._spectrum_cache[norm] = spec
+            self._current_spectrum = spec
+
+        self._spawn_ui_task(_load())
+
     async def _cava_loop(self) -> None:
         try:
             while self._cava_can_animate():
                 self._cava_phase += _CAVA_INTERVAL_S * 1.8
+                spec = self._current_spectrum
+                pos_ms = int(self._position_ms)
                 for viz in (getattr(self, "_viz_left", None), getattr(self, "_viz_right", None)):
                     if viz is not None and viz.visible:
-                        viz.step(self._cava_phase, playing=True)
+                        targets = (
+                            spec.sample_at(pos_ms, viz._bar_count)
+                            if spec is not None and viz._bar_count > 0
+                            else None
+                        )
+                        viz.step(self._cava_phase, playing=True, targets=targets)
                         try:
                             viz.update()
                         except Exception:
@@ -2111,10 +2197,12 @@ class PlayerBar(ft.Container):
                 self._refresh_bar_ambient(img_url, has_track=True, playing=playing)
             if is_stream:
                 self._badge_box.visible = False
+                self._refresh_track_spectrum("")
             else:
-                self._badge_txt.value = (cur.container or cur.codec or "audio").upper()
+                self._badge_txt.value = f"· {(cur.container or cur.codec or 'audio').upper()}"
                 self._badge_box.tooltip = cur.stream_tooltip
                 self._badge_box.visible = True
+                self._refresh_track_spectrum(cur.path)
             if self._duration_ms <= 0 and cur.duration_ms > 0:
                 self._duration_ms = cur.duration_ms
         else:
@@ -2137,9 +2225,10 @@ class PlayerBar(ft.Container):
                 )
             if self._ambient_loaded_url is not None or self._ambient_playing is not False:
                 self._refresh_bar_ambient("", has_track=False, playing=False)
-            self._badge_txt.value = "—"
+            self._badge_txt.value = ""
             self._badge_box.tooltip = t("player.bar.format_tooltip")
             self._badge_box.visible = False
+            self._refresh_track_spectrum("")
 
         self._play_btn.icon_text.value = PIcons.PAUSE if playing else PIcons.PLAY
         self._play_btn.icon_text.font_family = FONT_PHOSPHOR_FILL
@@ -2150,37 +2239,50 @@ class PlayerBar(ft.Container):
         self._next_btn.disabled = not has_queue
         self._next_btn.opacity = 0.4 if not has_queue else 1.0
 
-        self._shuffle_btn.icon_text.color = ACCENT if self.queue.shuffle else TEXT_MUTED
-        self._shuffle_btn.icon_text.font_family = (
-            FONT_PHOSPHOR_FILL if self.queue.shuffle else FONT_PHOSPHOR
+        set_icon_button_state(
+            self._shuffle_btn,
+            color=ACCENT if self.queue.shuffle else TEXT_MUTED,
+            fill=bool(self.queue.shuffle),
         )
         self._shuffle_btn.tooltip = (
             t("player.bar.shuffle_on") if self.queue.shuffle else t("player.bar.shuffle_off")
         )
 
         if self.queue.repeat == RepeatMode.ONE:
-            self._repeat_btn.icon_text.value = PIcons.REPEAT_ONCE
-            self._repeat_btn.icon_text.font_family = FONT_PHOSPHOR_FILL
-            self._repeat_btn.icon_text.color = ACCENT
+            set_icon_button_state(
+                self._repeat_btn,
+                glyph=PIcons.REPEAT_ONCE,
+                color=ACCENT,
+                fill=True,
+            )
             self._repeat_btn.tooltip = t("player.bar.repeat_one")
         elif self.queue.repeat == RepeatMode.ALL:
-            self._repeat_btn.icon_text.value = PIcons.REPEAT
-            self._repeat_btn.icon_text.font_family = FONT_PHOSPHOR_FILL
-            self._repeat_btn.icon_text.color = ACCENT
+            set_icon_button_state(
+                self._repeat_btn,
+                glyph=PIcons.REPEAT,
+                color=ACCENT,
+                fill=True,
+            )
             self._repeat_btn.tooltip = t("player.bar.repeat_all")
         else:
-            self._repeat_btn.icon_text.value = PIcons.REPEAT
-            self._repeat_btn.icon_text.font_family = FONT_PHOSPHOR
-            self._repeat_btn.icon_text.color = TEXT_MUTED
+            set_icon_button_state(
+                self._repeat_btn,
+                glyph=PIcons.REPEAT,
+                color=TEXT_MUTED,
+                fill=False,
+            )
             self._repeat_btn.tooltip = t("player.bar.repeat_off")
+        if hasattr(self, "_repeat_dot"):
+            self._repeat_dot.visible = self.queue.repeat != RepeatMode.OFF
 
         self._queue_count_txt.value = str(len(self.queue.order))
         self._metadata_btn.visible = bool(cur and not cur.is_stream and cur.path)
         is_fav = self._is_current_favorite()
         if hasattr(self, "_fav_btn"):
-            self._fav_btn.icon_text.color = ACCENT if is_fav else TEXT_MUTED
-            self._fav_btn.icon_text.font_family = (
-                FONT_PHOSPHOR_FILL if is_fav else FONT_PHOSPHOR
+            set_icon_button_state(
+                self._fav_btn,
+                color=ACCENT if is_fav else TEXT_MUTED,
+                fill=bool(is_fav),
             )
             self._fav_btn.tooltip = (
                 t("player.bar.favorite_remove") if is_fav else t("player.bar.favorite_add")

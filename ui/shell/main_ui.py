@@ -534,16 +534,24 @@ class PlaylistManagerUI:
         self._build_nav_rail()
         self._build_modules_and_root()
         if getattr(self, "player_bar", None) is not None:
-            def _open_lyrics_from_bar() -> None:
+            def _toggle_bar_panel(tab: str) -> None:
                 pq = getattr(self, "player_queue", None)
                 if pq is None:
                     return
+                is_open = bool(getattr(pq, "is_open", False))
+                cur_tab = str(getattr(pq, "active_tab", "cola") or "cola")
+                if is_open and cur_tab == tab:
+                    if hasattr(pq, "set_open"):
+                        pq.set_open(False)
+                    return
                 if hasattr(pq, "set_tab"):
-                    pq.set_tab("letra")
-                if hasattr(pq, "set_open") and not getattr(pq, "is_open", False):
+                    pq.set_tab(tab)
+                if hasattr(pq, "set_open") and not is_open:
                     pq.set_open(True)
 
-            self.player_bar._on_open_lyrics = _open_lyrics_from_bar
+            self.player_bar._on_open_lyrics = lambda: _toggle_bar_panel("letra")
+            self.player_bar._on_toggle_queue = lambda: _toggle_bar_panel("cola")
+            self.player_bar._on_add_to_playlist = lambda tr: self._open_add_to_playlist_dialog([tr])
             if hasattr(self.player_bar, "restore_last_playback"):
                 try:
                     self.player_bar.restore_last_playback()

@@ -458,32 +458,35 @@ def _build_now_playing_section(bar) -> tuple[ft.Stack, ft.Container]:
         visible=False,
     )
 
-    # [badge formato]
+    # [badge formato inline junto al artista]
     bar._badge_txt = app_text(
-        "—",
+        "",
         size=FS_META,
         color=TEXT_MUTED,
-        font_family=mono_family("medium"),
+        font_family=mono_family("regular"),
     )
     bar._badge_box = ft.Container(
-        bgcolor=CHIP_BG,
-        border=ft.Border.all(1, BORDER_MUTED),
-        border_radius=RADIUS_NONE,
-        padding=ft.Padding.symmetric(horizontal=SPACE_1),
+        padding=ft.Padding.only(left=SPACE_0),
         content=bar._badge_txt,
         tooltip=t("player.bar.format_tooltip"),
         visible=False,
     )
+    bar._artist_txt.expand = None
     bar._title_row = ft.Row(controls=[bar._title_txt], scroll=ft.ScrollMode.HIDDEN)
     meta_col = ft.Container(
         expand=True,
+        max_width=224,
         content=ft.Column(
             controls=[
                 bar._title_row,
                 ft.Row(
-                    controls=[bar._artist_txt, bar._badge_box],
+                    controls=[
+                        ft.Container(content=bar._artist_txt, expand=False),
+                        bar._badge_box,
+                    ],
                     spacing=SPACE_1,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    tight=True,
                 ),
             ],
             spacing=SPACE_0,
@@ -497,8 +500,8 @@ def _build_now_playing_section(bar) -> tuple[ft.Stack, ft.Container]:
 _VIZ_HEIGHT = 34.0
 _VIZ_BAR_W = 3.0
 _VIZ_GAP = 4.0
-_VIZ_MIN_WIDTH = 56.0
-_VIZ_MAX_BARS = 24
+_VIZ_MIN_WIDTH = 48.0
+_VIZ_MAX_BARS = 40
 
 
 class BarCavaVisualizer(ft.Container):
@@ -562,28 +565,39 @@ class BarCavaVisualizer(ft.Container):
         self._levels = [0.10 if active else 0.06] * self._bar_count
         self._rebuild_shapes()
 
-    def step(self, phase: float, *, playing: bool) -> None:
-        """Avanza un frame suave estilo CAVA (ataque rápido, decaimiento suave)."""
+    def step(
+        self,
+        phase: float,
+        *,
+        playing: bool,
+        targets: list[float] | None = None,
+    ) -> None:
+        """Avanza un frame suave estilo CAVA (real si hay ``targets``, respaldo sintético si no)."""
         self._active = playing
         if not self.visible or self._bar_count <= 0:
             return
         n = self._bar_count
         if len(self._levels) != n:
             self._levels = [0.08] * n
+        use_real = playing and targets is not None and len(targets) == n
         for i in range(n):
             idx = (n - 1 - i) if self._mirror else i
-            pos = idx / max(1, n - 1)
-            # Envolvente más energética cerca del bloque central, más suave hacia afuera
-            envelope = 0.35 + 0.65 * math.sin(pos * math.pi * 0.85 + 0.15)
-            wave = (
-                0.45 * math.sin(phase * 3.1 + idx * 0.62)
-                + 0.32 * math.sin(phase * 5.3 - idx * 0.91)
-                + 0.23 * math.cos(phase * 7.7 + idx * 1.28)
-            )
-            target = max(0.08, min(0.96, (0.48 + 0.44 * wave) * envelope)) if playing else 0.08
+            if use_real:
+                target = max(0.06, min(0.98, float(targets[idx])))
+            elif playing:
+                pos = idx / max(1, n - 1)
+                envelope = 0.35 + 0.65 * math.sin(pos * math.pi * 0.85 + 0.15)
+                wave = (
+                    0.45 * math.sin(phase * 3.1 + idx * 0.62)
+                    + 0.32 * math.sin(phase * 5.3 - idx * 0.91)
+                    + 0.23 * math.cos(phase * 7.7 + idx * 1.28)
+                )
+                target = max(0.08, min(0.96, (0.48 + 0.44 * wave) * envelope))
+            else:
+                target = 0.08
             prev = self._levels[i]
             # Ataque rápido, gravedad más lenta al caer (sensación CAVA)
-            alpha = 0.55 if target > prev else 0.24
+            alpha = 0.58 if target > prev else 0.26
             self._levels[i] = prev + (target - prev) * alpha
         self._rebuild_shapes()
 
@@ -667,13 +681,28 @@ def _build_transport_and_progress_section(bar, *, default_track_width: float = 2
         width=28,
         height=28,
     )
+    bar._repeat_dot = ft.Container(
+        width=4,
+        height=4,
+        border_radius=RADIUS_PILL,
+        bgcolor=ACCENT,
+        bottom=1,
+        left=12,
+        visible=False,
+        ignore_interactions=True,
+    )
+    repeat_slot = ft.Stack(
+        width=28,
+        height=30,
+        controls=[bar._repeat_btn, bar._repeat_dot],
+    )
     bar._transport_row = ft.Row(
         controls=[
             bar._shuffle_btn,
             bar._prev_btn,
             bar._play_btn,
             bar._next_btn,
-            bar._repeat_btn,
+            repeat_slot,
         ],
         spacing=SPACE_1,
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -943,9 +972,9 @@ def _build_volume_and_queue_section(bar) -> ft.Row:
         expand=True,
     )
 
-    # [letra] [escena] [cola]
+    # [letra] [cola]
     bar._lyrics_btn = app_icon_button(
-        glyph=PIcons.MUSIC_NOTES,
+        glyph=PIcons.QUOTES,
         size=18,
         icon_color=TEXT_MUTED,
         tooltip=t("player.bar.lyrics"),
@@ -1005,8 +1034,8 @@ def _assemble_bar_row(
     right_row: ft.Row,
 ) -> None:
     # Laterales con el mismo peso: el transporte queda centrado respecto al
-    # ancho de la ventana sin depender de eventos de tamaño.
-    bar._center_host.expand = 3
+    # ancho de la ventana y el centro (CAVA + progreso) crece con expand.
+    bar._center_host.expand = 4
     left_row = ft.Row(
         controls=[thumb_wrap, meta_col, bar._fav_btn, bar._metadata_btn],
         spacing=SPACE_1,
