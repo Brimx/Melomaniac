@@ -1325,6 +1325,7 @@
   "player.queue.remove_track": "Remove from queue",
   "player.queue.section_now_playing": "NOW PLAYING",
   "player.queue.section_queue": "PLAYBACK QUEUE",
+  "player.queue.show_more": "Show more ({n} remaining)",
   "player.queue.tab_history": "History",
   "player.queue.tab_up_next": "Up next",
   "player.queue.track_count_one": "{n} track",

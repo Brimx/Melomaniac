@@ -77,6 +77,8 @@ _TICKER_INTERVAL_S = 0.25
 _CAVA_INTERVAL_S = 1.0 / 12.0
 _POSITION_BACKSTEP_MS = 1500
 _DEFAULT_TRACK_WIDTH = 240.0
+_STREAM_PREFETCH_AHEAD = 2
+_STREAM_PREFETCH_DELAY_S = 0.35
 _POS_LOG_ENV = "MELOMANIAC_AUDIO_POS_LOG"
 _DEFAULT_POS_LOG_PATH = "/tmp/melomaniac_audio_pos.log"
 
@@ -183,6 +185,8 @@ class PlayerBar(ft.Container):
         self._persist_seq: int = 0
         self._persist_lock = threading.Lock()
         self._stream_req_seq: int = 0
+        self._prefetch_task: asyncio.Task | None = None
+        self._prefetch_seq: int = 0
         self._expected_playing_stream: PlayableTrack | None = None
         self._stream_retry_count: int = 0
         self._stream_fail_streak: int = 0
@@ -678,6 +682,7 @@ class PlayerBar(ft.Container):
         else:
             self._sync_ui()
             self._notify_listeners()
+            self._schedule_stream_prefetch()
         return True
 
     def play_next(self, track: Track, *, include_remote: bool | None = None) -> bool:
@@ -696,6 +701,7 @@ class PlayerBar(ft.Container):
             self.queue.insert_next(playable)
             self._sync_ui()
             self._notify_listeners()
+            self._schedule_stream_prefetch()
         return True
 
     def select_queue_index(self, queue_pos: int) -> None:
@@ -713,11 +719,13 @@ class PlayerBar(ft.Container):
         else:
             self._sync_ui()
             self._notify_listeners()
+            self._schedule_stream_prefetch()
 
     def move_queue_item(self, old_pos: int, new_pos: int) -> None:
         self.queue.move(old_pos, new_pos)
         self._sync_ui()
         self._notify_listeners()
+        self._schedule_stream_prefetch()
 
     def clear_queue(self) -> None:
         self.queue.clear()
@@ -879,6 +887,7 @@ class PlayerBar(ft.Container):
         self._notify_listeners()
         self._notify_mpris_playing(nxt)
         self._persist_playback_state()
+        self._schedule_stream_prefetch()
         return True
 
     @staticmethod
@@ -1151,8 +1160,91 @@ class PlayerBar(ft.Container):
             self.queue.tracks[idx] = fresh
         self._load_and_play_current(seek_ms=seek_ms, _is_retry=is_retry)
 
+    def _cancel_stream_prefetch(self) -> None:
+        self._prefetch_seq += 1
+        if self._prefetch_task is not None and not self._prefetch_task.done():
+            self._prefetch_task.cancel()
+        self._prefetch_task = None
+
+    def _upcoming_pending_streams(self, limit: int = _STREAM_PREFETCH_AHEAD) -> list[PlayableTrack]:
+        """Devuelve hasta ``limit`` próximas pistas remotas pendientes/expiradas en la cola."""
+        q = self.queue
+        if not q.order or q.pos < 0 or q.repeat == RepeatMode.ONE:
+            return []
+        total = len(q.order)
+        cur = q.current
+        pending: list[PlayableTrack] = []
+        seen: set[int] = {id(cur)} if cur is not None else set()
+        for step in range(1, min(limit, total) + 1):
+            nxt_pos = q.pos + step
+            if nxt_pos >= total:
+                if q.repeat == RepeatMode.ALL:
+                    nxt_pos %= total
+                else:
+                    break
+            track_idx = q.order[nxt_pos]
+            if not (0 <= track_idx < len(q.tracks)):
+                continue
+            item = q.tracks[track_idx]
+            if id(item) in seen:
+                continue
+            seen.add(id(item))
+            if item.is_stream and item.is_stream_expired():
+                pending.append(item)
+        return pending
+
+    def _schedule_stream_prefetch(self, *, delay_s: float = _STREAM_PREFETCH_DELAY_S) -> None:
+        """Precarga en segundo plano las próximas pistas remotas para evitar espera al avanzar."""
+        self._cancel_stream_prefetch()
+        if self._disposed:
+            return
+        if not bool(getattr(settings_store, "get_stream_without_download", lambda: True)()):
+            return
+        candidates = self._upcoming_pending_streams(_STREAM_PREFETCH_AHEAD)
+        if not candidates:
+            return
+        seq = self._prefetch_seq
+
+        async def _prefetch() -> None:
+            try:
+                if delay_s > 0:
+                    await asyncio.sleep(delay_s)
+                for item in candidates:
+                    if self._disposed or seq != self._prefetch_seq:
+                        return
+                    idx = self.queue._find_track_index(item)
+                    if idx < 0 or self.queue.tracks[idx] is not item:
+                        continue
+                    if not (item.is_stream and item.is_stream_expired()):
+                        continue
+                    try:
+                        info = await asyncio.to_thread(resolve_stream_info, item.track)
+                    except asyncio.CancelledError:
+                        return
+                    except Exception:
+                        continue
+                    if self._disposed or seq != self._prefetch_seq:
+                        return
+                    url = str((info or {}).get("url") or "")
+                    if not url:
+                        continue
+                    fresh = build_stream_playable_track(url, item.track, info)
+                    if fresh is None:
+                        continue
+                    idx = self.queue._find_track_index(item)
+                    if idx >= 0 and self.queue.tracks[idx] is item:
+                        self.queue.tracks[idx] = fresh
+            except asyncio.CancelledError:
+                return
+            finally:
+                if self._prefetch_task is asyncio.current_task():
+                    self._prefetch_task = None
+
+        self._prefetch_task = self._spawn_ui_task(_prefetch())
+
     def _load_and_play_current(self, *, seek_ms: int = 0, _is_retry: bool = False) -> None:
         self._crossfade_triggered = False
+        self._cancel_stream_prefetch()
         self._stream_req_seq += 1
         req_seq = self._stream_req_seq
         if not _is_retry:
@@ -1244,9 +1336,11 @@ class PlayerBar(ft.Container):
         self._notify_listeners()
         self._notify_mpris_playing(cur)
         self._persist_playback_state()
+        self._schedule_stream_prefetch()
 
     def _stop_playback(self) -> None:
         self._cancel_fade()
+        self._cancel_stream_prefetch()
         self._pending_seek_ms = None
         self._expected_playing_stream = None
         self._stream_req_seq += 1
@@ -1267,6 +1361,7 @@ class PlayerBar(ft.Container):
         """Libera el decodificador nativo y detiene el ticker (hard_cleanup)."""
         self._persist_playback_state(sync=True)
         self._cancel_fade()
+        self._cancel_stream_prefetch()
         self._stop_ticker()
         for task in list(self._bg_tasks):
             if not task.done():
@@ -1429,6 +1524,7 @@ class PlayerBar(ft.Container):
             setter(new_val)
         self._sync_ui()
         self._notify_listeners()
+        self._schedule_stream_prefetch()
 
     def _on_repeat_click(self, _e=None) -> None:
         mode = self.queue.cycle_repeat()
@@ -1437,6 +1533,7 @@ class PlayerBar(ft.Container):
             setter(mode.name.lower())
         self._sync_ui()
         self._notify_listeners()
+        self._schedule_stream_prefetch()
 
     def _on_mute_click(self, _e=None) -> None:
         self._muted = not self._muted

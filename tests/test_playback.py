@@ -1238,6 +1238,125 @@ class TestPlayerBarLifecycleAndEdgeCases(unittest.IsolatedAsyncioTestCase):
             [files[0].track.name, "End Stream", "Next Stream", files[1].track.name],
         )
 
+    def test_queue_panel_shuffle_does_not_freeze_rows_and_skips_rebuild_when_lyrics_or_closed(self) -> None:
+        import flet as ft
+        from flet.controls.object_patch import ObjectPatch
+        from core.playback import build_pending_stream_track
+        from ui.player.player_queue import PlayerQueuePanel, QUEUE_RENDER_WINDOW
+
+        bar, _calls = self._make_bar()
+        tracks = [
+            Track(
+                id=f"q_{i}", name=f"Song {i}", artist=f"Artist {i}", album="Alb",
+                duration="3:00", img_url="", platform="Spotify", duration_ms=180_000,
+            )
+            for i in range(QUEUE_RENDER_WINDOW + 35)
+        ]
+        bar.queue.set_tracks([build_pending_stream_track(tr) for tr in tracks], start_index=0)
+
+        panel = PlayerQueuePanel(bar._page_ref, bar)
+        panel._is_open = True
+        panel._active_tab = "cola"
+        panel._queue_dirty = True
+        panel.refresh()
+
+        self.assertEqual(len(panel._list_view.controls), QUEUE_RENDER_WINDOW)
+        self.assertTrue(panel._show_more_wrap.visible)
+        first_rows = list(panel._list_view.controls)
+
+        # Al barajar, las filas nuevas deben tener keys de nueva generación y no quedar _frozen
+        bar.queue.set_shuffle(True)
+        panel.refresh()
+        second_rows = list(panel._list_view.controls)
+        ObjectPatch.from_diff(first_rows, second_rows, control_cls=ft.Control)
+        self.assertEqual(sum(1 for r in second_rows if getattr(r, "_frozen", False)), 0)
+
+        # Con la pestaña Letra activa, un refresh de cola no debe reconstruir _list_view
+        panel.set_tab("letra")
+        gen_before = panel._row_gen
+        bar.queue.set_shuffle(False)
+        panel.refresh()
+        self.assertEqual(panel._row_gen, gen_before)
+        self.assertTrue(panel._queue_dirty)
+
+        # Al volver a Cola, sí se refresca con la generación nueva
+        panel.set_tab("cola")
+        self.assertGreater(panel._row_gen, gen_before)
+        self.assertFalse(panel._queue_dirty)
+
+        # Con el panel cerrado, tampoco reconstruye
+        panel.set_open(False)
+        gen_closed = panel._row_gen
+        bar.queue.set_shuffle(True)
+        panel.refresh()
+        self.assertEqual(panel._row_gen, gen_closed)
+        bar.release()
+
+    async def test_stream_prefetch_resolves_upcoming_tracks_in_background(self) -> None:
+        from unittest.mock import patch
+        from core.playback import build_pending_stream_track
+
+        bar, _calls = self._make_bar()
+        local_item = self._make_files(1)[0]
+        pending_tracks = [
+            Track(
+                id=f"pf_{i}", name=f"Next {i}", artist="Artist", album="",
+                duration="3:00", img_url="", platform="Spotify", duration_ms=180_000,
+            )
+            for i in range(4)
+        ]
+        items = [local_item] + [build_pending_stream_track(tr) for tr in pending_tracks]
+        bar.queue.set_tracks(items, start_index=0)
+
+        resolved_ids: list[str] = []
+
+        def _fake_resolve(tr):
+            resolved_ids.append(tr.id)
+            return {
+                "url": f"https://cdn.example/{tr.id}.opus",
+                "ext": "webm",
+                "acodec": "opus",
+                "duration_ms": 180_000,
+                "error": "",
+            }
+
+        with patch("ui.player.player_bar.resolve_stream_info", side_effect=_fake_resolve):
+            bar._schedule_stream_prefetch(delay_s=0)
+            self.assertIsNotNone(bar._prefetch_task)
+            await bar._prefetch_task
+
+        # Solo precarga las próximas 2 pistas (pf_0 y pf_1), sin tocar pf_2 ni pf_3
+        self.assertEqual(resolved_ids, ["pf_0", "pf_1"])
+        nxt = bar.queue.peek_next()
+        self.assertIsNotNone(nxt)
+        self.assertFalse(nxt.is_pending)
+        self.assertEqual(nxt.path, "https://cdn.example/pf_0.opus")
+        self.assertEqual(bar.queue.tracks[2].path, "https://cdn.example/pf_1.opus")
+        self.assertTrue(bar.queue.tracks[3].is_pending)
+        bar.release()
+
+    async def test_stream_prefetch_cancelled_on_stop(self) -> None:
+        from unittest.mock import patch
+        from core.playback import build_pending_stream_track
+
+        bar, _calls = self._make_bar()
+        local_item = self._make_files(1)[0]
+        tr = Track(
+            id="pf_cancel", name="Cancel Me", artist="Artist", album="",
+            duration="3:00", img_url="", platform="Spotify", duration_ms=180_000,
+        )
+        bar.queue.set_tracks([local_item, build_pending_stream_track(tr)], start_index=0)
+
+        with patch("ui.player.player_bar.resolve_stream_info") as mock_resolve:
+            bar._schedule_stream_prefetch(delay_s=0.2)
+            task = bar._prefetch_task
+            self.assertIsNotNone(task)
+            bar._stop_playback()
+            await asyncio.sleep(0.05)
+            self.assertTrue(task.cancelled() or task.done())
+            mock_resolve.assert_not_called()
+        bar.release()
+
 
 if __name__ == "__main__":
     unittest.main()

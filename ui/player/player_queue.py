@@ -53,6 +53,7 @@ _KEY_QUEUE_TAB = "queue_panel_tab"
 _TAB_COLA = "cola"
 _TAB_LETRA = "letra"
 _VALID_TABS = (_TAB_COLA, _TAB_LETRA)
+QUEUE_RENDER_WINDOW = 80
 _TAB_SPECS = (
     (_TAB_COLA, "player.tabs.queue", PIcons.QUEUE),
     (_TAB_LETRA, "player.tabs.lyrics", PIcons.MUSIC_NOTES),
@@ -142,13 +143,21 @@ def build_queue_row(
     player_bar: Any,
     *,
     reorderable: bool = True,
+    key_prefix: str = "",
 ) -> ft.Container:
     """Fila reutilizable de la cola de reproducción (panel D26 y escena)."""
     tr = item.track
     title = tr.name or os.path.basename(item.path)
     artist = tr.artist or t("player.common.local_file")
     ext_badge = (item.container or "AUDIO").upper()
-    stable_key = f"qrow_{id(item)}_{item.path}"
+    # Flet 1.1.2 congela (_frozen=True) controles reconstruidos que repiten key
+    # en un diff; incluir la generación de render evita congelamiento y choques
+    # de key en ReorderableListView al barajar o mover pistas.
+    stable_key = (
+        f"qrow_{key_prefix}_{queue_pos}_{id(item)}"
+        if key_prefix
+        else f"qrow_{queue_pos}_{id(item)}_{item.path}"
+    )
 
     leading_controls: list[ft.Control] = []
     if reorderable:
@@ -246,7 +255,7 @@ def build_queue_row(
     )
     row_controls.append(remove_btn)
 
-    return ft.Container(
+    row = ft.Container(
         key=stable_key,
         height=ITEM_H,
         bgcolor=ACCENT_HALO if is_current else BG_SURFACE,
@@ -260,6 +269,8 @@ def build_queue_row(
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
     )
+    row._isolated = True
+    return row
 
 
 class LyricsPane(ft.Container):
@@ -848,6 +859,11 @@ class PlayerQueuePanel(ft.Container):
 
         self._queue_section: str = "up_next"  # up_next | history
         self._up_next_offset: int = 0
+        self._row_gen: int = 0
+        self._queue_dirty: bool = True
+        self._last_queue_sig: Any = None
+        self._last_queue_base_sig: Any = None
+        self._render_limit: int = QUEUE_RENDER_WINDOW
 
         self._now_playing_slot = ft.Container()
         self._now_playing_wrap = ft.Column(
@@ -916,6 +932,19 @@ class PlayerQueuePanel(ft.Container):
             ),
         )
 
+        self._show_more_btn = _ghost_btn(
+            "",
+            PIcons.CARET_DOWN,
+            self._on_show_more,
+            height=30,
+        )
+        self._show_more_wrap = ft.Container(
+            content=self._show_more_btn,
+            alignment=ft.Alignment.CENTER,
+            padding=ft.Padding.only(top=SPACE_1),
+            visible=False,
+        )
+
         self._cola_view = ft.Column(
             controls=[
                 ft.Row(
@@ -944,6 +973,7 @@ class PlayerQueuePanel(ft.Container):
                     expand=True,
                     fit=ft.StackFit.EXPAND,
                 ),
+                self._show_more_wrap,
             ],
             spacing=SPACE_2,
             expand=True,
@@ -1008,6 +1038,8 @@ class PlayerQueuePanel(ft.Container):
         _save_queue_prefs(tab=normalized)
         self._apply_tab_styles()
         self._letra_view.set_active_visibility(self._is_open and self._active_tab == _TAB_LETRA)
+        if self._is_open and self._active_tab == _TAB_COLA and self._queue_dirty:
+            self._refresh_queue_view(update=False)
         try:
             self.update()
         except Exception:
@@ -1021,6 +1053,8 @@ class PlayerQueuePanel(ft.Container):
         self._is_open = target
         _save_queue_prefs(is_open=target)
         self._letra_view.set_active_visibility(target and self._active_tab == _TAB_LETRA)
+        if target and self._active_tab == _TAB_COLA and self._queue_dirty:
+            self._refresh_queue_view(update=False)
         if callable(self._on_open_change):
             try:
                 self._on_open_change(target)
@@ -1086,7 +1120,27 @@ class PlayerQueuePanel(ft.Container):
 
     def _on_queue_section_change(self, e) -> None:
         self._queue_section = str(getattr(e.control, "value", "up_next") or "up_next")
+        self._render_limit = QUEUE_RENDER_WINDOW
+        self._queue_dirty = True
         self.refresh()
+
+    def _on_show_more(self, _e=None) -> None:
+        self._render_limit += QUEUE_RENDER_WINDOW
+        self._queue_dirty = True
+        self.refresh()
+
+    def _set_show_more_label(self, remaining: int) -> None:
+        if remaining <= 0:
+            self._show_more_wrap.visible = False
+            return
+        label = t("player.queue.show_more", n=remaining)
+        content = getattr(self._show_more_btn, "content", None)
+        controls = getattr(content, "controls", None)
+        if isinstance(controls, list) and len(controls) >= 2 and hasattr(controls[1], "value"):
+            controls[1].value = label
+        elif hasattr(content, "value"):
+            content.value = label
+        self._show_more_wrap.visible = True
 
     def _on_reorder(self, e: ft.OnReorderEvent) -> None:
         old_idx = getattr(e, "old_index", None)
@@ -1103,16 +1157,35 @@ class PlayerQueuePanel(ft.Container):
         is_current: bool,
         *,
         reorderable: bool = True,
+        key_prefix: str = "",
     ) -> ft.Container:
-        return build_queue_row(queue_pos, item, is_current, self.player_bar, reorderable=reorderable)
+        return build_queue_row(
+            queue_pos,
+            item,
+            is_current,
+            self.player_bar,
+            reorderable=reorderable,
+            key_prefix=key_prefix,
+        )
 
-    def refresh(self) -> None:
+    def _refresh_queue_view(self, *, update: bool = True) -> None:
         q = self.player_bar.queue
         items = q.ordered_tracks()
         cur = q.current
         cur_pos = int(getattr(q, "pos", -1))
         if cur is not None and not (0 <= cur_pos < len(items) and items[cur_pos] is cur):
             cur_pos = next((i for i, pt in enumerate(items) if pt is cur), -1)
+
+        base_sig = (tuple(id(pt) for pt in items), cur_pos)
+        if base_sig != self._last_queue_base_sig:
+            self._last_queue_base_sig = base_sig
+            self._render_limit = QUEUE_RENDER_WINDOW
+
+        queue_sig = (base_sig, self._queue_section, self._render_limit)
+        if not self._queue_dirty and queue_sig == self._last_queue_sig:
+            return
+        self._queue_dirty = False
+        self._last_queue_sig = queue_sig
 
         self._count_txt.value = tn(
             "player.queue.track_count_one",
@@ -1123,6 +1196,7 @@ class PlayerQueuePanel(ft.Container):
 
         if not items:
             self._up_next_offset = 0
+            self._now_playing_slot.content = None
             self._now_playing_wrap.visible = False
             self._section_toggle_wrap.visible = False
             self._list_view.controls = []
@@ -1130,12 +1204,15 @@ class PlayerQueuePanel(ft.Container):
             self._list_view.visible = False
             self._history_list.visible = False
             self._section_empty_box.visible = False
+            self._show_more_wrap.visible = False
             self._empty_box.visible = True
         else:
+            self._row_gen += 1
+            gen_prefix = f"p{self._row_gen}"
             self._empty_box.visible = False
             if cur is not None and cur_pos >= 0:
                 self._now_playing_slot.content = self._build_row(
-                    cur_pos, cur, True, reorderable=False
+                    cur_pos, cur, True, reorderable=False, key_prefix=f"{gen_prefix}_cur"
                 )
                 self._now_playing_wrap.visible = True
                 self._section_toggle_wrap.visible = True
@@ -1149,37 +1226,60 @@ class PlayerQueuePanel(ft.Container):
                     for idx in range(cur_pos - 1, -1, -1)
                 ]
             else:
+                self._now_playing_slot.content = None
                 self._now_playing_wrap.visible = False
                 self._section_toggle_wrap.visible = False
                 self._up_next_offset = 0
                 up_next = list(enumerate(items))
                 history = []
 
-            self._list_view.controls = [
-                self._build_row(idx, pt, False, reorderable=True)
-                for idx, pt in up_next
-            ]
-            history_rows: list[ft.Control] = []
-            for idx, pt in history:
-                row = self._build_row(idx, pt, False, reorderable=False)
-                row.opacity = 0.78
-                history_rows.append(row)
-            self._history_list.controls = history_rows
-
             show_history = self._queue_section == "history" and self._section_toggle_wrap.visible
+            limit = max(QUEUE_RENDER_WINDOW, int(self._render_limit))
             if show_history:
+                self._list_view.controls = []
                 self._list_view.visible = False
+                visible_hist = history[:limit]
+                history_rows: list[ft.Control] = []
+                for idx, pt in visible_hist:
+                    row = self._build_row(
+                        idx, pt, False, reorderable=False, key_prefix=f"{gen_prefix}_h"
+                    )
+                    row.opacity = 0.78
+                    history_rows.append(row)
+                self._history_list.controls = history_rows
                 self._history_list.visible = bool(history_rows)
                 self._section_empty_txt.value = t("player.queue.empty_history")
                 self._section_empty_box.visible = not history_rows
+                self._set_show_more_label(len(history) - len(visible_hist))
             else:
+                self._history_list.controls = []
                 self._history_list.visible = False
-                self._list_view.visible = bool(up_next)
+                visible_next = up_next[:limit]
+                self._list_view.controls = [
+                    self._build_row(
+                        idx, pt, False, reorderable=True, key_prefix=f"{gen_prefix}_n"
+                    )
+                    for idx, pt in visible_next
+                ]
+                self._list_view.visible = bool(visible_next)
                 self._section_empty_txt.value = t("player.queue.empty_up_next")
-                self._section_empty_box.visible = not up_next
+                self._section_empty_box.visible = not visible_next
+                self._set_show_more_label(len(up_next) - len(visible_next))
 
+        if update:
+            try:
+                self.update()
+            except Exception:
+                pass
+
+    def refresh(self) -> None:
+        if not self._is_open:
+            self._queue_dirty = True
+            self._letra_view.refresh_track()
+            return
+        if self._active_tab != _TAB_COLA:
+            self._queue_dirty = True
+            self._letra_view.refresh_track()
+            return
+        self._refresh_queue_view(update=True)
         self._letra_view.refresh_track()
-        try:
-            self.update()
-        except Exception:
-            pass

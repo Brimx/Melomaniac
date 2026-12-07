@@ -1325,6 +1325,7 @@
   "player.queue.remove_track": "Quitar de la cola",
   "player.queue.section_now_playing": "REPRODUCIENDO",
   "player.queue.section_queue": "COLA DE REPRODUCCIÓN",
+  "player.queue.show_more": "Mostrar más ({n} restantes)",
   "player.queue.tab_history": "Historial",
   "player.queue.tab_up_next": "A continuación",
   "player.queue.track_count_one": "{n} pista",
