@@ -611,24 +611,26 @@ class BarCavaVisualizer(ft.Container):
         x0 = max(0.0, (self._avail_w - total_w) / 2.0)
         c1, c2 = self._colors
         base_alpha = 0.62 if self._active else 0.24
-        shapes: list[cv.Rect] = []
-        for i, lvl in enumerate(self._levels):
-            h = max(3.0, lvl * (_VIZ_HEIGHT - 4.0))
-            y = _VIZ_HEIGHT - h
-            x = x0 + i * step
-            use_primary = (i % 2 == 0) if not self._mirror else (i % 2 == 1)
-            col = ft.Colors.with_opacity(base_alpha, c1 if use_primary else c2)
-            shapes.append(
+        shapes = self._canvas.shapes
+        if len(shapes) != n:
+            shapes = [
                 cv.Rect(
-                    x=x,
-                    y=y,
+                    x=0,
+                    y=0,
                     width=_VIZ_BAR_W,
-                    height=h,
                     border_radius=RADIUS_NONE,
-                    paint=ft.Paint(color=col, style=ft.PaintingStyle.FILL),
+                    paint=ft.Paint(style=ft.PaintingStyle.FILL),
                 )
-            )
-        self._canvas.shapes = shapes
+                for _ in range(n)
+            ]
+            self._canvas.shapes = shapes
+        for i, (shape, lvl) in enumerate(zip(shapes, self._levels)):
+            h = max(3.0, lvl * (_VIZ_HEIGHT - 4.0))
+            use_primary = (i % 2 == 0) if not self._mirror else (i % 2 == 1)
+            shape.x = x0 + i * step
+            shape.y = _VIZ_HEIGHT - h
+            shape.height = h
+            shape.paint.color = ft.Colors.with_opacity(base_alpha, c1 if use_primary else c2)
 
 
 def _build_transport_and_progress_section(bar, *, default_track_width: float = 240.0) -> None:
