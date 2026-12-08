@@ -30,6 +30,7 @@ from ui.components.widgets import (
     app_segmented_toggle,
     app_text,
     app_text_field,
+    artist_line_with_explicit,
     empty_state,
     kicker,
     notify,
@@ -481,6 +482,14 @@ class SearchView(ft.Container):
 
     def _build_song_result_row(self, tr: Track, *, platform: str) -> ft.Container:
         thumb = _search_thumb(tr.img_url, box=44, icon_size=18)
+        artist_text = ft.Text(
+            tr.artist or platform,
+            size=11,
+            color=TEXT_MUTED,
+            font_family=FONT_TEXT,
+            max_lines=1,
+            overflow=ft.TextOverflow.ELLIPSIS,
+        )
         info = ft.Column(
             controls=[
                 ft.Text(
@@ -491,14 +500,7 @@ class SearchView(ft.Container):
                     max_lines=1,
                     overflow=ft.TextOverflow.ELLIPSIS,
                 ),
-                ft.Text(
-                    tr.artist or platform,
-                    size=11,
-                    color=TEXT_MUTED,
-                    font_family=FONT_TEXT,
-                    max_lines=1,
-                    overflow=ft.TextOverflow.ELLIPSIS,
-                ),
+                artist_line_with_explicit(artist_text, bool(tr.is_explicit)),
             ],
             spacing=SPACE_0,
             expand=True,

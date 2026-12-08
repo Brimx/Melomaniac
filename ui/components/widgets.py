@@ -36,7 +36,7 @@ import flet as ft
 from core.i18n import t
 from ui.theme.fonts import (
     FONT_HEADLINE, FONT_HEADLINE_BOLD,
-    FONT_TEXT, FONT_TEXT_MEDIUM, FONT_TEXT_SEMI, mono_family,
+    FONT_TEXT, FONT_TEXT_MEDIUM, FONT_TEXT_SEMI, font_family_for, mono_family,
 )
 from ui.theme.icons import app_icon, PIcons
 
@@ -49,7 +49,7 @@ from ui.theme.tokens import (
     ON_ACCENT, PAPER_BG, SHADOW_INK, SHADOW_INK_2,
     PAPER_LIFT, PAPER_LIFT_SM, PAPER_CANTO_PX,
     FOCUS_RING_WIDTH, FOCUS_RING_OFFSET, SELECTION_BAR_W,
-    FS_META, RADIUS_NONE, RADIUS_SHARP, RADIUS_SM, HANKO, BG_INSET,
+    FS_META, RADIUS_NONE, RADIUS_SHARP, RADIUS_SM, HANKO, SEAL_COLOR, BG_INSET,
     SPACE_0, SPACE_1, SPACE_2, SPACE_3, SPACE_5,
     MOTION_HOVER_MS, MOTION_PRESS_MS,
     reload_theme_live,
@@ -1316,6 +1316,40 @@ def selection_border(
     return ft.Border(
         left=ft.BorderSide(bar_width, bar_color if selected else ft.Colors.TRANSPARENT),
         bottom=ft.BorderSide(bottom_width, base_color),
+    )
+
+
+EXPLICIT_GLYPH = "禁"
+
+
+def explicit_badge() -> ft.Container:
+    """Sello hanko compacto (禁) para pistas con contenido explícito."""
+    return ft.Container(
+        width=15,
+        height=15,
+        bgcolor=SEAL_COLOR,
+        border_radius=RADIUS_SHARP,
+        rotate=ft.Rotate(-0.05),
+        alignment=ft.Alignment.CENTER,
+        tooltip=t("components.explicit_badge.tooltip"),
+        content=ft.Text(
+            EXPLICIT_GLYPH,
+            size=9,
+            color=PAPER_BG,
+            font_family=font_family_for(EXPLICIT_GLYPH, "bold"),
+        ),
+    )
+
+
+def artist_line_with_explicit(artist_text: ft.Text, is_explicit: bool) -> ft.Control:
+    """Devuelve ``artist_text`` o una fila con el sello explícito delante."""
+    if not is_explicit:
+        return artist_text
+    artist_text.expand = True
+    return ft.Row(
+        controls=[explicit_badge(), artist_text],
+        spacing=SPACE_1,
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
     )
 
 

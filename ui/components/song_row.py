@@ -51,6 +51,7 @@ from ui.components.context_menu import (
 from ui.components.skeletons import ITEM_H
 from ui.components.widgets import (
     _status_icon,
+    artist_line_with_explicit,
     control_page,
     input_border,
     open_external,
@@ -176,7 +177,7 @@ def build_preview_row(track: Track, index: int) -> ft.Container:
             ft.Container(content=num_label, width=TRACK_POSITION_W, alignment=ft.Alignment.CENTER),
             thumb,
             ft.Column(
-                controls=[title_text, artist_text],
+                controls=[title_text, artist_line_with_explicit(artist_text, bool(track.is_explicit))],
                 spacing=SPACE_0,
                 tight=True,
                 expand=3,
@@ -447,7 +448,7 @@ class SongRow(ft.Container):
                 ft.Container(content=num_label, width=TRACK_POSITION_W, alignment=ft.Alignment.CENTER),
                 self._thumb,
                 ft.Column(
-                    controls=[title_text, artist_text],
+                    controls=[title_text, artist_line_with_explicit(artist_text, bool(track.is_explicit))],
                     spacing=SPACE_0,
                     tight=True,
                     expand=3,

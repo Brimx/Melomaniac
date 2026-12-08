@@ -3,6 +3,7 @@
   "app.update_banner.action_view": "Ver",
   "app.update_banner.available": "Nueva versión v{version} disponible",
   "components.context_menu.more_options": "Más opciones",
+  "components.explicit_badge.tooltip": "Contenido explícito",
   "components.playlist_card.action_add_queue": "Añadir a la cola",
   "components.playlist_card.action_download": "Descargar playlist",
   "components.playlist_card.action_favorite": "Añadir a Favoritos",
