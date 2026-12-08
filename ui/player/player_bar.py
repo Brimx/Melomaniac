@@ -1866,6 +1866,10 @@ class PlayerBar(ft.Container):
         self._stop_cava()
 
     def _cava_can_animate(self) -> bool:
+        from ui.mobile import is_android, is_compact
+
+        if is_android(self._page_ref) or is_compact(self._page_ref):
+            return False
         if self._disposed or self._audio_state != fta.AudioState.PLAYING:
             return False
         if bool(getattr(settings_store, "get_reduce_motion", lambda: False)()):
@@ -2301,7 +2305,11 @@ class PlayerBar(ft.Container):
             pass
 
     def attach_mpris(self, service: MPRISService) -> None:
-        """Enlaza el servicio MPRIS a través de ``MprisController``."""
+        """Enlaza el servicio MPRIS a través de ``MprisController`` (no-op en Android)."""
+        from ui.mobile import is_android
+
+        if is_android(self._page_ref):
+            return
         self._mpris.attach(service)
 
     def _notify_mpris(self) -> None:

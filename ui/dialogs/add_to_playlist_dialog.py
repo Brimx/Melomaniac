@@ -25,6 +25,7 @@ from engine.local_manifests import (
     save_local_manifest,
 )
 from ui.components.widgets import (
+    show_dialog,
     _ghost_btn,
     _primary_btn,
     app_dialog,
@@ -338,4 +339,4 @@ def show_add_to_playlist_dialog(
         radius=RADIUS_SM,
     )
     dlg_ref["dlg"] = dlg
-    page.show_dialog(dlg)
+    show_dialog(page, dlg)

@@ -363,11 +363,22 @@ class HomeView(ft.Container):
             tight=True,
         )
 
-        top_grid = ft.Row(
-            controls=[continuar_col, conn_col],
-            spacing=SPACE_5,
-            vertical_alignment=ft.CrossAxisAlignment.START,
-        )
+        from ui.mobile import is_compact
+
+        if is_compact(self._page_ref):
+            continuar_col.expand = None
+            conn_col.expand = None
+            top_grid: ft.Control = ft.Column(
+                controls=[continuar_col, conn_col],
+                spacing=SPACE_4,
+                tight=True,
+            )
+        else:
+            top_grid = ft.Row(
+                controls=[continuar_col, conn_col],
+                spacing=SPACE_5,
+                vertical_alignment=ft.CrossAxisAlignment.START,
+            )
 
         # 03 Favoritos (playlists y pistas marcadas)
         self._favorites_row = ft.Row(

@@ -33,6 +33,7 @@ from core.transfer import (
 )
 from services.authentication import TRANSFER_HISTORY_JSONL, TRANSFER_REPORTS_DIR
 from ui.components.widgets import (
+    show_dialog,
     _ghost_btn,
     _primary_btn,
     _status_icon,
@@ -139,7 +140,7 @@ class TransferReportDialog:
             icon=PIcons.CHECK_CIRCLE,
             scrollable=True,
         )
-        self.page.show_dialog(self._dlg)
+        show_dialog(self.page, self._dlg)
 
     # ── Vistas ─────────────────────────────────────────────────────
 

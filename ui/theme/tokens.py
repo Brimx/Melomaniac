@@ -153,6 +153,17 @@ QUEUE_COMPACT_MAX_W     = 1100
 PLAYER_QUEUE_W          = 340
 PLAYER_QUEUE_ANIM_MS    = RAIL_ANIM_MS
 
+# Medidas del shell móvil / compacto (< 600 px o Android)
+MOBILE_COMPACT_BP       = 600
+MOBILE_HEADER_H         = 52
+MOBILE_NAV_BAR_H        = 64
+MOBILE_MINI_PLAYER_H    = 60
+MOBILE_MINI_THUMB_SZ    = 42
+MOBILE_MINI_PROGRESS_H  = 2
+MOBILE_TOUCH_TARGET     = 48
+MOBILE_ACTION_BAR_H     = 56
+MOBILE_DIALOG_MARGIN    = 32
+
 # Listas de selección en diálogos: se muestran por tramos para no construir
 # cientos de checkboxes de golpe. El buscador sigue filtrando el total.
 DIALOG_OPTION_LIMIT = 80

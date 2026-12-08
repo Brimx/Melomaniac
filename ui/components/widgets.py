@@ -598,6 +598,47 @@ def dialog_action(
     )
 
 
+def adapt_dialog_for_compact(
+    page: ft.Page | None,
+    dlg: ft.AlertDialog,
+) -> ft.AlertDialog:
+    """Acota ancho a ``min(w, page.width - 32)`` y activa ``scrollable=True`` en modo compacto."""
+    from ui.mobile import is_compact
+    from ui.theme.tokens import MOBILE_DIALOG_MARGIN
+
+    if not is_compact(page):
+        return dlg
+
+    raw_w = 0.0
+    if page is not None:
+        try:
+            raw_w = float(
+                getattr(page, "width", 0)
+                or getattr(getattr(page, "window", None), "width", 0)
+                or 0
+            )
+        except (TypeError, ValueError):
+            raw_w = 0.0
+    max_w = max(240.0, (raw_w if raw_w > 0 else 390.0) - float(MOBILE_DIALOG_MARGIN))
+
+    # Acota tanto el contenedor exterior de app_dialog como un posible contenedor interior.
+    content = getattr(dlg, "content", None)
+    for node in (content, getattr(content, "content", None)):
+        if node is None:
+            continue
+        cur_w = getattr(node, "width", None)
+        if isinstance(cur_w, (int, float)) and cur_w > max_w:
+            try:
+                node.width = max_w
+            except Exception:
+                pass
+    try:
+        dlg.scrollable = True
+    except Exception:
+        pass
+    return dlg
+
+
 def app_dialog(
     title: str | ft.Control,
     content: ft.Control,
@@ -609,6 +650,7 @@ def app_dialog(
     bgcolor: str = BG_PANEL,
     radius: float = RADIUS_SM,
     scrollable: bool = False,
+    page: ft.Page | None = None,
 ) -> ft.AlertDialog:
     """AlertDialog canónico OLED: modal + BG_PANEL + radius 6."""
     if isinstance(title, str):
@@ -624,7 +666,7 @@ def app_dialog(
         )
     else:
         title_ctrl = title
-    return ft.AlertDialog(
+    dlg = ft.AlertDialog(
         modal=True,
         title=title_ctrl,
         content=ft.Container(content=content, width=width, padding=ft.Padding.only(top=6)),
@@ -634,6 +676,7 @@ def app_dialog(
         shape=ft.RoundedRectangleBorder(radius=radius),
         scrollable=scrollable,
     )
+    return adapt_dialog_for_compact(page, dlg)
 
 
 def organize_dropdown(
@@ -675,7 +718,8 @@ def organize_dropdown(
 
 
 def show_dialog(page: ft.Page, dlg: ft.AlertDialog) -> None:
-    """Abre ``dlg`` usando el canal estándar de ``page.show_dialog``."""
+    """Abre ``dlg`` usando el canal estándar de ``page.show_dialog`` (adaptado a compacto)."""
+    adapt_dialog_for_compact(page, dlg)
     page.show_dialog(dlg)
 
 

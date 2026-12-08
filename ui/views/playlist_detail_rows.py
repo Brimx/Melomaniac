@@ -287,6 +287,9 @@ def build_detail_track_row(
         get_page=lambda: view._page_ref,
     )
 
+    from ui.mobile import is_compact
+
+    _compact_row = is_compact(getattr(view, "_page_ref", None))
     row_inner = ft.Row(
         controls=[
             chk,
@@ -305,12 +308,17 @@ def build_detail_track_row(
                 tight=True,
                 alignment=ft.MainAxisAlignment.CENTER,
             ),
-            ft.Container(content=album, expand=2, alignment=ft.Alignment.CENTER_LEFT),
+            ft.Container(
+                content=album,
+                expand=2,
+                alignment=ft.Alignment.CENTER_LEFT,
+                visible=not _compact_row,
+            ),
             ft.Container(content=dur, width=48, alignment=ft.Alignment.CENTER),
             action_icon,
             menu_btn,
         ],
-        spacing=SPACE_4,
+        spacing=SPACE_2 if _compact_row else SPACE_4,
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
     )
 

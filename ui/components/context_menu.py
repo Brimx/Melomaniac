@@ -141,6 +141,14 @@ def build_context_menu_button(
     """Botón «⋮» OLED ligero que abre ``show_context_menu`` bajo demanda."""
     if tooltip is _DEFAULT_TOOLTIP:
         tooltip = t("components.context_menu.more_options")
+    from ui.mobile import is_compact
+    from ui.theme.tokens import MOBILE_TOUCH_TARGET
+
+    _pg = get_page() if get_page is not None else None
+    if is_compact(_pg):
+        width = max(float(width), float(MOBILE_TOUCH_TARGET))
+        height = max(float(height), float(MOBILE_TOUCH_TARGET))
+        visible = True
     ico_ctrl = app_icon(icon, size=icon_size, color=icon_color)
     tap_pos: dict[str, float | None] = {"x": None, "y": None}
 
@@ -435,9 +443,21 @@ def wrap_with_context_menu(
             y=getattr(pos, "y", None),
         )
 
+    def _on_long_press(e=None) -> None:
+        target_page = get_page() if get_page is not None else control_page(control)
+        pos = getattr(e, "global_position", None) if e is not None else None
+        show_context_menu(
+            target_page,
+            actions,
+            title=title,
+            x=getattr(pos, "x", None),
+            y=getattr(pos, "y", None),
+        )
+
     return ft.GestureDetector(
         content=control,
         on_secondary_tap_down=_on_secondary,
+        on_long_press=_on_long_press,
     )
 
 

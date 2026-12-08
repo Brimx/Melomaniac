@@ -1091,6 +1091,8 @@ class PlayerQueuePanel(ft.Container):
         self.set_open(not self._is_open)
 
     def set_open(self, open_state: bool) -> None:
+        from ui.mobile import is_compact
+
         target = bool(open_state)
         self._is_open = target
         _save_queue_prefs(is_open=target)
@@ -1102,6 +1104,13 @@ class PlayerQueuePanel(ft.Container):
                 self._on_open_change(target)
             except Exception:
                 pass
+
+        # En modo compacto / móvil la cola se abre en un BottomSheet en lugar
+        # del panel lateral de empuje de 340 px.
+        if is_compact(self._page_ref):
+            self._set_open_mobile_sheet(target)
+            return
+
         self._open_gen += 1
         gen = self._open_gen
         if target:
@@ -1135,6 +1144,66 @@ class PlayerQueuePanel(ft.Container):
                     self.update()
                 except Exception:
                     pass
+
+    def _set_open_mobile_sheet(self, target: bool) -> None:
+        """Abre o cierra la cola/letra dentro de un ``ft.BottomSheet`` en modo compacto."""
+        sheet = getattr(self, "_mobile_sheet", None)
+        if not target:
+            if sheet is not None:
+                try:
+                    sheet.open = False
+                    safe_update(sheet)
+                except Exception:
+                    pass
+                self._mobile_sheet = None
+            return
+
+        self._body_box.width = None
+        self._body_box.expand = True
+        self._body_box.opacity = 1.0
+        sheet_h = 520
+        try:
+            raw_h = float(getattr(self._page_ref, "height", 0) or 0)
+            if raw_h > 0:
+                sheet_h = max(360, int(raw_h * 0.72))
+        except (TypeError, ValueError):
+            pass
+
+        def _on_dismiss(_e=None) -> None:
+            self._mobile_sheet = None
+            if self._is_open:
+                self._is_open = False
+                self._letra_view.set_active_visibility(False)
+                if callable(self._on_open_change):
+                    try:
+                        self._on_open_change(False)
+                    except Exception:
+                        pass
+
+        sheet = ft.BottomSheet(
+            content=ft.Container(
+                content=self._body_box,
+                height=sheet_h,
+                bgcolor=BG_PANEL,
+                padding=ft.Padding.only(bottom=SPACE_2),
+            ),
+            bgcolor=BG_PANEL,
+            dismissible=True,
+            draggable=True,
+            show_drag_handle=True,
+            use_safe_area=True,
+            scrollable=False,
+            on_dismiss=_on_dismiss,
+        )
+        self._mobile_sheet = sheet
+        try:
+            self._page_ref.show_dialog(sheet)
+        except Exception:
+            sheet.open = True
+            overlay = getattr(self._page_ref, "overlay", None)
+            if isinstance(overlay, list) and sheet not in overlay:
+                overlay.append(sheet)
+            safe_update(self._page_ref)
 
     def set_compact_full(self, compact: bool, *, update: bool = True) -> None:
         """En ventanas estrechas el panel abierto ocupa todo el ancho disponible."""

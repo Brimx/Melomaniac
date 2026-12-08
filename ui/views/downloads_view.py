@@ -145,18 +145,25 @@ class DownloadsView(ft.Container):
             width=120, disabled=True,
         )
 
+        from ui.mobile import is_android, is_compact
+        from ui.theme.tokens import MOBILE_TOUCH_TARGET
+
+        _on_android = is_android(self._page_ref)
+        _compact = is_compact(self._page_ref)
+        _btn_sz = MOBILE_TOUCH_TARGET if _compact else 32
         self._open_dir_btn = app_icon_button(
             PIcons.FOLDER_OPEN, icon_color=TEXT_MUTED, hover_color_icon=TEXT_PRIMARY, size=18,
-            tooltip=t("downloads.dir.open_tooltip"), on_click=self._on_open_dir, width=32, height=32,
+            tooltip=t("downloads.dir.open_tooltip"), on_click=self._on_open_dir, width=_btn_sz, height=_btn_sz,
         )
+        self._open_dir_btn.visible = not _on_android
         self._pick_dir_btn = app_icon_button(
             PIcons.PENCIL_SIMPLE, icon_color=TEXT_MUTED, hover_color_icon=TEXT_PRIMARY, size=18,
             tooltip=t("downloads.dir.pick_tooltip"),
-            on_click=lambda e: self._page_ref.run_task(self._pick_dir), width=32, height=32,
+            on_click=lambda e: self._page_ref.run_task(self._pick_dir), width=_btn_sz, height=_btn_sz,
         )
         self._reset_dir_btn = app_icon_button(
             PIcons.ARROWS_CLOCKWISE, icon_color=TEXT_MUTED, hover_color_icon=TEXT_PRIMARY, size=18,
-            tooltip=t("downloads.dir.reset_tooltip"), on_click=self._on_reset_dir, width=32, height=32,
+            tooltip=t("downloads.dir.reset_tooltip"), on_click=self._on_reset_dir, width=_btn_sz, height=_btn_sz,
         )
         self._dir_text.expand = True
         config_strip = ft.Container(
@@ -175,7 +182,8 @@ class DownloadsView(ft.Container):
                     self._pick_dir_btn,
                     self._reset_dir_btn,
                 ],
-                spacing=SPACE_3,
+                spacing=SPACE_2 if _compact else SPACE_3,
+                wrap=_compact,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
         )

@@ -1,0 +1,344 @@
+"""ui/mobile/manage_mobile.py — Vista compacta de Gestión para móvil.
+
+Reemplaza el ``sidebar.py`` fijo izquierdo en modo compacto por:
+- Cabecera colapsable «Fuente y destino» que abre un ``ft.BottomSheet`` con los
+  controles existentes del sidebar (sin duplicar estado ni callbacks).
+- Lista compacta reutilizando el área de pistas de ``PlaylistManagerUI``
+  (ocultando la columna Álbum en modo compacto y manteniendo ``⋮`` siempre
+  visible con objetivo táctil >= 48 dp).
+- Barra de acción inferior fija (Transferir / Organizar / Dividir) sincronizada
+  con ``compute_contextual_actions_state(state)``.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Callable
+
+import flet as ft
+
+from core.i18n import t
+from core.models import LoadState, Track
+from ui.components.song_row import _thumb_content_for
+from ui.components.widgets import (
+    _ghost_btn,
+    _primary_btn,
+    app_text,
+    safe_update,
+)
+from ui.theme.fonts import FONT_HEADLINE_BOLD, FONT_TEXT, font_family_for, mono_family
+from ui.theme.icons import PIcons, app_icon, app_icon_button
+from ui.theme.tokens import (
+    ACCENT,
+    BG_LIST,
+    BG_PANEL,
+    BG_SURFACE,
+    BORDER_CONTROL,
+    BORDER_MUTED,
+    BORDER_ROW,
+    FS_META,
+    FS_SM,
+    MOBILE_ACTION_BAR_H,
+    MOBILE_TOUCH_TARGET,
+    RADIUS_NONE,
+    RADIUS_SHARP,
+    RADIUS_SM,
+    SKELETON_DARK,
+    SPACE_0,
+    SPACE_1,
+    SPACE_2,
+    SPACE_3,
+    TEXT_MUTED,
+    TEXT_PRIMARY,
+)
+
+
+class CompactTrackRow(ft.Container):
+    """Fila compacta de pista para móvil: portada + título/artista + duración + ⋮."""
+
+    _isolated = True
+
+    def __init__(
+        self,
+        track: Track,
+        *,
+        on_tap: Callable[[Track], Any] | None = None,
+        on_menu: Callable[[Track, Any], Any] | None = None,
+    ) -> None:
+        self._track = track
+        thumb = ft.Container(
+            width=44,
+            height=44,
+            border_radius=RADIUS_SHARP,
+            bgcolor=SKELETON_DARK,
+            clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+            content=_thumb_content_for(getattr(track, "img_url", "") or "", box=44, icon_size=16),
+        )
+        title_txt = app_text(
+            track.name or "—",
+            size=FS_SM,
+            color=TEXT_PRIMARY,
+            font_family=font_family_for(track.name or "", "semibold"),
+            max_lines=1,
+            overflow=ft.TextOverflow.ELLIPSIS,
+        )
+        artist_txt = app_text(
+            track.artist or "—",
+            size=FS_META,
+            color=TEXT_MUTED,
+            font_family=font_family_for(track.artist or ""),
+            max_lines=1,
+            overflow=ft.TextOverflow.ELLIPSIS,
+        )
+        dur_txt = app_text(
+            getattr(track, "duration", "") or "",
+            size=FS_META,
+            color=TEXT_MUTED,
+            font_family=mono_family("light"),
+        )
+        menu_btn = app_icon_button(
+            PIcons.DOTS_THREE_VERTICAL,
+            icon_color=TEXT_MUTED,
+            size=20,
+            tooltip=t("common.more_options") if t("common.more_options") != "common.more_options" else "Opciones",
+            on_click=(lambda e: on_menu(track, e)) if on_menu else None,
+            width=MOBILE_TOUCH_TARGET,
+            height=MOBILE_TOUCH_TARGET,
+        )
+
+        row_body = ft.Row(
+            controls=[
+                thumb,
+                ft.Column(
+                    controls=[title_txt, artist_txt],
+                    spacing=SPACE_0,
+                    tight=True,
+                    expand=True,
+                    alignment=ft.MainAxisAlignment.CENTER,
+                ),
+                dur_txt,
+                menu_btn,
+            ],
+            spacing=SPACE_2,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        )
+
+        super().__init__(
+            height=60,
+            bgcolor=BG_LIST,
+            border=ft.Border.only(bottom=ft.BorderSide(0.5, BORDER_ROW)),
+            border_radius=RADIUS_NONE,
+            padding=ft.Padding.only(left=SPACE_3, right=SPACE_1),
+            ink=True,
+            on_click=(lambda _e: on_tap(track)) if on_tap else None,
+            on_long_press=(lambda e: on_menu(track, e)) if on_menu else None,
+            content=row_body,
+        )
+
+
+class MobileManageView(ft.Column):
+    """Envoltorio compacto de Gestión: resumen Fuente/Destino + lista + barra inferior fija."""
+
+    def __init__(self, ui: Any) -> None:
+        self._ui = ui
+        self._page_ref = ui.page
+        self._sheet: ft.BottomSheet | None = None
+
+        self._summary_title = app_text(
+            "Fuente y destino",
+            size=FS_SM,
+            color=TEXT_PRIMARY,
+            font_family=FONT_HEADLINE_BOLD,
+            max_lines=1,
+            overflow=ft.TextOverflow.ELLIPSIS,
+        )
+        self._summary_sub = app_text(
+            "",
+            size=FS_META,
+            color=TEXT_MUTED,
+            font_family=FONT_TEXT,
+            max_lines=1,
+            overflow=ft.TextOverflow.ELLIPSIS,
+        )
+        self._summary_bar = ft.Container(
+            bgcolor=BG_SURFACE,
+            border=ft.Border.only(bottom=ft.BorderSide(1, BORDER_MUTED)),
+            padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_2),
+            ink=True,
+            on_click=lambda _e: self.open_source_dest_sheet(),
+            content=ft.Row(
+                controls=[
+                    app_icon(PIcons.ARROWS_LEFT_RIGHT, size=18, color=ACCENT),
+                    ft.Column(
+                        controls=[self._summary_title, self._summary_sub],
+                        spacing=SPACE_0,
+                        tight=True,
+                        expand=True,
+                    ),
+                    ft.Container(
+                        width=MOBILE_TOUCH_TARGET,
+                        height=MOBILE_TOUCH_TARGET,
+                        alignment=ft.Alignment.CENTER,
+                        content=app_icon(PIcons.SLIDERS_HORIZONTAL, size=20, color=TEXT_PRIMARY),
+                    ),
+                ],
+                spacing=SPACE_2,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+        )
+
+        # Barra de acción inferior fija (Transferir / Organizar / Dividir)
+        self._btn_transfer = _primary_btn(
+            t("manage.sidebar.transfer_btn"),
+            PIcons.ARROWS_LEFT_RIGHT,
+            lambda _e: ui._on_transfer(None) if hasattr(ui, "_on_transfer") else None,
+            height=MOBILE_TOUCH_TARGET,
+        )
+        self._btn_transfer.expand = True
+        self._btn_organize = _ghost_btn(
+            t("manage.ctx_bar.organize") if t("manage.ctx_bar.organize") != "manage.ctx_bar.organize" else "Organizar",
+            PIcons.SORT_ASCENDING,
+            lambda _e: ui._open_organize_dialog() if hasattr(ui, "_open_organize_dialog") else None,
+            height=MOBILE_TOUCH_TARGET,
+        )
+        self._btn_split = _ghost_btn(
+            t("manage.ctx_bar.split") if t("manage.ctx_bar.split") != "manage.ctx_bar.split" else "Dividir",
+            PIcons.GIT_BRANCH,
+            lambda _e: ui._open_split_dialog() if hasattr(ui, "_open_split_dialog") else None,
+            height=MOBILE_TOUCH_TARGET,
+        )
+        self._action_bar = ft.Container(
+            height=MOBILE_ACTION_BAR_H + SPACE_2,
+            bgcolor=BG_PANEL,
+            border=ft.Border.only(top=ft.BorderSide(1, BORDER_MUTED)),
+            padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_1),
+            content=ft.Row(
+                controls=[
+                    self._btn_transfer,
+                    self._btn_organize,
+                    self._btn_split,
+                ],
+                spacing=SPACE_2,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+        )
+
+        super().__init__(
+            controls=[
+                self._summary_bar,
+                ft.Container(content=ui._content, expand=True),
+                self._action_bar,
+            ],
+            spacing=SPACE_0,
+            expand=True,
+        )
+        self.sync_from_state()
+
+    def open_source_dest_sheet(self) -> None:
+        """Abre el BottomSheet «Fuente y destino» reutilizando ``ui._sidebar``."""
+        sidebar = getattr(self._ui, "_sidebar", None)
+        if sidebar is None:
+            return
+        # Quitar restricción de ancho fijo del sidebar para que llene el sheet
+        try:
+            sidebar.width = None
+            sidebar.expand = True
+        except Exception:
+            pass
+
+        sheet_body = ft.Container(
+            bgcolor=BG_PANEL,
+            padding=ft.Padding.only(left=SPACE_2, right=SPACE_2, bottom=SPACE_3),
+            content=ft.Column(
+                controls=[
+                    ft.Row(
+                        controls=[
+                            app_text(
+                                "Fuente y destino",
+                                size=FS_SM,
+                                color=TEXT_PRIMARY,
+                                font_family=FONT_HEADLINE_BOLD,
+                                expand=True,
+                            ),
+                            app_icon_button(
+                                PIcons.X,
+                                icon_color=TEXT_MUTED,
+                                size=18,
+                                on_click=lambda _e: self.close_source_dest_sheet(),
+                                width=MOBILE_TOUCH_TARGET,
+                                height=MOBILE_TOUCH_TARGET,
+                            ),
+                        ],
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                    sidebar,
+                ],
+                spacing=SPACE_2,
+                scroll=ft.ScrollMode.AUTO,
+                tight=True,
+            ),
+        )
+
+        sheet = ft.BottomSheet(
+            content=sheet_body,
+            bgcolor=BG_PANEL,
+            dismissible=True,
+            draggable=True,
+            show_drag_handle=True,
+            use_safe_area=True,
+            scrollable=True,
+            on_dismiss=lambda _e: self._on_sheet_dismissed(),
+        )
+        self._sheet = sheet
+        setattr(self._ui, "_active_mobile_sheet", sheet)
+        try:
+            self._page_ref.show_dialog(sheet)
+        except Exception:
+            sheet.open = True
+            if sheet not in self._page_ref.overlay:
+                self._page_ref.overlay.append(sheet)
+            safe_update(self._page_ref)
+
+    def _on_sheet_dismissed(self) -> None:
+        if getattr(self._ui, "_active_mobile_sheet", None) is self._sheet:
+            setattr(self._ui, "_active_mobile_sheet", None)
+        self._sheet = None
+        self.sync_from_state()
+
+    def close_source_dest_sheet(self) -> bool:
+        """Cierra el BottomSheet si está abierto."""
+        sheet = self._sheet
+        if sheet is None:
+            return False
+        try:
+            sheet.open = False
+            safe_update(sheet)
+        except Exception:
+            pass
+        self._on_sheet_dismissed()
+        return True
+
+    def sync_from_state(self) -> None:
+        """Actualiza resumen superior y estado habilitado de la barra inferior."""
+        from ui.shell.main_layout import compute_contextual_actions_state
+
+        s = self._ui.state
+        src = getattr(s, "source", "") or "—"
+        dst = getattr(s, "destination", "") or "—"
+        count = len(getattr(s, "tracks", []) or [])
+        title_str = f"{src} → {dst}"
+        if count > 0:
+            sub_str = f"{count} pistas · Toca para cambiar fuente o destino"
+        else:
+            sub_str = "Toca para cargar una playlist o elegir destino"
+        self._summary_title.value = title_str
+        self._summary_sub.value = sub_str
+
+        actions = compute_contextual_actions_state(s)
+        self._btn_transfer.disabled = bool(actions["transfer"]["disabled"])
+        self._btn_organize.disabled = bool(actions["organize"]["disabled"])
+        self._btn_split.disabled = bool(actions["split"]["disabled"])
+        is_ready = getattr(s, "load_state", LoadState.IDLE) == LoadState.READY and count > 0
+        self._action_bar.visible = is_ready
+
+        safe_update(self._summary_bar)
+        safe_update(self._action_bar)

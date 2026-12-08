@@ -37,6 +37,7 @@ from ui.components.widgets import (
     close_dialog,
     kicker,
     set_button_text,
+    show_dialog,
 )
 
 CONTENT_W = 420
@@ -95,7 +96,7 @@ class PlaylistMetaDialog:
         self._future = loop.create_future()
         self._build()
         assert self._dlg is not None
-        self.page.show_dialog(self._dlg)
+        show_dialog(self.page, self._dlg)
         try:
             return await self._future
         finally:

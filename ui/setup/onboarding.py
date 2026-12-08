@@ -440,26 +440,43 @@ class OnboardingView(ft.Container):
         self._back_btn = _ghost_btn(t("setup.onboarding.nav.back"), PIcons.ARROW_LEFT, self._on_back, width=130, height=40)
         self._next_slot = ft.Container()
 
+        from ui.mobile import is_compact
+        from ui.theme.tokens import MOBILE_DIALOG_MARGIN
+
+        _compact = is_compact(page)
+        if _compact:
+            raw_w = float(getattr(page, "width", 0) or getattr(getattr(page, "window", None), "width", 0) or 390)
+            raw_h = float(getattr(page, "height", 0) or getattr(getattr(page, "window", None), "height", 0) or 760)
+            card_w = min(ONBOARDING_CARD_W, max(280, int(raw_w - MOBILE_DIALOG_MARGIN)))
+            card_h = min(ONBOARDING_CARD_H, max(440, int(raw_h - 48)))
+            card_pad = SPACE_3
+            track_w = max(140, card_w - 2 * card_pad - 70)
+        else:
+            card_w = ONBOARDING_CARD_W
+            card_h = ONBOARDING_CARD_H
+            card_pad = _PAD
+            track_w = _INNER_W - 70
+
         card = ft.Container(
-            width=ONBOARDING_CARD_W, height=ONBOARDING_CARD_H,
+            width=card_w, height=card_h,
             bgcolor=ft.Colors.with_opacity(ONBOARDING_CARD_ALPHA, BG_SURFACE),
             border=ft.Border.all(1, BORDER_CONTROL), border_radius=RADIUS_SM,
             shadow=paper_shadow(),
-            padding=ft.Padding.all(_PAD),
+            padding=ft.Padding.all(card_pad),
             content=ft.Column(controls=[
                 ft.Row(controls=[
                     ft.Container(
-                        width=_INNER_W - 70, height=PLAYER_PROGRESS_H, bgcolor=BORDER_MUTED,
+                        width=track_w, height=PLAYER_PROGRESS_H, bgcolor=BORDER_MUTED,
                         border_radius=PLAYER_PROGRESS_H, alignment=ft.Alignment.CENTER_LEFT,
                         content=self._fill,
                     ),
                     self._counter,
                 ], spacing=SPACE_3, vertical_alignment=ft.CrossAxisAlignment.CENTER),
-                ft.Container(height=SPACE_3),
+                ft.Container(height=SPACE_2 if _compact else SPACE_3),
                 self._body,
                 ft.Row(controls=[
                     self._skip_btn, ft.Container(expand=True), self._back_btn, self._next_slot,
-                ], spacing=SPACE_2, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                ], spacing=SPACE_2, wrap=_compact, vertical_alignment=ft.CrossAxisAlignment.CENTER),
             ], spacing=SPACE_2),
         )
         self._stack = ft.Stack(

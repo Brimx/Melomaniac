@@ -1471,7 +1471,9 @@ class ConfigView(ft.Container):
         safe_update(self)
 
     def _apply_deps_ui(self, deps: list[Any]) -> None:
-        if self._deps_status_text is None:
+        from ui.mobile import is_android
+
+        if is_android(self._page_ref) or self._deps_status_text is None:
             return
         from services.ffmpeg_installer import can_auto_install_ffmpeg
 
