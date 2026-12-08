@@ -2,9 +2,18 @@
 
 [English](RELEASE_NOTES.md) · **Español**
 
-La versión estable documentada es `5.3.1`. El detalle técnico está en [`CHANGELOG.es.md`](CHANGELOG.es.md). Los paquetes se publican en GitHub Releases.
+La versión estable documentada es `5.4.0`. El detalle técnico está en [`CHANGELOG.es.md`](CHANGELOG.es.md). Los paquetes se publican en GitHub Releases.
 
 ---
+
+## v5.4.0 — Mejoras de escritorio y yt-dlp, licencia GPL-3.0 y Android Beta (2026-12-08)
+
+[Descargar Melomaniac 5.4.0](https://github.com/Brimx/Melomaniac/releases/tag/v5.4.0)
+
+- **Escritorio (Linux, Windows, macOS — Estable):** coincidencias de audio más estrictas (título, artista, edición y duración) con respaldo en YouTube, streaming en Linux sin ventana de video si falta FFmpeg, editor de metadatos locales desde el reproductor, cola en ventana con precarga en segundo plano, visualizador CAVA más fluido, giro continuo del vinilo sin pausas entre vueltas, transporte centrado y desplazamiento automático de títulos largos.
+- **Licencia:** Melomaniac pasa de MIT a **GNU GPL v3.0** por compatibilidad con `spotapi` (GPL-3.0) y `mutagen` (GPL-2.0-or-later).
+- **Android (Beta — `arm64-v8a`, Android 7.0+):** port móvil inicial sobre la misma base de código con `MobileShell`, `NavigationBar` inferior, mini-reproductor, cola en `BottomSheet`, login in-app con la extensión `flet_auth_webview` (`CookieManager` nativo) y transferencia de sesiones `MELO1:` desde PC. Etiquetado como **Beta** (sujeto a cambios y correcciones; descargas directas `m4a`/`opus` sin FFmpeg, audio con pantalla apagada y permisos runtime en Android 13+ en revisión).
+- **Actualización.** En binarios de escritorio compatibles desde `5.0.0`, abre **Config → Acerca de**. Para `.deb`, `.rpm` o pacman, usa tu gestor de paquetes.
 
 ## v5.3.1 — Corrección de runtime a Python 3.14 en binarios standalone (2026-12-04)
 

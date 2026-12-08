@@ -2,7 +2,7 @@
 
 **English** · [Español](CHANGELOG.es.md)
 
-## Unreleased
+## 5.4.0 — 2026-12-08 · Desktop UI & yt-dlp fixes, GPL-3.0 license, and Android Beta
 
 - **License:** the project moves from MIT to GNU GPL v3.0, required by the GPL-3.0 dependency `spotapi` (and `mutagen`, GPL-2.0-or-later).
 - **Android (initial version, subject to changes and fixes):** shared single-codebase Android support via `core/platform.py` (`is_android`, `is_compact`, `--mobile` desktop preview), `FLET_APP_STORAGE_DATA`/`CACHE` storage paths, Android no-ops for desktop-only services, optional `spotapi` dependency stubs, `MELO1:` PC-to-mobile session transfer, local Flutter `flet_auth_webview` extension (`flutter_inappwebview` + native `CookieManager` for `HttpOnly` cookies), `MobileShell` (`SafeArea`, bottom `NavigationBar`, `on_back` priority, 1-line mini-player, `BottomSheet` queue, responsive compact views), `pyproject.toml`, `scripts/run_android_avd.py`, and `build-android` (`arm64-v8a`) CI workflow.

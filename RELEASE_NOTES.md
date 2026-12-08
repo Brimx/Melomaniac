@@ -2,9 +2,18 @@
 
 **English** · [Español](RELEASE_NOTES.es.md)
 
-The current documented stable version is `5.3.1`. See the [changelog](CHANGELOG.md) for technical details. Packages are available on GitHub Releases.
+The current documented stable version is `5.4.0`. See the [changelog](CHANGELOG.md) for technical details. Packages are available on GitHub Releases.
 
 ---
+
+## v5.4.0 — Desktop UI & yt-dlp fixes, GPL-3.0 license, and Android Beta (2026-12-08)
+
+[Download Melomaniac 5.4.0](https://github.com/Brimx/Melomaniac/releases/tag/v5.4.0)
+
+- **Desktop (Linux, Windows, macOS — Stable):** stricter audio matching (title, artist, recording version, duration) with YouTube playback fallback, Linux streaming without opening a video window when FFmpeg is missing, in-player local metadata editor, windowed queue with background prefetching, smoother CAVA visualizer, continuous multi-turn vinyl rotation, centered transport, and auto-scrolling long titles.
+- **License:** Melomaniac moves from MIT to **GNU GPL v3.0** for compatibility with `spotapi` (GPL-3.0) and `mutagen` (GPL-2.0-or-later).
+- **Android (Beta — `arm64-v8a`, Android 7.0+):** initial single-codebase mobile port with `MobileShell`, bottom `NavigationBar`, mini-player, `BottomSheet` queue, in-app WebView login extension (`flet_auth_webview` with native `CookieManager`), and `MELO1:` PC-to-mobile session transfer. Marked as **Beta** (subject to changes and fixes; direct `m4a`/`opus` downloads without FFmpeg, lock-screen background audio, and Android 13+ runtime permissions are under review).
+- **Updating.** In compatible desktop binaries from `5.0.0`+, open **Settings → About**. For `.deb`, `.rpm`, or pacman, use your package manager.
 
 ## v5.3.1 — Python 3.14 runtime fix in standalone binaries (2026-12-04)
 
