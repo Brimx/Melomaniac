@@ -457,6 +457,25 @@ class OnboardingView(ft.Container):
             card_pad = _PAD
             track_w = _INNER_W - 70
 
+        if _compact:
+            self._skip_btn.width = None
+            self._back_btn.width = None
+            nav_row = ft.Row(
+                controls=[self._skip_btn, self._back_btn, self._next_slot],
+                spacing=SPACE_2,
+                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                wrap=True,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            )
+        else:
+            nav_row = ft.Row(
+                controls=[
+                    self._skip_btn, ft.Container(expand=True), self._back_btn, self._next_slot,
+                ],
+                spacing=SPACE_2,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            )
+
         card = ft.Container(
             width=card_w, height=card_h,
             bgcolor=ft.Colors.with_opacity(ONBOARDING_CARD_ALPHA, BG_SURFACE),
@@ -474,9 +493,7 @@ class OnboardingView(ft.Container):
                 ], spacing=SPACE_3, vertical_alignment=ft.CrossAxisAlignment.CENTER),
                 ft.Container(height=SPACE_2 if _compact else SPACE_3),
                 self._body,
-                ft.Row(controls=[
-                    self._skip_btn, ft.Container(expand=True), self._back_btn, self._next_slot,
-                ], spacing=SPACE_2, wrap=_compact, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                nav_row,
             ], spacing=SPACE_2),
         )
         self._stack = ft.Stack(

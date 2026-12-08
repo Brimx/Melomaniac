@@ -386,7 +386,6 @@ class ConfigWizard:
 
         self._session_code_field = app_text_field(
             hint_text="Código de sesión (MELO1:...)",
-            expand=True,
             dense=True,
         )
 
@@ -444,9 +443,9 @@ class ConfigWizard:
                         color=TEXT_MUTED,
                         font_family=FONT_HEADLINE,
                     ),
+                    self._session_code_field,
                     ft.Row(
                         controls=[
-                            self._session_code_field,
                             _ghost_btn("Exportar", PIcons.EXPORT, _on_export, height=34),
                             _ghost_btn("Importar", PIcons.DOWNLOAD_SIMPLE, _on_import, height=34),
                         ],
@@ -505,12 +504,24 @@ class ConfigWizard:
         from ui.mobile import is_compact
 
         _compact = is_compact(self.page)
+        _compact_h = 420
+        if _compact:
+            try:
+                _raw_h = float(
+                    getattr(self.page, "height", 0)
+                    or getattr(getattr(self.page, "window", None), "height", 0)
+                    or 760
+                )
+                if _raw_h > 0:
+                    _compact_h = max(300, min(460, int(_raw_h - 220)))
+            except (TypeError, ValueError):
+                _compact_h = 420
         dlg = app_dialog(
             t("setup.wizard.title"),
             ft.Container(
                 content=body,
                 width=620,
-                height=None if _compact else 480,
+                height=_compact_h if _compact else 480,
                 bgcolor=BG_PANEL,
                 border_radius=RADIUS_SHARP,
                 padding=ft.Padding.all(4),

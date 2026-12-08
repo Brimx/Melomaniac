@@ -238,10 +238,10 @@ class MobileManageView(ft.Column):
         sidebar = getattr(self._ui, "_sidebar", None)
         if sidebar is None:
             return
-        # Quitar restricción de ancho fijo del sidebar para que llene el sheet
+        # Quitar restricción de ancho fijo del sidebar sin usar expand dentro de Column scrollable.
         try:
             sidebar.width = None
-            sidebar.expand = True
+            sidebar.expand = None
         except Exception:
             pass
 

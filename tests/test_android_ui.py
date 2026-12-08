@@ -293,6 +293,67 @@ class TestDialogsAndConfigAndroid(unittest.TestCase):
             self.assertNotIn("ft.Colors", src, f"ft.Colors found in {py_file.name}")
             self.assertIsNone(anim_re.search(src), f"Hardcoded ft.Animation(<ms>) in {py_file.name}")
 
+    def test_no_expand_inside_wrap_or_unbounded_scrollable_on_compact(self) -> None:
+        """Evita ErrorWidget gris de Flutter (Expanded dentro de Wrap o SingleChildScrollView)."""
+        from ui.setup.onboarding import OnboardingView
+
+        def _assert_tree_flutter_safe(
+            node,
+            *,
+            inside_wrap: bool = False,
+            unbounded_scroll: bool = False,
+            parent_axis: str = "vertical",
+        ) -> None:
+            if node is None:
+                return
+            if inside_wrap:
+                self.assertIsNone(
+                    getattr(node, "expand", None),
+                    f"Child {type(node).__name__} has expand inside Row(wrap=True)",
+                )
+            if unbounded_scroll and parent_axis == "vertical":
+                self.assertIsNone(
+                    getattr(node, "expand", None),
+                    f"Child {type(node).__name__} has vertical expand inside unbounded scrollable",
+                )
+            has_h = isinstance(getattr(node, "height", None), (int, float))
+            is_row = isinstance(node, ft.Row)
+            is_wrap = is_row and bool(getattr(node, "wrap", False))
+            is_scroll = getattr(node, "scroll", None) not in (None, False)
+            next_unbounded = True if (is_scroll and not is_row) else (False if has_h else unbounded_scroll)
+            child_axis = "horizontal" if is_row else "vertical"
+
+            inner = getattr(node, "content", None)
+            if inner is not None:
+                _assert_tree_flutter_safe(
+                    inner,
+                    inside_wrap=False,
+                    unbounded_scroll=next_unbounded,
+                    parent_axis="vertical",
+                )
+            controls = getattr(node, "controls", None)
+            if isinstance(controls, (list, tuple)):
+                for child in controls:
+                    _assert_tree_flutter_safe(
+                        child,
+                        inside_wrap=is_wrap,
+                        unbounded_scroll=next_unbounded,
+                        parent_axis=child_axis,
+                    )
+
+        # 1. OnboardingView en modo compacto/Android
+        compact_page = _fake_page(width=390, height=844, platform="android")
+        ob = OnboardingView(compact_page, on_connect=lambda: None, on_close=lambda: None, bg_mode="none")
+        _assert_tree_flutter_safe(ob)
+
+        # 2. adapt_dialog_for_compact sanea expand dentro de diálogo scrollable y Row(wrap=True)
+        bad_child = ft.Text("A", expand=True)
+        bad_wrap = ft.Row(controls=[bad_child], wrap=True)
+        bad_col = ft.Column(controls=[bad_wrap, ft.Container(expand=True)], expand=True)
+        dlg = app_dialog("Test", bad_col, [], width=600, page=compact_page)
+        self.assertTrue(dlg.scrollable)
+        _assert_tree_flutter_safe(dlg.content, unbounded_scroll=True)
+
 
 if __name__ == "__main__":
     unittest.main()

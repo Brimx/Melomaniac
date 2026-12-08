@@ -598,6 +598,54 @@ def dialog_action(
     )
 
 
+def _sanitize_scrollable_tree(
+    node: Any,
+    *,
+    bounded_h: bool = False,
+    parent_axis: str = "vertical",
+    inside_wrap: bool = False,
+) -> None:
+    """Evita ErrorWidget de Flutter limpiando ``expand`` en hijos no acotados o ``Row(wrap=True)``."""
+    if node is None:
+        return
+    if inside_wrap and getattr(node, "expand", None) is not None:
+        try:
+            node.expand = None
+        except Exception:
+            pass
+    elif parent_axis == "vertical" and not bounded_h and getattr(node, "expand", None) is not None:
+        try:
+            node.expand = None
+        except Exception:
+            pass
+
+    has_height = isinstance(getattr(node, "height", None), (int, float))
+    next_bounded = bounded_h or has_height
+    is_row = isinstance(node, ft.Row)
+    is_wrap = is_row and bool(getattr(node, "wrap", False))
+    is_scroll = getattr(node, "scroll", None) not in (None, False)
+    child_bounded = False if (is_scroll and not is_row) else next_bounded
+    child_axis = "horizontal" if is_row else "vertical"
+
+    inner = getattr(node, "content", None)
+    if inner is not None:
+        _sanitize_scrollable_tree(
+            inner,
+            bounded_h=child_bounded,
+            parent_axis="vertical",
+            inside_wrap=False,
+        )
+    controls = getattr(node, "controls", None)
+    if isinstance(controls, (list, tuple)):
+        for child in controls:
+            _sanitize_scrollable_tree(
+                child,
+                bounded_h=child_bounded,
+                parent_axis=child_axis,
+                inside_wrap=is_wrap,
+            )
+
+
 def adapt_dialog_for_compact(
     page: ft.Page | None,
     dlg: ft.AlertDialog,
@@ -636,6 +684,7 @@ def adapt_dialog_for_compact(
         dlg.scrollable = True
     except Exception:
         pass
+    _sanitize_scrollable_tree(content, bounded_h=False)
     return dlg
 
 
