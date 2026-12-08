@@ -669,14 +669,14 @@ def _extract_stream_url(
 
 
 def _stream_strategies(jar: Any) -> list[tuple[list[str], Any]]:
-    """Estrategias ordenadas: ``android`` anónimo primero (GET 200 directo en GStreamer)."""
+    """Estrategias ordenadas: ``default,android_vr`` anónimo primero (audio puro HTTP 200)."""
     strategies: list[tuple[list[str], Any]] = [
-        ([YOUTUBE_PLAYER_CLIENT], None),
         (list(YTDLP_STREAM_PLAYER_CLIENTS), None),
+        ([YOUTUBE_PLAYER_CLIENT], None),
     ]
     if jar is not None:
-        strategies.append(([YOUTUBE_PLAYER_CLIENT], jar))
         strategies.append((list(YTDLP_STREAM_PLAYER_CLIENTS), jar))
+        strategies.append(([YOUTUBE_PLAYER_CLIENT], jar))
     return strategies
 
 

@@ -14,7 +14,7 @@ flet-audio==1.1.2
 flet-cli==1.1.2
 h11==0.16.0
 httpcore==1.0.9
-httpx==0.28.1
+httpx==0.29.0
 idna==3.18
 markdown-it-py==4.2.0
 mdurl==0.1.2
@@ -27,7 +27,7 @@ Pygments==2.20.0
 pymongo==4.17.0
 PyOTP==2.10.0
 python-dotenv==1.2.2
-RapidFuzz==3.14.5
+RapidFuzz==3.14.7
 readerwriterlock==1.0.9
 redis==8.1.0
 repath==0.9.0
@@ -40,5 +40,5 @@ typing_extensions==4.16.0
 urllib3==2.7.0
 validators==0.35.0
 websockets==17.0.1
-yt-dlp==2026.7.4
-ytmusicapi==1.12.1
+yt-dlp==2026.12.6
+ytmusicapi==1.12.4

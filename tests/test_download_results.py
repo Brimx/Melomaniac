@@ -784,7 +784,7 @@ class Ola4AudioAndSettingsTest(unittest.TestCase):
                 return False
 
             def extract_info(self, url, download=True):
-                if "android_vr" not in self._clients:
+                if "android_vr" in self._clients:
                     return {
                         "url": "https://cdn.example/itag18.mp4",
                         "ext": "mp4",
