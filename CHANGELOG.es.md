@@ -4,6 +4,8 @@
 
 ## Sin publicar
 
+- **Gestión:** las posiciones de cuatro dígitos caben en la columna `#`.
+- **AppImage de Linux:** incluye GStreamer y libmpv, preserva las bibliotecas gráficas del sistema y comprueba el arranque sin red en un contenedor limpio de Ubuntu 22.04 antes de publicar.
 - **Paquetes nativos de Linux:** el metadato de licencia declara `GPL-3.0-only` en lugar de `MIT`.
 - **Documentación:** README, arquitectura y diseño se alinean con 5.4.0; los README incluyen la historia de origen del proyecto.
 
