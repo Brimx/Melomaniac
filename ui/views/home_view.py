@@ -98,9 +98,10 @@ def _section_header(num: str, title: str, trailing: ft.Control | None = None) ->
             size=FS_SEC,
             color=TEXT_PRIMARY,
             font_family=FONT_HEADLINE_MEDIUM,
-            no_wrap=True,
+            max_lines=1,
+            overflow=ft.TextOverflow.ELLIPSIS,
+            expand=True,
         ),
-        ft.Container(expand=True),
     ]
     if trailing is not None:
         controls.append(trailing)
@@ -430,42 +431,53 @@ class HomeView(ft.Container):
         )
 
         # 05 Empezar (accesos rápidos)
+        starter_cards = [
+            self._quick_ficha(
+                "01",
+                t("home.starter.load_playlist.title"),
+                t("home.starter.load_playlist.desc"),
+                PIcons.LINK,
+                0,
+            ),
+            self._quick_ficha(
+                "02",
+                t("home.starter.explore_shelves.title"),
+                t("home.starter.explore_shelves.desc"),
+                PIcons.BOOKS,
+                1,
+            ),
+            self._quick_ficha(
+                "03",
+                t("home.starter.download_ytdlp.title"),
+                t("home.starter.download_ytdlp.desc"),
+                PIcons.DOWNLOAD_SIMPLE,
+                2,
+            ),
+            self._quick_ficha(
+                "04",
+                t("home.starter.check_sessions.title"),
+                t("home.starter.check_sessions.desc"),
+                PIcons.GEAR,
+                3,
+            ),
+        ]
+        compact = is_compact(self._page_ref)
+        starters_grid: ft.Control = (
+            ft.Column(
+                controls=[
+                    ft.Row(controls=starter_cards[:2], spacing=SPACE_3),
+                    ft.Row(controls=starter_cards[2:], spacing=SPACE_3),
+                ],
+                spacing=SPACE_3,
+                tight=True,
+            )
+            if compact
+            else ft.Row(controls=starter_cards, spacing=SPACE_4)
+        )
         starters_sec = ft.Column(
             controls=[
                 _section_header("05", t("home.section.starters")),
-                ft.Row(
-                    controls=[
-                        self._quick_ficha(
-                            "01",
-                            t("home.starter.load_playlist.title"),
-                            t("home.starter.load_playlist.desc"),
-                            PIcons.LINK,
-                            0,
-                        ),
-                        self._quick_ficha(
-                            "02",
-                            t("home.starter.explore_shelves.title"),
-                            t("home.starter.explore_shelves.desc"),
-                            PIcons.BOOKS,
-                            1,
-                        ),
-                        self._quick_ficha(
-                            "03",
-                            t("home.starter.download_ytdlp.title"),
-                            t("home.starter.download_ytdlp.desc"),
-                            PIcons.DOWNLOAD_SIMPLE,
-                            2,
-                        ),
-                        self._quick_ficha(
-                            "04",
-                            t("home.starter.check_sessions.title"),
-                            t("home.starter.check_sessions.desc"),
-                            PIcons.GEAR,
-                            3,
-                        ),
-                    ],
-                    spacing=SPACE_4,
-                ),
+                starters_grid,
             ],
             spacing=SPACE_3,
             tight=True,
@@ -475,7 +487,10 @@ class HomeView(ft.Container):
             controls=[
                 self._hero,
                 ft.Container(
-                    padding=ft.Padding.symmetric(horizontal=SPACE_5, vertical=SPACE_4),
+                    padding=ft.Padding.symmetric(
+                        horizontal=SPACE_4 if compact else SPACE_5,
+                        vertical=SPACE_4,
+                    ),
                     content=ft.Column(
                         controls=[top_grid, self._favorites_sec, recents_sec, starters_sec],
                         spacing=SPACE_4,
@@ -527,6 +542,9 @@ class HomeView(ft.Container):
             overflow=ft.TextOverflow.ELLIPSIS,
         )
 
+        from ui.mobile import is_compact
+
+        compact = is_compact(self._page_ref)
         left = ft.Column(
             controls=[
                 ft.Row([self._hero_kicker, hanko], spacing=SPACE_2, vertical_alignment=ft.CrossAxisAlignment.CENTER),
@@ -535,7 +553,8 @@ class HomeView(ft.Container):
             ],
             spacing=SPACE_1,
             alignment=ft.MainAxisAlignment.END,
-            expand=True,
+            tight=compact,
+            expand=True if not compact else None,
         )
         actions = ft.Row(
             controls=[
@@ -543,8 +562,21 @@ class HomeView(ft.Container):
                 _ghost_btn(t("home.hero.btn.library"), PIcons.BOOKS, lambda _: self._go(1), height=34),
             ],
             spacing=SPACE_2,
+            run_spacing=SPACE_2,
+            wrap=compact,
             vertical_alignment=ft.CrossAxisAlignment.END,
         )
+        if compact:
+            return ft.Container(
+                bgcolor=BG_PANEL,
+                padding=ft.Padding.symmetric(horizontal=SPACE_4, vertical=SPACE_3),
+                border=ft.Border.only(bottom=ft.BorderSide(1.0, BORDER_LIGHT)),
+                content=ft.Column(
+                    controls=[left, actions],
+                    spacing=SPACE_3,
+                    tight=True,
+                ),
+            )
         return ft.Container(
             height=HOME_HERO_H,
             bgcolor=BG_PANEL,
