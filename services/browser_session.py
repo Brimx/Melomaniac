@@ -26,6 +26,7 @@ from typing import Iterator
 import httpx
 
 from core.i18n import t
+from core.platform import is_android
 from services.authentication import (
     BROWSER_JSON_FIXED,
     read_browser_json,
@@ -386,6 +387,8 @@ def _discover_chromium_profiles() -> list[tuple[float, BrowserProfile]]:
 
 def detect() -> list[BrowserProfile]:
     """Detecta perfiles de Firefox y Chromium instalados en rutas estándar."""
+    if is_android():
+        return []
     global _DETECTED_PROFILES
     if _DETECTED_PROFILES is not None:
         return list(_DETECTED_PROFILES)
@@ -410,6 +413,8 @@ def read_firefox_cookies(
     Filtra por ``originAttributes = ''`` y ``name IN allowed_names``.
     Nunca usa ``nolock=1`` ni ``immutable=1`` sobre el archivo original.
     """
+    if is_android():
+        return []
     db_path = (
         db_dir_or_file / "cookies.sqlite"
         if db_dir_or_file.is_dir()
@@ -497,6 +502,8 @@ def _read_chromium_cookies(
     profile: BrowserProfile,
     allowed_names: tuple[str, ...] = ALL_ALLOWED_COOKIES,
 ) -> list[tuple[str, str, str]]:
+    if is_android():
+        return []
     try:
         from yt_dlp.cookies import extract_cookies_from_browser
     except Exception:
@@ -927,6 +934,8 @@ def resolve_browser_launch_command(
     instalado; ``(None, etiqueta)`` si el navegador elegido no está disponible;
     o ``(None, None)`` en modo automático o manual.
     """
+    if is_android():
+        return (None, None)
     pref_raw = _resolve_preferred_source(preferred_source, platform=platform)
     if not pref_raw or pref_raw in _MANUAL_SOURCES:
         return (None, None)

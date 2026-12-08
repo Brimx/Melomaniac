@@ -31,6 +31,7 @@ from typing import Any, Callable
 import httpx
 
 from core.i18n import t
+from core.platform import is_android
 from engine.download_paths import resolve_zstd_path
 from core.config import (
     APP_VERSION,
@@ -76,6 +77,7 @@ CHANNEL_LABELS: dict[Channel, str] = {
     Channel.DNF: "Fedora · DNF",
     Channel.FLATPAK: "Flatpak",
     Channel.SNAP: "Snap",
+    Channel.ANDROID: "Android · APK",
 }
 
 
@@ -181,6 +183,8 @@ def resolve_pubkey_path() -> Path | None:
 
 
 def _select_platform_key(channel: Channel) -> str:
+    if channel is Channel.ANDROID:
+        return "android-apk"
     if channel is Channel.APPIMAGE:
         return "linux-x86_64-appimage"
     # Setup administra su instalación aunque el ejecutable use un layout versionado.
@@ -335,9 +339,9 @@ async def check_update(
             raw_latest = resp.content
             data: dict[str, Any] = json.loads(raw_latest.decode("utf-8"))
 
-            # Verificar firma minisign obligatoria para auto-actualización
+            # Verificar firma minisign obligatoria para auto-actualización (no aplica en Android)
             signed = False
-            if pub is not None and pub.is_file():
+            if detected_channel is not Channel.ANDROID and pub is not None and pub.is_file():
                 sig_resp = await client.get(sig_url)
                 if sig_resp.is_success:
                     with tempfile.TemporaryDirectory(prefix="melomaniac-sig-") as tmp_dir:
@@ -402,6 +406,38 @@ async def check_update(
     notes_url = str(data.get("notes_url") or "").strip() or f"{REPO_URL}/releases/tag/v{latest_ver}"
 
     platforms: dict[str, Any] = data.get("platforms") or {}
+
+    if detected_channel is Channel.ANDROID:
+        android_entry: dict[str, Any] = (
+            platforms.get("android-apk") or platforms.get("android") or {}
+        )
+        apk_url = str(android_entry.get("url") or "").strip() or notes_url
+        instructions = (
+            t("services.update.available_github", version=latest_ver)
+            if has_update
+            else t("services.update.current")
+        )
+        return UpdatePlan(
+            checked=True,
+            has_update=has_update,
+            current_version=active_ver,
+            latest_version=latest_ver,
+            channel=Channel.ANDROID,
+            policy=Policy.NOTIFY,
+            signed=False,
+            can_auto_update=False,
+            uses_delta=False,
+            needs_elevation=False,
+            install_root=root,
+            has_versioned_layout=False,
+            platform_key="android-apk",
+            asset_url=apk_url,
+            asset_sha256=str(android_entry.get("sha256") or ""),
+            asset_size=int(android_entry.get("size") or 0),
+            notes_url=notes_url,
+            instructions=instructions,
+        )
+
     plat_key = _select_platform_key(detected_channel)
     entry: dict[str, Any] = platforms.get(plat_key) or {}
     setup_entry: dict[str, Any] = platforms.get("windows-x86_64-setup") or {}
@@ -581,6 +617,11 @@ async def download_and_apply(
     appimage_path: Path | None = None,
 ) -> ApplyResult:
     """Descarga, verifica y aplica la actualización descrita por ``plan``."""
+    if is_android() or plan.channel is Channel.ANDROID:
+        return ApplyResult(
+            ok=False,
+            error=t("services.update.apply_unsupported"),
+        )
     if not plan.can_auto_update or not plan.signed:
         return ApplyResult(
             ok=False,

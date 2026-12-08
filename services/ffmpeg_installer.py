@@ -25,6 +25,7 @@ from typing import Callable
 import httpx
 
 from core.config import APP_VERSION, REPO_URL
+from core.platform import is_android
 from engine.download_paths import register_bin_dir, reset_ffmpeg_cache
 from services.authentication import CONFIG_DIR, ensure_config_dir
 
@@ -71,6 +72,8 @@ def asset_name_for_platform(
     arch: str | None = None,
 ) -> str | None:
     """Devuelve el nombre de archivo de BtbN para la plataforma actual o ``None``."""
+    if plat is None and is_android():
+        return None
     p = plat if plat is not None else sys.platform
     a = arch if arch is not None else _normalized_arch()
     if p.startswith("linux"):
@@ -79,6 +82,8 @@ def asset_name_for_platform(
 
 
 def can_auto_install_ffmpeg() -> bool:
+    if is_android():
+        return False
     return asset_name_for_platform() is not None
 
 
@@ -160,6 +165,11 @@ async def install_ffmpeg(
     dest_dir: Path | None = None,
 ) -> FfmpegInstallResult:
     """Descarga, verifica e instala FFmpeg LGPL en ``CONFIG_DIR/bin``."""
+    if is_android():
+        return FfmpegInstallResult(
+            ok=False,
+            error="Instalación automática de FFmpeg no disponible en Android.",
+        )
     asset = asset_name_for_platform()
     if not asset:
         return FfmpegInstallResult(
