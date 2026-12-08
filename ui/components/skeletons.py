@@ -20,6 +20,7 @@ from ui.theme.tokens import (
     RADIUS_SM,
     SPACE_4,
     TEXT_MUTED,
+    TRACK_POSITION_W,
 )
 
 # Altura fija de fila para cálculos de virtualización
@@ -323,6 +324,7 @@ def _build_column_cells(
     index: int,
     *,
     thumb_sz: int,
+    num_width: int = 28,
 ) -> tuple[
     ft.Container,
     ft.Container,
@@ -367,7 +369,7 @@ def _build_column_cells(
         text_align=ft.TextAlign.RIGHT,
     )
 
-    num_col = ft.Container(width=28, alignment=ft.Alignment.CENTER_LEFT, content=num_cell.text)
+    num_col = ft.Container(width=num_width, alignment=ft.Alignment.CENTER_LEFT, content=num_cell.text)
     title_col = ft.Container(
         expand=3,
         alignment=ft.Alignment.CENTER_LEFT,
@@ -397,7 +399,7 @@ class SkeletonRow(_BaseSkeletonRow):
             self._dur,
             primary_cell,
             cells,
-        ) = _build_column_cells(_index, thumb_sz=55)
+        ) = _build_column_cells(_index, thumb_sz=55, num_width=TRACK_POSITION_W)
 
         tail_offset = cells[-1].offset + len(cells[-1].base) + 1
         status_cell = _AsciiCell("░", offset=tail_offset, size=FS_META, base_color=DECOR_LINE)
@@ -433,7 +435,7 @@ class PreviewSkeletonRow(_BaseSkeletonRow):
             self._dur,
             primary_cell,
             cells,
-        ) = _build_column_cells(_index, thumb_sz=55)
+        ) = _build_column_cells(_index, thumb_sz=55, num_width=TRACK_POSITION_W)
 
         _row = ft.Row(
             controls=[self._num, self._thumb, self._title, self._album, self._dur],
@@ -482,4 +484,3 @@ class LibrarySkeletonRow(_BaseSkeletonRow):
             ascii_cells=cells,
             reduced_motion=reduced_motion,
         )
-

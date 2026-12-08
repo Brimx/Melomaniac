@@ -41,6 +41,7 @@ from ui.theme.tokens import (
     BG_INPUT, BORDER_LIGHT,
     RADIUS_NONE, RADIUS_PILL, RADIUS_SM, SPACE_0, SPACE_4,
     MOTION_HOVER_MS, MOTION_REVEAL_MS, MOTION_SKELETON_MS,
+    TRACK_POSITION_W,
 )
 from ui.components.context_menu import (
     ContextMenuAction,
@@ -125,7 +126,7 @@ def _thumb_content_for(
 def build_preview_row(track: Track, index: int) -> ft.Container:
     """
     Fila Preview readonly — espejo 1:1 de SongRow sin columna Estado/Sel.
-    Mantiene ITEM_H, padding 16/0, spacing 16, widths 32/55/expand3/expand2/48,
+    Mantiene ITEM_H, padding 16/0, spacing 16 y los mismos anchos de columna,
     tipografías y colores idénticos para alineación visual con SongRow.
     Solo quita Estado (26) y Checkbox (32) — resto idéntico.
     """
@@ -172,7 +173,7 @@ def build_preview_row(track: Track, index: int) -> ft.Container:
     )
     row_content = ft.Row(
         controls=[
-            ft.Container(content=num_label, width=32, alignment=ft.Alignment.CENTER),
+            ft.Container(content=num_label, width=TRACK_POSITION_W, alignment=ft.Alignment.CENTER),
             thumb,
             ft.Column(
                 controls=[title_text, artist_text],
@@ -335,7 +336,7 @@ class SongRow(ft.Container):
         # ELEMENTOS DE TEXTO
         # ──────────────────────────────────────────────────────────────
 
-        # Nº posición editable — TextField 32 ancho para subir/bajar sin drag §8
+        # Nº de posición editable para mover la canción sin arrastrarla.
         if self._on_move is not None:
             def _on_num_submit(e):
                 try:
@@ -351,7 +352,7 @@ class SongRow(ft.Container):
                 except Exception:
                     pass
             num_label = track_input_focus(ft.TextField(
-                value=str(index), width=40, height=28,
+                value=str(index), width=TRACK_POSITION_W, height=28,
                 text_align=ft.TextAlign.CENTER,
                 text_style=ft.TextStyle(size=11, color=TEXT_MUTED, font_family=mono_family("light")),
                 bgcolor=BG_INPUT, border=input_border(ft.Colors.TRANSPARENT, ACCENT, 6),
@@ -443,7 +444,7 @@ class SongRow(ft.Container):
         )
         row_content = ft.Row(
             controls=[
-                ft.Container(content=num_label, width=40, alignment=ft.Alignment.CENTER),
+                ft.Container(content=num_label, width=TRACK_POSITION_W, alignment=ft.Alignment.CENTER),
                 self._thumb,
                 ft.Column(
                     controls=[title_text, artist_text],

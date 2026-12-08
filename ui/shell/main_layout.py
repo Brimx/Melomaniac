@@ -62,6 +62,7 @@ from ui.theme.tokens import (
     SUCCESS,
     TEXT_MUTED,
     TEXT_PRIMARY,
+    TRACK_POSITION_W,
 )
 
 
@@ -876,7 +877,7 @@ class LayoutController:
         )
         cells = hdr.content.controls
         cells[0].width = 32
-        cells[1].width = 32
+        cells[1].width = TRACK_POSITION_W
         cells[2].width = 55
         cells[5].width = 48
         cells[6].width = 64
