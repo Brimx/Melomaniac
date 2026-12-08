@@ -524,3 +524,203 @@ def get_lyrics(
         allow_network=allow_network,
         raise_on_error=raise_on_error,
     )
+
+
+# ── Traducción opcional de letras al idioma activo de la UI ───────────────
+
+_TRANSLATE_URL = "https://clients5.google.com/translate_a/t"
+_TRANSLATE_FALLBACK_URL = "https://translate.googleapis.com/translate_a/single"
+_TRANSLATE_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    )
+}
+_TRANSLATE_CHUNK_CHARS = 1400
+
+
+@dataclass
+class LyricsTranslation:
+    """Resultado de traducir las líneas de una letra al idioma de la interfaz."""
+
+    lines: list[str]
+    source_lang: str = ""
+    target_lang: str = ""
+    same_language: bool = False
+    error: str = ""
+
+
+def _normalize_lang_code(raw: str) -> str:
+    code = str(raw or "").strip().lower().replace("_", "-")
+    return code.split("-", 1)[0] if code else ""
+
+
+def _translation_cache_key(lines: Sequence[str], target_lang: str) -> str:
+    joined = "\n".join(str(ln or "") for ln in lines)
+    digest = hashlib.sha1(f"{target_lang}|{joined}".encode("utf-8")).hexdigest()[:20]
+    return f"tr_{target_lang}_{digest}"
+
+
+def _read_translation_cache(key: str) -> LyricsTranslation | None:
+    path = CACHE_DIR / f"{key}.json"
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    return LyricsTranslation(
+        lines=[str(x or "") for x in (data.get("lines") or [])],
+        source_lang=str(data.get("source_lang") or ""),
+        target_lang=str(data.get("target_lang") or ""),
+        same_language=bool(data.get("same_language", False)),
+    )
+
+
+def _translate_chunk_http(text: str, target_lang: str, timeout_s: float) -> tuple[str, str]:
+    import httpx
+
+    try:
+        resp = httpx.get(
+            _TRANSLATE_URL,
+            params={
+                "client": "dict-chrome-ex",
+                "sl": "auto",
+                "tl": target_lang,
+                "q": text,
+            },
+            headers=_TRANSLATE_HEADERS,
+            timeout=timeout_s,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        if isinstance(data, list) and data:
+            first = data[0]
+            if isinstance(first, list) and first:
+                translated = str(first[0] or "")
+                detected = _normalize_lang_code(str(first[1] if len(first) > 1 else ""))
+                if translated:
+                    return translated, detected
+            elif isinstance(first, str) and first:
+                return first, ""
+    except Exception:
+        pass
+
+    resp = httpx.get(
+        _TRANSLATE_FALLBACK_URL,
+        params={
+            "client": "gtx",
+            "sl": "auto",
+            "tl": target_lang,
+            "dt": "t",
+            "q": text,
+        },
+        headers=_TRANSLATE_HEADERS,
+        timeout=timeout_s,
+    )
+    resp.raise_for_status()
+    data = resp.json()
+    if not isinstance(data, list) or not data:
+        raise ValueError("Respuesta inválida del traductor")
+    segments = data[0] if isinstance(data[0], list) else []
+    translated = "".join(str(seg[0]) for seg in segments if isinstance(seg, list) and seg and seg[0])
+    detected = _normalize_lang_code(str(data[2] if len(data) > 2 else ""))
+    return translated, detected
+
+
+def translate_lyrics_lines(
+    lines: Sequence[str],
+    target_lang: str,
+    *,
+    use_cache: bool = True,
+    timeout_s: float = 8.0,
+) -> LyricsTranslation:
+    """Traduce ``lines`` a ``target_lang`` conservando el alineamiento 1:1.
+
+    Si el idioma detectado coincide con ``target_lang``, omite la traducción
+    y devuelve ``same_language=True``. Cachea en ``CACHE_DIR``.
+    """
+    target = _normalize_lang_code(target_lang) or "en"
+    raw_lines = [str(ln or "").strip() for ln in lines]
+    if not any(ln and ln != "♪" for ln in raw_lines):
+        return LyricsTranslation(lines=[], target_lang=target, same_language=True)
+
+    cache_key = _translation_cache_key(raw_lines, target)
+    if use_cache:
+        cached = _read_translation_cache(cache_key)
+        if cached is not None:
+            return cached
+
+    # Agrupar líneas traducibles en bloques acotados conservando índices originales
+    chunks: list[list[tuple[int, str]]] = []
+    cur_chunk: list[tuple[int, str]] = []
+    cur_len = 0
+    for idx, text in enumerate(raw_lines):
+        if not text or text == "♪":
+            continue
+        if cur_chunk and cur_len + len(text) + 1 > _TRANSLATE_CHUNK_CHARS:
+            chunks.append(cur_chunk)
+            cur_chunk = []
+            cur_len = 0
+        cur_chunk.append((idx, text))
+        cur_len += len(text) + 1
+    if cur_chunk:
+        chunks.append(cur_chunk)
+
+    out = [""] * len(raw_lines)
+    detected_langs: list[str] = []
+    try:
+        for chunk in chunks:
+            payload = "\n".join(text for _, text in chunk)
+            translated_block, detected = _translate_chunk_http(payload, target, timeout_s)
+            if detected:
+                detected_langs.append(detected)
+            # Si el primer bloque ya está en el idioma destino, omitir el resto
+            if detected == target and len(chunks) == 1:
+                res = LyricsTranslation(
+                    lines=[],
+                    source_lang=detected,
+                    target_lang=target,
+                    same_language=True,
+                )
+                if use_cache:
+                    _write_cache(cache_key, {
+                        "lines": [],
+                        "source_lang": res.source_lang,
+                        "target_lang": res.target_lang,
+                        "same_language": True,
+                    })
+                return res
+            t_lines = translated_block.splitlines()
+            if len(t_lines) == len(chunk):
+                for (orig_idx, orig_text), tr_text in zip(chunk, t_lines):
+                    clean = tr_text.strip()
+                    if clean and clean.casefold() != orig_text.casefold():
+                        out[orig_idx] = clean
+            elif t_lines:
+                for i, (orig_idx, orig_text) in enumerate(chunk):
+                    if i < len(t_lines):
+                        clean = t_lines[i].strip()
+                        if clean and clean.casefold() != orig_text.casefold():
+                            out[orig_idx] = clean
+    except Exception as exc:
+        return LyricsTranslation(lines=[], target_lang=target, error=str(exc))
+
+    dominant_lang = max(set(detected_langs), key=detected_langs.count) if detected_langs else ""
+    same_lang = (dominant_lang == target) or not any(out)
+    res = LyricsTranslation(
+        lines=[] if same_lang else out,
+        source_lang=dominant_lang,
+        target_lang=target,
+        same_language=same_lang,
+    )
+    if use_cache:
+        _write_cache(cache_key, {
+            "lines": res.lines,
+            "source_lang": res.source_lang,
+            "target_lang": res.target_lang,
+            "same_language": res.same_language,
+        })
+    return res

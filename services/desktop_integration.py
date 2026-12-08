@@ -694,3 +694,95 @@ def auto_sync_if_installed() -> bool:
                 logger.info("Icono del acceso directo en Windows refrescado automáticamente: %s", msg)
             return ok
     return False
+
+
+# ── Inicio automático con el sistema (Autostart) ──────────────────────────
+
+_WIN_RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+_WIN_RUN_NAME = "Melomaniac"
+
+
+def get_linux_autostart_path() -> Path:
+    """Ruta del archivo XDG autostart en Linux (~/.config/autostart/melomaniac.desktop)."""
+    xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    base = Path(xdg) if xdg else (Path.home() / ".config")
+    return base / "autostart" / "melomaniac.desktop"
+
+
+def is_autostart_supported() -> bool:
+    """True en Linux y Windows de escritorio (no en Android ni macOS)."""
+    if is_android():
+        return False
+    return sys.platform.startswith("linux") or sys.platform == "win32"
+
+
+def is_autostart_enabled() -> bool:
+    """Comprueba si Melomaniac está configurado para iniciarse con el sistema."""
+    if not is_autostart_supported():
+        return False
+    if sys.platform.startswith("linux"):
+        return get_linux_autostart_path().is_file()
+    if sys.platform == "win32":
+        try:
+            import winreg  # type: ignore[import-not-found]
+
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _WIN_RUN_KEY, 0, winreg.KEY_READ) as key:
+                val, _ = winreg.QueryValueEx(key, _WIN_RUN_NAME)
+                return bool(str(val or "").strip())
+        except OSError:
+            return False
+    return False
+
+
+def _build_autostart_command(env: RuntimeEnvironment) -> str:
+    if env.is_frozen:
+        return f'"{env.executable_path}"'
+    app_py = Path(__file__).resolve().parent.parent / "app.py"
+    return f'"{sys.executable}" "{app_py}"'
+
+
+def set_autostart_enabled(enabled: bool) -> Tuple[bool, str]:
+    """Activa o desactiva el inicio automático de Melomaniac al iniciar sesión."""
+    if not is_autostart_supported():
+        return False, t("services.desktop.unsupported")
+    env = get_runtime_environment()
+
+    if sys.platform.startswith("linux"):
+        path = get_linux_autostart_path()
+        try:
+            if enabled:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                exec_cmd = _build_autostart_command(env)
+                content = (
+                    "[Desktop Entry]\n"
+                    "Type=Application\n"
+                    "Name=Melomaniac\n"
+                    f"Exec={exec_cmd}\n"
+                    "Icon=melomaniac\n"
+                    "Terminal=false\n"
+                    "X-GNOME-Autostart-enabled=true\n"
+                )
+                path.write_text(content, encoding="utf-8")
+            elif path.is_file():
+                path.unlink()
+            return True, ""
+        except OSError as exc:
+            return False, str(exc)
+
+    if sys.platform == "win32":
+        try:
+            import winreg  # type: ignore[import-not-found]
+
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _WIN_RUN_KEY, 0, winreg.KEY_SET_VALUE) as key:
+                if enabled:
+                    winreg.SetValueEx(key, _WIN_RUN_NAME, 0, winreg.REG_SZ, _build_autostart_command(env))
+                else:
+                    try:
+                        winreg.DeleteValue(key, _WIN_RUN_NAME)
+                    except FileNotFoundError:
+                        pass
+            return True, ""
+        except OSError as exc:
+            return False, str(exc)
+
+    return False, t("services.desktop.unsupported")

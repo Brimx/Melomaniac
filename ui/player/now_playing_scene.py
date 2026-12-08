@@ -38,10 +38,12 @@ from ui.components.widgets import (
     apply_paper_relief,
     app_text,
     empty_state,
+    explicit_badge,
     fmt_ms as _fmt_ms,
     is_mounted,
     safe_update,
     section_label,
+    sync_explicit_badge,
 )
 from ui.player.bar_layout import VinylDisc as _VinylDisc
 from ui.player.player_queue import (
@@ -491,6 +493,16 @@ class NowPlayingScene(ft.Container):
             no_wrap=True,
         )
         self._title_row = ft.Row(controls=[self._title_txt], scroll=ft.ScrollMode.HIDDEN)
+        self._explicit_badge = explicit_badge(visible=False)
+        self._mini_explicit_badge = explicit_badge(visible=False)
+        self._title_line = ft.Row(
+            controls=[
+                self._explicit_badge,
+                ft.Container(content=self._title_row, expand=True),
+            ],
+            spacing=SPACE_2,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        )
         self._artist_txt = app_text(
             t("player.scene.select_track"),
             size=13,
@@ -626,7 +638,7 @@ class NowPlayingScene(ft.Container):
                         content=self._sleeve_stack,
                     ),
                     ft.Container(height=SPACE_4),
-                    self._title_row,
+                    self._title_line,
                     self._artist_txt,
                     ft.Container(height=SPACE_2),
                     ft.Row(
@@ -675,6 +687,7 @@ class NowPlayingScene(ft.Container):
             font_family=FONT_HEADLINE_BOLD,
             max_lines=1,
             overflow=ft.TextOverflow.ELLIPSIS,
+            expand=True,
         )
         self._mini_artist = app_text(
             t("player.scene.select_track"),
@@ -683,6 +696,7 @@ class NowPlayingScene(ft.Container):
             font_family=FONT_TEXT,
             max_lines=1,
             overflow=ft.TextOverflow.ELLIPSIS,
+            expand=True,
         )
         self._mini_play_btn = app_icon_button(
             PIcons.PLAY,
@@ -711,7 +725,14 @@ class NowPlayingScene(ft.Container):
                             controls=[
                                 self._mini_cover,
                                 ft.Column(
-                                    controls=[self._mini_title, self._mini_artist],
+                                    controls=[
+                                        ft.Row(
+                                            controls=[self._mini_explicit_badge, self._mini_title],
+                                            spacing=SPACE_1,
+                                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                        ),
+                                        self._mini_artist,
+                                    ],
                                     spacing=2,
                                     expand=True,
                                     tight=True,
@@ -1813,6 +1834,11 @@ class NowPlayingScene(ft.Container):
                     self._restart_title_marquee()
                 self._artist_txt.value = sub
                 self._artist_txt.font_family = font_family_for(sub)
+                is_exp = bool(getattr(tr, "is_explicit", False))
+                sync_explicit_badge(self._explicit_badge)
+                self._explicit_badge.visible = is_exp
+                sync_explicit_badge(self._mini_explicit_badge)
+                self._mini_explicit_badge.visible = is_exp
                 self._mini_title.value = title
                 self._mini_title.font_family = font_family_for(title, "bold")
                 self._mini_artist.value = artist
@@ -1834,6 +1860,8 @@ class NowPlayingScene(ft.Container):
                     self._stop_title_marquee()
                 self._artist_txt.value = t("player.bar.select_downloaded_track")
                 self._artist_txt.font_family = FONT_TEXT
+                self._explicit_badge.visible = False
+                self._mini_explicit_badge.visible = False
                 self._mini_title.value = t("player.bar.no_playback")
                 self._mini_title.font_family = FONT_HEADLINE_BOLD
                 self._mini_artist.value = t("player.scene.select_track")

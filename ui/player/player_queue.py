@@ -48,6 +48,7 @@ from ui.components.widgets import (
     selection_border,
     spawn_task,
     tab_underline,
+    title_line_with_explicit,
 )
 
 _KEY_QUEUE_OPEN = "queue_panel_open"
@@ -181,6 +182,22 @@ def build_queue_row(
         if not bool(getattr(item, "is_stream", False)) and ext_badge
         else artist
     )
+    title_ctrl = app_text(
+        title,
+        size=12,
+        color=ACCENT if is_current else TEXT_PRIMARY,
+        font_family=font_family_for(title, "bold" if is_current else "regular"),
+        max_lines=1,
+        overflow=ft.TextOverflow.ELLIPSIS,
+    )
+    sub_ctrl = app_text(
+        sub_text,
+        size=FS_META,
+        color=TEXT_MUTED,
+        font_family=font_family_for(artist),
+        max_lines=1,
+        overflow=ft.TextOverflow.ELLIPSIS,
+    )
     meta = ft.Container(
         expand=True,
         ink=True,
@@ -188,22 +205,8 @@ def build_queue_row(
         on_click=lambda _e, pos=queue_pos: player_bar.select_queue_index(pos),
         content=ft.Column(
             controls=[
-                app_text(
-                    title,
-                    size=12,
-                    color=ACCENT if is_current else TEXT_PRIMARY,
-                    font_family=font_family_for(title, "bold" if is_current else "regular"),
-                    max_lines=1,
-                    overflow=ft.TextOverflow.ELLIPSIS,
-                ),
-                app_text(
-                    sub_text,
-                    size=FS_META,
-                    color=TEXT_MUTED,
-                    font_family=font_family_for(artist),
-                    max_lines=1,
-                    overflow=ft.TextOverflow.ELLIPSIS,
-                ),
+                title_line_with_explicit(title_ctrl, bool(getattr(tr, "is_explicit", False))),
+                sub_ctrl,
             ],
             spacing=SPACE_0,
             alignment=ft.MainAxisAlignment.CENTER,
@@ -351,6 +354,10 @@ class LyricsPane(ft.Container):
         # única por render y conserva `scroll_to(scroll_key=...)`.
         self._row_gen = 0
         self._row_key_prefix = "lyr"
+        self._translation: Any = None
+        self._show_translation = False
+        self._translating = False
+        self._translate_gen = 0
 
         cache = getattr(player_bar, "_lyrics_cache", None)
         self._cache: dict[tuple, Any] = cache if isinstance(cache, dict) else {}
@@ -371,11 +378,32 @@ class LyricsPane(ft.Container):
             color=TEXT_MUTED,
             font_family=mono_family("light"),
         )
+        self._translate_txt = app_text(
+            t("player.lyrics.translate_btn"),
+            size=FS_META,
+            color=TEXT_MUTED,
+            font_family=mono_family("medium"),
+        )
+        self._translate_icon = app_icon(PIcons.GLOBE, size=13, color=TEXT_MUTED)
+        self._translate_btn = ft.Container(
+            content=ft.Row(
+                controls=[self._translate_icon, self._translate_txt],
+                spacing=SPACE_1,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                tight=True,
+            ),
+            padding=ft.Padding.symmetric(horizontal=SPACE_2, vertical=3),
+            border=ft.Border.all(0.8, BORDER_MUTED),
+            border_radius=RADIUS_SHARP,
+            ink=True,
+            tooltip=t("player.lyrics.translate_tooltip"),
+            on_click=self._on_translate_click,
+        )
         self._footer = ft.Container(
             padding=ft.Padding.only(top=6),
             border=ft.Border.only(top=ft.BorderSide(0.6, BORDER_MUTED)),
             content=ft.Row(
-                controls=[self._source_txt],
+                controls=[self._source_txt, self._translate_btn],
                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
@@ -572,6 +600,11 @@ class LyricsPane(ft.Container):
 
     def _apply_result(self, res: Any) -> None:
         self._result = res
+        self._translation = None
+        self._show_translation = False
+        self._translating = False
+        self._translate_gen += 1
+        self._sync_translate_btn()
         if res is None:
             self._render_state("none")
             return
@@ -661,24 +694,164 @@ class LyricsPane(ft.Container):
         )
         self._safe_update()
 
-    def _render_plain(self, lines: list[str], source: str) -> None:
+    def _current_raw_lines(self) -> list[str]:
+        res = self._result
+        if res is None:
+            return []
+        lines = list(getattr(res, "lines", []) or [])
+        if getattr(res, "synced", False) and lines:
+            return [str(getattr(l, "text", "") or "").strip() or "♪" for l in lines]
+        plain_text = str(getattr(res, "plain_text", "") or "").strip()
+        if plain_text:
+            return [ln for ln in plain_text.splitlines() if ln.strip()]
+        return [str(getattr(l, "text", "") or "") for l in lines if str(getattr(l, "text", "") or "").strip()]
+
+    def _sync_translate_btn(self) -> None:
+        if not hasattr(self, "_translate_btn"):
+            return
+        if self._translating:
+            self._translate_txt.value = t("player.lyrics.translate_loading")
+            self._translate_txt.color = ACCENT
+            self._translate_icon.color = ACCENT
+            self._translate_btn.border = ft.Border.all(0.8, ACCENT)
+        elif self._translation is not None and getattr(self._translation, "same_language", False):
+            self._translate_txt.value = t("player.lyrics.translate_same_lang")
+            self._translate_txt.color = TEXT_MUTED
+            self._translate_icon.color = TEXT_MUTED
+            self._translate_btn.border = ft.Border.all(0.8, BORDER_MUTED)
+        elif self._show_translation:
+            self._translate_txt.value = t("player.lyrics.translate_original")
+            self._translate_txt.color = ACCENT
+            self._translate_icon.color = ACCENT
+            self._translate_btn.border = ft.Border.all(0.8, ACCENT)
+        else:
+            self._translate_txt.value = t("player.lyrics.translate_btn")
+            self._translate_txt.color = TEXT_MUTED
+            self._translate_icon.color = TEXT_MUTED
+            self._translate_btn.border = ft.Border.all(0.8, BORDER_MUTED)
+
+    def _rerender_with_translation(self) -> None:
+        res = self._result
+        if res is None:
+            return
+        tr_lines = (
+            list(getattr(self._translation, "lines", []) or [])
+            if self._show_translation and self._translation is not None
+            else None
+        )
+        lines = list(getattr(res, "lines", []) or [])
+        source = str(getattr(res, "source", "") or "")
+        if getattr(res, "synced", False) and lines:
+            self._render_synced(lines, source, translations=tr_lines)
+            pos_ms = int(getattr(self.player_bar, "position_ms", 0) or 0)
+            self.sync_position(pos_ms, force=True)
+        else:
+            plain_lines = self._current_raw_lines()
+            if plain_lines:
+                self._render_plain(plain_lines, source, translations=tr_lines)
+
+    def _on_translate_click(self, _e=None) -> None:
+        if self._translating or self._result is None:
+            return
+        from core.i18n import get_language
+
+        target_lang = get_language()
+        if (
+            self._translation is not None
+            and getattr(self._translation, "target_lang", "") == target_lang
+            and not getattr(self._translation, "error", "")
+        ):
+            if getattr(self._translation, "same_language", False):
+                return
+            self._show_translation = not self._show_translation
+            self._sync_translate_btn()
+            self._rerender_with_translation()
+            return
+
+        raw_lines = self._current_raw_lines()
+        if not raw_lines:
+            return
+        self._translating = True
+        self._translate_gen += 1
+        tgen = self._translate_gen
+        fgen = self._fetch_gen
+        self._sync_translate_btn()
+        self._safe_update()
+
+        async def _run() -> None:
+            lyrics_svc = _import_lyrics_service()
+            res = await asyncio.to_thread(
+                lyrics_svc.translate_lyrics_lines,
+                raw_lines,
+                target_lang,
+            )
+            if tgen != self._translate_gen or fgen != self._fetch_gen:
+                return
+            self._translating = False
+            if res.error:
+                self._translation = None
+                self._show_translation = False
+                self._sync_translate_btn()
+                self._safe_update()
+                return
+            self._translation = res
+            self._show_translation = not res.same_language and bool(res.lines)
+            self._sync_translate_btn()
+            if self._show_translation:
+                self._rerender_with_translation()
+            else:
+                self._safe_update()
+
+        if spawn_task(_run()) is None:
+            run_task = getattr(self._page_ref, "run_task", None)
+            if callable(run_task):
+                try:
+                    run_task(_run)
+                except Exception:
+                    self._translating = False
+                    self._sync_translate_btn()
+                    self._safe_update()
+
+    def _render_plain(self, lines: list[str], source: str, *, translations: list[str] | None = None) -> None:
         self._status = "plain"
         self._active_idx = -1
         self._line_controls.clear()
         size = 19 if self._large else 13
-        self._scroll_col.controls = [
-            ft.Container(
-                padding=ft.Padding.symmetric(horizontal=4, vertical=4),
-                content=app_text(
-                    line,
-                    size=size,
-                    color=TEXT_PRIMARY,
-                    font_family=font_family_for(line),
-                    opacity=0.88,
-                ),
+        tr_size = 14 if self._large else 11
+        controls: list[ft.Control] = []
+        for idx, line in enumerate(lines):
+            orig = app_text(
+                line,
+                size=size,
+                color=TEXT_PRIMARY,
+                font_family=font_family_for(line),
+                opacity=0.88,
             )
-            for line in lines
-        ]
+            tr_str = translations[idx] if translations and idx < len(translations) else ""
+            if tr_str:
+                body: ft.Control = ft.Column(
+                    controls=[
+                        orig,
+                        app_text(
+                            tr_str,
+                            size=tr_size,
+                            color=TEXT_MUTED,
+                            font_family=font_family_for(tr_str),
+                            opacity=0.82,
+                        ),
+                    ],
+                    spacing=2,
+                    tight=True,
+                )
+            else:
+                body = orig
+            controls.append(
+                ft.Container(
+                    padding=ft.Padding.symmetric(horizontal=4, vertical=4),
+                    content=body,
+                )
+            )
+        self._scroll_col.controls = controls
         self._scroll_col.visible = True
         self._state_box.visible = False
         source_label = (
@@ -687,16 +860,18 @@ class LyricsPane(ft.Container):
             else (source or t("player.lyrics.source_local"))
         )
         self._source_txt.value = t("player.lyrics.source_prefix", source=source_label)
+        self._sync_translate_btn()
         self._footer.visible = True
         self._safe_update()
 
-    def _render_synced(self, lines: list[Any], source: str) -> None:
+    def _render_synced(self, lines: list[Any], source: str, *, translations: list[str] | None = None) -> None:
         self._status = "synced"
         self._active_idx = -1
         self._line_controls.clear()
         self._row_gen += 1
         self._row_key_prefix = f"lyr{self._row_gen}"
         size = 24 if self._large else 15
+        tr_size = 15 if self._large else 11
         pad_top = 140 if self._large else 110
         pad_bottom = 260 if self._large else 180
         reduce = _is_reduce_motion()
@@ -717,6 +892,24 @@ class LyricsPane(ft.Container):
                 color=TEXT_MUTED,
                 font_family=font_family_for(text),
             )
+            tr_str = translations[idx] if translations and idx < len(translations) else ""
+            if tr_str:
+                row_body: ft.Control = ft.Column(
+                    controls=[
+                        txt,
+                        app_text(
+                            tr_str,
+                            size=tr_size,
+                            color=TEXT_MUTED,
+                            font_family=font_family_for(tr_str),
+                            opacity=0.82,
+                        ),
+                    ],
+                    spacing=2,
+                    tight=True,
+                )
+            else:
+                row_body = txt
             row = ft.Container(
                 key=ft.ScrollKey(f"{self._row_key_prefix}_{idx}"),
                 opacity=0.35,
@@ -725,7 +918,7 @@ class LyricsPane(ft.Container):
                 border_radius=RADIUS_SHARP,
                 ink=callable(seek_fn),
                 on_click=(lambda _e, ms=time_ms: seek_fn(ms)) if callable(seek_fn) else None,
-                content=txt,
+                content=row_body,
             )
             self._line_controls.append((row, txt, text, time_ms))
             controls.append(row)
@@ -740,6 +933,7 @@ class LyricsPane(ft.Container):
             else (source or t("player.lyrics.source_synced"))
         )
         self._source_txt.value = t("player.lyrics.source_prefix", source=source_label)
+        self._sync_translate_btn()
         self._footer.visible = True
         self._safe_update()
 

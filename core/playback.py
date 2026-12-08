@@ -8,6 +8,7 @@ aislada con ``unittest``.
 
 from __future__ import annotations
 
+import heapq
 import os
 import random
 import time
@@ -85,6 +86,7 @@ class PlayQueue:
         tracks: Iterable[PlayableTrack] = (),
         *,
         shuffle: bool = False,
+        smart_shuffle: bool = True,
         repeat: RepeatMode = RepeatMode.OFF,
         rng: random.Random | None = None,
     ) -> None:
@@ -93,6 +95,7 @@ class PlayQueue:
         self.order: list[int] = list(range(len(self.tracks)))
         self.pos: int = 0 if self.tracks else -1
         self.shuffle: bool = False
+        self.smart_shuffle: bool = bool(smart_shuffle)
         self.repeat: RepeatMode = repeat
         self.history: list[PlayableTrack] = []
         if shuffle:
@@ -232,8 +235,47 @@ class PlayQueue:
         self.history.clear()
         self.pos = -1
 
-    def set_shuffle(self, enabled: bool) -> None:
+    def _artist_key_for_index(self, idx: int) -> str:
+        raw = str(getattr(self.tracks[idx].track, "artist", "") or "").strip().lower()
+        return raw if raw else f"__anon_{idx}"
+
+    def _smart_shuffle_indices(self, indices: list[int], *, prev_artist: str = "") -> list[int]:
+        """Baraja evitando artistas consecutivos siempre que la distribución lo permita."""
+        if len(indices) <= 1:
+            return list(indices)
+
+        buckets: dict[str, list[int]] = {}
+        for idx in indices:
+            key = self._artist_key_for_index(idx)
+            buckets.setdefault(key, []).append(idx)
+        for bucket in buckets.values():
+            self._rng.shuffle(bucket)
+
+        heap: list[tuple[int, float, str]] = [
+            (-len(bucket), self._rng.random(), key)
+            for key, bucket in buckets.items()
+        ]
+        heapq.heapify(heap)
+
+        result: list[int] = []
+        last_artist = prev_artist
+        while heap:
+            neg_cnt, _tie, key = heapq.heappop(heap)
+            if key == last_artist and heap:
+                neg_cnt2, _tie2, key2 = heapq.heappop(heap)
+                heapq.heappush(heap, (neg_cnt, self._rng.random(), key))
+                key, neg_cnt = key2, neg_cnt2
+            bucket = buckets[key]
+            result.append(bucket.pop())
+            last_artist = key
+            if bucket:
+                heapq.heappush(heap, (-len(bucket), self._rng.random(), key))
+        return result
+
+    def set_shuffle(self, enabled: bool, *, smart: bool | None = None) -> None:
         self.shuffle = bool(enabled)
+        if smart is not None:
+            self.smart_shuffle = bool(smart)
         if not self.tracks:
             self.order = []
             self.pos = -1
@@ -244,13 +286,21 @@ class PlayQueue:
             if cur is not None:
                 cur_idx = self._find_track_index(cur)
                 rest = [i for i in range(len(self.tracks)) if i != cur_idx]
-                self._rng.shuffle(rest)
-                self.order = [cur_idx] + rest
+                if self.smart_shuffle:
+                    prev_artist = self._artist_key_for_index(cur_idx)
+                    shuffled = self._smart_shuffle_indices(rest, prev_artist=prev_artist)
+                else:
+                    self._rng.shuffle(rest)
+                    shuffled = rest
+                self.order = [cur_idx] + shuffled
                 self.pos = 0
             else:
                 rest = list(range(len(self.tracks)))
-                self._rng.shuffle(rest)
-                self.order = rest
+                if self.smart_shuffle:
+                    self.order = self._smart_shuffle_indices(rest)
+                else:
+                    self._rng.shuffle(rest)
+                    self.order = rest
         else:
             self.order = list(range(len(self.tracks)))
             if cur is not None:

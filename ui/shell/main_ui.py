@@ -937,7 +937,12 @@ class PlaylistManagerUI:
                 target = getattr(sv, "_search_field", None) if sv is not None else None
             if target is not None and hasattr(target, "focus"):
                 try:
-                    target.focus()
+                    import inspect as _inspect
+
+                    if _inspect.iscoroutinefunction(target.focus):
+                        self.page.run_task(target.focus)
+                    else:
+                        target.focus()
                 except Exception:
                     pass
 
@@ -955,6 +960,28 @@ class PlaylistManagerUI:
             if pq is not None and getattr(pq, "is_open", False):
                 pq.set_open(False)
                 return
+            mod = getattr(self, "_current_module", 0)
+            if mod == 1:
+                lib = getattr(self, "_panel_biblioteca", None)
+                detail = getattr(lib, "_detail", None) if lib is not None else None
+                src = detail if detail is not None else lib
+                if src is not None and str(getattr(src, "_search_query", "") or "").strip():
+                    clear_fn = getattr(src, "_clear_search", None) or getattr(src, "clear_search", None)
+                    if callable(clear_fn):
+                        clear_fn()
+                        return
+            elif mod == 0:
+                sf = getattr(self, "_search_field", None)
+                if sf is not None and str(getattr(sf, "value", "") or "").strip():
+                    sf.value = ""
+                    try:
+                        sf.update()
+                    except Exception:
+                        pass
+                    from types import SimpleNamespace as _SimpleNamespace
+
+                    self._on_search_change(_SimpleNamespace(control=sf))
+                    return
             self._focus_regions.clear_focus()
 
         def _toggle_play() -> None:

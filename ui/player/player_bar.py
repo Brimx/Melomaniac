@@ -69,6 +69,7 @@ from ui.components.widgets import (
     app_text,
     fmt_ms as _fmt_ms,
     notify,
+    sync_explicit_badge,
 )
 from ui.player.bar_layout import build_player_bar_layout
 from ui.player.player_mpris import MprisController
@@ -170,9 +171,12 @@ class PlayerBar(ft.Container):
             "one": RepeatMode.ONE,
         }.get(init_rep_raw, RepeatMode.OFF)
 
+        init_smart_shuf = bool(getattr(settings_store, "get_smart_shuffle", lambda: True)())
         self._volume: float = max(0.0, min(1.0, init_vol))
         self._muted: bool = init_mute
-        self.queue = PlayQueue(shuffle=init_shuf, repeat=init_rep)
+        self.queue = PlayQueue(shuffle=init_shuf, smart_shuffle=init_smart_shuf, repeat=init_rep)
+        self._ab_a_ms: int | None = None
+        self._ab_b_ms: int | None = None
 
         self._audio_state: fta.AudioState = fta.AudioState.STOPPED
         self._position_ms: int = 0
@@ -497,13 +501,15 @@ class PlayerBar(ft.Container):
         if self.queue.current is None or self._duration_ms <= 0:
             return
         clamped = max(0, min(int(target_ms), self._duration_ms))
-        if self._audio_state == fta.AudioState.PAUSED and self._pending_seek_ms is not None:
+        has_src = bool(self.audio is not None and getattr(self.audio, "src", None))
+        if not has_src or (self._audio_state == fta.AudioState.PAUSED and self._pending_seek_ms is not None):
             self._pending_seek_ms = clamped
         else:
             self._pending_seek_ms = None
         self._position_ms = clamped
         self._crossfade_triggered = False
-        self._call_audio("seek", clamped)
+        if has_src:
+            self._call_audio("seek", clamped)
         self._update_progress_visual(clamped)
         self._persist_playback_state()
 
@@ -955,12 +961,17 @@ class PlayerBar(ft.Container):
                 "img_url": str(getattr(t, "img_url", "") or ""),
                 "platform": str(getattr(t, "platform", "") or ""),
                 "duration_ms": max(0, int(item.duration_ms or getattr(t, "duration_ms", 0) or 0)),
+                "is_explicit": bool(getattr(t, "is_explicit", False)),
                 "isrc": getattr(t, "isrc", None),
                 "source_url": str(getattr(t, "source_url", "") or ""),
             }
         if not item.path:
             return None
-        return {"kind": "local", "path": os.path.abspath(item.path)}
+        return {
+            "kind": "local",
+            "path": os.path.abspath(item.path),
+            "is_explicit": bool(getattr(item.track, "is_explicit", False)),
+        }
 
     @staticmethod
     def _deserialize_playback_item(raw: dict) -> PlayableTrack | None:
@@ -984,6 +995,7 @@ class PlayerBar(ft.Container):
                 img_url=str(raw.get("img_url") or ""),
                 platform=str(raw.get("platform") or ""),
                 duration_ms=dur_ms,
+                is_explicit=bool(raw.get("is_explicit", False)),
                 isrc=raw.get("isrc"),
                 source_url=str(raw.get("source_url") or ""),
             )
@@ -991,7 +1003,10 @@ class PlayerBar(ft.Container):
         path_val = str(raw.get("path") or "")
         if not path_val or not os.path.isfile(path_val):
             return None
-        return build_playable_track(path_val)
+        playable = build_playable_track(path_val)
+        if playable is not None and bool(raw.get("is_explicit", False)):
+            playable.track.is_explicit = True
+        return playable
 
     def _persist_playback_state(self, *, sync: bool = False) -> None:
         if not bool(getattr(settings_store, "get_resume_on_open", lambda: True)()):
@@ -1293,6 +1308,7 @@ class PlayerBar(ft.Container):
 
     def _load_and_play_current(self, *, seek_ms: int = 0, _is_retry: bool = False) -> None:
         self._crossfade_triggered = False
+        self.clear_ab_repeat()
         self._cancel_stream_prefetch()
         self._stream_req_seq += 1
         req_seq = self._stream_req_seq
@@ -1567,7 +1583,9 @@ class PlayerBar(ft.Container):
 
     def _on_shuffle_click(self, _e=None) -> None:
         new_val = not self.queue.shuffle
-        self.queue.set_shuffle(new_val)
+        smart_getter = getattr(settings_store, "get_smart_shuffle", None)
+        smart_val = bool(smart_getter()) if callable(smart_getter) else True
+        self.queue.set_shuffle(new_val, smart=smart_val)
         setter = getattr(settings_store, "set_shuffle", None)
         if callable(setter):
             setter(new_val)
@@ -1583,6 +1601,31 @@ class PlayerBar(ft.Container):
         self._sync_ui()
         self._notify_listeners()
         self._schedule_stream_prefetch()
+
+    def clear_ab_repeat(self) -> None:
+        """Limpia los marcadores A-B activos."""
+        self._ab_a_ms = None
+        self._ab_b_ms = None
+
+    def _on_ab_repeat_click(self, _e=None) -> None:
+        if self.queue.current is None:
+            return
+        pos = max(0, int(self._position_ms))
+        if self._ab_a_ms is None:
+            self._ab_a_ms = pos
+            self._ab_b_ms = None
+        elif self._ab_b_ms is None:
+            a = self._ab_a_ms
+            b = pos
+            if b < a:
+                a, b = b, a
+            if b - a < 500:
+                b = a + 500
+            self._ab_a_ms = a
+            self._ab_b_ms = b
+        else:
+            self.clear_ab_repeat()
+        self._sync_ui()
 
     def _on_mute_click(self, _e=None) -> None:
         self._muted = not self._muted
@@ -2016,6 +2059,13 @@ class PlayerBar(ft.Container):
                 ):
                     continue
                 if not self._scrubbing:
+                    if (
+                        self._ab_a_ms is not None
+                        and self._ab_b_ms is not None
+                        and self._position_ms >= self._ab_b_ms
+                    ):
+                        self.seek_to(self._ab_a_ms)
+                        continue
                     self._update_progress_visual(self._position_ms)
                 fade_s = int(getattr(settings_store, "get_fade_seconds", lambda: 0)() or 0)
                 if (
@@ -2201,6 +2251,8 @@ class PlayerBar(ft.Container):
                 self._restart_title_marquee()
             self._artist_txt.value = artist
             self._artist_txt.font_family = font_family_for(artist)
+            sync_explicit_badge(self._explicit_badge)
+            self._explicit_badge.visible = bool(getattr(tr, "is_explicit", False))
             img_url = tr.img_url or ""
             if img_url != self._last_thumb_url:
                 self._last_thumb_url = img_url
@@ -2225,6 +2277,7 @@ class PlayerBar(ft.Container):
             self._title_txt.font_family = FONT_HEADLINE_BOLD
             self._artist_txt.value = t("player.bar.select_downloaded_track")
             self._artist_txt.font_family = FONT_TEXT
+            self._explicit_badge.visible = False
             if self._marquee_title is not None:
                 self._marquee_title = None
                 self._title_marquee_seq += 1
@@ -2261,6 +2314,32 @@ class PlayerBar(ft.Container):
         self._shuffle_btn.tooltip = (
             t("player.bar.shuffle_on") if self.queue.shuffle else t("player.bar.shuffle_off")
         )
+        if hasattr(self, "_ab_btn") and hasattr(self, "_ab_txt"):
+            ab_active = self._ab_a_ms is not None and self._ab_b_ms is not None
+            ab_pending = self._ab_a_ms is not None and self._ab_b_ms is None
+            self._ab_btn.opacity = 0.4 if not has_queue else 1.0
+            if ab_active:
+                self._ab_txt.value = "A–B"
+                self._ab_txt.color = ACCENT
+                self._ab_btn.border = ft.Border.all(0.8, ACCENT)
+                self._ab_btn.tooltip = t(
+                    "player.bar.ab_active",
+                    a=_fmt_ms(self._ab_a_ms or 0),
+                    b=_fmt_ms(self._ab_b_ms or 0),
+                )
+            elif ab_pending:
+                self._ab_txt.value = "A–"
+                self._ab_txt.color = ACCENT
+                self._ab_btn.border = ft.Border.all(0.8, ACCENT)
+                self._ab_btn.tooltip = t(
+                    "player.bar.ab_a_set",
+                    a=_fmt_ms(self._ab_a_ms or 0),
+                )
+            else:
+                self._ab_txt.value = "A-B"
+                self._ab_txt.color = TEXT_MUTED
+                self._ab_btn.border = ft.Border.all(0.8, ft.Colors.TRANSPARENT)
+                self._ab_btn.tooltip = None
 
         if self.queue.repeat == RepeatMode.ONE:
             set_icon_button_state(

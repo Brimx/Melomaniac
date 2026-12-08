@@ -52,10 +52,12 @@ _KEY_FONT_SCALE = "font_scale"
 _KEY_THEME = "theme"
 _KEY_LANGUAGE = "language"
 _KEY_BG_TEXTURE = "bg_texture"
+_KEY_EXPLICIT_BADGE_STYLE = "explicit_badge_style"
 _KEY_PREFERRED_BROWSER = "preferred_browser"
 _KEY_PREFERRED_BROWSERS = "preferred_browsers"
 _KEY_FADE_SECONDS = "fade_seconds"
 _KEY_RESUME_ON_OPEN = "resume_on_open"
+_KEY_SMART_SHUFFLE = "smart_shuffle"
 _KEY_STREAM_WITHOUT_DOWNLOAD = "stream_without_download"
 _KEY_LAST_PLAYBACK = "last_playback"
 _KEY_RECENT_PLAYLISTS = "recent_playlists"
@@ -70,6 +72,7 @@ _VALID_LYRICS_PROVIDERS = ("lrclib", "local", "off")
 _VALID_LYRICS_MP4_MODES = ("lrc", "plain")
 VALID_THEMES = ("sala", "bermellon", "matcha", "valvula", "glicina", "hielo", "washi")
 _VALID_BG_TEXTURES = ("sei", "none")
+_VALID_EXPLICIT_BADGE_STYLES = ("hanko", "letter")
 _VALID_LIBRARY_SORT_ORDERS = ("recent", "az", "za")
 VALID_UI_SCALES = (80, 90, 100, 115, 130, 150)
 VALID_FONT_SCALES = (90, 100, 110, 120, 130)
@@ -320,6 +323,16 @@ def get_resume_on_open() -> bool:
 def set_resume_on_open(enabled: bool) -> None:
     """Persiste si se debe reanudar la última pista al abrir."""
     _set_bool(_KEY_RESUME_ON_OPEN, enabled)
+
+
+def get_smart_shuffle() -> bool:
+    """Si True, el modo aleatorio evita artistas consecutivos cuando es posible."""
+    return _get_bool(_KEY_SMART_SHUFFLE, True)
+
+
+def set_smart_shuffle(enabled: bool) -> None:
+    """Persiste la preferencia de aleatorio inteligente."""
+    _set_bool(_KEY_SMART_SHUFFLE, enabled)
 
 
 def get_stream_without_download() -> bool:
@@ -707,6 +720,16 @@ def get_bg_texture() -> str:
 def set_bg_texture(texture: str) -> None:
     """Persiste la textura de fondo elegida."""
     _set_choice(_KEY_BG_TEXTURE, texture, "none", _VALID_BG_TEXTURES)
+
+
+def get_explicit_badge_style() -> str:
+    """Estilo de la etiqueta de contenido explícito ('hanko' o 'letter')."""
+    return _get_choice(_KEY_EXPLICIT_BADGE_STYLE, "hanko", _VALID_EXPLICIT_BADGE_STYLES)
+
+
+def set_explicit_badge_style(style: str) -> None:
+    """Persiste el estilo de la etiqueta de contenido explícito."""
+    _set_choice(_KEY_EXPLICIT_BADGE_STYLE, style, "hanko", _VALID_EXPLICIT_BADGE_STYLES)
 
 
 def get_preferred_browser(platform: str | None = None) -> str:

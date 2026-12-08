@@ -1320,34 +1320,65 @@ def selection_border(
 
 
 EXPLICIT_GLYPH = "禁"
+EXPLICIT_LETTER = "E"
 
 
-def explicit_badge() -> ft.Container:
-    """Sello hanko compacto (禁) para pistas con contenido explícito."""
-    return ft.Container(
-        width=15,
-        height=15,
-        bgcolor=SEAL_COLOR,
-        border_radius=RADIUS_SHARP,
-        rotate=ft.Rotate(-0.05),
-        alignment=ft.Alignment.CENTER,
-        tooltip=t("components.explicit_badge.tooltip"),
-        content=ft.Text(
+def _resolve_explicit_badge_style(style: str | None = None) -> str:
+    if style in ("hanko", "letter"):
+        return style
+    from services import settings_store
+    return settings_store.get_explicit_badge_style()
+
+
+def sync_explicit_badge(badge: ft.Container, *, style: str | None = None) -> ft.Container:
+    """Aplica el estilo activo (``hanko`` 禁 o ``letter`` E) y tooltip a un badge explícito."""
+    resolved = _resolve_explicit_badge_style(style)
+    badge.tooltip = ft.Tooltip(
+        message=t("components.explicit_badge.tooltip"),
+        wait_duration=250,
+    )
+    if resolved == "letter":
+        badge.bgcolor = BG_SURFACE
+        badge.border = ft.Border.all(0.8, BORDER_LIGHT)
+        badge.rotate = ft.Rotate(0.0)
+        badge.content = ft.Text(
+            EXPLICIT_LETTER,
+            size=9,
+            color=TEXT_MUTED,
+            font_family=mono_family("bold"),
+        )
+    else:
+        badge.bgcolor = SEAL_COLOR
+        badge.border = None
+        badge.rotate = ft.Rotate(-0.05)
+        badge.content = ft.Text(
             EXPLICIT_GLYPH,
             size=9,
             color=PAPER_BG,
             font_family=font_family_for(EXPLICIT_GLYPH, "bold"),
-        ),
+        )
+    return badge
+
+
+def explicit_badge(*, style: str | None = None, visible: bool = True) -> ft.Container:
+    """Etiqueta compacta de contenido explícito (sello hanko 禁 o letra E)."""
+    badge = ft.Container(
+        width=15,
+        height=15,
+        border_radius=RADIUS_SHARP,
+        alignment=ft.Alignment.CENTER,
+        visible=visible,
     )
+    return sync_explicit_badge(badge, style=style)
 
 
-def artist_line_with_explicit(artist_text: ft.Text, is_explicit: bool) -> ft.Control:
-    """Devuelve ``artist_text`` o una fila con el sello explícito delante."""
+def title_line_with_explicit(title_text: ft.Text, is_explicit: bool) -> ft.Control:
+    """Devuelve ``title_text`` o una fila con la etiqueta explícita junto al título."""
     if not is_explicit:
-        return artist_text
-    artist_text.expand = True
+        return title_text
+    title_text.expand = True
     return ft.Row(
-        controls=[explicit_badge(), artist_text],
+        controls=[explicit_badge(), title_text],
         spacing=SPACE_1,
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
     )

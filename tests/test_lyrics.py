@@ -416,6 +416,38 @@ class TestDownloaderOptInLyrics(unittest.TestCase):
                 self.assertNotIn("LYRICS", fake.tags)
                 self.assertEqual(fake.tags.get("UNSYNCEDLYRICS"), ["Nueva plana"])
 
+    def test_translate_lyrics_lines_cache_and_same_language(self) -> None:
+        from services import lyrics as lyrics_svc
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_dir = Path(tmp)
+            calls = []
+
+            def _fake_http(text: str, target: str, _timeout: float) -> tuple[str, str]:
+                calls.append((text, target))
+                if "Hola mundo" in text:
+                    return ("Hola mundo", "es")
+                return ("Hola mundo\nBuenas noches", "en")
+
+            with (
+                patch.object(lyrics_svc, "CACHE_DIR", cache_dir),
+                patch.object(lyrics_svc, "_translate_chunk_http", side_effect=_fake_http),
+            ):
+                r1 = lyrics_svc.translate_lyrics_lines(["Hello world", "Good night"], "es")
+                self.assertFalse(r1.same_language)
+                self.assertEqual(r1.lines, ["Hola mundo", "Buenas noches"])
+                self.assertEqual(len(calls), 1)
+
+                # Segunda llamada debe leer de caché sin tocar HTTP
+                r2 = lyrics_svc.translate_lyrics_lines(["Hello world", "Good night"], "es")
+                self.assertEqual(r2.lines, ["Hola mundo", "Buenas noches"])
+                self.assertEqual(len(calls), 1)
+
+                # Mismo idioma que la UI: no devuelve líneas redundantes
+                r3 = lyrics_svc.translate_lyrics_lines(["Hola mundo"], "es")
+                self.assertTrue(r3.same_language)
+                self.assertEqual(r3.lines, [])
+
 
 if __name__ == "__main__":
     unittest.main()

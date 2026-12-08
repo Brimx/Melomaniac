@@ -408,6 +408,16 @@ def build_reproduccion_section(view: Any) -> list[ft.Control]:
                 ),
             ),
             cfg_row(
+                t("config.playback.audio.smart_shuffle_label"),
+                t("config.playback.audio.smart_shuffle_desc"),
+                app_switch(
+                    value=settings_store.get_smart_shuffle(),
+                    on_change=lambda e: view._persist_bool(
+                        settings_store.set_smart_shuffle, e.control.value
+                    ),
+                ),
+            ),
+            cfg_row(
                 t("config.playback.audio.fade_label"),
                 t("config.playback.audio.fade_desc"),
                 organize_dropdown(
@@ -443,6 +453,17 @@ def build_reproduccion_section(view: Any) -> list[ft.Control]:
             ),
         ),
     ))
+    from services import desktop_integration as _di
+
+    if _di.is_autostart_supported():
+        sistema_rows.append(cfg_row(
+            t("config.playback.system.autostart_label"),
+            t("config.playback.system.autostart_desc"),
+            app_switch(
+                value=_di.is_autostart_enabled(),
+                on_change=getattr(view, "_on_autostart_change", lambda _e: None),
+            ),
+        ))
     sistema_card = cfg_card(t("config.playback.system.card_title"), "", sistema_rows)
     return [escena_card, audio_card, sistema_card]
 
@@ -865,6 +886,26 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
         ],
     )
 
+    view._explicit_badge_seg = app_segmented_toggle(
+        [
+            ("hanko", t("config.appearance.explicit.hanko")),
+            ("letter", t("config.appearance.explicit.letter")),
+        ],
+        settings_store.get_explicit_badge_style(),
+        on_change=view._on_explicit_badge_change,
+    )
+    explicit_card = cfg_card(
+        t("config.appearance.explicit.card_title"),
+        t("config.appearance.explicit.card_subtitle"),
+        [
+            cfg_row(
+                t("config.appearance.explicit.label"),
+                t("config.appearance.explicit.desc"),
+                view._explicit_badge_seg,
+            ),
+        ],
+    )
+
     view._language_seg = app_segmented_toggle(
         [
             ("auto", t("config.appearance.language.auto")),
@@ -915,7 +956,7 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
         ],
         muted_card=True,
     )
-    return [tema_card, fondo_card, idioma_card, movimiento_link_card, soon_card]
+    return [tema_card, fondo_card, explicit_card, idioma_card, movimiento_link_card, soon_card]
 
 
 # ── Sección 07: Datos ──────────────────────────────────────────────────
@@ -1127,6 +1168,35 @@ def build_acerca_section(view: Any, *, wide: bool = False) -> list[ft.Control]:
                 []
                 if on_android
                 else [cfg_row(t("config.about.deps_label"), "", view._deps_control_row)]
+            ),
+            cfg_row(
+                t("config.about.diagnostics.label"),
+                t("config.about.diagnostics.desc"),
+                ft.Row(
+                    controls=[
+                        _ghost_btn(
+                            t("config.about.diagnostics.btn_copy"),
+                            PIcons.COPY,
+                            getattr(view, "_on_copy_diagnostics", lambda _e=None: None),
+                            height=34,
+                        ),
+                        *(
+                            []
+                            if on_android
+                            else [
+                                _ghost_btn(
+                                    t("config.about.diagnostics.btn_open_folder"),
+                                    PIcons.FOLDER_OPEN,
+                                    getattr(view, "_on_open_data_dir", lambda _e=None: None),
+                                    height=34,
+                                )
+                            ]
+                        ),
+                    ],
+                    spacing=SPACE_2,
+                    tight=True,
+                    wrap=True,
+                ),
             ),
             cfg_row(
                 t("config.about.credits_label"),

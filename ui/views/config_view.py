@@ -961,6 +961,13 @@ class ConfigView(ft.Container):
             settings_store.set_bg_texture(next(iter(e.control.selected)))
             self._changed()
 
+    def _on_explicit_badge_change(self, e) -> None:
+        raw = getattr(e.control, "value", None)
+        if not raw and getattr(e.control, "selected", None):
+            raw = next(iter(e.control.selected), "hanko")
+        settings_store.set_explicit_badge_style(str(raw or "hanko"))
+        self._changed()
+
     def _on_language_change(self, e) -> None:
         raw = getattr(e.control, "value", None)
         if not raw and getattr(e.control, "selected", None):
@@ -1451,6 +1458,70 @@ class ConfigView(ft.Container):
         from ui.dialogs.feedback_dialog import open_feedback_dialog
 
         open_feedback_dialog(self._page_ref)
+
+    @staticmethod
+    def _build_diagnostics_text() -> str:
+        """Recopila información técnica del entorno sin incluir secretos ni credenciales."""
+        import platform as _plat
+        import shutil as _shutil
+        from engine.download_paths import resolve_ffmpeg_path
+        from engine.native_audio import is_available as _native_available
+        from services.updater import detect_channel
+
+        try:
+            import yt_dlp as _yt_dlp
+            ytdlp_ver = str(getattr(getattr(_yt_dlp, "version", None), "__version__", "unknown"))
+        except Exception:
+            ytdlp_ver = "unavailable"
+        ffmpeg_ok = bool(_shutil.which("ffmpeg") or resolve_ffmpeg_path())
+        lines = [
+            f"Melomaniac: v{APP_VERSION}",
+            f"Channel: {detect_channel().value}",
+            f"OS: {_plat.system()} {_plat.release()} ({_plat.machine()})",
+            f"Python: {sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}",
+            f"Flet: {getattr(ft, '__version__', 'unknown')}",
+            f"Desktop flavor: {os.environ.get('FLET_DESKTOP_FLAVOR', 'default')}",
+            f"AppImage: {'yes' if os.environ.get('APPIMAGE') else 'no'}",
+            f"yt-dlp: {ytdlp_ver}",
+            f"ffmpeg: {'available' if ffmpeg_ok else 'missing'}",
+            f"Native reader: {'available' if _native_available() else 'mutagen'}",
+        ]
+        return "\n".join(lines)
+
+    async def _on_copy_diagnostics(self, e=None) -> None:
+        from ui.dialogs.feedback_dialog import _ensure_clipboard
+
+        try:
+            text = await asyncio.to_thread(self._build_diagnostics_text)
+            clip = _ensure_clipboard(self._page_ref)
+            await clip.set(text)
+            notify(self._page_ref, t("config.about.diagnostics.copied"))
+        except Exception:
+            notify(self._page_ref, t("config.about.diagnostics.copy_failed"), kind="error")
+
+    def _on_open_data_dir(self, e=None) -> None:
+        from engine.download_paths import open_in_file_manager
+        from services.authentication import CONFIG_DIR, ensure_config_dir
+
+        ensure_config_dir()
+        open_in_file_manager(str(CONFIG_DIR))
+
+    async def _on_autostart_change(self, e) -> None:
+        enabled = bool(getattr(e.control, "value", False))
+        ok, err = await asyncio.to_thread(desktop_integration.set_autostart_enabled, enabled)
+        if not ok:
+            e.control.value = not enabled
+            safe_update(e.control)
+            notify(
+                self._page_ref,
+                t("config.playback.system.autostart_error", error=err or "error"),
+                kind="error",
+            )
+            return
+        notify(
+            self._page_ref,
+            t("config.playback.system.autostart_on" if enabled else "config.playback.system.autostart_off"),
+        )
 
     async def _on_install_shortcut(self, e=None) -> None:
         ok, msg = await asyncio.to_thread(desktop_integration.install_shortcut)

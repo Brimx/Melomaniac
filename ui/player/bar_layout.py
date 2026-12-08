@@ -13,7 +13,7 @@ import flet.canvas as cv
 
 from core.i18n import t
 from ui.components.song_row import _thumb_content_for
-from ui.components.widgets import app_text, is_mounted, safe_update
+from ui.components.widgets import app_text, explicit_badge, is_mounted, safe_update
 from ui.theme.fonts import FONT_HEADLINE_BOLD, FONT_TEXT, mono_family
 from ui.theme.icons import PIcons, app_icon, app_icon_button
 from ui.theme.tokens import (
@@ -472,10 +472,16 @@ def _build_now_playing_section(bar) -> tuple[ft.Stack, ft.Container]:
         tooltip=t("player.bar.format_tooltip"),
         visible=False,
     )
+    bar._explicit_badge = explicit_badge(visible=False)
     bar._artist_txt.expand = None
-    bar._title_row = ft.Row(controls=[bar._title_txt], scroll=ft.ScrollMode.HIDDEN)
+    bar._title_row = ft.Row(
+        controls=[bar._explicit_badge, bar._title_txt],
+        spacing=SPACE_1,
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        scroll=ft.ScrollMode.HIDDEN,
+        tight=True,
+    )
     meta_col = ft.Container(
-        expand=True,
         max_width=224,
         content=ft.Column(
             controls=[
@@ -492,6 +498,8 @@ def _build_now_playing_section(bar) -> tuple[ft.Stack, ft.Container]:
             ],
             spacing=SPACE_0,
             alignment=ft.MainAxisAlignment.CENTER,
+            horizontal_alignment=ft.CrossAxisAlignment.START,
+            tight=True,
         ),
     )
 
@@ -1022,8 +1030,25 @@ def _build_volume_and_queue_section(bar) -> ft.Row:
         ),
     )
 
+    bar._ab_txt = app_text(
+        "A-B",
+        size=FS_META,
+        color=TEXT_MUTED,
+        font_family=mono_family("medium"),
+    )
+    bar._ab_btn = ft.Container(
+        content=bar._ab_txt,
+        height=22,
+        padding=ft.Padding.symmetric(horizontal=SPACE_1, vertical=0),
+        border=ft.Border.all(0.8, ft.Colors.TRANSPARENT),
+        border_radius=RADIUS_NONE,
+        alignment=ft.Alignment.CENTER,
+        ink=True,
+        on_click=bar._on_ab_repeat_click,
+    )
+
     return ft.Row(
-        controls=[vol_row, bar._lyrics_btn, bar._queue_btn],
+        controls=[bar._ab_btn, vol_row, bar._lyrics_btn, bar._queue_btn],
         spacing=SPACE_1,
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
         tight=True,
@@ -1043,7 +1068,7 @@ def _assemble_bar_row(
         controls=[thumb_wrap, meta_col, bar._fav_btn, bar._metadata_btn],
         spacing=SPACE_1,
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
-        expand=2,
+        tight=True,
     )
     bar._ambient_wash = ft.Container(
         left=0,
@@ -1056,7 +1081,11 @@ def _assemble_bar_row(
     )
     bar_row = ft.Row(
         controls=[
-            left_row,
+            ft.Container(
+                content=left_row,
+                alignment=ft.Alignment.CENTER_LEFT,
+                expand=2,
+            ),
             bar._center_host,
             ft.Container(
                 content=ft.Container(content=right_row, max_width=PLAYER_BAR_TOOLS_MAX_W),

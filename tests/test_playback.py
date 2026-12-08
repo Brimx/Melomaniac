@@ -431,11 +431,11 @@ class TestPlayerBarEnsureAudio(unittest.TestCase):
         self.assertFalse(captured["download"])
         self.assertIsNone(captured["cookiejar"])
         self.assertEqual(captured["opts"]["format"], YTDLP_STREAM_FORMAT_SELECTOR)
-        from core.config import YOUTUBE_PLAYER_CLIENT
+        from core.config import YTDLP_STREAM_PLAYER_CLIENTS
 
         self.assertEqual(
             captured["opts"]["extractor_args"]["youtube"]["player_client"],
-            [YOUTUBE_PLAYER_CLIENT],
+            list(YTDLP_STREAM_PLAYER_CLIENTS),
         )
         clear_stream_cache()
 
@@ -522,7 +522,7 @@ class TestPlayerBarEnsureAudio(unittest.TestCase):
                 return False
 
             def extract_info(self, url, download=True):
-                if "android_vr" not in self._clients:
+                if "android_vr" in self._clients:
                     return {"url": "https://cdn.example/forbidden.m4a", "ext": "m4a", "duration": 180}
                 return {"url": "https://cdn.example/ok18.mp4", "ext": "mp4", "duration": 180}
 
@@ -1183,11 +1183,12 @@ class TestPlayerBarLifecycleAndEdgeCases(unittest.IsolatedAsyncioTestCase):
 
     def test_stream_strategies_prioritize_android_and_verify_plain_get(self) -> None:
         from unittest.mock import MagicMock, patch
-        from core.config import YOUTUBE_PLAYER_CLIENT
+        from core.config import YOUTUBE_PLAYER_CLIENT, YTDLP_STREAM_PLAYER_CLIENTS
         from engine.download_search import _stream_strategies, _verify_stream_url
 
         strats = _stream_strategies(None)
-        self.assertEqual(strats[0], ([YOUTUBE_PLAYER_CLIENT], None))
+        self.assertEqual(strats[0], (list(YTDLP_STREAM_PLAYER_CLIENTS), None))
+        self.assertEqual(strats[1], ([YOUTUBE_PLAYER_CLIENT], None))
 
         seen_kwargs: list[dict] = []
 
@@ -1355,6 +1356,54 @@ class TestPlayerBarLifecycleAndEdgeCases(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0.05)
             self.assertTrue(task.cancelled() or task.done())
             mock_resolve.assert_not_called()
+        bar.release()
+
+    def test_smart_shuffle_avoids_consecutive_same_artist(self) -> None:
+        import random
+        from core.playback import PlayQueue, PlayableTrack
+
+        tracks = []
+        for artist in ("Alpha", "Beta", "Gamma"):
+            for i in range(4):
+                tr = Track(
+                    id=f"{artist}_{i}",
+                    name=f"Song {i}",
+                    artist=artist,
+                    album="",
+                    duration="3:00",
+                    img_url="",
+                    platform="Local",
+                )
+                tracks.append(PlayableTrack(track=tr, path=f"/tmp/{artist}_{i}.mp3", container="mp3", codec="mp3"))
+
+        q = PlayQueue(rng=random.Random(42))
+        q.set_tracks(tracks, start_index=0)
+        q.set_shuffle(True)
+        ordered = q.ordered_tracks()
+        self.assertEqual(len(ordered), len(tracks))
+        self.assertIs(ordered[0], tracks[0])
+        for a, b in zip(ordered, ordered[1:]):
+            self.assertNotEqual(a.track.artist, b.track.artist)
+
+    def test_ab_repeat_cycle_and_clear_on_track_change(self) -> None:
+        bar, _calls = self._make_bar()
+        items = self._make_files(2)
+        bar.queue.set_tracks(items, start_index=0)
+        bar._position_ms = 10_000
+        bar._on_ab_repeat_click()
+        self.assertEqual(bar._ab_a_ms, 10_000)
+        self.assertIsNone(bar._ab_b_ms)
+        self.assertEqual(bar._ab_txt.value, "A–")
+
+        bar._position_ms = 25_000
+        bar._on_ab_repeat_click()
+        self.assertEqual((bar._ab_a_ms, bar._ab_b_ms), (10_000, 25_000))
+        self.assertEqual(bar._ab_txt.value, "A–B")
+
+        bar._on_ab_repeat_click()
+        self.assertIsNone(bar._ab_a_ms)
+        self.assertIsNone(bar._ab_b_ms)
+        self.assertEqual(bar._ab_txt.value, "A-B")
         bar.release()
 
 

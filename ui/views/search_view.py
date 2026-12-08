@@ -30,13 +30,13 @@ from ui.components.widgets import (
     app_segmented_toggle,
     app_text,
     app_text_field,
-    artist_line_with_explicit,
     empty_state,
     kicker,
     notify,
     organize_dropdown,
     safe_update,
     spawn_task,
+    title_line_with_explicit,
 )
 from ui.dialogs.add_to_playlist_dialog import show_add_to_playlist_dialog
 from ui.theme.fonts import FONT_HEADLINE, FONT_HEADLINE_BOLD, FONT_TEXT, mono_family
@@ -482,6 +482,14 @@ class SearchView(ft.Container):
 
     def _build_song_result_row(self, tr: Track, *, platform: str) -> ft.Container:
         thumb = _search_thumb(tr.img_url, box=44, icon_size=18)
+        title_text = ft.Text(
+            tr.name,
+            size=13,
+            color=TEXT_PRIMARY,
+            font_family=FONT_HEADLINE,
+            max_lines=1,
+            overflow=ft.TextOverflow.ELLIPSIS,
+        )
         artist_text = ft.Text(
             tr.artist or platform,
             size=11,
@@ -492,15 +500,8 @@ class SearchView(ft.Container):
         )
         info = ft.Column(
             controls=[
-                ft.Text(
-                    tr.name,
-                    size=13,
-                    color=TEXT_PRIMARY,
-                    font_family=FONT_HEADLINE,
-                    max_lines=1,
-                    overflow=ft.TextOverflow.ELLIPSIS,
-                ),
-                artist_line_with_explicit(artist_text, bool(tr.is_explicit)),
+                title_line_with_explicit(title_text, bool(tr.is_explicit)),
+                artist_text,
             ],
             spacing=SPACE_0,
             expand=True,

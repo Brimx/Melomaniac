@@ -15,7 +15,7 @@ from engine.download_paths import open_in_file_manager
 from services import settings_store
 from ui.components.context_menu import ContextMenuAction, build_context_menu_button, wrap_with_context_menu
 from ui.components.song_row import ITEM_H, _thumb_content_for
-from ui.components.widgets import artist_line_with_explicit, safe_update, selection_border
+from ui.components.widgets import safe_update, selection_border, title_line_with_explicit
 from ui.theme.fonts import font_family_for, mono_family
 from ui.theme.icons import PIcons, app_icon
 from ui.theme.tokens import (
@@ -302,7 +302,7 @@ def build_detail_track_row(
             ),
             thumb,
             ft.Column(
-                controls=[title, artist_line_with_explicit(artist, bool(track.is_explicit))],
+                controls=[title_line_with_explicit(title, bool(track.is_explicit)), artist],
                 spacing=SPACE_0,
                 expand=3,
                 tight=True,
