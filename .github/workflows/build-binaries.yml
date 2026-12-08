@@ -16,7 +16,8 @@ permissions:
 jobs:
   build-linux:
     name: Build Linux (AppImage & tar.gz)
-    runs-on: ubuntu-24.04
+    # Compilar con la misma glibc (2.35) que usa el catálogo de AppImage.
+    runs-on: ubuntu-22.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -41,7 +42,10 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libfuse2 file
+          sudo apt-get install -y --no-install-recommends libfuse2 file \
+            libgtk-3-0 libegl1 libgl1 libgles2 libgbm1 libvulkan1 libsecret-1-0 libmpv1 \
+            libgstreamer-plugins-base1.0-0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
+            gstreamer1.0-alsa gstreamer1.0-libav gstreamer1.0-pulseaudio
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -54,7 +58,35 @@ jobs:
 
       - name: Build Linux standalone packages
         run: |
-          python scripts/build_linux.py --version ${{ env.VERSION }}
+          python scripts/build_linux.py --version "$VERSION" --bundle-desktop-runtime
+
+      - name: Check AppImage startup offline without system media libraries
+        run: |
+          docker build -t melomaniac-appimage-smoke - <<'DOCKERFILE'
+          FROM ubuntu:22.04
+          RUN apt-get update && apt-get install -y --no-install-recommends \
+              libgtk-3-0 libegl1 libgl1 libgles2 libgl1-mesa-dri libasound2 \
+              libxkbcommon0 libjack0 libusb-1.0-0 xvfb xauth x11-utils dbus-x11 fonts-dejavu-core
+          DOCKERFILE
+
+          docker run --rm -i --network none --mount "type=bind,src=$PWD/dist-release,dst=/packages,readonly" \
+            melomaniac-appimage-smoke dbus-run-session -- xvfb-run -a -s "-screen 0 1280x800x24" \
+            bash -se -- "/packages/Melomaniac-v${VERSION}-x86_64.AppImage" <<'SMOKE'
+          "$1" --appimage-extract-and-run >/tmp/appimage-startup.log 2>&1 &
+          app_pid=$!
+          trap 'kill "$app_pid" 2>/dev/null || true' EXIT
+          for ((second = 0; second < 30; second++)); do
+            if ! kill -0 "$app_pid" 2>/dev/null; then
+              break
+            fi
+            if ((second >= 12)) && xwininfo -name Melomaniac 2>/dev/null | grep 'Map State: IsViewable'; then
+              exit 0
+            fi
+            sleep 1
+          done
+          cat /tmp/appimage-startup.log
+          exit 1
+          SMOKE
 
       - name: Install nfpm
         run: |

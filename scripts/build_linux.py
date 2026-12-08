@@ -29,6 +29,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from stage_layout import stage  # noqa: E402
 from build_native import build as build_native  # noqa: E402
+from bundle_appimage_runtime import bundle_desktop_runtime  # noqa: E402
 
 APPIMAGETOOL_URL = "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
 
@@ -132,7 +133,7 @@ def build_tar_gz(source_dir: Path, out_file: Path, folder_name: str) -> None:
     print(f"[✓] tar.gz generado: {out_file.name} ({size_mb:.1f} MB)")
 
 
-def build_appimage(dist_dir: Path, out_appimage: Path, version: str) -> None:
+def build_appimage(dist_dir: Path, out_appimage: Path, *, with_desktop_runtime: bool = False) -> None:
     """Prepara la estructura AppDir y compila el AppImage."""
     print("[*] Preparando estructura AppDir...")
     appdir = dist_dir / "Melomaniac.AppDir"
@@ -151,6 +152,15 @@ def build_appimage(dist_dir: Path, out_appimage: Path, version: str) -> None:
         else:
             shutil.copy2(item, target)
 
+    desktop_environment = ""
+    if with_desktop_runtime:
+        bundle_desktop_runtime(appdir)
+        desktop_environment = (
+            'export FLET_VIEW_PATH="${HERE}/usr/libexec/flet"\n'
+            'export MELOMANIAC_DESKTOP_LIBRARY_PATH="${HERE}/usr/lib/melomaniac-desktop"\n'
+            'export MELOMANIAC_HOST_LIBRARY_PATH="${LD_LIBRARY_PATH-}"\n'
+        )
+
     # 2. AppRun
     apprun = appdir / "AppRun"
     apprun_content = (
@@ -159,7 +169,8 @@ def build_appimage(dist_dir: Path, out_appimage: Path, version: str) -> None:
         'HERE="$(dirname "$(readlink -f "${0}")")"\n'
         'export APPIMAGE_DIR="${HERE}"\n'
         'export PATH="${HERE}/usr/bin:${PATH}"\n'
-        'export LD_LIBRARY_PATH="${HERE}/usr/bin:${HERE}/usr/bin/_internal:${LD_LIBRARY_PATH}"\n'
+        f"{desktop_environment}"
+        'export LD_LIBRARY_PATH="${HERE}/usr/bin:${HERE}/usr/bin/_internal${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"\n'
         'exec "${HERE}/usr/bin/Melomaniac" "$@"\n'
     )
     apprun.write_text(apprun_content, encoding="utf-8")
@@ -231,6 +242,11 @@ def main() -> None:
     parser.add_argument("--version", required=True, help="Versión de release (ej. 5.0.0)")
     parser.add_argument("--out-dir", default="dist-release", help="Directorio de salida para los paquetes")
     parser.add_argument("--skip-pack", action="store_true", help="Omitir flet pack y usar dist/ existente")
+    parser.add_argument(
+        "--bundle-desktop-runtime",
+        action="store_true",
+        help="Incluir GStreamer y libmpv en el AppImage (compilar en Ubuntu 22.04)",
+    )
     args = parser.parse_args()
 
     version = args.version.lstrip("v")
@@ -263,7 +279,7 @@ def main() -> None:
     # 2. Crear AppImage
     appimage_name = f"Melomaniac-v{version}-x86_64.AppImage"
     appimage_path = out_dir / appimage_name
-    build_appimage(dist_dir, appimage_path, version)
+    build_appimage(dist_dir, appimage_path, with_desktop_runtime=args.bundle_desktop_runtime)
 
     # 3. Resumen por consola. GitHub muestra el SHA-256 de cada asset del
     #    release, así que no se publican archivos .txt de hashes.
