@@ -968,12 +968,19 @@ class NowPlayingScene(ft.Container):
             self._prev_key_handler(e)
 
     def _reload_motion_settings(self) -> None:
+        from ui.mobile import is_compact
+
         self._show_disc_setting = bool(_read_setting("get_scene_show_disc", "scene_show_disc", True))
         self._show_amb_setting = bool(_read_setting("get_scene_ambient_bg", "scene_ambient_bg", True))
         self._reduce_motion_setting = bool(_read_setting("get_reduce_motion", "reduce_motion", False))
-        self._show_right_setting = bool(
-            _read_setting("get_scene_right_open", "scene_right_panel_open", True)
-        )
+        if is_compact(self._page_ref):
+            # En pantallas móviles empezamos mostrando portada + controles verticales;
+            # el usuario alterna a Letra o Cola desde el dock inferior.
+            self._show_right_setting = False
+        else:
+            self._show_right_setting = bool(
+                _read_setting("get_scene_right_open", "scene_right_panel_open", True)
+            )
 
     def open(self) -> None:
         if self._disposed:
@@ -1266,14 +1273,35 @@ class NowPlayingScene(ft.Container):
         ``SCENE_COMPACT_MAX_W`` el panel ocupa todo el ancho con una
         mini-cabecera de pista y el mismo dock inferior de dos botones.
         """
+        from ui.mobile import is_compact
+
         show = self._show_right_setting
         reduce = self._reduce_motion_setting or not animate
         col = self._right_col
-        compact = 0 < self._scene_w < SCENE_COMPACT_MAX_W
+        mobile_compact = is_compact(self._page_ref)
+        compact = (0 < self._scene_w < SCENE_COMPACT_MAX_W) or mobile_compact
         self._right_gen += 1
         gen = self._right_gen
 
         self._sync_mode_dock_styles()
+
+        # En pantallas estrechas escalamos la portada para evitar desbordes horizontales.
+        if mobile_compact or (0 < self._scene_w < 520):
+            avail_w = self._scene_w if self._scene_w > 0 else float(getattr(self._page_ref, "width", 390) or 390)
+            cov_sz = max(180, min(260, int(avail_w - 88)))
+            self._cover_box.width = cov_sz
+            self._cover_box.height = cov_sz
+            self._cover_box.top = 0
+            self._disc_holder.visible = False
+            self._sleeve_stack.width = cov_sz
+            self._sleeve_stack.height = cov_sz
+        else:
+            self._cover_box.width = _COVER_SIZE
+            self._cover_box.height = _COVER_SIZE
+            self._cover_box.top = _DISC_PEEK
+            self._disc_holder.visible = self._show_disc_setting
+            self._sleeve_stack.width = _COVER_SIZE
+            self._sleeve_stack.height = _COVER_SIZE + _DISC_PEEK
 
         # En modo compacto dejamos franja superior libre para el botón × (top=20..60).
         self._body.padding = (

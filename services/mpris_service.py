@@ -20,6 +20,8 @@ from enum import Enum
 from typing import Callable
 from urllib.parse import quote
 
+from core.platform import is_android
+
 _HAS_DBUS = False
 if sys.platform.startswith("linux"):
     try:
@@ -301,7 +303,7 @@ class MPRISService:
 
     @property
     def is_available(self) -> bool:
-        return _HAS_DBUS
+        return _HAS_DBUS and not is_android()
 
     # ── ciclo de vida ──────────────────────────────────────────────────
     def set_handlers(self, on_ready: Callable[[], None] | None = None, **handlers: Callable) -> None:
@@ -309,6 +311,9 @@ class MPRISService:
         self._handlers = {k: v for k, v in handlers.items() if callable(v)}
 
     async def start(self) -> bool:
+        if is_android():
+            logger.info("MPRIS omitido en Android.")
+            return False
         if not _HAS_DBUS:
             logger.info("MPRIS omitido: plataforma no Linux o dbus-next no disponible.")
             return False
@@ -390,6 +395,8 @@ class MPRISService:
         source_url: str = "",
         duration_ms: int = 0,
     ) -> None:
+        if is_android():
+            return
         art_uri = _format_art_uri(img_url)
         track_uri = _format_track_uri(source_url)
         self._track = {

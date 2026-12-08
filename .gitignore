@@ -43,3 +43,5 @@ native/*.so
 native/*.pyd
 native/*.dll
 native/*.dylib
+
+*.egg-info/

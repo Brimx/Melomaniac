@@ -106,7 +106,9 @@ MOTION_PANEL_MS    = 300    # paneles, rail, transiciones de vista
 MOTION_REVEAL_MS   = 400    # barrido ASCII acotado al activar skeletons
 MOTION_SKELETON_MS = 600    # pulso de carga
 MOTION_SHIMMER_MS  = 1500   # barrido shimmer de skeleton
-MOTION_DISC_SPIN_MS = 1800  # giro continuo de vinilo (33⅓ rpm, rotación GPU lineal)
+MOTION_DISC_SPIN_MS = 1800  # una vuelta de vinilo a 33⅓ rpm (rotación GPU lineal)
+MOTION_DISC_SPIN_TURNS = 60  # vueltas por animación: el giro no depende del round-trip Flutter->Python entre vueltas
+MOTION_DISC_SPAN_MS = MOTION_DISC_SPIN_MS * MOTION_DISC_SPIN_TURNS  # duración de una animación de giro
 MOTION_DISC_STOP_MS = 1     # pausa inmediata de vinilo sin desmontar AnimatedRotation en Flutter
 MOTION_AMBIENT_MS  = 24000  # deriva ambiental en escena Reproduciendo
 
@@ -152,6 +154,17 @@ SCENE_COMPACT_MAX_W     = 1380
 QUEUE_COMPACT_MAX_W     = 1100
 PLAYER_QUEUE_W          = 340
 PLAYER_QUEUE_ANIM_MS    = RAIL_ANIM_MS
+
+# Medidas del shell móvil / compacto (< 600 px o Android)
+MOBILE_COMPACT_BP       = 600
+MOBILE_HEADER_H         = 52
+MOBILE_NAV_BAR_H        = 64
+MOBILE_MINI_PLAYER_H    = 60
+MOBILE_MINI_THUMB_SZ    = 42
+MOBILE_MINI_PROGRESS_H  = 2
+MOBILE_TOUCH_TARGET     = 48
+MOBILE_ACTION_BAR_H     = 56
+MOBILE_DIALOG_MARGIN    = 32
 
 # Listas de selección en diálogos: se muestran por tramos para no construir
 # cientos de checkboxes de golpe. El buscador sigue filtrando el total.

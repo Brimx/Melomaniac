@@ -13,6 +13,7 @@ from core.models import Track
 from core.state import AppState
 from engine.exporters import default_export_path, export_tracks
 from ui.components.widgets import (
+    show_dialog,
     _ghost_btn,
     _primary_btn,
     app_dialog,
@@ -378,7 +379,7 @@ async def open_export_dialog(
         icon=PIcons.EXPORT,
     )
     dlg_ref["dlg"] = dlg
-    host.page.show_dialog(dlg)
+    show_dialog(host.page, dlg)
     if mode_state["mode"] == "playlist":
         asyncio.create_task(run_pf(default_plat))
 

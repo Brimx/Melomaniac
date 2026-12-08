@@ -30,7 +30,8 @@ from ui.theme.tokens import (
     BORDER_MUTED,
     CHIP_BG,
     FS_META,
-    MOTION_DISC_SPIN_MS,
+    MOTION_DISC_SPAN_MS,
+    MOTION_DISC_SPIN_TURNS,
     MOTION_DISC_STOP_MS,
     MOTION_HOVER_MS,
     MOTION_PANEL_MS,
@@ -120,7 +121,7 @@ class VinylDisc(ft.Stack):
             height=size,
             content=rot_canvas,
             rotate=ft.Rotate(0.0, alignment=ft.Alignment.CENTER),
-            animate_rotation=ft.Animation(MOTION_DISC_SPIN_MS, ft.AnimationCurve.LINEAR),
+            animate_rotation=ft.Animation(MOTION_DISC_SPAN_MS, ft.AnimationCurve.LINEAR),
             on_animation_end=self._on_spin_end,
         )
 
@@ -292,7 +293,7 @@ class VinylDisc(ft.Stack):
         if not self._spinning or self._spin_started_at <= 0.0:
             return False
         elapsed_ms = (time.monotonic() - self._spin_started_at) * 1000.0
-        return elapsed_ms > (MOTION_DISC_SPIN_MS + 1500)
+        return elapsed_ms > (MOTION_DISC_SPAN_MS + 1500)
 
     def _schedule_retry(self, gen: int) -> None:
         if self._retry_scheduled or not self._should_spin or gen != self._spin_gen:
@@ -340,8 +341,8 @@ class VinylDisc(ft.Stack):
             if self._spinning:
                 self._spinning = False
                 elapsed_ms = max(0.0, (time.monotonic() - self._spin_started_at) * 1000.0)
-                frac = min(1.0, elapsed_ms / max(1, MOTION_DISC_SPIN_MS))
-                self._angle = self._spin_start_angle + frac * math.tau
+                frac = min(1.0, elapsed_ms / max(1, MOTION_DISC_SPAN_MS))
+                self._angle = self._spin_start_angle + frac * (math.tau * MOTION_DISC_SPIN_TURNS)
                 self._rotator.animate_rotation = ft.Animation(
                     MOTION_DISC_STOP_MS, ft.AnimationCurve.LINEAR
                 )
@@ -359,9 +360,9 @@ class VinylDisc(ft.Stack):
             return
         self._spin_start_angle = self._angle
         self._spin_started_at = time.monotonic()
-        self._angle += math.tau
+        self._angle += math.tau * MOTION_DISC_SPIN_TURNS
         self._rotator.animate_rotation = ft.Animation(
-            MOTION_DISC_SPIN_MS, ft.AnimationCurve.LINEAR
+            MOTION_DISC_SPAN_MS, ft.AnimationCurve.LINEAR
         )
         self._rotator.rotate = ft.Rotate(self._angle, alignment=ft.Alignment.CENTER)
         if not safe_update(self._rotator):
@@ -374,7 +375,7 @@ class VinylDisc(ft.Stack):
             return
         # Ignora callbacks tardíos o de una animación recién cancelada.
         elapsed_ms = (time.monotonic() - self._spin_started_at) * 1000.0
-        if self._spin_started_at > 0.0 and elapsed_ms < (MOTION_DISC_SPIN_MS * 0.5):
+        if self._spin_started_at > 0.0 and elapsed_ms < (MOTION_DISC_SPAN_MS * 0.5):
             return
         self._advance_rotation(self._spin_gen)
 
@@ -611,24 +612,26 @@ class BarCavaVisualizer(ft.Container):
         x0 = max(0.0, (self._avail_w - total_w) / 2.0)
         c1, c2 = self._colors
         base_alpha = 0.62 if self._active else 0.24
-        shapes: list[cv.Rect] = []
-        for i, lvl in enumerate(self._levels):
-            h = max(3.0, lvl * (_VIZ_HEIGHT - 4.0))
-            y = _VIZ_HEIGHT - h
-            x = x0 + i * step
-            use_primary = (i % 2 == 0) if not self._mirror else (i % 2 == 1)
-            col = ft.Colors.with_opacity(base_alpha, c1 if use_primary else c2)
-            shapes.append(
+        shapes = self._canvas.shapes
+        if len(shapes) != n:
+            shapes = [
                 cv.Rect(
-                    x=x,
-                    y=y,
+                    x=0,
+                    y=0,
                     width=_VIZ_BAR_W,
-                    height=h,
                     border_radius=RADIUS_NONE,
-                    paint=ft.Paint(color=col, style=ft.PaintingStyle.FILL),
+                    paint=ft.Paint(style=ft.PaintingStyle.FILL),
                 )
-            )
-        self._canvas.shapes = shapes
+                for _ in range(n)
+            ]
+            self._canvas.shapes = shapes
+        for i, (shape, lvl) in enumerate(zip(shapes, self._levels)):
+            h = max(3.0, lvl * (_VIZ_HEIGHT - 4.0))
+            use_primary = (i % 2 == 0) if not self._mirror else (i % 2 == 1)
+            shape.x = x0 + i * step
+            shape.y = _VIZ_HEIGHT - h
+            shape.height = h
+            shape.paint.color = ft.Colors.with_opacity(base_alpha, c1 if use_primary else c2)
 
 
 def _build_transport_and_progress_section(bar, *, default_track_width: float = 240.0) -> None:

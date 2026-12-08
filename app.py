@@ -40,9 +40,18 @@ from services.api_service import MusicApiService
 from services import settings_store
 from services.authentication import ensure_config_dir, load_runtime_env
 from services.circuit_breaker import CircuitBreaker
+from ui.mobile import (
+    is_android,
+    is_compact,
+    parse_mobile_args,
+    set_mobile_preview,
+)
 from ui.theme.fonts import FONT_TEXT, build_font_registry
 from ui.shell.main_ui import PlaylistManagerUI
 from ui.theme.tokens import BG_LIST, WINDOW_MIN_H, WINDOW_MIN_W
+
+# Dimensión solicitada por `--mobile` / `--mobile=WxH` en escritorio.
+_MOBILE_PREVIEW_SIZE: tuple[int, int] | None = None
 
 # Recursos empaquetados: fuentes, logotipo y clave pública de actualizaciones.
 ASSETS_DIR = Path(__file__).resolve().parent / "resources"
@@ -121,16 +130,35 @@ async def main(page: ft.Page) -> None:
         # Establece dimensiones, colores y comportamiento visual de la
         # ventana principal de la aplicación.
         
+        mobile_size = _MOBILE_PREVIEW_SIZE or parse_mobile_args()
+        if mobile_size is not None:
+            set_mobile_preview(True)
+
+        on_android = is_android(page)
+        compact_mode = is_compact(page) or mobile_size is not None
+
         page.title             = "Melomaniac"
         page.bgcolor           = BG_LIST
-        page.width             = 1200
-        page.height            = 650
         page.padding           = 0
         page.spacing           = 0
-        page.window.min_width = WINDOW_MIN_W
-        page.window.min_height = WINDOW_MIN_H
-        page.window.title_bar_hidden = True
-        page.window.title_bar_buttons_hidden = (sys.platform != "darwin")
+        if not on_android:
+            if mobile_size is not None:
+                mw, mh = mobile_size
+                page.width = mw
+                page.height = mh
+                page.window.width = mw
+                page.window.height = mh
+                page.window.min_width = min(320, mw)
+                page.window.min_height = min(560, mh)
+                page.window.title_bar_hidden = False
+                page.window.title_bar_buttons_hidden = False
+            else:
+                page.width             = 1200
+                page.height            = 650
+                page.window.min_width  = WINDOW_MIN_W
+                page.window.min_height = WINDOW_MIN_H
+                page.window.title_bar_hidden = not compact_mode
+                page.window.title_bar_buttons_hidden = (not compact_mode) and (sys.platform != "darwin")
         from ui.theme.tokens import is_light_theme
         page.theme_mode        = ft.ThemeMode.LIGHT if is_light_theme() else ft.ThemeMode.DARK
 
@@ -279,27 +307,29 @@ async def main(page: ft.Page) -> None:
             """Verifica todas las sesiones después de montar la interfaz."""
             await auth_manager.run_startup_check()
             library_state = getattr(ui, "library_state", None)
-            from services import desktop_integration
-            desktop_integration.auto_sync_if_installed()
+            if not on_android:
+                from services import desktop_integration
+                desktop_integration.auto_sync_if_installed()
             if library_state is not None and library_state.selected_platform:
                 await library_state.sync_source(library_state.selected_platform)
             state.notify()
             asyncio.create_task(run_startup_update_check(page))
-            try:
-                from engine.download_paths import check_external_dependencies
-                from services.ffmpeg_installer import register_managed_bin_dir
-                from ui.components.widgets import notify
+            if not on_android:
+                try:
+                    from engine.download_paths import check_external_dependencies
+                    from services.ffmpeg_installer import register_managed_bin_dir
+                    from ui.components.widgets import notify
 
-                register_managed_bin_dir()
-                deps = await asyncio.to_thread(check_external_dependencies)
-                missing = [d.name for d in deps if d.required and not d.available]
-                if missing:
-                    missing_str = ", ".join(missing)
-                    msg = t("config.about.deps_missing_warn", deps=missing_str)
-                    state.log(f"[WARN] {msg}")
-                    notify(page, msg, kind="warn")
-            except Exception:  # pylint: disable=broad-exception-caught
-                pass
+                    register_managed_bin_dir()
+                    deps = await asyncio.to_thread(check_external_dependencies)
+                    missing = [d.name for d in deps if d.required and not d.available]
+                    if missing:
+                        missing_str = ", ".join(missing)
+                        msg = t("config.about.deps_missing_warn", deps=missing_str)
+                        state.log(f"[WARN] {msg}")
+                        notify(page, msg, kind="warn")
+                except Exception:  # pylint: disable=broad-exception-caught
+                    pass
             auto_close = float(os.environ.get("MELOMANIAC_AUTO_CLOSE_S") or 0)
             if auto_close > 0:
                 await asyncio.sleep(auto_close)
@@ -469,10 +499,11 @@ async def main(page: ft.Page) -> None:
             if tb is not None and ev_name in ("maximize", "unmaximize", "restore"):
                 tb.sync_maximized(ev_name == "maximize")
 
-        page.window.on_event = _on_window_state
-        tb = getattr(ui, "_title_bar", None)
-        if tb is not None:
-            tb._on_close_cb = lambda: _on_close(None)
+        if not on_android:
+            page.window.on_event = _on_window_state
+            tb = getattr(ui, "_title_bar", None)
+            if tb is not None:
+                tb._on_close_cb = lambda: _on_close(None)
         page.on_close = _on_close
         await shutdown_event.wait()
 
@@ -488,6 +519,9 @@ async def main(page: ft.Page) -> None:
 
 
 if __name__ == "__main__":
+    _MOBILE_PREVIEW_SIZE = parse_mobile_args(sys.argv[1:])
+    if _MOBILE_PREVIEW_SIZE is not None:
+        set_mobile_preview(True)
     try:
         ft.run(main)
     except (KeyboardInterrupt, asyncio.CancelledError):

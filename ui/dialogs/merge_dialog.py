@@ -12,6 +12,7 @@ from core.state import AppState
 from engine.parsers import build_local_tracks, parse_local_playlist_with_paths
 from services.local_index import scan_folder_async
 from ui.components.widgets import (
+    show_dialog,
     _ghost_btn,
     _primary_btn,
     app_dialog,
@@ -293,7 +294,7 @@ def open_merge_dialog(host) -> None:
         icon=PIcons.QUEUE,
     )
     dlg_ref["dlg"] = dlg
-    host.page.show_dialog(dlg)
+    show_dialog(host.page, dlg)
 
 
 __all__ = ["open_merge_dialog"]

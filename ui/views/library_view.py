@@ -141,11 +141,18 @@ class LibraryView(ft.Container):
             pass
 
     def _build(self) -> None:
+        from ui.mobile import is_compact
+
+        compact = is_compact(self._page_ref)
         # selector plataforma (tab_underline compacto)
         self._platform_btns = {}
         self._platform_tabs = None
         self._platform_tabs_key: tuple = ()
-        self._platform_row = ft.Row(spacing=SPACE_5, tight=True)
+        self._platform_row = ft.Row(
+            spacing=SPACE_3 if compact else SPACE_5,
+            tight=not compact,
+            scroll=ft.ScrollMode.AUTO if compact else None,
+        )
         self._rebuild_platform_selector()
 
         self._status_text = app_text("", size=11, color=TEXT_MUTED, font_family=mono_family("regular"))
@@ -214,18 +221,43 @@ class LibraryView(ft.Container):
             lambda _e: self._cycle_sort_mode(),
             height=34,
         )
-        self._lib_bar = ft.Row(
-            controls=[
-                self._local_seg,
-                self._search_field,
-                *self._filter_chip_btns.values(),
-                ft.Container(expand=True),
-                self._result_count_text,
-                self._sort_btn,
-            ],
-            spacing=SPACE_2,
-            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-        )
+        if compact:
+            self._search_field.width = None
+            self._search_field.expand = True
+            self._lib_bar: ft.Control = ft.Column(
+                controls=[
+                    ft.Row(
+                        controls=[self._search_field, self._sort_btn],
+                        spacing=SPACE_2,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                    ft.Row(
+                        controls=[
+                            self._local_seg,
+                            *self._filter_chip_btns.values(),
+                            self._result_count_text,
+                        ],
+                        spacing=SPACE_2,
+                        scroll=ft.ScrollMode.AUTO,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                ],
+                spacing=SPACE_2,
+                tight=True,
+            )
+        else:
+            self._lib_bar = ft.Row(
+                controls=[
+                    self._local_seg,
+                    self._search_field,
+                    *self._filter_chip_btns.values(),
+                    ft.Container(expand=True),
+                    self._result_count_text,
+                    self._sort_btn,
+                ],
+                spacing=SPACE_2,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            )
         self._local_legend = ft.Text(
             t("library.local.legend"),
             size=11,
@@ -279,25 +311,50 @@ class LibraryView(ft.Container):
             spacing=SPACE_0,
         )
 
-        header_row = ft.Row(
-            controls=[
-                ft.Column(
-                    controls=[
-                        kicker(t("library.header.kicker")),
-                        app_text(t("library.header.title"), size=FS_PAGE, color=TEXT_PRIMARY, font_family=FONT_HEADLINE_BOLD),
-                    ],
-                    spacing=SPACE_0,
-                    tight=True,
-                ),
-                self._status_text,
-                ft.Container(expand=True),
-                self._import_manifest_btn,
-                self._add_folder_btn,
-                self._refresh_btn,
-            ],
-            spacing=SPACE_3,
-            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-        )
+        if compact:
+            header_row: ft.Control = ft.Column(
+                controls=[
+                    ft.Row(
+                        controls=[
+                            self._status_text,
+                        ],
+                        spacing=SPACE_2,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                    ft.Row(
+                        controls=[
+                            self._import_manifest_btn,
+                            self._add_folder_btn,
+                            self._refresh_btn,
+                        ],
+                        spacing=SPACE_2,
+                        run_spacing=SPACE_2,
+                        wrap=True,
+                    ),
+                ],
+                spacing=SPACE_2,
+                tight=True,
+            )
+        else:
+            header_row = ft.Row(
+                controls=[
+                    ft.Column(
+                        controls=[
+                            kicker(t("library.header.kicker")),
+                            app_text(t("library.header.title"), size=FS_PAGE, color=TEXT_PRIMARY, font_family=FONT_HEADLINE_BOLD),
+                        ],
+                        spacing=SPACE_0,
+                        tight=True,
+                    ),
+                    self._status_text,
+                    ft.Container(expand=True),
+                    self._import_manifest_btn,
+                    self._add_folder_btn,
+                    self._refresh_btn,
+                ],
+                spacing=SPACE_3,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            )
 
         body = ft.Column(controls=[
             header_row,

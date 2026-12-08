@@ -34,6 +34,8 @@ import zipfile
 from enum import Enum
 from pathlib import Path
 
+from core.platform import is_android
+
 MANIFEST_FILE = "current.json"
 CHUNK = 1 << 20
 
@@ -52,6 +54,7 @@ class Channel(str, Enum):
     DNF = "dnf"
     FLATPAK = "flatpak"
     SNAP = "snap"
+    ANDROID = "android"
 
 
 class Policy(str, Enum):
@@ -87,7 +90,12 @@ def detect_channel(env: dict | None = None, exe: Path | None = None,
     El desinstalador de Inno distingue Setup del ZIP que le sirve de base.
     Para los demás paquetes, el marcador ``install_channel`` prevalece sobre el layout.
     """
-    env = os.environ if env is None else env
+    if env is None:
+        if is_android():
+            return Channel.ANDROID
+        env = os.environ
+    elif env.get("FLET_APP_STORAGE_DATA") or env.get("ANDROID_ROOT"):
+        return Channel.ANDROID
     if env.get("APPIMAGE"):
         return Channel.APPIMAGE
     if env.get("SNAP"):
@@ -125,6 +133,8 @@ def resolve_launcher_path(root: Path, *, appimage_path: Path | None = None) -> P
 
 def relaunch_app(root: Path | None = None, *, appimage_path: Path | None = None) -> bool:
     """Lanza la aplicación de forma desacoplada para activar la nueva versión."""
+    if is_android():
+        return False
     target: Path | None = None
     if appimage_path is not None:
         target = appimage_path if appimage_path.is_file() else None
@@ -183,7 +193,7 @@ def launch_elevated_windows(executable: Path, args: list[str] | None = None) -> 
 
 def policy_for(channel: Channel) -> Policy:
     """Qué puede hacer el updater en ese canal."""
-    if channel in SYSTEM_CHANNELS:
+    if channel is Channel.ANDROID or channel in SYSTEM_CHANNELS:
         return Policy.NOTIFY
     if channel is Channel.SOURCE:
         return Policy.GUIDE
@@ -194,6 +204,8 @@ def policy_for(channel: Channel) -> Policy:
 
 def requires_elevation(root: Path) -> bool:
     """True si no se puede escribir en la instalación (Windows por máquina)."""
+    if is_android():
+        return False
     probe = root / ".write-test"
     try:
         probe.write_text("", encoding="utf-8")

@@ -35,6 +35,7 @@ from ui.theme.tokens import (
 from ui.theme.fonts import FONT_HEADLINE_MEDIUM, FONT_TEXT
 from ui.theme.icons import PIcons, app_icon
 from ui.components.widgets import (
+    show_dialog,
     _ghost_btn,
     _primary_btn,
     app_dialog,
@@ -319,7 +320,7 @@ def show_organize_dialog(page: ft.Page, state) -> None:
         bgcolor=BG_SURFACE, radius=RADIUS_SM,
     )
     dlg_ref["dlg"] = dlg
-    page.show_dialog(dlg)
+    show_dialog(page, dlg)
 
 
 def show_group_dialog(page: ft.Page, state) -> None:
@@ -576,7 +577,7 @@ def show_group_dialog(page: ft.Page, state) -> None:
         bgcolor=BG_SURFACE, radius=RADIUS_SM,
     )
     dlg_ref["dlg"] = dlg
-    page.show_dialog(dlg)
+    show_dialog(page, dlg)
 
 
 def show_reorganize_dialog(page: ft.Page, state) -> None:
@@ -729,7 +730,7 @@ def show_reorganize_dialog(page: ft.Page, state) -> None:
             radius=RADIUS_SM,
         )
         dlg_ref["dlg"] = dlg
-        page.show_dialog(dlg)
+        show_dialog(page, dlg)
         return
     except Exception as exc:
         try:

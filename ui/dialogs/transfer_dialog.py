@@ -10,6 +10,7 @@ from core.config import EXPORT_DEST_LABEL
 from core.i18n import t, tn
 from core.state import AppState
 from ui.components.widgets import (
+    show_dialog,
     _ghost_btn,
     _primary_btn,
     app_dialog,
@@ -365,7 +366,7 @@ async def open_transfer_dialog(host, *, has_divisions: bool = False) -> None:
         icon=PIcons.ARROWS_LEFT_RIGHT,
     )
     dlg_ref["dlg"] = dlg
-    host.page.show_dialog(dlg)
+    show_dialog(host.page, dlg)
     asyncio.create_task(run_preflight(default_dest))
 
 

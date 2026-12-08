@@ -1866,6 +1866,10 @@ class PlayerBar(ft.Container):
         self._stop_cava()
 
     def _cava_can_animate(self) -> bool:
+        from ui.mobile import is_android, is_compact
+
+        if is_android(self._page_ref) or is_compact(self._page_ref):
+            return False
         if self._disposed or self._audio_state != fta.AudioState.PLAYING:
             return False
         if bool(getattr(settings_store, "get_reduce_motion", lambda: False)()):
@@ -1935,11 +1939,20 @@ class PlayerBar(ft.Container):
         self._spawn_ui_task(_load())
 
     async def _cava_loop(self) -> None:
+        loop = asyncio.get_running_loop()
+        frame_at = anchor_at = previous_at = loop.time()
+        anchor_ms = self._position_ms
         try:
             while self._cava_can_animate():
-                self._cava_phase += _CAVA_INTERVAL_S * 1.8
+                now = loop.time()
+                self._cava_phase += (now - previous_at) * 1.8
+                previous_at = now
                 spec = self._current_spectrum
-                pos_ms = int(self._position_ms)
+                if self._position_ms != anchor_ms:
+                    anchor_ms = self._position_ms
+                    anchor_at = now
+                # El ticker sondea a 4 Hz; avanza entre lecturas sin extrapolar un hueco largo.
+                pos_ms = anchor_ms + round(min(now - anchor_at, _TICKER_INTERVAL_S) * 1000)
                 for viz in (getattr(self, "_viz_left", None), getattr(self, "_viz_right", None)):
                     if viz is not None and viz.visible:
                         targets = (
@@ -1952,7 +1965,8 @@ class PlayerBar(ft.Container):
                             viz.update()
                         except Exception:
                             pass
-                await asyncio.sleep(_CAVA_INTERVAL_S)
+                frame_at = max(frame_at + _CAVA_INTERVAL_S, loop.time())
+                await asyncio.sleep(frame_at - loop.time())
         except asyncio.CancelledError:
             pass
         finally:
@@ -2301,7 +2315,11 @@ class PlayerBar(ft.Container):
             pass
 
     def attach_mpris(self, service: MPRISService) -> None:
-        """Enlaza el servicio MPRIS a través de ``MprisController``."""
+        """Enlaza el servicio MPRIS a través de ``MprisController`` (no-op en Android)."""
+        from ui.mobile import is_android
+
+        if is_android(self._page_ref):
+            return
         self._mpris.attach(service)
 
     def _notify_mpris(self) -> None:

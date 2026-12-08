@@ -206,6 +206,9 @@ def build_nav_rail(ui) -> None:
             for i, panel in enumerate(ui._module_panels):
                 panel.visible = (i == idx)
             ui._refresh_rail_selection()
+            mobile_shell = getattr(ui, "_mobile_shell", None)
+            if mobile_shell is not None and hasattr(mobile_shell, "sync_module"):
+                mobile_shell.sync_module(idx)
             # Publica el cambio visual de pestaña antes de refrescar contenido diferido.
             safe_update(prev_panel)
             safe_update(ui._nav_rail)

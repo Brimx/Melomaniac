@@ -4,6 +4,9 @@
 
 ## Sin publicar
 
+- **Licencia:** el proyecto pasa de MIT a GNU GPL v3.0, exigido por la dependencia GPL-3.0 `spotapi` (y `mutagen`, GPL-2.0-or-later).
+- **Android (versión inicial, sujeta a cambios y correcciones):** soporte inicial sobre una sola base de código con `core/platform.py` (`is_android`, `is_compact`, vista previa `--mobile`), rutas `FLET_APP_STORAGE_DATA`/`CACHE`, no-ops Android para servicios de escritorio, stub de opcionales de `spotapi`, transferencia de sesiones `MELO1:` (PC ↔ móvil), extensión Flutter local `flet_auth_webview` (`flutter_inappwebview` + `CookieManager` nativo para cookies `HttpOnly`), `MobileShell` (`SafeArea`, `NavigationBar` inferior, prioridad `on_back`, mini-reproductor de 1 línea, cola en `BottomSheet` y vistas compactas), `pyproject.toml`, `scripts/run_android_avd.py` y job CI `build-android` (`arm64-v8a`).
+- **Visualizador y vinilo del reproductor:** cadencia más fluida en CAVA reutilizando los rectángulos del lienzo (`f743bca`) y giro continuo de múltiples vueltas en el disco de vinilo sin pausa entre vueltas (`0f923ea`).
 - **Conexiones al arrancar:** YouTube Music, Apple Music y Spotify se comprueban después de montar la ventana para que Inicio muestre su estado de sesión.
 - **Barra del reproductor:** la ventana de escritorio tiene un mínimo de 960 × 640; el transporte se mantiene centrado, los títulos largos se pueden desplazar y el formato local ocupa menos espacio junto al artista.
 - **Metadatos y letras:** el diálogo se ajusta a la pestaña activa, Letras aprovecha todo el ancho y la búsqueda ya no falla al validar los metadatos.

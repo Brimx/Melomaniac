@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Tuple
 
 from core.i18n import t
+from core.platform import is_android
 from services.updater import Channel, detect_channel, resolve_install_root
 
 logger = logging.getLogger(__name__)
@@ -65,6 +66,18 @@ class ShortcutStatus:
 def get_runtime_environment() -> RuntimeEnvironment:
     """Inspecciona el entorno de ejecución actual."""
     is_frozen = getattr(sys, "frozen", False)
+    if is_android():
+        exe_path = Path(sys.executable).resolve() if is_frozen else PROJECT_DIR / "app.py"
+        return RuntimeEnvironment(
+            os_name="android",
+            is_frozen=is_frozen,
+            is_appimage=False,
+            appimage_path=None,
+            is_windows_installer=False,
+            is_windows_portable=False,
+            executable_path=exe_path,
+            label="Android",
+        )
     appimage_raw = os.environ.get("APPIMAGE")
     appimage_candidate = (
         Path(appimage_raw).expanduser().resolve()
@@ -277,7 +290,7 @@ def ensure_icon_installed() -> Path | None:
     a ~/.local/share/icons/melomaniac.png, y refresca la caché de iconos hicolor.
     Si no existe, genera uno con Pillow.
     """
-    if not sys.platform.startswith("linux"):
+    if is_android() or not sys.platform.startswith("linux"):
         return None
 
     dest_hicolor = get_linux_icon_path()
@@ -322,6 +335,17 @@ def ensure_icon_installed() -> Path | None:
 
 def get_shortcut_status() -> ShortcutStatus:
     """Verifica si el acceso directo o lanzador está instalado y apunta a esta app."""
+    if is_android():
+        return ShortcutStatus(
+            supported=False,
+            installed=False,
+            target_path=None,
+            is_current=False,
+            is_broken=False,
+            location_path=None,
+            summary=t("services.desktop.unsupported"),
+            warning=None,
+        )
     env = get_runtime_environment()
 
     # macOS no tiene soporte de empaquetado standalone hoy
@@ -512,6 +536,8 @@ def get_shortcut_status() -> ShortcutStatus:
 
 def install_shortcut() -> Tuple[bool, str]:
     """Crea o actualiza el acceso directo / lanzador según la plataforma."""
+    if is_android():
+        return False, t("services.desktop.platform_unsupported", platform="android")
     env = get_runtime_environment()
 
     if not env.os_name in ("linux", "windows"):
@@ -601,6 +627,8 @@ def install_shortcut() -> Tuple[bool, str]:
 
 def remove_shortcut() -> Tuple[bool, str]:
     """Elimina el lanzador o acceso directo existente."""
+    if is_android():
+        return False, t("services.desktop.remove_unsupported")
     env = get_runtime_environment()
 
     if env.os_name == "linux":
@@ -641,6 +669,8 @@ def auto_sync_if_installed() -> bool:
     Solo actúa en builds empaquetadas (AppImage o binario): ejecutar desde el
     código fuente nunca debe reescribir el lanzador de una instalación real.
     """
+    if is_android():
+        return False
     env = get_runtime_environment()
     if not env.is_frozen:
         return False

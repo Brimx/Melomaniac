@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- **License:** the project moves from MIT to GNU GPL v3.0, required by the GPL-3.0 dependency `spotapi` (and `mutagen`, GPL-2.0-or-later).
+- **Android (initial version, subject to changes and fixes):** shared single-codebase Android support via `core/platform.py` (`is_android`, `is_compact`, `--mobile` desktop preview), `FLET_APP_STORAGE_DATA`/`CACHE` storage paths, Android no-ops for desktop-only services, optional `spotapi` dependency stubs, `MELO1:` PC-to-mobile session transfer, local Flutter `flet_auth_webview` extension (`flutter_inappwebview` + native `CookieManager` for `HttpOnly` cookies), `MobileShell` (`SafeArea`, bottom `NavigationBar`, `on_back` priority, 1-line mini-player, `BottomSheet` queue, responsive compact views), `pyproject.toml`, `scripts/run_android_avd.py`, and `build-android` (`arm64-v8a`) CI workflow.
+- **Player visualizer and vinyl:** smoother CAVA cadence reusing canvas rectangles (`f743bca`), and continuous multi-turn vinyl rotation removing the per-turn gap (`0f923ea`).
 - **Startup connections:** YouTube Music, Apple Music, and Spotify are checked after the window mounts so Home can show their session status.
 - **Player layout:** the desktop window has a 960 × 640 minimum; transport controls stay centered, long titles scroll horizontally, and the local format badge fits beside the artist.
 - **Metadata and lyrics:** the editor fits the active tab, the lyrics field uses the full width, and looking up lyrics no longer fails during tag validation.

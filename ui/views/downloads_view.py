@@ -145,26 +145,52 @@ class DownloadsView(ft.Container):
             width=120, disabled=True,
         )
 
+        from ui.mobile import is_android, is_compact
+        from ui.theme.tokens import MOBILE_TOUCH_TARGET
+
+        _on_android = is_android(self._page_ref)
+        _compact = is_compact(self._page_ref)
+        _btn_sz = MOBILE_TOUCH_TARGET if _compact else 32
         self._open_dir_btn = app_icon_button(
             PIcons.FOLDER_OPEN, icon_color=TEXT_MUTED, hover_color_icon=TEXT_PRIMARY, size=18,
-            tooltip=t("downloads.dir.open_tooltip"), on_click=self._on_open_dir, width=32, height=32,
+            tooltip=t("downloads.dir.open_tooltip"), on_click=self._on_open_dir, width=_btn_sz, height=_btn_sz,
         )
+        self._open_dir_btn.visible = not _on_android
         self._pick_dir_btn = app_icon_button(
             PIcons.PENCIL_SIMPLE, icon_color=TEXT_MUTED, hover_color_icon=TEXT_PRIMARY, size=18,
             tooltip=t("downloads.dir.pick_tooltip"),
-            on_click=lambda e: self._page_ref.run_task(self._pick_dir), width=32, height=32,
+            on_click=lambda e: self._page_ref.run_task(self._pick_dir), width=_btn_sz, height=_btn_sz,
         )
         self._reset_dir_btn = app_icon_button(
             PIcons.ARROWS_CLOCKWISE, icon_color=TEXT_MUTED, hover_color_icon=TEXT_PRIMARY, size=18,
-            tooltip=t("downloads.dir.reset_tooltip"), on_click=self._on_reset_dir, width=32, height=32,
+            tooltip=t("downloads.dir.reset_tooltip"), on_click=self._on_reset_dir, width=_btn_sz, height=_btn_sz,
         )
         self._dir_text.expand = True
-        config_strip = ft.Container(
-            bgcolor=BG_PANEL,
-            border=ft.Border.all(1, BORDER_MUTED),
-            border_radius=RADIUS_SHARP,
-            padding=ft.Padding.symmetric(horizontal=14, vertical=8),
-            content=ft.Row(
+        if _compact:
+            strip_content: ft.Control = ft.Column(
+                controls=[
+                    ft.Row(
+                        controls=[kicker(t("downloads.strip.format_kicker")), self._format_dd],
+                        spacing=SPACE_2,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                    ft.Row(
+                        controls=[
+                            kicker(t("downloads.strip.dest_kicker")),
+                            self._dir_text,
+                            self._open_dir_btn,
+                            self._pick_dir_btn,
+                            self._reset_dir_btn,
+                        ],
+                        spacing=SPACE_1,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                ],
+                spacing=SPACE_2,
+                tight=True,
+            )
+        else:
+            strip_content = ft.Row(
                 controls=[
                     kicker(t("downloads.strip.format_kicker")),
                     self._format_dd,
@@ -177,7 +203,13 @@ class DownloadsView(ft.Container):
                 ],
                 spacing=SPACE_3,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            ),
+            )
+        config_strip = ft.Container(
+            bgcolor=BG_PANEL,
+            border=ft.Border.all(1, BORDER_MUTED),
+            border_radius=RADIUS_SHARP,
+            padding=ft.Padding.symmetric(horizontal=14, vertical=8),
+            content=strip_content,
         )
 
         # tarjeta de descarga activa
@@ -323,13 +355,33 @@ class DownloadsView(ft.Container):
             expand=True,
             spacing=SPACE_0,
         )
+        if is_compact(self._page_ref):
+            summary_bar: ft.Control = ft.Column(
+                controls=[
+                    section_label(t("downloads.section.summary")),
+                    ft.Row(
+                        controls=[self._play_all_btn, self._index_btn],
+                        spacing=SPACE_2,
+                        run_spacing=SPACE_2,
+                        wrap=True,
+                    ),
+                ],
+                spacing=SPACE_2,
+                tight=True,
+            )
+        else:
+            summary_bar = ft.Row(
+                controls=[
+                    section_label(t("downloads.section.summary")),
+                    ft.Container(expand=True),
+                    self._play_all_btn,
+                    self._index_btn,
+                ],
+                spacing=SPACE_2,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            )
         self._history_section = ft.Column(controls=[
-            ft.Row(controls=[
-                section_label(t("downloads.section.summary")),
-                ft.Container(expand=True),
-                self._play_all_btn,
-                self._index_btn,
-            ], spacing=SPACE_2, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            summary_bar,
             self._results_panel,
             self._history_stack,
         ], spacing=SPACE_2, expand=True)

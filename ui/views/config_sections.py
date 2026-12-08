@@ -647,6 +647,9 @@ def build_biblioteca_section(view: Any) -> list[ft.Control]:
 
 def build_accesibilidad_section(view: Any) -> list[ft.Control]:
     """Movimiento (único lugar) y foco/teclado."""
+    from ui.mobile import is_android
+
+    on_android = is_android(getattr(view, "_page_ref", None))
     reduce_val = settings_store.get_reduce_motion()
     reduce_sw = app_switch(
         value=reduce_val,
@@ -664,18 +667,18 @@ def build_accesibilidad_section(view: Any) -> list[ft.Control]:
         ],
     )
 
-    foco_card = cfg_card(
-        t("config.accessibility.focus.card_title"),
-        "",
-        [
-            cfg_row(
-                t("config.accessibility.focus.enhanced_label"),
-                t("config.accessibility.focus.enhanced_desc"),
-                app_switch(
-                    value=settings_store.get_enhanced_focus(),
-                    on_change=view._on_enhanced_focus_change,
-                ),
+    foco_rows: list[ft.Control] = [
+        cfg_row(
+            t("config.accessibility.focus.enhanced_label"),
+            t("config.accessibility.focus.enhanced_desc"),
+            app_switch(
+                value=settings_store.get_enhanced_focus(),
+                on_change=view._on_enhanced_focus_change,
             ),
+        ),
+    ]
+    if not on_android:
+        foco_rows.append(
             cfg_row(
                 t("config.accessibility.shortcuts.label"),
                 t("config.accessibility.shortcuts.hint"),
@@ -684,14 +687,17 @@ def build_accesibilidad_section(view: Any) -> list[ft.Control]:
                     lambda _e: view.select_section("acerca"),
                     width=165, height=34,
                 ),
-            ),
-        ],
+            )
+        )
+    foco_card = cfg_card(
+        t("config.accessibility.focus.card_title"),
+        "",
+        foco_rows,
     )
 
-    escala_card = cfg_card(
-        t("config.accessibility.scale.card_title"),
-        t("config.accessibility.scale.card_subtitle"),
-        [
+    escala_rows: list[ft.Control] = []
+    if not on_android:
+        escala_rows.append(
             cfg_row(
                 t("config.accessibility.scale.ui_label"),
                 t("config.accessibility.scale.ui_desc"),
@@ -702,19 +708,25 @@ def build_accesibilidad_section(view: Any) -> list[ft.Control]:
                     width=150,
                     on_select=view._on_ui_scale_change,
                 ),
+            )
+        )
+    escala_rows.append(
+        cfg_row(
+            t("config.accessibility.scale.font_label"),
+            t("config.accessibility.scale.font_desc"),
+            organize_dropdown(
+                [(str(v), f"{v} %") for v in settings_store.VALID_FONT_SCALES],
+                str(settings_store.get_font_scale()),
+                t("config.accessibility.scale.font_dropdown_label"),
+                width=150,
+                on_select=view._on_font_scale_change,
             ),
-            cfg_row(
-                t("config.accessibility.scale.font_label"),
-                t("config.accessibility.scale.font_desc"),
-                organize_dropdown(
-                    [(str(v), f"{v} %") for v in settings_store.VALID_FONT_SCALES],
-                    str(settings_store.get_font_scale()),
-                    t("config.accessibility.scale.font_dropdown_label"),
-                    width=150,
-                    on_select=view._on_font_scale_change,
-                ),
-            ),
-        ],
+        )
+    )
+    escala_card = cfg_card(
+        t("config.accessibility.scale.card_title"),
+        t("config.accessibility.scale.card_subtitle"),
+        escala_rows,
     )
 
     return [movimiento_card, foco_card, escala_card]
@@ -1024,6 +1036,9 @@ from ui.shell.nav_rail import brand_logo_bytes
 
 def build_acerca_section(view: Any, *, wide: bool = False) -> list[ft.Control]:
     """Melomaniac, actualizaciones, acceso directo y atajos partidos (disclosure o 2 columnas)."""
+    from ui.mobile import is_android
+
+    on_android = is_android(getattr(view, "_page_ref", None))
     view._version_text = app_text(
         f"v{APP_VERSION}", size=12, color=TEXT_PRIMARY, font_family=mono_family("light"),
     )
@@ -1108,7 +1123,11 @@ def build_acerca_section(view: Any, *, wide: bool = False) -> list[ft.Control]:
                 _ghost_btn(t("config.about.feedback.btn"), PIcons.QUESTION, view._on_open_feedback, width=165, height=34),
             ),
             cfg_row(t("config.about.environment_label"), "", app_text(env_str, size=11, color=TEXT_MUTED, font_family=mono_family("light"))),
-            cfg_row(t("config.about.deps_label"), "", view._deps_control_row),
+            *(
+                []
+                if on_android
+                else [cfg_row(t("config.about.deps_label"), "", view._deps_control_row)]
+            ),
             cfg_row(
                 t("config.about.credits_label"),
                 "Flet, ytmusicapi, spotapi, RapidFuzz, Mutagen, yt-dlp, Pillow, httpx, Phosphor, Stack Sans, IBM Plex.",
@@ -1143,6 +1162,9 @@ def build_acerca_section(view: Any, *, wide: bool = False) -> list[ft.Control]:
             view._shortcut_actions_row,
         ],
     )
+
+    if on_android:
+        return [about_card]
 
     if wide:
         shortcuts_panel = cfg_card(

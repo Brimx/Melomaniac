@@ -357,7 +357,7 @@ class ConfigView(ft.Container):
         if horizontal:
             return ft.Container(
                 padding=ft.Padding.only(bottom=6),
-                content=ft.Row(controls=items, wrap=True, spacing=SPACE_2, run_spacing=SPACE_2),
+                content=ft.Row(controls=items, scroll=ft.ScrollMode.AUTO, spacing=SPACE_2),
             )
         return ft.Container(
             width=210,
@@ -1471,7 +1471,9 @@ class ConfigView(ft.Container):
         safe_update(self)
 
     def _apply_deps_ui(self, deps: list[Any]) -> None:
-        if self._deps_status_text is None:
+        from ui.mobile import is_android
+
+        if is_android(self._page_ref) or self._deps_status_text is None:
             return
         from services.ffmpeg_installer import can_auto_install_ffmpeg
 

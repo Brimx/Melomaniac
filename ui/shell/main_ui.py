@@ -559,7 +559,16 @@ class PlaylistManagerUI:
                     self.state.log(f"[WARN] No se pudo restaurar la reproducción: {exc}")
         self._mount_home_view()
         self._inject_config_dependencies()
-        self._setup_keyboard_and_regions()
+        from ui.mobile import is_android, is_compact
+        if not (is_android(self.page) or is_compact(self.page)):
+            self._setup_keyboard_and_regions()
+        else:
+            def _on_compact_key(e) -> None:
+                if normalize_key(getattr(e, "key", "")) == "escape":
+                    ms = getattr(self, "_mobile_shell", None)
+                    if ms is not None:
+                        ms.on_back()
+            self.page.on_keyboard_event = _on_compact_key
 
         # ──────────────────────────────────────────────────────────────
         # SUSCRIPCIÓN A EVENTOS
@@ -1118,6 +1127,11 @@ class PlaylistManagerUI:
                 lib_state = getattr(self, "library_state", None)
                 if lib_state is not None and hasattr(lib_state, "notify"):
                     lib_state.notify()
+        if getattr(self, "_mobile_manage", None) is not None:
+            try:
+                self._mobile_manage.sync_from_state()
+            except Exception:
+                pass
         if getattr(self, "_current_module", 0) != 0:
             self._gestion_dirty = True
             self._sync_report_dialog(s)
@@ -1731,6 +1745,12 @@ class PlaylistManagerUI:
 
     def stop(self) -> None:
         self._stop_skeleton_pulse()
+        try:
+            ms = getattr(self, "_mobile_shell", None)
+            if ms is not None and hasattr(ms, "mini_player"):
+                ms.mini_player.dispose()
+        except Exception:
+            pass
         try:
             if hasattr(self, "player_bar") and self.player_bar is not None:
                 self.player_bar.release()

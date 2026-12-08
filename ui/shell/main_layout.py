@@ -778,30 +778,61 @@ class LayoutController:
             height=28,
         )
 
-        title_row = ft.Row(
-            controls=[
-                ft.Column(
-                    controls=[
-                        kicker(t("manage.header.kicker")),
-                        ft.Row(
-                            controls=[ui._playlist_title, ui._track_count],
-                            spacing=SPACE_2,
-                            vertical_alignment=ft.CrossAxisAlignment.BASELINE,
-                        ),
-                    ],
-                    spacing=SPACE_0,
-                    tight=True,
-                    expand=True,
-                ),
-                ui._auth_strip,
-                ui._catalog_search_btn,
-                ui._segment_dd,
-                ui._telemetry_toggle_btn,
-                ui._clear_session_btn,
-            ],
-            spacing=SPACE_2,
-            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-        )
+        from ui.mobile import is_compact
+
+        compact_hdr = is_compact(ui.page)
+        if compact_hdr:
+            ui._steps_strip.scroll = ft.ScrollMode.AUTO
+            ui._playlist_title.expand = True
+            title_row: ft.Control = ft.Column(
+                controls=[
+                    kicker(t("manage.header.kicker")),
+                    ft.Row(
+                        controls=[ui._playlist_title, ui._track_count],
+                        spacing=SPACE_2,
+                        vertical_alignment=ft.CrossAxisAlignment.BASELINE,
+                    ),
+                    ft.Row(
+                        controls=[
+                            ui._auth_strip,
+                            ui._catalog_search_btn,
+                            ui._segment_dd,
+                            ui._telemetry_toggle_btn,
+                            ui._clear_session_btn,
+                        ],
+                        spacing=SPACE_2,
+                        scroll=ft.ScrollMode.AUTO,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                ],
+                spacing=SPACE_2,
+                tight=True,
+            )
+        else:
+            title_row = ft.Row(
+                controls=[
+                    ft.Column(
+                        controls=[
+                            kicker(t("manage.header.kicker")),
+                            ft.Row(
+                                controls=[ui._playlist_title, ui._track_count],
+                                spacing=SPACE_2,
+                                vertical_alignment=ft.CrossAxisAlignment.BASELINE,
+                            ),
+                        ],
+                        spacing=SPACE_0,
+                        tight=True,
+                        expand=True,
+                    ),
+                    ui._auth_strip,
+                    ui._catalog_search_btn,
+                    ui._segment_dd,
+                    ui._telemetry_toggle_btn,
+                    ui._clear_session_btn,
+                ],
+                spacing=SPACE_2,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            )
         return ft.Container(
             content=ft.Column(
                 controls=[ui._steps_strip, title_row],
@@ -1327,12 +1358,25 @@ class LayoutController:
 
     def _build_modules_and_root(self) -> None:
         ui = self._ui
-        ui._panel_gestion = ft.Row(
-            controls=[ui._sidebar, ui._content],
-            spacing=SPACE_0,
-            expand=True,
-            vertical_alignment=ft.CrossAxisAlignment.STRETCH,
-        )
+        from ui.mobile import is_android, is_compact
+
+        compact = is_compact(ui.page)
+        on_android = is_android(ui.page)
+        ui._mobile_shell = None
+        ui._mobile_manage = None
+
+        if compact:
+            from ui.mobile.manage_mobile import MobileManageView
+
+            ui._mobile_manage = MobileManageView(ui)
+            ui._panel_gestion = ui._mobile_manage
+        else:
+            ui._panel_gestion = ft.Row(
+                controls=[ui._sidebar, ui._content],
+                spacing=SPACE_0,
+                expand=True,
+                vertical_alignment=ft.CrossAxisAlignment.STRETCH,
+            )
         try:
             from services.library_state import LibraryState
             from ui.views.library_view import LibraryView
@@ -1374,7 +1418,7 @@ class LayoutController:
             ui.state,
             on_toggle_queue=lambda: ui.player_queue.toggle(),
         )
-        if settings_store.get_mpris_enabled():
+        if not on_android and settings_store.get_mpris_enabled():
             from services.mpris_service import MPRISService
 
             ui.player_bar.attach_mpris(MPRISService())
@@ -1389,7 +1433,7 @@ class LayoutController:
             ui.player_bar,
             on_open_change=_on_queue_open_change,
         )
-        self._sync_queue_album_column(ui.player_queue.is_open, update=False)
+        self._sync_queue_album_column(ui.player_queue.is_open or compact, update=False)
         ui.player_bar.log_audio_services_count("init")
         if hasattr(ui, "_panel_biblioteca") and ui._panel_biblioteca is not None:
             ui._panel_biblioteca.player_bar = ui.player_bar
@@ -1471,15 +1515,34 @@ class LayoutController:
         )
 
         from ui.shell.nav_rail import apply_bg_texture
-        from ui.shell.title_bar import CustomTitleBar
 
-        ui._title_bar = CustomTitleBar(ui.page)
         ui._bg_texture_layer = ft.Container(
             expand=True,
             opacity=0.14,
             ignore_interactions=True,
         )
         apply_bg_texture(ui._bg_texture_layer)
+
+        if compact:
+            from ui.mobile.shell import MobileShell
+
+            ui._title_bar = None
+            ui._mobile_shell = MobileShell(
+                ui,
+                ui._module_stack,
+                ui.player_bar,
+                on_select_module=ui._select_module,
+            )
+            ui.root = ui._mobile_shell
+            try:
+                ui.page.on_view_pop = lambda _e: ui._mobile_shell.on_back()
+            except Exception:
+                pass
+            return
+
+        from ui.shell.title_bar import CustomTitleBar
+
+        ui._title_bar = CustomTitleBar(ui.page)
 
         # Layout principal: textura sutil de fondo + barra de título + rail flotante + módulo + cola lateral por empuje, y reproductor abajo.
         ui.root = ft.Container(

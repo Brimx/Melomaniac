@@ -9,6 +9,7 @@ import flet as ft
 
 from core.i18n import t, tn
 from ui.components.widgets import (
+    show_dialog,
     _ghost_btn,
     _primary_btn,
     app_dialog,
@@ -161,7 +162,7 @@ class DivisionController:
                     radius=10,
                     actions_alignment=ft.MainAxisAlignment.SPACE_BETWEEN if len(_acts) == 3 else ft.MainAxisAlignment.END,
                 )
-                self.page.show_dialog(dlg)
+                show_dialog(self.page, dlg)
             except Exception:
                 self.state.log(t("dialogs.division.log_organize_fallback_failed", error=exc))
 
@@ -210,7 +211,7 @@ class DivisionController:
                     bgcolor=BG_SURFACE,
                     radius=10,
                 )
-                self.page.show_dialog(dlg)
+                show_dialog(self.page, dlg)
             except Exception:
                 self.state.log(t("dialogs.division.log_split_fallback_failed", error=exc))
 
@@ -353,7 +354,7 @@ class DivisionController:
             width=None, bgcolor=BG_SURFACE, radius=RADIUS_SM,
         )
         dlg_ref["dlg"] = dlg
-        self.page.show_dialog(dlg)
+        show_dialog(self.page, dlg)
 
     def _open_edit_division_dialog(self) -> None:
         """Editar división §4 — nombre editable, criterio artista/álbum/canción (canción default), quitar/agregar expand full."""
@@ -594,4 +595,4 @@ class DivisionController:
             width=None, bgcolor=BG_SURFACE, radius=RADIUS_SM,
         )
         dlg_ref["dlg"] = dlg
-        self.page.show_dialog(dlg)
+        show_dialog(self.page, dlg)

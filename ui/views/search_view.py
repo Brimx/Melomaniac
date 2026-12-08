@@ -236,34 +236,63 @@ class SearchView(ft.Container):
             fit=ft.StackFit.EXPAND,
         )
 
+        from ui.mobile import is_compact
+
+        compact = is_compact(self._page_ref)
+        if compact:
+            self._platform_dd.width = 155
+            self._status_txt.max_lines = 1
+            self._status_txt.overflow = ft.TextOverflow.ELLIPSIS
+            controls_header: list[ft.Control] = [
+                ft.Row(
+                    controls=[self._search_field, self._run_btn],
+                    spacing=SPACE_2,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+                ft.Row(
+                    controls=[self._platform_dd, self._tabs],
+                    spacing=SPACE_2,
+                    scroll=ft.ScrollMode.AUTO,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+                self._status_txt,
+            ]
+        else:
+            controls_header = [
+                ft.Column(
+                    controls=[
+                        kicker(t("search.header.kicker")),
+                        ft.Text(
+                            t("search.header.title"),
+                            size=22,
+                            color=TEXT_PRIMARY,
+                            font_family=FONT_HEADLINE_BOLD,
+                        ),
+                    ],
+                    spacing=SPACE_0,
+                    tight=True,
+                ),
+                ft.Row(
+                    controls=[self._platform_dd, self._search_field, self._run_btn],
+                    spacing=SPACE_2,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+                ft.Row(
+                    controls=[self._tabs, ft.Container(expand=True), self._status_txt],
+                    spacing=SPACE_3,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+            ]
+
         self.content = ft.Container(
             expand=True,
-            padding=ft.Padding.symmetric(horizontal=SPACE_4, vertical=SPACE_4),
+            padding=ft.Padding.symmetric(
+                horizontal=SPACE_3 if compact else SPACE_4,
+                vertical=SPACE_3 if compact else SPACE_4,
+            ),
             content=ft.Column(
                 controls=[
-                    ft.Column(
-                        controls=[
-                            kicker(t("search.header.kicker")),
-                            ft.Text(
-                                t("search.header.title"),
-                                size=22,
-                                color=TEXT_PRIMARY,
-                                font_family=FONT_HEADLINE_BOLD,
-                            ),
-                        ],
-                        spacing=SPACE_0,
-                        tight=True,
-                    ),
-                    ft.Row(
-                        controls=[self._platform_dd, self._search_field, self._run_btn],
-                        spacing=SPACE_2,
-                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                    ),
-                    ft.Row(
-                        controls=[self._tabs, ft.Container(expand=True), self._status_txt],
-                        spacing=SPACE_3,
-                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                    ),
+                    *controls_header,
                     ft.Divider(height=1, color=BORDER_MUTED),
                     ft.Stack(
                         controls=[self._results_stack, self._detail_box],
@@ -271,7 +300,7 @@ class SearchView(ft.Container):
                         fit=ft.StackFit.EXPAND,
                     ),
                 ],
-                spacing=SPACE_3,
+                spacing=SPACE_2 if compact else SPACE_3,
                 expand=True,
             ),
         )

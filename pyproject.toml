@@ -1,0 +1,87 @@
+[project]
+name = "melomaniac"
+version = "5.3.1"
+description = "Transfer, organize, split, and play playlists across Apple Music, Spotify, and YouTube Music."
+requires-python = ">=3.10"
+dependencies = [
+    "flet==1.1.2",
+    "flet-audio==1.1.2",
+    "flet-auth-webview",
+    "httpx==0.28.1",
+    "requests==2.34.2",
+    "ytmusicapi==1.12.1",
+    "spotapi==1.2.8",
+    "curl-cffi>=0.16.0",
+    "yt-dlp==2026.7.4",
+    "mutagen==1.48.1",
+    "pillow>=12.3.0",
+    "RapidFuzz>=3.14.5",
+    "python-dotenv==1.2.2",
+    "beautifulsoup4==4.15.0",
+    "PyOTP==2.10.0",
+    "validators==0.35.0",
+    "oauthlib==3.3.1",
+    "cryptography>=43.0.1",
+    "cffi>=2.1.1",
+    "msgpack>=1.2.0",
+]
+
+[tool.flet]
+org = "com.brimx"
+product = "Melomaniac"
+company = "Brimx"
+copyright = "Copyright (C) 2026 Brimx"
+
+[tool.flet.app]
+path = "."
+module = "app"
+exclude = [
+    "tests",
+    "scripts",
+    "extensions",
+    "native",
+    "packaging",
+    "launcher",
+    "assets/screenshots",
+    "assets/brand",
+    "assets/logo",
+    "resources/fonts/IBM_Plex_Sans_JP",
+    "resources/fonts/IBM_Plex_Sans_KR",
+    "resources/fonts/IBM_Plex_Sans_SC",
+    "resources/fonts/IBM_Plex_Sans_TC",
+    "resources/icon.ico",
+    "resources/minisign.pub",
+    "config",
+    "downloads",
+    "exports",
+    ".github",
+    ".venv",
+    "dist",
+    "dist-release",
+    "dist-launcher",
+    "dist-dmg",
+    "build",
+    "build-launcher",
+    "*.md",
+]
+
+[tool.flet.android]
+split_per_abi = true
+adaptive_icon_background = "#161922"
+
+[tool.flet.android.dev_packages]
+flet-auth-webview = "extensions/flet_auth_webview"
+
+[tool.flet.android.permission]
+"android.permission.INTERNET" = true
+"android.permission.WAKE_LOCK" = true
+"android.permission.FOREGROUND_SERVICE" = true
+"android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" = true
+"android.permission.POST_NOTIFICATIONS" = true
+"android.permission.READ_MEDIA_AUDIO" = true
+
+[tool.flet.android.service."com.dexterous.flutterlocalnotifications.ForegroundService"]
+foregroundServiceType = "mediaPlayback"
+
+[tool.flet.android.deep_linking]
+scheme = "melomaniac"

@@ -380,11 +380,132 @@ class ConfigWizard:
             for index, platform in enumerate(PLATFORM_ORDER)
         ]
 
+    def _build_session_code_bar(self) -> ft.Container:
+        """Barra compacta para exportar o importar código de sesión (PC ↔ Android)."""
+        from ui.components.widgets import app_text_field, notify
+
+        self._session_code_field = app_text_field(
+            hint_text="Código de sesión (MELO1:...)",
+            dense=True,
+        )
+
+        def _on_export(_e=None) -> None:
+            try:
+                from services.mobile.session_transfer import export_session_code
+
+                code = export_session_code()
+            except Exception as exc:
+                notify(self.page, f"No se pudo exportar el código: {exc}", kind="error")
+                return
+            self._session_code_field.value = code
+            try:
+                self.page.set_clipboard(code)
+                notify(self.page, "Código de sesión copiado al portapapeles")
+            except Exception:
+                notify(self.page, "Código de sesión generado")
+            self._safe_dialog_update()
+
+        def _on_import(_e=None) -> None:
+            raw_code = (self._session_code_field.value or "").strip()
+            if not raw_code:
+                notify(self.page, "Pega un código de sesión primero", kind="error")
+                return
+            try:
+                from services.mobile.session_transfer import import_session_code
+
+                imported = import_session_code(raw_code)
+            except Exception as exc:
+                notify(self.page, f"Código inválido: {exc}", kind="error")
+                return
+            ok_names = [k for k, v in (imported or {}).items() if v]
+            if ok_names:
+                self._session_code_field.value = ""
+                notify(self.page, f"Sesiones importadas: {', '.join(ok_names)}")
+                if self.on_saved is not None:
+                    try:
+                        self.on_saved()
+                    except Exception:
+                        pass
+            else:
+                notify(self.page, "No se encontraron sesiones válidas en el código", kind="error")
+            self._safe_dialog_update()
+
+        from ui.mobile import is_android
+
+        controls_list: list[ft.Control] = []
+        if is_android(self.page):
+            def _open_webview(plat: str) -> None:
+                from ui.mobile.auth_webview_dialog import open_auth_webview_dialog
+
+                def _after_auth(_p: str) -> None:
+                    if self.on_saved is not None:
+                        try:
+                            self.on_saved()
+                        except Exception:
+                            pass
+
+                open_auth_webview_dialog(self.page, plat, on_authenticated=_after_auth)
+
+            controls_list.extend([
+                app_text(
+                    "Iniciar sesión en Android (WebView)",
+                    size=FS_META,
+                    color=TEXT_MUTED,
+                    font_family=FONT_HEADLINE,
+                ),
+                ft.Row(
+                    controls=[
+                        _ghost_btn(
+                            plat,
+                            PIcons.GLOBE,
+                            lambda _e, p=plat: _open_webview(p),
+                            height=34,
+                        )
+                        for plat in PLATFORM_ORDER
+                    ],
+                    spacing=SPACE_1,
+                    wrap=True,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+                ft.Divider(height=1, color=BORDER_MUTED),
+            ])
+
+        controls_list.extend([
+            app_text(
+                "Transferir sesiones (PC ↔ Móvil)",
+                size=FS_META,
+                color=TEXT_MUTED,
+                font_family=FONT_HEADLINE,
+            ),
+            self._session_code_field,
+            ft.Row(
+                controls=[
+                    _ghost_btn("Exportar", PIcons.EXPORT, _on_export, height=34),
+                    _ghost_btn("Importar", PIcons.DOWNLOAD_SIMPLE, _on_import, height=34),
+                ],
+                spacing=SPACE_1,
+                wrap=True,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+        ])
+
+        return ft.Container(
+            bgcolor=BG_INSET,
+            border=ft.Border.all(0.8, BORDER_MUTED),
+            border_radius=RADIUS_SHARP,
+            padding=ft.Padding.symmetric(horizontal=SPACE_2, vertical=SPACE_1),
+            content=ft.Column(
+                controls=controls_list,
+                spacing=SPACE_1,
+                tight=True,
+            ),
+        )
+
     def _build_dialog_body(self) -> ft.Column:
         return ft.Column(
             controls=[
                 ft.Container(
-                    content=ft.Row(controls=self._tab_buttons, spacing=SPACE_1),
+                    content=ft.Row(controls=self._tab_buttons, spacing=SPACE_1, wrap=True),
                     bgcolor=BG_INSET,
                     border_radius=RADIUS_SHARP,
                     padding=ft.Padding.all(4),
@@ -400,6 +521,7 @@ class ConfigWizard:
                     padding=ft.Padding.all(0),
                     clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
                 ),
+                self._build_session_code_bar(),
             ],
             spacing=SPACE_2,
             expand=True,
@@ -421,12 +543,27 @@ class ConfigWizard:
             self._on_save_click,
             height=36,
         )
+        from ui.mobile import is_compact
+
+        _compact = is_compact(self.page)
+        _compact_h = 420
+        if _compact:
+            try:
+                _raw_h = float(
+                    getattr(self.page, "height", 0)
+                    or getattr(getattr(self.page, "window", None), "height", 0)
+                    or 760
+                )
+                if _raw_h > 0:
+                    _compact_h = max(300, min(460, int(_raw_h - 220)))
+            except (TypeError, ValueError):
+                _compact_h = 420
         dlg = app_dialog(
             t("setup.wizard.title"),
             ft.Container(
                 content=body,
                 width=620,
-                height=480,
+                height=_compact_h if _compact else 480,
                 bgcolor=BG_PANEL,
                 border_radius=RADIUS_SHARP,
                 padding=ft.Padding.all(4),
@@ -439,6 +576,8 @@ class ConfigWizard:
             width=620,
             bgcolor=BG_PANEL,
             radius=RADIUS_SHARP,
+            scrollable=_compact,
+            page=self.page,
         )
         dlg.title = ft.Row(
             controls=[
@@ -458,7 +597,7 @@ class ConfigWizard:
             spacing=SPACE_2,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         )
-        dlg.scrollable = False
+        dlg.scrollable = _compact
         dlg.clip_behavior = ft.ClipBehavior.ANTI_ALIAS
         return dlg
 

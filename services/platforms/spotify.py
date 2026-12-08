@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import random
+import sys
 import threading
 import time
+import types
 from typing import Optional
 
 from engine.match import (
@@ -45,12 +48,57 @@ from core.config import (
 SPOTIFY_ADD_CHUNK = CFG_SPOTIFY_ADD_CHUNK
 
 
+def _stub_missing_spotapi_optionals() -> None:
+    """Stubs unused optional dependencies eagerly imported by ``spotapi.__init__``.
+
+    ``spotapi`` unconditionally imports ``pymongo``, ``redis``, ``readerwriterlock``,
+    ``websockets`` and ``colorama`` from its top-level ``__init__.py`` even though
+    Melomaniac only uses HTTP login/playlist/song/artist/album clients with
+    ``NoopLogger``. On Android (where those unused packages are not bundled),
+    stubbing only missing modules allows ``import spotapi`` to succeed cleanly.
+    """
+    optional_roots = ("pymongo", "redis", "readerwriterlock", "websockets", "colorama")
+    for root in optional_roots:
+        if root in sys.modules:
+            continue
+        try:
+            if importlib.util.find_spec(root) is not None:
+                continue
+        except (ImportError, ValueError):
+            pass
+
+        mod = types.ModuleType(root)
+        if root == "readerwriterlock":
+            rw_mod = types.ModuleType("readerwriterlock.rwlock")
+            rw_mod.RWLockFair = object  # type: ignore[attr-defined]
+            mod.rwlock = rw_mod  # type: ignore[attr-defined]
+            sys.modules["readerwriterlock.rwlock"] = rw_mod
+        elif root == "websockets":
+            sync_mod = types.ModuleType("websockets.sync")
+            client_mod = types.ModuleType("websockets.sync.client")
+            client_mod.connect = None  # type: ignore[attr-defined]
+            sync_mod.client = client_mod  # type: ignore[attr-defined]
+            mod.sync = sync_mod  # type: ignore[attr-defined]
+            sys.modules["websockets.sync"] = sync_mod
+            sys.modules["websockets.sync.client"] = client_mod
+        elif root == "colorama":
+            mod.Fore = types.SimpleNamespace(  # type: ignore[attr-defined]
+                RED="", GREEN="", YELLOW="", BLUE="", MAGENTA="", CYAN="", WHITE="", RESET=""
+            )
+            mod.Style = types.SimpleNamespace(BRIGHT="", DIM="", NORMAL="", RESET_ALL="")  # type: ignore[attr-defined]
+            mod.init = lambda *a, **kw: None  # type: ignore[attr-defined]
+        sys.modules[root] = mod
+
+
+_stub_missing_spotapi_optionals()
+_SPOTIFY_IMPORT_ERROR: str = ""
 try:
     from spotapi import AlbumError, Artist, ArtistError, Config, Login, PrivatePlaylist, PublicAlbum, PublicPlaylist, Song
     from spotapi.utils.logger import NoopLogger
     HAS_SPOTIFY = True
-except ImportError:
+except ImportError as _exc:
     HAS_SPOTIFY = False
+    _SPOTIFY_IMPORT_ERROR = str(_exc)
 
 
 def _install_spotapi_totp_fallback_cache() -> None:
@@ -127,7 +175,8 @@ class SpotifyClient:
 
     def _sync_init_spotify(self, creds: Optional[dict] = None) -> bool:
         if not HAS_SPOTIFY:
-            self.auth_error = t("services.auth.spotapi_missing")
+            base = t("services.auth.spotapi_missing")
+            self.auth_error = f"{base} ({_SPOTIFY_IMPORT_ERROR})" if _SPOTIFY_IMPORT_ERROR else base
             return False
         candidates = (
             [("manual", creds)]

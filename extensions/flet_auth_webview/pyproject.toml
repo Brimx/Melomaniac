@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "flet-auth-webview"
+version = "0.1.0"
+description = "Flet Android WebView extension with native CookieManager (HttpOnly cookie support) for Melomaniac."
+requires-python = ">=3.10"
+dependencies = [
+    "flet>=1.1.0",
+]
+
+[tool.setuptools]
+include-package-data = true
+
+[tool.setuptools.packages.find]
+include = ["flet_auth_webview*", "flutter*"]
+
+[tool.setuptools.package-data]
+"*" = ["**/*"]

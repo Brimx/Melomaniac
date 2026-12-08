@@ -598,6 +598,96 @@ def dialog_action(
     )
 
 
+def _sanitize_scrollable_tree(
+    node: Any,
+    *,
+    bounded_h: bool = False,
+    parent_axis: str = "vertical",
+    inside_wrap: bool = False,
+) -> None:
+    """Evita ErrorWidget de Flutter limpiando ``expand`` en hijos no acotados o ``Row(wrap=True)``."""
+    if node is None:
+        return
+    if inside_wrap and getattr(node, "expand", None) is not None:
+        try:
+            node.expand = None
+        except Exception:
+            pass
+    elif parent_axis == "vertical" and not bounded_h and getattr(node, "expand", None) is not None:
+        try:
+            node.expand = None
+        except Exception:
+            pass
+
+    has_height = isinstance(getattr(node, "height", None), (int, float))
+    next_bounded = bounded_h or has_height
+    is_row = isinstance(node, ft.Row)
+    is_wrap = is_row and bool(getattr(node, "wrap", False))
+    is_scroll = getattr(node, "scroll", None) not in (None, False)
+    child_bounded = False if (is_scroll and not is_row) else next_bounded
+    child_axis = "horizontal" if is_row else "vertical"
+
+    inner = getattr(node, "content", None)
+    if inner is not None:
+        _sanitize_scrollable_tree(
+            inner,
+            bounded_h=child_bounded,
+            parent_axis="vertical",
+            inside_wrap=False,
+        )
+    controls = getattr(node, "controls", None)
+    if isinstance(controls, (list, tuple)):
+        for child in controls:
+            _sanitize_scrollable_tree(
+                child,
+                bounded_h=child_bounded,
+                parent_axis=child_axis,
+                inside_wrap=is_wrap,
+            )
+
+
+def adapt_dialog_for_compact(
+    page: ft.Page | None,
+    dlg: ft.AlertDialog,
+) -> ft.AlertDialog:
+    """Acota ancho a ``min(w, page.width - 32)`` y activa ``scrollable=True`` en modo compacto."""
+    from ui.mobile import is_compact
+    from ui.theme.tokens import MOBILE_DIALOG_MARGIN
+
+    if not is_compact(page):
+        return dlg
+
+    raw_w = 0.0
+    if page is not None:
+        try:
+            raw_w = float(
+                getattr(page, "width", 0)
+                or getattr(getattr(page, "window", None), "width", 0)
+                or 0
+            )
+        except (TypeError, ValueError):
+            raw_w = 0.0
+    max_w = max(240.0, (raw_w if raw_w > 0 else 390.0) - float(MOBILE_DIALOG_MARGIN))
+
+    # Acota tanto el contenedor exterior de app_dialog como un posible contenedor interior.
+    content = getattr(dlg, "content", None)
+    for node in (content, getattr(content, "content", None)):
+        if node is None:
+            continue
+        cur_w = getattr(node, "width", None)
+        if isinstance(cur_w, (int, float)) and cur_w > max_w:
+            try:
+                node.width = max_w
+            except Exception:
+                pass
+    try:
+        dlg.scrollable = True
+    except Exception:
+        pass
+    _sanitize_scrollable_tree(content, bounded_h=False)
+    return dlg
+
+
 def app_dialog(
     title: str | ft.Control,
     content: ft.Control,
@@ -609,6 +699,7 @@ def app_dialog(
     bgcolor: str = BG_PANEL,
     radius: float = RADIUS_SM,
     scrollable: bool = False,
+    page: ft.Page | None = None,
 ) -> ft.AlertDialog:
     """AlertDialog canónico OLED: modal + BG_PANEL + radius 6."""
     if isinstance(title, str):
@@ -624,7 +715,7 @@ def app_dialog(
         )
     else:
         title_ctrl = title
-    return ft.AlertDialog(
+    dlg = ft.AlertDialog(
         modal=True,
         title=title_ctrl,
         content=ft.Container(content=content, width=width, padding=ft.Padding.only(top=6)),
@@ -634,6 +725,7 @@ def app_dialog(
         shape=ft.RoundedRectangleBorder(radius=radius),
         scrollable=scrollable,
     )
+    return adapt_dialog_for_compact(page, dlg)
 
 
 def organize_dropdown(
@@ -675,7 +767,8 @@ def organize_dropdown(
 
 
 def show_dialog(page: ft.Page, dlg: ft.AlertDialog) -> None:
-    """Abre ``dlg`` usando el canal estándar de ``page.show_dialog``."""
+    """Abre ``dlg`` usando el canal estándar de ``page.show_dialog`` (adaptado a compacto)."""
+    adapt_dialog_for_compact(page, dlg)
     page.show_dialog(dlg)
 
 
@@ -764,10 +857,17 @@ def status_banner(
     )
     row_controls: list[ft.Control] = [
         icon_ctrl,
-        ft.Text(message, size=FS_META, color=accent, font_family=mono_family("light"), opacity=1.0),
+        ft.Text(
+            message,
+            size=FS_META,
+            color=accent,
+            font_family=mono_family("light"),
+            opacity=1.0,
+            expand=True,
+        ),
     ]
     if action is not None:
-        row_controls.extend([ft.Container(expand=True), action])
+        row_controls.append(action)
     return ft.Container(
         content=ft.Row(row_controls, spacing=SPACE_2,
                        vertical_alignment=ft.CrossAxisAlignment.CENTER),

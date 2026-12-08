@@ -439,6 +439,11 @@ class PlaylistDetailView(ft.Container):
         )
 
         self._header_chk_spacer = ft.Container(width=32, visible=self._selection_mode)
+        from ui.mobile import is_compact
+        from ui.theme.tokens import MOBILE_TOUCH_TARGET
+
+        _compact_view = is_compact(page)
+        _back_sz = MOBILE_TOUCH_TARGET if _compact_view else 28
         tracks_header = ft.Container(
             height=30,
             padding=ft.Padding.symmetric(horizontal=12),
@@ -461,6 +466,7 @@ class PlaylistDetailView(ft.Container):
                         content=kicker(t("playlist_detail.col.album")),
                         expand=2,
                         alignment=ft.Alignment.CENTER_LEFT,
+                        visible=not _compact_view,
                     ),
                     ft.Container(
                         content=kicker(t("playlist_detail.col.duration")),
@@ -468,16 +474,16 @@ class PlaylistDetailView(ft.Container):
                         alignment=ft.Alignment.CENTER,
                     ),
                     ft.Container(width=32),
-                    ft.Container(width=28),
+                    ft.Container(width=_back_sz),
                 ],
-                spacing=SPACE_4,
+                spacing=SPACE_2 if _compact_view else SPACE_4,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
         )
 
         top_row = ft.Row(
             controls=[
-                app_icon_button(PIcons.ARROW_LEFT, size=16, icon_color=TEXT_MUTED, on_click=lambda e: on_back(), width=28, height=28),
+                app_icon_button(PIcons.ARROW_LEFT, size=18 if _compact_view else 16, icon_color=TEXT_MUTED, on_click=lambda e: on_back(), width=_back_sz, height=_back_sz),
                 app_text(t("playlist_detail.btn.back"), size=12, color=TEXT_MUTED),
                 ft.Container(expand=True),
                 self._search_count,

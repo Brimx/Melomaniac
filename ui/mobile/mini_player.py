@@ -1,0 +1,218 @@
+"""ui/mobile/mini_player.py — Mini-reproductor compacto de una línea para móvil.
+
+Se acopla inmediatamente encima de la ``NavigationBar`` en modo compacto:
+- Barra de progreso superior delgada (``MOBILE_MINI_PROGRESS_H`` px).
+- Miniatura de portada (``_thumb_content_for``), título y artista truncados.
+- Botón táctil Play/Pausa de 48×48 dp (``MOBILE_TOUCH_TARGET``).
+- Tocar el cuerpo abre la escena «Reproduciendo» (``open_now_playing_scene``).
+- Sin control de volumen ni visualizador CAVA (reservados a escritorio).
+"""
+
+from __future__ import annotations
+
+import os
+from typing import Any
+
+import flet as ft
+
+from core.i18n import t
+from ui.components.song_row import _thumb_content_for
+from ui.components.widgets import app_text, safe_update
+from ui.theme.fonts import font_family_for
+from ui.theme.icons import PIcons, app_icon, app_icon_button
+from ui.theme.tokens import (
+    ACCENT,
+    BG_PANEL,
+    BG_SURFACE,
+    BORDER_MUTED,
+    FS_META,
+    FS_SM,
+    MOBILE_MINI_PLAYER_H,
+    MOBILE_MINI_PROGRESS_H,
+    MOBILE_MINI_THUMB_SZ,
+    MOBILE_TOUCH_TARGET,
+    RADIUS_NONE,
+    RADIUS_SHARP,
+    SKELETON_DARK,
+    SPACE_0,
+    SPACE_2,
+    SPACE_3,
+    TEXT_MUTED,
+    TEXT_PRIMARY,
+)
+
+
+class MobileMiniPlayer(ft.Container):
+    """Mini-reproductor de 1 línea acoplado sobre la barra de navegación móvil."""
+
+    def __init__(self, page: ft.Page, player_bar: Any) -> None:
+        self._page_ref = page
+        self._player_bar = player_bar
+        self._last_thumb_url: str | None = None
+        self._progress_bar = ft.ProgressBar(
+            value=0.0,
+            height=MOBILE_MINI_PROGRESS_H,
+            color=ACCENT,
+            bgcolor=BORDER_MUTED,
+            border_radius=RADIUS_NONE,
+        )
+        self._thumb = ft.Container(
+            width=MOBILE_MINI_THUMB_SZ,
+            height=MOBILE_MINI_THUMB_SZ,
+            border_radius=RADIUS_SHARP,
+            bgcolor=SKELETON_DARK,
+            clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+            content=_thumb_content_for("", box=MOBILE_MINI_THUMB_SZ, icon_size=18),
+        )
+        self._title_text = app_text(
+            "",
+            size=FS_SM,
+            color=TEXT_PRIMARY,
+            font_family=font_family_for("", "semibold"),
+            max_lines=1,
+            overflow=ft.TextOverflow.ELLIPSIS,
+        )
+        self._artist_text = app_text(
+            "",
+            size=FS_META,
+            color=TEXT_MUTED,
+            font_family=font_family_for(""),
+            max_lines=1,
+            overflow=ft.TextOverflow.ELLIPSIS,
+        )
+        self._play_btn = app_icon_button(
+            PIcons.PLAY,
+            icon_color=TEXT_PRIMARY,
+            size=22,
+            tooltip=t("player.controls.play"),
+            on_click=self._on_play_pause,
+            width=MOBILE_TOUCH_TARGET,
+            height=MOBILE_TOUCH_TARGET,
+        )
+
+        body_tap = ft.Container(
+            expand=True,
+            ink=True,
+            padding=ft.Padding.only(left=SPACE_3, right=SPACE_2),
+            on_click=self._on_open_now_playing,
+            content=ft.Row(
+                controls=[
+                    self._thumb,
+                    ft.Column(
+                        controls=[self._title_text, self._artist_text],
+                        spacing=SPACE_0,
+                        tight=True,
+                        expand=True,
+                        alignment=ft.MainAxisAlignment.CENTER,
+                    ),
+                ],
+                spacing=SPACE_3,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+        )
+
+        content_row = ft.Row(
+            controls=[
+                body_tap,
+                ft.Container(
+                    content=self._play_btn,
+                    width=MOBILE_TOUCH_TARGET,
+                    height=MOBILE_TOUCH_TARGET,
+                    alignment=ft.Alignment.CENTER,
+                ),
+            ],
+            spacing=SPACE_0,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            expand=True,
+        )
+
+        super().__init__(
+            height=MOBILE_MINI_PLAYER_H,
+            bgcolor=BG_SURFACE,
+            border=ft.Border.only(
+                top=ft.BorderSide(1, BORDER_MUTED),
+                bottom=ft.BorderSide(1, BORDER_MUTED),
+            ),
+            border_radius=RADIUS_NONE,
+            padding=SPACE_0,
+            visible=False,
+            content=ft.Column(
+                controls=[
+                    self._progress_bar,
+                    ft.Container(content=content_row, expand=True),
+                ],
+                spacing=SPACE_0,
+                expand=True,
+            ),
+        )
+
+        if player_bar is not None:
+            if hasattr(player_bar, "subscribe"):
+                player_bar.subscribe(self.sync_from_player)
+            if hasattr(player_bar, "subscribe_position"):
+                player_bar.subscribe_position(self._on_position)
+            self.sync_from_player()
+
+    def _on_play_pause(self, _e=None) -> None:
+        pb = self._player_bar
+        if pb is not None and hasattr(pb, "_on_play_pause_click"):
+            pb._on_play_pause_click(None)
+
+    def _on_open_now_playing(self, _e=None) -> None:
+        pb = self._player_bar
+        if pb is not None and hasattr(pb, "open_now_playing_scene"):
+            pb.open_now_playing_scene()
+
+    def _on_position(self, pos_ms: int, dur_ms: int) -> None:
+        ratio = max(0.0, min(1.0, float(pos_ms) / float(dur_ms))) if dur_ms > 0 else 0.0
+        if self._progress_bar.value != ratio:
+            self._progress_bar.value = ratio
+            safe_update(self._progress_bar)
+
+    def sync_from_player(self) -> None:
+        """Sincroniza portada, metadatos, icono de reproducción y visibilidad."""
+        pb = self._player_bar
+        queue = getattr(pb, "queue", None) if pb is not None else None
+        item = getattr(queue, "current", None) if queue is not None else None
+        if item is None:
+            if self.visible:
+                self.visible = False
+                safe_update(self)
+            return
+
+        tr = getattr(item, "track", None)
+        title = (getattr(tr, "name", "") or os.path.basename(getattr(item, "path", "") or "")) or "—"
+        artist = getattr(tr, "artist", "") or t("player.common.local_file")
+        img_url = getattr(tr, "img_url", "") or ""
+        playing = bool(getattr(pb, "is_playing", False))
+
+        self._title_text.value = title
+        self._title_text.font_family = font_family_for(title, "semibold")
+        self._artist_text.value = artist
+        self._artist_text.font_family = font_family_for(artist)
+
+        if img_url != self._last_thumb_url:
+            self._last_thumb_url = img_url
+            self._thumb.content = _thumb_content_for(img_url, box=MOBILE_MINI_THUMB_SZ, icon_size=18)
+
+        glyph = PIcons.PAUSE if playing else PIcons.PLAY
+        self._play_btn.content = app_icon(glyph, size=22, color=ACCENT if playing else TEXT_PRIMARY)
+        self._play_btn.tooltip = t("player.controls.pause") if playing else t("player.controls.play")
+
+        pos_ms = int(getattr(pb, "_position_ms", 0) or 0)
+        dur_ms = int(getattr(pb, "_duration_ms", 0) or 0)
+        self._progress_bar.value = (
+            max(0.0, min(1.0, float(pos_ms) / float(dur_ms))) if dur_ms > 0 else 0.0
+        )
+        self.visible = True
+        safe_update(self)
+
+    def dispose(self) -> None:
+        """Desuscribe listeners del reproductor al desmontar."""
+        pb = self._player_bar
+        if pb is None:
+            return
+        if hasattr(pb, "unsubscribe"):
+            pb.unsubscribe(self.sync_from_player)
+        if hasattr(pb, "unsubscribe_position"):
+            pb.unsubscribe_position(self._on_position)
