@@ -10,6 +10,10 @@ La versión estable documentada es `5.4.0`. El detalle técnico está en [`CHANG
 
 [Descargar Melomaniac 5.4.0](https://github.com/Brimx/Melomaniac/releases/tag/v5.4.0)
 
+> **AppImage repackaged (2026-12-08):** the Linux AppImage first published with this release could not start because its bundled media libraries were incomplete. It has been replaced. If you downloaded it recently and it did not open, download it again from this release or from the [downloads page](https://melomaniac.music). The filename is unchanged, so delete the old copy first.
+
+> **AppImage reempaquetado (2026-12-08):** el AppImage de Linux publicado inicialmente con esta versión no podía iniciarse porque le faltaban bibliotecas multimedia. Ya fue reemplazado. Si lo descargaste hace poco y no abrió, descárgalo de nuevo desde esta versión o desde la [página de descargas](https://melomaniac.music). El nombre del archivo no cambió: borra la copia anterior antes.
+
 - **Escritorio (Linux, Windows, macOS — Estable):** coincidencias de audio más estrictas (título, artista, edición y duración) con respaldo en YouTube, streaming en Linux sin ventana de video si falta FFmpeg, editor de metadatos locales desde el reproductor, cola en ventana con precarga en segundo plano, visualizador CAVA más fluido, giro continuo del vinilo sin pausas entre vueltas, transporte centrado y desplazamiento automático de títulos largos.
 - **Licencia:** Melomaniac pasa de MIT a **GNU GPL v3.0** por compatibilidad con `spotapi` (GPL-3.0) y `mutagen` (GPL-2.0-or-later).
 - **Android (Beta — `arm64-v8a`, Android 7.0+):** port móvil inicial sobre la misma base de código con `MobileShell`, `NavigationBar` inferior, mini-reproductor, cola en `BottomSheet`, login in-app con la extensión `flet_auth_webview` (`CookieManager` nativo) y transferencia de sesiones `MELO1:` desde PC. Etiquetado como **Beta** (sujeto a cambios y correcciones; descargas directas `m4a`/`opus` sin FFmpeg, audio con pantalla apagada y permisos runtime en Android 13+ en revisión).
