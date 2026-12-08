@@ -194,21 +194,6 @@ jobs:
         run: |
           python scripts/build_native.py --check
 
-      - name: Patch flet-cli 1.1.2 Windows binary open bug
-        shell: bash
-        run: |
-          python - <<'PY'
-          import importlib.util, pathlib
-          spec = importlib.util.find_spec("flet_cli")
-          base = pathlib.Path(spec.origin).parent if spec.origin else pathlib.Path(list(spec.submodule_search_locations)[0])
-          p = base / "__pyinstaller" / "win_utils.py"
-          txt = p.read_text(encoding="utf-8")
-          patched = txt.replace('open(exe_path, "ab", encoding="utf-8")', 'open(exe_path, "ab")')
-          assert patched != txt, f"Expected pattern not found in {p}"
-          p.write_text(patched, encoding="utf-8")
-          print(f"Patched {p}")
-          PY
-
       - name: Build Windows folder with Flet pack
         env:
           FLET_DESKTOP_FLAVOR: full
@@ -363,7 +348,7 @@ jobs:
       - name: Install Flet CLI
         run: |
           python -m pip install --upgrade pip
-          pip install flet==1.1.2 flet-cli==1.1.2 flet-audio==1.1.2
+          pip install flet==1.1.4 flet-cli==1.1.4 flet-audio==1.1.4
 
       - name: Stage Android adaptive icon
         run: |
