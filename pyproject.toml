@@ -6,6 +6,7 @@ requires-python = ">=3.10"
 dependencies = [
     "flet==1.1.2",
     "flet-audio==1.1.2",
+    "flet-auth-webview",
     "httpx==0.28.1",
     "requests==2.34.2",
     "ytmusicapi==1.12.1",
@@ -37,6 +38,7 @@ module = "app"
 exclude = [
     "tests",
     "scripts",
+    "extensions",
     "native",
     "packaging",
     "launcher",
@@ -66,6 +68,9 @@ exclude = [
 [tool.flet.android]
 split_per_abi = true
 adaptive_icon_background = "#161922"
+
+[tool.flet.android.dev_packages]
+flet-auth-webview = "extensions/flet_auth_webview"
 
 [tool.flet.android.permission]
 "android.permission.INTERNET" = true

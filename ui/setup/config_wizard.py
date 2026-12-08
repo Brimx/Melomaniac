@@ -430,30 +430,72 @@ class ConfigWizard:
                 notify(self.page, "No se encontraron sesiones válidas en el código", kind="error")
             self._safe_dialog_update()
 
+        from ui.mobile import is_android
+
+        controls_list: list[ft.Control] = []
+        if is_android(self.page):
+            def _open_webview(plat: str) -> None:
+                from ui.mobile.auth_webview_dialog import open_auth_webview_dialog
+
+                def _after_auth(_p: str) -> None:
+                    if self.on_saved is not None:
+                        try:
+                            self.on_saved()
+                        except Exception:
+                            pass
+
+                open_auth_webview_dialog(self.page, plat, on_authenticated=_after_auth)
+
+            controls_list.extend([
+                app_text(
+                    "Iniciar sesión en Android (WebView)",
+                    size=FS_META,
+                    color=TEXT_MUTED,
+                    font_family=FONT_HEADLINE,
+                ),
+                ft.Row(
+                    controls=[
+                        _ghost_btn(
+                            plat,
+                            PIcons.GLOBE,
+                            lambda _e, p=plat: _open_webview(p),
+                            height=34,
+                        )
+                        for plat in PLATFORM_ORDER
+                    ],
+                    spacing=SPACE_1,
+                    wrap=True,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+                ft.Divider(height=1, color=BORDER_MUTED),
+            ])
+
+        controls_list.extend([
+            app_text(
+                "Transferir sesiones (PC ↔ Móvil)",
+                size=FS_META,
+                color=TEXT_MUTED,
+                font_family=FONT_HEADLINE,
+            ),
+            self._session_code_field,
+            ft.Row(
+                controls=[
+                    _ghost_btn("Exportar", PIcons.EXPORT, _on_export, height=34),
+                    _ghost_btn("Importar", PIcons.DOWNLOAD_SIMPLE, _on_import, height=34),
+                ],
+                spacing=SPACE_1,
+                wrap=True,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+        ])
+
         return ft.Container(
             bgcolor=BG_INSET,
             border=ft.Border.all(0.8, BORDER_MUTED),
             border_radius=RADIUS_SHARP,
             padding=ft.Padding.symmetric(horizontal=SPACE_2, vertical=SPACE_1),
             content=ft.Column(
-                controls=[
-                    app_text(
-                        "Transferir sesiones (PC ↔ Móvil)",
-                        size=FS_META,
-                        color=TEXT_MUTED,
-                        font_family=FONT_HEADLINE,
-                    ),
-                    self._session_code_field,
-                    ft.Row(
-                        controls=[
-                            _ghost_btn("Exportar", PIcons.EXPORT, _on_export, height=34),
-                            _ghost_btn("Importar", PIcons.DOWNLOAD_SIMPLE, _on_import, height=34),
-                        ],
-                        spacing=SPACE_1,
-                        wrap=True,
-                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                    ),
-                ],
+                controls=controls_list,
                 spacing=SPACE_1,
                 tight=True,
             ),

@@ -1,0 +1,6 @@
+Metadata-Version: 2.4
+Name: flet-auth-webview
+Version: 0.1.0
+Summary: Flet Android WebView extension with native CookieManager (HttpOnly cookie support) for Melomaniac.
+Requires-Python: >=3.10
+Requires-Dist: flet>=1.1.0

@@ -414,5 +414,57 @@ class SpotapiOptionalStubsTest(unittest.TestCase):
             self.assertTrue(hasattr(sys.modules["websockets.sync.client"], "connect"))
 
 
+class MobileAuthWebViewTest(unittest.TestCase):
+    def test_extract_and_persist_all_platforms(self) -> None:
+        from services import authentication as auth
+        from services.mobile.auth_webview import (
+            extract_platform_credentials,
+            persist_webview_cookies,
+        )
+
+        self.assertIsNone(extract_platform_credentials("Spotify", {}))
+        self.assertIsNone(extract_platform_credentials("YouTube Music", {"PREF": "1"}))
+        self.assertIsNone(extract_platform_credentials("Apple Music", {"foo": "bar"}))
+
+        with tempfile.TemporaryDirectory() as td:
+            cfg = Path(td)
+            with (
+                mock.patch.object(auth, "CONFIG_DIR", cfg),
+                mock.patch.object(auth, "BROWSER_JSON", cfg / "browser.json"),
+                mock.patch.object(auth, "SPOTIFY_COOKIES_JSON", cfg / "spotify_cookies.json"),
+                mock.patch.object(auth, "ENV_FILE", cfg / ".env"),
+            ):
+                # YouTube Music: persists Cookie header without Authorization/SAPISIDHASH
+                ok, _ = persist_webview_cookies(
+                    "YouTube Music",
+                    {"SAPISID": "sap_test_123", "SID": "sid_abc"},
+                )
+                self.assertTrue(ok)
+                yt_data = json.loads((cfg / "browser.json").read_text(encoding="utf-8"))
+                self.assertIn("SAPISID=sap_test_123", yt_data["Cookie"])
+                self.assertNotIn("Authorization", yt_data)
+
+                # Spotify: persists sp_dc + sp_key
+                ok, _ = persist_webview_cookies(
+                    "Spotify",
+                    {"sp_dc": "dc_secret", "sp_key": "key_secret"},
+                )
+                self.assertTrue(ok)
+                sp_data = json.loads((cfg / "spotify_cookies.json").read_text(encoding="utf-8"))
+                self.assertEqual(sp_data["cookies"]["sp_dc"], "dc_secret")
+                self.assertEqual(sp_data["cookies"]["sp_key"], "key_secret")
+
+                # Apple Music: preserves existing APPLE_AUTH_BEARER in .env
+                (cfg / ".env").write_text("APPLE_AUTH_BEARER=existing_bearer\n", encoding="utf-8")
+                ok, _ = persist_webview_cookies(
+                    "Apple Music",
+                    {"media-user-token": "mut_token_xyz"},
+                )
+                self.assertTrue(ok)
+                env_txt = (cfg / ".env").read_text(encoding="utf-8")
+                self.assertIn("APPLE_AUTH_BEARER=existing_bearer", env_txt)
+                self.assertIn("APPLE_MUSIC_USER_TOKEN=mut_token_xyz", env_txt)
+
+
 if __name__ == "__main__":
     unittest.main()
