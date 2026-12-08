@@ -18,7 +18,7 @@
 [![YouTube Music](https://img.shields.io/badge/YouTube%20Music-Supported-FF0000?logo=youtubemusic&logoColor=white)](https://music.youtube.com/)
 [![Apple Music](https://img.shields.io/badge/Apple%20Music-Supported-FA243C?logo=applemusic&logoColor=white)](https://music.apple.com/)
 [![Spotify](https://img.shields.io/badge/Spotify-Supported-1DB954?logo=spotify&logoColor=white)](https://open.spotify.com/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-4c1f9e.svg)](LICENSE)
+[![License: GPL-3.0](https://img.shields.io/badge/License-GPLv3-4c1f9e.svg)](LICENSE)
 
 [Official site](https://melomaniac-music.vercel.app/?lang=en) · [Downloads](https://github.com/Brimx/Melomaniac/releases/latest) · [Architecture](ARCHITECTURE.md) · [Design](DESIGN.md) · [Changes](CHANGELOG.md) · [Release Notes](RELEASE_NOTES.md)
 
@@ -93,7 +93,7 @@ Desktop application to **transfer playlists between YouTube Music, Apple Music, 
 
 ## Legal notice and license
 
-- **MIT code:** Melomaniac is distributed under the MIT License (see [`LICENSE`](LICENSE)). The license covers the software, not any music content.
+- **GPL-3.0 code:** Melomaniac is distributed under the GNU General Public License v3.0 (see [`LICENSE`](LICENSE)). The license covers the software, not any music content.
 - **Personal use:** the Downloads feature is for strictly personal, non-commercial use. Do not distribute, sell, publish, or make downloaded audio available to third parties, and do not use it for commercial purposes.
 - **No content hosting:** Melomaniac does not host, provide, or redistribute copyrighted music content.
 - **User responsibility:** you are responsible for ensuring that any content you obtain, store, or use through Melomaniac is authorized, and for complying with the Terms of YouTube, YouTube Music, Apple Music, and Spotify, as well as applicable local law (including Colombian law: Ley 23 de 1982 and Ley 1915 de 2018).

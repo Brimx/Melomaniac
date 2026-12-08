@@ -4,6 +4,7 @@
 
 ## Sin publicar
 
+- **Licencia:** el proyecto pasa de MIT a GNU GPL v3.0, exigido por la dependencia GPL-3.0 `spotapi` (y `mutagen`, GPL-2.0-or-later).
 - **Conexiones al arrancar:** YouTube Music, Apple Music y Spotify se comprueban después de montar la ventana para que Inicio muestre su estado de sesión.
 - **Barra del reproductor:** la ventana de escritorio tiene un mínimo de 960 × 640; el transporte se mantiene centrado, los títulos largos se pueden desplazar y el formato local ocupa menos espacio junto al artista.
 - **Metadatos y letras:** el diálogo se ajusta a la pestaña activa, Letras aprovecha todo el ancho y la búsqueda ya no falla al validar los metadatos.

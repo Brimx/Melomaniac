@@ -4,6 +4,7 @@
 
 ## Unreleased
 
+- **License:** the project moves from MIT to GNU GPL v3.0, required by the GPL-3.0 dependency `spotapi` (and `mutagen`, GPL-2.0-or-later).
 - **Startup connections:** YouTube Music, Apple Music, and Spotify are checked after the window mounts so Home can show their session status.
 - **Player layout:** the desktop window has a 960 × 640 minimum; transport controls stay centered, long titles scroll horizontally, and the local format badge fits beside the artist.
 - **Metadata and lyrics:** the editor fits the active tab, the lyrics field uses the full width, and looking up lyrics no longer fails during tag validation.
