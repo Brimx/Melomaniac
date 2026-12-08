@@ -19,6 +19,7 @@ from dotenv import dotenv_values, load_dotenv, set_key
 
 from core.config import PLATFORM_ORDER
 from core.i18n import t
+from core.platform import get_storage_cache_dir, get_storage_data_dir
 from services.updater import resolve_install_root
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
@@ -40,6 +41,10 @@ def _resolve_config_dir() -> Path:
     custom = os.environ.get("MELOMANIAC_CONFIG_DIR")
     if custom:
         return Path(custom).resolve()
+
+    storage_data = get_storage_data_dir()
+    if storage_data is not None:
+        return storage_data / "config"
 
     if getattr(sys, "frozen", False):
         install_root = resolve_install_root()
@@ -102,6 +107,20 @@ def ensure_config_dir() -> Path:
     """Create and return the runtime configuration directory."""
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     return CONFIG_DIR
+
+
+def resolve_cache_dir(subdir: str | None = None) -> Path:
+    """Resolve the cache directory (``FLET_APP_STORAGE_CACHE`` on Android, ``CONFIG_DIR`` on desktop)."""
+    storage_cache = get_storage_cache_dir()
+    base = storage_cache if storage_cache is not None else CONFIG_DIR
+    return base / subdir if subdir else base
+
+
+def ensure_cache_dir(subdir: str | None = None) -> Path:
+    """Create and return the runtime cache directory."""
+    target = resolve_cache_dir(subdir)
+    target.mkdir(parents=True, exist_ok=True)
+    return target
 
 
 def load_runtime_env(*, override: bool = False) -> None:
@@ -385,6 +404,7 @@ __all__ = [
     "AuthFailureCode",
     "PreFlightResult",
     "auth_failure_tooltip",
+    "ensure_cache_dir",
     "ensure_config_dir",
     "load_runtime_env",
     "preflight_result",
@@ -394,6 +414,7 @@ __all__ = [
     "write_env_values",
     "read_spotify_cookies",
     "write_spotify_cookies",
+    "resolve_cache_dir",
     "youtube_http_status",
     "youtube_preflight_result",
 ]

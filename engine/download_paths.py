@@ -19,6 +19,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from core.platform import get_storage_data_dir, get_storage_temp_dir, is_android
+
 __all__ = [
     "ExternalDependency",
     "PLAYLIST_MANIFEST_NAME",
@@ -139,6 +141,13 @@ def resolve_download_dir(preferred: Path | str | None = None, *, create: bool = 
         if target.suffix:
             # Es un archivo: el directorio es su padre.
             target = target.parent
+    elif is_android():
+        storage_data = get_storage_data_dir()
+        if storage_data is not None:
+            target = storage_data / "downloads"
+        else:
+            storage_temp = get_storage_temp_dir()
+            target = (storage_temp / "downloads") if storage_temp is not None else (Path.cwd() / "downloads")
     else:
         preferred_dir = Path.home() / "Documentos" / "Melomaniac" / "Descargas"
         target = (
@@ -153,6 +162,8 @@ def resolve_download_dir(preferred: Path | str | None = None, *, create: bool = 
 
 def open_in_file_manager(path: Path | str) -> bool:
     """Abre una carpeta en el explorador del sistema. Devuelve False si falla."""
+    if is_android():
+        return False
     target = Path(path).expanduser()
     if target.is_file():
         target = target.parent
