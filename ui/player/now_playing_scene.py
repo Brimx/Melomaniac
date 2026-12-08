@@ -81,6 +81,7 @@ from ui.theme.tokens import (
     MOTION_EXIT_MS,
     MOTION_HOVER_MS,
     MOTION_PANEL_MS,
+    PAPER_BG,
     PLAYER_PROGRESS_ANIM_MS,
     PLAYER_PROGRESS_H,
     PLAYER_TITLE_MARQUEE_HOLD_MS,
@@ -104,7 +105,8 @@ from ui.theme.tokens import (
 
 _OLED_MAX_Y = 0.0136
 _COVER_SIZE = 340
-_COVER_ART_SIZE = _COVER_SIZE - 2 * SPACE_1
+_COVER_FRAME_PAD = SPACE_3
+_COVER_ART_SIZE = _COVER_SIZE - 2 * _COVER_FRAME_PAD
 _DISC_SIZE = 300
 _DISC_PEEK = 72
 _LEFT_COL_W = 540
@@ -461,8 +463,8 @@ class NowPlayingScene(ft.Container):
             height=_COVER_SIZE,
             top=_DISC_PEEK,
             left=0,
-            bgcolor=BG_SURFACE,
-            padding=SPACE_1,
+            bgcolor=PAPER_BG,
+            padding=_COVER_FRAME_PAD,
             border_radius=RADIUS_SM,
             alignment=ft.Alignment.CENTER,
             content=ft.Stack(
@@ -1289,9 +1291,12 @@ class NowPlayingScene(ft.Container):
         if mobile_compact or (0 < self._scene_w < 520):
             avail_w = self._scene_w if self._scene_w > 0 else float(getattr(self._page_ref, "width", 390) or 390)
             cov_sz = max(180, min(260, int(avail_w - 88)))
+            art_sz = max(140, cov_sz - 2 * _COVER_FRAME_PAD)
             self._cover_box.width = cov_sz
             self._cover_box.height = cov_sz
             self._cover_box.top = 0
+            self._cover_thumb.width = art_sz
+            self._cover_thumb.height = art_sz
             self._disc_holder.visible = False
             self._sleeve_stack.width = cov_sz
             self._sleeve_stack.height = cov_sz
@@ -1299,6 +1304,8 @@ class NowPlayingScene(ft.Container):
             self._cover_box.width = _COVER_SIZE
             self._cover_box.height = _COVER_SIZE
             self._cover_box.top = _DISC_PEEK
+            self._cover_thumb.width = _COVER_ART_SIZE
+            self._cover_thumb.height = _COVER_ART_SIZE
             self._disc_holder.visible = self._show_disc_setting
             self._sleeve_stack.width = _COVER_SIZE
             self._sleeve_stack.height = _COVER_SIZE + _DISC_PEEK
