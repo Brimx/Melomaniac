@@ -448,7 +448,7 @@ class OnboardingView(ft.Container):
             raw_w = float(getattr(page, "width", 0) or getattr(getattr(page, "window", None), "width", 0) or 390)
             raw_h = float(getattr(page, "height", 0) or getattr(getattr(page, "window", None), "height", 0) or 760)
             card_w = min(ONBOARDING_CARD_W, max(280, int(raw_w - MOBILE_DIALOG_MARGIN)))
-            card_h = min(ONBOARDING_CARD_H, max(440, int(raw_h - 48)))
+            card_h = min(460, max(380, int(raw_h * 0.62)))
             card_pad = SPACE_3
             track_w = max(140, card_w - 2 * card_pad - 70)
         else:
@@ -461,10 +461,8 @@ class OnboardingView(ft.Container):
             self._skip_btn.width = None
             self._back_btn.width = None
             nav_row = ft.Row(
-                controls=[self._skip_btn, self._back_btn, self._next_slot],
+                controls=[self._skip_btn, ft.Container(expand=True), self._back_btn, self._next_slot],
                 spacing=SPACE_2,
-                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                wrap=True,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             )
         else:

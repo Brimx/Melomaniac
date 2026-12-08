@@ -778,30 +778,61 @@ class LayoutController:
             height=28,
         )
 
-        title_row = ft.Row(
-            controls=[
-                ft.Column(
-                    controls=[
-                        kicker(t("manage.header.kicker")),
-                        ft.Row(
-                            controls=[ui._playlist_title, ui._track_count],
-                            spacing=SPACE_2,
-                            vertical_alignment=ft.CrossAxisAlignment.BASELINE,
-                        ),
-                    ],
-                    spacing=SPACE_0,
-                    tight=True,
-                    expand=True,
-                ),
-                ui._auth_strip,
-                ui._catalog_search_btn,
-                ui._segment_dd,
-                ui._telemetry_toggle_btn,
-                ui._clear_session_btn,
-            ],
-            spacing=SPACE_2,
-            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-        )
+        from ui.mobile import is_compact
+
+        compact_hdr = is_compact(ui.page)
+        if compact_hdr:
+            ui._steps_strip.scroll = ft.ScrollMode.AUTO
+            ui._playlist_title.expand = True
+            title_row: ft.Control = ft.Column(
+                controls=[
+                    kicker(t("manage.header.kicker")),
+                    ft.Row(
+                        controls=[ui._playlist_title, ui._track_count],
+                        spacing=SPACE_2,
+                        vertical_alignment=ft.CrossAxisAlignment.BASELINE,
+                    ),
+                    ft.Row(
+                        controls=[
+                            ui._auth_strip,
+                            ui._catalog_search_btn,
+                            ui._segment_dd,
+                            ui._telemetry_toggle_btn,
+                            ui._clear_session_btn,
+                        ],
+                        spacing=SPACE_2,
+                        scroll=ft.ScrollMode.AUTO,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                ],
+                spacing=SPACE_2,
+                tight=True,
+            )
+        else:
+            title_row = ft.Row(
+                controls=[
+                    ft.Column(
+                        controls=[
+                            kicker(t("manage.header.kicker")),
+                            ft.Row(
+                                controls=[ui._playlist_title, ui._track_count],
+                                spacing=SPACE_2,
+                                vertical_alignment=ft.CrossAxisAlignment.BASELINE,
+                            ),
+                        ],
+                        spacing=SPACE_0,
+                        tight=True,
+                        expand=True,
+                    ),
+                    ui._auth_strip,
+                    ui._catalog_search_btn,
+                    ui._segment_dd,
+                    ui._telemetry_toggle_btn,
+                    ui._clear_session_btn,
+                ],
+                spacing=SPACE_2,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            )
         return ft.Container(
             content=ft.Column(
                 controls=[ui._steps_strip, title_row],

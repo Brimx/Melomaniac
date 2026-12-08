@@ -355,13 +355,33 @@ class DownloadsView(ft.Container):
             expand=True,
             spacing=SPACE_0,
         )
+        if is_compact(self._page_ref):
+            summary_bar: ft.Control = ft.Column(
+                controls=[
+                    section_label(t("downloads.section.summary")),
+                    ft.Row(
+                        controls=[self._play_all_btn, self._index_btn],
+                        spacing=SPACE_2,
+                        run_spacing=SPACE_2,
+                        wrap=True,
+                    ),
+                ],
+                spacing=SPACE_2,
+                tight=True,
+            )
+        else:
+            summary_bar = ft.Row(
+                controls=[
+                    section_label(t("downloads.section.summary")),
+                    ft.Container(expand=True),
+                    self._play_all_btn,
+                    self._index_btn,
+                ],
+                spacing=SPACE_2,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            )
         self._history_section = ft.Column(controls=[
-            ft.Row(controls=[
-                section_label(t("downloads.section.summary")),
-                ft.Container(expand=True),
-                self._play_all_btn,
-                self._index_btn,
-            ], spacing=SPACE_2, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            summary_bar,
             self._results_panel,
             self._history_stack,
         ], spacing=SPACE_2, expand=True)

@@ -357,7 +357,7 @@ class ConfigView(ft.Container):
         if horizontal:
             return ft.Container(
                 padding=ft.Padding.only(bottom=6),
-                content=ft.Row(controls=items, wrap=True, spacing=SPACE_2, run_spacing=SPACE_2),
+                content=ft.Row(controls=items, scroll=ft.ScrollMode.AUTO, spacing=SPACE_2),
             )
         return ft.Container(
             width=210,

@@ -857,10 +857,17 @@ def status_banner(
     )
     row_controls: list[ft.Control] = [
         icon_ctrl,
-        ft.Text(message, size=FS_META, color=accent, font_family=mono_family("light"), opacity=1.0),
+        ft.Text(
+            message,
+            size=FS_META,
+            color=accent,
+            font_family=mono_family("light"),
+            opacity=1.0,
+            expand=True,
+        ),
     ]
     if action is not None:
-        row_controls.extend([ft.Container(expand=True), action])
+        row_controls.append(action)
     return ft.Container(
         content=ft.Row(row_controls, spacing=SPACE_2,
                        vertical_alignment=ft.CrossAxisAlignment.CENTER),
