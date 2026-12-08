@@ -5,6 +5,7 @@
 ## Sin publicar
 
 - **Paquetes nativos de Linux:** el metadato de licencia declara `GPL-3.0-only` en lugar de `MIT`.
+- **Documentación:** README, arquitectura y diseño se alinean con 5.4.0; los README incluyen la historia de origen del proyecto.
 
 ## 5.4.0 — 2026-12-08 · Mejoras de escritorio y yt-dlp, licencia GPL-3.0 y Android Beta
 

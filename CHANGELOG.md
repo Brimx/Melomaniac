@@ -5,6 +5,7 @@
 ## Unreleased
 
 - **Native Linux packages:** license metadata now declares `GPL-3.0-only` instead of `MIT`.
+- **Documentation:** the README, architecture, and design guides reflect 5.4.0; both README files include the project's origin story.
 
 ## 5.4.0 — 2026-12-08 · Desktop UI & yt-dlp fixes, GPL-3.0 license, and Android Beta
 

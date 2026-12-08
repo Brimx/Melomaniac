@@ -1,10 +1,10 @@
-# Melomaniac v5.2.0 — Arquitectura
+# Melomaniac v5.4.0 — Arquitectura
 
 [← README](README.es.md) · [English](ARCHITECTURE.md) · [Diseño](DESIGN.es.md) · [Cambios](CHANGELOG.es.md)
 
 Melomaniac separa la interfaz Flet, el estado de la aplicación, los servicios de plataforma y el motor de normalización/matching. La versión actual integra YouTube Music, Apple Music y Spotify con archivos/texto locales, Biblioteca local, reproducción de audio y streaming de pistas compatibles.
 
-Este documento describe `5.2.0`. Consulta `APP_VERSION` en [`core/config.py`](core/config.py) para la versión actual de la app, y el [changelog](CHANGELOG.es.md) y las [notas de versión](RELEASE_NOTES.es.md) para los cambios por versión.
+Este documento describe `5.4.0` (escritorio estable y primera beta para Android). Consulta `APP_VERSION` en [`core/config.py`](core/config.py) para la versión actual de la app, y el [changelog](CHANGELOG.es.md) y las [notas de versión](RELEASE_NOTES.es.md) para los cambios por versión.
 
 ## Capas y dependencias
 
@@ -261,6 +261,10 @@ Al arrancar y desde Config, `services.update_flow` consulta los metadatos de Git
 
 `ui.dialogs.feedback_dialog` se abre con `F2` o desde Config → Acerca de. `services.feedback_client` prepara el contexto opcional y redacta el log antes del envío autorizado; el Worker de Cloudflare recibe el formulario y abre un issue público en GitHub. Los datos del diagnóstico pueden revisarse antes de enviarlo.
 
+## Android Beta
+
+`core/platform.py` detecta Android y ofrece la vista previa de diseño móvil con `--mobile` en escritorio. `ui/mobile/` proporciona el shell compacto, la navegación inferior, el minirreproductor y la cola, reutilizando el estado y la lógica del reproductor. Android usa `FLET_APP_STORAGE_DATA` y `FLET_APP_STORAGE_CACHE` para datos y caché. La autenticación móvil utiliza `services/mobile/` y la extensión local `flet_auth_webview` para iniciar sesión en la app o importar una sesión de escritorio. Los lanzadores y el actualizador de escritorio no se ejecutan en Android.
+
 ## Releases standalone
 
 Cada tag `v*` (o `workflow_dispatch` manual) dispara `.github/workflows/build-binaries.yml`, que compila los binarios en GitHub Actions y los sube a los assets del release. **No se publican archivos `.txt` de hashes**: el SHA-256 verificable es el `digest` que GitHub muestra por asset:
@@ -271,17 +275,19 @@ Cada tag `v*` (o `workflow_dispatch` manual) dispara `.github/workflows/build-bi
 | Linux | `scripts/build_linux.py` (PyInstaller + appimagetool) | `Melomaniac-vX.Y.Z-x86_64.AppImage`, `Melomaniac-vX.Y.Z-linux-x64.tar.gz` |
 | Windows | `python -m flet_cli.cli pack` + Inno Setup (`scripts/windows/installer.iss`) | `Melomaniac-vX.Y.Z-windows-x64-Setup.exe`, `Melomaniac-vX.Y.Z-windows-x64.zip` |
 | Linux nativo | `scripts/build_packages.py` (nfpm) | `.deb`, `.rpm`, `.pkg.tar.zst` |
+| macOS Apple Silicon | `build-macos` en GitHub Actions | `Melomaniac-vX.Y.Z-macos-arm64.dmg` |
+| Android 7.0+ (Beta, `arm64-v8a`) | `flet build apk` con `pyproject.toml` | `Melomaniac-vX.Y.Z-android-arm64.apk` |
 
 El workflow prueba la instalación en Debian, Fedora y Arch. La release de GitHub debe existir para adjuntar los archivos. Antes de publicar, verifica que `MINISIGN_SECRET_KEY` esté configurada y que se genere `latest.json.minisig`; sin firma, el cliente no puede aplicar la actualización.
 
-En modo `sys.frozen` (binarios), `services.authentication` desacopla `CONFIG_DIR` de la carpeta de instalación: `$XDG_CONFIG_HOME/melomaniac` en Linux y `%APPDATA%\Melomaniac` en Windows. Se preserva el modo portable si existe una carpeta `config/` escribible o un `portable.flag` junto al lanzador estable, fuera de `versions/`.
+En modo `sys.frozen` (binarios), `services.authentication` desacopla `CONFIG_DIR` de la carpeta de instalación: `$XDG_CONFIG_HOME/melomaniac` en Linux, `%APPDATA%\Melomaniac` en Windows y `~/Library/Application Support/Melomaniac` en macOS. Se preserva el modo portable si existe una carpeta `config/` escribible o un `portable.flag` junto al lanzador estable, fuera de `versions/`.
 
 ## Ciclo de vida
 
 1. `app.py` prepara `config/`, entorno, ventana, tema y fuentes.
 2. Se crean `AppState`, `MusicApiService`, `PlaylistManagerUI` y `AuthManager`.
 3. La UI se monta y se ejecuta el pre-flight asíncrono.
-4. Un sondeo de sesión actualiza los iconos cada `90` segundos.
+4. Tras la comprobación inicial, la sesión se revalida ante eventos como la recarga de credenciales.
 5. Al cerrar, se cancelan breakers, escaneo lazy, recargas y tareas, se cierran sesiones HTTP y se libera la UI.
 
 ## Aviso legal

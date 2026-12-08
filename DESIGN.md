@@ -154,7 +154,7 @@ Durations live in `tokens.py` and are reused by purpose. Components define the e
 | `MOTION_SHIMMER_MS` | 1500 ms | Shimmer |
 | `MOTION_AMBIENT_MS` | 24000 ms | Ambient drift in Now Playing |
 
-The player-bar gradient takes its colors from the cover. Its CAVA-style bars are decorative and do not represent audio frequencies. Seigaiha belongs to the global background. Animations respect reduced motion. Use tokens instead of ad hoc numeric durations in `ui/`; add a token with its rationale only for a new, reusable purpose.
+The player-bar gradient takes its colors from the cover. Its CAVA-style bars display the spectrum when a local track can be analyzed and fall back to an animation when spectrum data is unavailable. Seigaiha belongs to the global background. Animations respect reduced motion. Use tokens instead of ad hoc numeric durations in `ui/`; add a token with its rationale only for a new, reusable purpose.
 
 ## Implementation criteria
 

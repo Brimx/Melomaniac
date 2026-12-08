@@ -23,7 +23,7 @@ _PROCESS_T0 = time.perf_counter()
 # El flavor "light" del cliente de escritorio no incluye el plugin de audio de
 # flet_audio, así que el reproductor queda mudo sin ningún error visible.
 # Debe fijarse antes de que flet_desktop resuelva el flavor (al arrancar el
-# cliente), por eso va aquí y no en un pyproject.toml que el repo no usa.
+# cliente), tanto al ejecutar desde fuente como en los binarios de escritorio.
 os.environ["FLET_DESKTOP_FLAVOR"] = "full"
 if sys.platform.startswith("linux"):
     # Evita que el embedder GTK de Flet active ATK/AT-SPI sobre un socket sin

@@ -42,7 +42,13 @@ Desktop application to **transfer playlists between YouTube Music, Apple Music, 
 
 ---
 
-**What's new in 5.3.0:** macOS Apple Silicon (`.dmg`) support, theme-integrated custom title bar, 1-click FFmpeg installer, and critical fixes for streaming, feedback, and the player. See the [release notes](RELEASE_NOTES.md#v530--macos-custom-title-bar-one-click-ffmpeg-and-critical-fixes-2026-12-03).
+**What's new in 5.4.0:** the first **Android beta** (Android 7.0+, ARM64), desktop player and audio-matching improvements, and the move to GPL-3.0. Only the Android app is in beta. See the [release notes](RELEASE_NOTES.md#v540--desktop-ui--yt-dlp-fixes-gpl-30-license-and-android-beta-2026-12-08).
+
+## Why Melomaniac exists
+
+I couldn't renew my Apple Music subscription and lost access to my main playlist. The web tools I tried capped transfers at 500 tracks or charged for splitting and organizing playlists. So I built my own: Melomaniac doesn't charge for those features or impose a track limit of its own.
+
+I later added a local library and a built-in player. I use Linux and wanted to listen to my music without relying on yet another app that was really just a website.
 
 ## Features
 
@@ -50,7 +56,7 @@ Desktop application to **transfer playlists between YouTube Music, Apple Music, 
 - **Matching engine** — Multi-stage matching with RapidFuzz, exact ISRC (Apple Music), duration, and explicit flags. Includes Cyrillic transliteration, query deduplication, and a Post-Mortem report to resolve ambiguous tracks.
 - **Home and Library** — Quick actions, playback resume, recent playlists, persistent favorites, search, and filters. Playlist cards show total duration when available. Brings together synced playlists, local folders, downloads, and imported manifests without audio.
 - **Search and playlist management** — Find songs, albums, and artists in a dedicated view; merge sources, add tracks to playlists, transfer, and export from Management or the Library.
-- **Integrated player** — Global player bar, reorderable queue, shuffle/repeat, synchronized lyrics, MPRIS on Linux, and a Now Playing scene. Plays local files and streams supported tracks without downloading or using FFmpeg. Includes crossfade, resume of the last local track, and a decorative player-bar animation.
+- **Integrated player** — Global player bar, reorderable queue, shuffle/repeat, synchronized lyrics, MPRIS on Linux, and a Now Playing scene. Plays local files and streams supported tracks without saving them as downloads; some Linux streams require FFmpeg. Includes crossfade, resume of the last local track, and a spectrum visualizer for supported local tracks.
 - **Metadata and lyrics** — Edit tags, artwork, and lyrics (plain text or LRC) for local files from a track’s Library menu. You can look up lyrics on LRCLIB and save synced lyrics in `.lrc`, depending on format and settings.
 - **Organization and export** — List/Dual/Preview views, sorting and grouping by artist, album, or date, manual splits into 2–5 blocks, and export to `TXT`, `CSV`, `M3U/M3U8`, or `XSPF`.
 - **Downloads** — Save audio with `yt-dlp` in MP3, M4A, Opus, FLAC, or WAV, with metadata, 800 px artwork, pause and resume of the track in progress, a queue grouped by playlist, a completed section, and a saved option to skip existing files. Requires `ffmpeg`.
@@ -85,7 +91,7 @@ Desktop application to **transfer playlists between YouTube Music, Apple Music, 
 - **Playlist sync:** link a source playlist to a destination and apply source changes using the same matching engine as transfers. Start with checks when the app opens, then evaluate an optional lightweight background service.
 - **Automatic downloads for new tracks:** follow a downloaded playlist to queue new tracks in the same folder without downloading existing files again.
 - **Flow (discovery):** a local recommendation profile based on your library, favorites, and planned listening history. The goal is to recommend music beyond your most recent plays and explain each suggestion.
-- **Android:** planned mobile app for your library, downloaded playlists, and Flow.
+- **Android:** the first beta is part of 5.4.0. Audio downloads, playback with the screen off, and Android 13+ permissions still need work.
 
 [See the roadmap on the website](https://melomaniac-music.vercel.app/?lang=en#roadmap).
 
@@ -104,9 +110,9 @@ Desktop application to **transfer playlists between YouTube Music, Apple Music, 
 
 ## Installation
 
-### Packages for Windows and Linux (recommended)
+### Packages for Windows, Linux, macOS, and Android
 
-[Published GitHub packages](https://github.com/Brimx/Melomaniac/releases/latest) do not require a separate Python installation, except for the source ZIP. Available formats in `5.3.0`:
+Check the assets on the [GitHub release page](https://github.com/Brimx/Melomaniac/releases/latest). These packages do not require a separate Python installation, except for the source ZIP:
 
 | Package | File |
 |---|---|
@@ -114,14 +120,18 @@ Desktop application to **transfer playlists between YouTube Music, Apple Music, 
 | Linux | `Melomaniac-vX.Y.Z-x86_64.AppImage`, `Melomaniac-vX.Y.Z-linux-x64.tar.gz` |
 | Windows x64 | `Melomaniac-vX.Y.Z-windows-x64-Setup.exe`, `Melomaniac-vX.Y.Z-windows-x64.zip` |
 | Debian/Ubuntu · Fedora · Arch Linux | `Melomaniac-vX.Y.Z-amd64.deb`, `Melomaniac-vX.Y.Z-x86_64.rpm`, `melomaniac-bin-X.Y.Z-1-x86_64.pkg.tar.zst` |
+| macOS Apple Silicon | `Melomaniac-vX.Y.Z-macos-arm64.dmg` |
+| Android 7.0+ (Beta) · `arm64-v8a` | `Melomaniac-vX.Y.Z-android-arm64.apk` |
+
+For Android, look for the APK under the release assets and install it on a compatible device.
 
 The verifiable hash of each package is the SHA-256 `digest` GitHub shows per asset (no `.txt` hash files are published).
 
-In the binaries, configuration is stored outside the install folder (`$XDG_CONFIG_HOME/melomaniac` on Linux, `%APPDATA%\Melomaniac` on Windows), unless portable mode is active (a writable `config/` folder or `portable.flag` alongside the launcher, outside `versions/`). If you move a portable install to another folder when upgrading, keep its `config/` folder.
+In the binaries, configuration is stored outside the install folder (`$XDG_CONFIG_HOME/melomaniac` on Linux, `%APPDATA%\Melomaniac` on Windows, and `~/Library/Application Support/Melomaniac` on macOS), unless portable mode is active (a writable `config/` folder or `portable.flag` alongside the launcher, outside `versions/`). If you move a portable install to another folder when upgrading, keep its `config/` folder.
 
 ### From source
 
-**Requirements:** Python 3.10+, `ffmpeg` 6+ on `PATH` (for Downloads), and the pinned dependencies in [`requirements.txt`](requirements.txt).
+**Requirements:** Python 3.10+ (desktop binaries use 3.14) and the pinned dependencies in [`requirements.txt`](requirements.txt). Saving audio requires FFmpeg. On Windows x64 and Linux x64, you can install it from the app; on macOS, install it separately.
 
 The launchers create the `.venv` environment, install dependencies on first run, and start the app:
 
@@ -156,8 +166,9 @@ Requires stable Rust (`cargo`) and the active environment's Python. Published bi
 
 ### Updating
 
+- **Android Beta:** check the GitHub release page and install the APK for the newer version.
 - **From `4.12.0` or earlier:** install the new package from GitHub. The signed updater is introduced in `5.0.0`.
-- **Compatible binaries from `5.0.0`:** open **Settings → About** to check for updates. The `5.3.0` delta is only for eligible `5.2.0` installations with `zstd`; other supported installations use the full package. The Windows installer may request elevation if needed.
+- **Compatible binaries from `5.0.0`:** open **Settings → About** to check for updates. If a delta is available for your installed version and you have `zstd`, the updater can download only the changes; otherwise it uses the full package. The Windows installer may request elevation if needed.
 - **`.deb`, `.rpm`, and pacman packages:** the notification does not modify the installation; install the new package with your system package manager. The Arch package is a GitHub download, not an AUR package.
 - **Source checkout** (if you used the source ZIP, download a new one):
 

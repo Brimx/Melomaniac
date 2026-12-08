@@ -42,7 +42,13 @@ Aplicación de escritorio para **transferir playlists entre YouTube Music, Apple
 
 ---
 
-**Novedad de 5.3.0:** soporte para macOS Apple Silicon (`.dmg`), barra de título integrada al tema, instalador automático de FFmpeg en 1 clic y correcciones críticas en streaming, feedback y reproductor. Consulta las [notas de la versión](RELEASE_NOTES.es.md#v530--macos-barra-personalizada-ffmpeg-en-1-clic-y-correcciones-críticas-2026-12-03).
+**Novedades de 5.4.0:** primera **beta para Android** (Android 7.0+, ARM64), mejoras de escritorio en el reproductor y en la búsqueda de la grabación correcta, y paso a GPL-3.0. La beta solo aplica a Android. Consulta las [notas de la versión](RELEASE_NOTES.es.md#v540--mejoras-de-escritorio-y-yt-dlp-licencia-gpl-30-y-android-beta-2026-12-08).
+
+## Por qué existe Melomaniac
+
+No pude renovar mi suscripción a Apple Music y perdí el acceso a mi playlist principal. Las herramientas web que probé limitaban las transferencias a 500 canciones o cobraban por dividir y organizar listas. Así que hice mi propia herramienta: Melomaniac no te cobra por esas funciones ni impone su propio límite de canciones.
+
+Después le añadí una biblioteca local y un reproductor integrado. Uso Linux y quería escuchar mi música sin depender de otra app que, en el fondo, era una página web.
 
 ## Funcionalidades
 
@@ -50,7 +56,7 @@ Aplicación de escritorio para **transferir playlists entre YouTube Music, Apple
 - **Motor de coincidencia** — Matching multi-fase con RapidFuzz, ISRC exacto (Apple Music), duración y flag explícito. Incluye transliteración cirílica, deduplicación de consultas y reporte Post-Mortem para resolver pistas dudosas.
 - **Inicio y Biblioteca** — Accesos rápidos, reanudación de reproducción, playlists recientes, favoritos persistentes, búsqueda y filtros. Las tarjetas muestran la duración total cuando está disponible. Reúne playlists sincronizadas, carpetas locales, descargas y manifiestos importados sin audio.
 - **Buscar y Gestión** — Busca canciones, álbumes y artistas en la vista dedicada; fusiona fuentes, añade pistas a playlists, transfiere y exporta desde Gestión o la Biblioteca.
-- **Reproductor integrado** — Barra global, cola reordenable, shuffle/repeat, letras sincronizadas, MPRIS en Linux y escena Reproduciendo. Reproduce archivos locales y pistas remotas compatibles sin descargarlas ni usar FFmpeg. Incluye crossfade, reanudación de la última pista local y animación decorativa en la barra.
+- **Reproductor integrado** — Barra global, cola reordenable, shuffle/repeat, letras sincronizadas, MPRIS en Linux y escena Reproduciendo. Reproduce archivos locales y pistas remotas compatibles sin guardarlas como descargas; algunos streams en Linux requieren FFmpeg. Incluye crossfade, reanudación de la última pista local y un visualizador con espectro para pistas locales compatibles.
 - **Metadatos y letras** — Edita etiquetas, portada y letra (texto o LRC) de archivos locales desde el menú de una pista en Biblioteca. Puedes buscar letras en LRCLIB y guardar las sincronizadas en `.lrc`, según el formato y los ajustes.
 - **Organización y exportación** — Vistas Lista/Doble/Preview, ordenación y agrupación por artista, álbum o fecha, división manual en 2–5 bloques y exportación a `TXT`, `CSV`, `M3U/M3U8` o `XSPF`.
 - **Descargas** — Guarda audio con `yt-dlp` en MP3, M4A, Opus, FLAC o WAV, con metadatos, carátula a 800 px, pausa y reanudación de la pista en curso, cola agrupada por playlist, sección de completadas y opción persistente para omitir archivos existentes. Requiere `ffmpeg`.
@@ -85,7 +91,7 @@ Aplicación de escritorio para **transferir playlists entre YouTube Music, Apple
 - **Sincronización entre playlists:** vincular una playlist de origen con otra de destino y reflejar los cambios del origen usando el mismo motor de coincidencia que en las transferencias. Primero al abrir la app; después, evaluar un servicio ligero y opcional en segundo plano.
 - **Descarga automática de nuevas pistas:** seguir una playlist descargada para encolar las canciones nuevas en la misma carpeta, sin volver a descargar las existentes.
 - **Flow (descubrimiento):** perfil local de recomendaciones basado en tu biblioteca, tus favoritos y el futuro historial de escucha. La meta es sugerir música más allá de lo último que escuchaste y explicar cada recomendación.
-- **Android:** versión móvil prevista para tu biblioteca, tus listas descargadas y Flow.
+- **Android:** la primera beta ya forma parte de 5.4.0. Queda por mejorar la descarga de audio, la reproducción con la pantalla apagada y los permisos en Android 13+.
 
 [Ver el roadmap en el sitio oficial](https://melomaniac-music.vercel.app/?lang=es#roadmap).
 
@@ -104,9 +110,9 @@ Aplicación de escritorio para **transferir playlists entre YouTube Music, Apple
 
 ## Instalación
 
-### Paquetes para Windows y Linux (recomendado)
+### Paquetes para Windows, Linux, macOS y Android
 
-Los [paquetes publicados en GitHub](https://github.com/Brimx/Melomaniac/releases/latest) no requieren instalar Python, salvo el ZIP del código fuente. Formatos disponibles en `5.3.0`:
+Consulta los archivos de la [publicación en GitHub](https://github.com/Brimx/Melomaniac/releases/latest). Los paquetes no requieren instalar Python, salvo el ZIP del código fuente:
 
 | Paquete | Archivo |
 |---|---|
@@ -114,14 +120,18 @@ Los [paquetes publicados en GitHub](https://github.com/Brimx/Melomaniac/releases
 | Linux | `Melomaniac-vX.Y.Z-x86_64.AppImage`, `Melomaniac-vX.Y.Z-linux-x64.tar.gz` |
 | Windows x64 | `Melomaniac-vX.Y.Z-windows-x64-Setup.exe`, `Melomaniac-vX.Y.Z-windows-x64.zip` |
 | Debian/Ubuntu · Fedora · Arch Linux | `Melomaniac-vX.Y.Z-amd64.deb`, `Melomaniac-vX.Y.Z-x86_64.rpm`, `melomaniac-bin-X.Y.Z-1-x86_64.pkg.tar.zst` |
+| macOS Apple Silicon | `Melomaniac-vX.Y.Z-macos-arm64.dmg` |
+| Android 7.0+ (Beta) · `arm64-v8a` | `Melomaniac-vX.Y.Z-android-arm64.apk` |
+
+Para Android, busca el APK entre los archivos adjuntos de la publicación e instálalo en un dispositivo compatible.
 
 El hash verificable de cada paquete es el `digest` SHA-256 que GitHub muestra por asset (no se publican archivos `.txt` de hashes).
 
-En los binarios, la configuración se guarda fuera de la carpeta de instalación (`$XDG_CONFIG_HOME/melomaniac` en Linux, `%APPDATA%\Melomaniac` en Windows), salvo modo portable (carpeta `config/` escribible o `portable.flag` junto al lanzador, fuera de `versions/`). Si cambias de carpeta al actualizar un paquete portátil, conserva esa carpeta `config/`.
+En los binarios, la configuración se guarda fuera de la carpeta de instalación (`$XDG_CONFIG_HOME/melomaniac` en Linux, `%APPDATA%\Melomaniac` en Windows y `~/Library/Application Support/Melomaniac` en macOS), salvo modo portable (carpeta `config/` escribible o `portable.flag` junto al lanzador, fuera de `versions/`). Si cambias de carpeta al actualizar un paquete portátil, conserva esa carpeta `config/`.
 
 ### Desde el código
 
-**Requisitos:** Python 3.10+, `ffmpeg` 6+ en el `PATH` (para Descargas) y las dependencias fijadas en [`requirements.txt`](requirements.txt).
+**Requisitos:** Python 3.10+ (3.14 en los binarios de escritorio) y las dependencias fijadas en [`requirements.txt`](requirements.txt). Para guardar audio necesitas FFmpeg. En Windows x64 y Linux x64 puedes instalarlo desde la app; en macOS, instálalo por separado.
 
 Los lanzadores automáticos crean el entorno `.venv`, instalan dependencias en el primer arranque y ejecutan la app:
 
@@ -158,8 +168,9 @@ Requiere Rust estable (`cargo`) y el Python del entorno activo. Los binarios pub
 
 ### Actualización
 
+- **Android Beta:** consulta la publicación en GitHub e instala el APK de la nueva versión.
 - **Desde `4.12.0` o anterior:** instala el nuevo paquete desde GitHub. El actualizador firmado se incorpora en `5.0.0`.
-- **Binarios compatibles desde `5.0.0`:** abre **Config → Acerca de** para buscar actualizaciones. El delta de `5.3.0` solo se ofrece para instalaciones compatibles de `5.2.0` con `zstd`; las demás instalaciones compatibles usan el paquete completo. El instalador de Windows puede pedir permisos si la instalación los requiere.
+- **Binarios compatibles desde `5.0.0`:** abre **Config → Acerca de** para buscar actualizaciones. Si tu instalación admite un delta para la versión de origen y tiene `zstd`, el actualizador puede descargar solo los cambios; si no, usa el paquete completo. El instalador de Windows puede pedir permisos si la instalación los requiere.
 - **Paquetes `.deb`, `.rpm` y pacman:** el aviso no modifica la instalación; instala la nueva versión con el gestor de tu sistema. El paquete de Arch se descarga desde GitHub, no desde AUR.
 - **Clon del repositorio** (si usaste el ZIP del código fuente, descarga uno nuevo):
 

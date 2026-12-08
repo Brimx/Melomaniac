@@ -1,10 +1,10 @@
-# Melomaniac v5.2.0 — Architecture
+# Melomaniac v5.4.0 — Architecture
 
 [← README](README.md) · [Español](ARCHITECTURE.es.md) · [Design](DESIGN.md) · [Changes](CHANGELOG.md)
 
 Melomaniac separates the Flet UI, application state, platform services, and metadata normalization/matching engine. The current version integrates YouTube Music, Apple Music, and Spotify with local files/text, the local Library, audio playback, and streaming for supported remote tracks.
 
-This document describes `5.2.0`. See `APP_VERSION` in [`core/config.py`](core/config.py) for the current app version, and the [changelog](CHANGELOG.md) and [release notes](RELEASE_NOTES.md) for changes by version.
+This document describes `5.4.0` (stable desktop and initial Android beta). See `APP_VERSION` in [`core/config.py`](core/config.py) for the current app version, and the [changelog](CHANGELOG.md) and [release notes](RELEASE_NOTES.md) for changes by version.
 
 ## Layers and dependencies
 
@@ -261,6 +261,10 @@ At startup and from Settings, `services.update_flow` checks metadata from GitHub
 
 `ui.dialogs.feedback_dialog` opens with `F2` or from Settings → About. `services.feedback_client` prepares optional context and redacts logs before the user authorizes submission; the Cloudflare Worker receives the form and opens a public GitHub issue. Users can review diagnostics before sending.
 
+## Android beta
+
+`core/platform.py` detects Android and provides the `--mobile` desktop layout preview. `ui/mobile/` provides the compact shell, bottom navigation, mini-player, and queue while sharing the app state and player logic. Android data and cache use `FLET_APP_STORAGE_DATA` and `FLET_APP_STORAGE_CACHE` respectively. The mobile auth flow uses `services/mobile/` and the local `flet_auth_webview` extension for in-app sign-in or a session imported from desktop. Desktop launchers and the desktop updater do not run on Android.
+
 ## Standalone releases
 
 Every `v*` tag (or manual `workflow_dispatch`) triggers `.github/workflows/build-binaries.yml`, which builds the binaries in GitHub Actions and uploads them to the release assets. **No `.txt` hash files are published**: the verifiable SHA-256 is the `digest` GitHub shows per asset:
@@ -271,17 +275,19 @@ Every `v*` tag (or manual `workflow_dispatch`) triggers `.github/workflows/build
 | Linux | `scripts/build_linux.py` (PyInstaller + appimagetool) | `Melomaniac-vX.Y.Z-x86_64.AppImage`, `Melomaniac-vX.Y.Z-linux-x64.tar.gz` |
 | Windows | `python -m flet_cli.cli pack` + Inno Setup (`scripts/windows/installer.iss`) | `Melomaniac-vX.Y.Z-windows-x64-Setup.exe`, `Melomaniac-vX.Y.Z-windows-x64.zip` |
 | Native Linux | `scripts/build_packages.py` (nfpm) | `.deb`, `.rpm`, `.pkg.tar.zst` |
+| macOS Apple Silicon | `build-macos` in GitHub Actions | `Melomaniac-vX.Y.Z-macos-arm64.dmg` |
+| Android 7.0+ (Beta, `arm64-v8a`) | `flet build apk` with `pyproject.toml` | `Melomaniac-vX.Y.Z-android-arm64.apk` |
 
 The workflow checks installation on Debian, Fedora, and Arch. The GitHub release must exist before assets can be attached. Before publishing, verify that `MINISIGN_SECRET_KEY` is configured and `latest.json.minisig` is generated; without a signature the client cannot apply the update.
 
-In `sys.frozen` mode (binaries), `services.authentication` decouples `CONFIG_DIR` from the install folder: `$XDG_CONFIG_HOME/melomaniac` on Linux and `%APPDATA%\Melomaniac` on Windows. Portable mode is preserved if a writable `config/` folder or a `portable.flag` file exists beside the stable launcher, outside `versions/`.
+In `sys.frozen` mode (binaries), `services.authentication` decouples `CONFIG_DIR` from the install folder: `$XDG_CONFIG_HOME/melomaniac` on Linux, `%APPDATA%\Melomaniac` on Windows, and `~/Library/Application Support/Melomaniac` on macOS. Portable mode is preserved if a writable `config/` folder or a `portable.flag` file exists beside the stable launcher, outside `versions/`.
 
 ## Lifecycle
 
 1. `app.py` prepares `config/`, the environment, window, theme, and fonts.
 2. It creates `AppState`, `MusicApiService`, `PlaylistManagerUI`, and `AuthManager`.
 3. The UI is mounted and the asynchronous pre-flight starts.
-4. A session poll refreshes the auth icons every `90` seconds.
+4. After the startup check, auth is revalidated in response to events such as credential reloads.
 5. On close, breakers, lazy scans, reloads, and tasks are cancelled, HTTP sessions are closed, and the UI is released.
 
 ## Legal notice

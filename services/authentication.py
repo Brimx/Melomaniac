@@ -33,10 +33,14 @@ def _resolve_config_dir() -> Path:
        - Si no es AppImage y existe ``portable.flag`` o una carpeta ``config/`` escribible
          en la raíz de la instalación, se mantiene el modo portátil entre versiones.
        - En Windows (instalado): ``%APPDATA%\\Melomaniac``.
-       - En Linux/macOS (AppImage, paquete de sistema): ``$XDG_CONFIG_HOME/melomaniac``
+       - En macOS: ``~/Library/Application Support/Melomaniac``.
+       - En Linux (AppImage o paquete de sistema): ``$XDG_CONFIG_HOME/melomaniac``
          (por defecto ``~/.config/melomaniac``).
     3. En desarrollo / ejecución directa desde script:
        - Carpeta ``config/`` en la raíz del proyecto.
+
+    Si Android expone ``FLET_APP_STORAGE_DATA``, se usa su subcarpeta
+    ``config/`` antes de evaluar el modo empaquetado de escritorio.
     """
     custom = os.environ.get("MELOMANIAC_CONFIG_DIR")
     if custom:

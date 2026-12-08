@@ -154,7 +154,7 @@ Las duraciones están centralizadas en `tokens.py`; se reutilizan por propósito
 | `MOTION_SHIMMER_MS` | 1500 ms | Shimmer |
 | `MOTION_AMBIENT_MS` | 24000 ms | Deriva ambiental de Reproduciendo |
 
-El degradado de la barra toma colores de la carátula; sus barras de estilo CAVA son decorativas y no representan frecuencias del audio. Seigaiha pertenece al fondo global. Las animaciones respetan movimiento reducido. No se asignan duraciones numéricas ad hoc en `ui/`; si aparece un propósito nuevo y reutilizable, se añade un token con su justificación.
+El degradado de la barra toma colores de la carátula; las barras de estilo CAVA representan el espectro cuando se puede analizar una pista local y usan una animación de respaldo cuando no hay datos. Seigaiha pertenece al fondo global. Las animaciones respetan movimiento reducido. No se asignan duraciones numéricas ad hoc en `ui/`; si aparece un propósito nuevo y reutilizable, se añade un token con su justificación.
 
 ## Criterios de implementación
 
