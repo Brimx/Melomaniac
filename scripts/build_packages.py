@@ -84,7 +84,7 @@ def config(fmt: str, version: str, tree: Path, channel_file: Path) -> dict:
         "description": DESCRIPTION,
         "vendor": "Melomaniac",
         "homepage": "https://github.com/Brimx/Melomaniac",
-        "license": "MIT",
+        "license": "GPL-3.0-only",
         "depends": DEPENDS[fmt],
         "contents": contents,
     }

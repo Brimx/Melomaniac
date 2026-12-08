@@ -2,6 +2,10 @@
 
 **English** · [Español](CHANGELOG.es.md)
 
+## Unreleased
+
+- **Native Linux packages:** license metadata now declares `GPL-3.0-only` instead of `MIT`.
+
 ## 5.4.0 — 2026-12-08 · Desktop UI & yt-dlp fixes, GPL-3.0 license, and Android Beta
 
 - **License:** the project moves from MIT to GNU GPL v3.0, required by the GPL-3.0 dependency `spotapi` (and `mutagen`, GPL-2.0-or-later).

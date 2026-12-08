@@ -2,6 +2,10 @@
 
 [English](CHANGELOG.md) · **Español**
 
+## Sin publicar
+
+- **Paquetes nativos de Linux:** el metadato de licencia declara `GPL-3.0-only` en lugar de `MIT`.
+
 ## 5.4.0 — 2026-12-08 · Mejoras de escritorio y yt-dlp, licencia GPL-3.0 y Android Beta
 
 - **Licencia:** el proyecto pasa de MIT a GNU GPL v3.0, exigido por la dependencia GPL-3.0 `spotapi` (y `mutagen`, GPL-2.0-or-later).
