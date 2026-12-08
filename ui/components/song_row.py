@@ -6,13 +6,13 @@ Descripción: Componentes visuales para representar canciones en listas.
 
 Estrategia de Diseño:
     Las filas de canción implementan un sistema de feedback visual multi-nivel:
-    
+
     1. Estados de hover: Cambio sutil de fondo para indicar interactividad
     2. Iconos de estado: Feedback visual del progreso de transferencia
     3. Checkboxes: Selección individual de canciones
     4. Thumbnails: Identificación visual rápida con fallback a icono
     5. Skeleton loading: Placeholder animado que reduce percepción de latencia
-    
+
     La altura fija (64px) garantiza scroll suave y cálculos de virtualización
     precisos en listas largas (1000+ canciones).
 
@@ -202,26 +202,26 @@ def build_preview_row(track: Track, index: int) -> ft.Container:
 class SongRow(ft.Container):
     """
     Fila interactiva de canción con hover, thumbnail, metadatos y controles.
-    
+
     Representa una canción individual en la lista con todos sus metadatos
     visuales y controles de interacción. Implementa estados de hover para
     feedback táctil y actualización dinámica de estado de transferencia.
-    
+
     Attributes:
         track: Instancia de Track con metadatos de la canción.
         _on_toggle: Callback ejecutado al cambiar el checkbox.
         _thumb: Container con thumbnail de álbum o icono fallback.
         _chk: Checkbox para selección de la canción.
         _status_icon: Icono indicando estado de transferencia.
-    
+
     Methods:
         refresh: Actualiza la fila con nuevos datos del track.
-    
+
     Example:
         >>> def on_toggle(track_id):
         ...     print(f"Toggled {track_id}")
         >>> row = SongRow(track, index=1, on_toggle=on_toggle)
-    
+
     Note:
         La fila usa altura fija (ITEM_H=64px) para garantizar scroll
         suave y permitir virtualización eficiente en listas largas.
@@ -249,7 +249,7 @@ class SongRow(ft.Container):
     ):
         """
         Inicializa una fila de canción con todos sus componentes visuales.
-        
+
         Args:
             track: Instancia de Track con metadatos de la canción.
             index: Número de fila (1-indexed) mostrado al usuario.
@@ -289,7 +289,7 @@ class SongRow(ft.Container):
         # THUMBNAIL DE ÁLBUM CON FALLBACK
         # ──────────────────────────────────────────────────────────────
         # Intenta cargar imagen de álbum, fallback a icono si falla
-        
+
         _thumb_content = _thumb_content_for(track.img_url, box=55)
 
         self._thumb = ft.Container(
@@ -303,7 +303,7 @@ class SongRow(ft.Container):
         # ──────────────────────────────────────────────────────────────
         # CHECKBOX DE SELECCIÓN
         # ──────────────────────────────────────────────────────────────
-        
+
         def _on_chk_change(e) -> None:
             self._last_selected = bool(getattr(e.control, "value", False))
             self.border = selection_border(self._last_selected)
@@ -324,7 +324,7 @@ class SongRow(ft.Container):
         # ──────────────────────────────────────────────────────────────
         # ICONO DE ESTADO DE TRANSFERENCIA
         # ──────────────────────────────────────────────────────────────
-        
+
         self._status_icon = _status_icon(track.transfer_status)
         self._hover_dl_icon = app_icon(PIcons.DOWNLOAD_SIMPLE, color=ACCENT, size=16)
         self._hover_dl_busy_icon = app_icon(PIcons.DOWNLOAD_SIMPLE, color=TEXT_MUTED, size=16)
@@ -334,7 +334,7 @@ class SongRow(ft.Container):
         # ──────────────────────────────────────────────────────────────
         # ELEMENTOS DE TEXTO
         # ──────────────────────────────────────────────────────────────
-        
+
         # Nº posición editable — TextField 32 ancho para subir/bajar sin drag §8
         if self._on_move is not None:
             def _on_num_submit(e):
@@ -351,7 +351,7 @@ class SongRow(ft.Container):
                 except Exception:
                     pass
             num_label = track_input_focus(ft.TextField(
-                value=str(index), width=32, height=28,
+                value=str(index), width=40, height=28,
                 text_align=ft.TextAlign.CENTER,
                 text_style=ft.TextStyle(size=11, color=TEXT_MUTED, font_family=mono_family("light")),
                 bgcolor=BG_INPUT, border=input_border(ft.Colors.TRANSPARENT, ACCENT, 6),
@@ -443,7 +443,7 @@ class SongRow(ft.Container):
         )
         row_content = ft.Row(
             controls=[
-                ft.Container(content=num_label, width=32, alignment=ft.Alignment.CENTER),
+                ft.Container(content=num_label, width=40, alignment=ft.Alignment.CENTER),
                 self._thumb,
                 ft.Column(
                     controls=[title_text, artist_text],
