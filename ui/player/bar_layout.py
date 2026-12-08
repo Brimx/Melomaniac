@@ -882,8 +882,14 @@ class NeoVolumeFader(ft.Container):
             on_horizontal_drag_end=self._on_drag_end,
             content=self._stack,
         )
-        super().__init__(
+        self._semantics = ft.Semantics(
+            label=self._fmt_tooltip(self._value),
+            slider=True,
+            value=f"{int(round(self._value * 100))}%",
             content=self._gesture,
+        )
+        super().__init__(
+            content=self._semantics,
             width=width,
             height=_FADER_HIT_H,
             expand=True if expand else None,
@@ -910,7 +916,10 @@ class NeoVolumeFader(ft.Container):
     @value.setter
     def value(self, val: float) -> None:
         self._value = self._clamp(val)
-        self.tooltip = self._fmt_tooltip(self._value)
+        tip = self._fmt_tooltip(self._value)
+        self.tooltip = tip
+        self._semantics.label = tip
+        self._semantics.value = f"{int(round(self._value * 100))}%"
         self._sync_geometry()
 
     def _sync_geometry(self) -> None:

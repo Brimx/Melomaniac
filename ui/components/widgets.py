@@ -1333,15 +1333,12 @@ def _resolve_explicit_badge_style(style: str | None = None) -> str:
 def sync_explicit_badge(badge: ft.Container, *, style: str | None = None) -> ft.Container:
     """Aplica el estilo activo (``hanko`` 禁 o ``letter`` E) y tooltip a un badge explícito."""
     resolved = _resolve_explicit_badge_style(style)
-    badge.tooltip = ft.Tooltip(
-        message=t("components.explicit_badge.tooltip"),
-        wait_duration=250,
-    )
+    badge.tooltip = t("components.explicit_badge.tooltip")
     if resolved == "letter":
         badge.bgcolor = BG_SURFACE
         badge.border = ft.Border.all(0.8, BORDER_LIGHT)
         badge.rotate = ft.Rotate(0.0)
-        badge.content = ft.Text(
+        glyph_ctrl = ft.Text(
             EXPLICIT_LETTER,
             size=9,
             color=TEXT_MUTED,
@@ -1351,12 +1348,13 @@ def sync_explicit_badge(badge: ft.Container, *, style: str | None = None) -> ft.
         badge.bgcolor = SEAL_COLOR
         badge.border = None
         badge.rotate = ft.Rotate(-0.05)
-        badge.content = ft.Text(
+        glyph_ctrl = ft.Text(
             EXPLICIT_GLYPH,
             size=9,
             color=PAPER_BG,
             font_family=font_family_for(EXPLICIT_GLYPH, "bold"),
         )
+    badge.content = glyph_ctrl
     return badge
 
 

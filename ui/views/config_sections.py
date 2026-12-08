@@ -432,7 +432,7 @@ def build_reproduccion_section(view: Any) -> list[ft.Control]:
     )
 
     sistema_rows = []
-    if sys.platform.startswith("linux"):
+    if sys.platform.startswith("linux") or sys.platform == "win32":
         sistema_rows.append(cfg_row(
             t("config.playback.system.mpris_label"),
             t("config.playback.system.mpris_desc"),

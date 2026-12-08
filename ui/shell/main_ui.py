@@ -377,7 +377,7 @@ class PlaylistManagerUI:
         except Exception:
             pass
         try:
-            self._sync_preview(s)
+            self._sync_preview(s, do_update=False)
         except Exception:
             pass
         try:
@@ -385,7 +385,7 @@ class PlaylistManagerUI:
         except Exception:
             pass
 
-    def _sync_preview(self, s) -> None:
+    def _sync_preview(self, s, *, do_update: bool = True) -> None:
         """Preview readonly: SOURCE|RESULT (§25) cuando hay transformación, si no selected_in_scope."""
         try:
             # En modo Lista el panel está oculto: no construir ni actualizar
@@ -441,7 +441,8 @@ class PlaylistManagerUI:
                 build_preview_row(tr, i) for i, tr in enumerate(preview_tracks, 1)
             ]
             self._preview_sig = signature
-            self._preview_list_view.update()
+            if do_update:
+                self._preview_list_view.update()
 
             # mantener skeleton oculto cuando hay contenido (shimmer lo muestra temporalmente)
             if hasattr(self, '_preview_skeleton_wrap') and self._preview_skeleton_wrap.visible:
@@ -1490,6 +1491,21 @@ class PlaylistManagerUI:
             )
 
 
+    def _on_reorder_track(self, e) -> None:
+        """Reordena pistas en Gestión mediante arrastrar y soltar."""
+        if str(getattr(self.state, "search_query", "") or "").strip():
+            return
+        old_idx = getattr(e, "old_index", None)
+        new_idx = getattr(e, "new_index", None)
+        if old_idx is None or new_idx is None:
+            return
+        tracks = self.state.visible_tracks()
+        if not (0 <= int(old_idx) < len(tracks) and 0 <= int(new_idx) < len(tracks)):
+            return
+        if int(old_idx) == int(new_idx):
+            return
+        self.state.move_track_to_position(tracks[int(old_idx)].id, int(new_idx) + 1)
+
     def _sync_list_view(self, tracks: list[Track]) -> None:
         lv = self._list_view
         download_busy = self.state.download_state == TransferState.RUNNING
@@ -1513,6 +1529,40 @@ class PlaylistManagerUI:
         existing_order = [c.track.id for c in lv.controls if hasattr(c, "track")]
         incoming_order = [t.id for t in tracks]
         if existing_order != incoming_order:
+            # Si es solo un reordenamiento de las mismas pistas, reutilizar las filas en sitio
+            # (sin shimmer ni reconstrucción completa al arrastrar o cambiar el número).
+            if (
+                existing_order
+                and len(existing_order) == len(incoming_order)
+                and sorted(existing_order) == sorted(incoming_order)
+            ):
+                buckets: dict[str, list[SongRow]] = {}
+                for row in lv.controls:
+                    if hasattr(row, "track"):
+                        buckets.setdefault(row.track.id, []).append(row)
+                reordered: list[SongRow] = []
+                for i, track in enumerate(tracks, 1):
+                    pool = buckets.get(track.id)
+                    if not pool:
+                        reordered = []
+                        break
+                    row = pool.pop(0)
+                    if hasattr(row, "set_index"):
+                        row.set_index(i)
+                    row.refresh(
+                        track,
+                        notify=False,
+                        download_busy=download_busy,
+                        download_done=(track.id in done_by_id),
+                    )
+                    reordered.append(row)
+                if len(reordered) == len(tracks):
+                    lv.controls[:] = reordered
+                    try:
+                        lv.update()
+                    except Exception:
+                        pass
+                    return
             # shimmer entre recargas organizar/dividir (reemplaza opacity, mantiene zoom)
             try:
                 if existing_order:  # no en primera carga vacía

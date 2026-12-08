@@ -189,7 +189,7 @@ def build_preview_row(track: Track, index: int) -> ft.Container:
         spacing=SPACE_4,
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
     )
-    return ft.Container(
+    row = ft.Container(
         height=ITEM_H,
         padding=ft.Padding.symmetric(horizontal=16, vertical=0),
         border=ft.Border.only(bottom=ft.BorderSide(0.5, BORDER_ROW)),
@@ -197,6 +197,8 @@ def build_preview_row(track: Track, index: int) -> ft.Container:
         bgcolor=BG_LIST,
         content=row_content,
     )
+    row._isolated = True
+    return row
 
 
 
@@ -369,6 +371,7 @@ class SongRow(ft.Container):
                 text_align=ft.TextAlign.CENTER,
                 opacity=1.0,
             )
+        self._num_label = num_label
 
         title_text = ft.Text(
             track.name, size=13, color=TEXT_PRIMARY,
@@ -443,8 +446,22 @@ class SongRow(ft.Container):
             alignment=ft.Alignment.CENTER_LEFT,
             visible=bool(show_album),
         )
+        drag_controls: list[ft.Control] = []
+        if self._on_move is not None:
+            drag_controls.append(
+                ft.ReorderableDragHandle(
+                    content=ft.Container(
+                        width=18,
+                        height=ITEM_H - 12,
+                        alignment=ft.Alignment.CENTER,
+                        content=app_icon(PIcons.DOTS_SIX_VERTICAL, size=14, color=DECOR_LINE),
+                    ),
+                    mouse_cursor=ft.MouseCursor.GRAB,
+                )
+            )
         row_content = ft.Row(
             controls=[
+                *drag_controls,
                 ft.Container(content=num_label, width=TRACK_POSITION_W, alignment=ft.Alignment.CENTER),
                 self._thumb,
                 ft.Column(
@@ -465,9 +482,10 @@ class SongRow(ft.Container):
         )
 
         super().__init__(
+            key=f"sr_{index}_{track.id}",
             height=ITEM_H,
             padding=ft.Padding.symmetric(horizontal=16, vertical=0),
-            border=selection_border(track.selected),
+            border=ft.Border.only(bottom=ft.BorderSide(0.5, BORDER_ROW)),
             border_radius=RADIUS_NONE,
             bgcolor=BG_LIST,
             animate=ft.Animation(MOTION_HOVER_MS, ft.AnimationCurve.EASE_OUT),
@@ -479,6 +497,14 @@ class SongRow(ft.Container):
                 get_page=lambda: control_page(self),
             ),
         )
+        self._isolated = True
+
+    def set_index(self, index: int) -> None:
+        """Actualiza la posición visible sin reconstruir la fila."""
+        if self._index == index:
+            return
+        self._index = index
+        self._num_label.value = str(index)
 
     def set_album_visible(self, visible: bool, *, update: bool = True) -> None:
         """Muestra u oculta la columna de álbum (D26 cuando el panel de cola empuja Gestión)."""
@@ -651,7 +677,6 @@ class SongRow(ft.Container):
         if self._last_selected != track.selected:
             self._last_selected = track.selected
             self._chk.value = track.selected
-            self.border = selection_border(track.selected)
             dirty = True
 
         album = track.album or "—"

@@ -262,8 +262,18 @@ def app_icon_button(
             # En Flet 1.1.2 un control recién reemplazado/desmontado puede quedar frozen o sin page.
             return
 
+    inner_content: ft.Control = (
+        ft.Semantics(
+            label=tooltip,
+            button=True,
+            exclude_semantics=True,
+            content=text_ctrl,
+        )
+        if tooltip
+        else text_ctrl
+    )
     btn = ft.Container(
-        content=text_ctrl,
+        content=inner_content,
         alignment=ft.Alignment(0, 0),
         width=width,
         height=height,

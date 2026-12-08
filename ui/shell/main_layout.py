@@ -917,12 +917,14 @@ class LayoutController:
 
     def _build_list_and_preview_panels(self) -> None:
         ui = self._ui
-        ui._list_view = ft.ListView(
+        ui._list_view = ft.ReorderableListView(
             item_extent=ITEM_H,
             cache_extent=ITEM_H * 8,
             spacing=SPACE_0,
             expand=True,
             padding=ft.Padding.only(bottom=20),
+            show_default_drag_handles=False,
+            on_reorder=getattr(ui, "_on_reorder_track", None),
         )
         _sf = dict(left=0, top=0, right=0, bottom=0)
         ui._list_view_wrap = ft.Container(content=ui._list_view, bgcolor=BG_LIST, visible=False, **_sf)
@@ -1420,9 +1422,16 @@ class LayoutController:
             on_toggle_queue=lambda: ui.player_queue.toggle(),
         )
         if not on_android and settings_store.get_mpris_enabled():
-            from services.mpris_service import MPRISService
+            import sys as _sys
 
-            ui.player_bar.attach_mpris(MPRISService())
+            if _sys.platform == "win32":
+                from services.smtc_service import SMTCService
+
+                ui.player_bar.attach_mpris(SMTCService())
+            elif _sys.platform.startswith("linux"):
+                from services.mpris_service import MPRISService
+
+                ui.player_bar.attach_mpris(MPRISService())
         def _on_queue_open_change(is_open: bool) -> None:
             self._sync_queue_album_column(is_open, update=True)
             sync_compact = getattr(ui, "_sync_queue_compact_layout", None)
