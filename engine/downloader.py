@@ -61,6 +61,7 @@ from core.config import (
     DOWNLOAD_MIN_BYTES,
     YOUTUBE_PLAYER_CLIENT,
     YTDLP_FORMAT_SELECTOR,
+    YTDLP_STREAM_PLAYER_CLIENTS,
 )
 from engine.download_cookies import _apply_cookie_jar, _load_cookie_jar
 from engine.download_paths import (
@@ -209,7 +210,7 @@ def build_audio_opts(
         "fragment_retries": 3,
         "format": YTDLP_FORMAT_SELECTOR,
         "outtmpl": f"{out_stem}.temp",
-        "extractor_args": {"youtube": {"player_client": [YOUTUBE_PLAYER_CLIENT]}},
+        "extractor_args": {"youtube": {"player_client": list(YTDLP_STREAM_PLAYER_CLIENTS)}},
         # Solo se extrae el audio. Los tags se escriben después con mutagen
         # usando los metadatos reales de la playlist: FFmpegMetadata vuelca la
         # descripción completa del video en `description`/`synopsis`, ruido

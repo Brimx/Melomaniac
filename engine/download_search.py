@@ -132,6 +132,105 @@ def _remux_audio_only(stream_url: str, cache_key: str, *, timeout_s: int = 20) -
     return ""
 
 
+def _cache_audio_stream(
+    watch_url: str,
+    stream_url: str,
+    ext: str,
+    *,
+    http_headers: dict[str, Any] | None = None,
+    clients: list[str] | None = None,
+    cookie_jar: Any = None,
+    fmt_selector: str = YTDLP_STREAM_FORMAT_SELECTOR,
+    timeout_s: int = 20,
+) -> str:
+    """Descarga un stream de audio puro de YouTube a caché efímero usando Range/yt-dlp.
+
+    Evita el throttling de ~30 KB/s (y TimeoutException de 30 s en GStreamer/audioplayers)
+    que ocurre cuando el reproductor abre la URL de ``googlevideo.com`` con GET plano sin Range.
+    """
+    host = (urlparse(stream_url).netloc or "").lower()
+    if "googlevideo.com" not in host and "youtube.com" not in host:
+        return ""
+    safe_ext = re.sub(r"[^a-z0-9]", "", (ext or "m4a").lower()) or "m4a"
+    tmp_dir = _stream_temp_dir()
+    try:
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return ""
+    digest = hashlib.sha1(watch_url.encode("utf-8", errors="ignore")).hexdigest()[:16]
+    dst = tmp_dir / f"{digest}.{safe_ext}"
+    if dst.is_file() and dst.stat().st_size > 0:
+        try:
+            os.utime(dst, None)
+        except OSError:
+            pass
+        return str(dst)
+
+    part = tmp_dir / f"{digest}.{os.getpid()}.tmp.{safe_ext}"
+    # 1. Descarga rápida por chunks con Range (~500 KB/s - 2 MB/s, cero subprocess)
+    try:
+        hdrs = {str(k): str(v) for k, v in (http_headers or {}).items() if v is not None}
+        chunk_size = 512 * 1024
+        start = 0
+        ok = False
+        with httpx.Client(follow_redirects=True, timeout=max(8.0, float(timeout_s))) as client:
+            with open(part, "wb") as fh:
+                while True:
+                    req_hdrs = {**hdrs, "Range": f"bytes={start}-{start + chunk_size - 1}"}
+                    resp = client.get(stream_url, headers=req_hdrs)
+                    if resp.status_code not in (200, 206):
+                        break
+                    data = resp.content
+                    if not data:
+                        ok = start > 0
+                        break
+                    fh.write(data)
+                    start += len(data)
+                    if resp.status_code == 200 or len(data) < chunk_size:
+                        ok = True
+                        break
+        if ok and part.is_file() and part.stat().st_size > 0:
+            os.replace(part, dst)
+            _prune_stream_temp_dir(tmp_dir)
+            return str(dst)
+    except Exception:
+        pass
+    try:
+        part.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+    # 2. Respaldo nativo de yt-dlp (~9 MiB/s) cuando googlevideo rechaza GET directo (403)
+    try:
+        out_prefix = tmp_dir / f"{digest}.{os.getpid()}.ydl"
+        dl_opts: dict[str, Any] = {
+            "quiet": True,
+            "no_warnings": True,
+            "noprogress": True,
+            "noplaylist": True,
+            "overwrites": True,
+            "format": fmt_selector,
+            "socket_timeout": timeout_s,
+            "outtmpl": f"{out_prefix}.%(ext)s",
+        }
+        if clients:
+            dl_opts["extractor_args"] = {"youtube": {"player_client": clients}}
+        with yt_dlp.YoutubeDL(dl_opts) as ydl:
+            if cookie_jar is not None:
+                ydl.cookiejar = cookie_jar
+            dl_info = ydl.extract_info(watch_url, download=True)
+            dl_path = Path(ydl.prepare_filename(dl_info))
+        if dl_path.is_file() and dl_path.stat().st_size > 0:
+            real_ext = dl_path.suffix.lstrip(".").lower() or safe_ext
+            final_dst = tmp_dir / f"{digest}.{real_ext}"
+            os.replace(dl_path, final_dst)
+            _prune_stream_temp_dir(tmp_dir)
+            return str(final_dst)
+    except Exception:
+        pass
+    return ""
+
+
 # Margen de duración aceptable frente a la pista original. Un video con
 # diferencia mayor suele ser otra versión (live, remix, extended).
 DURATION_MARGIN_S: int = 20
@@ -669,14 +768,14 @@ def _extract_stream_url(
 
 
 def _stream_strategies(jar: Any) -> list[tuple[list[str], Any]]:
-    """Estrategias ordenadas: ``default,android_vr`` anónimo primero (audio puro HTTP 200)."""
+    """Estrategias ordenadas: ``default,android_vr`` anónimo primero y ``default`` con cookies."""
     strategies: list[tuple[list[str], Any]] = [
         (list(YTDLP_STREAM_PLAYER_CLIENTS), None),
         ([YOUTUBE_PLAYER_CLIENT], None),
     ]
     if jar is not None:
+        strategies.append((["default"], jar))
         strategies.append((list(YTDLP_STREAM_PLAYER_CLIENTS), jar))
-        strategies.append(([YOUTUBE_PLAYER_CLIENT], jar))
     return strategies
 
 
@@ -750,17 +849,42 @@ def _resolve_watch_url(
             else:
                 last_error = "No se encontró flujo de audio reproducible"
             continue
-        if not _verify_stream_url(stream_url):
-            last_error = "URL de streaming rechazada o inaccesible"
-            continue
+        vcodec = str(chosen.get("vcodec") or info.get("vcodec") or "none").strip().lower()
+        final_url = stream_url
+        final_ext = str(chosen.get("ext") or info.get("ext") or "mp4").lower()
+        stream_host = (urlparse(stream_url).netloc or "").lower()
+        is_yt_media = "googlevideo.com" in stream_host or "youtube.com" in stream_host
+
+        if not is_yt_media:
+            if not _verify_stream_url(stream_url):
+                last_error = "URL de streaming rechazada o inaccesible"
+                continue
+        elif vcodec in ("none", ""):
+            cached_local = _cache_audio_stream(
+                watch_url,
+                stream_url,
+                final_ext,
+                http_headers=chosen.get("http_headers") or info.get("http_headers"),
+                clients=clients,
+                cookie_jar=cookie_jar,
+                fmt_selector=fmt_selector,
+                timeout_s=timeout_s,
+            )
+            if cached_local:
+                final_url = cached_local
+                final_ext = Path(cached_local).suffix.lstrip(".").lower() or final_ext
+            elif not _verify_stream_url(stream_url):
+                last_error = "URL de streaming rechazada o inaccesible"
+                continue
+        else:
+            if not _verify_stream_url(stream_url):
+                last_error = "URL de streaming rechazada o inaccesible"
+                continue
 
         # En Linux, si el formato elegido contiene pista de video (p. ej. itag=18),
         # GStreamer abre una ventana adicional al reproducirlo. Remuxeamos solo el
         # audio (-vn -c:a copy, ~0.3s) en caché efímero cuando FFmpeg está disponible.
         # En Windows/macOS el backend nativo reproduce el audio directo sin ventana.
-        vcodec = str(chosen.get("vcodec") or info.get("vcodec") or "none").strip().lower()
-        final_url = stream_url
-        final_ext = str(chosen.get("ext") or info.get("ext") or "mp4").lower()
         if vcodec not in ("none", ""):
             if not allow_video:
                 logger.warning(
