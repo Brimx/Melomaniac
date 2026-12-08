@@ -106,7 +106,9 @@ MOTION_PANEL_MS    = 300    # paneles, rail, transiciones de vista
 MOTION_REVEAL_MS   = 400    # barrido ASCII acotado al activar skeletons
 MOTION_SKELETON_MS = 600    # pulso de carga
 MOTION_SHIMMER_MS  = 1500   # barrido shimmer de skeleton
-MOTION_DISC_SPIN_MS = 1800  # giro continuo de vinilo (33⅓ rpm, rotación GPU lineal)
+MOTION_DISC_SPIN_MS = 1800  # una vuelta de vinilo a 33⅓ rpm (rotación GPU lineal)
+MOTION_DISC_SPIN_TURNS = 60  # vueltas por animación: el giro no depende del round-trip Flutter->Python entre vueltas
+MOTION_DISC_SPAN_MS = MOTION_DISC_SPIN_MS * MOTION_DISC_SPIN_TURNS  # duración de una animación de giro
 MOTION_DISC_STOP_MS = 1     # pausa inmediata de vinilo sin desmontar AnimatedRotation en Flutter
 MOTION_AMBIENT_MS  = 24000  # deriva ambiental en escena Reproduciendo
 
