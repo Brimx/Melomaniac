@@ -9,7 +9,7 @@
 - **Android Beta:** compact bottom navigation, adapted Manage view, settings bottom sheet, haptics and local profile. Fixed in-app sign-in events; native M4A can be downloaded without FFmpeg when a compatible stream is available. CI checks the mobile extension.
 - **Player:** smart shuffle, A–B repeat, lyrics translation and explicit-content badge.
 - **Manage and accessibility:** drag-to-reorder and improved semantics; Windows media controls via SMTC.
-- **Settings:** diagnostics and an autostart option.
+- **Settings:** diagnostics and an autostart option. On desktop, the profile opens Appearance directly.
 - **Streaming:** updated yt-dlp, adjusted YouTube clients, bundled yt-dlp-ejs and local stream caching; fixed freezing when skipping tracks.
 - **Interface:** fixed live accent propagation, the active track on Home and the Now Playing scene; adjusted row widths.
 - **Dependencies:** Flet 1.1.4, yt-dlp 2026.12.6, yt-dlp-ejs 0.9.0, ytmusicapi 1.12.4, httpx 0.29.0 and RapidFuzz 3.14.7; obsolete Windows patch removed.

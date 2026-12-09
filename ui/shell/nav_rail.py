@@ -642,13 +642,19 @@ def build_nav_rail(ui) -> None:
         animate_opacity=ft.Animation(RAIL_ANIM_MS, ft.AnimationCurve.EASE_IN_OUT),
     )
     ui._rail_label_boxes.append(profile_label_box)
+    def _open_profile(_e) -> None:
+        ui._select_module(3)
+        panel = getattr(ui, "_panel_config", None)
+        if panel is not None and hasattr(panel, "select_section"):
+            panel.select_section("apariencia")
+
     profile_item = ft.Container(
         height=38,
         padding=ft.Padding.symmetric(horizontal=SPACE_2),
         border_radius=RADIUS_SHARP,
         ink=True,
         tooltip="Perfil local",
-        on_click=lambda _e: ui._select_module(3),
+        on_click=_open_profile,
         content=ft.Row(
             controls=[profile_avatar_box, profile_label_box],
             spacing=SPACE_0,

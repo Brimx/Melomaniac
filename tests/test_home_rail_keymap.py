@@ -177,6 +177,19 @@ class TestCollapsibleNavRail(unittest.TestCase):
         self.assertTrue(rebuilt._rail_collapsed)
         self.assertEqual(rebuilt._nav_rail.width, RAIL_W_COLLAPSED)
 
+    def test_profile_opens_appearance_even_when_config_is_already_active(self) -> None:
+        ui = self._build_rail_harness()
+        config = ui._module_panels[3]
+        config.select_section = MagicMock()
+        ui._panel_config = config
+        profile = ui._nav_rail.content.controls[-1].controls[0]
+
+        profile.on_click(None)
+        self.assertEqual(ui._current_module, 3)
+        config.select_section.assert_called_once_with("apariencia")
+        profile.on_click(None)
+        self.assertEqual(config.select_section.call_count, 2)
+
     def test_auto_collapse_below_1100_and_active_downloads_badge(self) -> None:
         ui = self._build_rail_harness(width=1280.0)
         self.assertFalse(ui._rail_collapsed)
