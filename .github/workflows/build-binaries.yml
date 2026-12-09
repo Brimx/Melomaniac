@@ -355,6 +355,7 @@ jobs:
 
   build-android:
     name: Build Android (arm64-v8a .apk)
+    needs: [unit-tests]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository

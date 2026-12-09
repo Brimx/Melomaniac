@@ -2,18 +2,18 @@
 
 **English** · [Español](RELEASE_NOTES.es.md)
 
-The current documented stable version is `5.4.0`. See the [changelog](CHANGELOG.md) for technical details. Packages are available on GitHub Releases.
+The current documented stable version is `5.5.0`. See the [changelog](CHANGELOG.md) for technical details. Packages are available on GitHub Releases.
 
 ---
 
-## In preparation: 5.5.0
+## v5.5.0 — Android Beta stabilization, Radio/Autoplay, and Linux AppImage runtime (2026-12-09)
 
-- **Android Beta:** improved mobile navigation and Manage, compact settings, haptics and sign-in fixes. Native M4A can be downloaded without FFmpeg when a compatible stream is available.
+[Download Melomaniac 5.5.0](https://github.com/Brimx/Melomaniac/releases/tag/v5.5.0)
+
+- **Android Beta:** full-screen `AuthWebView` login with popup support, deep-link blocking, live verification with rollback, and a clean mobile credentials dialog; wired compact Manage actions, Android back navigation for Library/Search/WebView, centered cover + vinyl with Neo-Ukiyo swipe-down handle, and native FFmpeg-less audio downloads with container validation.
 - **Autoplay and radio:** extend the queue when it ends, start a track radio or browse similar songs; available local copies are preferred.
-- **Listening and accessibility:** smart shuffle, A–B repeat, lyrics translation, Windows media controls and drag-to-reorder in Manage.
-- **Stability:** streaming, audio cache and visual fixes. See the [full details](CHANGELOG.md#unreleased).
-
-This version is not released yet; current downloads remain at 5.4.0.
+- **Listening and accessibility:** smart shuffle, A–B repeat, lyrics translation, explicit badge, LRCLIB false-instrumental fallback, Windows SMTC media controls, and drag-to-reorder in Manage.
+- **Stability & packaging:** yt-dlp `2026.12.6`, local stream caching, Linux AppImage with bundled GStreamer + `libmpv` verified offline, and CI `unittest` gating on Python 3.14. See the [full details](CHANGELOG.md#550--2026-12-09--android-beta-stabilization-radioautoplay-and-linux-appimage-runtime).
 
 ## v5.4.0 — Desktop UI & yt-dlp fixes, GPL-3.0 license, and Android Beta (2026-12-08)
 

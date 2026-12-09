@@ -2,18 +2,18 @@
 
 [English](RELEASE_NOTES.md) · **Español**
 
-La versión estable documentada es `5.4.0`. El detalle técnico está en [`CHANGELOG.es.md`](CHANGELOG.es.md). Los paquetes se publican en GitHub Releases.
+La versión estable documentada es `5.5.0`. El detalle técnico está en [`CHANGELOG.es.md`](CHANGELOG.es.md). Los paquetes se publican en GitHub Releases.
 
 ---
 
-## En preparación: 5.5.0
+## v5.5.0 — Estabilización Android Beta, Radio/Autoplay y runtime del AppImage de Linux (2026-12-09)
 
-- **Android Beta:** navegación y Gestión más cómodas en móvil, ajustes compactos, respuesta háptica y correcciones de inicio de sesión. M4A nativo puede descargarse sin FFmpeg si hay un flujo compatible.
+[Descargar Melomaniac 5.5.0](https://github.com/Brimx/Melomaniac/releases/tag/v5.5.0)
+
+- **Android Beta:** inicio de sesión `AuthWebView` a pantalla completa con soporte de popups, bloqueo de deep links, verificación en vivo con rollback y diálogo móvil de credenciales limpio; acciones de Gestión móvil, navegación Atrás en Biblioteca/Buscar/WebView, unidad funda + vinilo centrada con tirador Neo-Ukiyo deslizable hacia abajo y descargas nativas sin FFmpeg con detección real de contenedor.
 - **Autoplay y radio:** extiende la cola al terminar, inicia una radio desde una canción o consulta pistas similares; se priorizan copias locales disponibles.
-- **Escucha y accesibilidad:** aleatorio inteligente, repetición A–B, traducción de letras, controles multimedia de Windows y reordenación por arrastre en Gestión.
-- **Estabilidad:** mejoras de streaming, caché de audio y correcciones visuales. Consulta el [detalle completo](CHANGELOG.es.md#sin-publicar).
-
-La versión aún no está publicada; las descargas actuales siguen siendo las de 5.4.0.
+- **Escucha y accesibilidad:** aleatorio inteligente, repetición A–B, traducción de letras, distintivo explícito, respaldo en LRCLIB ante falsos instrumentales, controles multimedia de Windows (SMTC) y reordenación por arrastre en Gestión.
+- **Estabilidad y empaquetado:** `yt-dlp 2026.12.6`, caché local de streams, AppImage de Linux con GStreamer + `libmpv` verificados sin red y `unittest` en CI con Python 3.14. Consulta el [detalle completo](CHANGELOG.es.md#550--2026-12-09--estabilización-android-beta-radioautoplay-y-runtime-del-appimage-de-linux).
 
 ## v5.4.0 — Mejoras de escritorio y yt-dlp, licencia GPL-3.0 y Android Beta (2026-12-08)
 
