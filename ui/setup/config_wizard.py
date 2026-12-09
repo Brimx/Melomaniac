@@ -449,13 +449,13 @@ class ConfigWizard:
                 from ui.mobile.auth_webview_dialog import open_auth_webview_dialog
 
                 def _after_auth(_p: str) -> None:
-                    self._close_wizard()
                     if self.on_saved is not None:
                         try:
                             self.on_saved()
                         except Exception:
                             pass
 
+                self._close_wizard()
                 open_auth_webview_dialog(self.page, plat, on_authenticated=_after_auth)
 
             controls_list.extend([
@@ -518,7 +518,181 @@ class ConfigWizard:
             ),
         )
 
+    def _build_android_body(self) -> ft.Column:
+        """Layout limpio y legible para Android: 3 tarjetas WebView + transferencia MELO1 sin duplicación."""
+        from ui.mobile.auth_webview_dialog import open_auth_webview_dialog
+
+        def _launch_webview(plat: str) -> None:
+            def _after_auth(_p: str) -> None:
+                if self.on_saved is not None:
+                    try:
+                        self.on_saved()
+                    except Exception:
+                        pass
+
+            self._close_wizard()
+            open_auth_webview_dialog(self.page, plat, on_authenticated=_after_auth)
+
+        plat_rows: list[ft.Control] = []
+        for platform in PLATFORM_ORDER:
+            res = self._results_by_platform.get(platform)
+            is_ok = bool(res is not None and res.ok)
+            icon_ok, icon_warn = PLATFORM_TAB_META[platform]
+            status_col = SUCCESS if is_ok else WARNING
+            status_lbl = "Conectada" if is_ok else "Sin sesión"
+            plat_rows.append(
+                ft.Container(
+                    bgcolor=BG_SURFACE,
+                    border=ft.Border.all(1, BORDER_MUTED),
+                    border_radius=RADIUS_SHARP,
+                    padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_2),
+                    content=ft.Row(
+                        controls=[
+                            app_icon(icon_ok if is_ok else icon_warn, size=20, color=status_col),
+                            ft.Column(
+                                controls=[
+                                    app_text(
+                                        platform,
+                                        size=14,
+                                        color=TEXT_PRIMARY,
+                                        font_family=FONT_HEADLINE_SEMI,
+                                    ),
+                                    app_text(status_lbl, size=11, color=status_col),
+                                ],
+                                spacing=1,
+                                tight=True,
+                                expand=True,
+                            ),
+                            _primary_btn(
+                                "Conectar",
+                                PIcons.GLOBE,
+                                lambda _e, p=platform: _launch_webview(p),
+                                height=36,
+                            ),
+                        ],
+                        spacing=SPACE_2,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                )
+            )
+
+        from ui.components.widgets import app_text_field, notify
+
+        self._session_code_field = app_text_field(
+            hint_text="Código de sesión (MELO1:...)",
+            dense=True,
+        )
+
+        def _on_export_m(_e=None) -> None:
+            try:
+                from services.mobile.session_transfer import export_session_code
+
+                code = export_session_code()
+            except Exception as exc:
+                notify(self.page, f"No se pudo exportar el código: {exc}", kind="error")
+                return
+            self._session_code_field.value = code
+            copied = False
+            try:
+                from ui.dialogs.feedback_dialog import _ensure_clipboard
+
+                clip = _ensure_clipboard(self.page)
+                if hasattr(self.page, "run_task"):
+                    self.page.run_task(clip.set, code)
+                    copied = True
+            except Exception:
+                copied = False
+            notify(
+                self.page,
+                "Código de sesión copiado al portapapeles" if copied else "Código generado (cópialo manualmente)",
+            )
+            self._safe_dialog_update()
+
+        def _on_import_m(_e=None) -> None:
+            raw_code = (self._session_code_field.value or "").strip()
+            if not raw_code:
+                notify(self.page, "Pega un código de sesión primero", kind="error")
+                return
+            try:
+                from services.mobile.session_transfer import import_session_code
+
+                imported = import_session_code(raw_code)
+            except Exception as exc:
+                notify(self.page, f"Código inválido: {exc}", kind="error")
+                return
+            ok_names = [k for k, v in (imported or {}).items() if v]
+            if ok_names:
+                self._session_code_field.value = ""
+                notify(self.page, f"Sesiones importadas: {', '.join(ok_names)}")
+                self._close_wizard()
+                if self.on_saved is not None:
+                    try:
+                        self.on_saved()
+                    except Exception:
+                        pass
+                return
+            notify(self.page, "No se encontraron sesiones válidas en el código", kind="error")
+            self._safe_dialog_update()
+
+        transfer_box = ft.Container(
+            bgcolor=BG_INSET,
+            border=ft.Border.all(0.8, BORDER_MUTED),
+            border_radius=RADIUS_SHARP,
+            padding=ft.Padding.all(SPACE_3),
+            content=ft.Column(
+                controls=[
+                    app_text(
+                        "Transferir sesiones (PC ↔ Móvil)",
+                        size=12,
+                        color=TEXT_PRIMARY,
+                        font_family=FONT_HEADLINE_SEMI,
+                    ),
+                    app_text(
+                        "El código MELO1 incluye cookies sin cifrar; úsalo solo entre tus dispositivos.",
+                        size=11,
+                        color=TEXT_MUTED,
+                    ),
+                    self._session_code_field,
+                    ft.Row(
+                        controls=[
+                            ft.Container(
+                                expand=True,
+                                content=_ghost_btn("Exportar", PIcons.EXPORT, _on_export_m, height=36),
+                            ),
+                            ft.Container(
+                                expand=True,
+                                content=_ghost_btn("Importar", PIcons.DOWNLOAD_SIMPLE, _on_import_m, height=36),
+                            ),
+                        ],
+                        spacing=SPACE_2,
+                    ),
+                ],
+                spacing=SPACE_2,
+                tight=True,
+            ),
+        )
+
+        return ft.Column(
+            controls=[
+                app_text(
+                    "Inicia sesión en cada plataforma",
+                    size=12,
+                    color=TEXT_MUTED,
+                    font_family=FONT_HEADLINE,
+                ),
+                *plat_rows,
+                transfer_box,
+            ],
+            spacing=SPACE_2,
+            scroll=ft.ScrollMode.AUTO,
+            expand=True,
+        )
+
     def _build_dialog_body(self) -> ft.Column:
+        from ui.mobile import is_android
+
+        if is_android(self.page):
+            return self._build_android_body()
         return ft.Column(
             controls=[
                 ft.Container(
@@ -560,10 +734,11 @@ class ConfigWizard:
             self._on_save_click,
             height=36,
         )
-        from ui.mobile import is_compact
+        from ui.mobile import is_android, is_compact
 
+        _on_android = is_android(self.page)
         _compact = is_compact(self.page)
-        _compact_h = 420
+        _compact_h = 460
         if _compact:
             try:
                 _raw_h = float(
@@ -572,9 +747,17 @@ class ConfigWizard:
                     or 760
                 )
                 if _raw_h > 0:
-                    _compact_h = max(300, min(460, int(_raw_h - 220)))
+                    _compact_h = max(360, min(580, int(_raw_h - 160)))
             except (TypeError, ValueError):
-                _compact_h = 420
+                _compact_h = 460
+        actions = (
+            [_ghost_btn(t("setup.wizard.close"), None, self._on_close_click, height=36)]
+            if _on_android
+            else [
+                self._save_button,
+                _ghost_btn(t("setup.wizard.close"), None, self._on_close_click, height=36),
+            ]
+        )
         dlg = app_dialog(
             t("setup.wizard.title"),
             ft.Container(
@@ -583,19 +766,19 @@ class ConfigWizard:
                 height=_compact_h if _compact else 480,
                 bgcolor=BG_PANEL,
                 border_radius=RADIUS_SHARP,
-                padding=ft.Padding.all(4),
+                padding=ft.Padding.all(SPACE_2 if _compact else 4),
                 clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
             ),
-            [
-                self._save_button,
-                _ghost_btn(t("setup.wizard.close"), None, self._on_close_click, height=36),
-            ],
+            actions,
             width=620,
             bgcolor=BG_PANEL,
             radius=RADIUS_SHARP,
             scrollable=_compact,
             page=self.page,
         )
+        if _compact:
+            dlg.inset_padding = ft.Padding.symmetric(horizontal=12, vertical=20)
+            dlg.content_padding = ft.Padding.symmetric(horizontal=12, vertical=10)
         dlg.title = ft.Row(
             controls=[
                 ft.Image(
@@ -786,13 +969,13 @@ class ConfigWizard:
                 from ui.mobile.auth_webview_dialog import open_auth_webview_dialog
 
                 def _after_tab_auth(_plat: str) -> None:
-                    self._close_wizard()
                     if self.on_saved is not None:
                         try:
                             self.on_saved()
                         except Exception:
                             pass
 
+                self._close_wizard()
                 open_auth_webview_dialog(self.page, p, on_authenticated=_after_tab_auth)
                 return
             dd_cur = self._source_dropdowns.get(p)
