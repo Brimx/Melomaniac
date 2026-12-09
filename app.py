@@ -544,6 +544,21 @@ if __name__ == "__main__":
             os.environ["LD_LIBRARY_PATH"] = host_library_path
         else:
             os.environ.pop("LD_LIBRARY_PATH", None)
+    elif sys.platform == "linux" and getattr(sys, "frozen", False):
+        # Sin AppRun (paquetes nativos/tar), PyInstaller deja _internal al
+        # frente de LD_LIBRARY_PATH y el cliente Flet heredaría su libstdc++
+        # viejo, incapaz de cargar las librerías actuales de la distro.
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            entries = [
+                entry
+                for entry in os.environ.get("LD_LIBRARY_PATH", "").split(os.pathsep)
+                if entry and os.path.abspath(entry) != os.path.abspath(meipass)
+            ]
+            if entries:
+                os.environ["LD_LIBRARY_PATH"] = os.pathsep.join(entries)
+            else:
+                os.environ.pop("LD_LIBRARY_PATH", None)
     try:
         ft.run(main)
     except (KeyboardInterrupt, asyncio.CancelledError):
