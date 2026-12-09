@@ -37,6 +37,7 @@ DEPENDS = {
         "libgtk-3-0",
         "libegl1",
         "libgl1",
+        "libgles2",
         "libasound2t64 | libasound2",
         "libx11-6",
         "libxkbcommon0",

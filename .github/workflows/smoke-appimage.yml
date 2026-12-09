@@ -54,7 +54,7 @@ jobs:
               dbus ttf-dejavu
           DOCKERFILE
 
-          docker run --rm -v "$PWD/squashfs-root:/app:ro" melomaniac-appimage-arch-smoke bash -se <<'CHECK'
+          docker run --rm -i -v "$PWD/squashfs-root:/app:ro" melomaniac-appimage-arch-smoke bash -se <<'CHECK'
           export LD_LIBRARY_PATH="/app/usr/lib/melomaniac-desktop:/app/usr/libexec/flet/lib"
           echo "=== ldd flet-bin ==="
           ldd /app/usr/libexec/flet/flet-bin | grep "not found" || echo "flet-bin: sin faltantes"
