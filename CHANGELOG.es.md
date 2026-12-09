@@ -2,25 +2,15 @@
 
 [English](CHANGELOG.md) · **Español**
 
-## Sin publicar
+## 5.5.0 — 2026-12-09 · Estabilización Android Beta, Radio/Autoplay y runtime del AppImage de Linux
 
-### Novedades y correcciones para 5.5.0
-
-- **Android Beta:** navegación inferior compacta, Gestión adaptada, ajustes en panel inferior, respuesta háptica y perfil local. Corregidos los eventos del inicio de sesión integrado; M4A nativo puede descargarse sin FFmpeg cuando hay un flujo compatible. CI comprueba la extensión móvil.
-- **Reproductor:** aleatorio inteligente, repetición A–B, traducción de letras y distintivo de contenido explícito.
-- **Gestión y accesibilidad:** reordenación por arrastre y mejoras semánticas; controles multimedia de Windows mediante SMTC.
-- **Configuración:** diagnóstico y opción de inicio automático. En escritorio, el perfil abre directamente Apariencia.
-- **Streaming:** yt-dlp actualizado, clientes de YouTube ajustados, soporte yt-dlp-ejs y caché local de streams; corregido el bloqueo al saltar pistas.
-- **Interfaz:** corrección de la propagación del color de acento, la pista activa en Inicio y la escena Reproduciendo; ajustes en el ancho de filas.
-- **Dependencias:** Flet 1.1.4, yt-dlp 2026.12.6, yt-dlp-ejs 0.9.0, ytmusicapi 1.12.4, httpx 0.29.0 y RapidFuzz 3.14.7; se retira el parche obsoleto de Windows.
-
-### Cambios registrados anteriormente
-
-- **Reproductor (4.14):** autoplay opcional al final de la cola, radio desde una pista y canciones similares bajo demanda. Las recomendaciones reproducen la copia local si existe.
-- **Gestión:** las posiciones de cuatro dígitos caben en la columna `#`.
-- **AppImage de Linux:** incluye GStreamer y libmpv, preserva las bibliotecas gráficas del sistema y comprueba el arranque sin red en un contenedor limpio de Ubuntu 22.04 antes de publicar.
-- **Paquetes nativos de Linux:** el metadato de licencia declara `GPL-3.0-only` en lugar de `MIT`.
-- **Documentación:** README, arquitectura y diseño se alinean con 5.4.0; los README incluyen la historia de origen del proyecto.
+- **Android Beta y login WebView:** `AuthWebView` a pantalla completa con `SafeArea`, soporte de popups/múltiples ventanas, bloqueo de deep links a apps externas, cierre con botón Atrás de Android, verificación real de sesión antes de cerrar y diálogo móvil de credenciales rediseñado; corregido el borrado de sesiones WebView/`MELO1:` al guardar en `ConfigWizard`.
+- **UI y navegación móvil:** cableadas todas las acciones de Gestión compacta y `Transferir` vía `page.run_task`, corregido Atrás en detalle de Biblioteca y Buscar, migrado `open_external` a `ft.UrlLauncher`, centrada la unidad funda + vinilo con tirador Neo-Ukiyo deslizable hacia abajo y limpieza de `BottomSheet` en `page.overlay`.
+- **Reproductor, audio y letras:** autoplay opcional al final de la cola, radio desde una pista y canciones similares bajo demanda (reutilizando copias locales), aleatorio inteligente, repetición A–B, traducción de letras, distintivo de contenido explícito, respaldo de `/api/search` en LRCLIB ante falsos instrumentales, conservación de pausa al reiniciar pista con Anterior, protección del stream activo en caché y validación real de contenedor en descargas sin FFmpeg.
+- **Búsqueda y streaming:** `yt-dlp` actualizado (`2026.12.6`), soporte `yt-dlp-ejs`, caché local de streams, coincidencia de títulos duplicados/bilingües separados por guion, tolerancia de duración del 20% para coincidencias exactas del catálogo de YouTube Music y corrección de bloqueos al saltar pistas.
+- **Gestión, accesibilidad y escritorio:** reordenación por arrastre, posiciones de cuatro dígitos en `#`, mejoras semánticas, controles multimedia de Windows vía SMTC, diagnóstico, inicio automático, propagación en vivo del color de acento y permisos `0600` en archivos de credenciales POSIX.
+- **Empaquetado Linux y CI:** el AppImage de Linux incluye GStreamer y `libmpv` (verificado sin red en Ubuntu 22.04), los paquetes nativos declaran `GPL-3.0-only` y GitHub Actions ejecuta `compileall` + la suite completa `unittest` en Python 3.14 junto con compilaciones manuales solo-Android.
+- **Dependencias:** Flet 1.1.4, yt-dlp 2026.12.6, yt-dlp-ejs 0.9.0, ytmusicapi 1.12.4, httpx 0.29.0 y RapidFuzz `>=3.14.6` (alineado con wheels Android `cp314`); se retira el parche obsoleto de Windows.
 
 ## 5.4.0 — 2026-12-08 · Mejoras de escritorio y yt-dlp, licencia GPL-3.0 y Android Beta
 

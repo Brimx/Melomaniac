@@ -2,25 +2,15 @@
 
 **English** · [Español](CHANGELOG.es.md)
 
-## Unreleased
+## 5.5.0 — 2026-12-09 · Android Beta stabilization, Radio/Autoplay, and Linux AppImage runtime
 
-### Features and fixes planned for 5.5.0
-
-- **Android Beta:** compact bottom navigation, adapted Manage view, settings bottom sheet, haptics and local profile. Fixed in-app sign-in events; native M4A can be downloaded without FFmpeg when a compatible stream is available. CI checks the mobile extension.
-- **Player:** smart shuffle, A–B repeat, lyrics translation and explicit-content badge.
-- **Manage and accessibility:** drag-to-reorder and improved semantics; Windows media controls via SMTC.
-- **Settings:** diagnostics and an autostart option. On desktop, the profile opens Appearance directly.
-- **Streaming:** updated yt-dlp, adjusted YouTube clients, bundled yt-dlp-ejs and local stream caching; fixed freezing when skipping tracks.
-- **Interface:** fixed live accent propagation, the active track on Home and the Now Playing scene; adjusted row widths.
-- **Dependencies:** Flet 1.1.4, yt-dlp 2026.12.6, yt-dlp-ejs 0.9.0, ytmusicapi 1.12.4, httpx 0.29.0 and RapidFuzz 3.14.7; obsolete Windows patch removed.
-
-### Previously recorded changes
-
-- **Player (4.14):** optional autoplay at the end of the queue, track radio and on-demand similar songs. Recommendations use matching local audio when available.
-- **Manage:** four-digit track positions fit in the number column.
-- **Linux AppImage:** bundle GStreamer and libmpv, keep the system graphics libraries, and check offline startup on a clean Ubuntu 22.04 container before publishing.
-- **Native Linux packages:** license metadata now declares `GPL-3.0-only` instead of `MIT`.
-- **Documentation:** the README, architecture, and design guides reflect 5.4.0; both README files include the project's origin story.
+- **Android Beta & WebView auth:** full-screen `AuthWebView` overlay with `SafeArea`, popup/multi-window support, deep-link blocking, Android back-button handling, live session verification before closing, and a redesigned mobile credentials dialog; fixed `ConfigWizard` overwriting WebView/`MELO1:` sessions on save.
+- **Android UI & navigation:** wired all compact Manage actions and `Transfer` via `page.run_task`, fixed Android back navigation for Library and Search details, updated external links to `ft.UrlLauncher`, centered the mobile cover + vinyl unit with a Neo-Ukiyo swipe-down handle, and cleaned up overlay `BottomSheet`s.
+- **Player, audio & lyrics:** optional autoplay at the end of the queue, track radio and on-demand similar songs (reusing matching local audio), smart shuffle, A–B repeat, lyrics translation, explicit-content badge, LRCLIB fallback when `/api/get` falsely marks a song as instrumental, paused-state preservation on previous-track restart, active stream cache protection, and real container detection for FFmpeg-less downloads.
+- **Search & streaming:** updated yt-dlp (`2026.12.6`), bundled `yt-dlp-ejs`, local stream caching, duplicated/bilingual dash-title matching, 20% duration tolerance for exact YouTube Music catalog matches, and fixed skipping freezes.
+- **Manage, accessibility & desktop:** drag-to-reorder, four-digit track positions, improved semantics, Windows SMTC media controls, diagnostics, autostart, live accent propagation, and `0600` POSIX permissions on credential files.
+- **Linux packaging & CI:** Linux AppImage bundles GStreamer and `libmpv` (verified offline on Ubuntu 22.04), native packages declare `GPL-3.0-only`, and GitHub Actions runs `compileall` + the full `unittest` suite on Python 3.14 alongside optional Android-only dispatch builds.
+- **Dependencies:** Flet 1.1.4, yt-dlp 2026.12.6, yt-dlp-ejs 0.9.0, ytmusicapi 1.12.4, httpx 0.29.0, and RapidFuzz `>=3.14.6` (aligned with Android `cp314` wheels); obsolete Windows patch removed.
 
 ## 5.4.0 — 2026-12-08 · Desktop UI & yt-dlp fixes, GPL-3.0 license, and Android Beta
 
