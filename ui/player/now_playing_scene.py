@@ -546,51 +546,51 @@ class NowPlayingScene(ft.Container):
 
         self._shuffle_btn = app_icon_button(
             PIcons.SHUFFLE,
-            size=18,
+            size=22,
             icon_color=TEXT_MUTED,
             tooltip=t("player.bar.shuffle"),
             on_click=self.player_bar._on_shuffle_click,
-            width=36,
-            height=36,
+            width=42,
+            height=42,
         )
         self._prev_btn = app_icon_button(
             PIcons.SKIP_BACK,
-            size=22,
+            size=26,
             icon_color=TEXT_PRIMARY,
             tooltip=t("player.scene.previous"),
             on_click=self.player_bar._on_prev_click,
-            width=40,
-            height=40,
+            width=46,
+            height=46,
         )
         self._play_btn = app_icon_button(
             PIcons.PLAY,
             fill=True,
-            size=34,
+            size=40,
             icon_color=ACCENT,
             hover_color_icon=ACCENT,
             hover_scale=1.1,
             tooltip=t("player.bar.play_pause"),
             on_click=self.player_bar._on_play_pause_click,
-            width=54,
-            height=54,
+            width=60,
+            height=60,
         )
         self._next_btn = app_icon_button(
             PIcons.SKIP_FORWARD,
-            size=22,
+            size=26,
             icon_color=TEXT_PRIMARY,
             tooltip=t("player.bar.next"),
             on_click=self.player_bar._on_next_click,
-            width=40,
-            height=40,
+            width=46,
+            height=46,
         )
         self._repeat_btn = app_icon_button(
             PIcons.REPEAT,
-            size=18,
+            size=22,
             icon_color=TEXT_MUTED,
             tooltip=t("player.scene.repeat"),
             on_click=self.player_bar._on_repeat_click,
-            width=36,
-            height=36,
+            width=42,
+            height=42,
         )
         self._repeat_dot = ft.Container(
             width=4,
@@ -598,13 +598,13 @@ class NowPlayingScene(ft.Container):
             border_radius=RADIUS_PILL,
             bgcolor=ACCENT,
             bottom=2,
-            left=16,
+            left=19,
             visible=False,
             ignore_interactions=True,
         )
         repeat_slot = ft.Stack(
-            width=36,
-            height=38,
+            width=42,
+            height=44,
             controls=[self._repeat_btn, self._repeat_dot],
         )
 
@@ -627,43 +627,104 @@ class NowPlayingScene(ft.Container):
             on_change_end=self._on_volume_change_end,
         )
 
+        self._fav_btn = app_icon_button(
+            PIcons.HEART,
+            size=20,
+            icon_color=TEXT_MUTED,
+            tooltip="Favorito",
+            on_click=self._on_fav_click,
+            width=36,
+            height=36,
+        )
+        self._edit_meta_btn = app_icon_button(
+            PIcons.PENCIL_SIMPLE,
+            size=18,
+            icon_color=TEXT_MUTED,
+            tooltip="Editar metadatos",
+            on_click=self._on_edit_meta_click,
+            width=34,
+            height=34,
+        )
+        self._edit_meta_btn.visible = False
+        self._more_btn = app_icon_button(
+            PIcons.DOTS_THREE_VERTICAL,
+            size=20,
+            icon_color=TEXT_MUTED,
+            tooltip="Más opciones",
+            on_click=self._on_more_options_click,
+            width=36,
+            height=36,
+        )
+        self._sleeve_scale_wrap = ft.Container(
+            alignment=ft.Alignment.CENTER,
+            scale=ft.Scale(1.0),
+            animate_scale=ft.Animation(MOTION_PANEL_MS, ft.AnimationCurve.EASE_OUT),
+            content=self._sleeve_stack,
+        )
+        meta_and_actions = ft.Row(
+            controls=[
+                ft.Column(
+                    controls=[self._title_line, self._artist_txt],
+                    spacing=SPACE_1,
+                    tight=True,
+                    expand=True,
+                ),
+                self._fav_btn,
+                self._edit_meta_btn,
+                self._more_btn,
+            ],
+            spacing=SPACE_1,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        )
+        volume_row = ft.Container(
+            padding=ft.Padding.symmetric(horizontal=SPACE_2),
+            content=ft.Row(
+                controls=[
+                    self._mute_btn,
+                    self._vol_slider,
+                    ft.Container(width=34),
+                ],
+                spacing=SPACE_2,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+        )
+
+        from ui.mobile import is_compact as _is_compact_scene
+
+        _scene_compact = _is_compact_scene(page)
+        left_controls: list[ft.Control] = [
+            ft.Container(height=SPACE_3) if _scene_compact else ft.Container(height=0),
+            self._sleeve_scale_wrap,
+            ft.Container(height=SPACE_5 if _scene_compact else SPACE_4),
+            meta_and_actions,
+            ft.Container(height=SPACE_3),
+            ft.Row(
+                controls=[self._pos_txt, self._progress_gesture, self._rem_txt],
+                spacing=SPACE_3,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+            ft.Container(height=SPACE_3),
+            ft.Row(
+                controls=[
+                    self._shuffle_btn,
+                    self._prev_btn,
+                    self._play_btn,
+                    self._next_btn,
+                    repeat_slot,
+                ],
+                spacing=SPACE_4 if _scene_compact else SPACE_5,
+                alignment=ft.MainAxisAlignment.CENTER,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+            ft.Container(height=SPACE_3),
+            volume_row,
+        ]
         left_col = ft.Container(
             width=_LEFT_COL_W,
             max_width=_LEFT_COL_W,
-            alignment=ft.Alignment.CENTER,
+            alignment=ft.Alignment.BOTTOM_CENTER if _scene_compact else ft.Alignment.CENTER,
             content=ft.Column(
-                controls=[
-                    ft.Container(
-                        alignment=ft.Alignment.CENTER,
-                        content=self._sleeve_stack,
-                    ),
-                    ft.Container(height=SPACE_4),
-                    self._title_line,
-                    self._artist_txt,
-                    ft.Container(height=SPACE_2),
-                    ft.Row(
-                        controls=[self._pos_txt, self._progress_gesture, self._rem_txt],
-                        spacing=SPACE_3,
-                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                    ),
-                    ft.Row(
-                        controls=[
-                            self._shuffle_btn,
-                            self._prev_btn,
-                            self._play_btn,
-                            self._next_btn,
-                            repeat_slot,
-                        ],
-                        spacing=SPACE_4,
-                        alignment=ft.MainAxisAlignment.CENTER,
-                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                    ),
-                    ft.Row(
-                        controls=[self._mute_btn, self._vol_slider],
-                        spacing=SPACE_2,
-                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                    ),
-                ],
+                controls=left_controls,
                 spacing=SPACE_1,
                 tight=True,
                 horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
@@ -709,6 +770,15 @@ class NowPlayingScene(ft.Container):
             width=36,
             height=36,
         )
+        self._mini_next_btn = app_icon_button(
+            PIcons.SKIP_FORWARD,
+            size=19,
+            icon_color=TEXT_PRIMARY,
+            tooltip=t("player.bar.next"),
+            on_click=self.player_bar._on_next_click,
+            width=34,
+            height=36,
+        )
         self._compact_header = ft.Container(
             visible=False,
             padding=ft.Padding.only(bottom=SPACE_2),
@@ -743,8 +813,9 @@ class NowPlayingScene(ft.Container):
                         ),
                     ),
                     self._mini_play_btn,
+                    self._mini_next_btn,
                 ],
-                spacing=SPACE_2,
+                spacing=SPACE_1,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
         )
@@ -831,24 +902,57 @@ class NowPlayingScene(ft.Container):
             content=self._right_inner,
         )
 
-        # ── Dock inferior estilo Apple Music: dos botones toggle (Letra / Cola) ──
+        # ── Dock inferior: en móvil separa Letra (izq) + CAVA (centro) + Cola (der) ──
         self._lyrics_mode_btn = self._build_mode_toggle_btn(
             _TAB_LETRA, PIcons.QUOTES, t("player.tabs.lyrics")
         )
         self._queue_mode_btn = self._build_mode_toggle_btn(
             _TAB_COLA, PIcons.QUEUE, t("player.tabs.queue")
         )
-        self._mode_dock = ft.Container(
-            alignment=ft.Alignment.CENTER,
-            padding=ft.Padding.only(top=SPACE_3),
-            content=ft.Row(
-                controls=[self._lyrics_mode_btn, self._queue_mode_btn],
-                spacing=SPACE_3,
-                alignment=ft.MainAxisAlignment.CENTER,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                tight=True,
-            ),
-        )
+        self._scene_cava = None
+        if _scene_compact:
+            try:
+                from ui.player.bar_layout import BarCavaVisualizer
+
+                self._scene_cava = BarCavaVisualizer(
+                    height=26,
+                    mirror=True,
+                    bar_count=16,
+                )
+            except Exception:
+                self._scene_cava = None
+        if _scene_compact:
+            self._mode_dock = ft.Container(
+                alignment=ft.Alignment.CENTER,
+                padding=ft.Padding.only(top=SPACE_3),
+                content=ft.Row(
+                    controls=[
+                        self._lyrics_mode_btn,
+                        ft.Container(
+                            expand=True,
+                            height=28,
+                            alignment=ft.Alignment.CENTER,
+                            content=self._scene_cava,
+                        ),
+                        self._queue_mode_btn,
+                    ],
+                    spacing=SPACE_2,
+                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+            )
+        else:
+            self._mode_dock = ft.Container(
+                alignment=ft.Alignment.CENTER,
+                padding=ft.Padding.only(top=SPACE_3),
+                content=ft.Row(
+                    controls=[self._lyrics_mode_btn, self._queue_mode_btn],
+                    spacing=SPACE_3,
+                    alignment=ft.MainAxisAlignment.CENTER,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    tight=True,
+                ),
+            )
 
         close_btn = app_icon_button(
             PIcons.X,
@@ -1162,6 +1266,22 @@ class NowPlayingScene(ft.Container):
         self._disc.set_spinning(want_spin)
         if force_disc and want_spin and hasattr(self._disc, "refresh_spin"):
             self._disc.refresh_spin()
+        if hasattr(self, "_sleeve_scale_wrap"):
+            playing_now = bool(getattr(self.player_bar, "is_playing", False))
+            target_scale = 1.0 if (playing_now or self._reduce_motion_setting) else 0.92
+            self._sleeve_scale_wrap.scale = ft.Scale(target_scale)
+        if getattr(self, "_scene_cava", None) is not None:
+            try:
+                cava_active = (
+                    self._is_open
+                    and self._window_focused
+                    and bool(getattr(self.player_bar, "is_playing", False))
+                    and not self._reduce_motion_setting
+                )
+                if hasattr(self._scene_cava, "set_active"):
+                    self._scene_cava.set_active(cava_active)
+            except Exception:
+                pass
 
         show_amb = self._show_amb_setting and not is_light_theme()
         reduce = self._reduce_motion_setting
@@ -1477,6 +1597,7 @@ class NowPlayingScene(ft.Container):
         self._amb_active_pair = pair
         if pair is None:
             self._amb_host.visible = False
+            self._amb_cycling = False
             self._safe_update()
             return
         c1, c2 = pair
@@ -1504,6 +1625,14 @@ class NowPlayingScene(ft.Container):
             colors=[c1, ft.Colors.TRANSPARENT],
             stops=[0.0, 1.0],
         )
+        self._amb_host.visible = True
+        self._amb_a.animate_opacity = None
+        self._amb_b.animate_opacity = None
+        self._amb_a.opacity = 1.0
+        self._amb_b.opacity = 0.0
+        self._amb_phase = False
+        self._amb_cycling = False
+        safe_update(self._amb_host)
         self._sync_motion_state()
 
     def _trigger_ambient_step(self) -> None:
@@ -1555,8 +1684,10 @@ class NowPlayingScene(ft.Container):
             pair, ascii_art = await asyncio.to_thread(_worker)
             if gen != self._amb_gen or self._disposed:
                 return
-            self._amb_cache[img_url] = pair
-            self._ascii_cache[img_url] = ascii_art
+            if pair is not None:
+                self._amb_cache[img_url] = pair
+            if ascii_art is not None:
+                self._ascii_cache[img_url] = ascii_art
             self._apply_ascii_art(ascii_art)
             self._apply_ambient_pair(pair)
 
@@ -1695,8 +1826,9 @@ class NowPlayingScene(ft.Container):
         else:
             start, end = 0, len(items)
         self._queue_window_offset = start
-        self._queue_list.controls = [
-            build_queue_row(
+        rows: list[ft.Control] = []
+        for idx in range(start, end):
+            row_ctrl = build_queue_row(
                 idx,
                 items[idx],
                 items[idx] is cur,
@@ -1704,16 +1836,39 @@ class NowPlayingScene(ft.Container):
                 reorderable=True,
                 key_prefix=gen_prefix,
             )
-            for idx in range(start, end)
-        ]
+            if cur_pos >= 0 and idx < cur_pos:
+                row_ctrl.opacity = 0.55
+            rows.append(row_ctrl)
+        self._queue_list.controls = rows
         self._queue_empty.visible = not items
         self._queue_list.visible = bool(items)
         if update:
             safe_update(self._queue_count_txt)
             safe_update(self._queue_list)
             safe_update(self._queue_empty)
+        # Posiciona la pista actual arriba para ver las siguientes de inmediato;
+        # al deslizar hacia arriba queda accesible el historial de pistas anteriores.
+        if cur_pos > start and self._is_open:
+            target_px = float((cur_pos - start) * QUEUE_ROW_H)
+            run_task = getattr(self._page_ref, "run_task", None)
+            if callable(run_task):
+                async def _scroll_to_current(px: float = target_px) -> None:
+                    try:
+                        await asyncio.sleep(0.03)
+                        if not self._disposed and self._is_open:
+                            await self._queue_list.scroll_to(offset=px, duration=0)
+                    except Exception:
+                        pass
+
+                try:
+                    run_task(_scroll_to_current)
+                except Exception:
+                    pass
 
     def _on_reorder(self, e: ft.OnReorderEvent) -> None:
+        from ui.components.widgets import haptic
+
+        haptic(self._page_ref, "medium")
         old_idx = getattr(e, "old_index", None)
         new_idx = getattr(e, "new_index", None)
         if old_idx is None or new_idx is None:
@@ -1876,6 +2031,9 @@ class NowPlayingScene(ft.Container):
             safe_update(self._mini_title)
             safe_update(self._mini_artist)
             safe_update(self._format_badge)
+            self._sync_track_actions(cur)
+            if self._should_spin_disc() and hasattr(self._disc, "refresh_spin"):
+                self._disc.refresh_spin()
             self._letra_view.refresh_track()
 
         transport_sig = (playing, has_queue, q.shuffle, q.repeat)
@@ -2028,6 +2186,121 @@ class NowPlayingScene(ft.Container):
             PLAYER_PROGRESS_ANIM_MS, ft.AnimationCurve.EASE_IN_OUT
         )
         self.player_bar.seek_to(target)
+
+    def _sync_track_actions(self, cur) -> None:
+        """Sincroniza Favorito y Editar metadatos (solo pista local) en Reproduciendo."""
+        if not hasattr(self, "_fav_btn"):
+            return
+        tr = getattr(cur, "track", None) if cur is not None else None
+        has_tr = tr is not None
+        self._fav_btn.disabled = not has_tr
+        self._more_btn.disabled = not has_tr
+        is_fav = False
+        if has_tr:
+            try:
+                from services import settings_store as _ss
+
+                is_fav = bool(_ss.is_favorite_track(tr))
+            except Exception:
+                is_fav = False
+        set_icon_button_state(
+            self._fav_btn,
+            color=ACCENT if is_fav else TEXT_MUTED,
+            fill=is_fav,
+        )
+        src_path = (getattr(cur, "path", "") or getattr(tr, "source_path", "") or "") if cur is not None else ""
+        is_local = bool(src_path and not getattr(cur, "is_stream", False) and os.path.isfile(src_path))
+        self._edit_meta_btn.visible = is_local
+        safe_update(self._fav_btn)
+        safe_update(self._edit_meta_btn)
+        safe_update(self._more_btn)
+
+    def _on_fav_click(self, _e=None) -> None:
+        from ui.components.widgets import haptic
+
+        haptic(self._page_ref, "light")
+        cur = getattr(getattr(self.player_bar, "queue", None), "current", None)
+        tr = getattr(cur, "track", None) if cur is not None else None
+        if tr is None:
+            return
+        try:
+            from services import settings_store as _ss
+
+            _ss.toggle_favorite_track(tr)
+        except Exception:
+            return
+        self._sync_track_actions(cur)
+
+    def _on_edit_meta_click(self, _e=None) -> None:
+        cur = getattr(getattr(self.player_bar, "queue", None), "current", None)
+        tr = getattr(cur, "track", None) if cur is not None else None
+        if tr is None:
+            return
+        src_path = getattr(cur, "path", "") or getattr(tr, "source_path", "") or ""
+        if not src_path or not os.path.isfile(src_path):
+            return
+        try:
+            from ui.dialogs.metadata_editor import open_metadata_editor
+
+            open_metadata_editor(self._page_ref, tr, audio_path=src_path)
+        except Exception:
+            pass
+
+    def _on_more_options_click(self, _e=None) -> None:
+        from ui.components.widgets import haptic
+
+        haptic(self._page_ref, "light")
+        cur = getattr(getattr(self.player_bar, "queue", None), "current", None)
+        tr = getattr(cur, "track", None) if cur is not None else None
+        if tr is None or self._page_ref is None:
+            return
+        src_path = getattr(cur, "path", "") or getattr(tr, "source_path", "") or ""
+        is_local = bool(src_path and not getattr(cur, "is_stream", False) and os.path.isfile(src_path))
+        sheet_ref: dict[str, ft.BottomSheet | None] = {"sheet": None}
+
+        def _close_sheet() -> None:
+            sh = sheet_ref["sheet"]
+            if sh is not None:
+                sh.open = False
+                safe_update(sh)
+
+        def _opt(icon_glyph: str, label: str, handler) -> ft.Container:
+            return ft.Container(
+                border_radius=RADIUS_SHARP,
+                padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_2 + 2),
+                ink=True,
+                on_click=lambda _ev: (_close_sheet(), handler()),
+                content=ft.Row(
+                    controls=[
+                        app_icon(icon_glyph, size=18, color=TEXT_PRIMARY),
+                        app_text(label, size=14, color=TEXT_PRIMARY, font_family=FONT_TEXT, expand=True),
+                    ],
+                    spacing=SPACE_3,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+            )
+
+        opts: list[ft.Control] = [
+            _opt(PIcons.HEART, "Añadir o quitar de Favoritos", self._on_fav_click),
+            _opt(PIcons.QUEUE, "Ver cola de reproducción", lambda: self.toggle_panel(_TAB_COLA)),
+            _opt(PIcons.QUOTES, "Ver letra", lambda: self.toggle_panel(_TAB_LETRA)),
+        ]
+        if is_local:
+            opts.append(_opt(PIcons.PENCIL_SIMPLE, "Editar metadatos", self._on_edit_meta_click))
+        sheet = ft.BottomSheet(
+            bgcolor=BG_PANEL,
+            show_drag_handle=True,
+            content=ft.Container(
+                bgcolor=BG_PANEL,
+                padding=ft.Padding.only(left=SPACE_2, right=SPACE_2, bottom=SPACE_4),
+                content=ft.Column(controls=opts, spacing=SPACE_1, tight=True),
+            ),
+        )
+        sheet_ref["sheet"] = sheet
+        if hasattr(self._page_ref, "overlay") and isinstance(self._page_ref.overlay, list):
+            self._page_ref.overlay.append(sheet)
+        sheet.open = True
+        safe_update(self._page_ref)
 
     def _on_volume_change(self, e: ft.ControlEvent) -> None:
         try:

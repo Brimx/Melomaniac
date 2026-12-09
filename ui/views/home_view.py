@@ -78,10 +78,19 @@ _RECENT_CARD_W = 136
 def _greeting_for_hour(hour: int | None = None) -> str:
     h = datetime.now().hour if hour is None else hour
     if 5 <= h < 12:
-        return t("home.greeting.morning")
-    if 12 <= h < 20:
-        return t("home.greeting.afternoon")
-    return t("home.greeting.evening")
+        base = t("home.greeting.morning")
+    elif 12 <= h < 20:
+        base = t("home.greeting.afternoon")
+    else:
+        base = t("home.greeting.evening")
+    try:
+        nick = settings_store.get_profile_nick()
+    except Exception:
+        nick = ""
+    if nick:
+        clean = base.rstrip(".!?¡¿ ")
+        return f"{clean}, {nick}."
+    return base
 
 
 def _section_header(num: str, title: str, trailing: ft.Control | None = None) -> ft.Container:
@@ -232,6 +241,7 @@ class HomeView(ft.Container):
 
         compact_home = is_compact(self._page_ref)
         cont_art_sz = 76 if compact_home else HOME_CONTINUAR_ART
+        self._cont_art_sz = cont_art_sz
         # 01 Continuar reproducción (2 hojas apiladas a 3 px y 6 px + canto 2 px)
         self._cont_cover_wrap = ft.Container(
             width=cont_art_sz,
@@ -615,9 +625,13 @@ class HomeView(ft.Container):
             wrap=compact,
             vertical_alignment=ft.CrossAxisAlignment.END,
         )
+        from ui.components.widgets import seigaiha_decoration
+
+        hero_tex = seigaiha_decoration(opacity=0.07)
         if compact:
             return ft.Container(
                 bgcolor=BG_PANEL,
+                image=hero_tex,
                 padding=ft.Padding.symmetric(horizontal=SPACE_4, vertical=SPACE_3),
                 border=ft.Border.only(bottom=ft.BorderSide(1.0, BORDER_LIGHT)),
                 content=ft.Column(
@@ -629,6 +643,7 @@ class HomeView(ft.Container):
         return ft.Container(
             height=HOME_HERO_H,
             bgcolor=BG_PANEL,
+            image=hero_tex,
             padding=ft.Padding.symmetric(horizontal=SPACE_5, vertical=SPACE_4),
             border=ft.Border.only(bottom=ft.BorderSide(1.0, BORDER_LIGHT)),
             content=ft.Row(
@@ -752,21 +767,22 @@ class HomeView(ft.Container):
         current = getattr(getattr(pb, "queue", None), "current", None) if pb is not None else None
         if current is None:
             return
-        title = getattr(current, "title", "") or getattr(current, "name", "")
+        tr = getattr(current, "track", current)
+        title = getattr(tr, "title", "") or getattr(tr, "name", "") or getattr(current, "title", "") or getattr(current, "name", "")
         if not title:
             return
         prev_id = (self._last_playback or {}).get("id")
         prev_title = (self._last_playback or {}).get("title")
-        cur_id = getattr(current, "id", "") or ""
+        cur_id = getattr(tr, "id", "") or getattr(current, "id", "") or ""
         snap = {
             "id": cur_id,
             "title": title,
-            "artist": getattr(current, "artist", "") or "",
-            "album": getattr(current, "album", "") or "",
-            "duration": getattr(current, "duration", "") or "",
-            "img_url": getattr(current, "img_url", "") or "",
-            "platform": getattr(current, "platform", "") or "LOCAL",
-            "source_path": getattr(current, "source_path", "") or "",
+            "artist": getattr(tr, "artist", "") or "",
+            "album": getattr(tr, "album", "") or "",
+            "duration": getattr(tr, "duration", "") or "",
+            "img_url": getattr(tr, "img_url", "") or "",
+            "platform": getattr(tr, "platform", "") or "LOCAL",
+            "source_path": getattr(tr, "source_path", "") or getattr(current, "path", "") or "",
             "position_ms": int(getattr(pb, "position_ms", 0) or 0),
             "duration_ms": int(getattr(pb, "duration_ms", 0) or 0),
         }
@@ -794,6 +810,8 @@ class HomeView(ft.Container):
     def _sync_continuar(self, *, update: bool = True) -> None:
         pb = self.player_bar
         current = getattr(getattr(pb, "queue", None), "current", None) if pb is not None else None
+        art_sz = getattr(self, "_cont_art_sz", HOME_CONTINUAR_ART)
+        ico_sz = 26 if art_sz < 100 else 32
         if current is None and self._last_playback is not None:
             saved = self._last_playback
             self._cont_kicker.value = t("home.continue.kicker.last_track")
@@ -801,7 +819,7 @@ class HomeView(ft.Container):
             artist = saved.get("artist") or ""
             album = saved.get("album") or ""
             self._cont_sub.value = f"{artist} · {album}".strip(" ·") or t("home.continue.local_audio")
-            self._cont_cover_wrap.content = _thumb_content_for(saved.get("img_url") or "", box=HOME_CONTINUAR_ART, icon_size=32)
+            self._cont_cover_wrap.content = _thumb_content_for(saved.get("img_url") or "", box=art_sz, icon_size=ico_sz)
             self._sync_progress_bar(int(saved.get("position_ms") or 0), int(saved.get("duration_ms") or 0), update=False)
             self._cont_scene_btn.visible = False
             can_resume = bool(saved.get("source_path") and os.path.isfile(str(saved["source_path"])))
@@ -813,21 +831,28 @@ class HomeView(ft.Container):
             self._cont_kicker.value = t("home.continue.kicker.idle")
             self._cont_title.value = t("home.continue.title.idle")
             self._cont_sub.value = t("home.continue.sub.idle")
-            self._cont_cover_wrap.content = _thumb_content_for("", box=HOME_CONTINUAR_ART, icon_size=32)
+            self._cont_cover_wrap.content = _thumb_content_for("", box=art_sz, icon_size=ico_sz)
             self._cont_progress.value = 0.0
             self._cont_pos_txt.value = "0:00"
             self._cont_dur_txt.value = "0:00"
             self._cont_scene_btn.visible = False
             self._set_primary_btn_label(t("home.continue.btn.explore_library"), PIcons.BOOKS)
         else:
+            tr = getattr(current, "track", current)
             playing = bool(getattr(pb, "is_playing", False))
             self._cont_kicker.value = t("home.continue.kicker.playing") if playing else t("home.continue.kicker.paused")
-            self._cont_title.value = getattr(current, "title", "") or getattr(current, "name", "") or t("home.continue.current_track")
-            artist = getattr(current, "artist", "") or ""
-            album = getattr(current, "album", "") or ""
+            self._cont_title.value = (
+                getattr(tr, "title", "")
+                or getattr(tr, "name", "")
+                or getattr(current, "title", "")
+                or getattr(current, "name", "")
+                or t("home.continue.current_track")
+            )
+            artist = getattr(tr, "artist", "") or ""
+            album = getattr(tr, "album", "") or ""
             self._cont_sub.value = f"{artist} · {album}".strip(" ·") or t("home.continue.local_audio")
-            img_url = getattr(current, "img_url", "") or ""
-            self._cont_cover_wrap.content = _thumb_content_for(img_url, box=HOME_CONTINUAR_ART, icon_size=32)
+            img_url = getattr(tr, "img_url", "") or ""
+            self._cont_cover_wrap.content = _thumb_content_for(img_url, box=art_sz, icon_size=ico_sz)
             pos_ms = int(getattr(pb, "position_ms", 0) or 0)
             dur_ms = int(getattr(pb, "duration_ms", 0) or 0)
             self._sync_progress_bar(pos_ms, dur_ms, update=False)

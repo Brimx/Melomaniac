@@ -796,3 +796,89 @@ def get_check_updates_on_start() -> bool:
 def set_check_updates_on_start(enabled: bool) -> None:
     """Persiste si se comprueban actualizaciones al abrir."""
     _set_bool(_KEY_CHECK_UPDATES_ON_START, enabled)
+
+
+_KEY_PROFILE_NICK = "profile_nick"
+_KEY_PROFILE_AVATAR = "profile_avatar"
+_KEY_HAPTIC_FEEDBACK = "haptic_feedback"
+
+
+def get_haptic_feedback() -> bool:
+    """Si la respuesta háptica en móvil/Android está activa (por defecto True)."""
+    return _get_bool(_KEY_HAPTIC_FEEDBACK, True)
+
+
+def set_haptic_feedback(enabled: bool) -> None:
+    """Persiste la preferencia de respuesta háptica en móvil."""
+    _set_bool(_KEY_HAPTIC_FEEDBACK, enabled)
+
+
+def get_profile_nick() -> str:
+    """Apodo o nick local del usuario (cadena vacía si no está definido)."""
+    return str(load_settings().get(_KEY_PROFILE_NICK) or "").strip()
+
+
+def set_profile_nick(nick: str) -> None:
+    """Persiste el nick local del usuario (máximo 32 caracteres)."""
+    clean = str(nick or "").strip()[:32]
+    with _LOCK:
+        data = load_settings()
+        if clean:
+            data[_KEY_PROFILE_NICK] = clean
+        else:
+            data.pop(_KEY_PROFILE_NICK, None)
+        save_settings(data)
+
+
+def get_profile_avatar() -> str:
+    """Ruta local de la foto de perfil guardada (vacía si no existe en disco)."""
+    raw = str(load_settings().get(_KEY_PROFILE_AVATAR) or "").strip()
+    if raw and os.path.isfile(raw):
+        return raw
+    return ""
+
+
+def set_profile_avatar(path: str) -> None:
+    """Persiste la ruta de la foto de perfil local."""
+    clean = str(path or "").strip()
+    with _LOCK:
+        data = load_settings()
+        if clean:
+            data[_KEY_PROFILE_AVATAR] = clean
+        else:
+            data.pop(_KEY_PROFILE_AVATAR, None)
+        save_settings(data)
+
+
+def save_profile_avatar_from_file(src_path: str) -> str:
+    """Copia la imagen seleccionada a ``CONFIG_DIR/profile_avatar.<ext>`` y la guarda."""
+    import shutil
+
+    src = Path(str(src_path or "").strip())
+    if not src.is_file():
+        return ""
+    ext = src.suffix.lower()
+    if ext not in (".png", ".jpg", ".jpeg", ".webp"):
+        ext = ".png"
+    ensure_config_dir()
+    dest = CONFIG_DIR / f"profile_avatar{ext}"
+    # Limpiar variantes previas con otra extensión
+    for old in CONFIG_DIR.glob("profile_avatar.*"):
+        if old != dest:
+            try:
+                old.unlink()
+            except OSError:
+                pass
+    shutil.copy2(src, dest)
+    set_profile_avatar(str(dest))
+    return str(dest)
+
+
+def clear_profile_avatar() -> None:
+    """Elimina la foto de perfil local y limpia la preferencia."""
+    for old in CONFIG_DIR.glob("profile_avatar.*"):
+        try:
+            old.unlink()
+        except OSError:
+            pass
+    set_profile_avatar("")

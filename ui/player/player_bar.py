@@ -1183,14 +1183,25 @@ class PlayerBar(ft.Container):
         return True
 
     def _skip_unresolvable(self, message: str) -> None:
-        """Una pista remota no se pudo resolver: avisa y salta a la siguiente de la cola."""
+        """Una pista remota no se pudo resolver: avisa y salta a la siguiente de la cola.
+
+        Acota los saltos consecutivos a 4 pistas para evitar congelar la UI
+        iterando toda una playlist larga cuando falla la red o yt-dlp.
+        """
         notify(self._page_ref, message, kind="error")
         self._stream_fail_streak += 1
+        max_streak = min(4, max(1, len(self.queue.order)))
         if (
-            self._stream_fail_streak >= max(1, len(self.queue.order))
+            self._stream_fail_streak >= max_streak
             or self.queue.repeat == RepeatMode.ONE
             or self.queue.next() is None
         ):
+            if self._stream_fail_streak >= max_streak and len(self.queue.order) > max_streak:
+                notify(
+                    self._page_ref,
+                    "Se detuvo la reproducción tras varios errores consecutivos al resolver pistas.",
+                    kind="warn",
+                )
             self._stream_fail_streak = 0
             self._stop_playback()
             return

@@ -924,9 +924,10 @@ class NeoVolumeFader(ft.Container):
 
     def _sync_geometry(self) -> None:
         w = max(float(_FADER_KNOB_W), self._track_width)
-        fill_w = w * self._value
+        usable = max(0.0, w - _FADER_KNOB_W)
+        fill_w = min(w, w * self._value)
         self._fill.width = fill_w
-        self._knob.left = max(0.0, min(w - _FADER_KNOB_W, fill_w - (_FADER_KNOB_W / 2)))
+        self._knob.left = max(0.0, min(usable, usable * self._value))
 
     def _on_size_change(self, e) -> None:
         w = getattr(e, "width", None)

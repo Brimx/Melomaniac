@@ -62,6 +62,79 @@ FONT_SEMI = FONT_TEXT_SEMI
 
 _DEBOUNCE_TASKS: dict[Any, asyncio.Task] = {}
 _BG_TASKS: set[asyncio.Task] = set()
+_SEIGAIHA_BYTES: bytes | None = None
+
+
+def haptic(page: ft.Page | None, kind: str = "light") -> None:
+    """Dispara respuesta háptica nativa en Android (no-op seguro en escritorio).
+
+    Intensidades soportadas: ``"selection"``, ``"light"``, ``"medium"``, ``"heavy"``.
+    Registra una única instancia de ``ft.HapticFeedback`` en ``page.services`` y
+    respeta la preferencia ``settings_store.get_haptic_feedback()``.
+    """
+    if page is None:
+        return
+    try:
+        from services import settings_store as _ss
+        from ui.mobile import is_android
+
+        if not is_android(page) or not _ss.get_haptic_feedback():
+            return
+    except Exception:
+        return
+    hf = getattr(page, "_haptic_service", None)
+    if hf is None:
+        hf_cls = getattr(ft, "HapticFeedback", None)
+        if hf_cls is None:
+            return
+        try:
+            hf = hf_cls()
+            services = getattr(page, "services", None)
+            if isinstance(services, list):
+                services.append(hf)
+            setattr(page, "_haptic_service", hf)
+        except Exception:
+            return
+    method_name = {
+        "selection": "selection_click",
+        "light": "light_impact",
+        "medium": "medium_impact",
+        "heavy": "heavy_impact",
+    }.get(kind, "light_impact")
+    fn = getattr(hf, method_name, None)
+    if not callable(fn):
+        return
+    try:
+        res = fn()
+        if asyncio.iscoroutine(res):
+            run_task = getattr(page, "run_task", None)
+            if callable(run_task):
+                run_task(lambda _c=res: _c)
+            else:
+                spawn_task(res)
+    except Exception:
+        pass
+
+
+def seigaiha_decoration(opacity: float = 0.08) -> ft.DecorationImage | None:
+    """Devuelve ``DecorationImage`` con el patrón Seigaiha tiled (0 CPU/frame)."""
+    global _SEIGAIHA_BYTES
+    if _SEIGAIHA_BYTES is None:
+        from pathlib import Path
+
+        tile = Path(__file__).resolve().parents[2] / "resources" / "seigaiha.png"
+        if not tile.is_file():
+            return None
+        try:
+            _SEIGAIHA_BYTES = tile.read_bytes()
+        except OSError:
+            return None
+    return ft.DecorationImage(
+        src=_SEIGAIHA_BYTES,
+        fit=ft.BoxFit.NONE,
+        repeat=ft.ImageRepeat.REPEAT,
+        opacity=max(0.0, min(1.0, float(opacity))),
+    )
 
 
 def spawn_task(coro: Any) -> asyncio.Task | None:
@@ -150,15 +223,34 @@ def limit_label(shown: int, total: int) -> str:
     )
 
 
-def ui_scale_factor(ui_scale: int | None = None) -> float:
-    """Factor de escala general de interfaz (0.80–1.50) desde ``ui_scale``."""
+def _is_mobile_scale_active(page: ft.Page | None = None) -> bool:
+    """Devuelve True si debe aplicarse la escala base móvil (Android o vista compacta)."""
+    try:
+        from ui.mobile import is_android, is_compact, is_mobile_preview
+        if page is not None:
+            return bool(is_compact(page))
+        return bool(is_android() or is_mobile_preview())
+    except Exception:
+        return False
+
+
+def ui_scale_factor(ui_scale: int | None = None, *, page: ft.Page | None = None) -> float:
+    """Factor de escala general de interfaz desde ``ui_scale`` (80–150 %).
+
+    En Android / modo compacto aplica ``MOBILE_BASE_UI_SCALE`` como base del 100 %
+    para que los controles diseñados para escritorio no se vean sobredimensionados.
+    """
     if ui_scale is None:
         try:
             from services import settings_store
             ui_scale = settings_store.get_ui_scale()
         except Exception:
             ui_scale = 100
-    return max(0.8, min(1.5, float(ui_scale) / 100.0))
+    raw = max(0.8, min(1.5, float(ui_scale) / 100.0))
+    if _is_mobile_scale_active(page):
+        from ui.theme.tokens import MOBILE_BASE_UI_SCALE
+        return round(max(0.65, min(1.5, raw * MOBILE_BASE_UI_SCALE)), 3)
+    return raw
 
 
 def scaled_height(base_height: int | float | None, *, ui_scale: int | None = None) -> int | float | None:
@@ -175,19 +267,33 @@ def scaled_font_size(
     base_size: int | float,
     *,
     font_scale: int | None = None,
+    page: ft.Page | None = None,
 ) -> int | float:
-    """Escala ``base_size`` según ``font_scale`` (90–130 %), independiente de ``ui_scale``."""
+    """Escala ``base_size`` según ``font_scale`` (90–130 %), independiente de ``ui_scale``.
+
+    En móvil aplica una reducción suave adicional a títulos grandes (>= ``FS_ROW``)
+    para evitar encabezados desproporcionados en pantallas estrechas (20:9 / 21:9)
+    sin comprometer la legibilidad de ``FS_META``/``FS_SM``.
+    """
     if font_scale is None:
         try:
             from services import settings_store
             font_scale = settings_store.get_font_scale()
         except Exception:
             font_scale = 100
-    if font_scale == 100:
-        return base_size
-    from ui.theme.tokens import FS_BODY, FS_SM
+    from ui.theme.tokens import FS_BODY, FS_ROW, FS_SEC, FS_SM, MOBILE_BASE_FONT_SCALE
 
-    font_factor = max(0.8, min(1.5, float(font_scale) / 100.0))
+    mobile_mul = 1.0
+    if _is_mobile_scale_active(page):
+        if base_size >= FS_SEC:
+            mobile_mul = MOBILE_BASE_FONT_SCALE
+        elif base_size >= FS_ROW:
+            mobile_mul = round((1.0 + MOBILE_BASE_FONT_SCALE) / 2.0, 2)
+
+    if font_scale == 100 and mobile_mul == 1.0:
+        return base_size
+
+    font_factor = max(0.8, min(1.5, float(font_scale) / 100.0)) * mobile_mul
     scaled = round(float(base_size) * font_factor, 1)
     if base_size <= FS_META:
         floor = float(FS_META)
@@ -316,7 +422,15 @@ def build_input_decoration_theme(
 def build_accessibility_theme() -> ft.Theme:
     """Construye el ``ft.Theme`` OLED aplicando foco reforzado y escalas persistidas."""
     from services import settings_store
-    from ui.theme.tokens import FS_BODY, FS_DISPLAY, FS_PAGE, FS_ROW, FS_SEC, FS_SM
+    from ui.theme.tokens import (
+        FS_BODY,
+        FS_DISPLAY,
+        FS_PAGE,
+        FS_ROW,
+        FS_SEC,
+        FS_SM,
+        MOBILE_NAV_BAR_H,
+    )
 
     enhanced_focus = settings_store.get_enhanced_focus()
     ui_scale = settings_store.get_ui_scale()
@@ -358,6 +472,29 @@ def build_accessibility_theme() -> ft.Theme:
             surface=BG_SURFACE,
             on_primary=ON_ACCENT,
             on_surface=TEXT_PRIMARY,
+        ),
+        navigation_bar_theme=ft.NavigationBarTheme(
+            bgcolor=BG_PANEL,
+            indicator_color=ACCENT_HALO,
+            indicator_shape=ft.RoundedRectangleBorder(radius=RADIUS_SHARP),
+            overlay_color={
+                ft.ControlState.HOVERED: BG_HOVER,
+                ft.ControlState.PRESSED: ACCENT_HALO,
+            },
+            elevation=0,
+            height=MOBILE_NAV_BAR_H,
+            label_text_style={
+                ft.ControlState.SELECTED: ft.TextStyle(
+                    size=_scaled(FS_META),
+                    color=ACCENT,
+                    font_family=FONT_TEXT_SEMI,
+                ),
+                ft.ControlState.DEFAULT: ft.TextStyle(
+                    size=_scaled(FS_META),
+                    color=TEXT_MUTED,
+                    font_family=FONT_TEXT,
+                ),
+            },
         ),
     )
 
@@ -408,7 +545,7 @@ def sync_ui_scale_viewport(page: ft.Page | None, ui_scale: int | None = None) ->
     Escala toda la interfaz en GPU con ``ft.Scale(scale=s, alignment=TOP_LEFT)`` cuando
     ``s != 1.0`` y vuelve a layout nativo sin transformación en ``100 %``.
     """
-    factor = ui_scale_factor(ui_scale)
+    factor = ui_scale_factor(ui_scale, page=page)
     if page is None:
         return factor
     host = getattr(page, "_ui_scale_host", None)
@@ -423,9 +560,25 @@ def sync_ui_scale_viewport(page: ft.Page | None, ui_scale: int | None = None) ->
         host.top = 0
         host.bottom = 0
         return 1.0
+    from ui.mobile import is_android
+
     win = getattr(page, "window", None)
-    pw = float(getattr(page, "width", 0) or getattr(win, "width", 0) or 1200)
-    ph = float(getattr(page, "height", 0) or getattr(win, "height", 0) or 650)
+    raw_w = getattr(page, "width", 0) or (0 if is_android(page) else getattr(win, "width", 0)) or 0
+    raw_h = getattr(page, "height", 0) or (0 if is_android(page) else getattr(win, "height", 0)) or 0
+    if raw_w <= 0 or raw_h <= 0:
+        if _is_mobile_scale_active(page):
+            host.scale = None
+            host.width = None
+            host.height = None
+            host.left = 0
+            host.right = 0
+            host.top = 0
+            host.bottom = 0
+            return factor
+        raw_w = 1200
+        raw_h = 650
+    pw = float(raw_w)
+    ph = float(raw_h)
     host.left = 0
     host.top = 0
     host.right = None

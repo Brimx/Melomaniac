@@ -515,8 +515,27 @@ class LyricsPane(ft.Container):
         if not self._actively_visible and not force_reload:
             return
 
+        import time as _time
+
         self._loaded_key = key
-        self._start_fetch(cur, key, force_reload=force_reload)
+        now = _time.monotonic()
+        last_ts = float(getattr(self, "_last_fetch_ts", 0.0) or 0.0)
+        self._last_fetch_ts = now
+        if force_reload or (now - last_ts) >= 0.35:
+            self._start_fetch(cur, key, force_reload=force_reload)
+            return
+        from ui.components.widgets import debounce
+
+        gen = self._fetch_gen
+        debounce(
+            ("lyrics_fetch", id(self)),
+            lambda c=cur, k=key, g=gen: (
+                self._start_fetch(c, k, force_reload=False)
+                if g == self._fetch_gen and self._actively_visible
+                else None
+            ),
+            delay=0.18,
+        )
 
     def _start_fetch(self, cur: PlayableTrack, key: tuple, *, force_reload: bool = False) -> None:
         lyrics_svc = _import_lyrics_service()

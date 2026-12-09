@@ -70,10 +70,10 @@ _RAIL_AUTO_COLLAPSE_BP = 1100.0
 _HOUSE_GLYPH = getattr(PIcons, "HOUSE", "\ue2c2")
 
 
-@lru_cache(maxsize=1)
-def _seigaiha_image() -> ft.DecorationImage:
-    tile = Path(__file__).resolve().parents[2] / "resources" / "seigaiha.png"
-    return ft.DecorationImage(src=tile.read_bytes(), fit=ft.BoxFit.NONE, repeat=ft.ImageRepeat.REPEAT)
+def _seigaiha_image() -> ft.DecorationImage | None:
+    from ui.components.widgets import seigaiha_decoration
+
+    return seigaiha_decoration(opacity=1.0)
 
 
 @lru_cache(maxsize=2)

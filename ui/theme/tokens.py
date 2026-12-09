@@ -106,7 +106,7 @@ MOTION_PANEL_MS    = 300    # paneles, rail, transiciones de vista
 MOTION_REVEAL_MS   = 400    # barrido ASCII acotado al activar skeletons
 MOTION_SKELETON_MS = 600    # pulso de carga
 MOTION_SHIMMER_MS  = 1500   # barrido shimmer de skeleton
-MOTION_DISC_SPIN_MS = 1800  # una vuelta de vinilo a 33⅓ rpm (rotación GPU lineal)
+MOTION_DISC_SPIN_MS = 2400  # una vuelta de vinilo (~25 % más pausada, rotación GPU lineal)
 MOTION_DISC_SPIN_TURNS = 60  # vueltas por animación: el giro no depende del round-trip Flutter->Python entre vueltas
 MOTION_DISC_SPAN_MS = MOTION_DISC_SPIN_MS * MOTION_DISC_SPIN_TURNS  # duración de una animación de giro
 MOTION_DISC_STOP_MS = 1     # pausa inmediata de vinilo sin desmontar AnimatedRotation en Flutter
@@ -161,13 +161,15 @@ PLAYER_QUEUE_ANIM_MS    = RAIL_ANIM_MS
 # Medidas del shell móvil / compacto (< 600 px o Android)
 MOBILE_COMPACT_BP       = 600
 MOBILE_HEADER_H         = 52
-MOBILE_NAV_BAR_H        = 64
+MOBILE_NAV_BAR_H        = 54
 MOBILE_MINI_PLAYER_H    = 60
 MOBILE_MINI_THUMB_SZ    = 42
 MOBILE_MINI_PROGRESS_H  = 2
 MOBILE_TOUCH_TARGET     = 48
 MOBILE_ACTION_BAR_H     = 56
 MOBILE_DIALOG_MARGIN    = 32
+MOBILE_BASE_UI_SCALE    = 0.85  # 100 % en móvil/Android equivale al 85 % del layout desktop
+MOBILE_BASE_FONT_SCALE  = 0.88  # reducción adicional de títulos grandes (>= FS_ROW) en móvil
 
 # Listas de selección en diálogos: se muestran por tramos para no construir
 # cientos de checkboxes de golpe. El buscador sigue filtrando el total.
@@ -303,16 +305,37 @@ def apply_theme_tokens(theme_id: str) -> str:
     return "sala"
 
 
-def _remap_border_colors(border, color_map: dict[str, str]):
+def _remap_color_str(val: str, color_map: dict[str, str], ci_map: dict[str, str]) -> str | None:
+    """Remapea un color hex exacto o ``#AARRGGBB`` preservando el canal alpha."""
+    hit = color_map.get(val)
+    if hit is not None:
+        return hit
+    low = val.lower()
+    hit_ci = ci_map.get(low)
+    if hit_ci is not None:
+        return hit_ci
+    # Colores con alpha generados por ft.Colors.with_opacity (#AARRGGBB)
+    if len(val) == 9 and val.startswith("#"):
+        base_hex = f"#{low[3:]}"
+        mapped = ci_map.get(base_hex)
+        if mapped is not None and len(mapped) == 7 and mapped.startswith("#"):
+            return f"#{val[1:3]}{mapped[1:]}"
+    return None
+
+
+def _remap_border_colors(border, color_map: dict[str, str], ci_map: dict[str, str] | None = None):
     """Reemplaza colores de un ``ft.Border`` que coincidan con ``color_map``."""
     import flet as ft
 
+    ci = ci_map if ci_map is not None else {k.lower(): v for k, v in color_map.items()}
     changed = False
     sides = {}
     for side_name in ("left", "top", "right", "bottom"):
         side = getattr(border, side_name, None)
-        if side is not None and getattr(side, "color", None) in color_map:
-            sides[side_name] = ft.BorderSide(side.width, color_map[side.color])
+        side_col = getattr(side, "color", None)
+        mapped = _remap_color_str(side_col, color_map, ci) if isinstance(side_col, str) else None
+        if side is not None and mapped is not None:
+            sides[side_name] = ft.BorderSide(side.width, mapped)
             changed = True
         else:
             sides[side_name] = side
@@ -321,12 +344,42 @@ def _remap_border_colors(border, color_map: dict[str, str]):
     return ft.Border(**sides)
 
 
+def _remap_state_or_value(val, color_map: dict[str, str], ci_map: dict[str, str]):
+    """Remapea colores en ``str``, ``BorderSide``, ``BoxShadow`` o ``dict[ControlState, ...]``."""
+    import flet as ft
+
+    if isinstance(val, str):
+        mapped = _remap_color_str(val, color_map, ci_map)
+        return mapped if mapped is not None else val
+    if isinstance(val, ft.BorderSide):
+        sc = getattr(val, "color", None)
+        mapped = _remap_color_str(sc, color_map, ci_map) if isinstance(sc, str) else None
+        return ft.BorderSide(val.width, mapped) if mapped is not None else val
+    if isinstance(val, ft.BoxShadow):
+        sc = getattr(val, "color", None)
+        mapped = _remap_color_str(sc, color_map, ci_map) if isinstance(sc, str) else None
+        if mapped is not None:
+            val.color = mapped
+        return val
+    if isinstance(val, dict):
+        changed = False
+        new_d = {}
+        for k, v in val.items():
+            nv = _remap_state_or_value(v, color_map, ci_map)
+            if nv is not v:
+                changed = True
+            new_d[k] = nv
+        return new_d if changed else val
+    return val
+
+
 def _recolor_control_tree(roots: list, color_map: dict[str, str]) -> int:
-    """Actualiza colores literales de tokens en controles ya montados."""
+    """Actualiza colores literales de tokens en controles ya montados (incl. ButtonStyle y Canvas)."""
     if not color_map:
         return 0
     import flet as ft
 
+    ci_map = {k.lower(): v for k, v in color_map.items()}
     updated = 0
     seen: set[int] = set()
     stack = list(roots)
@@ -338,30 +391,84 @@ def _recolor_control_tree(roots: list, color_map: dict[str, str]) -> int:
         if nid in seen:
             continue
         seen.add(nid)
-        for attr in ("bgcolor", "color", "active_color", "inactive_color", "shadow_color", "fill_color"):
+        for attr in (
+            "bgcolor",
+            "color",
+            "icon_color",
+            "hover_color",
+            "active_color",
+            "inactive_color",
+            "shadow_color",
+            "fill_color",
+            "check_color",
+            "indicator_color",
+            "overlay_color",
+            "active_track_color",
+            "inactive_track_color",
+        ):
             try:
                 cur = getattr(node, attr, None)
-                if isinstance(cur, str) and cur in color_map:
-                    setattr(node, attr, color_map[cur])
+                if cur is None:
+                    continue
+                new_val = _remap_state_or_value(cur, color_map, ci_map)
+                if new_val is not cur:
+                    setattr(node, attr, new_val)
                     updated += 1
             except Exception:
                 pass
         try:
             border = getattr(node, "border", None)
             if isinstance(border, ft.Border):
-                new_border = _remap_border_colors(border, color_map)
+                new_border = _remap_border_colors(border, color_map, ci_map)
                 if new_border is not border:
                     node.border = new_border
                     updated += 1
         except Exception:
             pass
-        for child_attr in ("content", "leading", "trailing", "title", "subtitle"):
+        try:
+            style = getattr(node, "style", None)
+            if isinstance(style, ft.ButtonStyle):
+                for sattr in ("bgcolor", "color", "icon_color", "overlay_color", "shadow_color", "side"):
+                    cur_s = getattr(style, sattr, None)
+                    if cur_s is None:
+                        continue
+                    new_s = _remap_state_or_value(cur_s, color_map, ci_map)
+                    if new_s is not cur_s:
+                        setattr(style, sattr, new_s)
+                        updated += 1
+        except Exception:
+            pass
+        try:
+            shadow = getattr(node, "shadow", None)
+            if isinstance(shadow, ft.BoxShadow):
+                _remap_state_or_value(shadow, color_map, ci_map)
+            elif isinstance(shadow, list):
+                for sh in shadow:
+                    if isinstance(sh, ft.BoxShadow):
+                        _remap_state_or_value(sh, color_map, ci_map)
+        except Exception:
+            pass
+        try:
+            shapes = getattr(node, "shapes", None)
+            if isinstance(shapes, (list, tuple)):
+                for shp in shapes:
+                    paint = getattr(shp, "paint", None)
+                    pcol = getattr(paint, "color", None) if paint is not None else None
+                    if isinstance(pcol, str):
+                        mapped = _remap_color_str(pcol, color_map, ci_map)
+                        if mapped is not None:
+                            paint.color = mapped
+                            updated += 1
+        except Exception:
+            pass
+        for child_attr in ("content", "leading", "trailing", "title", "subtitle", "icon", "selected_icon"):
             child = getattr(node, child_attr, None)
             if child is not None:
                 stack.append(child)
-        children = getattr(node, "controls", None)
-        if isinstance(children, (list, tuple)):
-            stack.extend(children)
+        for list_attr in ("controls", "destinations", "actions", "items"):
+            children = getattr(node, list_attr, None)
+            if isinstance(children, (list, tuple)):
+                stack.extend(children)
     return updated
 
 
