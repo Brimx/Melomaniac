@@ -1,0 +1,59 @@
+name: Smoke test AppImage
+
+# Smoke sin build (como el del DMG): descarga el AppImage publicado en un
+# release, lo extrae y verifica en un contenedor Arch limpio (base SteamOS)
+# que el cliente bundleado no necesite librerías del sistema fuera del
+# runtime privado. Iteración de minutos, no de rebuilds de 20 min.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag del release a probar"
+        default: "v5.5.0"
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: Smoke AppImage (${{ inputs.tag }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Download published AppImage
+        env:
+          GH_TOKEN: "${{ github.token }}"
+        run: |
+          gh release download "${{ inputs.tag }}" --repo "$GITHUB_REPOSITORY" --pattern '*.AppImage'
+          chmod +x *.AppImage
+
+      - name: Extract AppImage
+        run: |
+          ./*.AppImage --appimage-extract >/dev/null
+          test -x squashfs-root/usr/libexec/flet/flet-bin
+          echo "runtime privado:"; ls squashfs-root/usr/lib/melomaniac-desktop/ | head -n 5
+          if [ -e squashfs-root/usr/bin/_internal/libreadline.so.8 ]; then
+            echo "ERROR: el AppImage bundlea libreadline.so.8 en _internal"
+            exit 1
+          fi
+
+      - name: Check libraries and startup in clean Arch container
+        run: |
+          docker build -t melomaniac-appimage-arch-smoke - <<'DOCKERFILE'
+          FROM archlinux:latest
+          RUN pacman -Sy --noconfirm gtk3 mesa libgl libegl libgles alsa-lib \
+              libxkbcommon jack2 libusb xorg-server-xvfb xorg-xauth xdotool \
+              dbus ttf-dejavu
+          DOCKERFILE
+
+          docker run --rm -v "$PWD/squashfs-root:/app:ro" melomaniac-appimage-arch-smoke bash -se <<'CHECK'
+          export LD_LIBRARY_PATH="/app/usr/lib/melomaniac-desktop:/app/usr/libexec/flet/lib"
+          echo "=== ldd flet-bin ==="
+          ldd /app/usr/libexec/flet/flet-bin | grep "not found" || echo "flet-bin: sin faltantes"
+          echo "=== ldd gst-plugin-scanner ==="
+          ldd /app/usr/lib/melomaniac-desktop/gst-plugin-scanner | grep "not found" || echo "scanner: sin faltantes"
+          if ldd /app/usr/libexec/flet/flet-bin /app/usr/lib/melomaniac-desktop/gst-plugin-scanner | grep -q "not found"; then
+            echo "ERROR: faltan librerías en el contenedor Arch limpio"
+            exit 1
+          fi
+          CHECK
