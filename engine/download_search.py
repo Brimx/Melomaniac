@@ -306,7 +306,14 @@ def _search_query(track: Any) -> str:
 _TITLE_MATCH_MIN = 92
 
 
-def _accept_result(track: Any, title: str, duration_s: int, artists: list[str] | None) -> bool:
+def _accept_result(
+    track: Any,
+    title: str,
+    duration_s: int,
+    artists: list[str] | None,
+    *,
+    is_ytmusic_song: bool = False,
+) -> bool:
     """Exige la misma canción y grabación antes de reproducir o descargar."""
     original_title = str(getattr(track, "name", "") or "")
     original_artist = str(getattr(track, "artist", "") or "").strip()
@@ -336,7 +343,10 @@ def _accept_result(track: Any, title: str, duration_s: int, artists: list[str] |
     if duration_ms:
         original_s = duration_ms // 1000
     if original_s and duration_s:
-        if abs(original_s - duration_s) > DURATION_MARGIN_S:
+        margin_s = DURATION_MARGIN_S
+        if is_ytmusic_song and title_score >= 98 and duration_s >= 180:
+            margin_s = max(DURATION_MARGIN_S, int(original_s * 0.20))
+        if abs(original_s - duration_s) > margin_s:
             return False
     return True
 
@@ -499,7 +509,11 @@ def _entry_matches_track(track: Any, entry: dict[str, Any]) -> bool:
     artist = str(entry.get("artist") or entry.get("channel") or entry.get("uploader") or "")
     artists = entry.get("artists") or [artist]
     return not _reject_live(entry) and _accept_result(
-        track, str(entry.get("title") or ""), int(entry.get("duration") or 0), artists,
+        track,
+        str(entry.get("title") or ""),
+        int(entry.get("duration") or 0),
+        artists,
+        is_ytmusic_song=bool(entry.get("is_ytmusic_song")),
     )
 
 
