@@ -1,0 +1,78 @@
+name: Smoke test published macOS DMG
+
+on:
+  push:
+    branches: [smoke/macos-dmg-5.5.0]
+
+permissions: {}
+
+jobs:
+  smoke:
+    runs-on: macos-latest
+    timeout-minutes: 8
+    steps:
+      - name: Verify and copy the public release app
+        shell: bash
+        run: |
+          test "$(uname -m)" = arm64
+          mkdir -p "$RUNNER_TEMP/evidence"
+          cd "$RUNNER_TEMP"
+          curl -fL --retry 3 -o Melomaniac.dmg \
+            https://github.com/Brimx/Melomaniac/releases/download/v5.5.0/Melomaniac-v5.5.0-macos-arm64.dmg
+          printf '%s  %s\n' c9269609b24353a28328f1ca43e79b5bbd494575abcd3751d6eaf292ed017688 Melomaniac.dmg | shasum -a 256 -c
+          hdiutil attach -readonly -nobrowse -mountpoint "$RUNNER_TEMP/melomaniac-volume" Melomaniac.dmg
+          ditto melomaniac-volume/Melomaniac.app Melomaniac.app
+          hdiutil detach "$RUNNER_TEMP/melomaniac-volume"
+
+      - name: Launch and observe the application window
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          app="$RUNNER_TEMP/Melomaniac.app"
+          spctl --assess --type execute -vv "$app" >evidence/gatekeeper.log 2>&1 || true
+          cat evidence/gatekeeper.log
+          cat >find-window.swift <<'SWIFT'
+          import AppKit
+          import CoreGraphics
+
+          let apps = NSWorkspace.shared.runningApplications.filter {
+              $0.localizedName?.localizedCaseInsensitiveContains("melomaniac") == true ||
+              $0.localizedName?.localizedCaseInsensitiveContains("flet") == true
+          }
+          let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+              as? [[String: Any]] ?? []
+          for window in windows {
+              guard let pid = window[kCGWindowOwnerPID as String] as? Int32,
+                    apps.contains(where: { $0.processIdentifier == pid }),
+                    window[kCGWindowLayer as String] as? Int == 0,
+                    let bounds = window[kCGWindowBounds as String] as? [String: CGFloat],
+                    bounds["Width", default: 0] >= 350,
+                    bounds["Height", default: 0] >= 240,
+                    let id = window[kCGWindowNumber as String] as? Int else { continue }
+              print(id)
+              exit(0)
+          }
+          exit(1)
+          SWIFT
+          swiftc find-window.swift -o find-window
+          launchctl setenv MELOMANIAC_STARTUP_LOG 1
+          open -n --stdout "$RUNNER_TEMP/evidence/stdout.log" --stderr "$RUNNER_TEMP/evidence/stderr.log" "$app"
+          for attempt in {1..30}; do
+            if window=$(./find-window) && grep -q 'UI lista' evidence/stdout.log; then
+              sleep 5
+              test "$(./find-window)" = "$window"
+              screencapture -x -l "$window" evidence/window.png
+              cat evidence/stdout.log
+              exit 0
+            fi
+            sleep 2
+          done
+          cat evidence/stdout.log evidence/stderr.log
+          exit 1
+
+      - name: Save startup evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-dmg-startup
+          path: ${{ runner.temp }}/evidence/
