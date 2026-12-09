@@ -121,6 +121,34 @@ jobs:
           exit 1
           SMOKE
 
+      - name: Check AppImage startup offline on Arch (SteamOS-like)
+        run: |
+          docker build -t melomaniac-appimage-arch-smoke - <<'DOCKERFILE'
+          FROM archlinux:latest
+          RUN pacman -Sy --noconfirm gtk3 mesa libgl libegl libgles alsa-lib \
+              libxkbcommon jack2 libusb xorg-server-xvfb xorg-xauth xorg-utils \
+              dbus ttf-dejavu
+          DOCKERFILE
+
+          docker run --rm -i --network none --mount "type=bind,src=$PWD/dist-release,dst=/packages,readonly" \
+            melomaniac-appimage-arch-smoke dbus-run-session -- xvfb-run -a -s "-screen 0 1280x800x24" \
+            bash -se -- "/packages/Melomaniac-v${VERSION}-x86_64.AppImage" <<'SMOKE'
+          "$1" --appimage-extract-and-run >/tmp/appimage-startup.log 2>&1 &
+          app_pid=$!
+          trap 'kill "$app_pid" 2>/dev/null || true' EXIT
+          for ((second = 0; second < 30; second++)); do
+            if ! kill -0 "$app_pid" 2>/dev/null; then
+              break
+            fi
+            if ((second >= 12)) && xwininfo -name Melomaniac 2>/dev/null | grep 'Map State: IsViewable'; then
+              exit 0
+            fi
+            sleep 1
+          done
+          cat /tmp/appimage-startup.log
+          exit 1
+          SMOKE
+
       - name: Install nfpm
         run: |
           curl -sL https://github.com/goreleaser/nfpm/releases/download/v2.49.0/nfpm_2.49.0_Linux_x86_64.tar.gz \
