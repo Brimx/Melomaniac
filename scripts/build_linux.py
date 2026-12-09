@@ -262,6 +262,13 @@ def main() -> None:
     if not args.skip_pack or not bundled_app.exists():
         run_flet_pack(ROOT_DIR, native_artifact)
 
+    # PyInstaller bundlea libreadline para el REPL de Python, que la app no
+    # usa. Si _internal queda al frente de LD_LIBRARY_PATH, cualquier /bin/sh
+    # hijo carga esa copia vieja y muere (rl_trim_arg_from_keyseq en SteamOS).
+    bundled_readline = bundled_app / "_internal" / "libreadline.so.8"
+    if bundled_readline.is_file():
+        bundled_readline.unlink()
+
     # 1. Layout versionado (launcher + versions/<v> + current.json) y tar.gz
     layout = stage(
         bundled_app,
