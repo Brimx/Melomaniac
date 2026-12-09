@@ -44,6 +44,11 @@ HOST_LIBRARIES = (
 # JPEG .8 was on the Jammy GTK stack but is not provided by every newer stack.
 BUNDLED_MEDIA_ABIS = {"libgstapp-1.0.so.0", "libjpeg.so.8", "libmpv.so.1"}
 
+# ABIs estables que el cliente necesita y que una distro mínima puede no
+# traer: en Ubuntu llegan transitivas con GTK, pero el cliente las enlaza
+# directamente y el loader las exige antes de buscar en el host.
+BUNDLED_ALWAYS = BUNDLED_MEDIA_ABIS | {"libbsd.so.0"}
+
 FLET_LAUNCHER = """#!/bin/sh
 set -eu
 client_dir=$(dirname -- "$(readlink -f -- "$0")")
@@ -125,13 +130,13 @@ def bundle_desktop_runtime(appdir: Path) -> None:
 
     host_libraries = linked_libraries([SYSTEM_LIB_DIR / name for name in HOST_LIBRARIES], library_dir)
     dependencies = linked_libraries([client / "flet", scanner, *plugins], library_dir)
-    host_sonames = (host_libraries.keys() | set(HOST_LIBRARIES)) - BUNDLED_MEDIA_ABIS
+    host_sonames = (host_libraries.keys() | set(HOST_LIBRARIES)) - BUNDLED_ALWAYS
     host_sonames.update(APPIMAGE_EXCLUDED_LIBRARIES)
     bundled_libraries = {
         name: path for name, path in dependencies.items()
         if name not in host_sonames and not path.is_relative_to(library_dir)
     }
-    if missing := BUNDLED_MEDIA_ABIS - bundled_libraries.keys():
+    if missing := BUNDLED_ALWAYS - bundled_libraries.keys():
         raise RuntimeError(f"El AppImage quedaría sin bibliotecas multimedia: {', '.join(sorted(missing))}")
     for name, path in bundled_libraries.items():
         shutil.copyfile(path, runtime / name)
