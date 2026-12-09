@@ -211,20 +211,16 @@ jobs:
           # glibc mayor: Flet descarga el cliente ubuntu24.04 en el primer
           # arranque, así que el smoke necesita CA certs y tiempo de descarga.
           case "${{ matrix.name }}" in
-            debian)
-              apt-get install -y --no-install-recommends xvfb xauth ca-certificates
-              SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
-              ;;
-            fedora)
-              dnf install -y xorg-x11-server-Xvfb xauth ca-certificates
-              SSL_CERT_FILE=/etc/pki/tls/certs/ca-bundle.crt
-              ;;
-            arch)
-              pacman -S --noconfirm xorg-server-xvfb xauth ca-certificates
-              SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
-              ;;
+            debian) apt-get install -y --no-install-recommends xvfb xauth ca-certificates ;;
+            fedora) dnf install -y xorg-x11-server-Xvfb xauth ca-certificates ;;
+            arch)   pacman -S --noconfirm xorg-server-xvfb xorg-xauth ca-certificates ;;
           esac
+          for cand in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt \
+                      /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem /etc/ssl/cert.pem; do
+            if [ -f "$cand" ]; then SSL_CERT_FILE="$cand"; break; fi
+          done
           export SSL_CERT_FILE
+          echo "SSL_CERT_FILE=${SSL_CERT_FILE:-<sin bundle>}"
           xvfb-run -a /usr/bin/melomaniac >/tmp/smoke.log 2>&1 &
           APP_PID=$!
           for _ in $(seq 1 30); do

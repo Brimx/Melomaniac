@@ -30,6 +30,18 @@ if sys.platform.startswith("linux"):
     # plug_id (`atk_socket_embed: assertion 'plug_id != NULL' failed`), que en
     # Hyprland/Wayland puede bloquear el hilo GTK y disparar el diálogo ANR.
     os.environ.setdefault("NO_AT_BRIDGE", "1")
+    # El Python empaquetado busca el bundle CA en rutas de Ubuntu; en otras
+    # distros la descarga del cliente Flet de primer uso falla por SSL.
+    if "SSL_CERT_FILE" not in os.environ:
+        for _ca_file in (
+            "/etc/ssl/certs/ca-certificates.crt",
+            "/etc/pki/tls/certs/ca-bundle.crt",
+            "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
+            "/etc/ssl/cert.pem",
+        ):
+            if os.path.isfile(_ca_file):
+                os.environ["SSL_CERT_FILE"] = _ca_file
+                break
 
 import flet as ft
 
