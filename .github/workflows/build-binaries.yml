@@ -206,20 +206,35 @@ jobs:
           find "$TAR_ROOT/versions" -maxdepth 2 -type f -name 'Melomaniac' -executable | grep -q .
           echo "tar.gz verificado OK ($TAR_ROOT)"
 
-          # Smoke test headless (xvfb) del paquete nativo instalado
+          # Smoke test headless (xvfb) del paquete nativo instalado.
+          # El cliente full bundled (ubuntu22.04) no aplica en distros con
+          # glibc mayor: Flet descarga el cliente ubuntu24.04 en el primer
+          # arranque, así que el smoke necesita CA certs y tiempo de descarga.
           case "${{ matrix.name }}" in
-            debian) apt-get install -y --no-install-recommends xvfb ;;
-            fedora) dnf install -y xorg-x11-server-Xvfb ;;
-            arch)   pacman -S --noconfirm xorg-server-xvfb ;;
+            debian)
+              apt-get install -y --no-install-recommends xvfb xauth ca-certificates
+              SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+              ;;
+            fedora)
+              dnf install -y xorg-x11-server-Xvfb xauth ca-certificates
+              SSL_CERT_FILE=/etc/pki/tls/certs/ca-bundle.crt
+              ;;
+            arch)
+              pacman -S --noconfirm xorg-server-xvfb xauth ca-certificates
+              SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+              ;;
           esac
+          export SSL_CERT_FILE
           xvfb-run -a /usr/bin/melomaniac >/tmp/smoke.log 2>&1 &
           APP_PID=$!
-          sleep 5
-          if ! kill -0 "$APP_PID" 2>/dev/null; then
-            echo "ERROR: Melomaniac terminó prematuramente en ${{ matrix.name }}"
-            cat /tmp/smoke.log || true
-            exit 1
-          fi
+          for _ in $(seq 1 30); do
+            if ! kill -0 "$APP_PID" 2>/dev/null; then
+              echo "ERROR: Melomaniac terminó prematuramente en ${{ matrix.name }}"
+              cat /tmp/smoke.log || true
+              exit 1
+            fi
+            sleep 1
+          done
           kill "$APP_PID" 2>/dev/null || true
           for _ in 1 2 3 4 5 6 7 8 9 10; do
             kill -0 "$APP_PID" 2>/dev/null || break

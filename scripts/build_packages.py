@@ -42,9 +42,10 @@ DEPENDS = {
         "libxkbcommon0",
         "ffmpeg",
         "zstd",
+        "libmpv2 | libmpv1",
     ],
-    "rpm": ["gtk3", "mesa-libEGL", "mesa-libGL", "alsa-lib", "libX11", "libxkbcommon", "ffmpeg-free", "zstd"],
-    "archlinux": ["gtk3", "mesa", "alsa-lib", "libx11", "libxkbcommon", "ffmpeg", "zstd"],
+    "rpm": ["gtk3", "mesa-libEGL", "mesa-libGL", "alsa-lib", "libX11", "libxkbcommon", "ffmpeg-free", "zstd", "mpv-libs"],
+    "archlinux": ["gtk3", "mesa", "alsa-lib", "libx11", "libxkbcommon", "ffmpeg", "zstd", "mpv"],
 }
 
 # «aur» es el identificador interno del canal pacman; el paquete se distribuye en GitHub.
