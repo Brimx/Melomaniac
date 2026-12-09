@@ -177,7 +177,7 @@ jobs:
               dnf install -y ./pkg/*.rpm
               ;;
             arch)
-              pacman -Sy --noconfirm
+              pacman -Syu --noconfirm
               pacman -U --noconfirm ./pkg/*.pkg.tar.zst
               ;;
           esac
@@ -196,13 +196,15 @@ jobs:
               -exec sh -c 'for f; do out=$(ldd "$f" 2>/dev/null | grep "not found" || true); if [ -n "$out" ]; then echo "[MISSING] $f:"; echo "$out"; fi; done' _ {} +
           fi
 
-          # Verificar estructura del tar.gz portable
+          # Verificar estructura del tar.gz portable (incluye carpeta raíz Melomaniac-v...)
           mkdir -p /tmp/tar-test
           tar -xzf pkg/*.tar.gz -C /tmp/tar-test
-          test -x /tmp/tar-test/melomaniac
-          test -f /tmp/tar-test/current.json
-          find /tmp/tar-test/versions -maxdepth 2 -type f -name 'Melomaniac' -executable | grep -q .
-          echo "tar.gz verificado OK"
+          TAR_ROOT=$(find /tmp/tar-test -mindepth 1 -maxdepth 1 -type d | head -n 1)
+          test -n "$TAR_ROOT"
+          test -x "$TAR_ROOT/melomaniac"
+          test -f "$TAR_ROOT/current.json"
+          find "$TAR_ROOT/versions" -maxdepth 2 -type f -name 'Melomaniac' -executable | grep -q .
+          echo "tar.gz verificado OK ($TAR_ROOT)"
 
           # Smoke test headless (xvfb) del paquete nativo instalado
           case "${{ matrix.name }}" in
