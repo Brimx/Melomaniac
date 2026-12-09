@@ -9,9 +9,34 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+import os
 from typing import Any
 
 from services import authentication as auth
+
+
+def tls_ca_diagnostic() -> str:
+    """Resume el estado de CA sin divulgar valores de entorno ni rutas."""
+    def state(path: str | None) -> str:
+        if not path:
+            return "sin definir"
+        return "válido" if os.path.isfile(path) else "no encontrado"
+
+    try:
+        import certifi
+        certifi_state = state(certifi.where())
+    except Exception:
+        certifi_state = "no disponible"
+    try:
+        from requests.utils import DEFAULT_CA_BUNDLE_PATH
+        requests_state = state(DEFAULT_CA_BUNDLE_PATH)
+    except Exception:
+        requests_state = "no disponible"
+    variables = ("REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "SSL_CERT_FILE")
+    return "\n".join([
+        f"TLS: certifi={certifi_state}; requests={requests_state}",
+        *(f"{name}={state(os.environ.get(name))}" for name in variables),
+    ])
 
 
 @dataclass(frozen=True)

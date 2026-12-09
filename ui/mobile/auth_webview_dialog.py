@@ -10,6 +10,7 @@ from services.mobile.auth_webview import (
     extract_platform_credentials,
     get_auth_spec,
     persist_webview_cookies,
+    tls_ca_diagnostic,
 )
 from ui.components.widgets import (
     _primary_btn,
@@ -170,7 +171,12 @@ def open_auth_webview_dialog(
                     v_ok, v_err = False, str(exc)
                 if not v_ok:
                     _rollback_creds()
-                    status_txt.value = f"Sesión rechazada: {(v_err or 'sin detalle')[:120]}"
+                    if "Could not find a suitable TLS CA certificate bundle" in (v_err or ""):
+                        status_txt.value = f"Error de certificado TLS.\n{tls_ca_diagnostic()}"
+                        status_txt.max_lines = 6
+                    else:
+                        status_txt.value = f"Sesión rechazada: {(v_err or 'sin detalle')[:120]}"
+                        status_txt.max_lines = 2
                     status_txt.color = ERROR_COL
                     safe_update(status_txt)
                     return
