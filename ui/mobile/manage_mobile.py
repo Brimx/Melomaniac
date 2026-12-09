@@ -63,8 +63,25 @@ class CompactTrackRow(ft.Container):
         *,
         on_tap: Callable[[Track], Any] | None = None,
         on_menu: Callable[[Track, Any], Any] | None = None,
+        on_toggle: Callable[[Track], Any] | None = None,
     ) -> None:
         self._track = track
+        def _on_cb_change(_e) -> None:
+            from ui.components.widgets import control_page, haptic
+
+            haptic(control_page(self), "selection")
+            if on_toggle:
+                on_toggle(track)
+
+        self._cb = (
+            ft.Checkbox(
+                value=bool(getattr(track, "selected", True)),
+                active_color=ACCENT,
+                on_change=_on_cb_change,
+            )
+            if on_toggle is not None
+            else None
+        )
         thumb = ft.Container(
             width=44,
             height=44,
@@ -101,38 +118,61 @@ class CompactTrackRow(ft.Container):
             size=20,
             tooltip=t("common.more_options") if t("common.more_options") != "common.more_options" else "Opciones",
             on_click=(lambda e: on_menu(track, e)) if on_menu else None,
-            width=MOBILE_TOUCH_TARGET,
+            width=40,
             height=MOBILE_TOUCH_TARGET,
         )
 
+        row_controls: list[ft.Control] = []
+        if self._cb is not None:
+            row_controls.append(self._cb)
+        row_controls.extend([
+            thumb,
+            ft.Column(
+                controls=[title_txt, artist_txt],
+                spacing=SPACE_0,
+                tight=True,
+                expand=True,
+                alignment=ft.MainAxisAlignment.CENTER,
+            ),
+            dur_txt,
+            menu_btn,
+        ])
         row_body = ft.Row(
-            controls=[
-                thumb,
-                ft.Column(
-                    controls=[title_txt, artist_txt],
-                    spacing=SPACE_0,
-                    tight=True,
-                    expand=True,
-                    alignment=ft.MainAxisAlignment.CENTER,
-                ),
-                dur_txt,
-                menu_btn,
-            ],
+            controls=row_controls,
             spacing=SPACE_2,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         )
+
+        def _on_long(e) -> None:
+            from ui.components.widgets import control_page, haptic
+
+            haptic(control_page(self), "medium")
+            if on_menu:
+                on_menu(track, e)
 
         super().__init__(
             height=60,
             bgcolor=BG_LIST,
             border=ft.Border.only(bottom=ft.BorderSide(0.5, BORDER_ROW)),
             border_radius=RADIUS_NONE,
-            padding=ft.Padding.only(left=SPACE_3, right=SPACE_1),
+            padding=ft.Padding.only(left=SPACE_2 if self._cb else SPACE_3, right=SPACE_1),
             ink=True,
             on_click=(lambda _e: on_tap(track)) if on_tap else None,
-            on_long_press=(lambda e: on_menu(track, e)) if on_menu else None,
+            on_long_press=_on_long if on_menu else None,
             content=row_body,
         )
+
+    def refresh(self, track: Track, *, notify: bool = True, **_kwargs) -> bool:
+        """Actualiza selección de la fila compacta cuando cambia el estado."""
+        self._track = track
+        if self._cb is not None:
+            sel = bool(getattr(track, "selected", True))
+            if self._cb.value != sel:
+                self._cb.value = sel
+                if notify:
+                    safe_update(self._cb)
+                return True
+        return False
 
 
 class MobileManageView(ft.Column):
@@ -159,26 +199,40 @@ class MobileManageView(ft.Column):
             max_lines=1,
             overflow=ft.TextOverflow.ELLIPSIS,
         )
+        self._summary_count = app_text(
+            "",
+            size=FS_META,
+            color=ACCENT,
+            font_family=mono_family("regular"),
+            no_wrap=True,
+        )
         self._summary_bar = ft.Container(
             bgcolor=BG_SURFACE,
             border=ft.Border.only(bottom=ft.BorderSide(1, BORDER_MUTED)),
-            padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_2),
+            padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_1 + 2),
             ink=True,
             on_click=lambda _e: self.open_source_dest_sheet(),
             content=ft.Row(
                 controls=[
                     app_icon(PIcons.ARROWS_LEFT_RIGHT, size=18, color=ACCENT),
                     ft.Column(
-                        controls=[self._summary_title, self._summary_sub],
+                        controls=[
+                            ft.Row(
+                                controls=[self._summary_title, self._summary_count],
+                                spacing=SPACE_2,
+                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                            ),
+                            self._summary_sub,
+                        ],
                         spacing=SPACE_0,
                         tight=True,
                         expand=True,
                     ),
                     ft.Container(
-                        width=MOBILE_TOUCH_TARGET,
-                        height=MOBILE_TOUCH_TARGET,
+                        width=40,
+                        height=40,
                         alignment=ft.Alignment.CENTER,
-                        content=app_icon(PIcons.SLIDERS_HORIZONTAL, size=20, color=TEXT_PRIMARY),
+                        content=app_icon(PIcons.SLIDERS_HORIZONTAL, size=19, color=TEXT_PRIMARY),
                     ),
                 ],
                 spacing=SPACE_2,
@@ -186,24 +240,31 @@ class MobileManageView(ft.Column):
             ),
         )
 
-        # Barra de acción inferior fija (Transferir / Organizar / Dividir)
+        # Barra de acción inferior fija compacta: [Transferir] + botón «⋯» (Organizar/Dividir/Fusionar/Exportar)
+        transfer_lbl = t("dialogs.transfer.transfer_btn")
+        if transfer_lbl == "dialogs.transfer.transfer_btn":
+            transfer_lbl = "Transferir"
+        def _on_transfer_tap(_e) -> None:
+            from ui.components.widgets import haptic
+
+            haptic(self._page_ref, "medium")
+            if hasattr(ui, "_on_transfer"):
+                ui._on_transfer(None)
+
         self._btn_transfer = _primary_btn(
-            t("manage.sidebar.transfer_btn"),
+            transfer_lbl,
             PIcons.ARROWS_LEFT_RIGHT,
-            lambda _e: ui._on_transfer(None) if hasattr(ui, "_on_transfer") else None,
+            _on_transfer_tap,
             height=MOBILE_TOUCH_TARGET,
         )
         self._btn_transfer.expand = True
-        self._btn_organize = _ghost_btn(
-            t("manage.ctx_bar.organize") if t("manage.ctx_bar.organize") != "manage.ctx_bar.organize" else "Organizar",
-            PIcons.SORT_ASCENDING,
-            lambda _e: ui._open_organize_dialog() if hasattr(ui, "_open_organize_dialog") else None,
-            height=MOBILE_TOUCH_TARGET,
-        )
-        self._btn_split = _ghost_btn(
-            t("manage.ctx_bar.split") if t("manage.ctx_bar.split") != "manage.ctx_bar.split" else "Dividir",
-            PIcons.GIT_BRANCH,
-            lambda _e: ui._open_split_dialog() if hasattr(ui, "_open_split_dialog") else None,
+        self._btn_more = app_icon_button(
+            PIcons.DOTS_THREE_VERTICAL,
+            icon_color=TEXT_PRIMARY,
+            size=20,
+            tooltip="Más acciones",
+            on_click=lambda _e: self.open_actions_sheet(),
+            width=MOBILE_TOUCH_TARGET,
             height=MOBILE_TOUCH_TARGET,
         )
         self._action_bar = ft.Container(
@@ -214,8 +275,12 @@ class MobileManageView(ft.Column):
             content=ft.Row(
                 controls=[
                     self._btn_transfer,
-                    self._btn_organize,
-                    self._btn_split,
+                    ft.Container(
+                        bgcolor=BG_SURFACE,
+                        border=ft.Border.all(1, BORDER_MUTED),
+                        border_radius=RADIUS_SHARP,
+                        content=self._btn_more,
+                    ),
                 ],
                 spacing=SPACE_2,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -235,6 +300,9 @@ class MobileManageView(ft.Column):
 
     def open_source_dest_sheet(self) -> None:
         """Abre el BottomSheet «Fuente y destino» reutilizando ``ui._sidebar``."""
+        from ui.components.widgets import haptic
+
+        haptic(self._page_ref, "light")
         sidebar = getattr(self._ui, "_sidebar", None)
         if sidebar is None:
             return
@@ -317,6 +385,62 @@ class MobileManageView(ft.Column):
         self._on_sheet_dismissed()
         return True
 
+    def open_actions_sheet(self) -> None:
+        """Abre BottomSheet con acciones secundarias de Gestión (sin saturar la vista)."""
+        from ui.components.widgets import haptic
+
+        haptic(self._page_ref, "light")
+        ui = self._ui
+        page = self._page_ref
+        if page is None:
+            return
+        sheet_ref: dict[str, ft.BottomSheet | None] = {"sheet": None}
+
+        def _close() -> None:
+            sh = sheet_ref["sheet"]
+            if sh is not None:
+                sh.open = False
+                safe_update(sh)
+
+        def _item(icon_glyph: str, label: str, fn) -> ft.Container:
+            return ft.Container(
+                border_radius=RADIUS_SHARP,
+                padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_2 + 2),
+                ink=True,
+                on_click=lambda _e: (_close(), fn()),
+                content=ft.Row(
+                    controls=[
+                        app_icon(icon_glyph, size=18, color=TEXT_PRIMARY),
+                        app_text(label, size=14, color=TEXT_PRIMARY, font_family=FONT_TEXT, expand=True),
+                    ],
+                    spacing=SPACE_3,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+            )
+
+        rows: list[ft.Control] = [
+            _item(PIcons.SORT_ASCENDING, "Organizar playlist", lambda: ui._open_organize_dialog() if hasattr(ui, "_open_organize_dialog") else None),
+            _item(PIcons.GIT_BRANCH, "Dividir playlist", lambda: ui._open_split_dialog() if hasattr(ui, "_open_split_dialog") else None),
+            _item(PIcons.ARROWS_MERGE if hasattr(PIcons, "ARROWS_MERGE") else PIcons.PLUS, "Fusionar playlists", lambda: ui._open_merge_dialog() if hasattr(ui, "_open_merge_dialog") else None),
+            _item(PIcons.EXPORT if hasattr(PIcons, "EXPORT") else PIcons.DOWNLOAD_SIMPLE, "Exportar archivo", lambda: ui._on_export(None) if hasattr(ui, "_on_export") else None),
+            _item(PIcons.DOWNLOAD_SIMPLE, "Descargar seleccionadas", lambda: ui._select_module(2) if hasattr(ui, "_select_module") else None),
+        ]
+        sheet = ft.BottomSheet(
+            bgcolor=BG_PANEL,
+            show_drag_handle=True,
+            content=ft.Container(
+                bgcolor=BG_PANEL,
+                padding=ft.Padding.only(left=SPACE_2, right=SPACE_2, bottom=SPACE_3),
+                content=ft.Column(controls=rows, spacing=SPACE_1, tight=True),
+            ),
+        )
+        sheet_ref["sheet"] = sheet
+        setattr(ui, "_active_mobile_sheet", sheet)
+        if hasattr(page, "overlay") and isinstance(page.overlay, list):
+            page.overlay.append(sheet)
+        sheet.open = True
+        safe_update(page)
+
     def sync_from_state(self) -> None:
         """Actualiza resumen superior y estado habilitado de la barra inferior."""
         from ui.shell.main_layout import compute_contextual_actions_state
@@ -325,18 +449,16 @@ class MobileManageView(ft.Column):
         src = getattr(s, "source", "") or "—"
         dst = getattr(s, "destination", "") or "—"
         count = len(getattr(s, "tracks", []) or [])
-        title_str = f"{src} → {dst}"
-        if count > 0:
-            sub_str = f"{count} pistas · Toca para cambiar fuente o destino"
-        else:
-            sub_str = "Toca para cargar una playlist o elegir destino"
-        self._summary_title.value = title_str
-        self._summary_sub.value = sub_str
+        meta = getattr(s, "playlist_meta", None)
+        pl_name = str(getattr(meta, "name", "") or "").strip() if meta is not None else ""
+        self._summary_title.value = pl_name or f"{src} → {dst}"
+        self._summary_count.value = str(count) if count > 0 else ""
+        self._summary_sub.value = f"{src} → {dst}" if pl_name else (
+            "Toca para cargar una playlist o elegir destino"
+        )
 
         actions = compute_contextual_actions_state(s)
         self._btn_transfer.disabled = bool(actions["transfer"]["disabled"])
-        self._btn_organize.disabled = bool(actions["organize"]["disabled"])
-        self._btn_split.disabled = bool(actions["split"]["disabled"])
         is_ready = getattr(s, "load_state", LoadState.IDLE) == LoadState.READY and count > 0
         self._action_bar.visible = is_ready
 

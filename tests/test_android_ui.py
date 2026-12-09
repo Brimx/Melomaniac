@@ -24,6 +24,7 @@ from ui.mobile.mini_player import MobileMiniPlayer
 from ui.mobile.shell import (
     CONFIG_MODULE_IDX,
     MOBILE_NAV_DESTS,
+    MobileNavBar,
     MobileShell,
     handle_mobile_back,
 )
@@ -107,17 +108,21 @@ class TestMobileShellAndBackPriority(unittest.TestCase):
         shell = MobileShell(ui, stack, ui.player_bar, on_select_module=ui._select_module)
 
         self.assertIsInstance(shell, ft.SafeArea)
-        self.assertIsInstance(shell.nav_bar, ft.NavigationBar)
+        self.assertIsInstance(shell.nav_bar, MobileNavBar)
         self.assertEqual(len(shell.nav_bar.destinations), 5)
         self.assertEqual(
             [m for m, _, _ in MOBILE_NAV_DESTS],
             [HOME_MODULE_IDX, SEARCH_MODULE_IDX, 0, 1, 2],
         )
         self.assertIsInstance(shell.mini_player, MobileMiniPlayer)
+        self.assertTrue(hasattr(shell.mini_player, "_disc"))
+        self.assertTrue(hasattr(shell.mini_player, "_next_btn"))
 
-        # Config gear icon navigates to Config (idx 3) and toggles back
+        # Config gear icon navigates to Config (idx 3), unselects bottom nav, and toggles back
         shell._on_config_tap()
         self.assertEqual(ui._current_module, CONFIG_MODULE_IDX)
+        shell.sync_module(CONFIG_MODULE_IDX)
+        self.assertEqual(shell.nav_bar.selected_index, -1)
         shell.sync_module(CONFIG_MODULE_IDX)
         shell._on_config_tap()
         self.assertEqual(ui._current_module, HOME_MODULE_IDX)
@@ -353,6 +358,68 @@ class TestDialogsAndConfigAndroid(unittest.TestCase):
         dlg = app_dialog("Test", bad_col, [], width=600, page=compact_page)
         self.assertTrue(dlg.scrollable)
         _assert_tree_flutter_safe(dlg.content, unbounded_scroll=True)
+
+    def test_auth_webview_event_handlers_resolve(self) -> None:
+        """Evita IndexError en Flet get_event_field_type por __future__.annotations."""
+        import sys
+        from flet.controls.control_event import get_event_field_type
+
+        ext_dir = str(Path(__file__).resolve().parents[1] / "extensions" / "flet_auth_webview")
+        if ext_dir not in sys.path:
+            sys.path.insert(0, ext_dir)
+        from flet_auth_webview import AuthWebView
+
+        wv = AuthWebView(url="https://music.youtube.com")
+        for field_name in ("on_page_started", "on_page_ended", "on_web_resource_error"):
+            ev_type = get_event_field_type(wv, field_name)
+            self.assertIsNotNone(ev_type, f"{field_name} no resolvió tipo de evento")
+
+    def test_mobile_base_scale_and_onboarding_compact(self) -> None:
+        from ui.components.widgets import scaled_font_size, sync_ui_scale_viewport, ui_scale_factor
+        from ui.setup.onboarding import OnboardingView
+        from ui.theme.tokens import FS_BODY, FS_SEC, MOBILE_BASE_UI_SCALE
+
+        android_page = _fake_page(width=384, height=832, platform="android")
+        desktop_page = _fake_page(width=1280, height=720, platform="linux")
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("FLET_APP_STORAGE_DATA", None)
+            os.environ.pop("ANDROID_ROOT", None)
+            set_mobile_preview(False)
+            self.assertEqual(ui_scale_factor(100, page=desktop_page), 1.0)
+            self.assertEqual(ui_scale_factor(100, page=android_page), MOBILE_BASE_UI_SCALE)
+            self.assertLess(scaled_font_size(FS_SEC, font_scale=100, page=android_page), FS_SEC)
+            self.assertEqual(scaled_font_size(FS_BODY, font_scale=100, page=android_page), FS_BODY)
+
+            # En primer frame Android con width=0 no debe aplicar fallback 1200x650
+            zero_android = _fake_page(width=0, height=0, platform="android")
+            host = ft.Container()
+            zero_android._ui_scale_host = host
+            sync_ui_scale_viewport(zero_android, ui_scale=100)
+            self.assertIsNone(host.scale)
+            self.assertIsNone(host.width)
+
+        ob = OnboardingView(android_page, on_connect=lambda: None, on_close=lambda: None, bg_mode="none")
+        self.assertNotIn("system", [s.key for s in ob._steps])
+        self.assertAlmostEqual(ob._fill_width(len(ob._steps) - 1), ob._track_w, places=2)
+        self.assertIsNone(ob._next_slot.content.width)
+
+    def test_recolor_control_tree_updates_button_style_and_canvas(self) -> None:
+        import flet.canvas as cv
+        from ui.theme.tokens import _recolor_control_tree
+
+        btn = ft.Button(
+            content=ft.Text("Transferir"),
+            style=ft.ButtonStyle(
+                bgcolor={ft.ControlState.DEFAULT: "#4C82F7", ft.ControlState.HOVERED: "#6B9BFF"},
+                side={ft.ControlState.DEFAULT: ft.BorderSide(1.0, "#4C82F7")},
+            ),
+        )
+        canvas = cv.Canvas(shapes=[cv.Circle(10, 10, 5, ft.Paint(color="#804C82F7"))])
+        updated = _recolor_control_tree([btn, canvas], {"#4C82F7": "#D94A38", "#6B9BFF": "#E86A5A"})
+        self.assertGreater(updated, 0)
+        self.assertEqual(btn.style.bgcolor[ft.ControlState.DEFAULT], "#D94A38")
+        self.assertEqual(btn.style.side[ft.ControlState.DEFAULT].color, "#D94A38")
+        self.assertEqual(canvas.shapes[0].paint.color, "#80D94A38")
 
 
 if __name__ == "__main__":

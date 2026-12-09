@@ -173,8 +173,13 @@ def cfg_row(
     control: ft.Control | None = None,
     *,
     reason: str = "",
+    stacked: bool | None = None,
 ) -> ft.Container:
-    """Fila de ajuste: etiqueta + descripción/motivo a la izquierda, control a la derecha."""
+    """Fila de ajuste: etiqueta + descripción/motivo a la izquierda, control a la derecha.
+
+    En móvil/compacto apila automáticamente controles anchos (filas de botones,
+    dropdowns, campos) debajo de la descripción para evitar textos aplastados.
+    """
     left: list[ft.Control] = [
         app_text(title, size=13, color=TEXT_PRIMARY, font_family=FONT_TEXT),
     ]
@@ -183,6 +188,22 @@ def cfg_row(
     if reason:
         left.append(
             app_text(t("config.row.unavailable", reason=reason), size=FS_META, color=WARNING, font_family=FONT_TEXT)
+        )
+    if stacked is None and control is not None:
+        from ui.mobile import is_android, is_mobile_preview
+
+        is_compact_env = is_android() or is_mobile_preview()
+        is_toggle = isinstance(control, ft.Switch) or type(control).__name__ == "AppSwitch"
+        stacked = is_compact_env and not is_toggle
+    if stacked and control is not None:
+        return ft.Container(
+            padding=ft.Padding.symmetric(vertical=4),
+            content=ft.Column(
+                controls=[*left, control],
+                spacing=SPACE_2,
+                tight=True,
+                horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+            ),
         )
     row_controls: list[ft.Control] = [
         ft.Column(controls=left, spacing=SPACE_1, expand=True),
@@ -316,6 +337,11 @@ def build_conexiones_section(view: Any) -> list[ft.Control]:
             ),
         ],
     )
+    from ui.mobile import is_android, is_mobile_preview
+
+    if is_android(getattr(view, "_page_ref", None)) or is_mobile_preview():
+        return list(provider_cards)
+
     return [*provider_cards, browser_card]
 
 
@@ -676,16 +702,28 @@ def build_accesibilidad_section(view: Any) -> list[ft.Control]:
         value=reduce_val,
         on_change=lambda e: view._persist_bool(settings_store.set_reduce_motion, e.control.value),
     )
+    movimiento_rows: list[ft.Control] = [
+        cfg_row(
+            t("config.accessibility.motion.reduce_label"),
+            t("config.accessibility.motion.reduce_desc"),
+            reduce_sw,
+        ),
+    ]
+    if on_android:
+        movimiento_rows.append(
+            cfg_row(
+                "Respuesta háptica",
+                "Vibración sutil al pulsar controles, abrir menús o mantener pulsado.",
+                app_switch(
+                    value=settings_store.get_haptic_feedback(),
+                    on_change=lambda e: view._persist_bool(settings_store.set_haptic_feedback, e.control.value),
+                ),
+            )
+        )
     movimiento_card = cfg_card(
         t("config.accessibility.motion.card_title"),
         t("config.accessibility.motion.card_subtitle"),
-        [
-            cfg_row(
-                t("config.accessibility.motion.reduce_label"),
-                t("config.accessibility.motion.reduce_desc"),
-                reduce_sw,
-            ),
-        ],
+        movimiento_rows,
     )
 
     foco_rows: list[ft.Control] = [
@@ -757,7 +795,9 @@ def build_accesibilidad_section(view: Any) -> list[ft.Control]:
 
 
 def build_apariencia_section(view: Any) -> list[ft.Control]:
-    """Selector de temas con muestras, aplicación en vivo, textura y enlace a movimiento."""
+    """Selector de temas con muestras, aplicación en vivo, perfil local, textura y movimiento."""
+    compact_cfg = bool(getattr(view, "_is_compact", False))
+    swatch_sz = 22 if compact_cfg else 20
     active_theme = settings_store.get_theme()
     selected_theme = getattr(view, "_selected_theme_id", None) or active_theme
     theme_tiles: list[ft.Control] = []
@@ -786,12 +826,12 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
         swatches_row = ft.Row(
             controls=[
                 ft.Container(
-                    width=16, height=16, bgcolor=col,
+                    width=swatch_sz, height=swatch_sz, bgcolor=col,
                     border=ft.Border.all(0.8, BORDER_LIGHT), border_radius=RADIUS_SHARP,
                 )
                 for col in th["sw"]
             ],
-            spacing=SPACE_1,
+            spacing=SPACE_2 if compact_cfg else SPACE_1,
             tight=True,
         )
         meta_row_controls: list[ft.Control] = [swatches_row]
@@ -823,7 +863,7 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
             app_text(t(th["note"]), size=FS_META, color=TEXT_MUTED, font_family=FONT_TEXT, max_lines=2),
         ]
         tile = ft.Container(
-            width=226,
+            width=None if compact_cfg else 226,
             bgcolor=ACCENT_HALO if is_selected else BG_INSET,
             border=ft.Border.all(
                 1.5 if is_selected else 0.8,
@@ -839,12 +879,19 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
         theme_tiles.append(tile)
         view._theme_tiles[tid] = tile
 
-    view._theme_grid = ft.Row(
-        controls=theme_tiles,
-        wrap=True,
-        spacing=SPACE_3,
-        run_spacing=SPACE_3,
-    )
+    if compact_cfg:
+        view._theme_grid = ft.Column(
+            controls=theme_tiles,
+            spacing=SPACE_2,
+            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+        )
+    else:
+        view._theme_grid = ft.Row(
+            controls=theme_tiles,
+            wrap=True,
+            spacing=SPACE_3,
+            run_spacing=SPACE_3,
+        )
 
     active_name = next((t(th["name"]) for th in THEMES if th["id"] == active_theme), active_theme)
     view._theme_apply_note = app_text(
@@ -861,6 +908,55 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
         spacing=SPACE_3,
         wrap=True,
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
+    )
+
+    nick_val = settings_store.get_profile_nick()
+    avatar_path = settings_store.get_profile_avatar()
+    from ui.components.widgets import app_text_field
+
+    def _avatar_preview_content() -> ft.Control:
+        if avatar_path:
+            return ft.Image(src=avatar_path, width=40, height=40, fit=ft.BoxFit.COVER)
+        initial = (nick_val[:1] or "M").upper()
+        return app_text(initial, size=16, color=ACCENT, font_family=FONT_HEADLINE_BOLD)
+
+    avatar_box = ft.Container(
+        width=40,
+        height=40,
+        bgcolor=ACCENT_HALO,
+        border=ft.Border.all(1.0, BORDER_CONTROL),
+        border_radius=RADIUS_SHARP,
+        clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+        alignment=ft.Alignment.CENTER,
+        content=_avatar_preview_content(),
+    )
+    nick_field = app_text_field(
+        value=nick_val,
+        hint_text="Tu apodo o nick",
+        width=220 if not compact_cfg else None,
+        expand=True if compact_cfg else None,
+        on_submit=getattr(view, "_on_profile_nick_change", None),
+        on_blur=getattr(view, "_on_profile_nick_change", None),
+    )
+    photo_btns = ft.Row(
+        controls=[
+            _ghost_btn("Foto", PIcons.IMAGE, getattr(view, "_on_pick_profile_avatar", None), height=34),
+            _ghost_btn("Quitar", PIcons.TRASH, getattr(view, "_on_clear_profile_avatar", None), height=34),
+        ],
+        spacing=SPACE_2,
+        tight=True,
+    )
+    profile_card = cfg_card(
+        "Perfil local",
+        "Tu nick se usa en el saludo de Inicio y tu foto aparece junto a Configuración.",
+        [
+            ft.Row(
+                controls=[avatar_box, nick_field],
+                spacing=SPACE_3,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+            photo_btns,
+        ],
     )
 
     tema_card = cfg_card(
@@ -956,7 +1052,7 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
         ],
         muted_card=True,
     )
-    return [tema_card, fondo_card, explicit_card, idioma_card, movimiento_link_card, soon_card]
+    return [profile_card, tema_card, fondo_card, explicit_card, idioma_card, movimiento_link_card, soon_card]
 
 
 # ── Sección 07: Datos ──────────────────────────────────────────────────
@@ -1182,7 +1278,7 @@ def build_acerca_section(view: Any, *, wide: bool = False) -> list[ft.Control]:
                         ),
                         *(
                             []
-                            if on_android
+                            if (on_android or __import__("ui.mobile", fromlist=["is_mobile_preview"]).is_mobile_preview())
                             else [
                                 _ghost_btn(
                                     t("config.about.diagnostics.btn_open_folder"),

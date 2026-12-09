@@ -119,19 +119,43 @@ def _step_library(view: "OnboardingView") -> list[ft.Control]:
 
 
 def _step_player(view: "OnboardingView") -> list[ft.Control]:
-    return [
+    from ui.mobile import is_android, is_mobile_preview
+
+    items = [
         _feature(PIcons.DISC, t("setup.onboarding.player.scene_title"),
                  t("setup.onboarding.player.scene_desc")),
         _feature(PIcons.WAVEFORM, t("setup.onboarding.player.streaming_title"),
                  t("setup.onboarding.player.streaming_desc")),
         _feature(PIcons.MUSIC_NOTES, t("setup.onboarding.player.lyrics_title"),
                  t("setup.onboarding.player.lyrics_desc")),
-        _feature(PIcons.KEY, t("setup.onboarding.player.shortcuts_title"),
-                 t("setup.onboarding.player.shortcuts_desc")),
     ]
+    if not (is_android(view._page_ref) or is_mobile_preview()):
+        items.append(
+            _feature(PIcons.KEY, t("setup.onboarding.player.shortcuts_title"),
+                     t("setup.onboarding.player.shortcuts_desc")),
+        )
+    return items
 
 
 def _step_prefs(view: "OnboardingView") -> list[ft.Control]:
+    from ui.components.widgets import app_text_field
+
+    nick_field = app_text_field(
+        value=settings_store.get_profile_nick(),
+        hint_text="Tu apodo o nick (opcional)",
+        expand=True,
+        on_submit=lambda e: settings_store.set_profile_nick(str(e.control.value or "")),
+        on_blur=lambda e: settings_store.set_profile_nick(str(e.control.value or "")),
+    )
+    profile_row = ft.Row(
+        controls=[
+            app_icon(PIcons.USER, size=18, color=TEXT_MUTED),
+            nick_field,
+            _ghost_btn("Foto", PIcons.IMAGE, view.pick_avatar, width=96, height=36),
+        ],
+        spacing=SPACE_2,
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+    )
     fmt = organize_dropdown(
         [(f, f.upper()) for f in AUDIO_FORMATS],
         settings_store.get_download_format(), t("setup.onboarding.prefs.format_label"), width=180,
@@ -152,6 +176,9 @@ def _step_prefs(view: "OnboardingView") -> list[ft.Control]:
         _ghost_btn(t("setup.onboarding.prefs.change_btn"), PIcons.PENCIL_SIMPLE, view.pick_dir, width=120, height=36),
     ], spacing=SPACE_2, vertical_alignment=ft.CrossAxisAlignment.CENTER)
     return [
+        app_text("Perfil local (opcional)", size=FS_SM, color=TEXT_MUTED, font_family=FONT_TEXT),
+        profile_row,
+        ft.Container(height=SPACE_1),
         app_text(t("setup.onboarding.prefs.folder_label"), size=FS_SM, color=TEXT_MUTED,
                  font_family=FONT_TEXT),
         folder,
@@ -247,6 +274,8 @@ def _step_system(view: "OnboardingView") -> list[ft.Control]:
                     app_text(t("setup.onboarding.system.shortcut_optional"), size=FS_SM, color=TEXT_MUTED, font_family=FONT_TEXT),
                 ],
                 spacing=SPACE_2,
+                run_spacing=SPACE_1,
+                wrap=True,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             )
         try:
@@ -414,6 +443,36 @@ class OnboardingView(ft.Container):
         self._bg_mode = self._resolve_bg_mode(bg_mode)
         self._bg = self._create_background(self._bg_mode, self._reduced_motion)
 
+        from ui.components.widgets import ui_scale_factor
+        from ui.mobile import is_android, is_compact, is_mobile_preview
+        from ui.theme.tokens import MOBILE_DIALOG_MARGIN
+
+        self._on_android = is_android(page)
+        self._mobile_only = self._on_android or is_mobile_preview()
+        self._steps: tuple[Step, ...] = (
+            tuple(s for s in ONBOARDING_STEPS if s.key != "system")
+            if self._mobile_only
+            else ONBOARDING_STEPS
+        )
+        _compact = is_compact(page)
+        self._compact = _compact
+        if _compact:
+            scale_f = ui_scale_factor(page=page) or 1.0
+            raw_w = float(getattr(page, "width", 0) or (0 if self._on_android else getattr(getattr(page, "window", None), "width", 0)) or 384)
+            raw_h = float(getattr(page, "height", 0) or (0 if self._on_android else getattr(getattr(page, "window", None), "height", 0)) or 832)
+            eff_w = raw_w / scale_f
+            eff_h = raw_h / scale_f
+            card_w = min(ONBOARDING_CARD_W, max(300, int(eff_w - MOBILE_DIALOG_MARGIN)))
+            card_h = min(640, max(440, int(eff_h * 0.72)))
+            card_pad = SPACE_3
+            track_w = max(140, card_w - 2 * card_pad - 70)
+        else:
+            card_w = ONBOARDING_CARD_W
+            card_h = ONBOARDING_CARD_H
+            card_pad = _PAD
+            track_w = _INNER_W - 70
+        self._track_w = track_w
+
         self._fill = ft.Container(
             height=PLAYER_PROGRESS_H, bgcolor=ACCENT, border_radius=PLAYER_PROGRESS_H,
             width=self._fill_width(0),
@@ -422,7 +481,7 @@ class OnboardingView(ft.Container):
         self._counter = app_text("", size=FS_META, color=TEXT_MUTED, font_family=mono_family("light"))
         self._title = app_text("", size=FS_SEC, color=TEXT_PRIMARY, font_family=FONT_HEADLINE)
         self._subtitle = app_text("", size=FS_SM, color=TEXT_MUTED, font_family=FONT_TEXT)
-        self._icon = app_icon(PIcons.CIRCLE, size=26, color=ACCENT)
+        self._icon = app_icon(PIcons.CIRCLE, size=24 if _compact else 26, color=ACCENT)
         self._items = ft.Column(spacing=SPACE_3)
         self._body = ft.Container(
             expand=True, opacity=1, offset=ft.Offset(0, 0),
@@ -436,43 +495,18 @@ class OnboardingView(ft.Container):
                 self._items,
             ], spacing=SPACE_1, scroll=ft.ScrollMode.AUTO),
         )
-        self._skip_btn = _ghost_btn(t("setup.onboarding.nav.skip"), PIcons.SKIP_FORWARD, self._on_skip, width=120, height=40)
-        self._back_btn = _ghost_btn(t("setup.onboarding.nav.back"), PIcons.ARROW_LEFT, self._on_back, width=130, height=40)
+        btn_h = 38 if _compact else 40
+        self._skip_btn = _ghost_btn(t("setup.onboarding.nav.skip"), PIcons.SKIP_FORWARD, self._on_skip, width=None if _compact else 120, height=btn_h)
+        self._back_btn = _ghost_btn(t("setup.onboarding.nav.back"), PIcons.ARROW_LEFT, self._on_back, width=None if _compact else 130, height=btn_h)
         self._next_slot = ft.Container()
 
-        from ui.mobile import is_compact
-        from ui.theme.tokens import MOBILE_DIALOG_MARGIN
-
-        _compact = is_compact(page)
-        if _compact:
-            raw_w = float(getattr(page, "width", 0) or getattr(getattr(page, "window", None), "width", 0) or 390)
-            raw_h = float(getattr(page, "height", 0) or getattr(getattr(page, "window", None), "height", 0) or 760)
-            card_w = min(ONBOARDING_CARD_W, max(280, int(raw_w - MOBILE_DIALOG_MARGIN)))
-            card_h = min(460, max(380, int(raw_h * 0.62)))
-            card_pad = SPACE_3
-            track_w = max(140, card_w - 2 * card_pad - 70)
-        else:
-            card_w = ONBOARDING_CARD_W
-            card_h = ONBOARDING_CARD_H
-            card_pad = _PAD
-            track_w = _INNER_W - 70
-
-        if _compact:
-            self._skip_btn.width = None
-            self._back_btn.width = None
-            nav_row = ft.Row(
-                controls=[self._skip_btn, ft.Container(expand=True), self._back_btn, self._next_slot],
-                spacing=SPACE_2,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            )
-        else:
-            nav_row = ft.Row(
-                controls=[
-                    self._skip_btn, ft.Container(expand=True), self._back_btn, self._next_slot,
-                ],
-                spacing=SPACE_2,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            )
+        nav_row = ft.Row(
+            controls=[
+                self._skip_btn, ft.Container(expand=True), self._back_btn, self._next_slot,
+            ],
+            spacing=SPACE_2,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        )
 
         card = ft.Container(
             width=card_w, height=card_h,
@@ -601,7 +635,7 @@ class OnboardingView(ft.Container):
         if key == "Escape":
             spawn_task(self._close())
         elif key == "Enter":
-            if self._index == len(ONBOARDING_STEPS) - 1:
+            if self._index == len(self._steps) - 1:
                 spawn_task(self._close())
             else:
                 spawn_task(self._go(1))
@@ -648,7 +682,7 @@ class OnboardingView(ft.Container):
         self._installed_key_handler = self._on_key_event
         self._page_ref.on_keyboard_event = self._installed_key_handler
         win = getattr(self._page_ref, "window", None)
-        if win is not None:
+        if win is not None and not self._on_android:
             self._prev_win_handler = getattr(win, "on_event", None)
             self._installed_win_handler = self._on_window_event
             win.on_event = self._installed_win_handler
@@ -666,9 +700,9 @@ class OnboardingView(ft.Container):
 
     # ── utilidades de pasos ────────────────────────────────────────────
 
-    @staticmethod
-    def _fill_width(index: int) -> float:
-        return (_INNER_W - 70) * (index + 1) / len(ONBOARDING_STEPS)
+    def _fill_width(self, index: int) -> float:
+        total = max(1, len(self._steps))
+        return self._track_w * (index + 1) / total
 
     @staticmethod
     def download_dir() -> str:
@@ -694,6 +728,20 @@ class OnboardingView(ft.Container):
                 self.dir_text.value = self.download_dir()
                 self.dir_text.update()
 
+    async def pick_avatar(self, e=None) -> None:
+        try:
+            files = await self._picker.pick_files(
+                allow_multiple=False,
+                allowed_extensions=["png", "jpg", "jpeg", "webp"],
+            )
+        except Exception as exc:  # noqa: BLE001
+            notify(self._page_ref, f"No se pudo seleccionar imagen: {exc}", kind="error")
+            return
+        if files:
+            src = getattr(files[0], "path", None) or ""
+            if src and settings_store.save_profile_avatar_from_file(src):
+                notify(self._page_ref, "Foto de perfil guardada.", kind="success")
+
     def connect(self, e=None) -> None:
         if self._on_connect is not None:
             self._on_connect()
@@ -701,12 +749,12 @@ class OnboardingView(ft.Container):
     # ── render ─────────────────────────────────────────────────────────
 
     def _render(self, initial: bool = False) -> None:
-        step = ONBOARDING_STEPS[self._index]
-        last = self._index == len(ONBOARDING_STEPS) - 1
+        step = self._steps[self._index]
+        last = self._index == len(self._steps) - 1
         self._icon.value = step.icon
         self._title.value = step.title
         self._subtitle.value = step.subtitle
-        self._counter.value = f"{self._index + 1}/{len(ONBOARDING_STEPS)}"
+        self._counter.value = f"{self._index + 1}/{len(self._steps)}"
         self._fill.width = self._fill_width(self._index)
         self._items.controls = step.build(self)
         for c in self._items.controls:
@@ -714,9 +762,11 @@ class OnboardingView(ft.Container):
             c.animate_opacity = ft.Animation(MOTION_ENTER_MS, ft.AnimationCurve.EASE_IN_OUT)
         self._back_btn.visible = self._index > 0
         self._skip_btn.visible = not last
+        next_w = None if self._compact else 150
+        next_h = 38 if self._compact else 40
         self._next_slot.content = (
-            _primary_btn(t("setup.onboarding.nav.start"), PIcons.CHECK, self._on_finish, width=150, height=40) if last
-            else _primary_btn(t("setup.onboarding.nav.next"), PIcons.ARROW_RIGHT, self._on_next, width=150, height=40)
+            _primary_btn(t("setup.onboarding.nav.start"), PIcons.CHECK, self._on_finish, width=next_w, height=next_h) if last
+            else _primary_btn(t("setup.onboarding.nav.next"), PIcons.ARROW_RIGHT, self._on_next, width=next_w, height=next_h)
         )
         if not initial:
             self.update()
@@ -734,7 +784,7 @@ class OnboardingView(ft.Container):
 
     async def _go(self, delta: int) -> None:
         target = self._index + delta
-        if self._busy or not 0 <= target < len(ONBOARDING_STEPS):
+        if self._busy or not 0 <= target < len(self._steps):
             return
         self._busy = True
         try:

@@ -1336,21 +1336,37 @@ class LayoutController:
             opacity=1.0,
             scale=1.0,
         )
+        from ui.mobile import is_compact as _is_compact_layout
+
+        _compact_content = _is_compact_layout(ui.page)
+        content_controls = (
+            [
+                ui._content_progress,
+                ui._list_area,
+                ui._telemetry.container,
+            ]
+            if _compact_content
+            else [
+                ui._content_progress,
+                header_bar,
+                ui._contextual_bar,
+                ui._catalog_panel,
+                col_headers,
+                ui._list_area,
+                ui._telemetry.container,
+            ]
+        )
         ui._content = ft.Container(
             expand=True,
             bgcolor=BG_LIST,
-            padding=ft.Padding.only(left=SPACE_5, right=SPACE_5, top=SPACE_3, bottom=SPACE_2),
+            padding=(
+                ft.Padding.all(SPACE_0)
+                if _compact_content
+                else ft.Padding.only(left=SPACE_5, right=SPACE_5, top=SPACE_3, bottom=SPACE_2)
+            ),
             content=ft.Column(
-                controls=[
-                    ui._content_progress,
-                    header_bar,
-                    ui._contextual_bar,
-                    ui._catalog_panel,
-                    col_headers,
-                    ui._list_area,
-                    ui._telemetry.container,
-                ],
-                spacing=SPACE_2,
+                controls=content_controls,
+                spacing=SPACE_0 if _compact_content else SPACE_2,
                 expand=True,
             ),
         )

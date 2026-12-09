@@ -44,7 +44,7 @@ from ui.components.widgets import (
     safe_update,
     show_dialog,
 )
-from ui.theme.fonts import FONT_HEADLINE, FONT_TEXT, mono_family
+from ui.theme.fonts import FONT_HEADLINE, FONT_HEADLINE_BOLD, FONT_TEXT, mono_family
 from ui.theme.icons import PIcons, app_icon, app_icon_button
 from ui.theme.tokens import (
     ACCENT,
@@ -355,9 +355,33 @@ class ConfigView(ft.Container):
             items.append(btn)
 
         if horizontal:
+            cur_meta = next((s for s in CONFIG_SECTIONS if s[0] == self._active_section), CONFIG_SECTIONS[0])
+            _, cur_num, cur_lbl_key, cur_glyph = cur_meta
+            self._compact_nav_num = app_text(
+                cur_num, size=FS_META, color=ACCENT, font_family=mono_family("regular"), no_wrap=True,
+            )
+            self._compact_nav_ico = app_icon(cur_glyph, size=18, color=ACCENT, fill=True)
+            self._compact_nav_lbl = app_text(
+                t(cur_lbl_key), size=13, color=TEXT_PRIMARY, font_family=FONT_HEADLINE_BOLD,
+                expand=True, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS,
+            )
             return ft.Container(
-                padding=ft.Padding.only(bottom=6),
-                content=ft.Row(controls=items, scroll=ft.ScrollMode.AUTO, spacing=SPACE_2),
+                bgcolor=BG_PANEL,
+                border=ft.Border.all(1.0, BORDER_CONTROL),
+                border_radius=RADIUS_SHARP,
+                padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_2),
+                ink=True,
+                on_click=self._open_sections_sheet,
+                content=ft.Row(
+                    controls=[
+                        self._compact_nav_num,
+                        self._compact_nav_ico,
+                        self._compact_nav_lbl,
+                        app_icon(PIcons.CARET_DOWN, size=16, color=TEXT_MUTED),
+                    ],
+                    spacing=SPACE_2,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
             )
         return ft.Container(
             width=210,
@@ -374,8 +398,77 @@ class ConfigView(ft.Container):
             ),
         )
 
+    def _open_sections_sheet(self, _e=None) -> None:
+        """Abre un BottomSheet vertical para elegir sección en modo compacto."""
+        from ui.components.widgets import haptic
+
+        haptic(self._page_ref, "light")
+        page = self._page_ref
+        if page is None:
+            return
+        sheet_ref: dict[str, ft.BottomSheet | None] = {"sheet": None}
+
+        def _pick(sid: str) -> None:
+            sh = sheet_ref["sheet"]
+            if sh is not None:
+                sh.open = False
+                safe_update(sh)
+            self.select_section(sid)
+
+        rows: list[ft.Control] = []
+        for sec_id, num, label_key, glyph in CONFIG_SECTIONS:
+            active = sec_id == self._active_section
+            rows.append(
+                ft.Container(
+                    bgcolor=ACCENT_HALO if active else ft.Colors.TRANSPARENT,
+                    border=ft.Border.only(
+                        left=ft.BorderSide(2.5, ACCENT if active else ft.Colors.TRANSPARENT)
+                    ),
+                    border_radius=RADIUS_SHARP,
+                    padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_2 + 2),
+                    ink=True,
+                    on_click=lambda _ev, sid=sec_id: _pick(sid),
+                    content=ft.Row(
+                        controls=[
+                            app_text(num, size=FS_META, color=ACCENT if active else TEXT_MUTED, font_family=mono_family("light")),
+                            app_icon(glyph, size=18, color=ACCENT if active else TEXT_MUTED, fill=active),
+                            app_text(
+                                t(label_key),
+                                size=14,
+                                color=TEXT_PRIMARY if active else TEXT_MUTED,
+                                font_family=FONT_HEADLINE_BOLD if active else FONT_TEXT,
+                                expand=True,
+                            ),
+                            app_icon(PIcons.CHECK, size=16, color=ACCENT) if active else ft.Container(width=16),
+                        ],
+                        spacing=SPACE_3,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                )
+            )
+        sheet = ft.BottomSheet(
+            bgcolor=BG_PANEL,
+            show_drag_handle=True,
+            content=ft.Container(
+                bgcolor=BG_PANEL,
+                padding=ft.Padding.only(left=SPACE_2, right=SPACE_2, bottom=SPACE_4),
+                content=ft.Column(controls=rows, spacing=SPACE_1, tight=True, scroll=ft.ScrollMode.AUTO),
+            ),
+        )
+        sheet_ref["sheet"] = sheet
+        if hasattr(page, "overlay") and isinstance(page.overlay, list):
+            page.overlay.append(sheet)
+        sheet.open = True
+        safe_update(page)
+
     def _sync_nav_selection(self) -> None:
         horizontal = self._is_compact
+        if horizontal and hasattr(self, "_compact_nav_lbl"):
+            cur_meta = next((s for s in CONFIG_SECTIONS if s[0] == self._active_section), CONFIG_SECTIONS[0])
+            _, cur_num, cur_lbl_key, cur_glyph = cur_meta
+            self._compact_nav_num.value = cur_num
+            self._compact_nav_ico.value = cur_glyph
+            self._compact_nav_lbl.value = t(cur_lbl_key)
         for sec_id, refs in self._nav_items.items():
             active = sec_id == self._active_section
             btn: ft.Container = refs["btn"]
@@ -437,12 +530,20 @@ class ConfigView(ft.Container):
             )
 
     def _build(self) -> ft.Control:
-        header = ft.Row(
-            controls=[
-                app_icon(PIcons.GEAR, size=18, color=TEXT_MUTED),
-                app_text(t("config.title"), size=16, color=TEXT_PRIMARY, font_family=FONT_HEADLINE),
-            ],
-            spacing=SPACE_2,
+        from ui.components.widgets import seigaiha_decoration
+
+        header = ft.Container(
+            bgcolor=BG_PANEL,
+            image=seigaiha_decoration(opacity=0.06),
+            border_radius=RADIUS_SHARP,
+            padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_2),
+            content=ft.Row(
+                controls=[
+                    app_icon(PIcons.GEAR, size=18, color=TEXT_MUTED),
+                    app_text(t("config.title"), size=16, color=TEXT_PRIMARY, font_family=FONT_HEADLINE),
+                ],
+                spacing=SPACE_2,
+            ),
         )
         self._body_col = ft.Column(
             controls=self._build_section_controls(self._active_section),
@@ -1000,6 +1101,39 @@ class ConfigView(ft.Container):
                 ind_box.border = ft.Border.all(1.2, ACCENT if sel else BORDER_CONTROL)
                 ind_dot.bgcolor = ACCENT if sel else ft.Colors.TRANSPARENT
         safe_update(self._theme_grid)
+
+    def _on_profile_nick_change(self, e=None) -> None:
+        raw = str(getattr(getattr(e, "control", None), "value", "") or "").strip()
+        settings_store.set_profile_nick(raw)
+        self._rebuild_active_section()
+        safe_update(self)
+        self._changed()
+
+    async def _on_pick_profile_avatar(self, e=None) -> None:
+        try:
+            files = await self._picker.pick_files(
+                allow_multiple=False,
+                allowed_extensions=["png", "jpg", "jpeg", "webp"],
+            )
+        except Exception as exc:  # noqa: BLE001
+            notify(self._page_ref, f"No se pudo seleccionar imagen: {exc}", kind="error")
+            return
+        if not files:
+            return
+        src = getattr(files[0], "path", None) or ""
+        if src:
+            saved = settings_store.save_profile_avatar_from_file(src)
+            if saved:
+                notify(self._page_ref, "Foto de perfil actualizada.", kind="success")
+                self._rebuild_active_section()
+                safe_update(self)
+                self._changed()
+
+    def _on_clear_profile_avatar(self, e=None) -> None:
+        settings_store.clear_profile_avatar()
+        self._rebuild_active_section()
+        safe_update(self)
+        self._changed()
 
     def _on_apply_theme(self, e=None) -> None:
         from ui.theme.tokens import reload_theme_live

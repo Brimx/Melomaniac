@@ -26,14 +26,21 @@ from ui.theme.icons import PIcons, app_icon, app_icon_button
 from ui.theme.tokens import (
     ACCENT,
     ACCENT_HALO,
+    BG_HOVER,
     BG_LIST,
     BG_PANEL,
+    BORDER_CONTROL,
     BORDER_MUTED,
     FS_BODY,
+    FS_META,
     MOBILE_HEADER_H,
+    MOBILE_NAV_BAR_H,
     MOBILE_TOUCH_TARGET,
     MOTION_ENTER_MS,
+    MOTION_HOVER_MS,
+    RADIUS_SHARP,
     SPACE_0,
+    SPACE_1,
     SPACE_2,
     SPACE_3,
     TEXT_MUTED,
@@ -154,6 +161,81 @@ def handle_mobile_back(ui: Any) -> str:
     return "exit"
 
 
+class MobileNavBar(ft.Container):
+    """Barra inferior plana Neo-Ukiyo solo-iconos (sin labels ni píldora Material)."""
+
+    def __init__(
+        self,
+        destinations: tuple[tuple[int, str, str], ...],
+        *,
+        on_select: Callable[[int], None],
+    ) -> None:
+        self._dests = destinations
+        self._on_select = on_select
+        self._selected_index: int = 0
+        self.destinations: list[ft.Control] = []
+        self._bars: list[ft.Container] = []
+        self._icons: list[ft.Control] = []
+
+        for idx, (_mod_idx, label_key, glyph) in enumerate(destinations):
+            active = idx == 0
+            bar = ft.Container(
+                height=2,
+                bgcolor=ACCENT if active else None,
+                border_radius=RADIUS_SHARP,
+                animate=ft.Animation(MOTION_HOVER_MS, ft.AnimationCurve.EASE_OUT),
+            )
+            ico = app_icon(glyph, size=22, color=ACCENT if active else TEXT_MUTED, fill=active)
+            item = ft.Container(
+                expand=True,
+                height=MOBILE_NAV_BAR_H,
+                ink=True,
+                tooltip=t(label_key),
+                on_click=lambda _e, i=idx: self._tap(i),
+                content=ft.Column(
+                    controls=[
+                        bar,
+                        ft.Container(expand=True, alignment=ft.Alignment.CENTER, content=ico),
+                    ],
+                    spacing=SPACE_0,
+                    horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+                ),
+            )
+            self._bars.append(bar)
+            self._icons.append(ico)
+            self.destinations.append(item)
+
+        super().__init__(
+            height=MOBILE_NAV_BAR_H,
+            bgcolor=BG_PANEL,
+            border=ft.Border.only(top=ft.BorderSide(1, BORDER_MUTED)),
+            content=ft.Row(
+                controls=self.destinations,
+                spacing=SPACE_0,
+                vertical_alignment=ft.CrossAxisAlignment.STRETCH,
+            ),
+        )
+
+    @property
+    def selected_index(self) -> int:
+        return self._selected_index
+
+    @selected_index.setter
+    def selected_index(self, idx: int) -> None:
+        self._selected_index = int(idx)
+        for i, (_mod_idx, _key, glyph) in enumerate(self._dests):
+            active = i == self._selected_index
+            self._bars[i].bgcolor = ACCENT if active else None
+            ico = app_icon(glyph, size=22, color=ACCENT if active else TEXT_MUTED, fill=active)
+            self._icons[i] = ico
+            self.destinations[i].content.controls[1].content = ico
+
+    def _tap(self, idx: int) -> None:
+        self.selected_index = idx
+        safe_update(self)
+        self._on_select(idx)
+
+
 class MobileShell(ft.SafeArea):
     """Contenedor raíz móvil con cabecera compacta, mini-player y NavigationBar."""
 
@@ -188,6 +270,19 @@ class MobileShell(ft.SafeArea):
             width=MOBILE_TOUCH_TARGET,
             height=MOBILE_TOUCH_TARGET,
         )
+        self._avatar_slot = ft.Container(
+            width=28,
+            height=28,
+            bgcolor=ACCENT_HALO,
+            border=ft.Border.all(1.0, BORDER_CONTROL),
+            border_radius=RADIUS_SHARP,
+            clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+            alignment=ft.Alignment.CENTER,
+            ink=True,
+            tooltip="Perfil local",
+            on_click=self._on_config_tap,
+        )
+        self.refresh_profile_avatar()
 
         try:
             logo_ctrl: ft.Control = ft.Image(
@@ -208,6 +303,7 @@ class MobileShell(ft.SafeArea):
                 controls=[
                     logo_ctrl,
                     self._header_title,
+                    self._avatar_slot,
                     self._config_btn,
                 ],
                 spacing=SPACE_2,
@@ -217,22 +313,9 @@ class MobileShell(ft.SafeArea):
 
         self.mini_player = MobileMiniPlayer(ui.page, player_bar)
 
-        self.nav_bar = ft.NavigationBar(
-            selected_index=0,
-            bgcolor=BG_PANEL,
-            indicator_color=ACCENT_HALO,
-            border=ft.Border.only(top=ft.BorderSide(1, BORDER_MUTED)),
-            animation_duration=MOTION_ENTER_MS,
-            label_behavior=ft.NavigationBarLabelBehavior.ALWAYS_SHOW,
-            on_change=self._on_nav_change,
-            destinations=[
-                ft.NavigationBarDestination(
-                    icon=app_icon(glyph, size=20, color=TEXT_MUTED),
-                    selected_icon=app_icon(glyph, size=20, color=ACCENT),
-                    label=t(label_key),
-                )
-                for _mod_idx, label_key, glyph in MOBILE_NAV_DESTS
-            ],
+        self.nav_bar = MobileNavBar(
+            MOBILE_NAV_DESTS,
+            on_select=self._on_nav_idx,
         )
 
         body = ft.Container(
@@ -255,15 +338,39 @@ class MobileShell(ft.SafeArea):
             expand=True,
         )
 
+    def refresh_profile_avatar(self) -> None:
+        """Actualiza el avatar local junto al engranaje de Config."""
+        try:
+            from services import settings_store as _ss
+
+            avatar = _ss.get_profile_avatar()
+            nick = _ss.get_profile_nick()
+        except Exception:
+            avatar, nick = "", ""
+        if avatar:
+            self._avatar_slot.content = ft.Image(src=avatar, width=28, height=28, fit=ft.BoxFit.COVER)
+            self._avatar_slot.visible = True
+        elif nick:
+            self._avatar_slot.content = app_text(nick[:1].upper(), size=FS_META, color=ACCENT, font_family=FONT_HEADLINE_BOLD)
+            self._avatar_slot.visible = True
+        else:
+            self._avatar_slot.visible = False
+
+    def _on_nav_idx(self, idx: int) -> None:
+        if 0 <= idx < len(MOBILE_NAV_DESTS):
+            from ui.components.widgets import haptic
+
+            haptic(self._page_ref, "selection")
+            mod_idx = MOBILE_NAV_DESTS[idx][0]
+            self._prev_non_config_module = mod_idx
+            self._on_select_module(mod_idx)
+
     def _on_nav_change(self, e) -> None:
         try:
             idx = int(getattr(e.control, "selected_index", 0))
         except (TypeError, ValueError):
             idx = 0
-        if 0 <= idx < len(MOBILE_NAV_DESTS):
-            mod_idx = MOBILE_NAV_DESTS[idx][0]
-            self._prev_non_config_module = mod_idx
-            self._on_select_module(mod_idx)
+        self._on_nav_idx(idx)
 
     def _on_config_tap(self, _e=None) -> None:
         cur = getattr(self._ui, "_current_module", HOME_MODULE_IDX)
@@ -275,6 +382,7 @@ class MobileShell(ft.SafeArea):
 
     def sync_module(self, module_idx: int) -> None:
         """Sincroniza el título de cabecera, icono de Config y destino activo."""
+        self.refresh_profile_avatar()
         self._header_title.value = _module_title_for(module_idx)
         is_cfg = module_idx == CONFIG_MODULE_IDX
         self._config_btn.content = app_icon(
@@ -282,11 +390,14 @@ class MobileShell(ft.SafeArea):
             size=22,
             color=ACCENT if is_cfg else TEXT_MUTED,
         )
-        for nav_pos, (mod_idx, _key, _glyph) in enumerate(MOBILE_NAV_DESTS):
-            if mod_idx == module_idx:
-                self._prev_non_config_module = mod_idx
-                self.nav_bar.selected_index = nav_pos
-                break
+        if is_cfg:
+            self.nav_bar.selected_index = -1
+        else:
+            for nav_pos, (mod_idx, _key, _glyph) in enumerate(MOBILE_NAV_DESTS):
+                if mod_idx == module_idx:
+                    self._prev_non_config_module = mod_idx
+                    self.nav_bar.selected_index = nav_pos
+                    break
         safe_update(self.header)
         safe_update(self.nav_bar)
 

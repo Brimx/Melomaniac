@@ -1575,23 +1575,38 @@ class PlaylistManagerUI:
                 getattr(settings_store, "get_stream_without_download", lambda: True)()
             )
             has_pb = getattr(self, "player_bar", None) is not None
+            from ui.mobile import is_compact as _is_compact_rows
+
+            use_compact_rows = _is_compact_rows(self.page)
+            if use_compact_rows:
+                from ui.mobile.manage_mobile import CompactTrackRow
             for i, track in enumerate(tracks, 1):
                 has_local = bool(track.source_path and os.path.isfile(track.source_path))
                 can_play = has_pb and (has_local or (stream_enabled and is_streamable_track(track)))
-                lv.controls.append(
-                    SongRow(
-                        track, i, self.state.toggle_track,
-                        on_move=self.state.move_track_to_position,
-                        on_download=self._on_row_download,
-                        on_play=self._on_row_play if can_play else None,
-                        on_play_next=self._on_row_play_next if can_play else None,
-                        on_add_to_queue=self._on_row_enqueue if can_play else None,
-                        on_add_to_playlist=self._on_row_add_to_playlist,
-                        download_busy=download_busy,
-                        download_done=(track.id in done_by_id),
-                        show_album=show_album,
+                if use_compact_rows:
+                    lv.controls.append(
+                        CompactTrackRow(
+                            track,
+                            on_tap=self._on_row_play if can_play else self.state.toggle_track,
+                            on_toggle=self.state.toggle_track,
+                            on_menu=self._open_compact_track_menu,
+                        )
                     )
-                )
+                else:
+                    lv.controls.append(
+                        SongRow(
+                            track, i, self.state.toggle_track,
+                            on_move=self.state.move_track_to_position,
+                            on_download=self._on_row_download,
+                            on_play=self._on_row_play if can_play else None,
+                            on_play_next=self._on_row_play_next if can_play else None,
+                            on_add_to_queue=self._on_row_enqueue if can_play else None,
+                            on_add_to_playlist=self._on_row_add_to_playlist,
+                            download_busy=download_busy,
+                            download_done=(track.id in done_by_id),
+                            show_album=show_album,
+                        )
+                    )
             try:
                 lv.update()
             except Exception:
@@ -1627,6 +1642,58 @@ class PlaylistManagerUI:
             pass
 
     # ── EVENT HANDLERS ─────────────────────────────────────────────────
+
+    def _open_compact_track_menu(self, track: Track, e=None) -> None:
+        """Menú contextual (clic ⋮ o mantener pulsado) para filas compactas de Gestión."""
+        from ui.components.context_menu import ContextMenuAction, show_context_menu
+
+        has_pb = getattr(self, "player_bar", None) is not None
+        actions: list[ContextMenuAction] = []
+        if has_pb:
+            actions.extend([
+                ContextMenuAction(
+                    "Reproducir ahora",
+                    icon=PIcons.PLAY,
+                    on_click=lambda tr=track: self._on_row_play(tr),
+                ),
+                ContextMenuAction(
+                    "Reproducir siguiente",
+                    icon=PIcons.QUEUE,
+                    on_click=lambda tr=track: self._on_row_play_next(tr),
+                ),
+                ContextMenuAction(
+                    "Añadir a la cola",
+                    icon=PIcons.PLUS,
+                    on_click=lambda tr=track: self._on_row_enqueue(tr),
+                ),
+            ])
+        actions.extend([
+            ContextMenuAction(
+                "Añadir a playlist",
+                icon=PIcons.BOOKS,
+                on_click=lambda tr=track: self._on_row_add_to_playlist(tr),
+                divider_before=bool(actions),
+            ),
+            ContextMenuAction(
+                "Descargar pista",
+                icon=PIcons.DOWNLOAD_SIMPLE,
+                on_click=lambda tr=track: self._on_row_download(tr),
+            ),
+            ContextMenuAction(
+                "Deseleccionar" if getattr(track, "selected", True) else "Seleccionar",
+                icon=PIcons.CHECK,
+                on_click=lambda tr=track: self.state.toggle_track(tr),
+                divider_before=True,
+            ),
+        ])
+        pos = getattr(e, "global_position", None) if e is not None else None
+        show_context_menu(
+            self.page,
+            actions,
+            title=getattr(track, "name", "") or None,
+            x=getattr(pos, "x", None),
+            y=getattr(pos, "y", None),
+        )
 
     def _on_row_play(self, track: Track) -> None:
         """Reproduce una fila de Gestión desde disco o por streaming sin descargar."""

@@ -56,13 +56,23 @@ class MobileMiniPlayer(ft.Container):
             bgcolor=BORDER_MUTED,
             border_radius=RADIUS_NONE,
         )
+        from ui.player.bar_layout import VinylDisc
+
+        self._disc = VinylDisc(size=36, compact=True, left=14, top=3)
         self._thumb = ft.Container(
             width=MOBILE_MINI_THUMB_SZ,
             height=MOBILE_MINI_THUMB_SZ,
+            left=0,
+            top=0,
             border_radius=RADIUS_SHARP,
             bgcolor=SKELETON_DARK,
             clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
             content=_thumb_content_for("", box=MOBILE_MINI_THUMB_SZ, icon_size=18),
+        )
+        self._thumb_disc = ft.Stack(
+            width=MOBILE_MINI_THUMB_SZ + 12,
+            height=MOBILE_MINI_THUMB_SZ,
+            controls=[self._disc, self._thumb],
         )
         self._title_text = app_text(
             "",
@@ -84,9 +94,18 @@ class MobileMiniPlayer(ft.Container):
             PIcons.PLAY,
             icon_color=TEXT_PRIMARY,
             size=22,
-            tooltip=t("player.controls.play"),
+            tooltip=t("player.bar.play_pause"),
             on_click=self._on_play_pause,
-            width=MOBILE_TOUCH_TARGET,
+            width=44,
+            height=MOBILE_TOUCH_TARGET,
+        )
+        self._next_btn = app_icon_button(
+            PIcons.SKIP_FORWARD,
+            icon_color=TEXT_PRIMARY,
+            size=20,
+            tooltip=t("player.scene.next"),
+            on_click=self._on_next_track,
+            width=40,
             height=MOBILE_TOUCH_TARGET,
         )
 
@@ -97,7 +116,7 @@ class MobileMiniPlayer(ft.Container):
             on_click=self._on_open_now_playing,
             content=ft.Row(
                 controls=[
-                    self._thumb,
+                    self._thumb_disc,
                     ft.Column(
                         controls=[self._title_text, self._artist_text],
                         spacing=SPACE_0,
@@ -114,12 +133,8 @@ class MobileMiniPlayer(ft.Container):
         content_row = ft.Row(
             controls=[
                 body_tap,
-                ft.Container(
-                    content=self._play_btn,
-                    width=MOBILE_TOUCH_TARGET,
-                    height=MOBILE_TOUCH_TARGET,
-                    alignment=ft.Alignment.CENTER,
-                ),
+                self._play_btn,
+                self._next_btn,
             ],
             spacing=SPACE_0,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -154,9 +169,20 @@ class MobileMiniPlayer(ft.Container):
             self.sync_from_player()
 
     def _on_play_pause(self, _e=None) -> None:
+        from ui.components.widgets import haptic
+
+        haptic(self._page_ref, "light")
         pb = self._player_bar
         if pb is not None and hasattr(pb, "_on_play_pause_click"):
             pb._on_play_pause_click(None)
+
+    def _on_next_track(self, _e=None) -> None:
+        from ui.components.widgets import haptic
+
+        haptic(self._page_ref, "light")
+        pb = self._player_bar
+        if pb is not None and hasattr(pb, "_on_next_click"):
+            pb._on_next_click(None)
 
     def _on_open_now_playing(self, _e=None) -> None:
         pb = self._player_bar
@@ -175,6 +201,7 @@ class MobileMiniPlayer(ft.Container):
         queue = getattr(pb, "queue", None) if pb is not None else None
         item = getattr(queue, "current", None) if queue is not None else None
         if item is None:
+            self._disc.set_spinning(False)
             if self.visible:
                 self.visible = False
                 safe_update(self)
@@ -205,6 +232,7 @@ class MobileMiniPlayer(ft.Container):
             max(0.0, min(1.0, float(pos_ms) / float(dur_ms))) if dur_ms > 0 else 0.0
         )
         self.visible = True
+        self._disc.set_spinning(playing)
         safe_update(self)
 
     def dispose(self) -> None:

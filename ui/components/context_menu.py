@@ -444,7 +444,10 @@ def wrap_with_context_menu(
         )
 
     def _on_long_press(e=None) -> None:
+        from ui.components.widgets import haptic
+
         target_page = get_page() if get_page is not None else control_page(control)
+        haptic(target_page, "medium")
         pos = getattr(e, "global_position", None) if e is not None else None
         show_context_menu(
             target_page,
