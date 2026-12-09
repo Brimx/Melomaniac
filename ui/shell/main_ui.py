@@ -595,6 +595,14 @@ class PlaylistManagerUI:
             stack = getattr(self, "_module_stack", None)
             if pq is None or stack is None:
                 return
+            if getattr(self, "_mobile_shell", None) is not None:
+                if not stack.visible:
+                    stack.visible = True
+                    try:
+                        stack.update()
+                    except Exception:
+                        pass
+                return
             if effective_w is None:
                 from ui.components.widgets import sync_ui_scale_viewport
 
