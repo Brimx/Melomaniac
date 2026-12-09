@@ -2217,6 +2217,7 @@ class NowPlayingScene(ft.Container):
 
     def _on_fav_click(self, _e=None) -> None:
         from ui.components.widgets import haptic
+        from ui.mobile import is_compact
 
         haptic(self._page_ref, "light")
         cur = getattr(getattr(self.player_bar, "queue", None), "current", None)
@@ -2245,6 +2246,54 @@ class NowPlayingScene(ft.Container):
             open_metadata_editor(self._page_ref, tr, audio_path=src_path)
         except Exception:
             pass
+
+    def _show_similar_tracks(self, seed: PlayableTrack) -> None:
+        from ui.components.widgets import app_dialog, close_dialog, dialog_action, notify
+
+        async def _show() -> None:
+            try:
+                tracks = await self.player_bar.similar_tracks(seed)
+            except Exception:
+                tracks = []
+            if self.player_bar.queue.current is not seed:
+                return
+            if not tracks:
+                notify(self._page_ref, t("player.radio.empty"), kind="warn")
+                return
+
+            def _play(track) -> None:
+                close_dialog(self._page_ref, dlg)
+                self.player_bar.play_single_track(track)
+
+            rows = [
+                ft.Row(
+                    controls=[
+                        ft.Column([
+                            app_text(track.name, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+                            app_text(track.artist, color=TEXT_MUTED, max_lines=1,
+                                     overflow=ft.TextOverflow.ELLIPSIS),
+                        ], spacing=0, tight=True, expand=True),
+                        app_icon_button(
+                            PIcons.PLAY, tooltip=t("player.radio.play_result", name=track.name),
+                            on_click=lambda _e, item=track: _play(item),
+                        ),
+                        app_icon_button(
+                            PIcons.QUEUE, tooltip=t("player.radio.queue_result", name=track.name),
+                            on_click=lambda _e, item=track: self.player_bar.enqueue_track(item),
+                        ),
+                    ],
+                    spacing=SPACE_1,
+                )
+                for track in tracks
+            ]
+            dlg = app_dialog(
+                t("player.radio.similar"), ft.Column(rows, tight=True, spacing=SPACE_1),
+                [dialog_action(t("player.radio.close"), lambda _e: close_dialog(self._page_ref, dlg))],
+                icon=PIcons.SPARKLE, scrollable=True, page=self._page_ref,
+            )
+            self._page_ref.show_dialog(dlg)
+
+        self.player_bar._spawn_ui_task(_show())
 
     def _on_more_options_click(self, _e=None) -> None:
         from ui.components.widgets import haptic
@@ -2284,7 +2333,15 @@ class NowPlayingScene(ft.Container):
             _opt(PIcons.HEART, "Añadir o quitar de Favoritos", self._on_fav_click),
             _opt(PIcons.QUEUE, "Ver cola de reproducción", lambda: self.toggle_panel(_TAB_COLA)),
             _opt(PIcons.QUOTES, "Ver letra", lambda: self.toggle_panel(_TAB_LETRA)),
+            _opt(PIcons.BROADCAST, t("player.radio.start"), lambda: self.player_bar.start_radio(tr)),
+            _opt(PIcons.SPARKLE, t("player.radio.similar"), lambda: self._show_similar_tracks(cur)),
         ]
+        if is_compact(self._page_ref):
+            opts.append(_opt(
+                PIcons.ARROWS_CLOCKWISE,
+                t("player.radio.on" if self.player_bar.autoplay else "player.radio.off"),
+                self.player_bar.toggle_autoplay,
+            ))
         if is_local:
             opts.append(_opt(PIcons.PENCIL_SIMPLE, "Editar metadatos", self._on_edit_meta_click))
         sheet = ft.BottomSheet(

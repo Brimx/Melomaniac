@@ -480,7 +480,15 @@ class SearchView(ft.Container):
             )
         safe_update(self)
 
-    def _build_song_result_row(self, tr: Track, *, platform: str) -> ft.Container:
+    def _build_song_result_row(
+        self, tr: Track, *, platform: str, collection_index: int | None = None,
+    ) -> ft.Container:
+        def _play(_e=None) -> None:
+            if collection_index is None:
+                self._play_single_track(tr)
+            else:
+                self._play_detail_all(start_index=collection_index)
+
         thumb = _search_thumb(tr.img_url, box=44, icon_size=18)
         title_text = ft.Text(
             tr.name,
@@ -515,7 +523,12 @@ class SearchView(ft.Container):
                     ContextMenuAction(
                         t("search.menu.play"),
                         icon=PIcons.PLAY,
-                        on_click=lambda: self._play_single_track(tr),
+                        on_click=_play,
+                    ),
+                    ContextMenuAction(
+                        t("player.radio.start"),
+                        icon=PIcons.BROADCAST,
+                        on_click=lambda: self.player_bar.start_radio(tr),
                     ),
                     ContextMenuAction(
                         t("search.menu.play_next"),
@@ -552,7 +565,7 @@ class SearchView(ft.Container):
             size=16,
             icon_color=ACCENT,
             tooltip=t("search.btn.stream_tooltip"),
-            on_click=lambda _e: self._play_single_track(tr),
+            on_click=_play,
             width=30,
             height=30,
         )
@@ -581,7 +594,7 @@ class SearchView(ft.Container):
             border_radius=RADIUS_SHARP,
             padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_2),
             ink=True,
-            on_click=lambda _e: self._play_single_track(tr),
+            on_click=_play,
             content=wrap_with_context_menu(
                 row_inner,
                 _ctx_actions,
@@ -643,8 +656,8 @@ class SearchView(ft.Container):
             title=title,
         )
         self._detail_lv.controls = [
-            self._build_song_result_row(tr, platform=platform)
-            for tr in tracks
+            self._build_song_result_row(tr, platform=platform, collection_index=index)
+            for index, tr in enumerate(tracks)
         ]
         self._results_stack.visible = False
         self._detail_box.visible = True
@@ -656,22 +669,14 @@ class SearchView(ft.Container):
         pb = self.player_bar
         if pb is None:
             return
-        if hasattr(pb, "play_remote_track"):
-            async def _run() -> None:
-                notify(self._page_ref, t("search.notify.resolving_audio", name=tr.name))
-                await pb.play_remote_track(tr)
+        pb.play_single_track(tr)
 
-            try:
-                self._page_ref.run_task(_run)
-            except Exception:
-                spawn_task(_run())
-
-    def _play_detail_all(self) -> None:
+    def _play_detail_all(self, *, start_index: int = 0) -> None:
         pb = self.player_bar
         if pb is None or not self._detail_tracks:
             return
         if hasattr(pb, "play_tracks"):
-            n = pb.play_tracks(list(self._detail_tracks), start_index=0, include_remote=True)
+            n = pb.play_tracks(list(self._detail_tracks), start_index=start_index, include_remote=True)
             if n:
                 notify(self._page_ref, tn("search.notify.playing_one", "search.notify.playing_other", n))
 

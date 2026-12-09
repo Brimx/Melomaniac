@@ -29,6 +29,7 @@ _KEY_VOLUME = "volume"
 _KEY_MUTE = "mute"
 _KEY_SHUFFLE = "shuffle"
 _KEY_REPEAT = "repeat"
+_KEY_AUTOPLAY = "autoplay"
 _KEY_DOWNLOAD_FORMAT = "download_format"
 _KEY_DOWNLOAD_SKIP_EXISTING = "download_skip_existing"
 _KEY_COVERS_ONLINE = "covers_online"
@@ -491,6 +492,14 @@ def get_onboarding_done() -> bool:
 def set_onboarding_done(done: bool = True) -> None:
     """Persiste que la bienvenida ya se mostró."""
     _set_bool(_KEY_ONBOARDING_DONE, done)
+
+
+def get_autoplay() -> bool:
+    return _get_bool(_KEY_AUTOPLAY, False)
+
+
+def set_autoplay(enabled: bool) -> None:
+    _set_bool(_KEY_AUTOPLAY, enabled)
 
 
 def get_repeat() -> str:

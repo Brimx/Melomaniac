@@ -4,6 +4,7 @@
 
 ## Unreleased
 
+- **Player (4.14):** optional autoplay at the end of the queue, track radio and on-demand similar songs. Recommendations use matching local audio when available.
 - **Manage:** four-digit track positions fit in the number column.
 - **Linux AppImage:** bundle GStreamer and libmpv, keep the system graphics libraries, and check offline startup on a clean Ubuntu 22.04 container before publishing.
 - **Native Linux packages:** license metadata now declares `GPL-3.0-only` instead of `MIT`.

@@ -16,7 +16,8 @@ import asyncio
 import os
 import threading
 import time
-from dataclasses import replace
+from collections import deque
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Callable
 
@@ -34,7 +35,9 @@ from core.playback import (
     build_stream_playable_track,
     build_playable_for_track,
 )
+from core.radio import select_radio_tracks
 from engine.download_search import invalidate_stream_cache, resolve_stream_info
+from services.radio import get_radio_candidates
 from services.mpris_service import MPRISService
 from services import settings_store
 from ui.theme.fonts import (
@@ -117,6 +120,15 @@ def _resolve_pos_log_path() -> str | None:
     return raw
 
 
+@dataclass
+class _RadioRequest:
+    anchor: Track
+    seed: PlayableTrack
+    explicit: bool = False
+    advance: bool = False
+    candidates: list[Track] | None = None
+
+
 class PlayerBar(ft.Container):
     """Barra inferior global del reproductor y dueño del servicio ``Audio``."""
 
@@ -175,6 +187,13 @@ class PlayerBar(ft.Container):
         self._volume: float = max(0.0, min(1.0, init_vol))
         self._muted: bool = init_mute
         self.queue = PlayQueue(shuffle=init_shuf, smart_shuffle=init_smart_shuf, repeat=init_rep)
+        self.autoplay = settings_store.get_autoplay()
+        self._radio_request: _RadioRequest | None = None
+        self._radio_seed: Track | None = None
+        self._last_radio_seed: PlayableTrack | None = None
+        self._recent_radio_tracks: deque[Track] = deque(maxlen=50)
+        self._radio_started_at: float | None = None
+        self._radio_listened_s = 0.0
         self._ab_a_ms: int | None = None
         self._ab_b_ms: int | None = None
 
@@ -599,6 +618,191 @@ class PlayerBar(ft.Container):
 
     # ── API pública de reproducción y cola ─────────────────────────────
 
+    def play_single_track(self, track: Track) -> None:
+        if self.autoplay:
+            self.play_tracks([track])
+        elif track.source_path and os.path.isfile(track.source_path):
+            self.play_file(track.source_path, track)
+        else:
+            self._spawn_ui_task(self.play_remote_track(track))
+
+    def start_radio(self, track: Track) -> None:
+        current = self.queue.current
+        seed = current if current is not None and current.track is track else None
+        if seed is None:
+            seed = build_playable_for_track(
+                track, include_remote=settings_store.get_stream_without_download(),
+            )
+        if seed is None:
+            notify(self._page_ref, t("player.bar.track_unavailable"), kind="warn")
+            return
+        self._reset_radio_context()
+        self._radio_seed = seed.track
+        self.queue.set_tracks([seed])
+        self._load_and_play_current()
+
+    def _reset_radio_context(self) -> None:
+        self._radio_request = None
+        self._radio_seed = None
+        self._last_radio_seed = None
+
+    def _radio_track_started(self, item: PlayableTrack) -> None:
+        if not self._recent_radio_tracks or self._recent_radio_tracks[-1] is not item.track:
+            self._recent_radio_tracks.append(item.track)
+        self._radio_started_at = time.monotonic()
+        self._radio_listened_s = 0.0
+        if self._radio_request is not None and (
+            self._radio_request.anchor is not item.track or self._radio_request.advance
+        ):
+            self._radio_request = None
+        explicit = self._radio_seed is item.track
+        self._radio_seed = None
+        if explicit:
+            self._request_radio(item, explicit=True)
+        else:
+            self._prepare_autoplay()
+
+    def _radio_listen_pause(self) -> None:
+        if self._radio_started_at is not None:
+            self._radio_listened_s += time.monotonic() - self._radio_started_at
+            self._radio_started_at = None
+
+    def _radio_pending_at_end(self) -> bool:
+        request = self._radio_request
+        current = self.queue.current
+        return bool(
+            request is not None and request.explicit and current is not None
+            and request.anchor is current.track and not self.queue.has_next()
+        )
+
+    def _can_autoplay(self) -> bool:
+        return (
+            self.autoplay
+            and self.queue.repeat is RepeatMode.OFF
+            and self.queue.current is not None
+            and not self.queue.has_next()
+        )
+
+    def _prepare_autoplay(self) -> None:
+        if self._can_autoplay() and self._audio_state is fta.AudioState.PLAYING:
+            self._request_radio(self.queue.current)
+
+    def _request_radio(
+        self, seed: PlayableTrack, *, explicit: bool = False, advance: bool = False,
+    ) -> None:
+        current = self.queue.current
+        if current is None:
+            return
+        request = self._radio_request
+        if (
+            request is not None
+            and request.anchor is current.track
+            and (request.seed.track is seed.track or request.explicit)
+        ):
+            request.advance |= advance
+            if request.candidates is not None and request.advance:
+                self._apply_radio(request)
+            return
+        request = _RadioRequest(current.track, seed, explicit, advance)
+        self._radio_request = request
+        self._spawn_ui_task(self._fetch_radio(request))
+
+    async def similar_tracks(self, item: PlayableTrack) -> list[Track]:
+        request = self._radio_request
+        if request is not None and request.seed.track is item.track and request.candidates is not None:
+            candidates = request.candidates
+        else:
+            candidates = await asyncio.to_thread(
+                get_radio_candidates, item.track, webpage_url=item.webpage_url,
+            )
+        if not settings_store.get_stream_without_download():
+            candidates = [track for track in candidates if track.source_path]
+        return select_radio_tracks(candidates, seed=item.track, limit=5)
+
+    async def _fetch_radio(self, request: _RadioRequest) -> None:
+        try:
+            request.candidates = await asyncio.to_thread(
+                get_radio_candidates, request.seed.track,
+                webpage_url=request.seed.webpage_url, radio=request.explicit,
+            )
+        except Exception as exc:
+            self._log(f"[RADIO] {type(exc).__name__}")
+            request.candidates = []
+        if request.explicit or request.advance:
+            self._apply_radio(request)
+        elif self._radio_request is request and self._can_autoplay():
+            next_tracks = self._radio_batch(request, 1)
+            if next_tracks and not next_tracks[0].source_path:
+                try:
+                    await asyncio.to_thread(resolve_stream_info, next_tracks[0])
+                except Exception as exc:
+                    self._log(f"[RADIO] {type(exc).__name__}")
+
+    def _radio_batch(self, request: _RadioRequest, limit: int) -> list[Track]:
+        candidates = request.candidates or []
+        if not settings_store.get_stream_without_download():
+            candidates = [track for track in candidates if track.source_path]
+        ordered = self.queue.ordered_tracks()
+        return select_radio_tracks(
+            candidates,
+            seed=request.seed.track,
+            excluded=[*(item.track for item in ordered), *self._recent_radio_tracks],
+            previous=ordered[-1].track if ordered else None,
+            limit=limit,
+        )
+
+    def _apply_radio(self, request: _RadioRequest) -> None:
+        current = self.queue.current
+        if (
+            self._disposed or self._radio_request is not request
+            or current is None or current.track is not request.anchor
+        ):
+            return
+        if not request.explicit and not self._can_autoplay():
+            if request.advance:
+                self._advance_after_finish()
+            return
+        self._radio_request = None
+        include_remote = settings_store.get_stream_without_download()
+        tracks = self._radio_batch(request, 15 if request.explicit else 12)
+        added = False
+        for track in tracks:
+            item = build_playable_for_track(track, include_remote=include_remote, probe_file=False)
+            if item is not None:
+                self.queue.enqueue(item)
+                added = True
+        if request.explicit and not added:
+            notify(self._page_ref, t("player.radio.empty"), kind="warn")
+        if request.advance:
+            self._advance_after_finish()
+        elif added:
+            self._sync_ui()
+            self._notify_listeners()
+            self._schedule_stream_prefetch()
+
+    def _advance_after_finish(self) -> None:
+        if self.queue.next() is not None:
+            self._load_and_play_current()
+        else:
+            self._stop_playback()
+
+    def _finish_with_autoplay(self, seed: PlayableTrack) -> None:
+        self._audio_state = fta.AudioState.COMPLETED
+        self._stop_ticker()
+        self._request_radio(seed, advance=True)
+        self._sync_ui()
+
+    def toggle_autoplay(self, _e=None) -> None:
+        self.autoplay = not self.autoplay
+        settings_store.set_autoplay(self.autoplay)
+        request = self._radio_request
+        if not self.autoplay and request is not None and not request.explicit:
+            self._radio_request = None
+            if request.advance:
+                self._advance_after_finish()
+        self._prepare_autoplay()
+        self._sync_ui()
+
     def play_playable(self, playable: PlayableTrack, *, enqueue_first: bool = True) -> None:
         if enqueue_first:
             self.queue.enqueue(playable, play_now=True)
@@ -631,6 +835,7 @@ class PlayerBar(ft.Container):
         if not bool(getattr(settings_store, "get_stream_without_download", lambda: True)()):
             notify(self._page_ref, t("player.bar.stream_disabled_warn"), kind="warn")
             return False
+        self._reset_radio_context()
         self._stream_req_seq += 1
         req_seq = self._stream_req_seq
         info = await asyncio.to_thread(resolve_stream_info, track)
@@ -684,6 +889,7 @@ class PlayerBar(ft.Container):
         if not playables:
             notify(self._page_ref, t("player.bar.no_playable_local_files"), kind="error")
             return 0
+        self._reset_radio_context()
         self.queue.set_tracks(playables, start_index=start_index)
         self._load_and_play_current()
         return len(playables)
@@ -718,6 +924,7 @@ class PlayerBar(ft.Container):
         if not playables:
             notify(self._page_ref, t("player.bar.no_playable_tracks"), kind="error")
             return 0
+        self._reset_radio_context()
         self.queue.set_tracks(playables, start_index=start_pos)
         self._load_and_play_current()
         return len(playables)
@@ -762,6 +969,8 @@ class PlayerBar(ft.Container):
     def select_queue_index(self, queue_pos: int) -> None:
         target = self.queue.select(queue_pos)
         if target is not None:
+            self._radio_request = None
+            self._radio_seed = None
             self._load_and_play_current()
 
     def remove_queue_index(self, queue_pos: int) -> None:
@@ -943,6 +1152,7 @@ class PlayerBar(ft.Container):
         self._notify_mpris_playing(nxt)
         self._persist_playback_state()
         self._schedule_stream_prefetch()
+        self._radio_track_started(nxt)
         return True
 
     @staticmethod
@@ -1413,8 +1623,11 @@ class PlayerBar(ft.Container):
         self._notify_mpris_playing(cur)
         self._persist_playback_state()
         self._schedule_stream_prefetch()
+        self._radio_track_started(cur)
 
     def _stop_playback(self) -> None:
+        self._reset_radio_context()
+        self._radio_listen_pause()
         self._cancel_fade()
         self._cancel_stream_prefetch()
         self._pending_seek_ms = None
@@ -1484,6 +1697,7 @@ class PlayerBar(ft.Container):
             return
         fade_s = int(getattr(settings_store, "get_fade_seconds", lambda: 0)() or 0)
         if self._audio_state == fta.AudioState.PLAYING:
+            self._radio_listen_pause()
             self._cancel_fade()
             self._audio_state = fta.AudioState.PAUSED
             self._expected_playing_stream = None
@@ -1505,6 +1719,7 @@ class PlayerBar(ft.Container):
                 return
             self._cancel_fade()
             self._audio_state = fta.AudioState.PLAYING
+            self._radio_started_at = time.monotonic()
             self._expected_playing_stream = cur if cur.is_stream else None
             audio = self.audio
             use_fade = fade_s > 0 and audio is not None and not self._muted and self._volume > 0.0
@@ -1577,6 +1792,20 @@ class PlayerBar(ft.Container):
     def _on_next_click(self, _e=None) -> None:
         if not self.queue.order:
             return
+        cur = self.queue.current
+        self._radio_listen_pause()
+        if cur is not None and self._radio_listened_s >= 30:
+            self._last_radio_seed = cur
+        seed = None
+        if self._radio_pending_at_end():
+            seed = cur
+        elif self._can_autoplay():
+            seed = self._last_radio_seed
+        if seed is not None:
+            if self._audio_state is fta.AudioState.PLAYING:
+                self._call_audio("pause")
+            self._finish_with_autoplay(seed)
+            return
         fade_s = int(getattr(settings_store, "get_fade_seconds", lambda: 0)() or 0)
         if (
             fade_s > 0
@@ -1611,7 +1840,13 @@ class PlayerBar(ft.Container):
             setter(mode.name.lower())
         self._sync_ui()
         self._notify_listeners()
+        request = self._radio_request
+        if mode is not RepeatMode.OFF and request is not None and not request.explicit:
+            self._radio_request = None
+            if request.advance:
+                self._advance_after_finish()
         self._schedule_stream_prefetch()
+        self._prepare_autoplay()
 
     def clear_ab_repeat(self) -> None:
         """Limpia los marcadores A-B activos."""
@@ -1874,6 +2109,11 @@ class PlayerBar(ft.Container):
                 )
                 return
         self._audio_state = state
+        if state is fta.AudioState.PLAYING:
+            if self._radio_started_at is None:
+                self._radio_started_at = time.monotonic()
+        else:
+            self._radio_listen_pause()
         self._notify_mpris()
         if state == fta.AudioState.COMPLETED:
             self._expected_playing_stream = None
@@ -1885,11 +2125,13 @@ class PlayerBar(ft.Container):
                 self._ensure_ticker()
                 self._sync_ui()
                 return
-            nxt = self.queue.next()
-            if nxt is not None:
-                self._load_and_play_current()
+            current = self.queue.current
+            if current is not None:
+                self._last_radio_seed = current
+            if current is not None and (self._can_autoplay() or self._radio_pending_at_end()):
+                self._finish_with_autoplay(current)
             else:
-                self._stop_playback()
+                self._advance_after_finish()
             return
 
         if state == fta.AudioState.PLAYING:
@@ -2088,7 +2330,9 @@ class PlayerBar(ft.Container):
                     and self._duration_ms > (fade_s * 1000 + 500)
                     and self._position_ms >= self._duration_ms - (fade_s * 1000)
                 ):
+                    outgoing = self.queue.current
                     if self._begin_crossfade_to_next(fade_s):
+                        self._last_radio_seed = outgoing
                         continue
         except asyncio.CancelledError:
             return
@@ -2376,6 +2620,13 @@ class PlayerBar(ft.Container):
                 fill=False,
             )
             self._repeat_btn.tooltip = t("player.bar.repeat_off")
+        if hasattr(self, "_autoplay_btn"):
+            from ui.mobile import is_compact
+
+            self._autoplay_btn.visible = not is_compact(self._page_ref)
+            set_icon_button_state(self._autoplay_btn, color=ACCENT if self.autoplay else TEXT_MUTED)
+            self._autoplay_btn.icon_text.font_family = FONT_TEXT
+            self._autoplay_btn.tooltip = t("player.radio.on" if self.autoplay else "player.radio.off")
         if hasattr(self, "_repeat_dot"):
             self._repeat_dot.visible = self.queue.repeat != RepeatMode.OFF
 

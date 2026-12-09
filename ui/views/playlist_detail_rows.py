@@ -140,6 +140,13 @@ def build_track_context_actions(
                 disabled=view.app_state is None,
             ),
         ])
+    player = getattr(view, "player_bar", None)
+    if player is not None:
+        actions.append(ContextMenuAction(
+            t("player.radio.start"),
+            icon=PIcons.BROADCAST,
+            on_click=lambda: player.start_radio(track),
+        ))
     if hasattr(view, "_add_track_to_playlist"):
         actions.append(
             ContextMenuAction(

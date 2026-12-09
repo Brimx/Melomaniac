@@ -36,6 +36,7 @@ class PlayableTrack:
     resolved_at: float = 0.0
     expires_at: float = 0.0
     is_pending: bool = False
+    webpage_url: str = ""
 
     def is_stream_expired(self, *, now: float | None = None, margin_s: float = 120.0) -> bool:
         """Indica si una URL de streaming caducó, está por caducar o aún no se resolvió."""
@@ -571,4 +572,5 @@ def build_stream_playable_track(
         is_stream=True,
         resolved_at=resolved_at,
         expires_at=expires_at,
+        webpage_url=str(meta.get("webpage_url") or ""),
     )

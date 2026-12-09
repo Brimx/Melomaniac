@@ -707,6 +707,15 @@ def _build_transport_and_progress_section(bar, *, default_track_width: float = 2
         height=30,
         controls=[bar._repeat_btn, bar._repeat_dot],
     )
+    bar._autoplay_btn = app_icon_button(
+        glyph="∞",
+        size=16,
+        icon_color=TEXT_MUTED,
+        tooltip=t("player.radio.off"),
+        on_click=bar.toggle_autoplay,
+        width=28,
+        height=28,
+    )
     bar._transport_row = ft.Row(
         controls=[
             bar._shuffle_btn,
@@ -714,6 +723,7 @@ def _build_transport_and_progress_section(bar, *, default_track_width: float = 2
             bar._play_btn,
             bar._next_btn,
             repeat_slot,
+            bar._autoplay_btn,
         ],
         spacing=SPACE_1,
         vertical_alignment=ft.CrossAxisAlignment.CENTER,

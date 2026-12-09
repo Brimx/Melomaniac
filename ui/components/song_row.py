@@ -245,6 +245,7 @@ class SongRow(ft.Container):
         download_done: bool = False,
         on_play: Callable[[Track], Any] | None = None,
         on_play_next: Callable[[Track], Any] | None = None,
+        on_start_radio: Callable[[Track], Any] | None = None,
         on_add_to_queue: Callable[[Track], Any] | None = None,
         on_add_to_playlist: Callable[[Track], Any] | None = None,
         on_open_external: Callable[[Track], Any] | None = None,
@@ -275,6 +276,7 @@ class SongRow(ft.Container):
         self._on_download = on_download
         self._on_play = on_play
         self._on_play_next = on_play_next
+        self._on_start_radio = on_start_radio
         self._on_add_to_queue = on_add_to_queue
         self._on_add_to_playlist = on_add_to_playlist
         self._on_open_external = on_open_external
@@ -530,6 +532,12 @@ class SongRow(ft.Container):
                     on_click=lambda: self._on_play(tr),
                 )
             )
+        if self._on_start_radio is not None:
+            actions.append(ContextMenuAction(
+                t("player.radio.start"),
+                icon=PIcons.BROADCAST,
+                on_click=lambda: self._on_start_radio(tr),
+            ))
         if self._on_play_next is not None:
             actions.append(
                 ContextMenuAction(

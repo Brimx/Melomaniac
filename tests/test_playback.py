@@ -626,6 +626,90 @@ class TestPlayerBarLifecycleAndEdgeCases(unittest.IsolatedAsyncioTestCase):
             )
         return items
 
+    def test_autoplay_preserves_collection_and_respects_repeat(self) -> None:
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        import flet_audio as fta
+
+        bar, _ = self._make_bar()
+        first, last, local = self._make_files(3)
+        bar.autoplay = True
+        bar.queue.set_tracks([first, last])
+        complete = SimpleNamespace(state=fta.AudioState.COMPLETED)
+        with patch.object(bar, "_load_and_play_current"), patch.object(
+            bar, "_spawn_ui_task", side_effect=lambda coro: coro.close(),
+        ):
+            bar._radio_track_started(first)
+            self.assertIsNone(bar._radio_request)
+            bar._on_state_change(complete)
+            self.assertIs(bar.queue.current, last)
+
+            bar._audio_state = fta.AudioState.PLAYING
+            for mode in (RepeatMode.ONE, RepeatMode.ALL):
+                bar.queue.repeat = mode
+                bar._radio_track_started(last)
+                self.assertIsNone(bar._radio_request)
+
+            bar.queue.repeat = RepeatMode.OFF
+            bar._radio_track_started(last)
+            request = bar._radio_request
+            request.candidates = [local.track]
+            self.assertEqual(bar.queue.ordered_tracks(), [first, last])
+            bar._on_state_change(complete)
+
+        self.assertEqual(bar.queue.current.path, local.path)
+        self.assertFalse(bar.queue.current.is_stream)
+        self.assertIsNone(bar._radio_request)
+
+    def test_explicit_radio_replaces_queue_and_survives_seed_end_with_autoplay_off(self) -> None:
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        import flet_audio as fta
+
+        bar, _ = self._make_bar()
+        old, seed, suggestion = self._make_files(3)
+        self.assertFalse(bar.autoplay)
+        bar.queue.set_tracks([old, seed])
+        with patch.object(bar, "_load_and_play_current"), patch.object(
+            bar, "_spawn_ui_task", side_effect=lambda coro: coro.close(),
+        ):
+            bar.start_radio(seed.track)
+            self.assertEqual([item.track for item in bar.queue.ordered_tracks()], [seed.track])
+            bar._radio_track_started(bar.queue.current)
+            request = bar._radio_request
+            self.assertTrue(request.explicit)
+            bar._on_state_change(SimpleNamespace(state=fta.AudioState.COMPLETED))
+            self.assertTrue(request.advance)
+            request.candidates = [suggestion.track]
+            bar._apply_radio(request)
+
+        self.assertEqual(bar.queue.current.path, suggestion.path)
+
+    def test_early_skip_uses_previous_seed_and_discards_old_response(self) -> None:
+        from unittest.mock import patch
+
+        import flet_audio as fta
+
+        bar, _ = self._make_bar()
+        previous, current, replacement = self._make_files(3)
+        bar.autoplay = True
+        bar.queue.set_tracks([previous, current], start_index=1)
+        bar._audio_state = fta.AudioState.PLAYING
+        with patch.object(bar, "_load_and_play_current"), patch.object(
+            bar, "_spawn_ui_task", side_effect=lambda coro: coro.close(),
+        ):
+            bar._radio_track_started(current)
+            stale = bar._radio_request
+            bar._last_radio_seed = previous
+            bar._position_ms = 90_000  # Seek does not count as listening time.
+            bar._on_next_click()
+            self.assertIs(bar._radio_request.seed, previous)
+            stale.candidates = [replacement.track]
+            bar._apply_radio(stale)
+            self.assertEqual(bar.queue.ordered_tracks(), [previous, current])
+
     async def test_cancel_crossfade_pauses_outgoing_and_stop_releases_both(self) -> None:
         bar, calls = self._make_bar()
         items = self._make_files(2)

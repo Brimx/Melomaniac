@@ -4,6 +4,7 @@
 
 ## Sin publicar
 
+- **Reproductor (4.14):** autoplay opcional al final de la cola, radio desde una pista y canciones similares bajo demanda. Las recomendaciones reproducen la copia local si existe.
 - **Gestión:** las posiciones de cuatro dígitos caben en la columna `#`.
 - **AppImage de Linux:** incluye GStreamer y libmpv, preserva las bibliotecas gráficas del sistema y comprueba el arranque sin red en un contenedor limpio de Ubuntu 22.04 antes de publicar.
 - **Paquetes nativos de Linux:** el metadato de licencia declara `GPL-3.0-only` en lugar de `MIT`.

@@ -755,6 +755,31 @@ class TestContextMenus(unittest.TestCase):
     def test_context_menus_and_detail_features_in_subprocess(self) -> None:
         _run_in_subprocess(_SUBPROC_TESTS)
 
+    def test_radio_action_and_album_play_context(self) -> None:
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+
+        from core.i18n import t
+        from core.models import Track
+        from ui.components.song_row import SongRow
+        from ui.views.search_view import SearchView
+
+        track = Track("id", "Song", "Artist", "Album", "3:00", "", "YouTube Music")
+        radio = Mock()
+        row = SongRow(track, 1, on_toggle=Mock(), on_start_radio=radio)
+        action = next(item for item in row.context_actions() if item.label == t("player.radio.start"))
+        action.on_click()
+        radio.assert_called_once_with(track)
+
+        view = SearchView(SimpleNamespace(width=390), None, player_bar=Mock())
+        with patch.object(view, "_play_detail_all") as play_album, patch.object(
+            view, "_play_single_track",
+        ) as play_single:
+            view._build_song_result_row(track, platform=track.platform, collection_index=0).on_click(None)
+            view._build_song_result_row(track, platform=track.platform).on_click(None)
+        play_album.assert_called_once_with(start_index=0)
+        play_single.assert_called_once_with(track)
+
     def test_owned_ui_files_follow_token_and_animation_rules(self) -> None:
         root = Path(__file__).resolve().parent.parent
         owned = [

@@ -1051,9 +1051,9 @@ class HomeView(ft.Container):
                 source_url=str(entry.get("source_url") or ""),
             )
             if src and os.path.isfile(src):
-                pb.play_file(src, tr)
-            elif hasattr(pb, "play_tracks"):
-                pb.play_tracks([tr], start_index=0)
+                pb.play_single_track(tr)
+            else:
+                pb.play_tracks([tr])
 
         return ft.Container(
             width=_RECENT_CARD_W,

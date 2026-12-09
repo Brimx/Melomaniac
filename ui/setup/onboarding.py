@@ -126,6 +126,8 @@ def _step_player(view: "OnboardingView") -> list[ft.Control]:
                  t("setup.onboarding.player.scene_desc")),
         _feature(PIcons.WAVEFORM, t("setup.onboarding.player.streaming_title"),
                  t("setup.onboarding.player.streaming_desc")),
+        _feature(PIcons.BROADCAST, t("setup.onboarding.player.radio_title"),
+                 t("setup.onboarding.player.radio_desc")),
         _feature(PIcons.MUSIC_NOTES, t("setup.onboarding.player.lyrics_title"),
                  t("setup.onboarding.player.lyrics_desc")),
     ]

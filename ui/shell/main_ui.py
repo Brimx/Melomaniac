@@ -1600,6 +1600,7 @@ class PlaylistManagerUI:
                             on_download=self._on_row_download,
                             on_play=self._on_row_play if can_play else None,
                             on_play_next=self._on_row_play_next if can_play else None,
+                            on_start_radio=self.player_bar.start_radio if has_pb else None,
                             on_add_to_queue=self._on_row_enqueue if can_play else None,
                             on_add_to_playlist=self._on_row_add_to_playlist,
                             download_busy=download_busy,
@@ -1657,6 +1658,11 @@ class PlaylistManagerUI:
                     on_click=lambda tr=track: self._on_row_play(tr),
                 ),
                 ContextMenuAction(
+                    t("player.radio.start"),
+                    icon=PIcons.BROADCAST,
+                    on_click=lambda: self.player_bar.start_radio(track),
+                ),
+                ContextMenuAction(
                     "Reproducir siguiente",
                     icon=PIcons.QUEUE,
                     on_click=lambda tr=track: self._on_row_play_next(tr),
@@ -1699,6 +1705,9 @@ class PlaylistManagerUI:
         """Reproduce una fila de Gestión desde disco o por streaming sin descargar."""
         pb = getattr(self, "player_bar", None)
         if pb is None:
+            return
+        if pb.autoplay:
+            pb.play_single_track(track)
             return
         if track.source_path and os.path.isfile(track.source_path):
             pb.play_file(track.source_path, track)
