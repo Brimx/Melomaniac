@@ -37,6 +37,7 @@ from ui.components.widgets import (
     kicker,
     notify,
     organize_dropdown,
+    safe_update,
     section_label,
     show_dialog,
     spawn_task,
@@ -356,8 +357,17 @@ class LibraryView(ft.Container):
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             )
 
+        from ui.components.widgets import seigaiha_decoration
+
+        header_box = ft.Container(
+            bgcolor=BG_PANEL,
+            image=seigaiha_decoration(opacity=0.06),
+            border_radius=RADIUS_SHARP,
+            padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_2),
+            content=header_row,
+        )
         body = ft.Column(controls=[
-            header_row,
+            header_box,
             self._platform_row,
             self._lib_bar,
             self._local_legend,

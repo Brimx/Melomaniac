@@ -364,6 +364,7 @@ def show_context_menu(
             spread_radius=1,
             color=ft.Colors.with_opacity(0.65, BG_DEEP),
         ),
+        on_click=lambda _e: None,
         content=ft.Column(controls=card_controls, spacing=SPACE_0, tight=True),
     )
 
@@ -381,7 +382,15 @@ def show_context_menu(
         top = max(8.0, min(float(y), max(8.0, page_h - est_h - 8.0)))
         positioned: ft.Control = ft.Container(content=menu_card, left=left, top=top)
     else:
-        positioned = ft.Container(content=menu_card, expand=True, alignment=ft.Alignment.CENTER)
+        positioned = ft.Container(
+            content=menu_card,
+            left=0,
+            right=0,
+            top=0,
+            bottom=0,
+            alignment=ft.Alignment.CENTER,
+            on_click=_dismiss,
+        )
 
     overlay_ctrl = ft.Stack(controls=[backdrop, positioned], expand=True)
     overlay_ctrl.dismiss = _dismiss  # type: ignore[attr-defined]

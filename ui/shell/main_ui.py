@@ -1587,8 +1587,8 @@ class PlaylistManagerUI:
                     lv.controls.append(
                         CompactTrackRow(
                             track,
-                            on_tap=self._on_row_play if can_play else self.state.toggle_track,
-                            on_toggle=self.state.toggle_track,
+                            on_tap=lambda tr: self.state.toggle_track(tr.id),
+                            on_toggle=lambda tr: self.state.toggle_track(tr.id),
                             on_menu=self._open_compact_track_menu,
                         )
                     )
@@ -1683,12 +1683,12 @@ class PlaylistManagerUI:
             ContextMenuAction(
                 "Descargar pista",
                 icon=PIcons.DOWNLOAD_SIMPLE,
-                on_click=lambda tr=track: self._on_row_download(tr),
+                on_click=lambda tr=track: self._on_row_download(tr.id),
             ),
             ContextMenuAction(
                 "Deseleccionar" if getattr(track, "selected", True) else "Seleccionar",
                 icon=PIcons.CHECK,
-                on_click=lambda tr=track: self.state.toggle_track(tr),
+                on_click=lambda tr=track: self.state.toggle_track(tr.id),
                 divider_before=True,
             ),
         ])

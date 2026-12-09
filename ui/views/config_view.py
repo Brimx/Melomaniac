@@ -13,12 +13,13 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import sys
 from pathlib import Path
 from typing import Any, Callable
 
 import flet as ft
 
-from core.config import PLATFORM_ORDER, REPO_URL
+from core.config import APP_VERSION, PLATFORM_ORDER, REPO_URL
 from core.i18n import t, tn
 from services import browser_session, desktop_integration, settings_store, update_checker, update_flow
 from services.authentication import (
@@ -65,6 +66,7 @@ from ui.theme.tokens import (
     SPACE_1,
     SPACE_2,
     SPACE_3,
+    SPACE_4,
     SPACE_5,
     SUCCESS,
     TEXT_MUTED,

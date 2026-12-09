@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from core.i18n import SUPPORTED_LANGUAGES, normalize_language
-from services.authentication import SETTINGS_JSON, ensure_config_dir
+from services.authentication import CONFIG_DIR, SETTINGS_JSON, ensure_config_dir
 
 logger = logging.getLogger(__name__)
 

@@ -65,6 +65,7 @@ from ui.components.widgets import (
     kicker,
     notify,
     organize_dropdown,
+    safe_update,
     section_label,
     set_button_text,
     status_banner,

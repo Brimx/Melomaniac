@@ -692,10 +692,19 @@ class NowPlayingScene(ft.Container):
         from ui.mobile import is_compact as _is_compact_scene
 
         _scene_compact = _is_compact_scene(page)
+        cover_slot: ft.Control = (
+            ft.Container(
+                expand=True,
+                alignment=ft.Alignment.CENTER,
+                padding=ft.Padding.only(top=36),
+                content=self._sleeve_scale_wrap,
+            )
+            if _scene_compact
+            else self._sleeve_scale_wrap
+        )
         left_controls: list[ft.Control] = [
-            ft.Container(height=SPACE_3) if _scene_compact else ft.Container(height=0),
-            self._sleeve_scale_wrap,
-            ft.Container(height=SPACE_5 if _scene_compact else SPACE_4),
+            cover_slot,
+            ft.Container(height=SPACE_3 if _scene_compact else SPACE_4),
             meta_and_actions,
             ft.Container(height=SPACE_3),
             ft.Row(
@@ -722,11 +731,13 @@ class NowPlayingScene(ft.Container):
         left_col = ft.Container(
             width=_LEFT_COL_W,
             max_width=_LEFT_COL_W,
+            expand=True if _scene_compact else None,
             alignment=ft.Alignment.BOTTOM_CENTER if _scene_compact else ft.Alignment.CENTER,
             content=ft.Column(
                 controls=left_controls,
                 spacing=SPACE_1,
-                tight=True,
+                tight=not _scene_compact,
+                expand=True if _scene_compact else None,
                 horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
             ),
         )
@@ -910,18 +921,26 @@ class NowPlayingScene(ft.Container):
             _TAB_COLA, PIcons.QUEUE, t("player.tabs.queue")
         )
         self._scene_cava = None
+        self._scene_cava_task: asyncio.Task | None = None
+        self._scene_cava_seq: int = 0
         if _scene_compact:
             try:
                 from ui.player.bar_layout import BarCavaVisualizer
 
-                self._scene_cava = BarCavaVisualizer(
-                    height=26,
-                    mirror=True,
-                    bar_count=16,
-                )
+                cava = BarCavaVisualizer(mirror=True)
+                cava.set_width(120)
+                cava.set_resting(active=True)
+                self._scene_cava = cava
             except Exception:
                 self._scene_cava = None
         if _scene_compact:
+            def _on_cava_slot_resize(e: ft.LayoutSizeChangeEvent) -> None:
+                if self._scene_cava is not None:
+                    w = float(getattr(e, "width", 0) or 0)
+                    if w > 30:
+                        self._scene_cava.set_width(w)
+                        safe_update(self._scene_cava)
+
             self._mode_dock = ft.Container(
                 alignment=ft.Alignment.CENTER,
                 padding=ft.Padding.only(top=SPACE_3),
@@ -932,6 +951,7 @@ class NowPlayingScene(ft.Container):
                             expand=True,
                             height=28,
                             alignment=ft.Alignment.CENTER,
+                            on_size_change=_on_cava_slot_resize,
                             content=self._scene_cava,
                         ),
                         self._queue_mode_btn,
@@ -1270,18 +1290,8 @@ class NowPlayingScene(ft.Container):
             playing_now = bool(getattr(self.player_bar, "is_playing", False))
             target_scale = 1.0 if (playing_now or self._reduce_motion_setting) else 0.92
             self._sleeve_scale_wrap.scale = ft.Scale(target_scale)
-        if getattr(self, "_scene_cava", None) is not None:
-            try:
-                cava_active = (
-                    self._is_open
-                    and self._window_focused
-                    and bool(getattr(self.player_bar, "is_playing", False))
-                    and not self._reduce_motion_setting
-                )
-                if hasattr(self._scene_cava, "set_active"):
-                    self._scene_cava.set_active(cava_active)
-            except Exception:
-                pass
+            safe_update(self._sleeve_scale_wrap)
+        self._sync_scene_cava()
 
         show_amb = self._show_amb_setting and not is_light_theme()
         reduce = self._reduce_motion_setting
@@ -1632,6 +1642,11 @@ class NowPlayingScene(ft.Container):
         self._amb_b.opacity = 0.0
         self._amb_phase = False
         self._amb_cycling = False
+        if getattr(self, "_scene_cava", None) is not None:
+            try:
+                self._scene_cava.set_palette(pair)
+            except Exception:
+                pass
         safe_update(self._amb_host)
         self._sync_motion_state()
 
@@ -2116,6 +2131,13 @@ class NowPlayingScene(ft.Container):
         self._disc_holder.visible = self._show_disc_setting
         if self.visible and (self.opacity or 0.0) > 0.0:
             self._disc.set_spinning(self._should_spin_disc())
+        if hasattr(self, "_sleeve_scale_wrap"):
+            target_scale = 1.0 if (playing or self._reduce_motion_setting) else 0.92
+            cur_s = getattr(self._sleeve_scale_wrap.scale, "scale", 1.0)
+            if cur_s != target_scale:
+                self._sleeve_scale_wrap.scale = ft.Scale(target_scale)
+                safe_update(self._sleeve_scale_wrap)
+        self._sync_scene_cava()
         if not self._scrubbing:
             pos = int(getattr(self.player_bar, "position_ms", 0) or 0)
             dur = int(getattr(self.player_bar, "duration_ms", 0) or 0)
@@ -2336,6 +2358,8 @@ class NowPlayingScene(ft.Container):
             _opt(PIcons.BROADCAST, t("player.radio.start"), lambda: self.player_bar.start_radio(tr)),
             _opt(PIcons.SPARKLE, t("player.radio.similar"), lambda: self._show_similar_tracks(cur)),
         ]
+        from ui.mobile import is_compact
+
         if is_compact(self._page_ref):
             opts.append(_opt(
                 PIcons.ARROWS_CLOCKWISE,
@@ -2358,6 +2382,62 @@ class NowPlayingScene(ft.Container):
             self._page_ref.overlay.append(sheet)
         sheet.open = True
         safe_update(self._page_ref)
+
+    def _sync_scene_cava(self) -> None:
+        """Activa o detiene el CAVA simulado compacto (0 CPU en pausa o cerrada)."""
+        cava = getattr(self, "_scene_cava", None)
+        if cava is None:
+            return
+        want = (
+            self._is_open
+            and self._window_focused
+            and bool(getattr(self.player_bar, "is_playing", False))
+            and not self._reduce_motion_setting
+            and not self._disposed
+        )
+        if not want:
+            self._scene_cava_seq += 1
+            task = getattr(self, "_scene_cava_task", None)
+            if task is not None and not task.done():
+                task.cancel()
+            self._scene_cava_task = None
+            try:
+                cava.set_resting(active=self._is_open and not self._reduce_motion_setting)
+                safe_update(cava)
+            except Exception:
+                pass
+            return
+        task = getattr(self, "_scene_cava_task", None)
+        if task is not None and not task.done():
+            return
+        self._scene_cava_seq += 1
+        seq = self._scene_cava_seq
+
+        async def _loop() -> None:
+            phase = 0.0
+            try:
+                while (
+                    seq == self._scene_cava_seq
+                    and not self._disposed
+                    and self._is_open
+                    and self._window_focused
+                    and bool(getattr(self.player_bar, "is_playing", False))
+                ):
+                    cava.step(phase, playing=True)
+                    safe_update(cava)
+                    phase += 0.28
+                    await asyncio.sleep(1.0 / 12.0)
+            except asyncio.CancelledError:
+                return
+            except Exception:
+                return
+
+        run_task = getattr(self._page_ref, "run_task", None)
+        if callable(run_task):
+            try:
+                self._scene_cava_task = run_task(_loop)
+            except Exception:
+                self._scene_cava_task = None
 
     def _on_volume_change(self, e: ft.ControlEvent) -> None:
         try:

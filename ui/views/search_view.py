@@ -44,6 +44,7 @@ from ui.theme.icons import PIcons, app_icon_button
 from ui.theme.tokens import (
     ACCENT,
     BG_LIST,
+    BG_PANEL,
     BG_SURFACE,
     BORDER_MUTED,
     FS_META,
@@ -285,6 +286,16 @@ class SearchView(ft.Container):
                 ),
             ]
 
+        from ui.components.widgets import seigaiha_decoration
+
+        header_panel = ft.Container(
+            bgcolor=BG_PANEL,
+            image=seigaiha_decoration(opacity=0.06),
+            border_radius=RADIUS_SHARP,
+            padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_2),
+            content=ft.Column(controls=controls_header, spacing=SPACE_2, tight=True),
+        )
+
         self.content = ft.Container(
             expand=True,
             padding=ft.Padding.symmetric(
@@ -293,7 +304,7 @@ class SearchView(ft.Container):
             ),
             content=ft.Column(
                 controls=[
-                    *controls_header,
+                    header_panel,
                     ft.Divider(height=1, color=BORDER_MUTED),
                     ft.Stack(
                         controls=[self._results_stack, self._detail_box],

@@ -32,6 +32,7 @@ from ui.theme.tokens import (
     RADIUS_SM,
     SKELETON_DARK,
     SPACE_0,
+    SPACE_2,
     SPACE_4,
     TEXT_MUTED,
     TEXT_PRIMARY,

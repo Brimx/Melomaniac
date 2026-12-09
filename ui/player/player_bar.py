@@ -72,6 +72,7 @@ from ui.components.widgets import (
     app_text,
     fmt_ms as _fmt_ms,
     notify,
+    safe_update,
     sync_explicit_badge,
 )
 from ui.player.bar_layout import build_player_bar_layout

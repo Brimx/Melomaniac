@@ -424,6 +424,7 @@ class MobileManageView(ft.Column):
             _item(PIcons.ARROWS_MERGE if hasattr(PIcons, "ARROWS_MERGE") else PIcons.PLUS, "Fusionar playlists", lambda: ui._open_merge_dialog() if hasattr(ui, "_open_merge_dialog") else None),
             _item(PIcons.EXPORT if hasattr(PIcons, "EXPORT") else PIcons.DOWNLOAD_SIMPLE, "Exportar archivo", lambda: ui._on_export(None) if hasattr(ui, "_on_export") else None),
             _item(PIcons.DOWNLOAD_SIMPLE, "Descargar seleccionadas", lambda: ui._select_module(2) if hasattr(ui, "_select_module") else None),
+            _item(PIcons.TRASH, "Limpiar playlist", lambda: ui._on_clear(None) if hasattr(ui, "_on_clear") else None),
         ]
         sheet = ft.BottomSheet(
             bgcolor=BG_PANEL,

@@ -613,8 +613,69 @@ def build_nav_rail(ui) -> None:
 
     ui._refresh_rail_downloads_badge = _refresh_rail_downloads_badge
 
+    profile_avatar_box = ft.Container(
+        width=28,
+        height=28,
+        bgcolor=ACCENT_HALO,
+        border=ft.Border.all(1.0, BORDER_MUTED),
+        border_radius=RADIUS_SHARP,
+        clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+        alignment=ft.Alignment.CENTER,
+    )
+    profile_nick_txt = ft.Text(
+        "",
+        size=12,
+        color=TEXT_PRIMARY,
+        font_family=FONT_HEADLINE,
+        max_lines=1,
+        overflow=ft.TextOverflow.ELLIPSIS,
+    )
+    profile_label_box = ft.Container(
+        content=profile_nick_txt,
+        width=RAIL_LABEL_W if not ui._rail_collapsed else 0,
+        height=20,
+        margin=ft.Margin.only(left=SPACE_3) if not ui._rail_collapsed else ft.Margin.only(left=0),
+        opacity=1.0 if not ui._rail_collapsed else 0.0,
+        alignment=ft.Alignment.CENTER_LEFT,
+        clip_behavior=ft.ClipBehavior.HARD_EDGE,
+        animate=ft.Animation(RAIL_ANIM_MS, ft.AnimationCurve.EASE_IN_OUT),
+        animate_opacity=ft.Animation(RAIL_ANIM_MS, ft.AnimationCurve.EASE_IN_OUT),
+    )
+    ui._rail_label_boxes.append(profile_label_box)
+    profile_item = ft.Container(
+        height=38,
+        padding=ft.Padding.symmetric(horizontal=SPACE_2),
+        border_radius=RADIUS_SHARP,
+        ink=True,
+        tooltip="Perfil local",
+        on_click=lambda _e: ui._select_module(3),
+        content=ft.Row(
+            controls=[profile_avatar_box, profile_label_box],
+            spacing=SPACE_0,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+    )
+
+    def _refresh_rail_profile(*, update: bool = False) -> None:
+        avatar = settings_store.get_profile_avatar()
+        nick = settings_store.get_profile_nick()
+        profile_nick_txt.value = nick or "Perfil"
+        if avatar:
+            profile_avatar_box.content = ft.Image(src=avatar, width=28, height=28, fit=ft.BoxFit.COVER)
+            profile_item.visible = True
+        elif nick:
+            profile_avatar_box.content = ft.Text(nick[:1].upper(), size=12, color=ACCENT, font_family=FONT_HEADLINE)
+            profile_item.visible = True
+        else:
+            profile_item.visible = False
+        if update:
+            safe_update(profile_item)
+
+    ui._refresh_rail_profile = _refresh_rail_profile
+    _refresh_rail_profile(update=False)
+
     rail_bottom = ft.Column(
-        controls=[config_item],
+        controls=[profile_item, config_item],
         spacing=SPACE_1,
         horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
     )
