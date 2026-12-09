@@ -64,6 +64,74 @@ def is_android(page: Any = None) -> bool:
     return False
 
 
+_CA_ENV_VARS = ("REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "SSL_CERT_FILE")
+_ANDROID_CA_DIRS = (
+    "/apex/com.android.conscrypt/cacerts",
+    "/system/etc/security/cacerts",
+)
+
+
+def _materialize_certifi_bundle() -> str | None:
+    """Extrae ``certifi.contents()`` a almacenamiento persistente si ``where()`` no es un archivo real."""
+    try:
+        import certifi
+    except Exception:
+        return None
+    try:
+        where_path = certifi.where()
+        if where_path and os.path.isfile(where_path) and os.path.getsize(where_path) > 0:
+            return where_path
+    except Exception:
+        pass
+    storage = get_storage_data_dir() or get_storage_cache_dir() or get_storage_temp_dir()
+    if storage is None:
+        return None
+    try:
+        pem_text = certifi.contents()
+        if not pem_text:
+            return None
+        pem_bytes = pem_text.encode("ascii")
+        storage.mkdir(parents=True, exist_ok=True)
+        dest = storage / "cacert.pem"
+        if not dest.is_file() or dest.stat().st_size != len(pem_bytes):
+            tmp = storage / "cacert.pem.tmp"
+            tmp.write_bytes(pem_bytes)
+            os.replace(tmp, dest)
+        if dest.is_file() and dest.stat().st_size > 0:
+            return str(dest)
+    except Exception:
+        return None
+    return None
+
+
+def ensure_android_ca_bundle() -> str | None:
+    """Sanea variables CA rotas y devuelve una ruta TLS real en Android.
+
+    Elimina ``REQUESTS_CA_BUNDLE``, ``CURL_CA_BUNDLE`` y ``SSL_CERT_FILE`` si
+    apuntan a rutas inexistentes (p. ej. rutas virtuales dentro de
+    ``sitepackages.zip`` o temporales borrados), materializa ``cacert.pem`` si
+    hace falta y fija las variables solo con rutas existentes en disco.
+    """
+    for var in _CA_ENV_VARS:
+        val = os.environ.get(var, "").strip()
+        if var in os.environ and (not val or not os.path.exists(val)):
+            os.environ.pop(var, None)
+
+    ca_path = _materialize_certifi_bundle()
+    if ca_path and os.path.isfile(ca_path):
+        for var in _CA_ENV_VARS:
+            os.environ.setdefault(var, ca_path)
+        return ca_path
+
+    for ca_dir in _ANDROID_CA_DIRS:
+        if os.path.isdir(ca_dir):
+            os.environ.setdefault("SSL_CERT_DIR", ca_dir)
+            os.environ.setdefault("REQUESTS_CA_BUNDLE", ca_dir)
+            os.environ.setdefault("CURL_CA_BUNDLE", ca_dir)
+            return ca_dir
+    return None
+
+
 def parse_mobile_args(argv: Sequence[str] | None = None) -> tuple[int, int] | None:
     """Parsea ``--mobile`` y ``--mobile=WxH`` desde argumentos CLI.
 
@@ -113,6 +181,7 @@ def is_compact(page: Any = None, threshold: int = 600) -> bool:
 
 __all__ = [
     "DEFAULT_MOBILE_SIZE",
+    "ensure_android_ca_bundle",
     "get_storage_cache_dir",
     "get_storage_data_dir",
     "get_storage_temp_dir",

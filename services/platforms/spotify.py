@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import logging
+import os
 import random
 import sys
 import threading
@@ -167,15 +168,19 @@ def _make_spotify_config() -> Any:
         return Config(logger=NoopLogger())
 
     try:
+        from core.platform import ensure_android_ca_bundle
         from spotapi.http.request import StdClient
 
+        ca_bundle = ensure_android_ca_bundle()
+
         class _AndroidRequestsClient(StdClient):
-            def __init__(self, auto_retries: int = 1) -> None:
+            def __init__(self, auto_retries: int = 1, ca_path: str | None = None) -> None:
                 super().__init__(auto_retries=auto_retries)
                 self.impersonate = "chrome131"
                 self.on_auth_failure = None
                 self.fail_exception = None
                 self.timeout = CFG_SPOTIFY_HTTP_TIMEOUT
+                self._ca_bundle = ca_path
 
             @property
             def cookies(self):
@@ -191,6 +196,8 @@ def _make_spotify_config() -> Any:
             def build_request(self, method: str, url: str | bytes, **kwargs):
                 kwargs.pop("danger", None)
                 kwargs.setdefault("timeout", self.timeout)
+                if self._ca_bundle and os.path.exists(self._ca_bundle):
+                    kwargs.setdefault("verify", self._ca_bundle)
                 return super().build_request(method, url, **kwargs)
 
             def request(self, method: str, url: str | bytes, *, authenticate: bool = False, danger: bool = False, **kwargs):
@@ -214,7 +221,7 @@ def _make_spotify_config() -> Any:
             def delete(self, url: str | bytes, *, authenticate: bool = False, danger: bool = False, **kwargs):
                 return self.request("DELETE", url, authenticate=authenticate, danger=danger, **kwargs)
 
-        return Config(logger=NoopLogger(), client=_AndroidRequestsClient(auto_retries=1))
+        return Config(logger=NoopLogger(), client=_AndroidRequestsClient(auto_retries=1, ca_path=ca_bundle))
     except Exception as exc:
         logging.getLogger(__name__).warning(
             "Spotify Android: fallback al transporte predeterminado curl_cffi (%s)",
@@ -268,17 +275,12 @@ class SpotifyClient:
             base = t("services.auth.spotapi_missing")
             self.auth_error = f"{base} ({_SPOTIFY_IMPORT_ERROR})" if _SPOTIFY_IMPORT_ERROR else base
             return False
-        # En Android curl_cffi puede no encontrar el almacén de CAs del sistema sin certifi.
+        # En Android sanea variables CA rotas y materializa certifi si hace falta.
         try:
-            from core.platform import is_android as _is_android_sp
+            from core.platform import ensure_android_ca_bundle, is_android as _is_android_sp
 
             if _is_android_sp():
-                import certifi
-
-                ca_bundle = certifi.where()
-                if ca_bundle:
-                    os.environ.setdefault("SSL_CERT_FILE", ca_bundle)
-                    os.environ.setdefault("CURL_CA_BUNDLE", ca_bundle)
+                ensure_android_ca_bundle()
         except Exception:
             pass
         candidates = (
@@ -346,7 +348,12 @@ class SpotifyClient:
         if not self._sp_cfg:
             self._sp_cfg = _make_spotify_config()
         pl = PublicPlaylist(pid, client=self._sp_cfg.client)
-        r  = pl.get_playlist_info(limit=100)
+        try:
+            r  = pl.get_playlist_info(limit=100)
+        except Exception as exc:
+            if getattr(exc, "error", None):
+                raise RuntimeError(_format_spotify_exc(exc)) from exc
+            raise
         d  = r["data"]["playlistV2"]
         if not isinstance(d, dict) or not d.get("name"):
             kind = d.get("__typename") if isinstance(d, dict) else None

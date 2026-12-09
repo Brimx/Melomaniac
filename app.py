@@ -43,6 +43,12 @@ if sys.platform.startswith("linux"):
                 os.environ["SSL_CERT_FILE"] = _ca_file
                 break
 
+from core.platform import ensure_android_ca_bundle as _ensure_android_ca_bundle
+from core.platform import is_android as _is_android_startup
+
+if _is_android_startup():
+    _ensure_android_ca_bundle()
+
 import flet as ft
 
 from core import i18n
