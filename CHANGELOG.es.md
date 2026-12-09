@@ -2,6 +2,14 @@
 
 [English](CHANGELOG.md) · **Español**
 
+## Sin publicar
+
+- **Spotify en Android:** transporte requests, mejores detalles de error y rechazo de respuestas inválidas de playlists; diagnóstico de CA sin datos sensibles cuando la verificación de sesión WebView encuentra un certificado TLS ausente.
+- **Biblioteca:** impedir que las importaciones de playlists vacías creen manifiestos locales.
+- **Empaquetado Linux:** declarar dependencias de escritorio, multimedia y CA; usar bibliotecas del sistema para Flet nativo, localizar certificados del sistema, excluir readline e incluir libbsd/libmd en el runtime AppImage.
+- **CI y pruebas:** controles de arranque Linux nativo, tar y AppImage sin red, controles DMG de macOS, workflow AppImage independiente y pruebas sintéticas de API móvil y diagnóstico TLS.
+- **Mantenimiento:** dejar de rastrear la configuración del IDE.
+
 ## 5.5.0 — 2026-12-09 · Estabilización Android Beta, Radio/Autoplay y runtime del AppImage de Linux
 
 - **Android Beta y login WebView:** `AuthWebView` a pantalla completa con `SafeArea`, soporte de popups/múltiples ventanas, bloqueo de deep links a apps externas, cierre con botón Atrás de Android, verificación real de sesión antes de cerrar y diálogo móvil de credenciales rediseñado; corregido el borrado de sesiones WebView/`MELO1:` al guardar en `ConfigWizard`.
