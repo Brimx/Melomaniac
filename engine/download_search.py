@@ -312,11 +312,18 @@ def _accept_result(track: Any, title: str, duration_s: int, artists: list[str] |
     original_artist = str(getattr(track, "artist", "") or "").strip()
     if not original_title or not title:
         return False
+    raw_title = title
     prefix, sep, song = title.partition(" - ")
-    if sep and original_artist and _same_artist(original_artist, prefix):
-        title = song
+    if sep:
+        if original_artist and _same_artist(original_artist, prefix):
+            title = song
+        else:
+            _, p_score, _ = _fuzzy_scores_triple(original_title, "", prefix, "")
+            _, s_score, _ = _fuzzy_scores_triple(original_title, "", song, "")
+            if max(p_score, s_score) >= _TITLE_MATCH_MIN:
+                title = prefix if p_score >= s_score else song
     _, title_score, _ = _fuzzy_scores_triple(original_title, "", title, "")
-    if title_score < _TITLE_MATCH_MIN or _recording_qualifiers(title) != _recording_qualifiers(original_title):
+    if title_score < _TITLE_MATCH_MIN or _recording_qualifiers(raw_title) != _recording_qualifiers(original_title):
         return False
     # None: el candidato ya fue validado y el extractor no declara artista.
     if artists is not None and original_artist and not any(
