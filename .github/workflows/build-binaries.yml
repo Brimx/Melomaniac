@@ -372,6 +372,10 @@ jobs:
             echo "aviso: secretos de firma Android no configurados; se compilará APK sin keystore de release."
           fi
 
+      - name: Verify AuthWebView event handlers
+        run: |
+          python -c "import sys; sys.path.insert(0, 'extensions/flet_auth_webview'); from flet_auth_webview import AuthWebView; from flet.controls.control_event import get_event_field_type; w = AuthWebView(); [get_event_field_type(w, f) for f in ('on_page_started', 'on_page_ended', 'on_web_resource_error')]"
+
       - name: Build Android APK (arm64-v8a)
         env:
           FLET_ANDROID_SIGNING_KEY_STORE: ${{ steps.signing.outputs.keystore_path }}
@@ -383,6 +387,7 @@ jobs:
             --arch arm64-v8a \
             --python-version 3.12 \
             --build-version "${{ env.VERSION }}" \
+            --build-number "${{ github.run_number }}" \
             --yes \
             --log-format github
 

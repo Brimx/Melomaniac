@@ -117,10 +117,10 @@ def open_auth_webview_dialog(
         if dlg is not None:
             close_dialog(page, dlg)
 
-    raw_w = float(getattr(page, "width", 0) or 390)
-    raw_h = float(getattr(page, "height", 0) or 760)
-    box_w = max(280, int(raw_w - MOBILE_DIALOG_MARGIN - 24))
-    box_h = min(520, max(320, int(raw_h - 240)))
+    raw_w = float(getattr(page, "width", 0) or 360)
+    raw_h = float(getattr(page, "height", 0) or 780)
+    box_w = max(260, int(raw_w - MOBILE_DIALOG_MARGIN - 16))
+    box_h = min(460, max(260, int(raw_h * 0.56)))
 
     webview = AuthWebView(
         url=spec.login_url,
@@ -131,6 +131,7 @@ def open_auth_webview_dialog(
 
     dlg = ft.AlertDialog(
         modal=True,
+        scrollable=True,
         bgcolor=BG_SURFACE,
         title=app_text(
             f"Iniciar sesión — {platform}",

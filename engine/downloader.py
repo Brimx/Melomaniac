@@ -177,12 +177,24 @@ def _acquire_stem_lock(target_dir: Path, stem: str):
 # Opciones de yt-dlp
 # ──────────────────────────────────────────────────────────────────────
 
+def _allow_native_download_without_ffmpeg() -> bool:
+    """En Android (SELinux noexec) permite descargar m4a nativo sin postprocesador FFmpeg."""
+    import sys
+
+    return bool(
+        sys.platform == "android"
+        or os.environ.get("ANDROID_ROOT")
+        or os.environ.get("FLET_APP_STORAGE_DATA")
+    )
+
+
 def build_audio_opts(
     out_stem: str,
     audio_format: str = DEFAULT_AUDIO_FORMAT,
     *,
     progress_hook: Optional[Callable[[dict], None]] = None,
     cookies: bool = True,
+    no_ffmpeg: bool = False,
 ) -> dict[str, Any]:
     """Arma el diccionario de opciones de ``YoutubeDL`` para una pista.
 
@@ -208,27 +220,35 @@ def build_audio_opts(
         "socket_timeout": 30,
         "retries": 3,
         "fragment_retries": 3,
-        "format": YTDLP_FORMAT_SELECTOR,
+        "format": (
+            "bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/bestaudio/best"
+            if no_ffmpeg
+            else YTDLP_FORMAT_SELECTOR
+        ),
         "outtmpl": f"{out_stem}.temp",
         "extractor_args": {"youtube": {"player_client": list(YTDLP_STREAM_PLAYER_CLIENTS)}},
         # Solo se extrae el audio. Los tags se escriben después con mutagen
         # usando los metadatos reales de la playlist: FFmpegMetadata vuelca la
         # descripción completa del video en `description`/`synopsis`, ruido
         # que no corresponde a una pista musical.
-        "postprocessors": [
-            {
-                "key": "FFmpegExtractAudio",
-                "preferredcodec": fmt,
-                "preferredquality": AUDIO_BITRATES.get(fmt, "192"),
-            },
-        ],
+        "postprocessors": (
+            []
+            if no_ffmpeg
+            else [
+                {
+                    "key": "FFmpegExtractAudio",
+                    "preferredcodec": fmt,
+                    "preferredquality": AUDIO_BITRATES.get(fmt, "192"),
+                },
+            ]
+        ),
         "overwrites": True,
         # Reanudar desde el ``.part`` es lo que hace útil la pausa. El nombre
         # temporal es estable por pista (incluye el PID), así que una pista
         # pausada y reanudada sigue escribiendo el mismo archivo.
         "continuedl": True,
     }
-    ffmpeg_path = resolve_ffmpeg_path()
+    ffmpeg_path = None if no_ffmpeg else resolve_ffmpeg_path()
     if ffmpeg_path:
         opts["ffmpeg_location"] = os.path.dirname(ffmpeg_path)
     if progress_hook is not None:
@@ -332,6 +352,7 @@ def _attempt_download(
     save_lrc: bool = False,
     embed_lyrics: bool = False,
     mp4_lyrics_mode: str = "lrc",
+    no_ffmpeg: bool = False,
 ) -> DownloadResult:
     """Ejecuta un intento de descarga con o sin sesión autenticada.
 
@@ -344,7 +365,11 @@ def _attempt_download(
     ``DownloadPaused`` y los temporales se conservan para reanudar.
     """
     opts = build_audio_opts(
-        str(temp_stem), fmt, progress_hook=progress_hook, cookies=use_cookies
+        str(temp_stem),
+        fmt,
+        progress_hook=progress_hook,
+        cookies=use_cookies,
+        no_ffmpeg=no_ffmpeg,
     )
     opts["socket_timeout"] = timeout_s
     # ``embed_thumbnail`` y ``convert_thumbnails`` no son claves de YoutubeDL
@@ -468,14 +493,20 @@ def download_audio(
     if fmt not in AUDIO_BITRATES:
         fmt = DEFAULT_AUDIO_FORMAT
 
-    # FFmpegExtractAudio lo necesita para cualquier formato. Comprobarlo antes
-    # de buscar el vídeo evita gastar una búsqueda en YouTube para fallar luego.
+    # FFmpegExtractAudio lo necesita para transcodificar en escritorio. En Android
+    # (sin FFmpeg por SELinux noexec) se descarga el stream m4a nativo y Mutagen
+    # escribe tags + portada directamente.
+    native_no_ffmpeg = False
     if not ffmpeg_available():
-        return DownloadResult(
-            ok=False,
-            error="FFmpeg no está instalado o no está en PATH",
-            code=DOWNLOAD_ERROR_NO_FFMPEG,
-        )
+        if _allow_native_download_without_ffmpeg():
+            native_no_ffmpeg = True
+            fmt = "m4a"
+        else:
+            return DownloadResult(
+                ok=False,
+                error="FFmpeg no está instalado o no está en PATH",
+                code=DOWNLOAD_ERROR_NO_FFMPEG,
+            )
 
     target_dir = resolve_download_dir(destination_dir)
     stem = _target_stem(track)
@@ -525,6 +556,7 @@ def download_audio(
             save_lrc=save_lrc,
             embed_lyrics=embed_lyrics,
             mp4_lyrics_mode=mp4_lyrics_mode,
+            no_ffmpeg=native_no_ffmpeg,
         )
         if not result.ok and result.code == DOWNLOAD_PAUSED:
             # Reintentar con cookies reiniciaría la descarga: la pausa manda.
@@ -545,6 +577,7 @@ def download_audio(
                 save_lrc=save_lrc,
                 embed_lyrics=embed_lyrics,
                 mp4_lyrics_mode=mp4_lyrics_mode,
+                no_ffmpeg=native_no_ffmpeg,
             )
             if retry.ok:
                 result = retry

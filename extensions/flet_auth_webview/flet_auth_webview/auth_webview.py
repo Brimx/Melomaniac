@@ -1,7 +1,5 @@
 """Control Flet AuthWebView respaldado por flutter_inappwebview + CookieManager nativo."""
 
-from __future__ import annotations
-
 from typing import Optional
 
 import flet as ft

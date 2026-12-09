@@ -473,15 +473,16 @@ async def main(page: ft.Page) -> None:
             shutdown_event.set()
 
             # Último recurso: si asyncio.to_thread tiene threads bloqueados
-            # (p. ej. búsquedas en curso), no son cancelables — forzar salida.
-            def _force_exit() -> None:
-                import time as _time
-                _time.sleep(3)
-                os._exit(0)
+            # (p. ej. búsquedas en curso), no son cancelables — forzar salida solo en escritorio.
+            if not on_android:
+                def _force_exit() -> None:
+                    import time as _time
+                    _time.sleep(3)
+                    os._exit(0)
 
-            import threading as _threading
-            _t = _threading.Thread(target=_force_exit, daemon=True, name="force-exit")
-            _t.start()
+                import threading as _threading
+                _t = _threading.Thread(target=_force_exit, daemon=True, name="force-exit")
+                _t.start()
 
         def _on_close(_) -> None:
             """
@@ -514,8 +515,9 @@ async def main(page: ft.Page) -> None:
         import traceback
         traceback.print_exc()
     finally:
-        # Último recurso: forzar salida del proceso
-        os._exit(0)
+        # Último recurso: forzar salida del proceso en escritorio (en Android lo gestiona el sistema)
+        if not is_android(page):
+            os._exit(0)
 
 
 if __name__ == "__main__":
