@@ -42,7 +42,7 @@ Aplicación de escritorio y Android (beta) para **transferir playlists entre You
 
 ---
 
-**En preparación para 5.5.0:** Android Beta mejora su navegación y Gestión; el reproductor suma autoplay, radio y canciones similares. Gestión permite reordenar por arrastre, y se actualizan yt-dlp y otras dependencias. Consulta los [cambios sin publicar](CHANGELOG.es.md#sin-publicar).
+**5.5.0:** Android Beta mejora su navegación y Gestión; el reproductor suma autoplay, radio y canciones similares. Gestión permite reordenar por arrastre, y se actualizan yt-dlp y otras dependencias. Consulta el [historial de cambios](CHANGELOG.es.md).
 
 ## Por qué existe Melomaniac
 
@@ -123,7 +123,7 @@ Consulta los archivos de la [publicación en GitHub](https://github.com/Brimx/Me
 | macOS Apple Silicon | `Melomaniac-vX.Y.Z-macos-arm64.dmg` |
 | Android 7.0+ (Beta) · `arm64-v8a` | `Melomaniac-vX.Y.Z-android-arm64.apk` |
 
-Para Android, busca el APK entre los archivos adjuntos de la publicación e instálalo en un dispositivo compatible.
+Para Android, busca el APK entre los archivos adjuntos de la publicación e instálalo en un dispositivo compatible. **Nota:** el APK de la 5.5.0 aún está en trabajo y pruebas y todavía no forma parte de esta publicación; se añadirá aquí cuando esté listo.
 
 El hash verificable de cada paquete es el `digest` SHA-256 que GitHub muestra por asset (no se publican archivos `.txt` de hashes).
 

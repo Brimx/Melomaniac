@@ -4,13 +4,14 @@
 
 ## Unreleased
 
+## 5.5.0 — 2026-12-09 · Android Beta stabilization, Radio/Autoplay, and Linux AppImage runtime
+
+- **Android APK:** still being worked on and tested — not included in this publication yet; it will be added to this release when device validation is complete.
 - **Android Spotify:** use the requests transport, improve error details and reject invalid playlist responses; show a privacy-preserving CA diagnostic when WebView session verification encounters a missing TLS bundle.
 - **Library:** prevent empty playlist imports from creating local manifests.
 - **Linux packaging:** declare desktop, multimedia and CA dependencies, use host libraries for native Flet launches, locate the system CA bundle, omit bundled readline and include libbsd/libmd in the AppImage runtime.
 - **CI and tests:** add Linux native, tar and offline AppImage startup checks, macOS DMG checks, a standalone AppImage smoke workflow, and synthetic mobile API and TLS diagnostic tests.
 - **Maintenance:** stop tracking IDE settings.
-
-## 5.5.0 — 2026-12-09 · Android Beta stabilization, Radio/Autoplay, and Linux AppImage runtime
 
 - **Android Beta & WebView auth:** full-screen `AuthWebView` overlay with `SafeArea`, popup/multi-window support, deep-link blocking, Android back-button handling, live session verification before closing, and a redesigned mobile credentials dialog; fixed `ConfigWizard` overwriting WebView/`MELO1:` sessions on save.
 - **Android UI & navigation:** wired all compact Manage actions and `Transfer` via `page.run_task`, fixed Android back navigation for Library and Search details, updated external links to `ft.UrlLauncher`, centered the mobile cover + vinyl unit with a Neo-Ukiyo swipe-down handle, and cleaned up overlay `BottomSheet`s.

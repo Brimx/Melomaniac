@@ -17,6 +17,10 @@ on:
         description: 'Publicar en GitHub Release al finalizar'
         type: boolean
         default: false
+      exclude_android:
+        description: 'No publicar el APK Android (el job sigue compilándolo para validar)'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -582,6 +586,7 @@ jobs:
           path: dist-release
 
       - name: Download Android artifacts
+        if: ${{ !inputs.exclude_android }}
         uses: actions/download-artifact@v4
         with:
           name: android-binaries

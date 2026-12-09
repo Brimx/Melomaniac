@@ -42,7 +42,7 @@ Desktop application to **transfer playlists between YouTube Music, Apple Music, 
 
 ---
 
-**Coming in 5.5.0:** Android Beta gains improved navigation and Manage; the player adds autoplay, radio and similar tracks. Manage gains drag-to-reorder, and yt-dlp and other dependencies are updated. See the [unreleased changes](CHANGELOG.md#unreleased).
+**5.5.0:** Android Beta gains improved navigation and Manage; the player adds autoplay, radio and similar tracks. Manage gains drag-to-reorder, and yt-dlp and other dependencies are updated. See the [changelog](CHANGELOG.md).
 
 ## Why Melomaniac exists
 
@@ -123,7 +123,7 @@ Check the assets on the [GitHub release page](https://github.com/Brimx/Melomania
 | macOS Apple Silicon | `Melomaniac-vX.Y.Z-macos-arm64.dmg` |
 | Android 7.0+ (Beta) · `arm64-v8a` | `Melomaniac-vX.Y.Z-android-arm64.apk` |
 
-For Android, look for the APK under the release assets and install it on a compatible device.
+For Android, look for the APK under the release assets and install it on a compatible device. **Note:** the 5.5.0 APK is still being worked on and tested and is not included in this release yet; it will be added here when ready.
 
 The verifiable hash of each package is the SHA-256 `digest` GitHub shows per asset (no `.txt` hash files are published).
 
