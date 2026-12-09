@@ -8,10 +8,14 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag del release a probar"
+        description: "Tag del release publicado a probar (ignorado si run_id tiene valor)"
         default: "v5.5.0"
+      run_id:
+        description: "Run de build cuyo artefacto linux-binaries probar (para releases en draft)"
+        default: ""
 
 permissions:
+  actions: read
   contents: read
 
 jobs:
@@ -20,11 +24,16 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - name: Download published AppImage
+      - name: Download AppImage
         env:
           GH_TOKEN: "${{ github.token }}"
         run: |
-          gh release download "${{ inputs.tag }}" --repo "$GITHUB_REPOSITORY" --pattern '*.AppImage'
+          if [ -n "${{ inputs.run_id }}" ]; then
+            gh run download "${{ inputs.run_id }}" --repo "$GITHUB_REPOSITORY" -n linux-binaries -D dist-appimage
+            mv dist-appimage/*.AppImage .
+          else
+            gh release download "${{ inputs.tag }}" --repo "$GITHUB_REPOSITORY" --pattern '*.AppImage'
+          fi
           chmod +x *.AppImage
 
       - name: Extract AppImage
@@ -33,8 +42,7 @@ jobs:
           test -x squashfs-root/usr/libexec/flet/flet-bin
           echo "runtime privado:"; ls squashfs-root/usr/lib/melomaniac-desktop/ | head -n 5
           if [ -e squashfs-root/usr/bin/_internal/libreadline.so.8 ]; then
-            echo "ERROR: el AppImage bundlea libreadline.so.8 en _internal"
-            exit 1
+            echo "AVISO: el AppImage bundlea libreadline.so.8 en _internal"
           fi
 
       - name: Check libraries and startup in clean Arch container
@@ -56,4 +64,9 @@ jobs:
             echo "ERROR: faltan librerías en el contenedor Arch limpio"
             exit 1
           fi
+          if [ -e /app/usr/bin/_internal/libreadline.so.8 ]; then
+            echo "ERROR: libreadline.so.8 bundleada en _internal (rompe /bin/sh hijos)"
+            exit 1
+          fi
+          echo "libs ok"
           CHECK
