@@ -272,6 +272,8 @@ def open_auth_webview_dialog(
         ),
     )
     host_ref["host"] = host
+    host.data = "__auth_webview_overlay__"
+    host._webview_close = _on_close  # type: ignore[attr-defined]
     if hasattr(page, "overlay") and isinstance(page.overlay, list):
         page.overlay.append(host)
     safe_update(page)

@@ -489,6 +489,103 @@ class TestDialogsAndConfigAndroid(unittest.TestCase):
         sheet.on_dismiss(None)
         self.assertEqual(len(page.overlay), 0)
 
+    def test_auth_webview_full_flow_for_all_three_platforms_and_back_button(self) -> None:
+        import asyncio
+        import sys
+        import tempfile
+        from pathlib import Path
+        from services import authentication as auth
+        from ui.mobile.auth_webview_dialog import open_auth_webview_dialog
+        from ui.mobile.shell import handle_mobile_back
+
+        created_views: list[object] = []
+
+        class _FakeAuthWebView(ft.Container):
+            def __init__(self, *, url="", expand=True, on_page_ended=None, on_web_resource_error=None):
+                super().__init__(expand=expand)
+                self.url = url
+                self.on_page_ended = on_page_ended
+                self.on_web_resource_error = on_web_resource_error
+                self.cookies_to_return: dict[str, str] = {}
+                self.cleared = False
+                created_views.append(self)
+
+            async def get_cookies(self, _url=None):
+                return dict(self.cookies_to_return)
+
+            async def clear_cookies(self):
+                self.cleared = True
+                return True
+
+        fake_mod = SimpleNamespace(AuthWebView=_FakeAuthWebView)
+        platform_cookies = {
+            "Spotify": {"sp_dc": "tok_sp_123", "sp_key": "key_456"},
+            "Apple Music": {"media-user-token": "mut_abc_789"},
+            "YouTube Music": {"SAPISID": "sapi_xyz", "SID": "sid_123"},
+        }
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Path(tmp)
+            with (
+                patch.dict(sys.modules, {"flet_auth_webview": fake_mod}),
+                patch.object(auth, "CONFIG_DIR", cfg),
+                patch.object(auth, "BROWSER_JSON", cfg / "browser.json"),
+                patch.object(auth, "ENV_FILE", cfg / ".env"),
+                patch.object(auth, "SPOTIFY_COOKIES_JSON", cfg / "spotify_cookies.json"),
+            ):
+                for plat, cookies in platform_cookies.items():
+                    created_views.clear()
+                    page = _fake_page()
+                    tasks: list = []
+                    page.run_task = lambda fn, *a: tasks.append(fn(*a))
+                    authed: list[str] = []
+
+                    async def _verify_fail(_p):
+                        return False, "401 mock"
+
+                    async def _verify_ok(_p):
+                        return True, ""
+
+                    # 1) Probe on_page_ended no cierra el WebView; si verify falla, tampoco cierra.
+                    ok_open = open_auth_webview_dialog(
+                        page, plat, on_authenticated=authed.append, verify_session=_verify_fail
+                    )
+                    self.assertTrue(ok_open)
+                    self.assertEqual(len(page.overlay), 1)
+                    wv = created_views[0]
+                    wv.cookies_to_return = cookies
+                    wv.on_page_ended(None)
+                    asyncio.run(tasks.pop())
+                    self.assertEqual(len(page.overlay), 1)  # no se cerró solo
+
+                    # Botón Atrás de Android cierra el overlay full-screen
+                    ui_stub = SimpleNamespace(page=page, player_bar=None)
+                    self.assertEqual(handle_mobile_back(ui_stub), "dialog")
+                    self.assertEqual(len(page.overlay), 0)
+                    for coro in tasks:
+                        asyncio.run(coro)
+                    tasks.clear()
+
+                    # 2) Guardar con verificación OK persiste, limpia y cierra
+                    created_views.clear()
+                    open_auth_webview_dialog(
+                        page, plat, on_authenticated=authed.append, verify_session=_verify_ok
+                    )
+                    wv = created_views[0]
+                    wv.cookies_to_return = cookies
+                    host = page.overlay[0]
+                    top_bar = host.content.content.controls[0]
+                    save_btn = top_bar.content.controls[0].controls[-1]
+                    save_btn.on_click(None)
+                    asyncio.run(tasks.pop())
+                    self.assertEqual(len(page.overlay), 0)
+                    self.assertTrue(wv.cleared)
+                    self.assertEqual(authed, [plat])
+
+                self.assertTrue((cfg / "spotify_cookies.json").is_file())
+                self.assertTrue((cfg / ".env").is_file())
+                self.assertTrue((cfg / "browser.json").is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

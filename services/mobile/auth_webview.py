@@ -29,8 +29,10 @@ AUTH_SPECS: dict[str, WebViewAuthSpec] = {
         cookie_urls=(
             "https://music.youtube.com/",
             "https://www.youtube.com/",
+            "https://m.youtube.com/",
             "https://youtube.com/",
             "https://accounts.google.com/",
+            "https://google.com/",
         ),
         hint="Inicia sesión en tu cuenta de Google en YouTube Music y pulsa Guardar.",
     ),
@@ -48,7 +50,11 @@ AUTH_SPECS: dict[str, WebViewAuthSpec] = {
     "Apple Music": WebViewAuthSpec(
         platform="Apple Music",
         login_url="https://music.apple.com/",
-        cookie_urls=("https://music.apple.com/", "https://amp-api.music.apple.com/"),
+        cookie_urls=(
+            "https://music.apple.com/",
+            "https://amp-api.music.apple.com/",
+            "https://authorize.music.apple.com/",
+        ),
         hint="Inicia sesión con tu Apple ID en Apple Music y pulsa Guardar.",
     ),
 }

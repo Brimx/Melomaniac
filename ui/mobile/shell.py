@@ -83,6 +83,19 @@ def handle_mobile_back(ui: Any) -> str:
     4. ``"home"``: vuelve a Inicio (``HOME_MODULE_IDX``) si estamos en otro módulo.
     5. ``"exit"``: ya estamos en Inicio sin overlays → permite salir de la app.
     """
+    # 0. Overlay full-screen de AuthWebView (login móvil)
+    page = getattr(ui, "page", None)
+    overlay_list = list(getattr(page, "overlay", []) or []) if page is not None else []
+    for ctrl in reversed(overlay_list):
+        if getattr(ctrl, "data", None) == "__auth_webview_overlay__":
+            closer = getattr(ctrl, "_webview_close", None)
+            if callable(closer):
+                try:
+                    closer(None)
+                except Exception:
+                    pass
+            return "dialog"
+
     # 1. Escena «Reproduciendo»
     pb = getattr(ui, "player_bar", None)
     scene = getattr(pb, "_now_playing_scene", None) if pb is not None else None
