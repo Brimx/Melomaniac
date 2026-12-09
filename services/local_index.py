@@ -281,3 +281,54 @@ def match_tracks_against_library(
             matched += 1
 
     return matched
+
+
+def match_radio_tracks(tracks: Iterable[Any]) -> int:
+    """Asocia audio local solo con título, artista y duración inequívocos."""
+    from engine.download_paths import read_playlist_manifest, resolve_download_dir
+    from engine.parsers import _LOCAL_AUDIO_EXTENSIONS
+    from services.settings_store import get_download_dir, get_local_folders
+
+    roots = [resolve_download_dir(get_download_dir() or None, create=False)]
+    roots.extend(Path(folder).expanduser() for folder in get_local_folders())
+    roots = [Path(os.path.abspath(root)) for root in roots if root.is_dir()]
+    entries = []
+    for path, record in shared_index().snapshot_files().items():
+        if any(Path(os.path.abspath(path)).is_relative_to(root) for root in roots):
+            meta = record.get('meta', {})
+            entries.append((path, meta.get('title') or meta.get('name'), meta.get('artist'), meta.get('duration_ms')))
+    for root in roots:
+        try:
+            dirs = [root, *(p for p in root.iterdir() if p.is_dir())]
+        except OSError:
+            continue
+        for folder in dirs:
+            for item in (read_playlist_manifest(folder).get('tracks') or []):
+                if isinstance(item, dict):
+                    entries.append((item.get('path'), item.get('name') or item.get('title'), item.get('artist'), item.get('duration_ms')))
+    def strict_pair(title, artist):
+        # Conserva sufijos como «live» o «remix»: pueden ser otra grabación.
+        import unicodedata
+        return tuple(' '.join(unicodedata.normalize('NFC', str(value or '')).casefold().split())
+                     for value in (title, artist))
+
+    by_pair = {}
+    for path, title, artist, duration in entries:
+        pair = strict_pair(title, artist)
+        try:
+            duration = int(duration or 0)
+        except (ValueError, TypeError):
+            continue
+        if path and Path(path).suffix.lower() in _LOCAL_AUDIO_EXTENSIONS and all(pair) and duration > 0:
+            by_pair.setdefault(pair, []).append((path, duration))
+    matched = 0
+    for track in tracks:
+        duration = int(track.duration_ms or 0)
+        if duration <= 0:
+            continue
+        for path, local_duration in by_pair.get(strict_pair(track.name, track.artist), []):
+            if abs(duration - local_duration) <= 3000 and os.path.isfile(path):
+                track.source_path = str(path)
+                matched += 1
+                break
+    return matched
