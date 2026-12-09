@@ -59,11 +59,12 @@ class TestVinylDiscSpin(unittest.TestCase):
         with (
             patch("ui.player.bar_layout.is_mounted", return_value=True),
             patch("ui.player.bar_layout.safe_update", return_value=True),
+            patch("ui.player.bar_layout.time.monotonic", return_value=10_000.0),
         ):
             disc.set_spinning(True)
             first_angle = disc._angle
             # Simula que Flutter perdió on_animation_end y el giro venció.
-            disc._spin_started_at = time.monotonic() - ((MOTION_DISC_SPAN_MS + 3000) / 1000.0)
+            disc._spin_started_at = 10_000.0 - ((MOTION_DISC_SPAN_MS + 3000) / 1000.0)
             disc.set_spinning(True)
             self.assertAlmostEqual(disc._angle, first_angle + _TURN_SPAN)
 

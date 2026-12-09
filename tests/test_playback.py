@@ -421,6 +421,7 @@ class TestPlayerBarEnsureAudio(unittest.TestCase):
             source_url="https://www.youtube.com/watch?v=dQw4w9WgXcQ",
         )
         with (
+            patch("engine.download_search.shutil.which", return_value="/usr/bin/ffmpeg"),
             patch("engine.download_search.yt_dlp.YoutubeDL", _FakeYDL),
             patch("engine.download_search._load_cookie_jar", return_value=object()),
             patch("engine.download_search._verify_stream_url", return_value=True),
