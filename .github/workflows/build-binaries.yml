@@ -184,8 +184,43 @@ jobs:
           test -x /usr/bin/melomaniac
           test -x /opt/melomaniac/Melomaniac
           missing=$(LD_LIBRARY_PATH=/opt/melomaniac/_internal ldd /opt/melomaniac/Melomaniac | grep -c "not found" || true)
-          echo "librerías faltantes: $missing"
+          echo "librerías faltantes en Melomaniac: $missing"
           test "$missing" -eq 0
+
+          # Revisar también el cliente Flutter y sus .so empaquetados
+          FLET_DIR="/opt/melomaniac/_internal/flet_desktop/app/flet"
+          if [ -d "$FLET_DIR" ]; then
+            echo "=== ldd cliente Flutter ($FLET_DIR) ==="
+            LD_LIBRARY_PATH="/opt/melomaniac/_internal:$FLET_DIR/lib" \
+              find "$FLET_DIR" -maxdepth 2 \( -name 'flet' -o -name '*.so*' \) -type f \
+              -exec sh -c 'for f; do out=$(ldd "$f" 2>/dev/null | grep "not found" || true); if [ -n "$out" ]; then echo "[MISSING] $f:"; echo "$out"; fi; done' _ {} +
+          fi
+
+          # Verificar estructura del tar.gz portable
+          mkdir -p /tmp/tar-test
+          tar -xzf pkg/*.tar.gz -C /tmp/tar-test
+          test -x /tmp/tar-test/melomaniac
+          test -f /tmp/tar-test/current.json
+          find /tmp/tar-test/versions -maxdepth 2 -type f -name 'Melomaniac' -executable | grep -q .
+          echo "tar.gz verificado OK"
+
+          # Smoke test headless (xvfb) del paquete nativo instalado
+          case "${{ matrix.name }}" in
+            debian) apt-get install -y --no-install-recommends xvfb ;;
+            fedora) dnf install -y xorg-x11-server-Xvfb ;;
+            arch)   pacman -S --noconfirm xorg-server-xvfb ;;
+          esac
+          xvfb-run -a /usr/bin/melomaniac >/tmp/smoke.log 2>&1 &
+          APP_PID=$!
+          sleep 5
+          if ! kill -0 "$APP_PID" 2>/dev/null; then
+            echo "ERROR: Melomaniac terminó prematuramente en ${{ matrix.name }}"
+            cat /tmp/smoke.log || true
+            exit 1
+          fi
+          kill "$APP_PID" 2>/dev/null || true
+          wait "$APP_PID" 2>/dev/null || true
+          echo "Smoke test headless OK en ${{ matrix.name }}"
 
   build-windows:
     name: Build Windows (Setup.exe & portable .zip)
@@ -346,6 +381,30 @@ jobs:
             -ov \
             -format UDZO \
             "dist-release/Melomaniac-v${{ env.VERSION }}-macos-arm64.dmg"
+
+      - name: Smoke test macOS DMG
+        run: |
+          set -euo pipefail
+          DMG="dist-release/Melomaniac-v${{ env.VERSION }}-macos-arm64.dmg"
+          MOUNT_DIR="/tmp/melomaniac-dmg-mnt"
+          SMOKE_DIR="/tmp/melomaniac-dmg-smoke"
+          mkdir -p "$MOUNT_DIR" "$SMOKE_DIR"
+          hdiutil attach "$DMG" -mountpoint "$MOUNT_DIR" -nobrowse -readonly
+          trap 'hdiutil detach "$MOUNT_DIR" -force || true' EXIT
+          cp -R "$MOUNT_DIR/Melomaniac.app" "$SMOKE_DIR/Melomaniac.app"
+          APP_BIN="$SMOKE_DIR/Melomaniac.app/Contents/MacOS/Melomaniac"
+          test -x "$APP_BIN"
+          "$APP_BIN" >/tmp/macos-smoke.log 2>&1 &
+          APP_PID=$!
+          sleep 8
+          if ! kill -0 "$APP_PID" 2>/dev/null; then
+            echo "ERROR: Melomaniac.app terminó prematuramente al arrancar desde el DMG"
+            cat /tmp/macos-smoke.log || true
+            exit 1
+          fi
+          kill "$APP_PID" 2>/dev/null || true
+          wait "$APP_PID" 2>/dev/null || true
+          echo "Smoke test macOS DMG OK"
 
       - name: Upload macOS artifacts
         uses: actions/upload-artifact@v4
