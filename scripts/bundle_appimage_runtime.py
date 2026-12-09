@@ -47,7 +47,7 @@ BUNDLED_MEDIA_ABIS = {"libgstapp-1.0.so.0", "libjpeg.so.8", "libmpv.so.1"}
 # ABIs estables que el cliente necesita y que una distro mínima puede no
 # traer: en Ubuntu llegan transitivas con GTK, pero el cliente las enlaza
 # directamente y el loader las exige antes de buscar en el host.
-BUNDLED_ALWAYS = BUNDLED_MEDIA_ABIS | {"libbsd.so.0"}
+BUNDLED_ALWAYS = BUNDLED_MEDIA_ABIS | {"libbsd.so.0", "libmd.so.0"}
 
 FLET_LAUNCHER = """#!/bin/sh
 set -eu
