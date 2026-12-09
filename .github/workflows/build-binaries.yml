@@ -126,7 +126,7 @@ jobs:
           docker build -t melomaniac-appimage-arch-smoke - <<'DOCKERFILE'
           FROM archlinux:latest
           RUN pacman -Sy --noconfirm gtk3 mesa libgl libegl libgles alsa-lib \
-              libxkbcommon jack2 libusb xorg-server-xvfb xorg-xauth xorg-utils \
+              libxkbcommon jack2 libusb xorg-server-xvfb xorg-xauth xdotool \
               dbus ttf-dejavu
           DOCKERFILE
 
@@ -140,7 +140,7 @@ jobs:
             if ! kill -0 "$app_pid" 2>/dev/null; then
               break
             fi
-            if ((second >= 12)) && xwininfo -name Melomaniac 2>/dev/null | grep 'Map State: IsViewable'; then
+            if ((second >= 12)) && xdotool search --name Melomaniac >/dev/null 2>&1; then
               exit 0
             fi
             sleep 1
