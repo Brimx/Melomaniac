@@ -812,6 +812,7 @@ class Ola4AudioAndSettingsTest(unittest.TestCase):
         )
         with (
             mock.patch("engine.download_search.shutil.which", return_value=None),
+            mock.patch("engine.download_search.resolve_ffmpeg_path", return_value=None),
             mock.patch("engine.download_search._requires_ffmpeg_remux", return_value=True),
             mock.patch("engine.download_search.yt_dlp.YoutubeDL", _VideoThenAudioYDL),
             mock.patch("engine.download_search._load_cookie_jar", return_value=None),
@@ -846,6 +847,7 @@ class Ola4AudioAndSettingsTest(unittest.TestCase):
 
         with (
             mock.patch("engine.download_search.shutil.which", return_value=None),
+            mock.patch("engine.download_search.resolve_ffmpeg_path", return_value=None),
             mock.patch("engine.download_search._requires_ffmpeg_remux", return_value=True),
             mock.patch("engine.download_search.yt_dlp.YoutubeDL", _VideoOnlyYDL),
             mock.patch("engine.download_search._load_cookie_jar", return_value=None),
@@ -875,6 +877,7 @@ class Ola4AudioAndSettingsTest(unittest.TestCase):
         # En Windows/macOS sin FFmpeg (sin ventana emergente de GStreamer), itag 18 se reproduce directo.
         with (
             mock.patch("engine.download_search.shutil.which", return_value=None),
+            mock.patch("engine.download_search.resolve_ffmpeg_path", return_value=None),
             mock.patch("engine.download_search._requires_ffmpeg_remux", return_value=False),
             mock.patch("engine.download_search.yt_dlp.YoutubeDL", _VideoOnlyYDL),
             mock.patch("engine.download_search._load_cookie_jar", return_value=None),

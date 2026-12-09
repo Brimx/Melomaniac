@@ -880,7 +880,9 @@ class TestPlayerBarLifecycleAndEdgeCases(unittest.IsolatedAsyncioTestCase):
         bar2._on_play_pause_click()
         self.assertEqual(calls2[-1], (bar2.audio.play, (0,)))
 
-        # Prev limpia pending seek
+        # Prev en pausa (>3 s) reinicia posición a 0 sin reanudar la reproducción
+        import flet_audio as fta
+
         bar3, calls3 = self._make_bar()
         settings_store.set_last_playback({
             "path": items[0].path,
@@ -889,8 +891,9 @@ class TestPlayerBarLifecycleAndEdgeCases(unittest.IsolatedAsyncioTestCase):
         })
         bar3.restore_last_playback()
         bar3._on_prev_click()
-        self.assertIsNone(bar3._pending_seek_ms)
-        self.assertEqual(calls3[-1], (bar3.audio.play, (0,)))
+        self.assertEqual(bar3._position_ms, 0)
+        self.assertEqual(bar3._pending_seek_ms, 0)
+        self.assertEqual(bar3._audio_state, fta.AudioState.PAUSED)
 
     def test_restore_with_corrupt_settings_and_fade_zero_resume_volume(self) -> None:
         from services import settings_store
@@ -1250,11 +1253,13 @@ class TestPlayerBarLifecycleAndEdgeCases(unittest.IsolatedAsyncioTestCase):
                 (_fake_view(is_local=True, is_manifest=True), local_manifest_tr),
             ):
                 self.assertTrue(_can_stream_track(view, tr))
-                build_detail_track_row(view, tr, 1, has_file=False)
-                action_btn = view._action_containers[id(tr)]
-                action_btn.on_click(None)
+                row = build_detail_track_row(view, tr, 1, has_file=False)
+                row.on_click(None)
                 view._stream_single_track.assert_called_once_with(tr)
                 view._download_single_track.assert_not_called()
+                action_btn = view._action_containers[id(tr)]
+                action_btn.on_click(None)
+                view._download_single_track.assert_called_once_with(tr, action_btn)
 
         with patch("ui.views.playlist_detail_rows.settings_store.get_stream_without_download", return_value=False):
             view = _fake_view(is_local=False, is_manifest=False)

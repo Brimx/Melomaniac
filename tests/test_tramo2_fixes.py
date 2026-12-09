@@ -409,11 +409,11 @@ class TestOnboardingAndSpotifyDetection(unittest.TestCase):
             view._render(initial=True)
             self.assertIsNotNone(view._connect_status_row)
             assert view._connect_status_row is not None
-            texts = [
-                chip.content.controls[1].value
+            tooltips = [
+                getattr(chip, "tooltip", "") or ""
                 for chip in view._connect_status_row.controls
             ]
-            self.assertTrue(any("Spotify: Firefox · default-release" in t for t in texts))
+            self.assertTrue(any("Spotify: Firefox · default-release" in tip for tip in tooltips))
 
             view.will_unmount()
             self.assertIs(page.on_keyboard_event, prev_handler)

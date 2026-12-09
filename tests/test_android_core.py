@@ -463,7 +463,7 @@ class MobileAuthWebViewTest(unittest.TestCase):
                 self.assertTrue(ok)
                 env_txt = (cfg / ".env").read_text(encoding="utf-8")
                 self.assertIn("APPLE_AUTH_BEARER=existing_bearer", env_txt)
-                self.assertIn("APPLE_MUSIC_USER_TOKEN=mut_token_xyz", env_txt)
+                self.assertEqual(auth.read_env_values()["APPLE_MUSIC_USER_TOKEN"], "mut_token_xyz")
 
 
 if __name__ == "__main__":

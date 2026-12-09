@@ -217,7 +217,8 @@ class TestQueuePushAndLibraryWrap(unittest.TestCase):
 
         layout_src = (Path(__file__).resolve().parent.parent / "ui/shell/main_layout.py").read_text(encoding="utf-8")
         self.assertIn("def _sync_queue_album_column(", layout_src)
-        self.assertIn("on_open_change=self._sync_queue_album_column", layout_src)
+        self.assertIn("self._sync_queue_album_column(is_open, update=True)", layout_src)
+        self.assertIn("on_open_change=_on_queue_open_change", layout_src)
 
 
 if __name__ == "__main__":

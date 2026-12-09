@@ -421,6 +421,74 @@ class TestDialogsAndConfigAndroid(unittest.TestCase):
         self.assertEqual(btn.style.side[ft.ControlState.DEFAULT].color, "#D94A38")
         self.assertEqual(canvas.shapes[0].paint.color, "#80D94A38")
 
+    def test_mobile_back_closes_library_and_search_details(self) -> None:
+        from ui.mobile.shell import handle_mobile_back
+
+        lib_closed: list[bool] = []
+        lib_panel = SimpleNamespace(
+            _detail=object(),
+            _on_back_from_detail=lambda: lib_closed.append(True),
+        )
+        ui_lib = SimpleNamespace(
+            _panel_biblioteca=lib_panel,
+            _panel_buscar=None,
+            _current_module=1,
+            page=_fake_page(),
+        )
+        self.assertEqual(handle_mobile_back(ui_lib), "detail")
+        self.assertEqual(lib_closed, [True])
+
+        search_closed: list[bool] = []
+        search_panel = SimpleNamespace(
+            _detail_box=SimpleNamespace(visible=True),
+            _close_detail=lambda: search_closed.append(True),
+        )
+        ui_search = SimpleNamespace(
+            _panel_biblioteca=None,
+            _panel_buscar=search_panel,
+            _current_module=5,
+            page=_fake_page(),
+        )
+        self.assertEqual(handle_mobile_back(ui_search), "detail")
+        self.assertEqual(search_closed, [True])
+
+    def test_manage_mobile_transfer_uses_run_task_and_actions_sheet_cleans_overlay(self) -> None:
+        from ui.mobile.manage_mobile import MobileManageView
+
+        scheduled: list[tuple] = []
+        called: list[str] = []
+        page = _fake_page()
+        page.run_task = lambda fn, *args: scheduled.append((fn, args))
+
+        async def _fake_transfer(_e=None):
+            called.append("transfer")
+
+        async def _fake_export():
+            called.append("export")
+
+        ui = SimpleNamespace(
+            page=page,
+            state=SimpleNamespace(source="Spotify", destination="YouTube Music", tracks=[], playlist_meta=None),
+            _content=ft.Container(),
+            _on_transfer=_fake_transfer,
+            _on_organize=lambda _e: called.append("organize"),
+            _on_split=lambda _e: called.append("split"),
+            _open_merge_dialog=lambda: called.append("merge"),
+            _open_export_dialog=_fake_export,
+            _on_batch_download=lambda: called.append("download"),
+            _on_clear_session=lambda _e: called.append("clear"),
+        )
+        shell = MobileManageView(ui)
+        shell._btn_transfer.on_click(None)
+        self.assertEqual(len(scheduled), 1)
+        self.assertIs(scheduled[0][0], _fake_transfer)
+
+        shell.open_actions_sheet()
+        self.assertEqual(len(page.overlay), 1)
+        sheet = page.overlay[0]
+        sheet.on_dismiss(None)
+        self.assertEqual(len(page.overlay), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -306,6 +306,47 @@ class TestLrclibFetchAndCache(unittest.TestCase):
                 self.assertIsNone(get_lyrics(title="Song", artist="Artist", allow_network=False))
                 mock_get.assert_not_called()
 
+    def test_false_instrumental_falls_back_to_lrclib_search(self) -> None:
+        class _Resp:
+            def __init__(self, status_code: int, payload: object) -> None:
+                self.status_code = status_code
+                self._payload = payload
+                self.headers: dict[str, str] = {}
+
+            def json(self) -> object:
+                return self._payload
+
+        def _fake_get(url: str, **_kwargs):
+            if url == lyrics_svc.LRCLIB_GET_URL:
+                return _Resp(200, {"instrumental": True, "syncedLyrics": "", "plainLyrics": ""})
+            return _Resp(
+                200,
+                [
+                    {
+                        "trackName": "Level",
+                        "artistName": "Canserbero & Apache",
+                        "duration": 210,
+                        "instrumental": False,
+                        "syncedLyrics": "[00:05.00]Subiendo el nivel",
+                        "plainLyrics": "Subiendo el nivel",
+                    }
+                ],
+            )
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(lyrics_svc, "CACHE_DIR", Path(tmp)):
+            with patch("services.lyrics.requests.get", side_effect=_fake_get):
+                res = fetch_lyrics(
+                    title="Level",
+                    artist="Canserbero, Apache",
+                    duration_ms=210_000,
+                    use_cache=False,
+                )
+        self.assertIsNotNone(res)
+        assert res is not None
+        self.assertFalse(res.instrumental)
+        self.assertTrue(res.synced)
+        self.assertIn("Subiendo el nivel", res.plain_text)
+
 
 class TestDownloaderOptInLyrics(unittest.TestCase):
     @unittest.skipUnless(HAS_MUTAGEN, "mutagen requerido")

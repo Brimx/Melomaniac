@@ -566,7 +566,7 @@ class TestPlaylistDetailViewFeatures(unittest.TestCase):
                 self.assertIsNone(row1.on_hover)
                 self.assertIsNone(row1.scale)
                 action_btn = detail._action_containers[id(tracks[0])]
-                self.assertIsNone(action_btn.tooltip)
+                self.assertEqual(action_btn.tooltip, "Descargar")
                 action_btn.on_hover(type("E", (), {"data": True})())
                 self.assertEqual(action_btn.scale, 1.12)
                 self.assertEqual(action_btn.bgcolor, tokens.OVERLAY_14)
