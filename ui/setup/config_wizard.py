@@ -398,11 +398,20 @@ class ConfigWizard:
                 notify(self.page, f"No se pudo exportar el código: {exc}", kind="error")
                 return
             self._session_code_field.value = code
+            copied = False
             try:
-                self.page.set_clipboard(code)
-                notify(self.page, "Código de sesión copiado al portapapeles")
+                from ui.dialogs.feedback_dialog import _ensure_clipboard
+
+                clip = _ensure_clipboard(self.page)
+                if hasattr(self.page, "run_task"):
+                    self.page.run_task(clip.set, code)
+                    copied = True
             except Exception:
-                notify(self.page, "Código de sesión generado")
+                copied = False
+            if copied:
+                notify(self.page, "Código de sesión copiado al portapapeles")
+            else:
+                notify(self.page, "Código de sesión generado (cópialo manualmente)")
             self._safe_dialog_update()
 
         def _on_import(_e=None) -> None:
@@ -476,6 +485,11 @@ class ConfigWizard:
                 size=FS_META,
                 color=TEXT_MUTED,
                 font_family=FONT_HEADLINE,
+            ),
+            app_text(
+                "Aviso: el código MELO1 contiene tus cookies y tokens sin cifrar. Compártelo solo entre tus dispositivos.",
+                size=FS_META - 1,
+                color=TEXT_MUTED,
             ),
             self._session_code_field,
             ft.Row(

@@ -123,7 +123,8 @@ def handle_mobile_back(ui: Any) -> str:
     lib_panel = getattr(ui, "_panel_biblioteca", None)
     if lib_panel is not None:
         detail_open = bool(
-            getattr(lib_panel, "_detail_open", False)
+            getattr(lib_panel, "_detail", None) is not None
+            or getattr(lib_panel, "_detail_open", False)
             or getattr(lib_panel, "_current_detail", None) is not None
             or (
                 getattr(lib_panel, "_detail_container", None) is not None
@@ -132,7 +133,8 @@ def handle_mobile_back(ui: Any) -> str:
         )
         if detail_open:
             closer = (
-                getattr(lib_panel, "close_detail", None)
+                getattr(lib_panel, "_on_back_from_detail", None)
+                or getattr(lib_panel, "close_detail", None)
                 or getattr(lib_panel, "_close_detail", None)
                 or getattr(lib_panel, "_on_back_to_grid", None)
             )
@@ -142,9 +144,13 @@ def handle_mobile_back(ui: Any) -> str:
 
     search_panel = getattr(ui, "_panel_buscar", None)
     if search_panel is not None:
-        search_detail_open = bool(getattr(search_panel, "_detail_open", False))
+        detail_box = getattr(search_panel, "_detail_box", None)
+        search_detail_open = bool(
+            (detail_box is not None and bool(getattr(detail_box, "visible", False)))
+            or getattr(search_panel, "_detail_open", False)
+        )
         if search_detail_open:
-            closer = getattr(search_panel, "close_detail", None) or getattr(search_panel, "_close_detail", None)
+            closer = getattr(search_panel, "_close_detail", None) or getattr(search_panel, "close_detail", None)
             if callable(closer):
                 closer()
                 return "detail"

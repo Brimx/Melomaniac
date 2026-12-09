@@ -440,8 +440,17 @@ class OnboardingView(ft.Container):
         self._ui_tid = threading.get_ident()
         self._connect_status_row: ft.Row | None = None
         self.dir_text: ft.Text | None = None
-        self._picker = ft.FilePicker()
-        page.services.append(self._picker)
+        existing_picker = getattr(page, "_onboarding_picker", None)
+        if isinstance(existing_picker, ft.FilePicker):
+            self._picker = existing_picker
+        else:
+            self._picker = ft.FilePicker()
+            if hasattr(page, "services") and isinstance(page.services, list):
+                page.services.append(self._picker)
+            try:
+                setattr(page, "_onboarding_picker", self._picker)
+            except Exception:
+                pass
         self._bg_mode = self._resolve_bg_mode(bg_mode)
         self._bg = self._create_background(self._bg_mode, self._reduced_motion)
 

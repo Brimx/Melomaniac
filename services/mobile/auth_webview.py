@@ -89,25 +89,6 @@ def extract_platform_credentials(platform: str, cookies: dict[str, str]) -> dict
     return None
 
 
-def _upsert_env_key(env_path, key: str, value: str) -> None:
-    """Actualiza o añade ``key=value`` en ``config/.env`` preservando el resto de claves."""
-    lines: list[str] = []
-    if env_path.exists():
-        lines = env_path.read_text(encoding="utf-8", errors="ignore").splitlines()
-    prefix = f"{key}="
-    replaced = False
-    out: list[str] = []
-    for line in lines:
-        if line.strip().startswith(prefix):
-            out.append(f"{key}={value}")
-            replaced = True
-        else:
-            out.append(line)
-    if not replaced:
-        out.append(f"{key}={value}")
-    env_path.write_text("\n".join(out).rstrip() + "\n", encoding="utf-8")
-
-
 def persist_webview_cookies(platform: str, cookies: dict[str, str]) -> tuple[bool, str]:
     """Persiste las credenciales capturadas en ``CONFIG_DIR`` sin registrar secretos."""
     creds = extract_platform_credentials(platform, cookies)
@@ -117,26 +98,20 @@ def persist_webview_cookies(platform: str, cookies: dict[str, str]) -> tuple[boo
     auth.ensure_config_dir()
 
     if platform == "YouTube Music":
-        payload = dict(getattr(auth, "YT_DEFAULT_HEADERS", {}))
-        payload["Cookie"] = creds["cookie_header"]
-        payload.pop("Authorization", None)
-        payload.pop("authorization", None)
-        auth.BROWSER_JSON.write_text(
-            json.dumps(payload, indent=2, ensure_ascii=False),
-            encoding="utf-8",
-        )
+        auth.write_browser_json(cookie=creds["cookie_header"])
         return True, "Sesión de YouTube Music guardada."
 
     if platform == "Spotify":
-        auth.SPOTIFY_COOKIES_JSON.write_text(
-            json.dumps(creds, indent=2, ensure_ascii=False),
-            encoding="utf-8",
+        sp_cookies = creds.get("cookies") or {}
+        auth.write_spotify_cookies(
+            identifier=str(creds.get("identifier") or "android_webview"),
+            sp_dc=str(sp_cookies.get("sp_dc") or ""),
+            sp_key=str(sp_cookies.get("sp_key") or ""),
         )
         return True, "Sesión de Spotify guardada."
 
     if platform == "Apple Music":
-        _upsert_env_key(auth.ENV_FILE, "APPLE_MUSIC_USER_TOKEN", creds["media_user_token"])
-        auth.load_runtime_env(override=True)
+        auth.write_env_values({"APPLE_MUSIC_USER_TOKEN": creds["media_user_token"]})
         return True, "Token de Apple Music guardado."
 
     return False, f"Plataforma no soportada: {platform}"

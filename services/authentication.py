@@ -169,6 +169,16 @@ def read_browser_json() -> dict:
         return {}
 
 
+def _chmod_0600(path: Path) -> None:
+    """Restringe permisos a solo lectura/escritura del dueño en POSIX (no-op en Windows)."""
+    if os.name == "nt":
+        return
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
 def write_browser_json(authorization: str = "", cookie: str = "") -> None:
     """Write the YouTube browser headers file without persisting SAPISIDHASH."""
     ensure_config_dir()
@@ -182,6 +192,7 @@ def write_browser_json(authorization: str = "", cookie: str = "") -> None:
     BROWSER_JSON.write_text(
         json.dumps(data, indent=4, ensure_ascii=False), encoding="utf-8"
     )
+    _chmod_0600(BROWSER_JSON)
 
 
 def read_env_values() -> dict[str, str]:
@@ -203,6 +214,7 @@ def write_env_values(values: dict[str, str]) -> None:
     for key, value in values.items():
         if key in ENV_KEYS_ALL:
             set_key(str(ENV_FILE), key, value, quote_mode="always")
+    _chmod_0600(ENV_FILE)
     load_runtime_env(override=True)
 
 
@@ -226,6 +238,7 @@ def write_spotify_cookies(identifier: str, sp_dc: str, sp_key: str) -> None:
     SPOTIFY_COOKIES_JSON.write_text(
         json.dumps(data, indent=4, ensure_ascii=False), encoding="utf-8"
     )
+    _chmod_0600(SPOTIFY_COOKIES_JSON)
 
 
 class AuthFailureCode:

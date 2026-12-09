@@ -119,15 +119,17 @@ def _decode_session_payload(code: str) -> dict[str, Any]:
 
     pad = (-len(body)) % 4
     try:
-        compressed = base64.urlsafe_b64decode(body + ("=" * pad))
+        compressed = base64.b64decode(body + ("=" * pad), altchars=b"-_", validate=True)
     except (binascii.Error, ValueError) as exc:
         raise ValueError("El código de sesión no tiene formato base64 válido.") from exc
 
     try:
         decomp = zlib.decompressobj()
         raw_bytes = decomp.decompress(compressed, _MAX_DECOMPRESSED_BYTES + 1)
-        if len(raw_bytes) > _MAX_DECOMPRESSED_BYTES or not decomp.eof:
+        if len(raw_bytes) > _MAX_DECOMPRESSED_BYTES:
             raise ValueError("El código de sesión excede el tamaño máximo permitido.")
+        if not decomp.eof:
+            raise ValueError("El código de sesión está corrupto o truncado.")
     except zlib.error as exc:
         raise ValueError("El código de sesión está corrupto o truncado.") from exc
 
@@ -170,13 +172,13 @@ def import_session_code(code: str) -> dict[str, bool]:
     if isinstance(apple, dict):
         bearer = str(apple.get("bearer", "") or "").strip()
         user_token = str(apple.get("user_token", "") or "").strip()
-        if bearer or user_token:
-            auth.write_env_values(
-                {
-                    "APPLE_AUTH_BEARER": bearer,
-                    "APPLE_MUSIC_USER_TOKEN": user_token,
-                }
-            )
+        apple_updates: dict[str, str] = {}
+        if bearer:
+            apple_updates["APPLE_AUTH_BEARER"] = bearer
+        if user_token:
+            apple_updates["APPLE_MUSIC_USER_TOKEN"] = user_token
+        if apple_updates:
+            auth.write_env_values(apple_updates)
             imported["Apple Music"] = True
 
     spotify = platforms_map.get("Spotify")

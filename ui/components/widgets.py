@@ -193,6 +193,12 @@ def debounce(key: Any, fn: Callable[[], None], delay: float = 0.25) -> None:
     if previous is not None and not previous.done():
         previous.cancel()
 
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        fn()
+        return
+
     async def _run() -> None:
         try:
             await asyncio.sleep(delay)
@@ -206,10 +212,7 @@ def debounce(key: Any, fn: Callable[[], None], delay: float = 0.25) -> None:
         except Exception:
             pass
 
-    try:
-        _DEBOUNCE_TASKS[key] = asyncio.create_task(_run())
-    except RuntimeError:
-        fn()
+    _DEBOUNCE_TASKS[key] = loop.create_task(_run())
 
 
 def fmt_ms(ms: int | None) -> str:
@@ -1309,14 +1312,96 @@ def _status_icon(status: str) -> ft.Control:
     return app_icon(ico, color=col, size=15, fill=fill)
 
 
-def open_external(page: ft.Page | None, url: str) -> None:
-    """Abre una URL externa resolviendo que ``ft.Page.launch_url`` es coroutine.
+def sheet_drag_handle(
+    *,
+    on_tap=None,
+    on_vertical_drag_update=None,
+    on_vertical_drag_end=None,
+    tooltip: str | None = None,
+) -> ft.Control:
+    """Tirador superior Neo-Ukiyo para BottomSheets y escenas móviles (sustituye el handle Material)."""
+    pill = ft.Container(
+        bgcolor=BG_SURFACE,
+        border=ft.Border.all(1, BORDER_MUTED),
+        border_radius=RADIUS_SHARP,
+        padding=ft.Padding.symmetric(horizontal=SPACE_3 + SPACE_1, vertical=7),
+        tooltip=tooltip,
+        content=ft.Row(
+            controls=[
+                ft.Container(width=12, height=2, bgcolor=BORDER_CONTROL),
+                ft.Container(width=38, height=3.5, bgcolor=ACCENT, border_radius=RADIUS_SHARP),
+                ft.Container(width=12, height=2, bgcolor=BORDER_CONTROL),
+            ],
+            spacing=SPACE_2,
+            tight=True,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+    )
+    bar = ft.Container(
+        alignment=ft.Alignment.CENTER,
+        padding=ft.Padding.symmetric(vertical=SPACE_2),
+        content=pill,
+    )
+    if on_tap is not None or on_vertical_drag_update is not None or on_vertical_drag_end is not None:
+        return ft.GestureDetector(
+            content=bar,
+            on_tap=on_tap,
+            on_vertical_drag_update=on_vertical_drag_update,
+            on_vertical_drag_end=on_vertical_drag_end,
+            drag_interval=16,
+        )
+    return bar
 
-    Programa ``page.launch_url(url)`` en el loop activo y usa ``webbrowser.open``
-    como fallback si no hay loop o si ``page`` no está disponible.
+
+def _ensure_url_launcher(page: ft.Page) -> Any | None:
+    """Obtiene o registra una instancia única de ``ft.UrlLauncher`` en ``page.services``."""
+    launcher_cls = getattr(ft, "UrlLauncher", None)
+    if launcher_cls is None:
+        return None
+    existing = getattr(page, "_url_launcher_service", None)
+    if isinstance(existing, launcher_cls):
+        return existing
+    try:
+        launcher = launcher_cls()
+    except Exception:
+        return None
+    services = getattr(page, "services", None)
+    if isinstance(services, list):
+        services.append(launcher)
+    try:
+        setattr(page, "_url_launcher_service", launcher)
+    except Exception:
+        pass
+    return launcher
+
+
+def open_external(page: ft.Page | None, url: str) -> None:
+    """Abre una URL externa usando ``ft.UrlLauncher`` (Flet 1.1.4+) o ``page.launch_url``.
+
+    Cae a ``webbrowser.open`` en escritorio cuando no hay servicio Flet disponible.
     """
     if not url:
         return
+    if page is not None:
+        launcher = _ensure_url_launcher(page)
+        if launcher is not None and hasattr(launcher, "launch_url"):
+            async def _launch() -> None:
+                try:
+                    await launcher.launch_url(url)
+                except Exception:
+                    pass
+
+            if hasattr(page, "run_task"):
+                try:
+                    page.run_task(_launch)
+                    return
+                except Exception:
+                    pass
+            try:
+                asyncio.get_running_loop().create_task(_launch())
+                return
+            except RuntimeError:
+                pass
     result = None
     try:
         if page is not None and hasattr(page, "launch_url"):

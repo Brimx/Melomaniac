@@ -249,7 +249,14 @@ class MobileManageView(ft.Column):
 
             haptic(self._page_ref, "medium")
             if hasattr(ui, "_on_transfer"):
-                ui._on_transfer(None)
+                if self._page_ref is not None and hasattr(self._page_ref, "run_task"):
+                    self._page_ref.run_task(ui._on_transfer, None)
+                else:
+                    import asyncio
+                    try:
+                        asyncio.get_running_loop().create_task(ui._on_transfer(None))
+                    except RuntimeError:
+                        pass
 
         self._btn_transfer = _primary_btn(
             transfer_lbl,
@@ -313,11 +320,14 @@ class MobileManageView(ft.Column):
         except Exception:
             pass
 
+        from ui.components.widgets import sheet_drag_handle
+
         sheet_body = ft.Container(
             bgcolor=BG_PANEL,
-            padding=ft.Padding.only(left=SPACE_2, right=SPACE_2, bottom=SPACE_3),
+            padding=ft.Padding.only(left=SPACE_2, right=SPACE_2, top=SPACE_1, bottom=SPACE_3),
             content=ft.Column(
                 controls=[
+                    sheet_drag_handle(on_tap=lambda _e: self.close_source_dest_sheet()),
                     ft.Row(
                         controls=[
                             app_text(
@@ -351,7 +361,7 @@ class MobileManageView(ft.Column):
             bgcolor=BG_PANEL,
             dismissible=True,
             draggable=True,
-            show_drag_handle=True,
+            show_drag_handle=False,
             use_safe_area=True,
             scrollable=True,
             on_dismiss=lambda _e: self._on_sheet_dismissed(),
@@ -396,11 +406,37 @@ class MobileManageView(ft.Column):
             return
         sheet_ref: dict[str, ft.BottomSheet | None] = {"sheet": None}
 
+        def _cleanup_sheet() -> None:
+            sh = sheet_ref["sheet"]
+            if sh is None:
+                return
+            if getattr(ui, "_active_mobile_sheet", None) is sh:
+                setattr(ui, "_active_mobile_sheet", None)
+            if hasattr(page, "overlay") and isinstance(page.overlay, list) and sh in page.overlay:
+                try:
+                    page.overlay.remove(sh)
+                except ValueError:
+                    pass
+            sheet_ref["sheet"] = None
+
         def _close() -> None:
             sh = sheet_ref["sheet"]
             if sh is not None:
                 sh.open = False
                 safe_update(sh)
+            _cleanup_sheet()
+
+        def _run_export() -> None:
+            if not hasattr(ui, "_open_export_dialog"):
+                return
+            if hasattr(page, "run_task"):
+                page.run_task(ui._open_export_dialog)
+            else:
+                import asyncio
+                try:
+                    asyncio.get_running_loop().create_task(ui._open_export_dialog())
+                except RuntimeError:
+                    pass
 
         def _item(icon_glyph: str, label: str, fn) -> ft.Container:
             return ft.Container(
@@ -419,20 +455,23 @@ class MobileManageView(ft.Column):
             )
 
         rows: list[ft.Control] = [
-            _item(PIcons.SORT_ASCENDING, "Organizar playlist", lambda: ui._open_organize_dialog() if hasattr(ui, "_open_organize_dialog") else None),
-            _item(PIcons.GIT_BRANCH, "Dividir playlist", lambda: ui._open_split_dialog() if hasattr(ui, "_open_split_dialog") else None),
-            _item(PIcons.ARROWS_MERGE if hasattr(PIcons, "ARROWS_MERGE") else PIcons.PLUS, "Fusionar playlists", lambda: ui._open_merge_dialog() if hasattr(ui, "_open_merge_dialog") else None),
-            _item(PIcons.EXPORT if hasattr(PIcons, "EXPORT") else PIcons.DOWNLOAD_SIMPLE, "Exportar archivo", lambda: ui._on_export(None) if hasattr(ui, "_on_export") else None),
-            _item(PIcons.DOWNLOAD_SIMPLE, "Descargar seleccionadas", lambda: ui._select_module(2) if hasattr(ui, "_select_module") else None),
-            _item(PIcons.TRASH, "Limpiar playlist", lambda: ui._on_clear(None) if hasattr(ui, "_on_clear") else None),
+            _item(PIcons.SORT_ASCENDING, t("manage.ctx_bar.organize"), lambda: ui._on_organize(None) if hasattr(ui, "_on_organize") else None),
+            _item(PIcons.GIT_BRANCH, t("manage.ctx_bar.split"), lambda: ui._on_split(None) if hasattr(ui, "_on_split") else None),
+            _item(PIcons.ARROWS_MERGE if hasattr(PIcons, "ARROWS_MERGE") else PIcons.PLUS, t("manage.actions.merge"), lambda: ui._open_merge_dialog() if hasattr(ui, "_open_merge_dialog") else None),
+            _item(PIcons.EXPORT if hasattr(PIcons, "EXPORT") else PIcons.DOWNLOAD_SIMPLE, t("manage.actions.export"), _run_export),
+            _item(PIcons.DOWNLOAD_SIMPLE, t("manage.actions.download"), lambda: ui._on_batch_download() if hasattr(ui, "_on_batch_download") else None),
+            _item(PIcons.TRASH, t("manage.actions.clear_session"), lambda: ui._on_clear_session(None) if hasattr(ui, "_on_clear_session") else None),
         ]
+        from ui.components.widgets import sheet_drag_handle
+
         sheet = ft.BottomSheet(
             bgcolor=BG_PANEL,
-            show_drag_handle=True,
+            show_drag_handle=False,
+            on_dismiss=lambda _e: _cleanup_sheet(),
             content=ft.Container(
                 bgcolor=BG_PANEL,
-                padding=ft.Padding.only(left=SPACE_2, right=SPACE_2, bottom=SPACE_3),
-                content=ft.Column(controls=rows, spacing=SPACE_1, tight=True),
+                padding=ft.Padding.only(left=SPACE_2, right=SPACE_2, top=SPACE_1, bottom=SPACE_3),
+                content=ft.Column(controls=[sheet_drag_handle(on_tap=lambda _e: _close()), *rows], spacing=SPACE_1, tight=True),
             ),
         )
         sheet_ref["sheet"] = sheet

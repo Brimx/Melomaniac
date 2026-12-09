@@ -552,7 +552,16 @@ class PlaylistManagerUI:
 
             self.player_bar._on_open_lyrics = lambda: _toggle_bar_panel("letra")
             self.player_bar._on_toggle_queue = lambda: _toggle_bar_panel("cola")
-            self.player_bar._on_add_to_playlist = lambda tr: self._open_add_to_playlist_dialog([tr])
+            def _add_to_playlist(tr) -> None:
+                if hasattr(self.page, "run_task"):
+                    self.page.run_task(self._open_add_to_playlist_dialog, [tr])
+                else:
+                    try:
+                        asyncio.get_running_loop().create_task(self._open_add_to_playlist_dialog([tr]))
+                    except RuntimeError:
+                        pass
+
+            self.player_bar._on_add_to_playlist = _add_to_playlist
             if hasattr(self.player_bar, "restore_last_playback"):
                 try:
                     self.player_bar.restore_last_playback()
@@ -981,7 +990,14 @@ class PlaylistManagerUI:
                         pass
                     from types import SimpleNamespace as _SimpleNamespace
 
-                    self._on_search_change(_SimpleNamespace(control=sf))
+                    evt = _SimpleNamespace(control=sf)
+                    if hasattr(self.page, "run_task"):
+                        self.page.run_task(self._on_search_change, evt)
+                    else:
+                        try:
+                            asyncio.get_running_loop().create_task(self._on_search_change(evt))
+                        except RuntimeError:
+                            self.state.apply_search("")
                     return
             self._focus_regions.clear_focus()
 
@@ -1649,8 +1665,12 @@ class PlaylistManagerUI:
         from ui.components.context_menu import ContextMenuAction, show_context_menu
 
         has_pb = getattr(self, "player_bar", None) is not None
+        can_play = has_pb and (
+            bool(track.source_path and os.path.isfile(track.source_path))
+            or is_streamable_track(track)
+        )
         actions: list[ContextMenuAction] = []
-        if has_pb:
+        if can_play:
             actions.extend([
                 ContextMenuAction(
                     "Reproducir ahora",
@@ -1706,7 +1726,7 @@ class PlaylistManagerUI:
         pb = getattr(self, "player_bar", None)
         if pb is None:
             return
-        if pb.autoplay:
+        if getattr(pb, "autoplay", False):
             pb.play_single_track(track)
             return
         if track.source_path and os.path.isfile(track.source_path):

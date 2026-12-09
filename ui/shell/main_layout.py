@@ -1560,8 +1560,22 @@ class LayoutController:
                 on_select_module=ui._select_module,
             )
             ui.root = ui._mobile_shell
+            def _on_mobile_view_pop(_e) -> None:
+                res = ui._mobile_shell.on_back()
+                if res == "exit":
+                    win = getattr(ui.page, "window", None)
+                    close_fn = getattr(win, "close", None) if win is not None else None
+                    if callable(close_fn):
+                        try:
+                            if hasattr(ui.page, "run_task"):
+                                ui.page.run_task(close_fn)
+                            else:
+                                close_fn()
+                        except Exception:
+                            pass
+
             try:
-                ui.page.on_view_pop = lambda _e: ui._mobile_shell.on_back()
+                ui.page.on_view_pop = _on_mobile_view_pop
             except Exception:
                 pass
             return

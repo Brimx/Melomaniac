@@ -103,6 +103,9 @@ def is_compact(page: Any = None, threshold: int = 600) -> bool:
         return True
     if page is not None:
         width = getattr(page, "width", None)
+        if not width:
+            win = getattr(page, "window", None)
+            width = getattr(win, "width", None) if win is not None else None
         if isinstance(width, (int, float)) and width > 0 and width < threshold:
             return True
     return False

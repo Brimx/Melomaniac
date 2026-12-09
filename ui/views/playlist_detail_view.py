@@ -1425,7 +1425,16 @@ class PlaylistDetailView(ft.Container):
     def _on_search_change(self, e) -> None:
         self._search_query = str(getattr(e.control, "value", "") or "")
         if not self._loading:
-            self._render_visible_tracks(update_ui=True)
+            if len(self._tracks) > 40:
+                from ui.components.widgets import debounce
+
+                debounce(
+                    f"pl_detail_search_{id(self)}",
+                    lambda: self._render_visible_tracks(update_ui=True) if not self._loading else None,
+                    0.18,
+                )
+            else:
+                self._render_visible_tracks(update_ui=True)
 
     def _clear_search(self) -> None:
         self._search_query = ""

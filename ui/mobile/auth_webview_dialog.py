@@ -63,43 +63,49 @@ def open_auth_webview_dialog(
         color=TEXT_MUTED,
         font_family=FONT_TEXT,
     )
-    saved_flag = {"done": False}
+    saved_flag = {"done": False, "saving": False}
     dlg_ref: dict[str, ft.AlertDialog | None] = {"dlg": None}
 
     async def _collect_and_save(manual: bool = False) -> None:
-        if saved_flag["done"]:
+        if saved_flag["done"] or saved_flag["saving"]:
             return
-        merged: dict[str, str] = {}
-        for url in spec.cookie_urls:
-            try:
-                chunk = await webview.get_cookies(url)
-                merged.update(chunk)
-            except Exception:
-                continue
-        ok, msg = persist_webview_cookies(platform, merged)
-        if not ok:
-            if manual:
-                status_txt.value = msg
-                safe_update(status_txt)
-            return
-
-        saved_flag["done"] = True
+        saved_flag["saving"] = True
         try:
-            await webview.clear_cookies()
-        except Exception:
-            pass
-        dlg = dlg_ref["dlg"]
-        if dlg is not None:
-            close_dialog(page, dlg)
-        notify(page, msg, kind="success")
-        if on_authenticated is not None:
+            merged: dict[str, str] = {}
+            for url in spec.cookie_urls:
+                try:
+                    chunk = await webview.get_cookies(url)
+                    merged.update(chunk)
+                except Exception:
+                    continue
+            if saved_flag["done"]:
+                return
+            ok, msg = persist_webview_cookies(platform, merged)
+            if not ok:
+                if manual:
+                    status_txt.value = msg
+                    safe_update(status_txt)
+                return
+
+            saved_flag["done"] = True
             try:
-                on_authenticated(platform)
+                await webview.clear_cookies()
             except Exception:
                 pass
+            dlg = dlg_ref["dlg"]
+            if dlg is not None:
+                close_dialog(page, dlg)
+            notify(page, msg, kind="success")
+            if on_authenticated is not None:
+                try:
+                    on_authenticated(platform)
+                except Exception:
+                    pass
+        finally:
+            saved_flag["saving"] = False
 
     def _on_page_ended(_e) -> None:
-        if not saved_flag["done"]:
+        if not saved_flag["done"] and not saved_flag["saving"]:
             page.run_task(_collect_and_save, False)
 
     def _on_save_click(_e) -> None:
