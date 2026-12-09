@@ -1,10 +1,10 @@
-# Melomaniac v5.4.0 — Arquitectura
+# Melomaniac v5.5.0 — Arquitectura
 
 [← README](README.es.md) · [English](ARCHITECTURE.md) · [Diseño](DESIGN.es.md) · [Cambios](CHANGELOG.es.md)
 
 Melomaniac separa la interfaz Flet, el estado de la aplicación, los servicios de plataforma y el motor de normalización/matching. La versión actual integra YouTube Music, Apple Music y Spotify con archivos/texto locales, Biblioteca local, reproducción de audio y streaming de pistas compatibles.
 
-Este documento describe `5.4.0` (escritorio estable y primera beta para Android). Consulta `APP_VERSION` en [`core/config.py`](core/config.py) para la versión actual de la app, y el [changelog](CHANGELOG.es.md) y las [notas de versión](RELEASE_NOTES.es.md) para los cambios por versión.
+Este documento describe el código en preparación para `5.5.0` (escritorio y Android beta). Consulta `APP_VERSION` en [`core/config.py`](core/config.py) para la versión actual de la app, y el [changelog](CHANGELOG.es.md) y las [notas de versión](RELEASE_NOTES.es.md) para los cambios por versión.
 
 ## Capas y dependencias
 
@@ -214,7 +214,7 @@ El diálogo Organizar conserva el orden actual o permite ordenar A→Z/Z→A y a
 
 ### Descargas de audio
 
-`AppState.download_selected()` coordina la cola y ejecuta las llamadas bloqueantes de `yt-dlp` en hilos (`asyncio.to_thread`), con concurrencia máxima `DOWNLOAD_CONCURRENCY=2`. `engine.downloader` reutiliza la URL de origen para pistas de YouTube Music o busca una coincidencia en YouTube para las demás fuentes; valida título y duración, extrae solo audio con FFmpeg y escribe metadatos/portada con Mutagen. El archivo se publica mediante renombrado atómico tras superar el tamaño mínimo. Se ofrecen MP3 (predeterminado), M4A, Opus, FLAC y WAV con omisión inteligente de archivos existentes, pausa/reanudación y recuperación de faltantes.
+`AppState.download_selected()` coordina la cola y ejecuta las llamadas bloqueantes de `yt-dlp` en hilos (`asyncio.to_thread`), con concurrencia máxima `DOWNLOAD_CONCURRENCY=2`. `engine.downloader` reutiliza la URL de origen para pistas de YouTube Music o busca una coincidencia en YouTube para las demás fuentes; valida título y duración, extrae audio con FFmpeg y escribe metadatos/portada con Mutagen; en Android sin FFmpeg usa M4A nativo si está disponible. El archivo se publica mediante renombrado atómico tras superar el tamaño mínimo. Se ofrecen MP3 (predeterminado), M4A, Opus, FLAC y WAV con omisión inteligente de archivos existentes, pausa/reanudación y recuperación de faltantes.
 
 La UI agrupa la cola por playlist y separa las completadas de la sesión. `services.settings_store` persiste la preferencia de omitir archivos existentes.
 
@@ -225,6 +225,8 @@ La UI agrupa la cola por playlist y separa las completadas de la sesión. `servi
 ### Reproductor de audio y MPRIS
 
 El reproductor vive en `ui.player.player_bar.PlayerBar` y usa `flet-audio` con `FLET_DESKTOP_FLAVOR=full`. Reproduce archivos locales y pistas remotas compatibles resueltas bajo demanda, mantiene la cola reordenable en `core.playback.PlayQueue` y admite repeat, shuffle, crossfade, letras sincronizadas y reanudación de la última pista local. En Linux, `services.mpris_service.MPRISService` (`org.mpris.MediaPlayer2.melomaniac`) sincroniza estado, posición, carátulas y metadatos con el bus D-Bus vía `ui.player.player_mpris.MprisController`.
+
+Las recomendaciones de autoplay, radio y canciones similares se obtienen en `services.radio`, se filtran en `core.radio` y priorizan copias locales mediante `services.local_index`. El reproductor conserva la cola y coordina la carga de recomendaciones.
 
 ## Concurrencia, caché y resiliencia
 

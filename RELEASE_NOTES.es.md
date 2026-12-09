@@ -6,6 +6,15 @@ La versión estable documentada es `5.4.0`. El detalle técnico está en [`CHANG
 
 ---
 
+## En preparación: 5.5.0
+
+- **Android Beta:** navegación y Gestión más cómodas en móvil, ajustes compactos, respuesta háptica y correcciones de inicio de sesión. M4A nativo puede descargarse sin FFmpeg si hay un flujo compatible.
+- **Autoplay y radio:** extiende la cola al terminar, inicia una radio desde una canción o consulta pistas similares; se priorizan copias locales disponibles.
+- **Escucha y accesibilidad:** aleatorio inteligente, repetición A–B, traducción de letras, controles multimedia de Windows y reordenación por arrastre en Gestión.
+- **Estabilidad:** mejoras de streaming, caché de audio y correcciones visuales. Consulta el [detalle completo](CHANGELOG.es.md#sin-publicar).
+
+La versión aún no está publicada; las descargas actuales siguen siendo las de 5.4.0.
+
 ## v5.4.0 — Mejoras de escritorio y yt-dlp, licencia GPL-3.0 y Android Beta (2026-12-08)
 
 [Descargar Melomaniac 5.4.0](https://github.com/Brimx/Melomaniac/releases/tag/v5.4.0)

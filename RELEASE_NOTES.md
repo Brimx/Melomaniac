@@ -6,6 +6,15 @@ The current documented stable version is `5.4.0`. See the [changelog](CHANGELOG.
 
 ---
 
+## In preparation: 5.5.0
+
+- **Android Beta:** improved mobile navigation and Manage, compact settings, haptics and sign-in fixes. Native M4A can be downloaded without FFmpeg when a compatible stream is available.
+- **Autoplay and radio:** extend the queue when it ends, start a track radio or browse similar songs; available local copies are preferred.
+- **Listening and accessibility:** smart shuffle, A–B repeat, lyrics translation, Windows media controls and drag-to-reorder in Manage.
+- **Stability:** streaming, audio cache and visual fixes. See the [full details](CHANGELOG.md#unreleased).
+
+This version is not released yet; current downloads remain at 5.4.0.
+
 ## v5.4.0 — Desktop UI & yt-dlp fixes, GPL-3.0 license, and Android Beta (2026-12-08)
 
 [Download Melomaniac 5.4.0](https://github.com/Brimx/Melomaniac/releases/tag/v5.4.0)

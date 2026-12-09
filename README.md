@@ -42,7 +42,7 @@ Desktop application to **transfer playlists between YouTube Music, Apple Music, 
 
 ---
 
-**What's new in 5.4.0:** the first **Android beta** (Android 7.0+, ARM64), desktop player and audio-matching improvements, and the move to GPL-3.0. Only the Android app is in beta. See the [release notes](RELEASE_NOTES.md#v540--desktop-ui--yt-dlp-fixes-gpl-30-license-and-android-beta-2026-12-08).
+**Coming in 5.5.0:** Android Beta gains improved navigation and Manage; the player adds autoplay, radio and similar tracks. Manage gains drag-to-reorder, and yt-dlp and other dependencies are updated. See the [unreleased changes](CHANGELOG.md#unreleased).
 
 ## Why Melomaniac exists
 
@@ -56,10 +56,10 @@ I later added a local library and a built-in player. I use Linux and wanted to l
 - **Matching engine** — Multi-stage matching with RapidFuzz, exact ISRC (Apple Music), duration, and explicit flags. Includes Cyrillic transliteration, query deduplication, and a Post-Mortem report to resolve ambiguous tracks.
 - **Home and Library** — Quick actions, playback resume, recent playlists, persistent favorites, search, and filters. Playlist cards show total duration when available. Brings together synced playlists, local folders, downloads, and imported manifests without audio.
 - **Search and playlist management** — Find songs, albums, and artists in a dedicated view; merge sources, add tracks to playlists, transfer, and export from Management or the Library.
-- **Integrated player** — Global player bar, reorderable queue, shuffle/repeat, synchronized lyrics, MPRIS on Linux, and a Now Playing scene. Plays local files and streams supported tracks without saving them as downloads; some Linux streams require FFmpeg. Includes crossfade, resume of the last local track, and a spectrum visualizer for supported local tracks.
+- **Integrated player** — Optional autoplay, radio and similar tracks, preferring available local copies. Global player bar, reorderable queue, shuffle/repeat, synchronized lyrics, MPRIS on Linux, and a Now Playing scene. Plays local files and streams supported tracks without saving them as downloads; some Linux streams require FFmpeg. Includes crossfade, resume of the last local track, and a spectrum visualizer for supported local tracks.
 - **Metadata and lyrics** — Edit tags, artwork, and lyrics (plain text or LRC) for local files from a track’s Library menu. You can look up lyrics on LRCLIB and save synced lyrics in `.lrc`, depending on format and settings.
 - **Organization and export** — List/Dual/Preview views, sorting and grouping by artist, album, or date, manual splits into 2–5 blocks, and export to `TXT`, `CSV`, `M3U/M3U8`, or `XSPF`.
-- **Downloads** — Save audio with `yt-dlp` in MP3, M4A, Opus, FLAC, or WAV, with metadata, 800 px artwork, pause and resume of the track in progress, a queue grouped by playlist, a completed section, and a saved option to skip existing files. Requires `ffmpeg`.
+- **Downloads** — Save audio with `yt-dlp` in MP3, M4A, Opus, FLAC, or WAV, with metadata, 800 px artwork, pause and resume of the track in progress, a queue grouped by playlist, a completed section, and a saved option to skip existing files. On desktop this requires `ffmpeg`; Android can download native M4A without it when a compatible stream is available.
 - **Results panel** — When a batch finishes you see what was downloaded, what already existed, what failed, and what was missing; you can re-search the track on YouTube, pick another candidate, or retry in another format.
 - **Browser session** — In most cases there is nothing to configure: it detects your active Firefox/Chromium session in memory. Manual credentials are available through the built-in wizard.
 - **Appearance and accessibility** — Six dark themes and the light Washi theme, with live switching, independent UI and text scaling, enhanced focus, and reduced motion.

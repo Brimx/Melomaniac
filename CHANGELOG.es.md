@@ -4,6 +4,18 @@
 
 ## Sin publicar
 
+### Novedades y correcciones para 5.5.0
+
+- **Android Beta:** navegación inferior compacta, Gestión adaptada, ajustes en panel inferior, respuesta háptica y perfil local. Corregidos los eventos del inicio de sesión integrado; M4A nativo puede descargarse sin FFmpeg cuando hay un flujo compatible. CI comprueba la extensión móvil.
+- **Reproductor:** aleatorio inteligente, repetición A–B, traducción de letras y distintivo de contenido explícito.
+- **Gestión y accesibilidad:** reordenación por arrastre y mejoras semánticas; controles multimedia de Windows mediante SMTC.
+- **Configuración:** diagnóstico y opción de inicio automático.
+- **Streaming:** yt-dlp actualizado, clientes de YouTube ajustados, soporte yt-dlp-ejs y caché local de streams; corregido el bloqueo al saltar pistas.
+- **Interfaz:** corrección de la propagación del color de acento, la pista activa en Inicio y la escena Reproduciendo; ajustes en el ancho de filas.
+- **Dependencias:** Flet 1.1.4, yt-dlp 2026.12.6, yt-dlp-ejs 0.9.0, ytmusicapi 1.12.4, httpx 0.29.0 y RapidFuzz 3.14.7; se retira el parche obsoleto de Windows.
+
+### Cambios registrados anteriormente
+
 - **Reproductor (4.14):** autoplay opcional al final de la cola, radio desde una pista y canciones similares bajo demanda. Las recomendaciones reproducen la copia local si existe.
 - **Gestión:** las posiciones de cuatro dígitos caben en la columna `#`.
 - **AppImage de Linux:** incluye GStreamer y libmpv, preserva las bibliotecas gráficas del sistema y comprueba el arranque sin red en un contenedor limpio de Ubuntu 22.04 antes de publicar.

@@ -1,10 +1,10 @@
-# Melomaniac v5.4.0 — Architecture
+# Melomaniac v5.5.0 — Architecture
 
 [← README](README.md) · [Español](ARCHITECTURE.es.md) · [Design](DESIGN.md) · [Changes](CHANGELOG.md)
 
 Melomaniac separates the Flet UI, application state, platform services, and metadata normalization/matching engine. The current version integrates YouTube Music, Apple Music, and Spotify with local files/text, the local Library, audio playback, and streaming for supported remote tracks.
 
-This document describes `5.4.0` (stable desktop and initial Android beta). See `APP_VERSION` in [`core/config.py`](core/config.py) for the current app version, and the [changelog](CHANGELOG.md) and [release notes](RELEASE_NOTES.md) for changes by version.
+This document describes the code being prepared for `5.5.0` (desktop and Android beta). See `APP_VERSION` in [`core/config.py`](core/config.py) for the current app version, and the [changelog](CHANGELOG.md) and [release notes](RELEASE_NOTES.md) for changes by version.
 
 ## Layers and dependencies
 
@@ -225,6 +225,8 @@ The UI groups queue entries by playlist and separates jobs completed in the curr
 ### Integrated Audio Player and MPRIS
 
 Playback is handled by `ui.player.player_bar.PlayerBar` using `flet-audio` with `FLET_DESKTOP_FLAVOR=full`. It plays local files and supported remote tracks resolved on demand, keeps a reorderable queue in `core.playback.PlayQueue`, and supports repeat, shuffle, crossfade, synchronized lyrics, and resuming the last local track. On Linux, `services.mpris_service.MPRISService` (`org.mpris.MediaPlayer2.melomaniac`) synchronizes state, position, artwork, and metadata with the session D-Bus through `ui.player.player_mpris.MprisController`.
+
+Autoplay, radio and similar-track recommendations are fetched by `services.radio`, filtered by `core.radio`, and matched against local copies via `services.local_index`. The player coordinates recommendation loading and the queue.
 
 ## Concurrency, caching, and resilience
 
