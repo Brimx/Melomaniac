@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import logging
 import random
 import sys
 import threading
@@ -155,11 +156,7 @@ if HAS_SPOTIFY:
 
 
 def _make_spotify_config() -> Any:
-    """Construye ``spotapi.Config``. En Android evita ``curl_cffi`` usando ``requests.Session``.
-
-    En Android, ``curl_cffi`` (libcurl/BoringSSL) falla con ``Failed to complete request.``
-    por resolución DNS/CA del sandbox; ``requests.Session`` usa el stack nativo de Python + certifi.
-    """
+    """Selecciona el transporte de spotapi para la plataforma."""
     try:
         from core.platform import is_android as _is_android_sp
         use_requests = _is_android_sp()
@@ -218,7 +215,11 @@ def _make_spotify_config() -> Any:
                 return self.request("DELETE", url, authenticate=authenticate, danger=danger, **kwargs)
 
         return Config(logger=NoopLogger(), client=_AndroidRequestsClient(auto_retries=1))
-    except Exception:
+    except Exception as exc:
+        logging.getLogger(__name__).warning(
+            "Spotify Android: fallback al transporte predeterminado curl_cffi (%s)",
+            type(exc).__name__,
+        )
         return Config(logger=NoopLogger())
 
 
@@ -326,7 +327,9 @@ class SpotifyClient:
                 return True
             except Exception as exc:  # pylint: disable=broad-exception-caught
                 formatted = _format_spotify_exc(exc)
-                last_err = f"401 — {formatted}" if "401" not in formatted else formatted
+                # El prefijo 401 solo lo ponen los RuntimeError de la sonda libraryV3;
+                # un fallo de red o de transporte se muestra tal cual.
+                last_err = formatted
                 print(f"[Spotify] init failed ({source}): {formatted}")
                 self._sp_login = None
                 self._sp_cfg   = None
@@ -345,7 +348,13 @@ class SpotifyClient:
         pl = PublicPlaylist(pid, client=self._sp_cfg.client)
         r  = pl.get_playlist_info(limit=100)
         d  = r["data"]["playlistV2"]
-        name = d.get("name", "Spotify Playlist")
+        if not isinstance(d, dict) or not d.get("name"):
+            kind = d.get("__typename") if isinstance(d, dict) else None
+            raise RuntimeError(
+                f"Spotify no devolvió la playlist ({kind or 'sin datos'}): "
+                "es privada, no existe o es generada por Spotify."
+            )
+        name = d["name"]
         description = _as_text(d.get("description"))
         total = d.get("content", {}).get("totalCount", 0)
         tracks: list[Track] = []
