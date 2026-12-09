@@ -298,7 +298,9 @@ class ActionsController:
             width=460,
             icon=PIcons.PENCIL_SIMPLE,
         )
-        ui.page.show_dialog(name_dlg)
+        from ui.components.widgets import show_dialog
+
+        show_dialog(ui.page, name_dlg)
 
     async def _do_local_pick(self) -> None:
         ui = self._ui
@@ -312,6 +314,9 @@ class ActionsController:
         if not files:
             return
         f = files[0]
+        if not f.path:
+            ui._snack(t("manage.actions.read_file_error", error="Ruta de archivo no disponible"), error=True)
+            return
         if os.path.splitext(f.name)[1].lower() in {
             ".mp3", ".flac", ".aac", ".ogg", ".wav", ".m4a", ".wma", ".opus", ".aiff", ".aif",
         }:

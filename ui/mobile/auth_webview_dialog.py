@@ -262,7 +262,7 @@ def open_auth_webview_dialog(
                         ),
                         app_icon_button(
                             PIcons.ARROWS_CLOCKWISE,
-                            icon_color=TEXT_MUTED,
+                            icon_color=TEXT_PRIMARY,
                             size=18,
                             tooltip="Recargar",
                             on_click=_on_reload_click,
@@ -275,7 +275,7 @@ def open_auth_webview_dialog(
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
                 ft.Container(
-                    padding=ft.Padding.symmetric(horizontal=SPACE_2),
+                    padding=ft.Padding.only(left=SPACE_2, right=SPACE_2, top=SPACE_1, bottom=SPACE_1),
                     content=status_txt,
                 ),
             ],

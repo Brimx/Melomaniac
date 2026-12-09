@@ -154,6 +154,81 @@ if HAS_SPOTIFY:
     _install_spotapi_totp_fallback_cache()
 
 
+def _make_spotify_config() -> Any:
+    """Construye ``spotapi.Config``. En Android evita ``curl_cffi`` usando ``requests.Session``.
+
+    En Android, ``curl_cffi`` (libcurl/BoringSSL) falla con ``Failed to complete request.``
+    por resolución DNS/CA del sandbox; ``requests.Session`` usa el stack nativo de Python + certifi.
+    """
+    try:
+        from core.platform import is_android as _is_android_sp
+        use_requests = _is_android_sp()
+    except Exception:
+        use_requests = False
+
+    if not use_requests:
+        return Config(logger=NoopLogger())
+
+    try:
+        from spotapi.http.request import StdClient
+
+        class _AndroidRequestsClient(StdClient):
+            def __init__(self, auto_retries: int = 1) -> None:
+                super().__init__(auto_retries=auto_retries)
+                self.impersonate = "chrome131"
+                self.on_auth_failure = None
+                self.fail_exception = None
+                self.timeout = CFG_SPOTIFY_HTTP_TIMEOUT
+
+            @property
+            def cookies(self):
+                return self._client.cookies
+
+            @property
+            def headers(self):
+                return self._client.headers
+
+            def close(self) -> None:
+                self._client.close()
+
+            def build_request(self, method: str, url: str | bytes, **kwargs):
+                kwargs.pop("danger", None)
+                kwargs.setdefault("timeout", self.timeout)
+                return super().build_request(method, url, **kwargs)
+
+            def request(self, method: str, url: str | bytes, *, authenticate: bool = False, danger: bool = False, **kwargs):
+                del danger
+                res = super().request(method, url, authenticate=authenticate, **kwargs)
+                if res.fail and self.on_auth_failure and self.on_auth_failure(res):
+                    res = super().request(method, url, authenticate=authenticate, **kwargs)
+                if res.fail and self.fail_exception:
+                    raise self.fail_exception(str(res.response))
+                return res
+
+            def get(self, url: str | bytes, *, authenticate: bool = False, danger: bool = False, **kwargs):
+                return self.request("GET", url, authenticate=authenticate, danger=danger, **kwargs)
+
+            def post(self, url: str | bytes, *, authenticate: bool = False, danger: bool = False, **kwargs):
+                return self.request("POST", url, authenticate=authenticate, danger=danger, **kwargs)
+
+            def put(self, url: str | bytes, *, authenticate: bool = False, danger: bool = False, **kwargs):
+                return self.request("PUT", url, authenticate=authenticate, danger=danger, **kwargs)
+
+            def delete(self, url: str | bytes, *, authenticate: bool = False, danger: bool = False, **kwargs):
+                return self.request("DELETE", url, authenticate=authenticate, danger=danger, **kwargs)
+
+        return Config(logger=NoopLogger(), client=_AndroidRequestsClient(auto_retries=1))
+    except Exception:
+        return Config(logger=NoopLogger())
+
+
+def _format_spotify_exc(exc: Exception) -> str:
+    """Incluye ``exc.error`` de ``spotapi.RequestError`` si está presente."""
+    detail = str(getattr(exc, "error", "") or "").strip()
+    base = str(exc).strip()
+    return f"{base} ({detail})" if detail and detail not in base else base
+
+
 class SpotifyClient:
     """Cliente de Spotify encapsulado tras ``MusicApiService``."""
 
@@ -233,7 +308,7 @@ class SpotifyClient:
                     "identifier": str(dump.get("identifier") or "browser"),
                     "cookies": cookie_map,
                 }
-                cfg = Config(logger=NoopLogger())
+                cfg = _make_spotify_config()
                 login = Login.from_cookies(payload, cfg)
                 if not login.logged_in:
                     last_err = t("services.auth.spotify_invalid_cookies")
@@ -250,8 +325,9 @@ class SpotifyClient:
                 self.session_source = source
                 return True
             except Exception as exc:  # pylint: disable=broad-exception-caught
-                last_err = f"401 — {exc}" if "401" not in str(exc) else str(exc)
-                print(f"[Spotify] init failed ({source}): {exc}")
+                formatted = _format_spotify_exc(exc)
+                last_err = f"401 — {formatted}" if "401" not in formatted else formatted
+                print(f"[Spotify] init failed ({source}): {formatted}")
                 self._sp_login = None
                 self._sp_cfg   = None
                 self._sp_song  = None
@@ -265,7 +341,7 @@ class SpotifyClient:
         if not self._sp_cfg:
             self._sync_init_spotify()
         if not self._sp_cfg:
-            self._sp_cfg = Config(logger=NoopLogger())
+            self._sp_cfg = _make_spotify_config()
         pl = PublicPlaylist(pid, client=self._sp_cfg.client)
         r  = pl.get_playlist_info(limit=100)
         d  = r["data"]["playlistV2"]
@@ -522,7 +598,7 @@ class SpotifyClient:
         if not self._sp_cfg:
             self._sync_init_spotify()
         if not self._sp_cfg:
-            self._sp_cfg = Config(logger=NoopLogger())
+            self._sp_cfg = _make_spotify_config()
         self._sp_song = Song(client=self._sp_cfg.client)
         return self._sp_song
 
@@ -718,7 +794,7 @@ class SpotifyClient:
         if not self._sp_cfg:
             self._sync_init_spotify()
         if not self._sp_cfg:
-            self._sp_cfg = Config(logger=NoopLogger())
+            self._sp_cfg = _make_spotify_config()
         try:
             album_cli = PublicAlbum(album_id, client=self._sp_cfg.client)
             self._sp_warm_base(album_cli.base)
@@ -771,7 +847,7 @@ class SpotifyClient:
         if not self._sp_cfg:
             self._sync_init_spotify()
         if not self._sp_cfg:
-            self._sp_cfg = Config(logger=NoopLogger())
+            self._sp_cfg = _make_spotify_config()
         try:
             artist_cli = getattr(self, "_sp_artist", None)
             if artist_cli is None:
