@@ -775,6 +775,9 @@ def apple_candidates(
             items.append((label, {"bearer": bearer, "user_token": utok}))
         if env_utok:
             items.append(("config/.env", {"bearer": bearer, "user_token": env_utok}))
+    elif env_utok:
+        # El token de usuario existe, pero falló la descarga del bearer público de music.apple.com.
+        items.append(("config/.env", {"bearer": "", "user_token": env_utok, "bearer_unavailable": True}))
 
     yield from _order_candidates(items, preferred_source, platform="Apple Music")
 

@@ -139,7 +139,10 @@ class AppleClient:
             raw = str(cand.get("bearer", "") or "").strip()
             utok = str(cand.get("user_token", "") or "").strip()
             if not raw or not utok:
-                last_err = MissingCredentialsMessage(t("services.auth.apple_tokens_missing"))
+                if cand.get("bearer_unavailable") and utok:
+                    last_err = "No se pudo obtener el bearer público de music.apple.com (revisa tu conexión)."
+                else:
+                    last_err = MissingCredentialsMessage(t("services.auth.apple_tokens_missing"))
                 continue
             bearer = raw if raw.startswith("Bearer ") else f"Bearer {raw}"
             am_headers = {

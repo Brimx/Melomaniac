@@ -62,6 +62,13 @@ class _AuthWebViewControlState extends State<AuthWebViewControl> {
         await _controller?.reload();
         return null;
 
+      case "go_back":
+        if (_controller != null && await _controller!.canGoBack()) {
+          await _controller!.goBack();
+          return true;
+        }
+        return false;
+
       default:
         return null;
     }

@@ -48,3 +48,8 @@ class AuthWebView(ft.LayoutControl):
     async def reload(self) -> None:
         """Recarga la página actual."""
         await self._invoke_method("reload")
+
+    async def go_back(self) -> bool:
+        """Retrocede una página en el historial del WebView; devuelve False si no hay historial."""
+        res = await self._invoke_method("go_back")
+        return bool(res)

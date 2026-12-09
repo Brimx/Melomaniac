@@ -970,8 +970,12 @@ class ConfigView(ft.Container):
             return
         from ui.setup.config_wizard import ConfigWizard
 
+        def _on_standalone_saved() -> None:
+            self._schedule_probe()
+            self._changed()
+
         adapter = _StandaloneAuthAdapter(self._resolve_service)
-        wiz = ConfigWizard(self._page_ref, adapter, on_saved=self._schedule_probe)  # type: ignore[arg-type]
+        wiz = ConfigWizard(self._page_ref, adapter, on_saved=_on_standalone_saved)  # type: ignore[arg-type]
         wiz.open(initial_platform=platform)
 
     def _on_preferred_browser_change(self, e=None) -> None:

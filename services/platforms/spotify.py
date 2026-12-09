@@ -192,6 +192,19 @@ class SpotifyClient:
             base = t("services.auth.spotapi_missing")
             self.auth_error = f"{base} ({_SPOTIFY_IMPORT_ERROR})" if _SPOTIFY_IMPORT_ERROR else base
             return False
+        # En Android curl_cffi puede no encontrar el almacén de CAs del sistema sin certifi.
+        try:
+            from core.platform import is_android as _is_android_sp
+
+            if _is_android_sp():
+                import certifi
+
+                ca_bundle = certifi.where()
+                if ca_bundle:
+                    os.environ.setdefault("SSL_CERT_FILE", ca_bundle)
+                    os.environ.setdefault("CURL_CA_BUNDLE", ca_bundle)
+        except Exception:
+            pass
         candidates = (
             [("manual", creds)]
             if creds is not None

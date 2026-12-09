@@ -549,6 +549,22 @@ class ConfigWizard:
                 verify_session=_verify,
             )
 
+        # Si el wizard se abrió sin results explícitos, reutilizar _last_results de AuthManager.
+        if not self._results_by_platform and self._auth_manager is not None:
+            for prev_res in (getattr(self._auth_manager, "_last_results", None) or []):
+                self._results_by_platform[prev_res.platform] = prev_res
+
+        def _has_stored_file(plat: str) -> bool:
+            if plat == "YouTube Music":
+                return bool(str(read_browser_json().get("Cookie", "") or "").strip())
+            if plat == "Apple Music":
+                return bool(str(read_env_values().get("APPLE_MUSIC_USER_TOKEN", "") or "").strip())
+            if plat == "Spotify":
+                sc = read_spotify_cookies()
+                ck = sc.get("cookies") if isinstance(sc, dict) else None
+                return bool(isinstance(ck, dict) and str(ck.get("sp_dc", "") or "").strip())
+            return False
+
         plat_rows: list[ft.Control] = []
         for platform in PLATFORM_ORDER:
             res = self._results_by_platform.get(platform)
@@ -556,11 +572,14 @@ class ConfigWizard:
             icon_ok, icon_warn = PLATFORM_TAB_META[platform]
             status_col = SUCCESS if is_ok else WARNING
             err_hint = str(getattr(res, "error", "") or "").strip() if res is not None else ""
-            status_lbl = (
-                "Conectada"
-                if is_ok
-                else (err_hint[:70] if err_hint and "[NO_CREDENTIALS]" not in err_hint else "Sin sesión")
-            )
+            if is_ok:
+                status_lbl = "Conectada"
+            elif res is None and _has_stored_file(platform):
+                status_lbl = "Guardada (sin verificar)"
+            elif err_hint and "[NO_CREDENTIALS]" not in err_hint:
+                status_lbl = err_hint[:70]
+            else:
+                status_lbl = "Sin sesión"
             plat_rows.append(
                 ft.Container(
                     bgcolor=BG_SURFACE,

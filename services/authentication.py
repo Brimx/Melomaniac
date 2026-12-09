@@ -231,9 +231,12 @@ def read_spotify_cookies() -> dict:
 def write_spotify_cookies(identifier: str, sp_dc: str, sp_key: str) -> None:
     """Write the cookie dump expected by ``spotapi.Login.from_cookies``."""
     ensure_config_dir()
+    cookies_map: dict[str, str] = {"sp_dc": sp_dc.strip()}
+    if sp_key and sp_key.strip():
+        cookies_map["sp_key"] = sp_key.strip()
     data = {
         "identifier": identifier.strip(),
-        "cookies": {"sp_dc": sp_dc.strip(), "sp_key": sp_key.strip()},
+        "cookies": cookies_map,
     }
     SPOTIFY_COOKIES_JSON.write_text(
         json.dumps(data, indent=4, ensure_ascii=False), encoding="utf-8"

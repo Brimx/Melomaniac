@@ -122,6 +122,36 @@ def open_auth_webview_dialog(
             merged, errors = await _read_all_cookies()
             if saved_flag["done"]:
                 return
+
+            # Respaldar el archivo previo de la plataforma para hacer rollback si la verificación falla.
+            from services import authentication as _auth
+
+            cred_file_map = {
+                "YouTube Music": _auth.BROWSER_JSON,
+                "Apple Music": _auth.ENV_FILE,
+                "Spotify": _auth.SPOTIFY_COOKIES_JSON,
+            }
+            cred_path = cred_file_map.get(platform)
+            prev_bytes: bytes | None = None
+            if cred_path is not None and cred_path.is_file():
+                try:
+                    prev_bytes = cred_path.read_bytes()
+                except OSError:
+                    prev_bytes = None
+
+            def _rollback_creds() -> None:
+                if cred_path is None:
+                    return
+                try:
+                    if prev_bytes is not None:
+                        cred_path.write_bytes(prev_bytes)
+                    elif cred_path.exists():
+                        cred_path.unlink()
+                    if platform == "Apple Music":
+                        _auth.load_runtime_env(override=True)
+                except OSError:
+                    pass
+
             ok, msg = persist_webview_cookies(platform, merged)
             if not ok:
                 detail = f" ({len(merged)} cookies)" if not errors else f" (err: {errors[0]})"
@@ -139,6 +169,7 @@ def open_auth_webview_dialog(
                 except Exception as exc:
                     v_ok, v_err = False, str(exc)
                 if not v_ok:
+                    _rollback_creds()
                     status_txt.value = f"Sesión rechazada: {(v_err or 'sin detalle')[:120]}"
                     status_txt.color = ERROR_COL
                     safe_update(status_txt)
@@ -271,9 +302,26 @@ def open_auth_webview_dialog(
             ),
         ),
     )
+    def _on_back_press(_e) -> None:
+        """Botón Atrás de Android: retrocede en el historial del WebView antes de cerrar."""
+        if not hasattr(webview, "go_back"):
+            _on_close(_e)
+            return
+
+        async def _try_back() -> None:
+            went_back = False
+            try:
+                went_back = bool(await webview.go_back())
+            except Exception:
+                went_back = False
+            if not went_back:
+                _on_close(None)
+
+        page.run_task(_try_back)
+
     host_ref["host"] = host
     host.data = "__auth_webview_overlay__"
-    host._webview_close = _on_close  # type: ignore[attr-defined]
+    host._webview_close = _on_back_press  # type: ignore[attr-defined]
     if hasattr(page, "overlay") and isinstance(page.overlay, list):
         page.overlay.append(host)
     safe_update(page)
