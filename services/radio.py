@@ -109,12 +109,14 @@ def get_radio_candidates(seed: Track, *, webpage_url: str = '', radio: bool = Fa
     """Busca una tanda; ejecutar fuera del hilo de interfaz."""
     try:
         tracks = _youtube(seed, webpage_url, radio)
-    except Exception:
+    except Exception as exc:
+        logger.debug("Radio YouTube: %s", type(exc).__name__)
         tracks = []
     if not select_radio_tracks(tracks, seed=seed, limit=1):
         try:
             tracks = _deezer(seed)
-        except Exception:
+        except Exception as exc:
+            logger.debug("Radio Deezer: %s", type(exc).__name__)
             tracks = []
     if tracks:
         try:

@@ -706,12 +706,23 @@ class PlayerBar(ft.Container):
             return
         request = _RadioRequest(current.track, seed, explicit, advance)
         self._radio_request = request
-        self._spawn_ui_task(self._fetch_radio(request))
+        request._task = self._spawn_ui_task(self._fetch_radio(request))
 
     async def similar_tracks(self, item: PlayableTrack) -> list[Track]:
         request = self._radio_request
-        if request is not None and request.seed.track is item.track and request.candidates is not None:
-            candidates = request.candidates
+        if request is not None and request.seed.track is item.track:
+            in_flight = getattr(request, "_task", None)
+            if request.candidates is None and in_flight is not None and not in_flight.done():
+                try:
+                    await in_flight
+                except Exception:
+                    pass
+            if request.candidates is not None:
+                candidates = request.candidates
+            else:
+                candidates = await asyncio.to_thread(
+                    get_radio_candidates, item.track, webpage_url=item.webpage_url,
+                )
         else:
             candidates = await asyncio.to_thread(
                 get_radio_candidates, item.track, webpage_url=item.webpage_url,
@@ -1009,8 +1020,11 @@ class PlayerBar(ft.Container):
         try:
             return self._track_task(asyncio.get_running_loop().create_task(coro))
         except RuntimeError:
+            async def _runner() -> Any:
+                return await coro
+
             try:
-                self._page_ref.run_task(lambda: coro)
+                self._page_ref.run_task(_runner)
             except Exception:
                 try:
                     coro.close()
@@ -1594,6 +1608,13 @@ class PlayerBar(ft.Container):
             self._stop_playback()
             return
 
+        try:
+            from engine.download_search import mark_active_stream_file
+
+            mark_active_stream_file(cur.path if cur.is_stream else None)
+        except Exception:
+            pass
+
         self._cancel_fade()
         self._pending_seek_ms = None
         self._expected_playing_stream = cur if cur.is_stream else None
@@ -1755,12 +1776,13 @@ class PlayerBar(ft.Container):
         if self._position_ms > PlayQueue.RESTART_THRESHOLD_MS and self.queue.current is not None:
             self._crossfade_triggered = False
             self._position_ms = 0
-            if self._audio_state == fta.AudioState.PAUSED and self._pending_seek_ms is not None:
+            was_paused = self._audio_state == fta.AudioState.PAUSED
+            if was_paused and self._pending_seek_ms is not None:
                 self._pending_seek_ms = 0
             else:
                 self._pending_seek_ms = None
                 self._call_audio("seek", 0)
-            if self._audio_state != fta.AudioState.PLAYING:
+            if not was_paused and self._audio_state != fta.AudioState.PLAYING:
                 cur_prev = self.queue.current
                 if cur_prev is not None and cur_prev.is_stream and cur_prev.is_stream_expired():
                     self._pending_seek_ms = None

@@ -296,7 +296,8 @@ class VinylDisc(ft.Stack):
         return elapsed_ms > (MOTION_DISC_SPAN_MS + 1500)
 
     def _schedule_retry(self, gen: int) -> None:
-        if self._retry_scheduled or not self._should_spin or gen != self._spin_gen:
+        retry_count = getattr(self, "_retry_count", 0)
+        if self._retry_scheduled or not self._should_spin or gen != self._spin_gen or retry_count >= 3:
             return
         try:
             page = self.page
@@ -306,10 +307,12 @@ class VinylDisc(ft.Stack):
         if not callable(run_task):
             return
         self._retry_scheduled = True
+        self._retry_count = retry_count + 1
+        delay = 0.06 * self._retry_count
 
         async def _retry() -> None:
             try:
-                await asyncio.sleep(0.06)
+                await asyncio.sleep(delay)
                 if self._should_spin and gen == self._spin_gen and not self._spinning:
                     self._spinning = True
                     self._advance_rotation(gen)
@@ -325,6 +328,7 @@ class VinylDisc(ft.Stack):
         """Relanza el giro si el disco debe estar activo (tras reabrir escena o recuperar foco)."""
         if not self._should_spin:
             return
+        self._retry_count = 0
         self._spin_gen += 1
         self._spinning = True
         self._advance_rotation(self._spin_gen)

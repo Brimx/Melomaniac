@@ -19,6 +19,7 @@ from typing import Any, Sequence
 
 import requests
 
+from core.config import APP_VERSION
 from engine.audio_metadata import read_lyrics as read_embedded_lyrics
 from services.authentication import CONFIG_DIR
 
@@ -26,9 +27,10 @@ CACHE_DIR = CONFIG_DIR / "lyrics"
 LRCLIB_GET_URL = "https://lrclib.net/api/get"
 LRCLIB_SEARCH_URL = "https://lrclib.net/api/search"
 _DURATION_MISMATCH_S = 12.0
-_USER_AGENT = "Melomaniac/4.9 (https://github.com/santireyes/melomaniac)"
+_USER_AGENT = f"Melomaniac/{APP_VERSION} (https://github.com/Brimx/Melomaniac)"
 _NEGATIVE_CACHE_TTL_S = 86400
 _DEFAULT_RETRY_AFTER_S = 60.0
+_MAX_CACHE_FILES = 500
 
 _TS_RE = re.compile(r"\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]")
 _retry_after_until: float = 0.0
@@ -269,6 +271,22 @@ def _read_cache(key: str) -> tuple[bool, LyricsResult | None]:
     )
 
 
+def _prune_lyrics_cache(max_files: int = _MAX_CACHE_FILES) -> None:
+    """Mantiene acotado el directorio de caché de letras borrando los más antiguos."""
+    try:
+        entries = [p for p in CACHE_DIR.iterdir() if p.is_file() and p.suffix == ".json"]
+        if len(entries) <= max_files:
+            return
+        entries.sort(key=lambda p: p.stat().st_mtime)
+        for old in entries[: len(entries) - max_files]:
+            try:
+                old.unlink(missing_ok=True)
+            except OSError:
+                pass
+    except OSError:
+        pass
+
+
 def _write_cache(key: str, payload: dict[str, Any]) -> None:
     tmp = CACHE_DIR / f"{key}.json.tmp"
     target = CACHE_DIR / f"{key}.json"
@@ -276,6 +294,7 @@ def _write_cache(key: str, payload: dict[str, Any]) -> None:
         CACHE_DIR.mkdir(parents=True, exist_ok=True)
         tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
         os.replace(tmp, target)
+        _prune_lyrics_cache()
     except OSError:
         try:
             if tmp.exists():
@@ -418,8 +437,21 @@ def fetch_lyrics(
 
     synced_raw = str(body.get("syncedLyrics") or "")
     plain = str(body.get("plainLyrics") or "").strip()
-    instrumental = bool(body.get("instrumental", False))
     lines = parse_lrc(synced_raw)
+    instrumental = bool(body.get("instrumental", False)) and not lines and not plain
+
+    # Si /api/get devolvió instrumental (falso positivo frecuente en LRCLIB para
+    # colaboraciones o variantes) o vacío, buscar en /api/search una entrada con letra real.
+    if not lines and not plain:
+        target_s = (q_duration_ms / 1000.0) if q_duration_ms > 0 else None
+        better_lyrics = _search_lrclib_with_lyrics(
+            q_title, q_artist, target_s, timeout_s=timeout_s
+        )
+        if better_lyrics is not None:
+            synced_raw = str(better_lyrics.get("syncedLyrics") or "")
+            plain = str(better_lyrics.get("plainLyrics") or "").strip()
+            lines = parse_lrc(synced_raw)
+            instrumental = False
 
     if not lines and not plain and not instrumental:
         return None
@@ -493,6 +525,65 @@ def _search_lrclib_by_duration(
             best = cand
     if best is not None and best_score is not None and best_score[1] <= _DURATION_MISMATCH_S:
         return best
+    return None
+
+
+def _search_lrclib_with_lyrics(
+    title: str,
+    artist: str,
+    target_s: float | None,
+    *,
+    timeout_s: float = 10.0,
+) -> dict[str, Any] | None:
+    """Busca en ``/api/search`` un candidato con letra real (ignora falsos instrumentales)."""
+    queries: list[dict[str, str]] = [
+        {"track_name": title, "artist_name": artist},
+        {"q": f"{title} {artist}".strip()},
+    ]
+    title_low = title.casefold().strip()
+    for params in queries:
+        try:
+            resp = requests.get(
+                LRCLIB_SEARCH_URL,
+                params=params,
+                headers={"User-Agent": _USER_AGENT},
+                timeout=timeout_s,
+            )
+        except requests.RequestException:
+            return None
+        if resp.status_code != 200:
+            continue
+        try:
+            items = resp.json()
+        except ValueError:
+            continue
+        if not isinstance(items, list):
+            continue
+
+        best: dict[str, Any] | None = None
+        best_score: tuple[int, int, float] | None = None
+        for cand in items:
+            if not isinstance(cand, dict):
+                continue
+            has_synced = bool(str(cand.get("syncedLyrics") or "").strip())
+            has_plain = bool(str(cand.get("plainLyrics") or "").strip())
+            if not has_synced and not has_plain:
+                continue
+            cand_title = str(cand.get("trackName") or cand.get("name") or "").casefold().strip()
+            title_penalty = 0 if (not title_low or title_low in cand_title or cand_title in title_low) else 1
+            dur = cand.get("duration")
+            if target_s is not None and isinstance(dur, (int, float)):
+                diff = abs(float(dur) - target_s)
+                if diff > _DURATION_MISMATCH_S * 2:
+                    continue
+            else:
+                diff = 0.0
+            score = (title_penalty, 0 if has_synced else 1, diff)
+            if best_score is None or score < best_score:
+                best_score = score
+                best = cand
+        if best is not None:
+            return best
     return None
 
 

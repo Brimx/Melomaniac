@@ -147,7 +147,11 @@ def resolve_download_dir(preferred: Path | str | None = None, *, create: bool = 
             target = storage_data / "downloads"
         else:
             storage_temp = get_storage_temp_dir()
-            target = (storage_temp / "downloads") if storage_temp is not None else (Path.cwd() / "downloads")
+            if storage_temp is not None:
+                target = storage_temp / "downloads"
+            else:
+                import tempfile
+                target = Path(tempfile.gettempdir()) / "melomaniac" / "downloads"
     else:
         preferred_dir = Path.home() / "Documentos" / "Melomaniac" / "Descargas"
         target = (

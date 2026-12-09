@@ -90,15 +90,29 @@ def _stub_missing_spotapi_optionals() -> None:
         sys.modules[root] = mod
 
 
-_stub_missing_spotapi_optionals()
 _SPOTIFY_IMPORT_ERROR: str = ""
 try:
     from spotapi import AlbumError, Artist, ArtistError, Config, Login, PrivatePlaylist, PublicAlbum, PublicPlaylist, Song
     from spotapi.utils.logger import NoopLogger
     HAS_SPOTIFY = True
 except ImportError as _exc:
-    HAS_SPOTIFY = False
-    _SPOTIFY_IMPORT_ERROR = str(_exc)
+    try:
+        from core.platform import is_android as _is_android_env
+        _should_stub = _is_android_env()
+    except Exception:
+        _should_stub = False
+    if _should_stub:
+        _stub_missing_spotapi_optionals()
+        try:
+            from spotapi import AlbumError, Artist, ArtistError, Config, Login, PrivatePlaylist, PublicAlbum, PublicPlaylist, Song
+            from spotapi.utils.logger import NoopLogger
+            HAS_SPOTIFY = True
+        except ImportError as _exc2:
+            HAS_SPOTIFY = False
+            _SPOTIFY_IMPORT_ERROR = str(_exc2)
+    else:
+        HAS_SPOTIFY = False
+        _SPOTIFY_IMPORT_ERROR = str(_exc)
 
 
 def _install_spotapi_totp_fallback_cache() -> None:

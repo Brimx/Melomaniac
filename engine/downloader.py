@@ -221,7 +221,7 @@ def build_audio_opts(
         "retries": 3,
         "fragment_retries": 3,
         "format": (
-            "bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/bestaudio/best"
+            "bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/bestaudio[ext=mp4]/bestaudio"
             if no_ffmpeg
             else YTDLP_FORMAT_SELECTOR
         ),
@@ -413,6 +413,11 @@ def _attempt_download(
         if embed_thumbnail
         else None
     )
+
+    if no_ffmpeg:
+        real_ext = _detect_audio_container_ext(produced, fallback_ext=str((info or {}).get("ext") or ""))
+        if real_ext and final_path.suffix.lower().lstrip(".") != real_ext:
+            final_path = final_path.with_suffix(f".{real_ext}")
 
     if not _finalize_temp_file(produced, final_path):
         _cleanup_temp_files(temp_stem)
@@ -837,6 +842,31 @@ def _list_produced_files(temp_stem: Path) -> list[Path]:
         ]
     except OSError:
         return []
+
+
+def _detect_audio_container_ext(path: Path, *, fallback_ext: str = "") -> str:
+    """Inspecciona los magic bytes de ``path`` para no renombrar webm/ogg a ``.m4a``."""
+    try:
+        with path.open("rb") as fh:
+            head = fh.read(16)
+    except OSError:
+        head = b""
+    if len(head) >= 8 and head[4:8] == b"ftyp":
+        return "m4a"
+    if head.startswith(b"\x1a\x45\xdf\xa3"):
+        return "webm"
+    if head.startswith(b"OggS"):
+        return "opus"
+    if head.startswith(b"fLaC"):
+        return "flac"
+    if head.startswith(b"ID3") or (len(head) >= 2 and head[0] == 0xFF and (head[1] & 0xE0) == 0xE0):
+        return "mp3"
+    ext = (fallback_ext or "").lower().lstrip(".")
+    if ext in ("m4a", "mp4"):
+        return "m4a"
+    if ext in ("webm", "opus", "ogg", "mp3", "flac"):
+        return ext
+    return ""
 
 
 def _find_produced_file(temp_stem: Path) -> Optional[Path]:

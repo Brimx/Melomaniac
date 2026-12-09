@@ -69,16 +69,48 @@ def cleanup_stream_temp_cache() -> None:
         pass
 
 
-def _prune_stream_temp_dir(tmp_dir: Path) -> None:
+_ACTIVE_STREAM_FILES: set[str] = set()
+_ACTIVE_STREAM_LOCK = threading.Lock()
+
+
+def mark_active_stream_file(path: str | Path | None) -> None:
+    """Protege la ruta de stream temporal en reproducción para que la poda no la borre."""
+    with _ACTIVE_STREAM_LOCK:
+        _ACTIVE_STREAM_FILES.clear()
+        if path:
+            try:
+                _ACTIVE_STREAM_FILES.add(str(Path(path).resolve()))
+            except OSError:
+                _ACTIVE_STREAM_FILES.add(str(path))
+
+
+def _prune_stream_temp_dir(tmp_dir: Path, *, protect: set[str] | None = None) -> None:
     try:
+        with _ACTIVE_STREAM_LOCK:
+            protected = set(_ACTIVE_STREAM_FILES)
+        if protect:
+            protected.update(protect)
         files = sorted(
-            (p for p in tmp_dir.iterdir() if p.is_file() and not p.name.endswith(".tmp")),
+            (
+                p for p in tmp_dir.iterdir()
+                if p.is_file() and not p.name.endswith(".tmp") and ".tmp." not in p.name
+            ),
             key=lambda p: p.stat().st_mtime,
         )
         excess = len(files) - _STREAM_TMP_MAX
-        for old in files[: max(0, excess)]:
+        removed = 0
+        for old in files:
+            if removed >= max(0, excess):
+                break
+            try:
+                resolved = str(old.resolve())
+            except OSError:
+                resolved = str(old)
+            if resolved in protected or str(old) in protected:
+                continue
             try:
                 old.unlink(missing_ok=True)
+                removed += 1
             except OSError:
                 pass
     except OSError:
@@ -178,6 +210,9 @@ def _cache_audio_stream(
                 while True:
                     req_hdrs = {**hdrs, "Range": f"bytes={start}-{start + chunk_size - 1}"}
                     resp = client.get(stream_url, headers=req_hdrs)
+                    if resp.status_code == 416 and start > 0:
+                        ok = True
+                        break
                     if resp.status_code not in (200, 206):
                         break
                     data = resp.content

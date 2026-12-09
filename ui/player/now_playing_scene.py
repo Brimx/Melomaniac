@@ -26,7 +26,6 @@ from typing import Any
 from urllib.parse import unquote, urlparse
 
 import flet as ft
-from PIL import Image
 
 from core.i18n import t, tn
 from core.playback import PlayableTrack, RepeatMode
@@ -148,6 +147,10 @@ def cap_oled_luminance(rgb: tuple[int, int, int], *, max_y: float = _OLED_MAX_Y)
 
 def _open_cover(source: str | Path | bytes) -> Any:
     """Abre una portada desde bytes (data URI decodificado) o una ruta local."""
+    try:
+        from PIL import Image
+    except ImportError:
+        return None
     if isinstance(source, (bytes, bytearray)):
         try:
             return Image.open(io.BytesIO(bytes(source)))
@@ -196,6 +199,10 @@ def extract_ambient_pair(
     """
     opened = _open_cover(image)
     if opened is None:
+        return None
+    try:
+        from PIL import Image
+    except ImportError:
         return None
     try:
         with opened as img:
@@ -288,6 +295,10 @@ def extract_ascii_art(
     """Genera representación ASCII estática ``cols×rows`` desde una portada local."""
     opened = _open_cover(image)
     if opened is None:
+        return None
+    try:
+        from PIL import Image
+    except ImportError:
         return None
     try:
         with opened as img:
@@ -696,7 +707,7 @@ class NowPlayingScene(ft.Container):
             ft.Container(
                 expand=True,
                 alignment=ft.Alignment.TOP_CENTER,
-                padding=ft.Padding.only(top=52),
+                padding=ft.Padding.only(top=14),
                 content=self._sleeve_scale_wrap,
             )
             if _scene_compact
@@ -987,6 +998,43 @@ class NowPlayingScene(ft.Container):
             border=ft.Border.all(1, BORDER_MUTED),
             border_radius=RADIUS_SHARP,
         )
+        self._close_btn_wrap = ft.Container(left=24, top=20, content=close_btn)
+        self._swipe_dy: float = 0.0
+
+        def _on_swipe_update(e: ft.DragUpdateEvent) -> None:
+            dy = float(getattr(e, "local_delta", None).y if getattr(e, "local_delta", None) is not None else getattr(e, "delta_y", 0.0) or 0.0)
+            self._swipe_dy = max(0.0, self._swipe_dy + dy)
+            if self._swipe_dy > 0:
+                frac = min(0.18, self._swipe_dy / 500.0)
+                self._body.offset = ft.Offset(0, frac)
+                safe_update(self._body)
+
+        def _on_swipe_end(e: ft.DragEndEvent) -> None:
+            vel = float(getattr(e, "primary_velocity", 0.0) or 0.0)
+            dragged = self._swipe_dy
+            self._swipe_dy = 0.0
+            if dragged >= 48.0 or vel >= 280.0:
+                self._body.offset = ft.Offset(0, 0)
+                self.close()
+            else:
+                self._body.offset = ft.Offset(0, 0)
+                safe_update(self._body)
+
+        from ui.components.widgets import sheet_drag_handle
+
+        self._drag_handle_wrap = ft.Container(
+            left=0,
+            right=0,
+            top=8,
+            alignment=ft.Alignment.TOP_CENTER,
+            visible=False,
+            content=sheet_drag_handle(
+                on_tap=lambda _e: self.close(),
+                on_vertical_drag_update=_on_swipe_update,
+                on_vertical_drag_end=_on_swipe_end,
+                tooltip=t("player.scene.close_esc"),
+            ),
+        )
 
         self._columns_row = ft.Row(
             controls=[left_col, self._right_col],
@@ -1050,7 +1098,8 @@ class NowPlayingScene(ft.Container):
                     self._amb_host,
                     self._ascii_layer,
                     body,
-                    ft.Container(left=24, top=20, content=close_btn),
+                    self._close_btn_wrap,
+                    self._drag_handle_wrap,
                 ],
             ),
         )
@@ -1248,6 +1297,10 @@ class NowPlayingScene(ft.Container):
     def dispose(self) -> None:
         self._disposed = True
         self._is_open = False
+        cava_task = getattr(self, "_scene_cava_task", None)
+        if cava_task is not None and not cava_task.done():
+            cava_task.cancel()
+        self._scene_cava_task = None
         self._stop_title_marquee()
         self._disc.set_spinning(False)
         self._uninstall_page_hooks()
@@ -1438,32 +1491,47 @@ class NowPlayingScene(ft.Container):
 
         self._sync_mode_dock_styles()
 
-        # En pantallas estrechas escalamos la portada para evitar desbordes horizontales.
+        # En pantallas estrechas escalamos funda + vinilo en eje vertical (disco asomando abajo)
+        # para aprovechar el ancho y mantener simetría horizontal perfecta.
         if mobile_compact or (0 < self._scene_w < 520):
             avail_w = self._scene_w if self._scene_w > 0 else float(getattr(self._page_ref, "width", 390) or 390)
-            cov_sz = max(180, min(260, int(avail_w - 88)))
-            art_sz = max(140, cov_sz - 2 * _COVER_FRAME_PAD)
+            show_disc = bool(self._show_disc_setting)
+            cov_sz = max(196, min(272, int(avail_w - 72)))
+            art_sz = max(156, cov_sz - 2 * _COVER_FRAME_PAD)
+            peek = int(round(cov_sz * 0.24)) if show_disc else 0
+            disc_sz = int(round(cov_sz * 0.90))
+            disc_scale = disc_sz / float(_DISC_SIZE)
             self._cover_box.width = cov_sz
             self._cover_box.height = cov_sz
             self._cover_box.top = 0
+            self._cover_box.left = 0
             self._cover_thumb.width = art_sz
             self._cover_thumb.height = art_sz
-            self._disc_holder.visible = False
+            self._disc_holder.visible = show_disc
+            self._disc_holder.scale = disc_scale
+            self._disc_holder.left = (cov_sz - _DISC_SIZE) / 2.0
+            self._disc_holder.top = cov_sz + peek - (_DISC_SIZE * (1.0 + disc_scale) / 2.0)
             self._sleeve_stack.width = cov_sz
-            self._sleeve_stack.height = cov_sz
+            self._sleeve_stack.height = cov_sz + peek
         else:
             self._cover_box.width = _COVER_SIZE
             self._cover_box.height = _COVER_SIZE
             self._cover_box.top = _DISC_PEEK
+            self._cover_box.left = 0
             self._cover_thumb.width = _COVER_ART_SIZE
             self._cover_thumb.height = _COVER_ART_SIZE
             self._disc_holder.visible = self._show_disc_setting
+            self._disc_holder.scale = 1.0
+            self._disc_holder.left = (_COVER_SIZE - _DISC_SIZE) / 2
+            self._disc_holder.top = 0
             self._sleeve_stack.width = _COVER_SIZE
             self._sleeve_stack.height = _COVER_SIZE + _DISC_PEEK
 
-        # En modo compacto dejamos franja superior libre para el botón × (top=20..60).
+        # En modo compacto mostramos el handle superior centrado (swipe-down) en lugar de ×.
+        self._close_btn_wrap.visible = not compact
+        self._drag_handle_wrap.visible = compact
         self._body.padding = (
-            ft.Padding.only(left=SPACE_4, right=SPACE_4, top=64, bottom=SPACE_4)
+            ft.Padding.only(left=SPACE_4, right=SPACE_4, top=44, bottom=SPACE_4)
             if compact
             else ft.Padding.symmetric(horizontal=_BODY_PAD_X, vertical=SPACE_5)
         )
@@ -2263,9 +2331,9 @@ class NowPlayingScene(ft.Container):
         if not src_path or not os.path.isfile(src_path):
             return
         try:
-            from ui.dialogs.metadata_editor import open_metadata_editor
+            from ui.dialogs.metadata_editor import open_metadata_editor_dialog
 
-            open_metadata_editor(self._page_ref, tr, audio_path=src_path)
+            open_metadata_editor_dialog(self._page_ref, tr, audio_path=src_path)
         except Exception:
             pass
 
@@ -2308,12 +2376,14 @@ class NowPlayingScene(ft.Container):
                 )
                 for track in tracks
             ]
+            from ui.components.widgets import show_dialog
+
             dlg = app_dialog(
                 t("player.radio.similar"), ft.Column(rows, tight=True, spacing=SPACE_1),
                 [dialog_action(t("player.radio.close"), lambda _e: close_dialog(self._page_ref, dlg))],
                 icon=PIcons.SPARKLE, scrollable=True, page=self._page_ref,
             )
-            self._page_ref.show_dialog(dlg)
+            show_dialog(self._page_ref, dlg)
 
         self.player_bar._spawn_ui_task(_show())
 
@@ -2368,13 +2438,27 @@ class NowPlayingScene(ft.Container):
             ))
         if is_local:
             opts.append(_opt(PIcons.PENCIL_SIMPLE, "Editar metadatos", self._on_edit_meta_click))
+        def _cleanup_sheet() -> None:
+            sh = sheet_ref["sheet"]
+            if sh is None:
+                return
+            if hasattr(self._page_ref, "overlay") and isinstance(self._page_ref.overlay, list) and sh in self._page_ref.overlay:
+                try:
+                    self._page_ref.overlay.remove(sh)
+                except ValueError:
+                    pass
+            sheet_ref["sheet"] = None
+
+        from ui.components.widgets import sheet_drag_handle
+
         sheet = ft.BottomSheet(
             bgcolor=BG_PANEL,
-            show_drag_handle=True,
+            show_drag_handle=False,
+            on_dismiss=lambda _e: _cleanup_sheet(),
             content=ft.Container(
                 bgcolor=BG_PANEL,
-                padding=ft.Padding.only(left=SPACE_2, right=SPACE_2, bottom=SPACE_4),
-                content=ft.Column(controls=opts, spacing=SPACE_1, tight=True),
+                padding=ft.Padding.only(left=SPACE_2, right=SPACE_2, top=SPACE_1, bottom=SPACE_4),
+                content=ft.Column(controls=[sheet_drag_handle(), *opts], spacing=SPACE_1, tight=True),
             ),
         )
         sheet_ref["sheet"] = sheet
