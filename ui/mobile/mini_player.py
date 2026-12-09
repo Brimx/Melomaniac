@@ -103,7 +103,7 @@ class MobileMiniPlayer(ft.Container):
             PIcons.SKIP_FORWARD,
             icon_color=TEXT_PRIMARY,
             size=20,
-            tooltip=t("player.scene.next"),
+            tooltip=t("player.bar.next"),
             on_click=self._on_next_track,
             width=40,
             height=MOBILE_TOUCH_TARGET,
@@ -224,7 +224,7 @@ class MobileMiniPlayer(ft.Container):
 
         glyph = PIcons.PAUSE if playing else PIcons.PLAY
         self._play_btn.content = app_icon(glyph, size=22, color=ACCENT if playing else TEXT_PRIMARY)
-        self._play_btn.tooltip = t("player.controls.pause") if playing else t("player.controls.play")
+        self._play_btn.tooltip = t("home.continue.btn.pause") if playing else t("playlist_detail.btn.play")
 
         pos_ms = int(getattr(pb, "_position_ms", 0) or 0)
         dur_ms = int(getattr(pb, "_duration_ms", 0) or 0)

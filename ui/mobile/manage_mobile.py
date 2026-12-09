@@ -116,7 +116,7 @@ class CompactTrackRow(ft.Container):
             PIcons.DOTS_THREE_VERTICAL,
             icon_color=TEXT_MUTED,
             size=20,
-            tooltip=t("common.more_options") if t("common.more_options") != "common.more_options" else "Opciones",
+            tooltip=t("components.context_menu.more_options"),
             on_click=(lambda e: on_menu(track, e)) if on_menu else None,
             width=40,
             height=MOBILE_TOUCH_TARGET,
@@ -341,6 +341,7 @@ class MobileManageView(ft.Column):
                                 PIcons.X,
                                 icon_color=TEXT_MUTED,
                                 size=18,
+                                tooltip=t("dialogs.common.close"),
                                 on_click=lambda _e: self.close_source_dest_sheet(),
                                 width=MOBILE_TOUCH_TARGET,
                                 height=MOBILE_TOUCH_TARGET,
@@ -457,10 +458,10 @@ class MobileManageView(ft.Column):
         rows: list[ft.Control] = [
             _item(PIcons.SORT_ASCENDING, t("manage.ctx_bar.organize"), lambda: ui._on_organize(None) if hasattr(ui, "_on_organize") else None),
             _item(PIcons.GIT_BRANCH, t("manage.ctx_bar.split"), lambda: ui._on_split(None) if hasattr(ui, "_on_split") else None),
-            _item(PIcons.ARROWS_MERGE if hasattr(PIcons, "ARROWS_MERGE") else PIcons.PLUS, t("manage.actions.merge"), lambda: ui._open_merge_dialog() if hasattr(ui, "_open_merge_dialog") else None),
+            _item(PIcons.ARROWS_MERGE if hasattr(PIcons, "ARROWS_MERGE") else PIcons.PLUS, t("manage.header.merge"), lambda: ui._open_merge_dialog() if hasattr(ui, "_open_merge_dialog") else None),
             _item(PIcons.EXPORT if hasattr(PIcons, "EXPORT") else PIcons.DOWNLOAD_SIMPLE, t("manage.actions.export"), _run_export),
             _item(PIcons.DOWNLOAD_SIMPLE, t("manage.actions.download"), lambda: ui._on_batch_download() if hasattr(ui, "_on_batch_download") else None),
-            _item(PIcons.TRASH, t("manage.actions.clear_session"), lambda: ui._on_clear_session(None) if hasattr(ui, "_on_clear_session") else None),
+            _item(PIcons.TRASH, t("manage.header.clear_session_tooltip"), lambda: ui._on_clear_session(None) if hasattr(ui, "_on_clear_session") else None),
         ]
         from ui.components.widgets import sheet_drag_handle
 
