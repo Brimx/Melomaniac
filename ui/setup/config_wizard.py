@@ -430,11 +430,13 @@ class ConfigWizard:
             if ok_names:
                 self._session_code_field.value = ""
                 notify(self.page, f"Sesiones importadas: {', '.join(ok_names)}")
+                self._close_wizard()
                 if self.on_saved is not None:
                     try:
                         self.on_saved()
                     except Exception:
                         pass
+                return
             else:
                 notify(self.page, "No se encontraron sesiones válidas en el código", kind="error")
             self._safe_dialog_update()
@@ -447,6 +449,7 @@ class ConfigWizard:
                 from ui.mobile.auth_webview_dialog import open_auth_webview_dialog
 
                 def _after_auth(_p: str) -> None:
+                    self._close_wizard()
                     if self.on_saved is not None:
                         try:
                             self.on_saved()
@@ -771,9 +774,27 @@ class ConfigWizard:
         self._status_rows[platform] = status_row
         self._update_status_row(platform)
 
+        from ui.mobile import is_android as _is_android_wizard
+
+        on_android = _is_android_wizard(self.page)
+        dd.visible = not on_android
+
         login_url = PLATFORM_LOGIN_URLS[platform]
 
         def _open_login(_e: ft.ControlEvent, u: str = login_url, p: str = platform) -> None:
+            if on_android:
+                from ui.mobile.auth_webview_dialog import open_auth_webview_dialog
+
+                def _after_tab_auth(_plat: str) -> None:
+                    self._close_wizard()
+                    if self.on_saved is not None:
+                        try:
+                            self.on_saved()
+                        except Exception:
+                            pass
+
+                open_auth_webview_dialog(self.page, p, on_authenticated=_after_tab_auth)
+                return
             dd_cur = self._source_dropdowns.get(p)
             chosen = str(dd_cur.value or "__global__") if dd_cur is not None else None
             open_in_preferred_browser(self.page, u, chosen, platform=p)
@@ -941,24 +962,31 @@ class ConfigWizard:
     # ── Save logic (YouTube Music + Apple Music + Spotify) ─────────────
 
     def _apply_save(self, values: dict[str, dict[str, str]]) -> None:
-        """Persist primitive form values; this method is safe for a worker thread."""
-        yt_vals = values.get("youtube", {})
-        if "Authorization" in yt_vals and "Cookie" in yt_vals:
-            write_browser_json(
-                yt_vals["Authorization"],
-                yt_vals["Cookie"],
-            )
+        """Persist primitive form values; this method is safe for a worker thread.
 
-        am_vals = values.get("apple", {})
+        Nunca sobrescribe con vacío credenciales ya guardadas (p. ej. vía WebView o MELO1).
+        """
+        yt_vals = values.get("youtube", {})
+        yt_cookie = str(yt_vals.get("Cookie", "") or "").strip()
+        yt_auth = str(yt_vals.get("Authorization", "") or "").strip()
+        if yt_cookie:
+            write_browser_json(yt_auth, yt_cookie)
+
+        am_vals = {
+            k: str(v or "").strip()
+            for k, v in (values.get("apple", {}) or {}).items()
+            if str(v or "").strip()
+        }
         if am_vals:
             write_env_values(am_vals)
 
         sp_vals = values.get("spotify", {})
-        if {"identifier", "sp_dc", "sp_key"}.issubset(sp_vals):
+        sp_dc = str(sp_vals.get("sp_dc", "") or "").strip()
+        if sp_dc:
             write_spotify_cookies(
-                sp_vals["identifier"],
-                sp_vals["sp_dc"],
-                sp_vals["sp_key"],
+                str(sp_vals.get("identifier", "") or "").strip() or "manual",
+                sp_dc,
+                str(sp_vals.get("sp_key", "") or "").strip(),
             )
 
         for platform, source_val in (values.get("sources") or {}).items():

@@ -74,10 +74,15 @@ class _AuthWebViewControlState extends State<AuthWebViewControl> {
 
     final settings = InAppWebViewSettings(
       javaScriptEnabled: true,
+      javaScriptCanOpenWindowsAutomatically: true,
+      supportMultipleWindows: true,
       domStorageEnabled: true,
+      cacheEnabled: true,
       thirdPartyCookiesEnabled: true,
       sharedCookiesEnabled: true,
+      allowsInlineMediaPlayback: true,
       useHybridComposition: true,
+      useShouldOverrideUrlLoading: true,
       userAgent: (userAgent != null && userAgent.isNotEmpty) ? userAgent : null,
     );
 
@@ -88,6 +93,25 @@ class _AuthWebViewControlState extends State<AuthWebViewControl> {
       initialSettings: settings,
       onWebViewCreated: (controller) {
         _controller = controller;
+      },
+      shouldOverrideUrlLoading: (controller, navigationAction) async {
+        final uri = navigationAction.request.url;
+        if (uri == null) {
+          return NavigationActionPolicy.ALLOW;
+        }
+        final scheme = uri.scheme.toLowerCase();
+        if (scheme == "http" || scheme == "https" || scheme == "about" || scheme == "blob") {
+          return NavigationActionPolicy.ALLOW;
+        }
+        // Evitar deep links (spotify://, intent://, vnd.youtube://) que sacan al usuario del WebView.
+        return NavigationActionPolicy.CANCEL;
+      },
+      onCreateWindow: (controller, createWindowAction) async {
+        final req = createWindowAction.request;
+        if (req.url != null) {
+          await controller.loadUrl(urlRequest: req);
+        }
+        return false;
       },
       onLoadStart: (controller, url) {
         widget.control.triggerEvent("page_started", {"url": url?.toString() ?? ""});
