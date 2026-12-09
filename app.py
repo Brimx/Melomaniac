@@ -524,6 +524,14 @@ if __name__ == "__main__":
     _MOBILE_PREVIEW_SIZE = parse_mobile_args(sys.argv[1:])
     if _MOBILE_PREVIEW_SIZE is not None:
         set_mobile_preview(True)
+    # El cargador de /bin/sh resuelve sus bibliotecas antes de leer el
+    # lanzador de Flet. AppRun guardó la ruta del host antes de PyInstaller.
+    if sys.platform == "linux" and "MELOMANIAC_HOST_LIBRARY_PATH" in os.environ:
+        host_library_path = os.environ["MELOMANIAC_HOST_LIBRARY_PATH"]
+        if host_library_path:
+            os.environ["LD_LIBRARY_PATH"] = host_library_path
+        else:
+            os.environ.pop("LD_LIBRARY_PATH", None)
     try:
         ft.run(main)
     except (KeyboardInterrupt, asyncio.CancelledError):
