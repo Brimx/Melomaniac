@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from typing import Callable, Optional
+from typing import Any, Awaitable, Callable, Optional
 
 import flet as ft
 
 from services.mobile.auth_webview import (
+    extract_platform_credentials,
     get_auth_spec,
     persist_webview_cookies,
 )
@@ -22,13 +23,16 @@ from ui.theme.tokens import (
     BG_DEEP,
     BG_PANEL,
     BORDER_MUTED,
+    ERROR_COL,
     FS_BODY,
     FS_META,
     SPACE_1,
     SPACE_2,
     SPACE_3,
+    SUCCESS,
     TEXT_MUTED,
     TEXT_PRIMARY,
+    WARNING,
 )
 
 
@@ -37,6 +41,7 @@ def open_auth_webview_dialog(
     platform: str,
     *,
     on_authenticated: Optional[Callable[[str], None]] = None,
+    verify_session: Optional[Callable[[str], Awaitable[tuple[bool, str]]]] = None,
 ) -> bool:
     """Abre un overlay full-screen con ``AuthWebView`` para iniciar sesión en Android.
 
@@ -81,29 +86,63 @@ def open_auth_webview_dialog(
                 pass
         safe_update(page)
 
-    async def _collect_and_save(manual: bool = False) -> None:
+    async def _read_all_cookies() -> tuple[dict[str, str], list[str]]:
+        merged: dict[str, str] = {}
+        errors: list[str] = []
+        for url in spec.cookie_urls:
+            try:
+                chunk = await webview.get_cookies(url)
+                merged.update(chunk)
+            except Exception as exc:
+                errors.append(type(exc).__name__)
+                continue
+        return merged, errors
+
+    async def _probe_cookies() -> None:
+        """Solo actualiza el indicador visual al detectar cookies; nunca cierra solo."""
+        if saved_flag["done"] or saved_flag["saving"]:
+            return
+        merged, _errors = await _read_all_cookies()
+        if saved_flag["done"] or saved_flag["saving"]:
+            return
+        if extract_platform_credentials(platform, merged) is not None:
+            status_txt.value = "✓ Sesión detectada — abre tu biblioteca y pulsa Guardar."
+            status_txt.color = SUCCESS
+            safe_update(status_txt)
+
+    async def _collect_and_save(manual: bool = True) -> None:
         if saved_flag["done"] or saved_flag["saving"]:
             return
         saved_flag["saving"] = True
         try:
-            merged: dict[str, str] = {}
-            errors: list[str] = []
-            for url in spec.cookie_urls:
-                try:
-                    chunk = await webview.get_cookies(url)
-                    merged.update(chunk)
-                except Exception as exc:
-                    errors.append(type(exc).__name__)
-                    continue
+            status_txt.value = "Leyendo sesión..."
+            status_txt.color = TEXT_MUTED
+            safe_update(status_txt)
+
+            merged, errors = await _read_all_cookies()
             if saved_flag["done"]:
                 return
             ok, msg = persist_webview_cookies(platform, merged)
             if not ok:
-                if manual:
-                    detail = f" ({len(merged)} cookies leídas)" if not errors else f" (err: {errors[0]})"
-                    status_txt.value = f"{msg}{detail}"
-                    safe_update(status_txt)
+                detail = f" ({len(merged)} cookies)" if not errors else f" (err: {errors[0]})"
+                status_txt.value = f"{msg}{detail}"
+                status_txt.color = WARNING
+                safe_update(status_txt)
                 return
+
+            if verify_session is not None:
+                status_txt.value = "Verificando sesión con la plataforma..."
+                status_txt.color = TEXT_MUTED
+                safe_update(status_txt)
+                try:
+                    v_ok, v_err = await verify_session(platform)
+                except Exception as exc:
+                    v_ok, v_err = False, str(exc)
+                if not v_ok:
+                    status_txt.value = f"Sesión rechazada: {(v_err or 'sin detalle')[:120]}"
+                    status_txt.color = ERROR_COL
+                    safe_update(status_txt)
+                    return
 
             saved_flag["done"] = True
             try:
@@ -122,7 +161,7 @@ def open_auth_webview_dialog(
 
     def _on_page_ended(_e) -> None:
         if not saved_flag["done"] and not saved_flag["saving"]:
-            page.run_task(_collect_and_save, False)
+            page.run_task(_probe_cookies)
 
     def _on_web_error(e) -> None:
         desc = ""

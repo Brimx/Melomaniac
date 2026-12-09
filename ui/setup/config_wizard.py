@@ -530,8 +530,24 @@ class ConfigWizard:
                     except Exception:
                         pass
 
+            async def _verify(p: str) -> tuple[bool, str]:
+                am = self._auth_manager
+                if am is None or not hasattr(am, "check_sessions"):
+                    return True, ""
+                browser_session.clear_cache()
+                results = await am.check_sessions([p])
+                if not results:
+                    return False, "No se recibió respuesta de verificación."
+                res = results[0]
+                return bool(res.ok), str(res.error or res.code or "")
+
             self._close_wizard()
-            open_auth_webview_dialog(self.page, plat, on_authenticated=_after_auth)
+            open_auth_webview_dialog(
+                self.page,
+                plat,
+                on_authenticated=_after_auth,
+                verify_session=_verify,
+            )
 
         plat_rows: list[ft.Control] = []
         for platform in PLATFORM_ORDER:
@@ -539,7 +555,12 @@ class ConfigWizard:
             is_ok = bool(res is not None and res.ok)
             icon_ok, icon_warn = PLATFORM_TAB_META[platform]
             status_col = SUCCESS if is_ok else WARNING
-            status_lbl = "Conectada" if is_ok else "Sin sesión"
+            err_hint = str(getattr(res, "error", "") or "").strip() if res is not None else ""
+            status_lbl = (
+                "Conectada"
+                if is_ok
+                else (err_hint[:70] if err_hint and "[NO_CREDENTIALS]" not in err_hint else "Sin sesión")
+            )
             plat_rows.append(
                 ft.Container(
                     bgcolor=BG_SURFACE,
