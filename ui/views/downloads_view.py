@@ -902,6 +902,8 @@ class DownloadsView(ft.Container):
         ffmpeg_ok = ffmpeg_available()
         can_download = ffmpeg_ok or on_android
         self._ffmpeg_banner.visible = not can_download
+        if on_android:
+            self._format_dd.value = "m4a"
         self._format_dd.disabled = running or on_android
         self._start_btn.disabled = running or st.selected_count == 0 or not can_download
         self._start_btn.tooltip = (

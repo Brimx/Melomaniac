@@ -173,33 +173,23 @@ class PlaylistDetailView(ft.Container):
             )
 
         if summary.external_url:
-            open_icon = app_icon(PIcons.ARROW_SQUARE_OUT, size=14, color=TEXT_MUTED)
-            open_lbl = app_text(
-                t("playlist_detail.btn.open_platform"),
-                size=FS_META,
-                color=TEXT_MUTED,
-                font_family=FONT_TEXT,
-            )
+            open_icon = app_icon(PIcons.ARROW_SQUARE_OUT, size=15, color=TEXT_MUTED)
 
             def _on_open_hover(e: ft.HoverEvent) -> None:
                 is_h = e.data == "true" or e.data is True
-                col = TEXT_PRIMARY if is_h else TEXT_MUTED
-                open_icon.color = col
-                open_lbl.color = col
+                open_icon.color = TEXT_PRIMARY if is_h else TEXT_MUTED
                 safe_update(self._open_btn)
 
             self._open_btn = ft.Container(
-                padding=ft.Padding.symmetric(horizontal=SPACE_1, vertical=2),
+                width=28,
+                height=28,
+                alignment=ft.Alignment.CENTER,
                 border_radius=RADIUS_SHARP,
+                tooltip=t("playlist_detail.btn.open_platform"),
                 ink=True,
                 on_click=lambda _e: self._launch(summary.external_url),
                 on_hover=_on_open_hover,
-                content=ft.Row(
-                    controls=[open_icon, open_lbl],
-                    spacing=SPACE_1,
-                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                    tight=True,
-                ),
+                content=open_icon,
             )
         else:
             self._open_btn = ft.Container()

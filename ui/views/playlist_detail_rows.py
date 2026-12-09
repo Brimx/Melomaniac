@@ -245,20 +245,20 @@ def build_detail_track_row(
     view._row_checkboxes[id(track)] = chk
 
     is_downloading = id(track) in getattr(view, "_downloading_track_ids", set())
-    can_stream = (not has_file) and _can_stream_track(view, track)
     action_icon = ft.Container(
         content=(
             ft.ProgressRing(width=16, height=16, stroke_width=2, color=ACCENT)
             if is_downloading
             else app_icon(
-                PIcons.PLAY if (has_file or can_stream) else PIcons.DOWNLOAD_SIMPLE,
+                PIcons.CHECK_CIRCLE if has_file else PIcons.DOWNLOAD_SIMPLE,
                 size=16,
                 color=ACCENT if has_file else TEXT_MUTED,
                 fill=has_file,
             )
         ),
-        width=32,
-        height=32,
+        tooltip="Descargada" if has_file else "Descargar",
+        width=28,
+        height=28,
         border_radius=RADIUS_PILL,
         bgcolor=ft.Colors.TRANSPARENT,
         alignment=ft.Alignment.CENTER,
@@ -276,8 +276,6 @@ def build_detail_track_row(
     def _on_action_click(_e) -> None:
         if track.source_path and os.path.isfile(track.source_path):
             view._play_single_track(track, index)
-        elif _can_stream_track(view, track):
-            view._stream_single_track(track)
         else:
             view._download_single_track(track, action_icon)
 
@@ -285,6 +283,9 @@ def build_detail_track_row(
     action_icon.on_click = _on_action_click
     view._action_containers[id(track)] = action_icon
 
+    from ui.mobile import is_compact
+
+    _compact_row = is_compact(getattr(view, "_page_ref", None))
     menu_btn = build_context_menu_button(
         lambda tr=track, idx=index, ic=action_icon: view._track_context_actions(tr, idx, ic),
         tooltip=None,
@@ -294,10 +295,10 @@ def build_detail_track_row(
         title=track.name,
         get_page=lambda: view._page_ref,
     )
+    if _compact_row:
+        menu_btn.width = 28
+        menu_btn.height = 36
 
-    from ui.mobile import is_compact
-
-    _compact_row = is_compact(getattr(view, "_page_ref", None))
     row_inner = ft.Row(
         controls=[
             chk,
@@ -305,8 +306,8 @@ def build_detail_track_row(
                 content=ft.Text(
                     str(index), size=11, color=TEXT_MUTED, font_family=mono_family("light")
                 ),
-                width=28,
-                alignment=ft.Alignment.CENTER,
+                width=20 if _compact_row else 24,
+                alignment=ft.Alignment.CENTER_LEFT,
             ),
             thumb,
             ft.Column(
@@ -322,7 +323,7 @@ def build_detail_track_row(
                 alignment=ft.Alignment.CENTER_LEFT,
                 visible=not _compact_row,
             ),
-            ft.Container(content=dur, width=48, alignment=ft.Alignment.CENTER),
+            ft.Container(content=dur, width=40 if _compact_row else 48, alignment=ft.Alignment.CENTER_RIGHT),
             action_icon,
             menu_btn,
         ],
@@ -336,7 +337,7 @@ def build_detail_track_row(
         bgcolor=BG_HOVER if is_selected else BG_LIST,
         border=selection_border(is_selected),
         border_radius=RADIUS_NONE,
-        padding=ft.Padding.symmetric(horizontal=12, vertical=8),
+        padding=ft.Padding.symmetric(horizontal=8 if _compact_row else 12, vertical=8),
         animate_opacity=ft.Animation(MOTION_HOVER_MS, ft.AnimationCurve.EASE_OUT),
         content=wrap_with_context_menu(
             row_inner,

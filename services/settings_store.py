@@ -860,7 +860,7 @@ def set_profile_avatar(path: str) -> None:
 
 
 def save_profile_avatar_from_file(src_path: str) -> str:
-    """Copia la imagen seleccionada a ``CONFIG_DIR/profile_avatar.<ext>`` y la guarda."""
+    """Copia la imagen seleccionada a ``CONFIG_DIR/profile_avatar_<ts>.<ext>`` y la guarda."""
     import shutil
 
     src = Path(str(src_path or "").strip())
@@ -870,22 +870,22 @@ def save_profile_avatar_from_file(src_path: str) -> str:
     if ext not in (".png", ".jpg", ".jpeg", ".webp"):
         ext = ".png"
     ensure_config_dir()
-    dest = CONFIG_DIR / f"profile_avatar{ext}"
-    # Limpiar variantes previas con otra extensión
-    for old in CONFIG_DIR.glob("profile_avatar.*"):
+    dest = CONFIG_DIR / f"profile_avatar_{int(time.time() * 1000)}{ext}"
+    if src.resolve() != dest.resolve():
+        shutil.copy2(src, dest)
+    for old in CONFIG_DIR.glob("profile_avatar*"):
         if old != dest:
             try:
                 old.unlink()
             except OSError:
                 pass
-    shutil.copy2(src, dest)
     set_profile_avatar(str(dest))
     return str(dest)
 
 
 def clear_profile_avatar() -> None:
     """Elimina la foto de perfil local y limpia la preferencia."""
-    for old in CONFIG_DIR.glob("profile_avatar.*"):
+    for old in CONFIG_DIR.glob("profile_avatar*"):
         try:
             old.unlink()
         except OSError:

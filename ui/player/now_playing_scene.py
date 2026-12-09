@@ -695,8 +695,8 @@ class NowPlayingScene(ft.Container):
         cover_slot: ft.Control = (
             ft.Container(
                 expand=True,
-                alignment=ft.Alignment.CENTER,
-                padding=ft.Padding.only(top=36),
+                alignment=ft.Alignment.TOP_CENTER,
+                padding=ft.Padding.only(top=52),
                 content=self._sleeve_scale_wrap,
             )
             if _scene_compact
@@ -1863,7 +1863,7 @@ class NowPlayingScene(ft.Container):
             safe_update(self._queue_empty)
         # Posiciona la pista actual arriba para ver las siguientes de inmediato;
         # al deslizar hacia arriba queda accesible el historial de pistas anteriores.
-        if cur_pos > start and self._is_open:
+        if cur_pos >= start and self._is_open:
             target_px = float((cur_pos - start) * QUEUE_ROW_H)
             run_task = getattr(self._page_ref, "run_task", None)
             if callable(run_task):

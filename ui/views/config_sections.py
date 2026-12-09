@@ -694,9 +694,9 @@ def build_biblioteca_section(view: Any) -> list[ft.Control]:
 
 def build_accesibilidad_section(view: Any) -> list[ft.Control]:
     """Movimiento (único lugar) y foco/teclado."""
-    from ui.mobile import is_android
+    from ui.mobile import is_android, is_mobile_preview
 
-    on_android = is_android(getattr(view, "_page_ref", None))
+    on_android = is_android(getattr(view, "_page_ref", None)) or is_mobile_preview()
     reduce_val = settings_store.get_reduce_motion()
     reduce_sw = app_switch(
         value=reduce_val,
@@ -1173,9 +1173,9 @@ from ui.shell.nav_rail import brand_logo_bytes
 
 def build_acerca_section(view: Any, *, wide: bool = False) -> list[ft.Control]:
     """Melomaniac, actualizaciones, acceso directo y atajos partidos (disclosure o 2 columnas)."""
-    from ui.mobile import is_android
+    from ui.mobile import is_android, is_mobile_preview
 
-    on_android = is_android(getattr(view, "_page_ref", None))
+    on_android = is_android(getattr(view, "_page_ref", None)) or is_mobile_preview()
     view._version_text = app_text(
         f"v{APP_VERSION}", size=12, color=TEXT_PRIMARY, font_family=mono_family("light"),
     )

@@ -1886,6 +1886,19 @@ class PlaylistManagerUI:
         apply_bg_texture(bg_layer)
         if bg_layer is not None:
             safe_update(bg_layer)
+        refresh_rail_prof = getattr(self, "_refresh_rail_profile", None)
+        if callable(refresh_rail_prof):
+            try:
+                refresh_rail_prof(update=True)
+            except Exception:
+                pass
+        ms = getattr(self, "_mobile_shell", None)
+        if ms is not None and hasattr(ms, "refresh_profile_avatar"):
+            try:
+                ms.refresh_profile_avatar()
+                safe_update(ms.header)
+            except Exception:
+                pass
         for panel in getattr(self, "_module_panels", []):
             if panel is getattr(self, "_panel_config", None):
                 continue

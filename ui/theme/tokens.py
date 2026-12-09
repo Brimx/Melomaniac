@@ -306,7 +306,7 @@ def apply_theme_tokens(theme_id: str) -> str:
 
 
 def _remap_color_str(val: str, color_map: dict[str, str], ci_map: dict[str, str]) -> str | None:
-    """Remapea un color hex exacto o ``#AARRGGBB`` preservando el canal alpha."""
+    """Remapea color exacto, ``<color>,<alpha>`` (ft.Colors.with_opacity) o ``#AARRGGBB``."""
     hit = color_map.get(val)
     if hit is not None:
         return hit
@@ -314,12 +314,21 @@ def _remap_color_str(val: str, color_map: dict[str, str], ci_map: dict[str, str]
     hit_ci = ci_map.get(low)
     if hit_ci is not None:
         return hit_ci
-    # Colores con alpha generados por ft.Colors.with_opacity (#AARRGGBB)
+    # Formato de ft.Colors.with_opacity en Flet 1.1.x: "#FFRRGGBB,0.15" o "#RRGGBB,0.15"
+    if "," in val:
+        base_part, alpha_part = val.split(",", 1)
+        mapped_base = _remap_color_str(base_part.strip(), color_map, ci_map)
+        if mapped_base is not None:
+            return f"{mapped_base},{alpha_part}"
+        return None
+    # Formato #AARRGGBB (9 chars) comparando por sufijo RRGGBB contra tokens #FFRRGGBB o #RRGGBB
     if len(val) == 9 and val.startswith("#"):
-        base_hex = f"#{low[3:]}"
-        mapped = ci_map.get(base_hex)
-        if mapped is not None and len(mapped) == 7 and mapped.startswith("#"):
-            return f"#{val[1:3]}{mapped[1:]}"
+        rgb = low[3:]
+        mapped = ci_map.get(f"#ff{rgb}") or ci_map.get(f"#{rgb}")
+        if mapped is not None and mapped.startswith("#"):
+            mapped_rgb = mapped[-6:]
+            if len(mapped_rgb) == 6:
+                return f"#{val[1:3]}{mapped_rgb}"
     return None
 
 

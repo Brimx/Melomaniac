@@ -93,6 +93,7 @@ def haptic(page: ft.Page | None, kind: str = "light") -> None:
             if isinstance(services, list):
                 services.append(hf)
             setattr(page, "_haptic_service", hf)
+            safe_update(page)
         except Exception:
             return
     method_name = {
@@ -105,12 +106,15 @@ def haptic(page: ft.Page | None, kind: str = "light") -> None:
     if not callable(fn):
         return
     try:
-        res = fn()
-        if asyncio.iscoroutine(res):
+        if asyncio.iscoroutinefunction(fn):
             run_task = getattr(page, "run_task", None)
             if callable(run_task):
-                run_task(lambda _c=res: _c)
+                run_task(fn)
             else:
+                spawn_task(fn())
+        else:
+            res = fn()
+            if asyncio.iscoroutine(res):
                 spawn_task(res)
     except Exception:
         pass
