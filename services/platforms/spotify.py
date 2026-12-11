@@ -196,6 +196,14 @@ def _make_spotify_config() -> Any:
             def build_request(self, method: str, url: str | bytes, **kwargs):
                 kwargs.pop("danger", None)
                 kwargs.setdefault("timeout", self.timeout)
+                from core.platform import is_ephemeral_ca_path
+
+                if (
+                    not self._ca_bundle
+                    or not os.path.exists(self._ca_bundle)
+                    or is_ephemeral_ca_path(self._ca_bundle)
+                ):
+                    self._ca_bundle = ensure_android_ca_bundle()
                 if self._ca_bundle and os.path.exists(self._ca_bundle):
                     kwargs.setdefault("verify", self._ca_bundle)
                 return super().build_request(method, url, **kwargs)

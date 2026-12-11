@@ -69,32 +69,160 @@ _ANDROID_CA_DIRS = (
     "/apex/com.android.conscrypt/cacerts",
     "/system/etc/security/cacerts",
 )
+_PERSISTENT_CA_PATH: str | None = None
+_ORIG_CERTIFI_WHERE: Any = None
+
+
+def _is_under_dir(path: Path, base: Path | None) -> bool:
+    if base is None:
+        return False
+    try:
+        path.resolve().relative_to(base.resolve())
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def is_ephemeral_ca_path(path: str | Path | None) -> bool:
+    """Indica si ``path`` vive en ``cache/`` o un directorio temporal purgable por Android."""
+    if not path:
+        return False
+    raw = str(path).strip()
+    if not raw:
+        return False
+    p = Path(raw)
+    data_dir = get_storage_data_dir()
+    if _is_under_dir(p, data_dir):
+        return False
+    if _is_under_dir(p, get_storage_cache_dir()) or _is_under_dir(p, get_storage_temp_dir()):
+        return True
+    lower_parts = [part.lower() for part in p.parts]
+    if "cache" in lower_parts:
+        return True
+    name_low = p.name.lower()
+    if name_low.startswith("tmp") and name_low.endswith("cacert.pem"):
+        return True
+    return False
+
+
+def classify_ca_path(path: str | None) -> str:
+    """Clasifica una ruta CA sin divulgar la ruta: persistente, temporal, ausente o sin definir."""
+    if not path or not str(path).strip():
+        return "sin definir"
+    if not os.path.isfile(path):
+        return "ausente"
+    return "temporal" if is_ephemeral_ca_path(path) else "persistente"
+
+
+def _patch_loaded_tls_defaults(ca_path: str) -> None:
+    """Actualiza defaults CA ya importados en ``certifi``, ``requests`` y ``curl_cffi``."""
+    global _PERSISTENT_CA_PATH, _ORIG_CERTIFI_WHERE
+    _PERSISTENT_CA_PATH = ca_path
+
+    certifi_mod = sys.modules.get("certifi")
+    if certifi_mod is not None and _ORIG_CERTIFI_WHERE is None:
+        _ORIG_CERTIFI_WHERE = getattr(certifi_mod, "where", None)
+
+    def _where() -> str:
+        if _PERSISTENT_CA_PATH and os.path.isfile(_PERSISTENT_CA_PATH):
+            return _PERSISTENT_CA_PATH
+        if callable(_ORIG_CERTIFI_WHERE):
+            return str(_ORIG_CERTIFI_WHERE())
+        return ca_path
+
+    if certifi_mod is not None:
+        try:
+            certifi_mod.where = _where  # type: ignore[attr-defined]
+        except Exception:
+            pass
+        core_mod = sys.modules.get("certifi.core")
+        if core_mod is not None:
+            try:
+                core_mod.where = _where  # type: ignore[attr-defined]
+            except Exception:
+                pass
+
+    req_certs = sys.modules.get("requests.certs")
+    if req_certs is not None:
+        try:
+            req_certs.where = _where  # type: ignore[attr-defined]
+        except Exception:
+            pass
+    for mod_name in ("requests.utils", "requests.adapters"):
+        mod = sys.modules.get(mod_name)
+        if mod is not None and hasattr(mod, "DEFAULT_CA_BUNDLE_PATH"):
+            try:
+                setattr(mod, "DEFAULT_CA_BUNDLE_PATH", ca_path)
+            except Exception:
+                pass
+
+    for mod_name in ("curl_cffi.curl", "curl_cffi.requests.session", "curl_cffi.requests"):
+        mod = sys.modules.get(mod_name)
+        if mod is not None and hasattr(mod, "DEFAULT_CACERT"):
+            try:
+                setattr(mod, "DEFAULT_CACERT", ca_path)
+            except Exception:
+                pass
 
 
 def _materialize_certifi_bundle() -> str | None:
-    """Extrae ``certifi.contents()`` a almacenamiento persistente si ``where()`` no es un archivo real."""
+    """Materializa ``certifi.contents()`` de forma atómica en almacenamiento persistente.
+
+    Nunca acepta una ruta temporal (``cache/tmp*cacert.pem``) aunque exista al arrancar,
+    porque Android puede purgar ``cache/`` con la app en segundo plano.
+    """
     try:
         import certifi
     except Exception:
         return None
+
+    data_dir = get_storage_data_dir()
+    if data_dir is not None:
+        try:
+            pem_text = certifi.contents()
+            if pem_text:
+                pem_bytes = pem_text.encode("ascii")
+                data_dir.mkdir(parents=True, exist_ok=True)
+                dest = data_dir / "cacert.pem"
+                needs_write = True
+                if dest.is_file():
+                    try:
+                        needs_write = dest.read_bytes() != pem_bytes
+                    except OSError:
+                        needs_write = True
+                if needs_write:
+                    tmp = data_dir / f"cacert.pem.{os.getpid()}.tmp"
+                    tmp.write_bytes(pem_bytes)
+                    os.replace(tmp, dest)
+                if dest.is_file() and dest.stat().st_size > 0:
+                    return str(dest)
+        except Exception:
+            pass
+
     try:
         where_path = certifi.where()
-        if where_path and os.path.isfile(where_path) and os.path.getsize(where_path) > 0:
+        if (
+            where_path
+            and os.path.isfile(where_path)
+            and os.path.getsize(where_path) > 0
+            and not is_ephemeral_ca_path(where_path)
+        ):
             return where_path
     except Exception:
         pass
-    storage = get_storage_data_dir() or get_storage_cache_dir() or get_storage_temp_dir()
-    if storage is None:
+
+    fallback_storage = get_storage_cache_dir() or get_storage_temp_dir()
+    if fallback_storage is None:
         return None
     try:
         pem_text = certifi.contents()
         if not pem_text:
             return None
         pem_bytes = pem_text.encode("ascii")
-        storage.mkdir(parents=True, exist_ok=True)
-        dest = storage / "cacert.pem"
-        if not dest.is_file() or dest.stat().st_size != len(pem_bytes):
-            tmp = storage / "cacert.pem.tmp"
+        fallback_storage.mkdir(parents=True, exist_ok=True)
+        dest = fallback_storage / "cacert.pem"
+        if not dest.is_file() or dest.read_bytes() != pem_bytes:
+            tmp = fallback_storage / f"cacert.pem.{os.getpid()}.tmp"
             tmp.write_bytes(pem_bytes)
             os.replace(tmp, dest)
         if dest.is_file() and dest.stat().st_size > 0:
@@ -105,22 +233,23 @@ def _materialize_certifi_bundle() -> str | None:
 
 
 def ensure_android_ca_bundle() -> str | None:
-    """Sanea variables CA rotas y devuelve una ruta TLS real en Android.
+    """Sanea variables CA rotas o temporales y fija un bundle PEM persistente en Android.
 
     Elimina ``REQUESTS_CA_BUNDLE``, ``CURL_CA_BUNDLE`` y ``SSL_CERT_FILE`` si
-    apuntan a rutas inexistentes (p. ej. rutas virtuales dentro de
-    ``sitepackages.zip`` o temporales borrados), materializa ``cacert.pem`` si
-    hace falta y fija las variables solo con rutas existentes en disco.
+    apuntan a rutas inexistentes o temporales (``cache/tmp*cacert.pem``),
+    materializa ``cacert.pem`` en datos privados persistentes y actualiza los
+    defaults ya importados de ``certifi``, ``requests`` y ``curl_cffi``.
     """
     for var in _CA_ENV_VARS:
         val = os.environ.get(var, "").strip()
-        if var in os.environ and (not val or not os.path.exists(val)):
+        if var in os.environ and (not val or not os.path.exists(val) or is_ephemeral_ca_path(val)):
             os.environ.pop(var, None)
 
     ca_path = _materialize_certifi_bundle()
     if ca_path and os.path.isfile(ca_path):
         for var in _CA_ENV_VARS:
-            os.environ.setdefault(var, ca_path)
+            os.environ[var] = ca_path
+        _patch_loaded_tls_defaults(ca_path)
         return ca_path
 
     for ca_dir in _ANDROID_CA_DIRS:
@@ -130,6 +259,16 @@ def ensure_android_ca_bundle() -> str | None:
             os.environ.setdefault("CURL_CA_BUNDLE", ca_dir)
             return ca_dir
     return None
+
+
+def android_tls_verify() -> str | bool:
+    """Devuelve la ruta CA persistente en Android o ``True`` en escritorio."""
+    if not is_android():
+        return True
+    ca_path = ensure_android_ca_bundle()
+    if ca_path and os.path.exists(ca_path):
+        return ca_path
+    return True
 
 
 def parse_mobile_args(argv: Sequence[str] | None = None) -> tuple[int, int] | None:
@@ -181,12 +320,15 @@ def is_compact(page: Any = None, threshold: int = 600) -> bool:
 
 __all__ = [
     "DEFAULT_MOBILE_SIZE",
+    "android_tls_verify",
+    "classify_ca_path",
     "ensure_android_ca_bundle",
     "get_storage_cache_dir",
     "get_storage_data_dir",
     "get_storage_temp_dir",
     "is_android",
     "is_compact",
+    "is_ephemeral_ca_path",
     "is_mobile_preview",
     "parse_mobile_args",
     "set_mobile_preview",

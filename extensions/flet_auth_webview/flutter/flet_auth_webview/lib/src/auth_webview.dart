@@ -111,11 +111,23 @@ class _AuthWebViewControlState extends State<AuthWebViewControl> {
           return NavigationActionPolicy.ALLOW;
         }
         // Evitar deep links (spotify://, intent://, vnd.youtube://) que sacan al usuario del WebView.
+        widget.control.triggerEvent("nav_diagnostic", {
+          "kind": "blocked_scheme",
+          "scheme": scheme,
+          "host": uri.host,
+        });
         return NavigationActionPolicy.CANCEL;
       },
       onCreateWindow: (controller, createWindowAction) async {
         final req = createWindowAction.request;
-        if (req.url != null) {
+        final target = req.url;
+        widget.control.triggerEvent("nav_diagnostic", {
+          "kind": "create_window",
+          "scheme": target?.scheme.toLowerCase() ?? "",
+          "host": target?.host ?? "",
+          "has_url": target != null && target.toString().isNotEmpty,
+        });
+        if (target != null && target.toString().isNotEmpty) {
           await controller.loadUrl(urlRequest: req);
         }
         return false;
@@ -128,10 +140,27 @@ class _AuthWebViewControlState extends State<AuthWebViewControl> {
       },
       onReceivedError: (controller, request, error) {
         if (request.isForMainFrame == true) {
+          widget.control.triggerEvent("nav_diagnostic", {
+            "kind": "main_error",
+            "scheme": request.url.scheme.toLowerCase(),
+            "host": request.url.host,
+            "code": error.type.toNativeValue() ?? 0,
+          });
           widget.control.triggerEvent(
             "web_resource_error",
             {"description": error.description},
           );
+        }
+      },
+      onReceivedHttpError: (controller, request, errorResponse) {
+        final status = errorResponse.statusCode ?? 0;
+        if (request.isForMainFrame == true && status >= 400) {
+          widget.control.triggerEvent("nav_diagnostic", {
+            "kind": "http_error",
+            "scheme": request.url.scheme.toLowerCase(),
+            "host": request.url.host,
+            "code": status,
+          });
         }
       },
     );

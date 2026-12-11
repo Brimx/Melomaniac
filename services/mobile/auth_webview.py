@@ -8,35 +8,64 @@ usando las rutas single-source de ``services/authentication.py``. Nunca loguea s
 from __future__ import annotations
 
 from dataclasses import dataclass
-import json
 import os
 from typing import Any
+from urllib.parse import urlparse
 
+from core.platform import classify_ca_path
 from services import authentication as auth
 
 
 def tls_ca_diagnostic() -> str:
-    """Resume el estado de CA sin divulgar valores de entorno ni rutas."""
-    def state(path: str | None) -> str:
-        if not path:
-            return "sin definir"
-        return "válido" if os.path.isfile(path) else "no encontrado"
-
+    """Resume el estado de CA por pila (persistente/temporal/ausente) sin rutas ni secretos."""
     try:
         import certifi
-        certifi_state = state(certifi.where())
+        certifi_state = classify_ca_path(certifi.where())
     except Exception:
         certifi_state = "no disponible"
     try:
         from requests.utils import DEFAULT_CA_BUNDLE_PATH
-        requests_state = state(DEFAULT_CA_BUNDLE_PATH)
+        requests_state = classify_ca_path(DEFAULT_CA_BUNDLE_PATH)
     except Exception:
         requests_state = "no disponible"
+    try:
+        from curl_cffi.requests import session as _curl_sess
+        curl_state = classify_ca_path(getattr(_curl_sess, "DEFAULT_CACERT", None))
+    except Exception:
+        curl_state = "no disponible"
     variables = ("REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "SSL_CERT_FILE")
     return "\n".join([
-        f"TLS: certifi={certifi_state}; requests={requests_state}",
-        *(f"{name}={state(os.environ.get(name))}" for name in variables),
+        f"TLS: certifi={certifi_state}; requests={requests_state}; curl_cffi={curl_state}",
+        *(f"{name}={classify_ca_path(os.environ.get(name))}" for name in variables),
     ])
+
+
+def format_nav_diagnostic(data: Any) -> str:
+    """Formatea un evento de navegación WebView con solo tipo/esquema/host (sin URL completa)."""
+    if not isinstance(data, dict):
+        return ""
+    kind = str(data.get("kind") or "").strip().lower()
+    if kind not in ("blocked_scheme", "create_window", "main_error", "http_error"):
+        return ""
+    raw_scheme = str(data.get("scheme") or "").strip().lower()
+    raw_host = str(data.get("host") or "").strip().lower()
+    if "://" in raw_host:
+        parsed = urlparse(raw_host)
+        raw_scheme = raw_scheme or (parsed.scheme or "").lower()
+        raw_host = (parsed.hostname or "").lower()
+    else:
+        raw_host = raw_host.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
+    parts = [f"kind={kind}"]
+    if raw_scheme:
+        parts.append(f"scheme={raw_scheme[:24]}")
+    if raw_host:
+        parts.append(f"host={raw_host[:80]}")
+    if "has_url" in data:
+        parts.append(f"has_url={bool(data.get('has_url'))}")
+    code = data.get("code")
+    if isinstance(code, int) and code:
+        parts.append(f"code={code}")
+    return " ".join(parts)
 
 
 @dataclass(frozen=True)
@@ -45,6 +74,8 @@ class WebViewAuthSpec:
     login_url: str
     cookie_urls: tuple[str, ...]
     hint: str
+    recovery_url: str = ""
+    recovery_label: str = ""
 
 
 AUTH_SPECS: dict[str, WebViewAuthSpec] = {
@@ -82,6 +113,8 @@ AUTH_SPECS: dict[str, WebViewAuthSpec] = {
             "https://music.apple.com/",
         ),
         hint="Inicia sesión con tu Apple ID en Apple Music y pulsa Guardar.",
+        recovery_url="https://iforgot.apple.com/",
+        recovery_label="Desbloquear en el navegador",
     ),
 }
 

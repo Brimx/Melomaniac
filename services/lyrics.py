@@ -377,11 +377,14 @@ def fetch_lyrics(
         params["duration"] = round(q_duration_ms / 1000)
 
     try:
+        from core.platform import android_tls_verify
+
         resp = requests.get(
             LRCLIB_GET_URL,
             params=params,
             headers={"User-Agent": _USER_AGENT},
             timeout=timeout_s,
+            verify=android_tls_verify(),
         )
     except requests.RequestException as exc:
         msg = f"Error de red al consultar letras: {exc}"
@@ -492,11 +495,14 @@ def _search_lrclib_by_duration(
     if album:
         params["album_name"] = album
     try:
+        from core.platform import android_tls_verify
+
         resp = requests.get(
             LRCLIB_SEARCH_URL,
             params=params,
             headers={"User-Agent": _USER_AGENT},
             timeout=timeout_s,
+            verify=android_tls_verify(),
         )
     except requests.RequestException:
         return None
@@ -543,11 +549,14 @@ def _search_lrclib_with_lyrics(
     title_low = title.casefold().strip()
     for params in queries:
         try:
+            from core.platform import android_tls_verify
+
             resp = requests.get(
                 LRCLIB_SEARCH_URL,
                 params=params,
                 headers={"User-Agent": _USER_AGENT},
                 timeout=timeout_s,
+                verify=android_tls_verify(),
             )
         except requests.RequestException:
             return None

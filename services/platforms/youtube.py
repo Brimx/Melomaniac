@@ -120,9 +120,16 @@ class YouTubeClient:
         self.preferred_source: Optional[str] = None
         # ytmusicapi exige isinstance(requests_session, requests.Session) (ytmusic.py:226).
         self._yt_http_session = requests.Session()
+        self._sync_http_session_tls()
         self._yt_http_session.request = partial(
             self._yt_http_session.request, timeout=timeout
         )
+
+    def _sync_http_session_tls(self) -> None:
+        from core.platform import android_tls_verify, is_android
+
+        if is_android():
+            self._yt_http_session.verify = android_tls_verify()
 
     def cleanup(self) -> None:
         """Cierra la sesión HTTP y descarta el cliente autenticado."""
@@ -157,6 +164,7 @@ class YouTubeClient:
 
     def _sync_init_youtube(self, creds: Optional[dict] = None) -> bool:
         with self._ytm_lock:
+            self._sync_http_session_tls()
             return self._sync_init_youtube_locked(creds)
 
     def _sync_init_youtube_locked(self, creds: Optional[dict] = None) -> bool:

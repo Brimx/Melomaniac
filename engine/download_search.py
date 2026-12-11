@@ -254,6 +254,13 @@ def _finalize_cached_audio(src_path: Path, dst_path: Path, *, timeout_s: int = 2
     return True
 
 
+def _ensure_android_tls() -> str | bool:
+    """Garantiza un bundle CA persistente antes de abrir transporte en Android."""
+    from core.platform import android_tls_verify
+
+    return android_tls_verify()
+
+
 def _cache_audio_stream(
     watch_url: str,
     stream_url: str,
@@ -293,11 +300,16 @@ def _cache_audio_stream(
     part = tmp_dir / f"{digest}.{os.getpid()}.tmp.{safe_ext}"
     # 1. Descarga rápida por chunks con Range (~500 KB/s - 2 MB/s, cero subprocess)
     try:
+        tls_verify = _ensure_android_tls()
         hdrs = {str(k): str(v) for k, v in (http_headers or {}).items() if v is not None}
         chunk_size = 512 * 1024
         start = 0
         ok = False
-        with httpx.Client(follow_redirects=True, timeout=max(8.0, float(timeout_s))) as client:
+        with httpx.Client(
+            follow_redirects=True,
+            timeout=max(8.0, float(timeout_s)),
+            verify=tls_verify,
+        ) as client:
             with open(part, "wb") as fh:
                 while True:
                     req_hdrs = {**hdrs, "Range": f"bytes={start}-{start + chunk_size - 1}"}
@@ -342,6 +354,7 @@ def _cache_audio_stream(
         }
         if clients:
             dl_opts["extractor_args"] = {"youtube": {"player_client": clients}}
+        _ensure_android_tls()
         with yt_dlp.YoutubeDL(dl_opts) as ydl:
             if cookie_jar is not None:
                 ydl.cookiejar = cookie_jar
@@ -564,6 +577,7 @@ def _search_ytmusic_songs(query: str, timeout_s: int) -> list[dict[str, Any]]:
         from ytmusicapi import YTMusic
 
         with requests.Session() as session:
+            session.verify = _ensure_android_tls()
             session.request = partial(session.request, timeout=timeout_s)
             client = YTMusic(requests_session=session)
             raw_items = client.search(query, filter="songs", limit=SEARCH_RESULT_COUNT) or []
@@ -700,6 +714,7 @@ def _search_entries(
     last_err = ""
     for cookie_jar in attempts:
         try:
+            _ensure_android_tls()
             with yt_dlp.YoutubeDL(opts) as ydl:
                 if cookie_jar is not None:
                     ydl.cookiejar = cookie_jar
@@ -734,6 +749,7 @@ def _probe_video_info(video_id: str, timeout_s: int = 30) -> dict[str, Any] | No
             "extractor_args": {"youtube": {"player_client": list(YTDLP_STREAM_PLAYER_CLIENTS)}},
         }
         try:
+            _ensure_android_tls()
             with yt_dlp.YoutubeDL(opts) as ydl:
                 if cookie_jar is not None:
                     ydl.cookiejar = cookie_jar
@@ -957,6 +973,7 @@ def _resolve_watch_url(
             "extractor_args": {"youtube": {"player_client": clients}},
         }
         try:
+            _ensure_android_tls()
             with yt_dlp.YoutubeDL(opts) as ydl:
                 if cookie_jar is not None:
                     ydl.cookiejar = cookie_jar

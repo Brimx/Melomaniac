@@ -2,22 +2,27 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Awaitable, Callable, Optional
 
 import flet as ft
 
 from services.mobile.auth_webview import (
     extract_platform_credentials,
+    format_nav_diagnostic,
     get_auth_spec,
     persist_webview_cookies,
     tls_ca_diagnostic,
 )
 from ui.components.widgets import (
+    _ghost_btn,
     _primary_btn,
     app_text,
     notify,
     safe_update,
 )
+
+logger = logging.getLogger(__name__)
 from ui.theme.fonts import FONT_HEADLINE_BOLD, FONT_TEXT
 from ui.theme.icons import PIcons, app_icon_button
 from ui.theme.tokens import (
@@ -211,6 +216,48 @@ def open_auth_webview_dialog(
             status_txt.value = f"Error de carga: {desc[:100]}"
             safe_update(status_txt)
 
+    def _on_nav_diagnostic(e) -> None:
+        data = getattr(e, "data", None)
+        summary = format_nav_diagnostic(data)
+        if not summary:
+            return
+        logger.info("[AuthWebView:%s] %s", platform, summary)
+        if spec.recovery_url and isinstance(data, dict):
+            kind = str(data.get("kind") or "").strip().lower()
+            if kind == "blocked_scheme" or (kind == "create_window" and not data.get("has_url")):
+                status_txt.value = (
+                    "Si Apple bloquea el acceso aquí, usa «Desbloquear en el navegador» y vuelve a recargar."
+                )
+                status_txt.color = WARNING
+                safe_update(status_txt)
+
+    def _on_recovery_click(_e) -> None:
+        if not spec.recovery_url:
+            return
+
+        async def _launch_recovery() -> None:
+            opened = False
+            try:
+                launcher = getattr(ft, "UrlLauncher", None)
+                if launcher is not None:
+                    await launcher().launch_url(spec.recovery_url)
+                    opened = True
+            except Exception:
+                opened = False
+            if opened:
+                status_txt.value = (
+                    "Desbloquea tu cuenta en el navegador, vuelve aquí y pulsa Recargar para iniciar sesión."
+                )
+                status_txt.color = TEXT_MUTED
+            else:
+                status_txt.value = (
+                    f"Abre {spec.recovery_url} en tu navegador o usa el código MELO1: desde PC."
+                )
+                status_txt.color = WARNING
+            safe_update(status_txt)
+
+        page.run_task(_launch_recovery)
+
     def _on_save_click(_e) -> None:
         page.run_task(_collect_and_save, True)
 
@@ -233,58 +280,82 @@ def open_auth_webview_dialog(
         page.run_task(_cleanup)
         _remove_overlay()
 
-    webview = AuthWebView(
-        url=spec.login_url,
-        expand=True,
-        on_page_ended=_on_page_ended,
-        on_web_resource_error=_on_web_error,
-    )
+    wv_kwargs: dict[str, Any] = {
+        "url": spec.login_url,
+        "expand": True,
+        "on_page_ended": _on_page_ended,
+        "on_web_resource_error": _on_web_error,
+    }
+    if hasattr(AuthWebView, "on_nav_diagnostic") or "on_nav_diagnostic" in getattr(
+        AuthWebView, "__annotations__", {}
+    ):
+        wv_kwargs["on_nav_diagnostic"] = _on_nav_diagnostic
+    webview = AuthWebView(**wv_kwargs)
+
+    top_bar_controls: list[ft.Control] = [
+        ft.Row(
+            controls=[
+                app_icon_button(
+                    PIcons.X,
+                    icon_color=TEXT_PRIMARY,
+                    size=20,
+                    tooltip="Cancelar",
+                    on_click=_on_close,
+                    width=40,
+                    height=40,
+                ),
+                app_text(
+                    f"Iniciar sesión — {platform}",
+                    size=FS_BODY,
+                    color=TEXT_PRIMARY,
+                    font_family=FONT_HEADLINE_BOLD,
+                    expand=True,
+                    max_lines=1,
+                    overflow=ft.TextOverflow.ELLIPSIS,
+                ),
+                app_icon_button(
+                    PIcons.ARROWS_CLOCKWISE,
+                    icon_color=TEXT_PRIMARY,
+                    size=18,
+                    tooltip="Recargar",
+                    on_click=_on_reload_click,
+                    width=38,
+                    height=38,
+                ),
+                _primary_btn("Guardar", PIcons.CHECK, _on_save_click, height=36),
+            ],
+            spacing=SPACE_1,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+        ft.Container(
+            padding=ft.Padding.only(left=SPACE_2, right=SPACE_2, top=SPACE_1, bottom=SPACE_1),
+            content=status_txt,
+        ),
+    ]
+    if spec.recovery_url:
+        top_bar_controls.append(
+            ft.Container(
+                padding=ft.Padding.only(left=SPACE_2, right=SPACE_2, bottom=SPACE_1),
+                content=ft.Row(
+                    controls=[
+                        _ghost_btn(
+                            spec.recovery_label or "Desbloquear en el navegador",
+                            PIcons.ARROW_SQUARE_OUT,
+                            _on_recovery_click,
+                            height=34,
+                        ),
+                    ],
+                    spacing=SPACE_1,
+                ),
+            )
+        )
 
     top_bar = ft.Container(
         bgcolor=BG_PANEL,
         border=ft.Border.only(bottom=ft.BorderSide(1, BORDER_MUTED)),
         padding=ft.Padding.only(left=SPACE_2, right=SPACE_2, top=SPACE_3, bottom=SPACE_2),
         content=ft.Column(
-            controls=[
-                ft.Row(
-                    controls=[
-                        app_icon_button(
-                            PIcons.X,
-                            icon_color=TEXT_PRIMARY,
-                            size=20,
-                            tooltip="Cancelar",
-                            on_click=_on_close,
-                            width=40,
-                            height=40,
-                        ),
-                        app_text(
-                            f"Iniciar sesión — {platform}",
-                            size=FS_BODY,
-                            color=TEXT_PRIMARY,
-                            font_family=FONT_HEADLINE_BOLD,
-                            expand=True,
-                            max_lines=1,
-                            overflow=ft.TextOverflow.ELLIPSIS,
-                        ),
-                        app_icon_button(
-                            PIcons.ARROWS_CLOCKWISE,
-                            icon_color=TEXT_PRIMARY,
-                            size=18,
-                            tooltip="Recargar",
-                            on_click=_on_reload_click,
-                            width=38,
-                            height=38,
-                        ),
-                        _primary_btn("Guardar", PIcons.CHECK, _on_save_click, height=36),
-                    ],
-                    spacing=SPACE_1,
-                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                ),
-                ft.Container(
-                    padding=ft.Padding.only(left=SPACE_2, right=SPACE_2, top=SPACE_1, bottom=SPACE_1),
-                    content=status_txt,
-                ),
-            ],
+            controls=top_bar_controls,
             spacing=SPACE_1,
             tight=True,
         ),

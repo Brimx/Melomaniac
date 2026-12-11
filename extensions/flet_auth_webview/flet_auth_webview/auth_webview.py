@@ -21,6 +21,7 @@ class AuthWebView(ft.LayoutControl):
     on_page_started: Optional[ft.ControlEventHandler["AuthWebView"]] = None
     on_page_ended: Optional[ft.ControlEventHandler["AuthWebView"]] = None
     on_web_resource_error: Optional[ft.ControlEventHandler["AuthWebView"]] = None
+    on_nav_diagnostic: Optional[ft.ControlEventHandler["AuthWebView"]] = None
 
     async def get_cookies(self, url: Optional[str] = None) -> dict[str, str]:
         """Lee cookies (incluidas HttpOnly) desde el CookieManager nativo para ``url``."""

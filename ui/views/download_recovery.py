@@ -125,6 +125,10 @@ def _search_ytdlp_query(original: Track, query: str, timeout_s: int = 30) -> dic
     }
     jar = _load_cookie_jar()
     try:
+        from core.platform import ensure_android_ca_bundle, is_android
+
+        if is_android():
+            ensure_android_ca_bundle()
         with yt_dlp.YoutubeDL(opts) as ydl:
             if jar is not None:
                 ydl.cookiejar = jar

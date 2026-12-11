@@ -389,6 +389,10 @@ def _attempt_download(
         opts["progress_hooks"] = [_pause_hook]
 
     try:
+        from core.platform import ensure_android_ca_bundle, is_android
+
+        if is_android():
+            ensure_android_ca_bundle()
         with yt_dlp.YoutubeDL(opts) as ydl:
             _apply_cookie_jar(ydl, opts)
             info = ydl.extract_info(url, download=True)
@@ -763,7 +767,9 @@ def _fetch_url_bytes(url: str, timeout_s: int = 10) -> bytes | None:
     except ImportError:
         return None
     try:
-        resp = requests.get(url, timeout=timeout_s, stream=True)
+        from core.platform import android_tls_verify
+
+        resp = requests.get(url, timeout=timeout_s, stream=True, verify=android_tls_verify())
         if resp.status_code != 200:
             return None
         content_type = (resp.headers.get("Content-Type") or "").lower()
