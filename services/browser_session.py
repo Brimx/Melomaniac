@@ -461,8 +461,12 @@ def read_firefox_cookies(
             pass
 
 
-class _SilentYtdlpLogger:
-    """Logger silencioso que jamás imprime ni registra valores de cookies."""
+class _ChromiumCookieLogger:
+    """Conserva el tipo de fallo del llavero sin guardar mensajes del lector."""
+
+    def __init__(self) -> None:
+        self.missing_key = False
+        self.keyring_failed = False
 
     def debug(self, msg: str) -> None:
         pass
@@ -471,10 +475,13 @@ class _SilentYtdlpLogger:
         pass
 
     def warning(self, msg: str, *args, **kwargs) -> None:
-        pass
+        if msg == "cannot decrypt v11 cookies: no key found":
+            self.missing_key = True
+            self.keyring_failed = True
 
     def error(self, msg: str) -> None:
-        pass
+        if msg.startswith(("secretstorage not available", "failed to read from keyring", "kwallet-query")):
+            self.keyring_failed = True
 
 
 def _classify_chromium_read_error(exc: BaseException) -> str:
@@ -507,20 +514,36 @@ def _read_chromium_cookies(
     try:
         from yt_dlp.cookies import extract_cookies_from_browser
     except Exception:
+        _PROFILE_READ_ERRORS[profile.label] = t("services.auth.cookie_read_failed")
         return []
 
-    allowed = set(allowed_names)
+    profile_dir = str(profile.root / (profile.profile or ""))
+    logger = _ChromiumCookieLogger()
     try:
-        jar = extract_cookies_from_browser(
-            profile.browser,
-            profile.profile,
-            _SilentYtdlpLogger(),
-        )
-        _PROFILE_READ_ERRORS.pop(profile.label, None)
+        jar = extract_cookies_from_browser(profile.browser, profile_dir, logger)
     except Exception as exc:
         _PROFILE_READ_ERRORS[profile.label] = _classify_chromium_read_error(exc)
         return []
 
+    if sys.platform.startswith("linux") and logger.missing_key:
+        # La detección por entorno puede elegir un backend sin llavero (p. ej. en un compositor).
+        retry_logger = _ChromiumCookieLogger()
+        try:
+            recovered = extract_cookies_from_browser(
+                profile.browser, profile_dir, retry_logger, keyring="GNOMEKEYRING",
+            )
+        except Exception:
+            pass  # Conserva las cookies que la primera lectura sí pudo recuperar.
+        else:
+            if len(recovered) > len(jar):
+                jar, logger = recovered, retry_logger
+
+    if logger.keyring_failed:
+        _PROFILE_READ_ERRORS[profile.label] = t("services.auth.cookie_keyring_failed")
+    else:
+        _PROFILE_READ_ERRORS.pop(profile.label, None)
+
+    allowed = set(allowed_names)
     rows: list[tuple[str, str, str]] = []
     for cookie in jar:
         name = str(getattr(cookie, "name", "") or "")

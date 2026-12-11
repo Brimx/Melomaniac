@@ -1531,6 +1531,7 @@
   "services.auth.check_failed": "Could not verify {platform}",
   "services.auth.cookie_db_encrypted": "cookies protected by Windows App-Bound/DPAPI encryption (use Firefox or Advanced mode)",
   "services.auth.cookie_db_locked": "cookie file is locked (close the browser or stop it from running in the background)",
+  "services.auth.cookie_keyring_failed": "some browser cookies could not be decrypted with the Linux keyring",
   "services.auth.cookie_read_failed": "could not read browser cookies",
   "services.auth.no_credentials": "No credentials for {platform}",
   "services.auth.no_session_browser_or_config": "No session in the browser or in {path}",

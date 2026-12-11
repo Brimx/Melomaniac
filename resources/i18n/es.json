@@ -1531,6 +1531,7 @@
   "services.auth.check_failed": "No se pudo validar {platform}",
   "services.auth.cookie_db_encrypted": "cookies protegidas con cifrado App-Bound/DPAPI de Windows (usa Firefox o modo Avanzado)",
   "services.auth.cookie_db_locked": "archivo de cookies bloqueado (cierra el navegador o su inicio en segundo plano)",
+  "services.auth.cookie_keyring_failed": "no se pudieron descifrar todas las cookies con el llavero de Linux",
   "services.auth.cookie_read_failed": "no se pudieron leer las cookies del navegador",
   "services.auth.no_credentials": "Sin credenciales para {platform}",
   "services.auth.no_session_browser_or_config": "No hay sesión en el navegador ni en {path}",

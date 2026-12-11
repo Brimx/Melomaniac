@@ -105,6 +105,10 @@ def run_flet_pack(root: Path, native_artifact: Path | None = None) -> None:
         "dbus_next",
         "--hidden-import",
         "mutagen",
+        "--hidden-import",
+        "secretstorage",
+        "--hidden-import",
+        "jeepney",
     ]
     if native_artifact is not None and native_artifact.is_file():
         relative = native_artifact.relative_to(root).as_posix()

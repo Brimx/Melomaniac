@@ -148,7 +148,20 @@ def _remux_audio_only(stream_url: str, cache_key: str, *, timeout_s: int = 20) -
         kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
     try:
         proc = subprocess.run(
-            [ffmpeg, "-y", "-loglevel", "error", "-i", stream_url, "-vn", "-c:a", "copy", str(part)],
+            [
+                ffmpeg,
+                "-y",
+                "-loglevel",
+                "error",
+                "-i",
+                stream_url,
+                "-vn",
+                "-c:a",
+                "copy",
+                "-movflags",
+                "+faststart",
+                str(part),
+            ],
             **kwargs,
         )
         if proc.returncode == 0 and part.is_file() and part.stat().st_size > 0:
@@ -162,6 +175,83 @@ def _remux_audio_only(stream_url: str, cache_key: str, *, timeout_s: int = 20) -
     except OSError:
         pass
     return ""
+
+
+def _needs_dash_remux() -> bool:
+    """True en Windows, donde Media Foundation no reproduce .m4a locales con marca ``dash``."""
+    return sys.platform == "win32"
+
+
+def _is_dash_mp4_file(path: Path) -> bool:
+    """Detecta un MP4/M4A fragmentado DASH (box ``ftyp`` con ``major_brand == b'dash'``)."""
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(16)
+        return len(head) >= 12 and head[4:8] == b"ftyp" and head[8:12] == b"dash"
+    except OSError:
+        return False
+
+
+def _remux_local_dash_audio(src_path: Path, dst_path: Path, *, timeout_s: int = 20) -> bool:
+    """Remuxea un ``.m4a`` DASH local a M4A estándar (``-vn -c:a copy -movflags +faststart``)."""
+    ffmpeg = resolve_ffmpeg_path() or shutil.which("ffmpeg")
+    if not ffmpeg:
+        return False
+    remux_tmp = dst_path.with_name(f"{dst_path.stem}.{os.getpid()}.remux.m4a")
+    kwargs: dict[str, Any] = {
+        "capture_output": True,
+        "timeout": max(10, int(timeout_s)),
+    }
+    if os.name == "nt" and hasattr(subprocess, "CREATE_NO_WINDOW"):
+        kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+    try:
+        proc = subprocess.run(
+            [
+                ffmpeg,
+                "-y",
+                "-loglevel",
+                "error",
+                "-i",
+                str(src_path),
+                "-vn",
+                "-c:a",
+                "copy",
+                "-movflags",
+                "+faststart",
+                str(remux_tmp),
+            ],
+            **kwargs,
+        )
+        if proc.returncode == 0 and remux_tmp.is_file() and remux_tmp.stat().st_size > 0:
+            os.replace(remux_tmp, dst_path)
+            return True
+    except Exception:
+        pass
+    try:
+        remux_tmp.unlink(missing_ok=True)
+    except OSError:
+        pass
+    return False
+
+
+def _finalize_cached_audio(src_path: Path, dst_path: Path, *, timeout_s: int = 20) -> bool:
+    """Promueve un archivo de audio cacheado, remuxeando DASH en Windows si hace falta."""
+    needs_fix = (
+        _needs_dash_remux()
+        and dst_path.suffix.lower() in (".m4a", ".mp4")
+        and _is_dash_mp4_file(src_path)
+    )
+    if needs_fix:
+        ok = _remux_local_dash_audio(src_path, dst_path, timeout_s=timeout_s)
+        if src_path != dst_path:
+            try:
+                src_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        return ok
+    if src_path != dst_path:
+        os.replace(src_path, dst_path)
+    return True
 
 
 def _cache_audio_stream(
@@ -192,11 +282,13 @@ def _cache_audio_stream(
     digest = hashlib.sha1(watch_url.encode("utf-8", errors="ignore")).hexdigest()[:16]
     dst = tmp_dir / f"{digest}.{safe_ext}"
     if dst.is_file() and dst.stat().st_size > 0:
-        try:
-            os.utime(dst, None)
-        except OSError:
-            pass
-        return str(dst)
+        if _finalize_cached_audio(dst, dst, timeout_s=timeout_s):
+            try:
+                os.utime(dst, None)
+            except OSError:
+                pass
+            return str(dst)
+        return ""
 
     part = tmp_dir / f"{digest}.{os.getpid()}.tmp.{safe_ext}"
     # 1. Descarga rápida por chunks con Range (~500 KB/s - 2 MB/s, cero subprocess)
@@ -225,9 +317,9 @@ def _cache_audio_stream(
                         ok = True
                         break
         if ok and part.is_file() and part.stat().st_size > 0:
-            os.replace(part, dst)
-            _prune_stream_temp_dir(tmp_dir)
-            return str(dst)
+            if _finalize_cached_audio(part, dst, timeout_s=timeout_s):
+                _prune_stream_temp_dir(tmp_dir)
+                return str(dst)
     except Exception:
         pass
     try:
@@ -258,9 +350,9 @@ def _cache_audio_stream(
         if dl_path.is_file() and dl_path.stat().st_size > 0:
             real_ext = dl_path.suffix.lstrip(".").lower() or safe_ext
             final_dst = tmp_dir / f"{digest}.{real_ext}"
-            os.replace(dl_path, final_dst)
-            _prune_stream_temp_dir(tmp_dir)
-            return str(final_dst)
+            if _finalize_cached_audio(dl_path, final_dst, timeout_s=timeout_s):
+                _prune_stream_temp_dir(tmp_dir)
+                return str(final_dst)
     except Exception:
         pass
     return ""
@@ -929,6 +1021,15 @@ def _resolve_watch_url(
             if cached_local:
                 final_url = cached_local
                 final_ext = Path(cached_local).suffix.lstrip(".").lower() or final_ext
+            elif _needs_dash_remux() and not has_ffmpeg and final_ext in ("m4a", "mp4"):
+                logger.warning(
+                    "Stream DASH (%s) descartado para %s: FFmpeg no está disponible en Windows",
+                    final_ext,
+                    watch_url,
+                )
+                ffmpeg_error = "FFmpeg no está disponible para preparar el audio de YouTube en Windows"
+                last_error = ffmpeg_error
+                continue
             elif not _verify_stream_url(stream_url):
                 last_error = "URL de streaming rechazada o inaccesible"
                 continue

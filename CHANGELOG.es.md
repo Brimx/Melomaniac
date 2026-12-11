@@ -4,6 +4,9 @@
 
 ## Sin publicar
 
+- **Reproducción en Windows:** remuxear los streams `.m4a` DASH cacheados de YouTube (`ftypdash`) a `M4A` estándar (`-c:a copy -movflags +faststart`) para que Windows Media Foundation los reproduzca sin saltar de inmediato a la siguiente pista; repara archivos DASH previos en caché y muestra un error claro si falta FFmpeg (#13).
+- **Sesiones en Linux:** incluir soporte de Secret Service (`secretstorage`/`jeepney`) en todos los paquetes de Linux (`AppImage`, `.tar.gz`, `.deb`, `.rpm`, `pacman`) y reintentar la lectura de sesiones Chromium (Brave, Chrome, Chromium, Edge, Vivaldi, Opera) con el llavero del sistema si la lectura inicial no encuentra la clave. Mostrar un diagnóstico si no se pueden descifrar las cookies.
+
 ## 5.5.0 — 2026-12-09 · Estabilización Android Beta, Radio/Autoplay y runtime del AppImage de Linux
 
 - **APK de Android:** aún en trabajo y pruebas — no se incluye en esta publicación todavía; se añadirá a esta versión cuando la validación en dispositivo esté completa.

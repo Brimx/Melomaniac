@@ -945,6 +945,115 @@ class Ola4AudioAndSettingsTest(unittest.TestCase):
                 self.assertEqual(settings_store.get_download_format(), "mp3")
                 self.assertTrue(any("ogg_unknown" in m for m in logs_set.output))
 
+    def test_windows_dash_m4a_cache_is_remuxed_and_rejected_without_ffmpeg(self) -> None:
+        import hashlib
+        import tempfile
+        from engine import download_search
+
+        dash_payload = b"\x00\x00\x00\x18ftypdash\x00\x00\x00\x00iso6mp41" + b"\x00" * 64
+        m4a_payload = b"\x00\x00\x00\x18ftypM4A \x00\x00\x00\x00M4A mp42" + b"\x00" * 64
+        watch_url = "https://www.youtube.com/watch?v=L93-7vRfxNs"
+        stream_url = "https://rr1---sn-test.googlevideo.com/videoplayback?itag=140"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            dash_file = tmp_path / "sample_dash.m4a"
+            m4a_file = tmp_path / "sample_m4a.m4a"
+            dash_file.write_bytes(dash_payload)
+            m4a_file.write_bytes(m4a_payload)
+
+            self.assertTrue(download_search._is_dash_mp4_file(dash_file))
+            self.assertFalse(download_search._is_dash_mp4_file(m4a_file))
+
+            class _FakeResp:
+                status_code = 200
+                content = dash_payload
+
+            class _FakeClient:
+                def __init__(self, *args, **kwargs):
+                    pass
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *args):
+                    return False
+
+                def get(self, url, headers=None):
+                    return _FakeResp()
+
+            ffmpeg_calls: list[list[str]] = []
+
+            def _fake_ffmpeg_run(cmd, **kwargs):
+                ffmpeg_calls.append(list(cmd))
+                out_path = Path(cmd[-1])
+                out_path.write_bytes(m4a_payload)
+                return mock.Mock(returncode=0)
+
+            # 1. Windows con FFmpeg: remuxea el .m4a DASH descargado a M4A estándar con +faststart.
+            cache_dir = tmp_path / "cache_win"
+            with (
+                mock.patch("engine.download_search._stream_temp_dir", return_value=cache_dir),
+                mock.patch("engine.download_search._needs_dash_remux", return_value=True),
+                mock.patch("engine.download_search.httpx.Client", _FakeClient),
+                mock.patch("engine.download_search.resolve_ffmpeg_path", return_value="C:/ffmpeg.exe"),
+                mock.patch("engine.download_search.subprocess.run", side_effect=_fake_ffmpeg_run),
+            ):
+                cached = download_search._cache_audio_stream(watch_url, stream_url, "m4a")
+
+            self.assertTrue(cached)
+            self.assertFalse(download_search._is_dash_mp4_file(Path(cached)))
+            self.assertEqual(len(ffmpeg_calls), 1)
+            self.assertIn("-movflags", ffmpeg_calls[0])
+            self.assertIn("+faststart", ffmpeg_calls[0])
+
+            # 2. Windows con caché previa DASH en disco: la repara in-place en lugar de devolverla rota.
+            digest = hashlib.sha1(watch_url.encode("utf-8")).hexdigest()[:16]
+            stale_dst = cache_dir / f"{digest}.m4a"
+            stale_dst.write_bytes(dash_payload)
+            ffmpeg_calls.clear()
+            with (
+                mock.patch("engine.download_search._stream_temp_dir", return_value=cache_dir),
+                mock.patch("engine.download_search._needs_dash_remux", return_value=True),
+                mock.patch("engine.download_search.resolve_ffmpeg_path", return_value="C:/ffmpeg.exe"),
+                mock.patch("engine.download_search.subprocess.run", side_effect=_fake_ffmpeg_run),
+            ):
+                repaired = download_search._cache_audio_stream(watch_url, stream_url, "m4a")
+
+            self.assertEqual(Path(repaired), stale_dst)
+            self.assertFalse(download_search._is_dash_mp4_file(stale_dst))
+            self.assertEqual(len(ffmpeg_calls), 1)
+
+            # 3. Windows sin FFmpeg: no entrega ni conserva un .m4a DASH roto.
+            cache_no_ff = tmp_path / "cache_no_ff"
+            with (
+                mock.patch("engine.download_search._stream_temp_dir", return_value=cache_no_ff),
+                mock.patch("engine.download_search._needs_dash_remux", return_value=True),
+                mock.patch("engine.download_search.httpx.Client", _FakeClient),
+                mock.patch("engine.download_search.resolve_ffmpeg_path", return_value=None),
+                mock.patch("engine.download_search.shutil.which", return_value=None),
+                mock.patch("engine.download_search.yt_dlp.YoutubeDL", side_effect=RuntimeError("no fallback")),
+            ):
+                rejected = download_search._cache_audio_stream(watch_url, stream_url, "m4a")
+
+            self.assertEqual(rejected, "")
+            self.assertFalse((cache_no_ff / f"{digest}.m4a").exists())
+
+            # 4. Linux (_needs_dash_remux=False): no invoca FFmpeg para .m4a DASH.
+            cache_linux = tmp_path / "cache_linux"
+            ffmpeg_calls.clear()
+            with (
+                mock.patch("engine.download_search._stream_temp_dir", return_value=cache_linux),
+                mock.patch("engine.download_search._needs_dash_remux", return_value=False),
+                mock.patch("engine.download_search.httpx.Client", _FakeClient),
+                mock.patch("engine.download_search.subprocess.run", side_effect=_fake_ffmpeg_run),
+            ):
+                linux_cached = download_search._cache_audio_stream(watch_url, stream_url, "m4a")
+
+            self.assertTrue(linux_cached)
+            self.assertTrue(download_search._is_dash_mp4_file(Path(linux_cached)))
+            self.assertEqual(len(ffmpeg_calls), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -348,6 +348,57 @@ class TestWindowsDiscoveryAndPublicPlaylists(unittest.TestCase):
         browser_session.clear_cache()
         self.assertEqual(browser_session.browser_read_errors(), {})
 
+    def test_chromium_retries_linux_keyring_for_youtube_session(self) -> None:
+        from types import SimpleNamespace
+        from unittest import mock
+
+        for browser_id, label, root in (
+            ("brave", "Brave · Profile 1", Path("/tmp/brave")),
+            ("chrome", "Chrome · Default", Path("/tmp/chrome")),
+        ):
+            prof = BrowserProfile("chromium", browser_id, label, root, label.split("· ")[1])
+            self.addCleanup(browser_session.clear_cache)
+            browser_session.clear_cache()
+
+            def extract(browser, profile, logger, *, keyring=None):
+                if keyring is None:
+                    logger.warning("cannot decrypt v11 cookies: no key found", only_once=True)
+                    return []
+                self.assertEqual(keyring, "GNOMEKEYRING")
+                return [SimpleNamespace(domain=".youtube.com", name="SAPISID", value="synthetic")]
+
+            with mock.patch.object(browser_session.sys, "platform", "linux"), \
+                 mock.patch.object(browser_session, "is_android", return_value=False), \
+                 mock.patch.object(browser_session, "detect", return_value=[prof]), \
+                 mock.patch.object(browser_session, "read_browser_json", return_value={}), \
+                 mock.patch("yt_dlp.cookies.extract_cookies_from_browser", side_effect=extract) as reader:
+                candidates = list(browser_session.youtube_candidates(prof.label))
+
+            self.assertEqual([lbl for lbl, _ in candidates], [prof.label])
+            self.assertEqual(reader.call_count, 2)
+            self.assertEqual(reader.call_args.args[:2], (browser_id, str(prof.root / prof.profile)))
+            self.assertEqual(browser_session.browser_diagnostic_note(prof.label), "")
+
+    def test_chromium_logs_missing_secret_service_as_safe_diagnostic(self) -> None:
+        from unittest import mock
+
+        brave = BrowserProfile("chromium", "brave", "Brave · Default", Path("/tmp/brave"), "Default")
+        self.addCleanup(browser_session.clear_cache)
+        browser_session.clear_cache()
+
+        def extract(browser, profile, logger):
+            logger.error("secretstorage not available (private path)")
+            return []
+
+        with mock.patch.object(browser_session, "is_android", return_value=False), \
+             mock.patch("yt_dlp.cookies.extract_cookies_from_browser", side_effect=extract) as reader:
+            self.assertEqual(browser_session._read_chromium_cookies(brave), [])
+
+        reader.assert_called_once()
+        note = browser_session.browser_diagnostic_note(brave.label)
+        self.assertIn("llavero", note)
+        self.assertNotIn("private path", note)
+
     def test_youtube_public_playlist_works_without_session_but_lm_requires_it(self) -> None:
         from unittest import mock
         from services.platforms import youtube as yt_mod
