@@ -169,12 +169,32 @@ class MediaSessionBridgeTests(unittest.TestCase):
         with (
             mock.patch.dict(sys.modules, {"flet_media_session": self._fake_mod}),
             mock.patch.dict(os.environ, env, clear=True),
+            mock.patch.object(sys, "platform", "linux"),
         ):
             ctrl = self._controller(player)
             ctrl.notify()
             ctrl.notify_playing(Track(id="t", name="N", artist="A", album="", duration="1:00", img_url="", platform="Spotify"))
         self.assertEqual(page.overlay, [])
         self.assertEqual(_FakeMediaSession.instances, [])
+
+
+    def test_windows_attaches_without_android_env(self) -> None:
+        # Windows expone SMTC vía el mismo puente; Linux queda no-op (MPRIS).
+        page = _FakePage()
+        player = _FakePlayer(page)
+        env = {k: v for k, v in os.environ.items() if k != "FLET_APP_STORAGE_DATA"}
+        with (
+            mock.patch.dict(sys.modules, {"flet_media_session": self._fake_mod}),
+            mock.patch.dict(os.environ, env, clear=True),
+            mock.patch.object(sys, "platform", "win32"),
+        ):
+            ctrl = self._controller(player)
+            ctrl.notify()
+        self.assertEqual(len(page.overlay), 1)
+        self.assertEqual(len(_FakeMediaSession.instances), 1)
+        calls = _FakeMediaSession.instances[0].calls
+        self.assertEqual(calls[0], ("activate",))
+        self.assertEqual(calls[1][0], "set_playback_state")
 
 
 if __name__ == "__main__":

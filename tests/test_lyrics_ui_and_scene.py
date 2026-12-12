@@ -5,6 +5,7 @@ tests/test_lyrics_ui_and_scene.py — Pruebas de pestaña Letra (D26) y Escena R
 from __future__ import annotations
 
 import asyncio
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 import tempfile
@@ -471,6 +472,10 @@ class TestAmbientExtractionAndNowPlayingScene(unittest.TestCase):
                     self.assertEqual(
                         scene._compact_header.visible, bool(show and width < t), label
                     )
+                    # Escritorio: la × superior izquierda se mantiene también en
+                    # anchos compactos; el handle de swipe es solo de Android.
+                    self.assertTrue(scene._close_btn_wrap.visible, label)
+                    self.assertFalse(scene._drag_handle_wrap.visible, label)
                     self.assertEqual(scene._left_col.max_width, _LEFT_COL_W, label)
 
                 # Comportamiento toggle estilo Apple Music (dos botones en el dock inferior)
@@ -479,6 +484,14 @@ class TestAmbientExtractionAndNowPlayingScene(unittest.TestCase):
                 scene._apply_right_panel()
                 self.assertTrue(scene._left_col.visible)
                 self.assertFalse(scene._right_col.visible)
+
+                # En Android manda el handle de swipe-down y se oculta la ×.
+                scene._scene_w = t + 200
+                with mock.patch.dict(os.environ, {"FLET_APP_STORAGE_DATA": "/tmp/app-data"}):
+                    scene._apply_right_panel()
+                self.assertFalse(scene._close_btn_wrap.visible)
+                self.assertTrue(scene._drag_handle_wrap.visible)
+                scene._scene_w = t - 200
 
                 # Pulsar Letra abre el panel en Letra y muestra la mini-cabecera compacta
                 scene._lyrics_mode_btn.on_click(None)

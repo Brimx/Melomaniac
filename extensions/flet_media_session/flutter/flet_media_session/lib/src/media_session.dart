@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flet/flet.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_media_session/flutter_media_session.dart';
@@ -58,6 +60,17 @@ class _MediaSessionControlState extends State<MediaSessionControl> {
     switch (name) {
       case "activate":
         if (!_activated) {
+          if (Platform.isWindows) {
+            // SMTC con identidad propia en vez de «Unknown Application».
+            try {
+              await _session.setAppId(
+                "Brimx.Melomaniac",
+                displayName: "Melomaniac",
+              );
+            } catch (_) {
+              // Sin AUMID los controles igualmente funcionan.
+            }
+          }
           await _session.activate();
           _activated = true;
           await FlutterMediaSessionPlatform.instance

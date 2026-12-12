@@ -1479,7 +1479,7 @@ class NowPlayingScene(ft.Container):
         ``SCENE_COMPACT_MAX_W`` el panel ocupa todo el ancho con una
         mini-cabecera de pista y el mismo dock inferior de dos botones.
         """
-        from ui.mobile import is_compact
+        from ui.mobile import is_android, is_compact
 
         show = self._show_right_setting
         reduce = self._reduce_motion_setting or not animate
@@ -1527,9 +1527,12 @@ class NowPlayingScene(ft.Container):
             self._sleeve_stack.width = _COVER_SIZE
             self._sleeve_stack.height = _COVER_SIZE + _DISC_PEEK
 
-        # En modo compacto mostramos el handle superior centrado (swipe-down) en lugar de ×.
-        self._close_btn_wrap.visible = not compact
-        self._drag_handle_wrap.visible = compact
+        # El handle superior centrado (swipe-down) es solo de móvil/Android;
+        # en escritorio se mantiene siempre la × en la esquina superior
+        # izquierda, también con la ventana estrecha (compact por ancho).
+        android = is_android(self._page_ref)
+        self._close_btn_wrap.visible = not android
+        self._drag_handle_wrap.visible = android
         self._body.padding = (
             ft.Padding.only(left=SPACE_4, right=SPACE_4, top=44, bottom=SPACE_4)
             if compact

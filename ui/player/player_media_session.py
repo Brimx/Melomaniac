@@ -1,14 +1,16 @@
-"""ui/player/player_media_session.py — Puente MediaSession de Android compuesto por PlayerBar.
+"""ui/player/player_media_session.py — Puente MediaSession compuesto por PlayerBar.
 
 Publica metadatos y estado en los controles del sistema (notificación,
 pantalla de bloqueo, auriculares) vía la extensión ``flet_media_session`` y
 traduce las acciones del sistema a los mismos handlers que usan los botones
-de la barra. En escritorio es no-op: MPRIS ya cubre Linux.
+de la barra. Activo en Android y en Windows (SMTC); en Linux es no-op porque
+MPRIS ya cubre los controles del sistema.
 """
 
 from __future__ import annotations
 
 import os
+import sys
 from typing import Any
 
 import flet_audio as fta
@@ -29,7 +31,7 @@ class MediaSessionController:
     # ── ciclo de vida ─────────────────────────────────────────────────
 
     def attach(self) -> None:
-        """Crea el control puente la primera vez en Android; no-op en escritorio."""
+        """Crea el control puente la primera vez en Android/Windows; no-op en Linux."""
         if self._checked:
             return
         self._checked = True
@@ -37,7 +39,7 @@ class MediaSessionController:
         try:
             from ui.mobile import is_android
 
-            if not is_android(p._page_ref):
+            if not is_android(p._page_ref) and sys.platform != "win32":
                 return
         except Exception:  # noqa: BLE001
             return
