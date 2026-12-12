@@ -13,7 +13,8 @@ import httpx
 from engine.match import _fuzzy_scores_triple, _ideal_pass_hunter
 from core.i18n import t
 from core.models import PlaylistMeta, SearchResult, Track
-from services.authentication import MissingCredentialsMessage, missing_session_error
+from core.platform import is_android
+from services.authentication import MissingCredentialsMessage, RejectedCredentialsMessage, missing_session_error
 from services import browser_session
 from engine.normalizer import (
     _normalize_title,
@@ -167,7 +168,12 @@ class AppleClient:
                     self.session_source = source
                     return True
                 last_err = t("services.auth.unexpected_http", status=resp.status_code)
-            except (AppleAuthError, RateLimitError) as exc:
+            except AppleAuthError as exc:
+                # Solo 403 de /me/storefront rechaza la autenticación del usuario.
+                # Un 401 puede indicar que el bearer de desarrollador caducó.
+                last_err = RejectedCredentialsMessage(str(exc)) if exc.status_code == 403 else str(exc)
+                print(f"[Apple Music] init failed ({source}): {exc}")
+            except RateLimitError as exc:
                 last_err = str(exc)
                 print(f"[Apple Music] init failed ({source}): {exc}")
             except Exception as exc:  # pylint: disable=broad-exception-caught
@@ -180,6 +186,9 @@ class AppleClient:
                     or "Failed to resolve" in msg
                     or "amp-api.music.apple.com" in msg
                 ):
+                    if is_android():
+                        last_err = msg
+                        continue
                     print("[Apple Music] init offline (storefront no resuelto) — fallback us")
                     self._am_headers    = am_headers
                     self._http_session.headers.update(am_headers)

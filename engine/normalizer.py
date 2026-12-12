@@ -256,6 +256,21 @@ def clean_metadata(title: str, artist: str) -> tuple[str, str]:
     return t, a
 
 
+def core_title(text: str) -> str:
+    """Núcleo del título sin segmentos calificadores entre paréntesis o tras guion.
+
+    ``clean_metadata`` purga los calificadores entre paréntesis pero no el
+    sufijo tras guion («Miranda - Demo Version», «De-Luxe - 2025 Remaster»):
+    sin este recorte, el mismo título en dos plataformas puntúa 48–66 en vez
+    de idéntico y los hunters/resoluciones lo descartan pese a ser la misma
+    grabación. La igualdad de calificadores, cuando importa (streams), se
+    exige aparte sobre los títulos crudos.
+    """
+    parts = re.split(r"[\[\]()]|\s+[-–—]\s+", str(text or ""))
+    core = parts[0].strip() if parts else ""
+    return core or str(text or "").strip()
+
+
 def has_cyrillic(text: str) -> bool:
     """Indica si ``text`` contiene al menos un carácter cirílico."""
     return bool(_CYRILLIC_RE.search(str(text or "")))

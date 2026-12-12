@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "flet-media-session"
+version = "0.1.0"
+description = "Flet bridge to the OS media session (Android notification/lock screen, hardware media buttons) via flutter_media_session for Melomaniac."
+requires-python = ">=3.10"
+dependencies = [
+    "flet>=1.1.0",
+]
+
+[tool.setuptools]
+include-package-data = true
+
+[tool.setuptools.packages.find]
+include = ["flet_media_session*", "flutter*"]
+
+[tool.setuptools.package-data]
+"*" = ["**/*"]

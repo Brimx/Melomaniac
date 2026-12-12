@@ -22,7 +22,8 @@ from typing import Any
 
 import flet as ft
 
-from core.config import AUDIO_FORMATS, DEFAULT_AUDIO_FORMAT
+from core.config import ANDROID_AUDIO_FORMAT, AUDIO_FORMATS, DEFAULT_AUDIO_FORMAT
+from core.platform import is_android
 from core.i18n import t, tn
 from core.models import Track, TransferState
 from engine.download_paths import ffmpeg_available, open_in_file_manager, resolve_download_dir
@@ -146,7 +147,7 @@ class DownloadsView(ft.Container):
             width=120, disabled=True,
         )
 
-        from ui.mobile import is_android, is_compact, is_mobile_preview
+        from ui.mobile import is_compact, is_mobile_preview
         from ui.theme.tokens import MOBILE_TOUCH_TARGET
 
         _on_android = is_android(self._page_ref)
@@ -896,14 +897,13 @@ class DownloadsView(ft.Container):
         done = st.download_done
         failed = st.download_failed
 
-        from ui.mobile import is_android
 
         on_android = is_android(self._page_ref)
         ffmpeg_ok = ffmpeg_available()
         can_download = ffmpeg_ok or on_android
         self._ffmpeg_banner.visible = not can_download
         if on_android:
-            self._format_dd.value = "m4a"
+            self._format_dd.value = ANDROID_AUDIO_FORMAT
         self._format_dd.disabled = running or on_android
         self._start_btn.disabled = running or st.selected_count == 0 or not can_download
         self._start_btn.tooltip = (
@@ -1240,11 +1240,11 @@ class DownloadsView(ft.Container):
             ),
         )
 
-    @staticmethod
-    def _alt_formats(entry: dict) -> list[str]:
+    def _alt_formats(self, entry: dict) -> list[str]:
         """Formatos alternativos al de la entrada, sin repetirlo."""
         current = str(entry.get("format") or "").lower()
-        return [f for f in AUDIO_FORMATS if f != current]
+        formats = (ANDROID_AUDIO_FORMAT,) if is_android(self._page_ref) else AUDIO_FORMATS
+        return [f for f in formats if f != current]
 
     def _retry(self, entries: list[dict], audio_format: str = "") -> None:
         """Reintenta las entradas conservando el contexto por pista."""

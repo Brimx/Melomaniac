@@ -12,7 +12,11 @@ from core.i18n import t, tn
 from core.models import Track
 from engine.match import _fuzzy_scores_triple
 from engine.normalizer import build_search_query, clean_metadata
-from ui.components.song_row import build_preview_row
+from ui.components.song_row import (
+    _thumb_content_for,
+    build_preview_row,
+    title_line_with_explicit,
+)
 from ui.components.widgets import (
     _primary_btn,
     app_text,
@@ -20,17 +24,20 @@ from ui.components.widgets import (
     kicker,
     paper_shadow,
 )
-from ui.theme.fonts import FONT_HEADLINE_SEMI, FONT_TEXT, mono_family
+from ui.theme.fonts import FONT_HEADLINE_SEMI, FONT_TEXT, font_family_for, mono_family
 from ui.theme.icons import PIcons
 from ui.theme.tokens import (
     ACCENT,
     BG_INSET,
     BG_PANEL,
     BORDER_CONTROL,
+    BORDER_ROW,
     BORDER_MUTED,
     ERROR_COL,
     FS_META,
     RADIUS_SHARP,
+    RADIUS_SM,
+    SPACE_0,
     SPACE_1,
     SPACE_2,
     SPACE_3,
@@ -88,6 +95,7 @@ def track_from_entry(entry: dict | None) -> Track:
         platform=str(data.get("platform") or ""),
         duration_ms=int(data.get("duration_ms") or 0),
         isrc=data.get("isrc") or None,
+        is_explicit=bool(data.get("is_explicit")),
         source_url=str(data.get("src_url") or data.get("source_url") or ""),
         source_path=str(data.get("path") or ""),
     )
@@ -273,6 +281,12 @@ class AlternativeSearchPanel(ft.Column):
             len(candidates),
         )
         self.status_text.color = TEXT_MUTED
+        try:
+            from ui.mobile import is_compact as _is_compact
+
+            compact = _is_compact(self._page_ref)
+        except Exception:  # noqa: BLE001
+            compact = False
         for index, cand in enumerate(candidates, 1):
             score = (
                 cand.score if cand.score is not None
@@ -287,6 +301,11 @@ class AlternativeSearchPanel(ft.Column):
                 width=124,
                 height=36,
             )
+            if compact:
+                self.results_column.controls.append(
+                    self._build_compact_candidate_row(cand, score, action_btn)
+                )
+                continue
             row_items: list[ft.Control] = [
                 ft.Container(content=preview, expand=True),
             ]
@@ -312,6 +331,73 @@ class AlternativeSearchPanel(ft.Column):
                 spacing=SPACE_2,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ))
+
+    def _build_compact_candidate_row(
+        self, cand: RecoveryCandidate, score: float, action_btn: ft.Control
+    ) -> ft.Control:
+        """Fila móvil: miniatura + título/artista arriba; acción debajo.
+
+        La fila de escritorio (``build_preview_row`` + botón fijo de 124 px)
+        deja la columna de textos sin ancho en pantallas estrechas: el
+        título y el artista desaparecen y solo quedan número, portada y %.
+        """
+        track = cand.track
+        thumb = ft.Container(
+            width=48,
+            height=48,
+            border_radius=RADIUS_SM,
+            bgcolor=BG_INSET,
+            clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+            content=_thumb_content_for(track.img_url, box=48),
+        )
+        title_text = ft.Text(
+            track.name, size=13, color=TEXT_PRIMARY,
+            font_family=font_family_for(track.name, "semibold"),
+            overflow=ft.TextOverflow.ELLIPSIS, max_lines=1,
+        )
+        artist_text = ft.Text(
+            track.artist or "—", size=11, color=TEXT_MUTED,
+            font_family=font_family_for(track.artist),
+            overflow=ft.TextOverflow.ELLIPSIS, max_lines=1,
+        )
+        texts = ft.Column(
+            [title_line_with_explicit(title_text, bool(track.is_explicit)), artist_text],
+            spacing=SPACE_0, tight=True, expand=True,
+            horizontal_alignment=ft.CrossAxisAlignment.START,
+        )
+        score_text = app_text(
+            f"{int(score)}{cand.score_suffix}", size=FS_META,
+            color=ACCENT if score >= 70 else TEXT_MUTED,
+            font_family=mono_family(),
+        )
+        bottom_controls: list[ft.Control] = []
+        if cand.used:
+            bottom_controls.append(app_text(
+                t("dialogs.recovery.already_tried"), size=FS_META,
+                color=ERROR_COL, font_family=FONT_TEXT,
+            ))
+        elif cand.note:
+            bottom_controls.append(app_text(
+                cand.note, size=FS_META, color=TEXT_MUTED,
+                font_family=FONT_TEXT, expand=True,
+            ))
+        bottom_controls.append(ft.Container(expand=True))
+        bottom_controls.append(action_btn)
+        return ft.Container(
+            content=ft.Column([
+                ft.Row(
+                    [thumb, texts, score_text], spacing=SPACE_2,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+                ft.Row(
+                    bottom_controls, spacing=SPACE_2,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+            ], spacing=SPACE_1, tight=True),
+            padding=ft.Padding.symmetric(horizontal=8, vertical=6),
+            bgcolor=BG_PANEL,
+            border=ft.Border.only(bottom=ft.BorderSide(0.5, BORDER_ROW)),
+        )
 
     def _trigger_select(self, cand: RecoveryCandidate) -> None:
         if inspect.iscoroutinefunction(self._on_select):

@@ -19,7 +19,12 @@ from engine.match import (
     _ideal_pass_hunter,
     score_spotify_match,
 )
-from services.authentication import MissingCredentialsMessage, missing_session_error
+from services.authentication import (
+    MissingCredentialsMessage,
+    RejectedCredentialsMessage,
+    SessionRejectedError,
+    missing_session_error,
+)
 from services import browser_session
 from core.i18n import t
 from core.models import PlaylistMeta, SearchResult, Track
@@ -209,15 +214,14 @@ def _make_spotify_config() -> Any:
                 return super().build_request(method, url, **kwargs)
 
             def request(self, method: str, url: str | bytes, *, authenticate: bool = False, danger: bool = False, **kwargs):
-                del danger
                 res = super().request(method, url, authenticate=authenticate, **kwargs)
-                if res.fail and self.on_auth_failure and self.on_auth_failure(res):
+                if authenticate and res.fail and self.on_auth_failure and self.on_auth_failure(res):
                     res = super().request(method, url, authenticate=authenticate, **kwargs)
-                if res.fail and self.fail_exception:
+                if danger and res.fail and self.fail_exception:
                     raise self.fail_exception(str(res.response))
                 return res
 
-            def get(self, url: str | bytes, *, authenticate: bool = False, danger: bool = False, **kwargs):
+            def get(self, url: str | bytes, *, authenticate: bool = False, danger: bool = True, **kwargs):
                 return self.request("GET", url, authenticate=authenticate, danger=danger, **kwargs)
 
             def post(self, url: str | bytes, *, authenticate: bool = False, danger: bool = False, **kwargs):
@@ -337,9 +341,7 @@ class SpotifyClient:
                 return True
             except Exception as exc:  # pylint: disable=broad-exception-caught
                 formatted = _format_spotify_exc(exc)
-                # El prefijo 401 solo lo ponen los RuntimeError de la sonda libraryV3;
-                # un fallo de red o de transporte se muestra tal cual.
-                last_err = formatted
+                last_err = RejectedCredentialsMessage(formatted) if isinstance(exc, SessionRejectedError) else formatted
                 print(f"[Spotify] init failed ({source}): {formatted}")
                 self._sp_login = None
                 self._sp_cfg   = None
@@ -356,19 +358,21 @@ class SpotifyClient:
         if not self._sp_cfg:
             self._sp_cfg = _make_spotify_config()
         pl = PublicPlaylist(pid, client=self._sp_cfg.client)
-        try:
-            r  = pl.get_playlist_info(limit=100)
-        except Exception as exc:
-            if getattr(exc, "error", None):
-                raise RuntimeError(_format_spotify_exc(exc)) from exc
-            raise
-        d  = r["data"]["playlistV2"]
-        if not isinstance(d, dict) or not d.get("name"):
-            kind = d.get("__typename") if isinstance(d, dict) else None
-            raise RuntimeError(
-                f"Spotify no devolvió la playlist ({kind or 'sin datos'}): "
-                "es privada, no existe o es generada por Spotify."
-            )
+        def fetch_page(offset: int) -> dict:
+            try:
+                response = pl.get_playlist_info(limit=100, offset=offset)
+            except Exception as exc:
+                if getattr(exc, "error", None):
+                    raise RuntimeError(_format_spotify_exc(exc)) from exc
+                raise
+            data = response.get("data") or {}
+            playlist = data.get("playlistV2")
+            if not isinstance(playlist, dict) or not playlist.get("name"):
+                kind = playlist.get("__typename") if isinstance(playlist, dict) else None
+                raise RuntimeError(t("services.spotify.playlist_unavailable", kind=kind or "—"))
+            return playlist
+
+        d = fetch_page(0)
         name = d["name"]
         description = _as_text(d.get("description"))
         total = d.get("content", {}).get("totalCount", 0)
@@ -377,24 +381,24 @@ class SpotifyClient:
         while True:
             items = d.get("content", {}).get("items", [])
             for it in items:
-                t = it.get("itemV2", {}).get("data", {})
-                if not t or t.get("__typename") != "Track":
+                track_data = it.get("itemV2", {}).get("data", {})
+                if not track_data or track_data.get("__typename") != "Track":
                     continue
-                uri = t.get("uri", "")
+                uri = track_data.get("uri", "")
                 tid = uri.split(":")[-1] if uri else ""
                 if not tid:
                     continue
-                ms = (t.get("trackDuration") or {}).get("totalMilliseconds", 0)
+                ms = (track_data.get("trackDuration") or {}).get("totalMilliseconds", 0)
                 artists = ", ".join(
-                    a["profile"]["name"] for a in (t.get("artists") or {}).get("items", [])
+                    a["profile"]["name"] for a in (track_data.get("artists") or {}).get("items", [])
                     if a.get("profile", {}).get("name")
                 )
-                art_sources = ((t.get("albumOfTrack") or {}).get("coverArt") or {}).get("sources", [])
+                art_sources = ((track_data.get("albumOfTrack") or {}).get("coverArt") or {}).get("sources", [])
                 img_url = ""
                 if art_sources:
                     img_url = max(art_sources, key=lambda s: s.get("width", 0)).get("url", "")
                 # Spotify: albumOfTrack puede traer date con precision day/month/year
-                alb = t.get("albumOfTrack") or {}
+                alb = track_data.get("albumOfTrack") or {}
                 rel_sp = ""
                 try:
                     date_obj = alb.get("date") or {}
@@ -407,19 +411,20 @@ class SpotifyClient:
                 genre_sp = ""
                 try:
                     # si el payload trae primaryGenre no oficial, úsalo; si no, vacío pendiente enrichment por artist
-                    g = t.get("primaryGenre") or (t.get("genres") or [None])[0] if isinstance(t.get("genres"), list) else None
+                    g = track_data.get("primaryGenre") or (track_data.get("genres") or [None])[0] if isinstance(track_data.get("genres"), list) else None
                     if isinstance(g, str) and g.strip():
                         genre_sp = g.strip()
                 except Exception:
                     genre_sp = ""
                 tracks.append(Track(
-                    id=tid, name=t.get("name", "Unknown"),
+                    id=tid, name=track_data.get("name", "Unknown"),
                     artist=artists or "Unknown",
                     album=alb.get("name", "Unknown"),
                     duration=f"{int(ms/60000)}:{int((ms/1000)%60):02d}" if ms else "0:00",
                     img_url=img_url, platform="Spotify",
                     duration_ms=int(ms or 0),
-                    isrc=self._extract_spotify_isrc(t),
+                    is_explicit=self._sp_is_explicit(track_data),
+                    isrc=self._extract_spotify_isrc(track_data),
                     release_date=rel_sp,
                     source_url=f"https://open.spotify.com/track/{tid}" if tid else "",
                     genre=genre_sp,
@@ -427,8 +432,7 @@ class SpotifyClient:
             offset += len(items)
             if offset >= total or not items:
                 break
-            r = pl.get_playlist_info(limit=100, offset=offset)
-            d = r["data"]["playlistV2"]
+            d = fetch_page(offset)
             if cb:
                 cb(len(tracks), total, name)
         return PlaylistMeta(name=name, description=description), tracks
@@ -476,14 +480,20 @@ class SpotifyClient:
             url, params=params, authenticate=True, timeout=CFG_SPOTIFY_HTTP_TIMEOUT
         )
         if resp.fail:
+            if resp.status_code == 401:
+                raise SessionRejectedError("Spotify libraryV3 HTTP 401")
             raise RuntimeError(f"Spotify libraryV3 offset={offset} falló: {resp.error}")
         body = resp.response if isinstance(resp.response, dict) else {}
         errors = body.get("errors")
         if isinstance(errors, list) and errors:
-            first_msg = str((errors[0] or {}).get("message") or "unauthorized")
-            raise RuntimeError(f"401 — Spotify libraryV3 rechazó la sesión: {first_msg}")
+            first = errors[0] if isinstance(errors[0], dict) else {}
+            extensions = first.get("extensions") or {}
+            message = str(first.get("message") or "Spotify libraryV3 returned an error")
+            if isinstance(extensions, dict) and extensions.get("code") == "UNAUTHENTICATED":
+                raise SessionRejectedError("Spotify libraryV3: UNAUTHENTICATED")
+            raise RuntimeError(message)
         if (body.get("data") or {}).get("me") is None:
-            raise RuntimeError("401 — Spotify libraryV3 devolvió me=None (sesión no autorizada)")
+            raise RuntimeError("Spotify libraryV3 returned no user")
         return body
 
     @staticmethod
@@ -699,9 +709,6 @@ class SpotifyClient:
             rel = str(date_obj.get("isoString") or date_obj.get("year") or "").strip()
         if not rel:
             rel = fallback_release_date
-        explicit = bool(data.get("explicit")) or (
-            str((data.get("contentRating") or {}).get("label") or "").upper() == "EXPLICIT"
-        )
         return Track(
             id=tid,
             name=data.get("name", "Unknown"),
@@ -711,12 +718,18 @@ class SpotifyClient:
             img_url=img_url,
             platform="Spotify",
             duration_ms=ms,
-            is_explicit=explicit,
+            is_explicit=self._sp_is_explicit(data),
             isrc=self._extract_spotify_isrc(data),
             release_date=rel,
             source_url=f"https://open.spotify.com/track/{tid}",
             album_artist=fallback_album_artist,
             track_number=int(data.get("trackNumber") or track_number or 0),
+        )
+
+    @staticmethod
+    def _sp_is_explicit(data: dict) -> bool:
+        return bool(data.get("explicit")) or (
+            str((data.get("contentRating") or {}).get("label") or "").upper() == "EXPLICIT"
         )
 
     def _sp_search_candidates_sync(self, query: str, limit: int = 5) -> list[Track]:

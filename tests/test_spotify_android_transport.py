@@ -3,6 +3,7 @@ import os
 import tempfile
 import threading
 import unittest
+from types import SimpleNamespace
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest.mock import patch
@@ -11,10 +12,57 @@ import certifi
 import requests
 
 from core.platform import ensure_android_ca_bundle
+from services.authentication import SessionRejectedError
 from services.platforms import spotify
 
 
 class SpotifyAndroidTransportTest(unittest.TestCase):
+    def test_library_probe_preserves_the_android_http_401(self):
+        with patch("core.platform.is_android", return_value=True):
+            transport = spotify._make_spotify_config().client
+        self.addCleanup(transport.close)
+        transport.fail_exception = RuntimeError
+        client = spotify.SpotifyClient()
+        client._sp_login = SimpleNamespace(client=transport)
+        response = requests.Response()
+        response.status_code = 401
+        response._content = b"{}"
+        with (
+            patch.object(spotify, "PrivatePlaylist", return_value=SimpleNamespace(
+                base=SimpleNamespace(part_hash=lambda _: "fixture-hash"),
+            )),
+            patch.object(transport, "build_request", return_value=response),
+            self.assertRaises(SessionRejectedError),
+        ):
+            client._spotify_library_page(limit=1, offset=0)
+
+    def test_public_playlist_without_login_retains_explicit_flag_across_pages(self):
+        def page(track_id, explicit):
+            return {"data": {"playlistV2": {
+                "name": "Public mix",
+                "content": {"totalCount": 2, "items": [{"itemV2": {"data": {
+                    "__typename": "Track", "uri": f"spotify:track:{track_id}",
+                    "name": track_id, "contentRating": {"label": "EXPLICIT" if explicit else "NONE"},
+                }}}]},
+            }}}
+
+        with (
+            patch("core.platform.is_android", return_value=True),
+            patch.object(spotify.browser_session, "spotify_candidates", return_value=()),
+            patch.object(spotify, "PublicPlaylist") as public,
+        ):
+            public.return_value.get_playlist_info.side_effect = [page("a", True), page("b", False)]
+            client = spotify.SpotifyClient()
+            meta, tracks = client.fetch_playlist("playlist-id", None)
+            self.addCleanup(client._sp_cfg.client.close)
+        self.assertEqual(meta.name, "Public mix")
+        self.assertIsNone(client._sp_login)
+        self.assertEqual([(track.id, track.is_explicit) for track in tracks], [("a", True), ("b", False)])
+        self.assertEqual(
+            [call.kwargs["offset"] for call in public.return_value.get_playlist_info.call_args_list],
+            [0, 1],
+        )
+
     def test_timeout_and_cookie_session(self):
         cookies = []
 

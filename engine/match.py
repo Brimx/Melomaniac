@@ -39,6 +39,7 @@ Fecha: 2026
 
 from __future__ import annotations
 
+import re
 import unicodedata
 from difflib import SequenceMatcher
 from typing import TYPE_CHECKING, Optional
@@ -48,10 +49,14 @@ if TYPE_CHECKING:
 
 from engine.normalizer import (
     _LETHAL_WORDS, _normalize_title, _strip_noise,
-    clean_metadata,
+    clean_metadata, core_title,
     FUZZY_IDEAL, FUZZY_REVISION_THRESHOLD,
     FUZZY_TITLE_IDEAL_WHEN_ARTIST_EXACT, ARTIST_EXACT_MIN, ARTIST_PERFECT,
 )
+
+# Filtro letal con límites de palabra: como subcadena, «cover» también
+# rechazaba títulos legítimos como «Covert».
+_LETHAL_RE = re.compile(r"\b(?:%s)\b" % "|".join(sorted(map(re.escape, _LETHAL_WORDS))))
 
 # Intento de importación de RapidFuzz (dependencia opcional)
 try:
@@ -119,6 +124,11 @@ def _fuzzy_scores_triple(
         return 100, 100, 100
     ct, ca = clean_metadata(orig_title, orig_artist)
     found_t, fa = clean_metadata(found_title, found_artist)
+    # Núcleo sin calificadores tras guion: el sufijo «- Demo Version» /
+    # «- 2025» sobrevive a clean_metadata en el original pero no en el
+    # candidato (entre paréntesis), y hundía tit a 48–66 en matches exactos.
+    ct = core_title(ct)
+    found_t = core_title(found_t)
     comb = int(_fuzz.token_sort_ratio(f"{ct} {ca}".lower(), f"{found_t} {fa}".lower()))
     tit  = int(_fuzz.token_sort_ratio(ct.lower(), found_t.lower()))
     art  = int(_fuzz.token_sort_ratio(ca.lower(), fa.lower()))
@@ -311,8 +321,9 @@ def validar_match(
     l_title:  str = _normalize_title(unicodedata.normalize("NFKC", str(local_title)))
     l_artist: str = _normalize_title(unicodedata.normalize("NFKC", str(local_artist)))
 
-    # L2: Filtro letal (antes de L1 para no aceptar covers, karaokes ni tributos)
-    if any(word in r_title for word in _LETHAL_WORDS):
+    # L2: Filtro letal (antes de L1 para no aceptar covers, karaokes ni tributos).
+    # Con límites de palabra: como subcadena, «cover» rechazaba «Covert».
+    if _LETHAL_RE.search(r_title):
         return False
 
     # L1: Prueba de ácido (exige título y artista no vacíos)

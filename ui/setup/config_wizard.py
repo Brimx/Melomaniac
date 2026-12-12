@@ -445,19 +445,6 @@ class ConfigWizard:
 
         controls_list: list[ft.Control] = []
         if is_android(self.page):
-            def _open_webview(plat: str) -> None:
-                from ui.mobile.auth_webview_dialog import open_auth_webview_dialog
-
-                def _after_auth(_p: str) -> None:
-                    if self.on_saved is not None:
-                        try:
-                            self.on_saved()
-                        except Exception:
-                            pass
-
-                self._close_wizard()
-                open_auth_webview_dialog(self.page, plat, on_authenticated=_after_auth)
-
             controls_list.extend([
                 app_text(
                     "Iniciar sesión en Android (WebView)",
@@ -470,7 +457,7 @@ class ConfigWizard:
                         _ghost_btn(
                             plat,
                             PIcons.GLOBE,
-                            lambda _e, p=plat: _open_webview(p),
+                            lambda _e, p=plat: self._open_mobile_webview(p),
                             height=34,
                         )
                         for plat in PLATFORM_ORDER
@@ -518,37 +505,31 @@ class ConfigWizard:
             ),
         )
 
-    def _build_android_body(self) -> ft.Column:
-        """Layout limpio y legible para Android: 3 tarjetas WebView + transferencia MELO1 sin duplicación."""
+    def _open_mobile_webview(self, platform: str) -> None:
         from ui.mobile.auth_webview_dialog import open_auth_webview_dialog
 
-        def _launch_webview(plat: str) -> None:
-            def _after_auth(_p: str) -> None:
-                if self.on_saved is not None:
-                    try:
-                        self.on_saved()
-                    except Exception:
-                        pass
+        def _after_auth(_p: str) -> None:
+            if self.on_saved is not None:
+                self.on_saved()
 
-            async def _verify(p: str) -> tuple[bool, str]:
-                am = self._auth_manager
-                if am is None or not hasattr(am, "check_sessions"):
-                    return True, ""
-                browser_session.clear_cache()
-                results = await am.check_sessions([p])
-                if not results:
-                    return False, "No se recibió respuesta de verificación."
-                res = results[0]
-                return bool(res.ok), str(res.error or res.code or "")
+        async def _verify(p: str) -> PreFlightResult:
+            am = self._auth_manager
+            if am is None or not hasattr(am, "check_sessions"):
+                return PreFlightResult(p)
+            browser_session.clear_cache()
+            results = await am.check_sessions([p])
+            return results[0] if results else PreFlightResult(p)
 
-            self._close_wizard()
-            open_auth_webview_dialog(
-                self.page,
-                plat,
-                on_authenticated=_after_auth,
-                verify_session=_verify,
-            )
+        self._close_wizard()
+        open_auth_webview_dialog(
+            self.page,
+            platform,
+            on_authenticated=_after_auth,
+            verify_session=_verify,
+        )
 
+    def _build_android_body(self) -> ft.Column:
+        """Layout limpio y legible para Android: 3 tarjetas WebView + transferencia MELO1 sin duplicación."""
         # Si el wizard se abrió sin results explícitos, reutilizar _last_results de AuthManager.
         if not self._results_by_platform and self._auth_manager is not None:
             for prev_res in (getattr(self._auth_manager, "_last_results", None) or []):
@@ -606,7 +587,7 @@ class ConfigWizard:
                             _primary_btn(
                                 "Conectar",
                                 PIcons.GLOBE,
-                                lambda _e, p=platform: _launch_webview(p),
+                                lambda _e, p=platform: self._open_mobile_webview(p),
                                 height=36,
                             ),
                         ],
@@ -1006,17 +987,7 @@ class ConfigWizard:
 
         def _open_login(_e: ft.ControlEvent, u: str = login_url, p: str = platform) -> None:
             if on_android:
-                from ui.mobile.auth_webview_dialog import open_auth_webview_dialog
-
-                def _after_tab_auth(_plat: str) -> None:
-                    if self.on_saved is not None:
-                        try:
-                            self.on_saved()
-                        except Exception:
-                            pass
-
-                self._close_wizard()
-                open_auth_webview_dialog(self.page, p, on_authenticated=_after_tab_auth)
+                self._open_mobile_webview(p)
                 return
             dd_cur = self._source_dropdowns.get(p)
             chosen = str(dd_cur.value or "__global__") if dd_cur is not None else None

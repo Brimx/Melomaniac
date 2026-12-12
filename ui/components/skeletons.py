@@ -18,6 +18,7 @@ from ui.theme.tokens import (
     FS_META,
     FS_SM,
     RADIUS_SM,
+    SPACE_2,
     SPACE_4,
     TEXT_MUTED,
     TRACK_POSITION_W,
@@ -455,7 +456,7 @@ class PreviewSkeletonRow(_BaseSkeletonRow):
 class LibrarySkeletonRow(_BaseSkeletonRow):
     """Fila skeleton ASCII alineada a las 6 columnas del detalle de Biblioteca."""
 
-    def __init__(self, _index: int, *, reduced_motion: bool | None = None):
+    def __init__(self, _index: int, *, compact: bool = False, reduced_motion: bool | None = None):
         (
             self._num,
             self._thumb,
@@ -465,6 +466,7 @@ class LibrarySkeletonRow(_BaseSkeletonRow):
             primary_cell,
             cells,
         ) = _build_column_cells(_index, thumb_sz=48)
+        self._num.visible = self._album.visible = not compact
 
         tail_offset = cells[-1].offset + len(cells[-1].base) + 1
         action_cell = _AsciiCell("···", offset=tail_offset, size=FS_META, base_color=DECOR_LINE)
@@ -473,7 +475,7 @@ class LibrarySkeletonRow(_BaseSkeletonRow):
 
         _row = ft.Row(
             controls=[self._num, self._thumb, self._title, self._album, self._dur, self._action],
-            spacing=SPACE_4,
+            spacing=SPACE_2 if compact else SPACE_4,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         )
         super().__init__(

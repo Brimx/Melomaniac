@@ -113,6 +113,10 @@ class PlaylistDetailView(ft.Container):
         self._manifest_base_name: str = ""
         self._search_query: str = ""
 
+        from ui.mobile import is_compact
+
+        self._compact_view = is_compact(page)
+
         # header
         cover_size = 140
         cover_url = summary.cover_urls[0] if summary.cover_urls else ""
@@ -302,6 +306,7 @@ class PlaylistDetailView(ft.Container):
             alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
             spacing=SPACE_2,
+            wrap=self._compact_view,
         )
         top_kicker_row = ft.Row(
             controls=[header_kicker, self._open_btn],
@@ -429,10 +434,9 @@ class PlaylistDetailView(ft.Container):
         )
 
         self._header_chk_spacer = ft.Container(width=32, visible=self._selection_mode)
-        from ui.mobile import is_compact
         from ui.theme.tokens import MOBILE_TOUCH_TARGET
 
-        _compact_view = is_compact(page)
+        _compact_view = self._compact_view
         _back_sz = MOBILE_TOUCH_TARGET if _compact_view else 28
         tracks_header = ft.Container(
             height=30,
@@ -445,6 +449,7 @@ class PlaylistDetailView(ft.Container):
                         content=kicker("#"),
                         width=28,
                         alignment=ft.Alignment.CENTER,
+                        visible=not _compact_view,
                     ),
                     ft.Container(width=48),
                     ft.Container(
@@ -673,7 +678,7 @@ class PlaylistDetailView(ft.Container):
             new_cnt = self._calc_detail_skeleton_count()
             if new_cnt != len(self._skeletons):
                 self._stop_skeleton_pulse()
-                self._skeletons = [LibrarySkeletonRow(i) for i in range(new_cnt)]
+                self._skeletons = [LibrarySkeletonRow(i, compact=self._compact_view) for i in range(new_cnt)]
                 self._skeleton_list.controls = self._skeletons
                 if self._skeleton_wrap.visible:
                     self._ensure_skeletons_pulsing()

@@ -1550,7 +1550,7 @@ class LayoutController:
         apply_bg_texture(ui._bg_texture_layer)
 
         if compact:
-            from ui.mobile.shell import MobileShell
+            from ui.mobile.shell import MobileShell, bind_android_back
 
             ui._title_bar = None
             ui._mobile_shell = MobileShell(
@@ -1560,24 +1560,8 @@ class LayoutController:
                 on_select_module=ui._select_module,
             )
             ui.root = ui._mobile_shell
-            def _on_mobile_view_pop(_e) -> None:
-                res = ui._mobile_shell.on_back()
-                if res == "exit":
-                    win = getattr(ui.page, "window", None)
-                    close_fn = getattr(win, "close", None) if win is not None else None
-                    if callable(close_fn):
-                        try:
-                            if hasattr(ui.page, "run_task"):
-                                ui.page.run_task(close_fn)
-                            else:
-                                close_fn()
-                        except Exception:
-                            pass
-
-            try:
-                ui.page.on_view_pop = _on_mobile_view_pop
-            except Exception:
-                pass
+            if on_android and getattr(ui.page, "views", None):
+                bind_android_back(ui.page.views[0], ui._mobile_shell.on_back)
             return
 
         from ui.shell.title_bar import CustomTitleBar

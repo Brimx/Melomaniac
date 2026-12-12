@@ -43,7 +43,7 @@ if sys.platform.startswith("linux"):
                 os.environ["SSL_CERT_FILE"] = _ca_file
                 break
 
-from core.platform import ensure_android_ca_bundle as _ensure_android_ca_bundle
+from core.platform import ensure_android_ca_bundle as _ensure_android_ca_bundle, set_android_runtime
 from core.platform import is_android as _is_android_startup
 
 if _is_android_startup():
@@ -153,6 +153,11 @@ async def main(page: ft.Page) -> None:
             set_mobile_preview(True)
 
         on_android = is_android(page)
+        set_android_runtime(on_android)
+        if on_android:
+            from services.mobile.ytmusic_locales import enable_packaged_ytmusic_locales
+
+            enable_packaged_ytmusic_locales()
         compact_mode = is_compact(page) or mobile_size is not None
 
         page.title             = "Melomaniac"
@@ -296,6 +301,7 @@ async def main(page: ft.Page) -> None:
             def _close() -> None:
                 if overlay in root_stack.controls:
                     root_stack.controls.remove(overlay)
+                    ui._dismiss_onboarding = None
                     page.update()
 
             bg_mode = "disco"
@@ -309,6 +315,7 @@ async def main(page: ft.Page) -> None:
                 bg_mode=bg_mode, state=state,
             )
             root_stack.controls.append(overlay)
+            ui._dismiss_onboarding = _close
             page.update()
 
         ui.on_show_welcome = show_onboarding

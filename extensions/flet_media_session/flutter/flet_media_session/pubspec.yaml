@@ -1,0 +1,14 @@
+name: flet_media_session
+description: Flet bridge to flutter_media_session (OS media controls) for Melomaniac.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: '>=3.2.3 <4.0.0'
+  flutter: '>=3.16.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flet: ^1.1.2
+  flutter_media_session: ^3.3.1

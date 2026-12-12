@@ -262,6 +262,7 @@ class PreFlightResult:
     def __init__(self, platform: str):
         self.platform = platform
         self.ok = False
+        self.rejected = False
         self.error = ""
         self.expired = False
         self.code = ""
@@ -274,6 +275,14 @@ class PreFlightResult:
 
 class MissingCredentialsMessage(str):
     """Mensaje de autenticación con una causa independiente del idioma."""
+
+
+class RejectedCredentialsMessage(str):
+    """La sonda recibió un rechazo explícito de la sesión."""
+
+
+class SessionRejectedError(RuntimeError):
+    """Rechazo explícito de una sesión por parte de la plataforma."""
 
 
 def missing_session_error(source: str | None, config_path: str, detail: str) -> str:
@@ -303,6 +312,7 @@ def preflight_result(platform: str, ok: bool, error: str = "", source: str = "")
     result = PreFlightResult(platform)
     result.ok = ok
     result.source = source
+    result.rejected = isinstance(error, RejectedCredentialsMessage)
     if ok:
         return result
 

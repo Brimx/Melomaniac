@@ -103,6 +103,7 @@ DOWNLOADS_DIR_NAME: str = "Descargas"
 LOCAL_LIBRARY_LABEL: str = "Local"
 AUDIO_FORMATS: tuple[str, ...] = ("mp3", "m4a", "opus", "flac", "wav")
 DEFAULT_AUDIO_FORMAT: str = "mp3"
+ANDROID_AUDIO_FORMAT: str = "m4a"
 # Calidades por formato. "0" es la mejor disponible en el encoder.
 AUDIO_BITRATES: dict[str, str] = {
     "mp3": "192",

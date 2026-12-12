@@ -56,6 +56,7 @@ from typing import Any, Callable, Optional
 import yt_dlp
 
 from core.config import (
+    ANDROID_AUDIO_FORMAT,
     AUDIO_BITRATES,
     DEFAULT_AUDIO_FORMAT,
     DOWNLOAD_MIN_BYTES,
@@ -179,13 +180,9 @@ def _acquire_stem_lock(target_dir: Path, stem: str):
 
 def _allow_native_download_without_ffmpeg() -> bool:
     """En Android (SELinux noexec) permite descargar m4a nativo sin postprocesador FFmpeg."""
-    import sys
+    from core.platform import is_android
 
-    return bool(
-        sys.platform == "android"
-        or os.environ.get("ANDROID_ROOT")
-        or os.environ.get("FLET_APP_STORAGE_DATA")
-    )
+    return is_android()
 
 
 def build_audio_opts(
@@ -221,7 +218,7 @@ def build_audio_opts(
         "retries": 3,
         "fragment_retries": 3,
         "format": (
-            "bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/bestaudio[ext=mp4]/bestaudio"
+            "bestaudio[ext=m4a]/bestaudio[ext=mp4][acodec^=mp4a]"
             if no_ffmpeg
             else YTDLP_FORMAT_SELECTOR
         ),
@@ -412,16 +409,15 @@ def _attempt_download(
         _cleanup_temp_files(temp_stem)
         return DownloadResult(ok=False, error="yt-dlp no generó archivo de audio")
 
+    if no_ffmpeg and not _is_mp4_container(produced):
+        _cleanup_temp_files(temp_stem)
+        return DownloadResult(ok=False, error="downloads.ffmpeg.native_m4a_only")
+
     artwork = (
         _resolve_artwork(track, produced_files, fetcher=artwork_fetcher)
         if embed_thumbnail
         else None
     )
-
-    if no_ffmpeg:
-        real_ext = _detect_audio_container_ext(produced, fallback_ext=str((info or {}).get("ext") or ""))
-        if real_ext and final_path.suffix.lower().lstrip(".") != real_ext:
-            final_path = final_path.with_suffix(f".{real_ext}")
 
     if not _finalize_temp_file(produced, final_path):
         _cleanup_temp_files(temp_stem)
@@ -505,17 +501,15 @@ def download_audio(
     # FFmpegExtractAudio lo necesita para transcodificar en escritorio. En Android
     # (sin FFmpeg por SELinux noexec) se descarga el stream m4a nativo y Mutagen
     # escribe tags + portada directamente.
-    native_no_ffmpeg = False
-    if not ffmpeg_available():
-        if _allow_native_download_without_ffmpeg():
-            native_no_ffmpeg = True
-            fmt = "m4a"
-        else:
-            return DownloadResult(
-                ok=False,
-                error="FFmpeg no está instalado o no está en PATH",
-                code=DOWNLOAD_ERROR_NO_FFMPEG,
-            )
+    native_no_ffmpeg = _allow_native_download_without_ffmpeg()
+    if native_no_ffmpeg:
+        fmt = ANDROID_AUDIO_FORMAT
+    elif not ffmpeg_available():
+        return DownloadResult(
+            ok=False,
+            error="FFmpeg no está instalado o no está en PATH",
+            code=DOWNLOAD_ERROR_NO_FFMPEG,
+        )
 
     target_dir = resolve_download_dir(destination_dir)
     stem = _target_stem(track)
@@ -850,29 +844,13 @@ def _list_produced_files(temp_stem: Path) -> list[Path]:
         return []
 
 
-def _detect_audio_container_ext(path: Path, *, fallback_ext: str = "") -> str:
-    """Inspecciona los magic bytes de ``path`` para no renombrar webm/ogg a ``.m4a``."""
+def _is_mp4_container(path: Path) -> bool:
+    """Comprueba la cabecera antes de guardar el audio descargado como M4A."""
     try:
         with path.open("rb") as fh:
-            head = fh.read(16)
+            return fh.read(8)[4:8] == b"ftyp"
     except OSError:
-        head = b""
-    if len(head) >= 8 and head[4:8] == b"ftyp":
-        return "m4a"
-    if head.startswith(b"\x1a\x45\xdf\xa3"):
-        return "webm"
-    if head.startswith(b"OggS"):
-        return "opus"
-    if head.startswith(b"fLaC"):
-        return "flac"
-    if head.startswith(b"ID3") or (len(head) >= 2 and head[0] == 0xFF and (head[1] & 0xE0) == 0xE0):
-        return "mp3"
-    ext = (fallback_ext or "").lower().lstrip(".")
-    if ext in ("m4a", "mp4"):
-        return "m4a"
-    if ext in ("webm", "opus", "ogg", "mp3", "flac"):
-        return ext
-    return ""
+        return False
 
 
 def _find_produced_file(temp_stem: Path) -> Optional[Path]:

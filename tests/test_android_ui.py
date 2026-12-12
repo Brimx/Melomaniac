@@ -7,7 +7,7 @@ import re
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import flet as ft
 
@@ -26,6 +26,7 @@ from ui.mobile.shell import (
     MOBILE_NAV_DESTS,
     MobileNavBar,
     MobileShell,
+    bind_android_back,
     handle_mobile_back,
 )
 from ui.shell.nav_rail import HOME_MODULE_IDX, SEARCH_MODULE_IDX
@@ -75,6 +76,17 @@ class TestPlatformHelpers(unittest.TestCase):
 
 
 class TestMobileShellAndBackPriority(unittest.TestCase):
+    def test_root_back_confirms_exit_only_after_shell_reaches_home(self) -> None:
+        import asyncio
+
+        view = SimpleNamespace(confirm_pop=AsyncMock())
+        outcomes = iter(("dialog", "home", "exit"))
+        bind_android_back(view, lambda: next(outcomes))
+        self.assertFalse(view.can_pop)
+        for _ in range(3):
+            asyncio.run(view.on_confirm_pop(None))
+        self.assertEqual([call.args for call in view.confirm_pop.await_args_list], [(False,), (False,), (True,)])
+
     def _make_ui_stub(self, *, current_module: int = HOME_MODULE_IDX) -> SimpleNamespace:
         page = _fake_page(width=390, height=844)
         pb = MagicMock()
@@ -540,11 +552,11 @@ class TestDialogsAndConfigAndroid(unittest.TestCase):
                     page.run_task = lambda fn, *a: tasks.append(fn(*a))
                     authed: list[str] = []
 
-                    async def _verify_fail(_p):
-                        return False, "401 mock"
+                    async def _verify_fail(p):
+                        return auth.preflight_result(p, False, auth.RejectedCredentialsMessage("401 fixture"))
 
-                    async def _verify_ok(_p):
-                        return True, ""
+                    async def _verify_ok(p):
+                        return auth.preflight_result(p, True)
 
                     # 1) Probe on_page_ended no cierra el WebView; si verify falla, tampoco cierra.
                     ok_open = open_auth_webview_dialog(
@@ -557,6 +569,15 @@ class TestDialogsAndConfigAndroid(unittest.TestCase):
                     wv.on_page_ended(None)
                     asyncio.run(tasks.pop())
                     self.assertEqual(len(page.overlay), 1)  # no se cerró solo
+                    top_bar = page.overlay[0].content.content.controls[0]
+                    top_bar.content.controls[0].controls[-1].on_click(None)
+                    asyncio.run(tasks.pop())
+                    self.assertEqual(len(page.overlay), 1)
+                    self.assertEqual(authed, [])
+                    self.assertFalse(auth.read_spotify_cookies() if plat == "Spotify" else (
+                        auth.read_env_values()["APPLE_MUSIC_USER_TOKEN"] if plat == "Apple Music"
+                        else auth.read_browser_json()
+                    ))
 
                     # Botón Atrás de Android cierra el overlay full-screen
                     ui_stub = SimpleNamespace(page=page, player_bar=None)
@@ -581,6 +602,28 @@ class TestDialogsAndConfigAndroid(unittest.TestCase):
                     self.assertEqual(len(page.overlay), 0)
                     self.assertTrue(wv.cleared)
                     self.assertEqual(authed, [plat])
+
+                    async def _verify_temporarily_unavailable(p):
+                        return auth.preflight_result(p, False, "TLS invalid path")
+
+                    created_views.clear()
+                    open_auth_webview_dialog(
+                        page, plat, on_authenticated=authed.append,
+                        verify_session=_verify_temporarily_unavailable,
+                    )
+                    wv = created_views[0]
+                    wv.cookies_to_return = {k: v + "_new" for k, v in cookies.items()}
+                    top_bar = page.overlay[0].content.content.controls[0]
+                    top_bar.content.controls[0].controls[-1].on_click(None)
+                    asyncio.run(tasks.pop())
+                    self.assertEqual(page.overlay, [])
+                    self.assertEqual(authed, [plat, plat])
+                    if plat == "Spotify":
+                        self.assertEqual(auth.read_spotify_cookies()["cookies"]["sp_dc"], "tok_sp_123_new")
+                    elif plat == "Apple Music":
+                        self.assertEqual(auth.read_env_values()["APPLE_MUSIC_USER_TOKEN"], "mut_abc_789_new")
+                    else:
+                        self.assertIn("sapi_xyz_new", auth.read_browser_json()["Cookie"])
 
                 self.assertTrue((cfg / "spotify_cookies.json").is_file())
                 self.assertTrue((cfg / ".env").is_file())

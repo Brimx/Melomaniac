@@ -14,7 +14,6 @@ Flujo:
 
 from __future__ import annotations
 
-import webbrowser
 from datetime import datetime
 
 import flet as ft
@@ -43,6 +42,7 @@ from ui.components.widgets import (
     dialog_action,
     kicker,
     notify,
+    open_external,
     paper_shadow,
 )
 from ui.dialogs.recovery_panel import (
@@ -71,6 +71,7 @@ from ui.theme.tokens import (
     BORDER_ROW,
     ERROR_COL,
     FS_META,
+    MOBILE_DIALOG_MARGIN,
     RADIUS_SHARP,
     RADIUS_SM,
     SPACE_0,
@@ -128,17 +129,33 @@ class TransferReportDialog:
                 height=36,
             ))
         actions.append(_primary_btn(t("dialogs.common.close"), None, self._on_close, height=36))
+        # En compacto el cuerpo debe caber en la ventana: sin page= la
+        # adaptación de app_dialog no se activa y un min_width fijo de 360 px
+        # desborda en móvil, aplastando estadísticas y filas.
+        from ui.mobile import is_compact
+
+        body_width: float | None = None
+        body_min_width = 360
+        if is_compact(self.page):
+            raw_w = float(getattr(self.page, "width", 0) or 0)
+            body_width = max(
+                240.0,
+                (raw_w if raw_w > 0 else 390.0) - float(MOBILE_DIALOG_MARGIN),
+            )
+            body_min_width = 0
         self._dlg = app_dialog(
             t("dialogs.transfer_report.title"),
             ft.Container(
                 content=self._body,
-                min_width=360,
+                width=body_width,
+                min_width=body_min_width,
                 max_width=680,
             ),
             actions,
             width=None,
             icon=PIcons.CHECK_CIRCLE,
             scrollable=True,
+            page=self.page,
         )
         show_dialog(self.page, self._dlg)
 
@@ -278,7 +295,7 @@ class TransferReportDialog:
 
         missing = len(self.report.missing)
         verif_pending = bool(getattr(self.report, "verification_pending", False))
-        return ft.Row([
+        stats = [
             _stat(
                 t("dialogs.transfer_report.stat_confirmed"),
                 t("dialogs.transfer_report.stat_pending") if verif_pending else str(self.report.confirmed),
@@ -287,7 +304,17 @@ class TransferReportDialog:
             _stat(t("dialogs.transfer_report.stat_detected"), str(self.report.detected), ACCENT),
             _stat(t("dialogs.transfer_report.stat_time"), format_elapsed(self.report.elapsed_s), TEXT_PRIMARY),
             _stat(t("dialogs.transfer_report.stat_missing"), str(missing), WARNING if missing else SUCCESS),
-        ], spacing=SPACE_2)
+        ]
+        from ui.mobile import is_compact
+
+        if is_compact(self.page):
+            # 2×2: en una sola fila cada tarjeta queda demasiado estrecha y
+            # las etiquetas se parten letra a letra.
+            return ft.Column([
+                ft.Row(stats[:2], spacing=SPACE_2),
+                ft.Row(stats[2:], spacing=SPACE_2),
+            ], spacing=SPACE_2, tight=True)
+        return ft.Row(stats, spacing=SPACE_2)
 
     def _build_success_banner(self) -> ft.Control:
         return ft.Container(
@@ -458,10 +485,10 @@ class TransferReportDialog:
         if not url:
             notify(self.page, t("dialogs.transfer_report.no_playlist_url"), kind="error")
             return
-        try:
-            webbrowser.open(url)
-        except Exception as exc:  # pylint: disable=broad-exception-caught
-            notify(self.page, t("dialogs.transfer_report.open_browser_failed", error=exc), kind="error")
+        # En Android `webbrowser.open` no abre nada y no lanza error; el helper
+        # del proyecto usa ft.UrlLauncher/page.launch_url y cae a webbrowser
+        # solo en escritorio.
+        open_external(self.page, url)
 
     def _on_close(self, _e=None) -> None:
         close_dialog(self.page, self._dlg)

@@ -306,8 +306,9 @@ def build_detail_track_row(
                 content=ft.Text(
                     str(index), size=11, color=TEXT_MUTED, font_family=mono_family("light")
                 ),
-                width=20 if _compact_row else 24,
+                width=24,
                 alignment=ft.Alignment.CENTER_LEFT,
+                visible=not _compact_row,
             ),
             thumb,
             ft.Column(

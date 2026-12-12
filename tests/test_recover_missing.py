@@ -293,6 +293,65 @@ class SharedRecoveryPatternTest(unittest.TestCase):
         with mock.patch.object(transfer_report, "append_resolution_log"):
             asyncio.run(_run())
 
+    def test_open_playlist_uses_open_external_not_webbrowser(self) -> None:
+        # En Android `webbrowser.open` no abre nada ni lanza error; el botón
+        # debe delegar en open_external (UrlLauncher de Flet).
+        page = _DummyPage()
+        st = _FakeTransferState()
+        report = TransferReport(
+            started_at="2026-12-11T21:00:00",
+            finished_at="2026-12-11T21:01:00",
+            elapsed_s=60.0,
+            destination="Apple Music",
+            status="DONE",
+            title="Kim's Lounge",
+            description="",
+            playlist_id="p.42",
+            detected=1,
+            processed=1,
+            confirmed=1,
+            issues=[],
+        )
+        dlg = TransferReportDialog(page, st, report)
+        with mock.patch.object(transfer_report, "open_external") as opener:
+            dlg._on_open_playlist()
+        opener.assert_called_once_with(
+            page, "https://music.apple.com/library/playlist/p.42"
+        )
+
+    def test_compact_candidate_row_stacks_action_below_preview(self) -> None:
+        async def _search(query: str) -> list[Track]:
+            return []
+
+        orig = Track(
+            id="s1", name="De-Luxe - 2025 Remaster", artist="Lush", album="",
+            duration="3:20", img_url="", platform="Apple Music", duration_ms=200000,
+        )
+        cand = Track(
+            id="c1", name="De-Luxe", artist="Lush", album="Lush",
+            duration="3:29", img_url="https://example.com/x.jpg",
+            platform="YouTube Music", duration_ms=209000,
+        )
+
+        desktop_page = _DummyPage()
+        desktop = AlternativeSearchPanel(
+            desktop_page, orig, search_fn=_search, on_select=lambda c: None,
+        )
+        desktop.render_results([cand], "De-Luxe Lush")
+        self.assertIsInstance(desktop.results_column.controls[0], ft.Row)
+
+        mobile_page = _DummyPage()
+        mobile_page.width = 360
+        mobile = AlternativeSearchPanel(
+            mobile_page, orig, search_fn=_search, on_select=lambda c: None,
+        )
+        mobile.render_results([cand], "De-Luxe Lush")
+        row = mobile.results_column.controls[0]
+        # Compacto: tarjeta vertical (preview arriba, acción debajo), no la
+        # fila de escritorio que aplasta título/artista en pantallas estrechas.
+        self.assertIsInstance(row, ft.Container)
+        self.assertIsInstance(row.content, ft.Column)
+
 
 class YouTubeAlternativeSearchTest(unittest.TestCase):
     def test_extract_youtube_video_id_variants(self) -> None:

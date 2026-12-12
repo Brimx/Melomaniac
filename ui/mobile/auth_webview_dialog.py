@@ -2,18 +2,20 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any, Awaitable, Callable, Optional
 
 import flet as ft
 
 from core.i18n import t
+from services.authentication import PreFlightResult
 
 from services.mobile.auth_webview import (
     extract_platform_credentials,
     format_nav_diagnostic,
     get_auth_spec,
-    persist_webview_cookies,
+    save_webview_session,
     tls_ca_diagnostic,
 )
 from ui.components.widgets import (
@@ -25,6 +27,7 @@ from ui.components.widgets import (
 )
 
 logger = logging.getLogger(__name__)
+_saving_platforms: set[str] = set()
 from ui.theme.fonts import FONT_HEADLINE_BOLD, FONT_TEXT
 from ui.theme.icons import PIcons, app_icon_button
 from ui.theme.tokens import (
@@ -49,7 +52,7 @@ def open_auth_webview_dialog(
     platform: str,
     *,
     on_authenticated: Optional[Callable[[str], None]] = None,
-    verify_session: Optional[Callable[[str], Awaitable[tuple[bool, str]]]] = None,
+    verify_session: Optional[Callable[[str], Awaitable[PreFlightResult]]] = None,
 ) -> bool:
     """Abre un overlay full-screen con ``AuthWebView`` para iniciar sesión en Android.
 
@@ -119,48 +122,26 @@ def open_auth_webview_dialog(
             safe_update(status_txt)
 
     async def _collect_and_save(manual: bool = True) -> None:
-        if saved_flag["done"] or saved_flag["saving"]:
+        if saved_flag["done"] or saved_flag["saving"] or platform in _saving_platforms:
             return
         saved_flag["saving"] = True
+        _saving_platforms.add(platform)
         try:
             status_txt.value = t("mobile.auth.reading")
             status_txt.color = TEXT_MUTED
             safe_update(status_txt)
 
             merged, errors = await _read_all_cookies()
-            if saved_flag["done"]:
+            if saved_flag["done"] or host_ref["host"] is None:
                 return
 
-            # Respaldar el archivo previo de la plataforma para hacer rollback si la verificación falla.
-            from services import authentication as _auth
-
-            cred_file_map = {
-                "YouTube Music": _auth.BROWSER_JSON,
-                "Apple Music": _auth.ENV_FILE,
-                "Spotify": _auth.SPOTIFY_COOKIES_JSON,
-            }
-            cred_path = cred_file_map.get(platform)
-            prev_bytes: bytes | None = None
-            if cred_path is not None and cred_path.is_file():
-                try:
-                    prev_bytes = cred_path.read_bytes()
-                except OSError:
-                    prev_bytes = None
-
-            def _rollback_creds() -> None:
-                if cred_path is None:
-                    return
-                try:
-                    if prev_bytes is not None:
-                        cred_path.write_bytes(prev_bytes)
-                    elif cred_path.exists():
-                        cred_path.unlink()
-                    if platform == "Apple Music":
-                        _auth.load_runtime_env(override=True)
-                except OSError:
-                    pass
-
-            ok, msg = persist_webview_cookies(platform, merged)
+            try:
+                ok, msg, restore = await asyncio.to_thread(save_webview_session, platform, merged)
+            except OSError:
+                status_txt.value = t("mobile.auth.storage_error")
+                status_txt.color = ERROR_COL
+                safe_update(status_txt)
+                return
             if not ok:
                 detail = f" ({len(merged)} cookies)" if not errors else f" (err: {errors[0]})"
                 status_txt.value = f"{msg}{detail}"
@@ -168,25 +149,30 @@ def open_auth_webview_dialog(
                 safe_update(status_txt)
                 return
 
+            verified = False
             if verify_session is not None:
                 status_txt.value = t("mobile.auth.verifying")
                 status_txt.color = TEXT_MUTED
                 safe_update(status_txt)
                 try:
-                    v_ok, v_err = await verify_session(platform)
+                    result = await verify_session(platform)
                 except Exception as exc:
-                    v_ok, v_err = False, str(exc)
-                if not v_ok:
-                    _rollback_creds()
-                    if "Could not find a suitable TLS CA certificate bundle" in (v_err or ""):
-                        status_txt.value = t("mobile.auth.tls_error", diagnostic=tls_ca_diagnostic())
-                        status_txt.max_lines = 6
+                    logger.info("Mobile session verification failed (%s)", type(exc).__name__)
+                    result = PreFlightResult(platform)
+                if result.rejected:
+                    try:
+                        await asyncio.to_thread(restore)
+                    except OSError:
+                        status_txt.value = t("mobile.auth.storage_error")
                     else:
-                        status_txt.value = t("mobile.auth.rejected", detail=(v_err or t("mobile.auth.no_detail"))[:120])
-                        status_txt.max_lines = 2
+                        status_txt.value = t("mobile.auth.rejected", detail=(result.error or t("mobile.auth.no_detail"))[:120])
                     status_txt.color = ERROR_COL
                     safe_update(status_txt)
                     return
+                verified = result.ok
+                if not verified and "Could not find a suitable TLS CA certificate bundle" in result.error:
+                    diagnostic = await asyncio.to_thread(tls_ca_diagnostic)
+                    logger.info("Mobile session TLS diagnostic: %s", diagnostic)
 
             saved_flag["done"] = True
             try:
@@ -194,7 +180,10 @@ def open_auth_webview_dialog(
             except Exception:
                 pass
             _remove_overlay()
-            notify(page, msg, kind="success")
+            notify(
+                page, msg if verified else t("mobile.auth.saved_unverified"),
+                kind="success" if verified else "warning",
+            )
             if on_authenticated is not None:
                 try:
                     on_authenticated(platform)
@@ -202,6 +191,7 @@ def open_auth_webview_dialog(
                     pass
         finally:
             saved_flag["saving"] = False
+            _saving_platforms.discard(platform)
 
     def _on_page_ended(_e) -> None:
         if not saved_flag["done"] and not saved_flag["saving"]:
@@ -226,7 +216,7 @@ def open_auth_webview_dialog(
         logger.info("[AuthWebView:%s] %s", platform, summary)
         if spec.recovery_url and isinstance(data, dict):
             kind = str(data.get("kind") or "").strip().lower()
-            if kind == "blocked_scheme" or (kind == "create_window" and not data.get("has_url")):
+            if kind == "blocked_scheme":
                 status_txt.value = t("mobile.auth.recovery_blocked")
                 status_txt.color = WARNING
                 safe_update(status_txt)
@@ -235,24 +225,19 @@ def open_auth_webview_dialog(
         if not spec.recovery_url:
             return
 
-        async def _launch_recovery() -> None:
-            opened = False
+        async def _load_recovery() -> None:
+            # El desbloqueo debe completarse dentro de la app: cargar la
+            # recuperación en este mismo WebView en vez de salir al navegador.
             try:
-                launcher = getattr(ft, "UrlLauncher", None)
-                if launcher is not None:
-                    await launcher().launch_url(spec.recovery_url)
-                    opened = True
-            except Exception:
-                opened = False
-            if opened:
+                await webview.load_url(spec.recovery_url)
                 status_txt.value = t("mobile.auth.recovery_opened")
                 status_txt.color = TEXT_MUTED
-            else:
+            except Exception:
                 status_txt.value = t("mobile.auth.recovery_fallback", url=spec.recovery_url)
                 status_txt.color = WARNING
             safe_update(status_txt)
 
-        page.run_task(_launch_recovery)
+        page.run_task(_load_recovery)
 
     def _on_save_click(_e) -> None:
         page.run_task(_collect_and_save, True)

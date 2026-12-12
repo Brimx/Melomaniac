@@ -353,6 +353,23 @@ class SearchCandidatesTest(unittest.TestCase):
             sharks, "Shark", 190, ["Imagine Dragons"],
         ))
 
+        # Sufijo tras guion en el ORIGINAL (origen Spotify): el candidato con
+        # el calificador entre paréntesis es la misma grabación y debe pasar;
+        # la versión sin calificador sigue rechazándose por calificadores.
+        miranda = Track(id="t8", name="Miranda - Demo Version", artist="Slowdive", album="",
+                        duration="3:49", img_url="", platform="Spotify", duration_ms=229000)
+        self.assertTrue(download_search._accept_result(
+            miranda, "Miranda (Demo Version)", 230, ["Slowdive"], is_ytmusic_song=True,
+        ))
+        self.assertFalse(download_search._accept_result(
+            miranda, "Miranda", 288, ["Slowdive"], is_ytmusic_song=True,
+        ))
+        deluxe = Track(id="t9", name="De-Luxe - 2025 Remaster", artist="Lush", album="",
+                       duration="3:29", img_url="", platform="Spotify", duration_ms=209000)
+        self.assertTrue(download_search._accept_result(
+            deluxe, "De-Luxe (2025 Remaster)", 212, ["Lush"], is_ytmusic_song=True,
+        ))
+
 
 class CrossDownloadManifestTest(unittest.TestCase):
     def test_write_download_manifest_clears_external_source_path(self) -> None:
@@ -403,6 +420,35 @@ class CrossDownloadManifestTest(unittest.TestCase):
 
 
 class DynamicDownloadQueueTest(unittest.TestCase):
+    def test_android_queue_uses_m4a_with_no_ffmpeg(self) -> None:
+        import asyncio
+        import tempfile
+        from types import SimpleNamespace
+
+        async def run() -> None:
+            with tempfile.TemporaryDirectory() as folder:
+                state = _state()
+                track = Track(id="t1", name="Song", artist="Artist", album="",
+                              duration="", img_url="", platform="Spotify")
+                with (
+                    mock.patch("core.platform._android_runtime", True),
+                    mock.patch("engine.downloader.ffmpeg_available", return_value=False),
+                    mock.patch("services.settings_store.get_covers_online", return_value=False),
+                    mock.patch("engine.downloader.download_audio") as download,
+                ):
+                    download.return_value = SimpleNamespace(
+                        ok=True, path=str(Path(folder) / "Song.m4a"),
+                        video_id="fixture", skipped=False, code="", error="",
+                    )
+                    await state.download_tracks([track], audio_format="mp3", destination_dir=folder)
+                    self.assertEqual(download.call_args.kwargs["audio_format"], "m4a")
+                    self.assertEqual(state.download_done[0]["format"], "m4a")
+                    download.reset_mock()
+                    await state.retry_downloads([{"_track": track}], audio_format="mp3")
+                    self.assertEqual(download.call_args.kwargs["audio_format"], "m4a")
+
+        asyncio.run(run())
+
     def test_enqueues_tracks_while_running_and_completes_per_batch(self) -> None:
         import asyncio
         import tempfile

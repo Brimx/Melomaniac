@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import os
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import urlparse
 
 from core.i18n import t
@@ -114,7 +114,10 @@ AUTH_SPECS: dict[str, WebViewAuthSpec] = {
             "https://music.apple.com/",
         ),
         hint="mobile.auth.hint_apple",
-        recovery_url="https://iforgot.apple.com/",
+        # La raíz de iforgot es el flujo de restablecimiento («¿Olvidaste tu
+        # contraseña?»); la entrada de verificación es donde Apple detecta la
+        # cuenta bloqueada y ofrece desbloquearla.
+        recovery_url="https://iforgot.apple.com/password/verify/appleid",
         recovery_label="mobile.auth.recovery_button",
     ),
 }
@@ -191,3 +194,41 @@ def persist_webview_cookies(platform: str, cookies: dict[str, str]) -> tuple[boo
         return True, t("mobile.auth.saved", platform=platform)
 
     return False, t("mobile.auth.unsupported", platform=platform)
+
+
+def save_webview_session(
+    platform: str, cookies: dict[str, str],
+) -> tuple[bool, str, Callable[[], None]]:
+    """Keep a guarded undo operation for confirmed credential rejection."""
+    path = {
+        "YouTube Music": auth.BROWSER_JSON,
+        "Spotify": auth.SPOTIFY_COOKIES_JSON,
+    }.get(platform)
+    apple_key = "APPLE_MUSIC_USER_TOKEN"
+
+    def snapshot() -> bytes | str | None:
+        if platform == "Apple Music":
+            return auth.read_env_values().get(apple_key) or ""
+        if path is None:
+            return None
+        try:
+            return path.read_bytes()
+        except FileNotFoundError:
+            return None
+
+    before = snapshot()
+    ok, message = persist_webview_cookies(platform, cookies)
+    after = snapshot() if ok else before
+
+    def restore() -> None:
+        if not ok or before == after or snapshot() != after:
+            return
+        if platform == "Apple Music" and isinstance(before, str):
+            auth.write_env_values({apple_key: before})
+        elif path is not None:
+            if isinstance(before, bytes):
+                path.write_bytes(before)
+            else:
+                path.unlink(missing_ok=True)
+
+    return ok, message, restore

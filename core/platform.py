@@ -16,6 +16,7 @@ from typing import Any, Sequence
 DEFAULT_MOBILE_SIZE: tuple[int, int] = (390, 844)
 _MOBILE_DIM_RE = re.compile(r"^(\d+)[xX](\d+)$")
 _mobile_preview: bool = False
+_android_runtime: bool = False
 
 
 def get_storage_data_dir() -> Path | None:
@@ -53,7 +54,7 @@ def is_android(page: Any = None) -> bool:
     ``page``), la variable ``FLET_APP_STORAGE_DATA``, ``sys.platform == "android"``
     o la variable ``ANDROID_ROOT``.
     """
-    if _page_is_android(page):
+    if _android_runtime or _page_is_android(page):
         return True
     if os.environ.get("FLET_APP_STORAGE_DATA", "").strip():
         return True
@@ -62,6 +63,12 @@ def is_android(page: Any = None) -> bool:
     if os.environ.get("ANDROID_ROOT", "").strip():
         return True
     return False
+
+
+def set_android_runtime(enabled: bool) -> None:
+    """Propaga la detección de la página a servicios y trabajadores sin Flet."""
+    global _android_runtime
+    _android_runtime = enabled
 
 
 _CA_ENV_VARS = ("REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "SSL_CERT_FILE")
@@ -331,5 +338,6 @@ __all__ = [
     "is_ephemeral_ca_path",
     "is_mobile_preview",
     "parse_mobile_args",
+    "set_android_runtime",
     "set_mobile_preview",
 ]

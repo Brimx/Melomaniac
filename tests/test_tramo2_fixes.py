@@ -163,6 +163,25 @@ class TestMatchingFlagsAndValidation(unittest.IsolatedAsyncioTestCase):
         # >=85 limpio no se marca
         self.assertEqual(_fuzzy_flags_elastic(95, 88, 100), (False, False))
 
+    def test_core_title_suffix_does_not_sink_fuzzy_title(self) -> None:
+        # Sufijo tras guion en el original (Spotify) vs candidato entre
+        # paréntesis: mismo núcleo y artista -> título idéntico.
+        for orig, found, artist in (
+            ("Miranda - Demo Version", "Miranda (Demo Version)", "Slowdive"),
+            ("De-Luxe - 2025 Remaster", "De-Luxe (2025 Remaster)", "Lush"),
+            ("Covert - 2023 Remaster", "Covert (2023 Remaster)", "Lush"),
+        ):
+            comb, tit, art = _fuzzy_scores_triple(orig, artist, found, artist)
+            self.assertEqual(tit, 100, orig)
+            self.assertEqual(art, 100, orig)
+
+    def test_validar_match_lethal_words_use_word_boundaries(self) -> None:
+        # «cover» como subcadena no debe rechazar «Covert»; un cover real sí.
+        item = {"title": "Covert (2023 Remaster)", "artists": [{"name": "Lush"}]}
+        self.assertTrue(validar_match("Covert - 2023 Remaster", "Lush", item, 215))
+        cover_item = {"title": "Covert (Cover)", "artists": [{"name": "Lush"}]}
+        self.assertFalse(validar_match("Covert - 2023 Remaster", "Lush", cover_item, 215))
+
     async def test_local_track_rejects_low_confidence_match(self) -> None:
         local_track = _make_track("loc1", "Creep", "Radiohead", platform="local")
         svc = _DummyService(

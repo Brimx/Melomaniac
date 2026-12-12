@@ -10,8 +10,10 @@ import logging
 import os
 import time
 
-from core.i18n import t
+from core.config import ANDROID_AUDIO_FORMAT
+from core.i18n import t as translate
 from core.models import Track, TransferState
+from core.platform import is_android
 
 _LOG = logging.getLogger(__name__)
 
@@ -70,7 +72,7 @@ def summarize_download_groups(items: list[dict]) -> list[dict]:
             grp = {
                 "playlist_name": pl_name,
                 "platform": plat,
-                "label": pl_name or t("downloads.job.individual_tracks"),
+                "label": pl_name or translate("downloads.job.individual_tracks"),
                 "total": 0,
                 "running": 0,
                 "queued": 0,
@@ -116,6 +118,8 @@ class DownloadRunner:
 
         del playlist_name, platform
         fmt = (audio_format or DEFAULT_AUDIO_FORMAT).lower().lstrip(".")
+        if is_android():
+            fmt = ANDROID_AUDIO_FORMAT
         if fmt not in AUDIO_BITRATES:
             fmt = DEFAULT_AUDIO_FORMAT
         target_dir = resolve_download_dir(destination_dir or None)
@@ -593,7 +597,7 @@ class DownloadRunner:
 
         # Sin FFmpeg toda la cola fallaría igual pista por pista. Se marca de
         # una vez para que la UI muestre un solo diagnóstico accionable.
-        if not ffmpeg_available():
+        if not is_android() and not ffmpeg_available():
             message = "FFmpeg no está instalado o no está en PATH"
             for item in self._state.download_items:
                 item["status"] = "failed"
@@ -602,7 +606,7 @@ class DownloadRunner:
                 {
                     "id": t.id, "name": t.name, "artist": t.artist,
                     "album": t.album, "platform": t.platform,
-                    "duration_ms": t.duration_ms, "isrc": t.isrc,
+                    "duration_ms": t.duration_ms, "isrc": t.isrc, "is_explicit": t.is_explicit,
                     "error": message, "format": fmt, "_track": t,
                 }
                 for t in queued
@@ -775,7 +779,7 @@ class DownloadRunner:
                         result = None
                         error = str(exc)
                     else:
-                        error = getattr(result, "error", "") or ""
+                        error = translate(str(getattr(result, "error", "") or ""))
 
                     from engine.downloader import DOWNLOAD_PAUSED as _PAUSED_CODE
 
@@ -824,6 +828,7 @@ class DownloadRunner:
                                     "platform": track.platform,
                                     "duration_ms": track.duration_ms,
                                     "isrc": track.isrc,
+                                    "is_explicit": track.is_explicit,
                                     "error": error or "Error desconocido",
                                     "format": job_fmt,
                                     "video_id": str(getattr(result, "video_id", "") or ""),
@@ -928,8 +933,9 @@ class DownloadRunner:
                 "platform": track.platform,
                 "duration_ms": track.duration_ms,
                 "isrc": track.isrc,
+                "is_explicit": track.is_explicit,
                 "src_url": track.source_url,
-                "error": t("downloads.queue.paused") if id(track) in pending else t("downloads.result.not_attempted"),
+                "error": translate("downloads.queue.paused" if id(track) in pending else "downloads.result.not_attempted"),
                 "format": self._state.audio_format,
                 "_track": track,
             }
@@ -967,6 +973,7 @@ class DownloadRunner:
                     platform=str(entry.get("platform") or ""),
                     duration_ms=int(entry.get("duration_ms") or 0),
                     isrc=entry.get("isrc") or None,
+                    is_explicit=bool(entry.get("is_explicit")),
                     source_url=str(entry.get("src_url") or ""),
                 )
             if track is not None:
@@ -976,7 +983,7 @@ class DownloadRunner:
         self._state.download_paused = False
         groups = self._group_by_ctx(tracks)
         base_fmt = (audio_format or self._state.audio_format or "").lower().lstrip(".")
-        formats = {
+        formats = {ANDROID_AUDIO_FORMAT.upper()} if is_android() else {
             str(ctx.get("format") or base_fmt).upper() for ctx, _ in groups
         }
         detail = f" en {next(iter(formats))}" if len(formats) == 1 and base_fmt else ""
@@ -1030,10 +1037,14 @@ class DownloadRunner:
                 platform=str((entry or {}).get("platform") or ""),
                 duration_ms=int((entry or {}).get("duration_ms") or 0),
                 isrc=(entry or {}).get("isrc") or None,
+                is_explicit=bool((entry or {}).get("is_explicit")),
                 source_url=str((entry or {}).get("src_url") or ""),
             )
         found = await asyncio.to_thread(search_candidates, track)
-        found["format"] = (audio_format or self._state.audio_format or "").lower().lstrip(".")
+        found["format"] = (
+            ANDROID_AUDIO_FORMAT if is_android()
+            else (audio_format or self._state.audio_format or "").lower().lstrip(".")
+        )
         found["track"] = track
         return found
 

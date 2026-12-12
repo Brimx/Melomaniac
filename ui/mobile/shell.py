@@ -73,6 +73,19 @@ def _module_title_for(idx: int) -> str:
     return mapping.get(idx, "Melomaniac")
 
 
+def bind_android_back(view: ft.View, on_back: Callable[[], str]) -> None:
+    """Ask the mobile shell to handle Back before Android exits the root view."""
+    async def confirm(_event) -> None:
+        allow_exit = False
+        try:
+            allow_exit = on_back() == "exit"
+        finally:
+            await view.confirm_pop(allow_exit)
+
+    view.can_pop = False
+    view.on_confirm_pop = confirm
+
+
 def handle_mobile_back(ui: Any) -> str:
     """Ejecuta la prioridad del botón Atrás de Android y devuelve la acción tomada.
 
@@ -95,6 +108,11 @@ def handle_mobile_back(ui: Any) -> str:
                 except Exception:
                     pass
             return "dialog"
+
+    dismiss_onboarding = getattr(ui, "_dismiss_onboarding", None)
+    if callable(dismiss_onboarding):
+        dismiss_onboarding()
+        return "dialog"
 
     # 1. Escena «Reproduciendo»
     pb = getattr(ui, "player_bar", None)

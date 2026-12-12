@@ -76,6 +76,7 @@ from ui.components.widgets import (
     sync_explicit_badge,
 )
 from ui.player.bar_layout import build_player_bar_layout
+from ui.player.player_media_session import MediaSessionController
 from ui.player.player_mpris import MprisController
 
 _TICKER_INTERVAL_S = 0.25
@@ -173,6 +174,7 @@ class PlayerBar(ft.Container):
         self._now_playing_scene = None
         self._dbus_mpris = dbus_mpris
         self._mpris = MprisController(self)
+        self._media_session = MediaSessionController(self)
 
         # Preferencias persistidas (con fallback si aún no existen)
         init_vol = float(getattr(settings_store, "get_volume", lambda: 1.0)())
@@ -2688,6 +2690,8 @@ class PlayerBar(ft.Container):
 
     def _notify_mpris(self) -> None:
         self._mpris.notify()
+        self._media_session.notify()
 
     def _notify_mpris_playing(self, playable_or_track: PlayableTrack | Track) -> None:
         self._mpris.notify_playing(playable_or_track)
+        self._media_session.notify_playing(playable_or_track)

@@ -1,0 +1,69 @@
+"""Control Flet MediaSession — puente no-visual hacia la sesión multimedia del sistema.
+
+Envuelve el plugin Dart ``flutter_media_session``: publica metadatos y estado
+de reproducción (notificación Android, pantalla de bloqueo, botones físicos)
+y devuelve las acciones del sistema (play/pause/seek/next/previous) como
+evento ``on_action`` con ``e.data`` = ``{"action": ..., "position_ms": ...}``.
+El motor de audio sigue siendo el de la app; aquí solo se sincroniza estado.
+"""
+
+from typing import Optional
+
+import flet as ft
+
+
+@ft.control("MediaSession")
+class MediaSession(ft.LayoutControl):
+    """Control invisible que habla con la sesión multimedia del sistema."""
+
+    on_action: Optional[ft.ControlEventHandler["MediaSession"]] = None
+
+    async def activate(self) -> bool:
+        """Activa la sesión (en Android: foreground service + notificación)."""
+        res = await self._invoke_method("activate", {})
+        return bool(res)
+
+    async def deactivate(self) -> bool:
+        """Desactiva la sesión y retira la notificación del sistema."""
+        res = await self._invoke_method("deactivate", {})
+        return bool(res)
+
+    async def set_metadata(
+        self,
+        *,
+        title: str = "",
+        artist: str = "",
+        album: str = "",
+        artwork_url: str = "",
+        duration_ms: int = 0,
+    ) -> bool:
+        """Publica título/artista/álbum/portada/duración en los controles del sistema."""
+        res = await self._invoke_method(
+            "set_metadata",
+            {
+                "title": str(title or ""),
+                "artist": str(artist or ""),
+                "album": str(album or ""),
+                "artwork_url": str(artwork_url or ""),
+                "duration_ms": int(duration_ms or 0),
+            },
+        )
+        return bool(res)
+
+    async def set_playback_state(
+        self,
+        *,
+        playing: bool = False,
+        position_ms: int = 0,
+        speed: float = 1.0,
+    ) -> bool:
+        """Publica estado (playing/paused), posición y velocidad de reproducción."""
+        res = await self._invoke_method(
+            "set_playback_state",
+            {
+                "playing": bool(playing),
+                "position_ms": int(position_ms or 0),
+                "speed": float(speed or 1.0),
+            },
+        )
+        return bool(res)

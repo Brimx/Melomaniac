@@ -27,7 +27,12 @@ from services.platforms._common import (
 )
 from core.models import PlaylistMeta, SearchResult, Track
 from services import browser_session
-from services.authentication import missing_session_error, youtube_http_status
+from services.authentication import (
+    RejectedCredentialsMessage,
+    SessionRejectedError,
+    missing_session_error,
+    youtube_http_status,
+)
 from services.circuit_breaker import RateLimitError
 from engine.normalizer import _normalize_title, build_search_query, normalize_isrc
 from core.library_models import PlaylistSummary
@@ -104,6 +109,7 @@ def _ytm_sign_in_required(response: dict) -> bool:
 
 try:
     from ytmusicapi import YTMusic
+    from ytmusicapi.exceptions import YTMusicServerError
     HAS_YTMUSIC = True
 except ImportError:
     HAS_YTMUSIC = False
@@ -150,7 +156,7 @@ class YouTubeClient:
         def _checked_request(endpoint, body, additionalParams=""):
             response = send_request(endpoint, body, additionalParams)
             if _ytm_sign_in_required(response):
-                raise RuntimeError("Sign in required: YouTube Music rejected the session.")
+                raise SessionRejectedError("Sign in required: YouTube Music rejected the session.")
             return response
 
         client._send_request = _checked_request
@@ -193,7 +199,13 @@ class YouTubeClient:
                 self.session_source = source
                 return True
             except Exception as exc:  # pylint: disable=broad-exception-caught
-                last_err = str(exc)
+                message = str(exc)
+                rejected = (
+                    isinstance(exc, SessionRejectedError)
+                    or getattr(getattr(exc, "response", None), "status_code", None) == 401
+                    or (isinstance(exc, YTMusicServerError) and message.startswith("Server returned HTTP 401:"))
+                )
+                last_err = RejectedCredentialsMessage(message) if rejected else message
                 if _is_ytm_unauthorized(exc):
                     print(_YTM_401_MSG)
                 else:

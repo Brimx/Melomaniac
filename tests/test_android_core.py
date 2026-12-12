@@ -6,12 +6,15 @@ import asyncio
 import base64
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 import zlib
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
+from zipfile import ZipFile
 
 import httpx
 
@@ -40,6 +43,62 @@ def _clean_android_env() -> dict[str, str]:
     ):
         env.pop(key, None)
     return env
+
+
+class PackagedYtMusicLocalesTest(unittest.TestCase):
+    def test_real_catalog_in_zip_for_anonymous_and_authenticated_clients(self) -> None:
+        import ytmusicapi
+
+        package = Path(ytmusicapi.__file__).parent
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory) / "ytmusic.zip"
+            with ZipFile(archive, "w") as zipped:
+                for resource in package.rglob("*"):
+                    if resource.is_file() and resource.suffix in (".py", ".mo", ".json"):
+                        zipped.write(resource, resource.relative_to(package.parent).as_posix())
+
+            script = """
+import sys
+
+sys.path.insert(0, sys.argv[1])
+from ytmusicapi import YTMusic
+from services.mobile.ytmusic_locales import enable_packaged_ytmusic_locales
+
+try:
+    YTMusic(language="es")
+except FileNotFoundError:
+    pass
+else:
+    raise AssertionError("Expected regular gettext to fail inside the archive")
+
+enable_packaged_ytmusic_locales()
+headers = {
+    "Cookie": "__Secure-3PAPISID=fixture",
+    "Authorization": "SAPISIDHASH fixture",
+    "x-origin": "https://music.youtube.com",
+}
+for auth in (None, headers):
+    assert YTMusic(auth=auth, language="es").lang.gettext("artist") == "artista"
+"""
+            subprocess.run([sys.executable, "-B", "-c", script, str(archive)], check=True)
+
+
+class AndroidSessionRestoreTest(unittest.TestCase):
+    def test_restoring_rejected_apple_token_preserves_other_settings(self) -> None:
+        from services.mobile.auth_webview import save_webview_session
+
+        with tempfile.TemporaryDirectory() as directory, mock.patch.dict(os.environ):
+            root = Path(directory)
+            with mock.patch.object(auth, "CONFIG_DIR", root), mock.patch.object(auth, "ENV_FILE", root / ".env"):
+                auth.write_env_values({"APPLE_MUSIC_USER_TOKEN": "previous", "APPLE_AUTH_BEARER": "first"})
+                ok, _, restore = save_webview_session("Apple Music", {"media-user-token": "rejected"})
+                self.assertTrue(ok)
+                auth.write_env_values({"APPLE_AUTH_BEARER": "updated"})
+                restore()
+                self.assertEqual(
+                    auth.read_env_values(),
+                    {"APPLE_MUSIC_USER_TOKEN": "previous", "APPLE_AUTH_BEARER": "updated"},
+                )
 
 
 class CorePlatformTest(unittest.TestCase):

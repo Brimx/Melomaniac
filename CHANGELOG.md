@@ -4,6 +4,11 @@
 
 ## Unreleased
 
+- **Android Beta & sign-in:** load YouTube Music translation catalogs from the APK. Keep WebView sessions when verification fails temporarily, and restore previous credentials if the platform confirms rejection.
+- **Spotify & Library:** preserve explicit track labels when loading or importing playlists, and show a clearer message in English and Spanish when a playlist is unavailable.
+- **Android downloads:** download and retry tracks as native M4A without FFmpeg, including entries previously queued as MP3.
+- **Android navigation & compact Library:** Back closes the current screen or overlay before leaving the app. Playlist actions can wrap onto a second line, and compact track lists hide position numbers.
+
 ## 5.5.1 — 2026-12-11
 
 - Fixed Windows playback skipping YouTube tracks by converting cached DASH audio to standard M4A with FFmpeg. The app now explains when FFmpeg is required.

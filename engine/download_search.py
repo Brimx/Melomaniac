@@ -28,7 +28,7 @@ import yt_dlp
 from engine.download_cookies import _load_cookie_jar
 from engine.download_paths import resolve_ffmpeg_path
 from engine.match import _fuzzy_scores_triple, duration_to_seconds
-from engine.normalizer import clean_metadata
+from engine.normalizer import clean_metadata, core_title as _core_title
 from core.config import (
     YOUTUBE_PLAYER_CLIENT,
     ARTIST_EXACT_MIN,
@@ -434,7 +434,9 @@ def _accept_result(
             _, s_score, _ = _fuzzy_scores_triple(original_title, "", song, "")
             if max(p_score, s_score) >= _TITLE_MATCH_MIN:
                 title = prefix if p_score >= s_score else song
-    _, title_score, _ = _fuzzy_scores_triple(original_title, "", title, "")
+    _, title_score, _ = _fuzzy_scores_triple(
+        _core_title(original_title), "", _core_title(title), ""
+    )
     if title_score < _TITLE_MATCH_MIN or _recording_qualifiers(raw_title) != _recording_qualifiers(original_title):
         return False
     # None: el candidato ya fue validado y el extractor no declara artista.

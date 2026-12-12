@@ -132,7 +132,10 @@ class AppleWebViewRecoveryTests(unittest.TestCase):
     def test_apple_spec_exposes_iforgot_recovery_url(self):
         apple = get_auth_spec("Apple Music")
         self.assertIsNotNone(apple)
-        self.assertEqual(apple.recovery_url, "https://iforgot.apple.com/")
+        self.assertEqual(
+            apple.recovery_url,
+            "https://iforgot.apple.com/password/verify/appleid",
+        )
         self.assertTrue(apple.recovery_label)
         self.assertEqual(get_auth_spec("Spotify").recovery_url, "")
         self.assertEqual(get_auth_spec("YouTube Music").recovery_url, "")
@@ -153,14 +156,8 @@ class AppleWebViewRecoveryTests(unittest.TestCase):
         self.assertNotIn("verify", msg)
         self.assertEqual(format_nav_diagnostic({"kind": "unknown"}), "")
 
-    def test_apple_webview_dialog_launches_recovery_and_stays_open(self):
+    def test_apple_webview_dialog_loads_recovery_in_same_webview(self):
         import ui.mobile.auth_webview_dialog as dlg
-
-        launched: list[str] = []
-
-        class _FakeLauncher:
-            async def launch_url(self, url: str) -> None:
-                launched.append(url)
 
         created_webviews: list[object] = []
 
@@ -169,6 +166,7 @@ class AppleWebViewRecoveryTests(unittest.TestCase):
 
             def __init__(self, **kwargs):
                 self.kwargs = kwargs
+                self.loaded_urls: list[str] = []
                 created_webviews.append(self)
 
             async def get_cookies(self, url: str):
@@ -176,6 +174,9 @@ class AppleWebViewRecoveryTests(unittest.TestCase):
 
             async def clear_cookies(self):
                 return True
+
+            async def load_url(self, url: str) -> None:
+                self.loaded_urls.append(url)
 
             async def reload(self):
                 return None
@@ -197,10 +198,7 @@ class AppleWebViewRecoveryTests(unittest.TestCase):
 
         page = _FakePage()
         fake_mod = SimpleNamespace(AuthWebView=_FakeAuthWebView)
-        with (
-            patch.dict(sys.modules, {"flet_auth_webview": fake_mod}),
-            patch.object(dlg.ft, "UrlLauncher", _FakeLauncher, create=True),
-        ):
+        with patch.dict(sys.modules, {"flet_auth_webview": fake_mod}):
             ok = dlg.open_auth_webview_dialog(page, "Apple Music")
             self.assertTrue(ok)
             self.assertEqual(len(page.overlay), 1)
@@ -222,7 +220,7 @@ class AppleWebViewRecoveryTests(unittest.TestCase):
             buttons = _find_buttons(page.overlay[0])
             recovery_btn = None
             for b in buttons:
-                if "Desbloquear en el navegador" in repr(b):
+                if "Desbloquear cuenta" in repr(b):
                     recovery_btn = b
                     break
             self.assertIsNotNone(recovery_btn)
@@ -230,7 +228,8 @@ class AppleWebViewRecoveryTests(unittest.TestCase):
             self.assertEqual(len(tasks), 1)
             coro_fn, args = tasks[0]
             asyncio.run(coro_fn(*args))
-            self.assertEqual(launched, ["https://iforgot.apple.com/"])
+            # La recuperación se carga dentro del mismo WebView (no sale al navegador).
+            self.assertEqual(created_webviews[0].loaded_urls, ["https://iforgot.apple.com/password/verify/appleid"])
             # El overlay permanece abierto para volver e iniciar sesión tras desbloquear.
             self.assertEqual(len(page.overlay), 1)
 
