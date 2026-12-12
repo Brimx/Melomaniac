@@ -371,6 +371,33 @@ class TestLrclibFetchAndCache(unittest.TestCase):
         assert res is not None
         self.assertTrue(res.synced)
 
+    def test_404_fallback_network_error_does_not_negative_cache(self) -> None:
+        class _Resp:
+            status_code = 404
+            headers: dict[str, str] = {}
+
+            def json(self) -> object:
+                return {}
+
+        def _fake_get(url: str, **_kwargs):
+            if url == lyrics_svc.LRCLIB_GET_URL:
+                return _Resp()
+            raise requests.Timeout("timeout")
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(lyrics_svc, "CACHE_DIR", Path(tmp)):
+            with patch("services.lyrics.requests.get", side_effect=_fake_get) as mock_get:
+                kwargs = dict(
+                    title="Alright",
+                    artist="Kendrick Lamar",
+                    album="Alright - Single",
+                    duration_ms=194_000,
+                )
+                self.assertIsNone(fetch_lyrics(**kwargs))
+                calls_first = mock_get.call_count
+                # Sin caché negativa: la segunda llamada vuelve a la red.
+                self.assertIsNone(fetch_lyrics(**kwargs))
+                self.assertGreater(mock_get.call_count, calls_first)
+
     def test_get_lyrics_offline_and_allow_network_false(self) -> None:
         with tempfile.TemporaryDirectory() as tmp, patch.object(lyrics_svc, "CACHE_DIR", Path(tmp)):
             with patch("services.lyrics.requests.get") as mock_get:

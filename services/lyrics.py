@@ -408,11 +408,14 @@ def fetch_lyrics(
         # /api/get es exacto: un album_name de otra plataforma («Alright -
         # Single» de Apple) da 404 aunque LRCLIB tenga la letra. Antes de
         # cachear negativo: reintentar sin album y buscar con letra.
-        body = _lrclib_fallback_after_404(
+        body, definitive_404 = _lrclib_fallback_after_404(
             q_title, q_artist, q_album, q_duration_ms, timeout_s=timeout_s
         )
         if body is None:
-            if use_cache:
+            # Solo cachear negativo si el respaldo llegó a hablar con el
+            # servidor sin errores de red; un fallo transitorio no debe
+            # envenenar la caché por 24 h.
+            if use_cache and definitive_404:
                 _write_cache(key, {"not_found": True, "cached_at": time.time()})
             return None
     elif resp.status_code != 200:
@@ -497,8 +500,15 @@ def _lrclib_fallback_after_404(
     duration_ms: int,
     *,
     timeout_s: float = 10.0,
-) -> dict[str, Any] | None:
-    """Respaldo tras un 404 de ``/api/get``: reintento sin album y búsqueda con letra."""
+) -> tuple[dict[str, Any] | None, bool]:
+    """Respaldo tras un 404 de ``/api/get``: reintento sin album y búsqueda con letra.
+
+    Devuelve ``(body, definitive)``: ``definitive`` solo es True si el respaldo
+    obtuvo respuestas HTTP sin errores de red, que es cuando tiene sentido
+    escribir caché negativa.
+    """
+    saw_response = False
+    saw_network_error = False
     if album:
         params: dict[str, Any] = {"track_name": title, "artist_name": artist}
         if duration_ms > 0:
@@ -514,6 +524,7 @@ def _lrclib_fallback_after_404(
                 timeout=timeout_s,
                 verify=android_tls_verify(),
             )
+            saw_response = True
             if resp.status_code == 200:
                 try:
                     parsed = resp.json()
@@ -522,14 +533,21 @@ def _lrclib_fallback_after_404(
                 if isinstance(parsed, dict):
                     body = parsed
         except requests.RequestException:
+            saw_network_error = True
             body = None
         if body is not None and (
             str(body.get("syncedLyrics") or "").strip()
             or str(body.get("plainLyrics") or "").strip()
         ):
-            return body
+            return body, True
     target_s = (duration_ms / 1000.0) if duration_ms > 0 else None
-    return _search_lrclib_with_lyrics(title, artist, target_s, timeout_s=timeout_s)
+    best, search_saw_response, search_saw_network = _search_lrclib_with_lyrics_impl(
+        title, artist, target_s, timeout_s=timeout_s
+    )
+    definitive = (saw_response or search_saw_response) and not (
+        saw_network_error or search_saw_network
+    )
+    return best, definitive
 
 
 def _search_lrclib_by_duration(
@@ -592,11 +610,28 @@ def _search_lrclib_with_lyrics(
     timeout_s: float = 10.0,
 ) -> dict[str, Any] | None:
     """Busca en ``/api/search`` un candidato con letra real (ignora falsos instrumentales)."""
+    best, _saw_response, _saw_network = _search_lrclib_with_lyrics_impl(
+        title, artist, target_s, timeout_s=timeout_s
+    )
+    return best
+
+
+def _search_lrclib_with_lyrics_impl(
+    title: str,
+    artist: str,
+    target_s: float | None,
+    *,
+    timeout_s: float = 10.0,
+) -> tuple[dict[str, Any] | None, bool, bool]:
+    """Como ``_search_lrclib_with_lyrics`` pero reporta si hubo respuesta HTTP
+    y si alguna consulta falló por red (para no cachear ausencias transitorias)."""
     queries: list[dict[str, str]] = [
         {"track_name": title, "artist_name": artist},
         {"q": f"{title} {artist}".strip()},
     ]
     title_low = title.casefold().strip()
+    saw_response = False
+    saw_network_error = False
     for params in queries:
         try:
             from core.platform import android_tls_verify
@@ -609,7 +644,9 @@ def _search_lrclib_with_lyrics(
                 verify=android_tls_verify(),
             )
         except requests.RequestException:
-            return None
+            saw_network_error = True
+            continue
+        saw_response = True
         if resp.status_code != 200:
             continue
         try:
@@ -642,8 +679,8 @@ def _search_lrclib_with_lyrics(
                 best_score = score
                 best = cand
         if best is not None:
-            return best
-    return None
+            return best, saw_response, saw_network_error
+    return None, saw_response, saw_network_error
 
 
 def get_lyrics(

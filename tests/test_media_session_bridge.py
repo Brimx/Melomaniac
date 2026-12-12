@@ -197,5 +197,11 @@ class MediaSessionBridgeTests(unittest.TestCase):
         self.assertEqual(calls[1][0], "set_playback_state")
 
 
+    def test_pyproject_registers_media_session_for_android(self) -> None:
+        text = open("pyproject.toml", encoding="utf-8").read()
+        self.assertIn('"flet-media-session"', text)
+        self.assertIn('flet-media-session = "extensions/flet_media_session"', text)
+
+
 if __name__ == "__main__":
     unittest.main()

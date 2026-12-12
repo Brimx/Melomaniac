@@ -7,6 +7,7 @@ dependencies = [
     "flet==1.1.4",
     "flet-audio==1.1.4",
     "flet-auth-webview",
+    "flet-media-session",
     "httpx==0.29.0",
     "requests==2.34.2",
     "ytmusicapi==1.12.4",
@@ -72,6 +73,7 @@ adaptive_icon_background = "#161922"
 
 [tool.flet.android.dev_packages]
 flet-auth-webview = "extensions/flet_auth_webview"
+flet-media-session = "extensions/flet_media_session"
 
 [tool.flet.android.permission]
 "android.permission.INTERNET" = true

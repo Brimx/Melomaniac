@@ -175,6 +175,19 @@ class TestMatchingFlagsAndValidation(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(tit, 100, orig)
             self.assertEqual(art, 100, orig)
 
+    def test_core_title_keeps_meaningful_subtitles(self) -> None:
+        # Subtítulos reales e «Instrumental» NO son calificadores débiles:
+        # recortarlos fusionaba grabaciones distintas con 100% (regresión).
+        _, tit, _ = _fuzzy_scores_triple(
+            "Suite - The Arrival of the King", "Artist",
+            "Suite - Playing With Fire", "Artist",
+        )
+        self.assertLess(tit, 100)
+        _, tit, _ = _fuzzy_scores_triple(
+            "Track - Instrumental", "Artist", "Track", "Artist"
+        )
+        self.assertLess(tit, 100)
+
     def test_validar_match_lethal_words_use_word_boundaries(self) -> None:
         # «cover» como subcadena no debe rechazar «Covert»; un cover real sí.
         item = {"title": "Covert (2023 Remaster)", "artists": [{"name": "Lush"}]}

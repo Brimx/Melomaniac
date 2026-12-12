@@ -256,18 +256,43 @@ def clean_metadata(title: str, artist: str) -> tuple[str, str]:
     return t, a
 
 
+# Segmento calificadores débiles: ruido de edición que no cambia la identidad
+# de la canción. Instrumental/directo/remix/cover y subtítulos reales NO están
+# aquí a propósito: recortarlos producía falsos perfectos («Suite - Playing
+# With Fire» == «Suite - The Arrival of the King»).
+_WEAK_QUALIFIER_RE = re.compile(
+    r"^(?:demo(?:\s+version)?|versions?|versión|remaster(?:ed)?(?:\s+\d{4})?|"
+    r"\d{4}(?:\s+remaster(?:ed)?)?|radio\s+edit|edit|edition|edición|"
+    r"album\s+version|original\s+version|single\s+version|"
+    r"explicit(?:\s+version)?|clean(?:\s+version)?|"
+    r"official\s+(?:audio|video|lyric\s+video|music\s+video|visualizer))$",
+    re.IGNORECASE,
+)
+
+
+def _is_weak_qualifier(segment: str) -> bool:
+    norm = " ".join(str(segment or "").casefold().split()).strip(" .")
+    return bool(norm and _WEAK_QUALIFIER_RE.match(norm))
+
+
 def core_title(text: str) -> str:
-    """Núcleo del título sin segmentos calificadores entre paréntesis o tras guion.
+    """Título sin segmentos calificadores débiles entre paréntesis o tras guion.
 
     ``clean_metadata`` purga los calificadores entre paréntesis pero no el
     sufijo tras guion («Miranda - Demo Version», «De-Luxe - 2025 Remaster»):
     sin este recorte, el mismo título en dos plataformas puntúa 48–66 en vez
     de idéntico y los hunters/resoluciones lo descartan pese a ser la misma
-    grabación. La igualdad de calificadores, cuando importa (streams), se
-    exige aparte sobre los títulos crudos.
+    grabación. Solo se eliminan calificadores débiles (demo, remaster, año,
+    versión, edit…); subtítulos, partes e instrumental se conservan para no
+    fusionar grabaciones distintas. La igualdad de calificadores fuertes,
+    cuando importa (streams), se exige aparte sobre los títulos crudos.
     """
     parts = re.split(r"[\[\]()]|\s+[-–—]\s+", str(text or ""))
-    core = parts[0].strip() if parts else ""
+    kept = [parts[0].strip()] if parts else []
+    for segment in parts[1:]:
+        if not _is_weak_qualifier(segment):
+            kept.append(segment.strip())
+    core = " ".join(p for p in kept if p).strip()
     return core or str(text or "").strip()
 
 
