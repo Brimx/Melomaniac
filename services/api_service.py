@@ -266,7 +266,7 @@ class MusicApiService:
 
     def remember_resolution(
         self, name: str, artist: str, destination: str,
-        track_id: str, *, isrc: str | None = None,
+        track_id: str, *, isrc: str | None = None, source: Track | None = None,
     ) -> None:
         """Fija una resolución manual como acierto para próximas transferencias.
 
@@ -275,7 +275,7 @@ class MusicApiService:
         """
         if not track_id:
             return
-        self._search_cache[make_cache_key(name, artist, destination)] = SearchResult(
+        self._search_cache[make_cache_key(name, artist, destination, source=source)] = SearchResult(
             track_id=track_id,
             needs_review=False,
             low_confidence=False,
@@ -550,7 +550,7 @@ class MusicApiService:
     ) -> SearchResult:
         """Busca una pista probando variantes, sin duplicar búsquedas en vuelo.
 
-        La clave de singleflight incluye plataforma, metadatos limpios,
+        La clave de singleflight incluye plataforma, metadatos originales,
         duración, explicit e ISRC. Si otra tarea ya está buscando la misma
         identidad, comparte su resultado en lugar de consumir cuota extra.
         """
@@ -618,12 +618,15 @@ class MusicApiService:
     # ── Playlist Creation ──────────────────────────────────────────────
 
     async def create_playlist(self, platform: str, title: str, track_ids: list[str],
-                              description: str = "") -> tuple[bool, str, int, list[str]]:
+                              description: str = "", *,
+                              on_created: Callable[[str], None] | None = None,
+                              ) -> tuple[bool, str, int, list[str]]:
         client = await asyncio.to_thread(self._clients.get, platform)
         if client is None:
             return False, "Platform not supported", 0, []
         self._cb[platform].check_or_raise()
-        return await asyncio.to_thread(client.create_playlist, title, track_ids, description)
+        options = {"on_created": on_created} if on_created else {}
+        return await asyncio.to_thread(client.create_playlist, title, track_ids, description, **options)
 
     async def add_track(self, platform: str, playlist_id: str,
                         track_id: str) -> tuple[bool, str]:
@@ -636,6 +639,16 @@ class MusicApiService:
         if not playlist_id or not track_id:
             return False, "Playlist o canción sin identificador"
         return await asyncio.to_thread(client.add_track, playlist_id, track_id)
+
+    async def read_playlist_ids(self, platform: str, playlist_id: str) -> list[str]:
+        """Lectura de conciliación sin caché, en el espacio de IDs de escritura."""
+        if platform == "Apple Music":
+            client = await asyncio.to_thread(self._require_client, platform)
+            self._cb[platform].check_or_raise()
+            async with GLOBAL_API_SEMAPHORE:
+                return await asyncio.to_thread(client.playlist_ids, normalize_playlist_id(platform, playlist_id))
+        _, tracks = await self.fetch_playlist(platform, playlist_id, use_cache=False)
+        return [track.id for track in tracks]
 
     async def add_tracks_to_playlist(
         self,
@@ -661,9 +674,9 @@ class MusicApiService:
             if getattr(track, "platform", "") == platform and tid:
                 resolved_ids.append(tid)
                 continue
-            cache_key = make_cache_key(track.name, track.artist, platform)
+            cache_key = make_cache_key(track.name, track.artist, platform, source=track)
             cached = self._search_cache.get(cache_key)
-            if cached and cached.track_id and not cached.needs_review:
+            if cached and cached.track_id and not cached.needs_review and not cached.low_confidence:
                 resolved_ids.append(cached.track_id)
                 continue
             dur_ms = int(getattr(track, "duration_ms", 0) or 0)
@@ -677,7 +690,7 @@ class MusicApiService:
                 local_is_explicit=bool(getattr(track, "is_explicit", False)),
                 local_isrc=getattr(track, "isrc", None),
             )
-            if res.track_id:
+            if res.track_id and not res.needs_review and not res.low_confidence:
                 self._search_cache[cache_key] = res
                 self.mark_search_cache_dirty()
                 cache_dirty = True

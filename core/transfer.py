@@ -87,6 +87,8 @@ class TransferReport:
     confirmed: int
     issues: list[TransferIssue] = field(default_factory=list)
     verification_pending: bool = False
+    recovery_id: str = ""
+    recovery_phase: str = ""
 
     @property
     def missing(self) -> list[TransferIssue]:
@@ -146,6 +148,7 @@ def build_transfer_report(
     api_rejected: Iterable[Track] = (),
     errored: Iterable[Track] = (),
     verification_pending: bool = False,
+    by_occurrence: bool = False,
 ) -> TransferReport:
     """Construye el reporte deduplicado con prioridad de motivo.
 
@@ -160,7 +163,7 @@ def build_transfer_report(
         for track in tracks:
             if track is None:
                 continue
-            key = _issue_key(track)
+            key = (id(track),) if by_occurrence else _issue_key(track)
             reason = (getattr(track, "failure_reason", "") or "").strip()
             if not reason:
                 reason = KIND_DEFAULT_REASON.get(kind, "")

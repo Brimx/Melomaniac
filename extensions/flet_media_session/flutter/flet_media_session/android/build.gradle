@@ -1,0 +1,10 @@
+group = "com.brimx.jobs"
+version = "1.0"
+
+apply plugin: "com.android.library"
+
+android {
+    namespace = "com.brimx.jobs"
+    compileSdk = 36
+    defaultConfig { minSdk = 24 }
+}

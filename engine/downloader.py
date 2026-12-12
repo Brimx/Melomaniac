@@ -44,9 +44,12 @@ Autor: Melomaniac Team
 from __future__ import annotations
 
 from contextlib import contextmanager
+import hashlib
+import json
 import os
 import re
 import shutil
+import tempfile
 import threading
 import unicodedata
 from dataclasses import dataclass
@@ -332,6 +335,26 @@ def _finalize_temp_file(temp_path: Path, final_path: Path) -> bool:
         return False
 
 
+def _fragment_representation(info: dict, fmt: str, use_cookies: bool) -> str:
+    """Identifica un manifiesto DASH nativo con fragmentos enumerados."""
+    fragments = info.get("fragments")
+    if info.get("protocol") != "http_dash_segments" or not fragments or info.get("is_live"):
+        return ""
+    from urllib.parse import urlsplit
+
+    layout = []
+    for fragment in fragments:
+        path = urlsplit(fragment.get("url") or fragment.get("path") or "").path
+        if not path:
+            return ""
+        layout.append((path, fragment.get("duration"), fragment.get("index")))
+    fields = (info.get("id"), info.get("format_id"), info.get("ext"),
+              info.get("acodec"), info.get("asr"), fmt, use_cookies, layout)
+    if not fields[0] or not fields[1]:
+        return ""
+    return hashlib.sha256(json.dumps(fields).encode()).hexdigest()
+
+
 def _attempt_download(
     track: Any,
     url: str,
@@ -350,6 +373,7 @@ def _attempt_download(
     embed_lyrics: bool = False,
     mp4_lyrics_mode: str = "lrc",
     no_ffmpeg: bool = False,
+    durable: bool = False,
 ) -> DownloadResult:
     """Ejecuta un intento de descarga con o sin sesión autenticada.
 
@@ -369,6 +393,10 @@ def _attempt_download(
         no_ffmpeg=no_ffmpeg,
     )
     opts["socket_timeout"] = timeout_s
+    if durable:
+        # Sin un validador remoto persistido no se pueden concatenar bytes
+        # de dos respuestas HTTP. Cada intento durable usa su propio parcial.
+        opts["continuedl"] = False
     # ``embed_thumbnail`` y ``convert_thumbnails`` no son claves de YoutubeDL
     # (solo se lee ``writethumbnail``); la incrustación real la hace mutagen.
     if embed_thumbnail:
@@ -392,6 +420,28 @@ def _attempt_download(
             ensure_android_ca_bundle()
         with yt_dlp.YoutubeDL(opts) as ydl:
             _apply_cookie_jar(ydl, opts)
+            if durable:
+                from yt_dlp.postprocessor.common import PostProcessor
+
+                original_attempt = temp_stem.parent
+                stage = original_attempt.parent
+                # El PP «video» se ejecuta antes de preparar el nombre de
+                # archivo y recibe el formato elegido por el extractor.
+                ydl.params["outtmpl"] = {
+                    "default": str(stage / "%(melomaniac_partial)s" / f"{temp_stem.name}.temp"),
+                }
+
+                class _SelectPartial(PostProcessor):
+                    def run(self, info_dict):
+                        nonlocal temp_stem
+                        representation = _fragment_representation(info_dict, fmt, use_cookies)
+                        attempt = stage / f"dash-{representation}" if representation else original_attempt
+                        temp_stem = attempt / temp_stem.name
+                        info_dict["melomaniac_partial"] = attempt.name
+                        ydl.params["continuedl"] = bool(representation)
+                        return [], info_dict
+
+                ydl.add_post_processor(_SelectPartial(ydl), when="video")
             info = ydl.extract_info(url, download=True)
     except DownloadPaused:
         # No se limpian los temporales: el ``.part`` es el progreso guardado.
@@ -400,13 +450,15 @@ def _attempt_download(
         if pause_event is not None and pause_event.is_set():
             # yt-dlp envuelve la excepción del hook; el evento manda.
             return DownloadResult(ok=False, error="Pausada por el usuario", code=DOWNLOAD_PAUSED)
-        _cleanup_temp_files(temp_stem)
+        if not durable:
+            _cleanup_temp_files(temp_stem)
         return DownloadResult(ok=False, error=f"Descarga fallida: {exc}")
 
     produced_files = _list_produced_files(temp_stem)
     produced = _find_produced_file(temp_stem)
-    if produced is None:
-        _cleanup_temp_files(temp_stem)
+    if produced is None or produced.name.endswith((".part", ".ytdl", ".tmp")):
+        if not durable:
+            _cleanup_temp_files(temp_stem)
         return DownloadResult(ok=False, error="yt-dlp no generó archivo de audio")
 
     if no_ffmpeg and not _is_mp4_container(produced):
@@ -435,6 +487,17 @@ def _attempt_download(
         embed_lyrics=embed_lyrics,
         mp4_lyrics_mode=mp4_lyrics_mode,
     )
+    if durable:
+        from mutagen import File as AudioFile
+
+        try:
+            audio = AudioFile(final_path)
+            if audio is None or float(getattr(audio.info, "length", 0)) <= 0:
+                return DownloadResult(ok=False, error="No se pudo verificar el audio")
+            with final_path.open("r+b") as handle:
+                os.fsync(handle.fileno())
+        except Exception:
+            return DownloadResult(ok=False, error="No se pudo verificar el audio")
     _cleanup_temp_files(temp_stem)
 
     title = str((info or {}).get("title") or "")
@@ -462,6 +525,8 @@ def download_audio(
     save_lrc: bool = False,
     embed_lyrics: bool = False,
     mp4_lyrics_mode: str = "lrc",
+    staging_dir: Path | None = None,
+    on_resolved: Optional[Callable[[str], None]] = None,
 ) -> DownloadResult:
     """Descarga el audio de una pista y devuelve la ruta final.
 
@@ -511,7 +576,11 @@ def download_audio(
             code=DOWNLOAD_ERROR_NO_FFMPEG,
         )
 
-    target_dir = resolve_download_dir(destination_dir)
+    if staging_dir is not None and destination_dir is not None:
+        target_dir = Path(destination_dir)
+        target_dir.mkdir(parents=True, exist_ok=True)
+    else:
+        target_dir = resolve_download_dir(destination_dir)
     stem = _target_stem(track)
     final_path = target_dir / f"{stem}.{fmt}"
 
@@ -532,8 +601,14 @@ def download_audio(
                     skipped=True,
                 )
 
-        _cleanup_stale_part_files(target_dir, stem)
-        temp_stem = target_dir / f".{stem}.{os.getpid()}"
+        if staging_dir is None:
+            _cleanup_stale_part_files(target_dir, stem)
+            temp_stem = target_dir / f".{stem}.{os.getpid()}"
+        else:
+            staging_dir.mkdir(parents=True, exist_ok=True)
+            attempt_dir = Path(tempfile.mkdtemp(dir=staging_dir))
+            temp_stem = attempt_dir / "source"
+            final_path = staging_dir / final_path.name
 
         if video_id:
             resolved_id = video_id
@@ -545,6 +620,8 @@ def download_audio(
         if not resolved_id:
             return DownloadResult(ok=False, error=search_err or "Sin coincidencia en YouTube")
 
+        if on_resolved is not None:
+            on_resolved(resolved_id)
         url = f"https://www.youtube.com/watch?v={resolved_id}"
 
         result = _attempt_download(
@@ -560,6 +637,7 @@ def download_audio(
             embed_lyrics=embed_lyrics,
             mp4_lyrics_mode=mp4_lyrics_mode,
             no_ffmpeg=native_no_ffmpeg,
+            durable=staging_dir is not None,
         )
         if not result.ok and result.code == DOWNLOAD_PAUSED:
             # Reintentar con cookies reiniciaría la descarga: la pausa manda.
@@ -568,6 +646,8 @@ def download_audio(
         if not result.ok and _load_cookie_jar() is not None:
             # El primer error puede ser un límite anónimo; con sesión cambia el
             # conjunto de formatos disponibles y a veces resuelve.
+            if staging_dir is not None:
+                temp_stem = Path(tempfile.mkdtemp(dir=staging_dir)) / "source"
             retry = _attempt_download(
                 track, url, temp_stem, final_path, fmt,
                 use_cookies=True,
@@ -581,8 +661,9 @@ def download_audio(
                 embed_lyrics=embed_lyrics,
                 mp4_lyrics_mode=mp4_lyrics_mode,
                 no_ffmpeg=native_no_ffmpeg,
+                durable=staging_dir is not None,
             )
-            if retry.ok:
+            if retry.ok or retry.code == DOWNLOAD_PAUSED:
                 result = retry
 
         result.video_id = resolved_id
@@ -860,7 +941,11 @@ def _find_produced_file(temp_stem: Path) -> Optional[Path]:
     primero la coincidencia exacta y luego cualquier variante con la
     extensión de audio pedida.
     """
-    candidates = _list_produced_files(temp_stem)
+    candidates = [
+        path for path in _list_produced_files(temp_stem)
+        if path.name == f"{temp_stem.name}.temp"
+        or path.suffix.lower().lstrip(".") in AUDIO_BITRATES
+    ]
     if not candidates:
         return None
     audio_like = [

@@ -29,7 +29,7 @@ async def preload_apple_isrc_matches(service, tracks: Iterable[Track], destinati
             continue
         exact = exact_matches.get(track.isrc)
         if exact and exact.track_id:
-            service.search_cache[make_cache_key(track.name, track.artist, destination)] = exact
+            service.search_cache[make_cache_key(track.name, track.artist, destination, source=track)] = exact
     if exact_matches:
         service.save_search_cache()
 
@@ -42,7 +42,7 @@ async def scan_track_availability(
     log: Callable[[str], None] | None = None,
 ) -> SearchResult:
     """Return the cached or freshly searched availability result for a track."""
-    cache_key = make_cache_key(track.name, track.artist, destination)
+    cache_key = make_cache_key(track.name, track.artist, destination, source=track)
     local_duration_s = (
         track.duration_ms // 1000
         if getattr(track, "duration_ms", 0)
@@ -65,8 +65,9 @@ async def scan_track_availability(
                 log=log,
             )
         except Exception:
-            result = SearchResult(None, False)
-        service.search_cache[cache_key] = result
+            return SearchResult(None, False)
+        if result.track_id:
+            service.search_cache[cache_key] = result
 
     return result
 

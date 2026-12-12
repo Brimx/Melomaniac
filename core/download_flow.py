@@ -6,16 +6,162 @@ Coordinador de descargas compuesto por `AppState` (core/state.py).
 from __future__ import annotations
 
 import asyncio
+import errno
+import hashlib
 import logging
 import os
 import time
+import shutil
+from pathlib import Path
+from sqlite3 import Error as JournalError
 
 from core.config import ANDROID_AUDIO_FORMAT
 from core.i18n import t as translate
+from core.jobs import opaque_id, track_snapshot
 from core.models import Track, TransferState
-from core.platform import is_android
+from core.platform import get_storage_data_dir, is_android
 
 _LOG = logging.getLogger(__name__)
+
+
+def _file_digest(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _publish_exclusively(source: Path, target: Path) -> None:
+    try:
+        os.link(source, target)
+    except OSError as exc:
+        if exc.errno not in (errno.EACCES, errno.EPERM, errno.ENOSYS, errno.ENOTSUP, errno.EXDEV):
+            raise
+        if os.name == "nt":
+            os.rename(source, target)
+            return
+        if os.uname().sysname != "Linux":
+            raise
+        import ctypes
+
+        rename = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
+        if rename is None:
+            raise
+        # AT_FDCWD + RENAME_NOREPLACE permite publicar en FUSE sin enlace duro.
+        if rename(-100, os.fsencode(source), -100, os.fsencode(target), 1) != 0:
+            code = ctypes.get_errno()
+            raise OSError(code, os.strerror(code), str(target))
+
+
+def _run_durable_download(journal, job_id, track, target_dir, download, pause, cancel, **kwargs):
+    from engine.downloader import DOWNLOAD_PAUSED, DownloadResult
+
+    with journal.claim(job_id) as claimed:
+        if not claimed:
+            return DownloadResult(False, error="El trabajo sigue en uso", code=DOWNLOAD_PAUSED)
+        phase, saved = journal.get(job_id)
+        if phase == "confirmed":
+            return DownloadResult(True, path=saved["final_path"], skipped=True)
+        if phase == "cancelled":
+            return DownloadResult(False, error="Descarga cancelada")
+
+        staged_dir = target_dir / ".melomaniac-jobs" / job_id
+        if phase != "prepared":
+            if cancel.is_set():
+                journal.update(job_id, "cancelled")
+                shutil.rmtree(staged_dir, ignore_errors=True)
+                return DownloadResult(False, error="Descarga cancelada", code=DOWNLOAD_PAUSED)
+            if pause.is_set():
+                journal.update(job_id, "paused")
+                return DownloadResult(False, code=DOWNLOAD_PAUSED)
+
+            video_id = saved.get("video_id", "")
+            local = Path(track.source_path) if track.source_path else None
+            if (
+                phase == "pending" and not video_id and kwargs["skip_existing"]
+                and local is not None and local.is_file()
+                and local.suffix.lower() == f".{kwargs['audio_format']}"
+            ):
+                journal.update(job_id, "confirmed", final_path=str(local))
+                return DownloadResult(True, path=str(local), skipped=True)
+            attempt = int(saved.get("attempt", 0)) + 1
+            journal.update(job_id, "running", attempt=attempt)
+
+            def on_resolved(resolved_id):
+                nonlocal video_id
+                video_id = opaque_id(resolved_id)
+                if not video_id:
+                    raise ValueError("Identificador de vídeo inválido")
+                journal.update(job_id, "running", video_id=video_id)
+
+            class StopSignal:
+                def is_set(self):
+                    return pause.is_set() or cancel.is_set()
+
+            result = download(track, destination_dir=target_dir, staging_dir=staged_dir,
+                              video_id=video_id, pause_event=StopSignal(),
+                              on_resolved=on_resolved, **{
+                                  **kwargs, "skip_existing": kwargs["skip_existing"]
+                                  and phase == "pending" and not video_id,
+                              })
+            if cancel.is_set():
+                journal.update(job_id, "cancelled")
+                shutil.rmtree(staged_dir, ignore_errors=True)
+                return DownloadResult(False, code=DOWNLOAD_PAUSED)
+            if not result.ok:
+                if not video_id:
+                    journal.update(job_id, "failed", error="no_match")
+                    shutil.rmtree(staged_dir, ignore_errors=True)
+                    return result
+                journal.update(job_id, "paused", error="interrupted")
+                result.code = DOWNLOAD_PAUSED
+                return result
+            if result.skipped:
+                journal.update(job_id, "confirmed", final_path=result.path)
+                return result
+
+            staged = Path(result.path)
+            final = target_dir / staged.name
+            staged_digest = _file_digest(staged)
+            journal.update(job_id, "prepared", staged_name=staged.name,
+                           final_path=str(final), bytes=staged.stat().st_size,
+                           digest=staged_digest)
+        else:
+            staged = staged_dir / saved["staged_name"]
+            final = Path(saved["final_path"])
+            video_id = saved.get("video_id", "")
+            staged_digest = saved.get("digest", "")
+            if staged.is_file() and staged_digest and _file_digest(staged) != staged_digest:
+                return DownloadResult(False, error="El archivo preparado cambió",
+                                      code=DOWNLOAD_PAUSED)
+
+        collision = 0
+        if not staged.exists() and (
+            not staged_digest or not final.is_file() or _file_digest(final) != staged_digest
+        ):
+            return DownloadResult(False, error="No se encontró el archivo preparado",
+                                  code=DOWNLOAD_PAUSED)
+        while staged.exists():
+            try:
+                _publish_exclusively(staged, final)
+                break
+            except FileExistsError:
+                if staged.samefile(final):
+                    break
+                collision += 1
+                final = target_dir / f"{staged.stem} ({job_id[:8]}-{collision}){staged.suffix}"
+                journal.update(job_id, "prepared", final_path=str(final))
+        for suffix in (".lrc", ".jpg"):
+            sidecar = staged.with_suffix(suffix)
+            if sidecar.is_file():
+                try:
+                    _publish_exclusively(sidecar, final.with_suffix(suffix))
+                except FileExistsError:
+                    pass
+        journal.update(job_id, "confirmed", final_path=str(final))
+        shutil.rmtree(staged_dir, ignore_errors=True)
+        return DownloadResult(True, path=str(final), video_id=video_id)
 
 
 def build_lyrics_download_options() -> dict:
@@ -101,10 +247,29 @@ class DownloadRunner:
     def __init__(self, state) -> None:
         self._state = state
         self._active_session: dict | None = None
+        self._resume_task: asyncio.Task | None = None
         # Contexto de descarga por pista (formato, carpeta, playlist y
         # plataforma). Una sesión puede mezclar pistas de varias playlists, así
         # que reanudar y reintentar no pueden depender del contexto inicial.
         self._track_ctx: dict[int, dict] = {}
+
+    def restore(self, rows: list[tuple[str, str, dict]]) -> None:
+        if not rows or self._state._download_task is not None:
+            return
+        for job_id, _, payload in rows:
+            track = Track(**payload["track"])
+            ctx = payload["context"]
+            self._track_ctx[id(track)] = {**ctx, "job_id": job_id}
+            self._state._download_pending_tracks.append(track)
+            self._state.download_items.append({
+                "id": track.id, "title": f"{track.artist} — {track.name}",
+                "status": "paused", "percent": 0.0, "error": "",
+                "playlist_name": ctx["playlist_name"], "platform": ctx["platform"],
+                "format": ctx["format"], "path": "",
+            })
+        self._state.download_total = len(self._state._download_pending_tracks)
+        self._state.download_state = TransferState.DONE
+        self._state.download_paused = True
 
     def _resolve_fmt_and_dir(
         self,
@@ -122,7 +287,10 @@ class DownloadRunner:
             fmt = ANDROID_AUDIO_FORMAT
         if fmt not in AUDIO_BITRATES:
             fmt = DEFAULT_AUDIO_FORMAT
-        target_dir = resolve_download_dir(destination_dir or None)
+        target_dir = resolve_download_dir(destination_dir or None,
+                                          create=self._state.job_journal is None)
+        if self._state.job_journal is not None:
+            target_dir = target_dir.absolute()
         return fmt, target_dir
 
     def _enqueue_into_session(
@@ -142,6 +310,7 @@ class DownloadRunner:
             audio_format, destination_dir, playlist_name, platform
         )
         batch_futures: list[asyncio.Future] = []
+        new_jobs = []
         added_count = 0
         for t in tracks:
             tid = id(t)
@@ -157,7 +326,7 @@ class DownloadRunner:
                 # propagar al terminar.
                 batch_futures.append(existing_fut)
                 continue
-            if not pinned_video_id:
+            if not pinned_video_id and not session["recovering"].get(tid):
                 t_key = (
                     str(t.id or "").strip(),
                     str(t.name or "").strip().lower(),
@@ -188,6 +357,18 @@ class DownloadRunner:
                 "playlist_name": playlist_name,
                 "platform": platform,
             }
+            ctx = self._track_ctx[tid]
+            journal = self._state.job_journal
+            if journal is not None:
+                recovered_id = session["recovering"].get(tid)
+                if recovered_id:
+                    ctx["job_id"] = recovered_id
+                else:
+                    new_jobs.append((ctx, {
+                        "track": track_snapshot(t),
+                        "context": {**ctx, "destination_dir": str(target_dir.absolute())},
+                        "video_id": opaque_id(pinned_video_id),
+                    }))
             fut = loop.create_future()
             session["track_futures"][tid] = fut
             item = {
@@ -214,6 +395,15 @@ class DownloadRunner:
             batch_futures.append(fut)
             added_count += 1
 
+        if new_jobs:
+            contexts, payloads = zip(*new_jobs)
+            try:
+                job_ids = journal.create_many("download", list(payloads))
+            except (OSError, JournalError):
+                self._state._log("[ERROR] No se pudieron guardar las descargas en el diario.")
+            else:
+                for ctx, job_id in zip(contexts, job_ids):
+                    ctx["job_id"] = job_id
         if not is_initial and added_count > 0:
             self._state._log(
                 f"[INFO] Cola de descargas · +{added_count} pista(s) encolada(s) "
@@ -296,7 +486,13 @@ class DownloadRunner:
         self._state._download_cancel  = asyncio.Event()
         self._state._download_pause   = asyncio.Event()
         self._state.download_paused   = False
-        self._state._download_pending_tracks = []
+        recovering = {
+            id(track): self._ctx_for(track).get("job_id")
+            for track in self._state._download_pending_tracks
+        }
+        held_tracks = [track for track in self._state._download_pending_tracks
+                       if all(track is not queued for queued in selected)]
+        self._state._download_pending_tracks = held_tracks if self._state.job_journal else []
         self._state._download_resume_ctx = {
             "format": fmt,
             "destination_dir": str(destination_dir or ""),
@@ -316,6 +512,7 @@ class DownloadRunner:
             "pause": self._state._download_pause,
             "initial_fmt": fmt,
             "initial_target_dir": target_dir,
+            "recovering": recovering,
         }
         self._active_session = session
         batch_futures = self._enqueue_into_session(
@@ -523,14 +720,8 @@ class DownloadRunner:
         """
         if not self._state.download_paused:
             return None
-        pending = list(self._state._download_pending_tracks)
-        if not pending:
-            self._state.download_paused = False
-            self._state._log("[WARN] No hay pistas pendientes para reanudar")
-            self._state.notify()
-            return None
-        self._state._log(f"[INFO] Reanudando descargas · {len(pending)} pistas pendientes")
-        groups = self._group_by_ctx(pending)
+        if self._resume_task is not None and not self._resume_task.done():
+            return self._resume_task
 
         async def _resume_after_pause() -> None:
             # El task pausado puede seguir vivo unos instantes mientras las
@@ -546,6 +737,13 @@ class DownloadRunner:
                     pass
             self._state._download_task = None
             self._state.download_paused = False
+            pending = list(self._state._download_pending_tracks)
+            if not pending:
+                self._state._log("[WARN] No hay pistas pendientes para reanudar")
+                self._state.notify()
+                return
+            self._state._log(f"[INFO] Reanudando descargas · {len(pending)} pistas pendientes")
+            groups = self._group_by_ctx(pending)
             # Un grupo por carpeta y playlist: el primero abre la sesión y el
             # resto entra en caliente con su propio contexto.
             tasks = [
@@ -564,7 +762,8 @@ class DownloadRunner:
                 except Exception:
                     pass
 
-        return asyncio.create_task(_resume_after_pause())
+        self._resume_task = asyncio.create_task(_resume_after_pause())
+        return self._resume_task
 
     async def _run_downloads(
         self, selected: list[Track], *, audio_format: str = "", destination_dir: str = "",
@@ -684,6 +883,8 @@ class DownloadRunner:
         ) -> None:
             item = items[id(track)]
             fut = session["track_futures"].get(id(track))
+            journal = self._state.job_journal
+            job_id = self._track_ctx[id(track)].get("job_id", "")
 
             def _apply_progress(pct: float) -> None:
                 item["percent"] = pct
@@ -704,6 +905,12 @@ class DownloadRunner:
             try:
                 async with semaphore:
                     if cancel.is_set():
+                        if journal is not None and job_id:
+                            with journal.claim(job_id) as claimed:
+                                if claimed:
+                                    journal.update(job_id, "cancelled")
+                                    shutil.rmtree(job_target_dir / ".melomaniac-jobs" / job_id,
+                                                  ignore_errors=True)
                         item["status"] = "cancelled"
                         return
                     if pause.is_set():
@@ -733,7 +940,7 @@ class DownloadRunner:
                         except Exception:
                             pass
                     if (
-                        skip_existing
+                        journal is None and skip_existing
                         and not job_pinned_video_id
                         and track.source_path
                         and os.path.isfile(track.source_path)
@@ -763,18 +970,25 @@ class DownloadRunner:
                         self._state.download_current = f"{track.artist} — {track.name}"[:80]
                         self._state.notify()
                     try:
-                        result = await asyncio.to_thread(
-                            download_audio,
-                            track,
-                            destination_dir=job_target_dir,
-                            audio_format=job_fmt,
-                            progress_hook=_hook,
-                            artwork_fetcher=artwork_fetcher,
-                            skip_existing=skip_existing,
-                            pause_event=pause,
-                            video_id=job_pinned_video_id,
+                        options = {
+                            "audio_format": job_fmt, "progress_hook": _hook,
+                            "artwork_fetcher": artwork_fetcher, "skip_existing": skip_existing,
                             **lyrics_opts,
-                        )
+                        }
+                        if journal is not None:
+                            if not job_id:
+                                raise OSError("No se pudo guardar la descarga en el diario")
+                            if is_android() and get_storage_data_dir() is None:
+                                raise OSError("Falta almacenamiento durable para la descarga")
+                            result = await asyncio.to_thread(
+                                _run_durable_download, journal, job_id, track, job_target_dir,
+                                download_audio, pause, cancel, **options,
+                            )
+                        else:
+                            result = await asyncio.to_thread(
+                                download_audio, track, destination_dir=job_target_dir,
+                                pause_event=pause, video_id=job_pinned_video_id, **options,
+                            )
                     except Exception as exc:  # noqa: BLE001 - nunca debe tumbar la cola
                         result = None
                         error = str(exc)
@@ -783,10 +997,15 @@ class DownloadRunner:
 
                     from engine.downloader import DOWNLOAD_PAUSED as _PAUSED_CODE
 
-                    if result is not None and result.code == _PAUSED_CODE:
+                    if (result is not None and result.code == _PAUSED_CODE) or (
+                        result is None and journal is not None and job_id
+                    ):
                         async with lock:
+                            if cancel.is_set():
+                                item["status"] = "cancelled"
+                                return
                             item["status"] = "paused"
-                            item["error"] = "Pausada"
+                            item["error"] = error or "Pausada"
                             if track not in self._state._download_pending_tracks:
                                 self._state._download_pending_tracks.append(track)
                             self._state.download_progress += 1
@@ -863,6 +1082,8 @@ class DownloadRunner:
                     session["wake_event"].clear()
 
             cancelled = cancel.is_set()
+            if self._state.job_journal is not None and self._state._download_pending_tracks:
+                self._state.download_paused = True
             if pause.is_set():
                 finished = {
                     str(e.get("id")) for e in (*self._state.download_done, *self._state.download_skipped)

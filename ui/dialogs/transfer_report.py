@@ -128,6 +128,15 @@ class TransferReportDialog:
                 t("dialogs.transfer_report.open_playlist_btn"), PIcons.ARROW_SQUARE_OUT, self._on_open_playlist,
                 height=36,
             ))
+        phase = getattr(self.report, "recovery_phase", "")
+        if phase in ("pending", "running", "prepared"):
+            actions.append(_primary_btn(
+                t("dialogs.transfer_report.resume_job"), None, self._on_resume, height=36,
+            ))
+        elif phase in ("submitted", "review") and self.report.playlist_id:
+            actions.append(_primary_btn(
+                t("dialogs.transfer_report.verify_job"), None, self._on_resume, height=36,
+            ))
         actions.append(_primary_btn(t("dialogs.common.close"), None, self._on_close, height=36))
         # En compacto el cuerpo debe caber en la ventana: sin page= la
         # adaptación de app_dialog no se activa y un min_width fijo de 360 px
@@ -169,7 +178,11 @@ class TransferReportDialog:
             self._build_header(),
             self._build_stats(),
         ]
-        if self.report.status == "ERROR":
+        phase = getattr(self.report, "recovery_phase", "")
+        if phase:
+            key = "review_job" if self.report.verification_pending else "resume_job_hint"
+            controls.append(self._build_warning_banner(t(f"dialogs.transfer_report.{key}")))
+        elif self.report.status == "ERROR":
             controls.append(self._build_error_banner())
         missing = self.report.missing
         if missing:
@@ -192,7 +205,7 @@ class TransferReportDialog:
         self._refresh()
 
     def _show_search(self, issue: TransferIssue) -> None:
-        if not self.report.playlist_id:
+        if not self.report.playlist_id or getattr(self.report, "recovery_phase", ""):
             notify(
                 self.page,
                 t("dialogs.transfer_report.no_dest_playlist"),
@@ -394,6 +407,13 @@ class TransferReportDialog:
     def _build_issue_row(self, issue: TransferIssue) -> ft.Control:
         track = issue.track
         reason = issue.reason or t(f"dialogs.transfer_report.kind_reason_{issue.kind}")
+        search = dialog_action(
+            t("dialogs.recovery.search_btn"),
+            lambda _e: self._show_search(issue),
+            kind="primary",
+            icon=PIcons.MAGNIFYING_GLASS,
+        )
+        search.visible = not bool(getattr(self.report, "recovery_phase", ""))
         return ft.Container(
             content=ft.Row([
                 _status_icon(_KIND_ICON_STATUS[issue.kind]),
@@ -409,12 +429,7 @@ class TransferReportDialog:
                         max_lines=2, overflow=ft.TextOverflow.ELLIPSIS,
                     ),
                 ], spacing=SPACE_0, tight=True, expand=True),
-                dialog_action(
-                    t("dialogs.recovery.search_btn"),
-                    lambda _e, i=issue: self._show_search(i),
-                    kind="primary",
-                    icon=PIcons.MAGNIFYING_GLASS,
-                ),
+                search,
             ], spacing=SPACE_2, vertical_alignment=ft.CrossAxisAlignment.CENTER),
             padding=ft.Padding.symmetric(horizontal=6, vertical=4),
             border=ft.Border.only(bottom=ft.BorderSide(0.4, BORDER_ROW)),
@@ -447,7 +462,7 @@ class TransferReportDialog:
         try:
             self.state.remember_resolution(
                 issue.track.name, issue.track.artist,
-                self.report.destination, track.id, isrc=track.isrc,
+                self.report.destination, track.id, isrc=track.isrc, source=issue.track,
             )
         except Exception as exc:  # pylint: disable=broad-exception-caught
             self.state.log(t("dialogs.transfer_report.log_cache_failed", error=exc))
@@ -489,6 +504,14 @@ class TransferReportDialog:
         # del proyecto usa ft.UrlLauncher/page.launch_url y cae a webbrowser
         # solo en escritorio.
         open_external(self.page, url)
+
+    async def _on_resume(self, e) -> None:
+        self._on_close(e)
+        await self.state.resume_transfer(self.report.recovery_id)
+        if getattr(self.report, "recovery_phase", "") in ("submitted", "review"):
+            if self.state.last_report is not None:
+                self.report = self.state.last_report
+                self.show()
 
     def _on_close(self, _e=None) -> None:
         close_dialog(self.page, self._dlg)

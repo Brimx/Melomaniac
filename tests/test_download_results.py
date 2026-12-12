@@ -987,19 +987,25 @@ class Ola4AudioAndSettingsTest(unittest.TestCase):
                 ),
                 mock.patch.object(settings_store, "_CACHE", None),
             ):
-                settings_file.write_text(json.dumps({"fade_seconds": "2.0"}), encoding="utf-8")
+                def store(values):
+                    # En Windows dos archivos de igual tamaño pueden compartir
+                    # mtime. Esta prueba aísla el parseo de la caché de disco.
+                    settings_file.write_text(json.dumps(values), encoding="utf-8")
+                    settings_store._CACHE = None
+
+                store({"fade_seconds": "2.0"})
                 self.assertEqual(settings_store.get_fade_seconds(), 2)
 
-                settings_file.write_text(json.dumps({"fade_seconds": "1.6"}), encoding="utf-8")
+                store({"fade_seconds": "1.6"})
                 self.assertEqual(settings_store.get_fade_seconds(), 2)
 
-                settings_file.write_text(json.dumps({"fade_seconds": "nan"}), encoding="utf-8")
+                store({"fade_seconds": "nan"})
                 self.assertEqual(settings_store.get_fade_seconds(), 0)
 
-                settings_file.write_text(json.dumps({"fade_seconds": True}), encoding="utf-8")
+                store({"fade_seconds": True})
                 self.assertEqual(settings_store.get_fade_seconds(), 0)
 
-                settings_file.write_text(json.dumps({"download_format": "aac_invalid"}), encoding="utf-8")
+                store({"download_format": "aac_invalid"})
                 with self.assertLogs("services.settings_store", level="WARNING") as logs:
                     fmt = settings_store.get_download_format()
                 self.assertEqual(fmt, "mp3")

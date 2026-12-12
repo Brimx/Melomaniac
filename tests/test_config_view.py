@@ -331,19 +331,20 @@ class ConfigViewAsyncTests(unittest.IsolatedAsyncioTestCase):
         self._tmp.cleanup()
 
     async def test_remove_local_folder_requires_confirmation_and_isolates_rows(self) -> None:
-        settings_store.add_local_folder("/tmp/musica-uno")
+        folder = str(Path(self._tmp.name) / "musica-uno")
+        settings_store.add_local_folder(folder)
         view = ConfigView(_mock_page(1280))
         view.select_section("biblioteca", update=False)
 
         self.assertTrue(all(ctrl.is_isolated() for ctrl in view._local_folders_col.controls))
 
         with patch.object(view, "_ask_confirm", new=AsyncMock(return_value=False)) as ask_mock:
-            await view._remove_local_folder_async("/tmp/musica-uno")
+            await view._remove_local_folder_async(folder)
             ask_mock.assert_awaited_once()
-            self.assertEqual(settings_store.get_local_folders(), ["/tmp/musica-uno"])
+            self.assertEqual(settings_store.get_local_folders(), [folder])
 
         with patch.object(view, "_ask_confirm", new=AsyncMock(return_value=True)) as ask_mock:
-            await view._remove_local_folder_async("/tmp/musica-uno")
+            await view._remove_local_folder_async(folder)
             ask_mock.assert_awaited_once()
             self.assertEqual(settings_store.get_local_folders(), [])
 

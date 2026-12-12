@@ -140,7 +140,7 @@ class AppState:
     # Todas las opciones de fuente disponibles en la UI
     SOURCE_OPTIONS = CFG_SOURCE_OPTIONS
 
-    def __init__(self, service) -> None:
+    def __init__(self, service, *, job_journal=None) -> None:
         """
         Inicializa el estado global de la aplicación.
         
@@ -314,8 +314,29 @@ class AppState:
 
         self._listeners: list[Callable[[], None]] = []
         self._lazy_task: Optional[asyncio.Task]   = None
+        self.job_journal = job_journal
         self._transfer_runner = TransferRunner(self)
         self._download_runner = DownloadRunner(self)
+
+    async def load_recoverable_jobs(self) -> None:
+        """Publica trabajos interrumpidos sin iniciarlos automáticamente."""
+        from sqlite3 import Error as JournalError
+
+        if self.job_journal is None:
+            return
+        try:
+            downloads, transfers = await asyncio.gather(
+                asyncio.to_thread(self.job_journal.recoverable, "download"),
+                asyncio.to_thread(self.job_journal.recoverable, "transfer"),
+            )
+            self._download_runner.restore(downloads)
+            self._transfer_runner.restore(transfers)
+        except (OSError, JournalError, ValueError, TypeError, KeyError):
+            self._log("[WARN] No se pudo recuperar el diario de trabajos.")
+        self.notify()
+
+    async def resume_transfer(self, job_id: str) -> None:
+        await self._transfer_runner.transfer_playlist(recovery_id=job_id)
 
     # ══════════════════════════════════════════════════════════════════
     # PATRÓN OBSERVER
@@ -1052,12 +1073,16 @@ class AppState:
         return await self._transfer_runner.add_track_to_remote(platform, playlist_id, track_id)
 
     def remember_resolution(
-        self, name: str, artist: str, platform: str, track_id: str, *, isrc: str = ""
+        self, name: str, artist: str, platform: str, track_id: str, *, isrc: str = "",
+        source: Track | None = None,
     ) -> None:
         """Persiste en caché una resolución manual de alternativa."""
         self._transfer_runner.remember_resolution(
-            name, artist, platform, track_id, isrc=isrc
+            name, artist, platform, track_id, isrc=isrc, source=source
         )
+
+    async def append_remote_tracks(self, platform: str, playlist_id: str, tracks: list[Track]) -> int:
+        return await self._transfer_runner.append_remote_tracks(platform, playlist_id, tracks)
 
     async def create_remote_playlist(
         self, platform: str, title: str, track_ids: list[str], description: str = ""

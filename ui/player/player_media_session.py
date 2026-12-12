@@ -1,155 +1,312 @@
-"""ui/player/player_media_session.py — Puente MediaSession compuesto por PlayerBar.
-
-Publica metadatos y estado en los controles del sistema (notificación,
-pantalla de bloqueo, auriculares) vía la extensión ``flet_media_session`` y
-traduce las acciones del sistema a los mismos handlers que usan los botones
-de la barra. Activo en Android y en Windows (SMTC); en Linux es no-op porque
-MPRIS ya cubre los controles del sistema.
-"""
+"""Sincroniza el reproductor con la sesión multimedia de Android, Windows y macOS."""
 
 from __future__ import annotations
 
+import asyncio
+import base64
 import os
 import sys
-from typing import Any
+from pathlib import Path
+from urllib.request import url2pathname
 
 import flet_audio as fta
 
+from core.config import COVER_HTTP_TIMEOUT, COVER_MAX_BYTES
 from core.models import Track
+from core.platform import is_android
 from core.playback import PlayableTrack
+
+_TRANSITION_TIMEOUT_S = 20.0
+
+
+def _prepare_artwork(artwork: str, source: str, macos: bool) -> str:
+    if not artwork and source and os.path.isabs(source):
+        from engine.parsers import local_cover_data_uri
+
+        artwork = local_cover_data_uri(source)
+    if os.path.isabs(artwork):
+        artwork = Path(artwork).as_uri()
+    if artwork.startswith("data:image/"):
+        return artwork if len(artwork) <= COVER_MAX_BYTES * 4 // 3 else ""
+    if not artwork.startswith(("http://", "https://", "file://")):
+        return ""
+    if not macos:
+        return artwork
+
+    # NSImage recibe bytes locales para que la red no se ejecute en un callback del SO.
+    try:
+        if artwork.startswith("file://"):
+            with open(url2pathname(artwork.removeprefix("file://")), "rb") as file:
+                data = file.read(COVER_MAX_BYTES + 1)
+        else:
+            import requests
+
+            with requests.get(artwork, stream=True, timeout=COVER_HTTP_TIMEOUT) as response:
+                response.raise_for_status()
+                image = bytearray()
+                for chunk in response.iter_content(8192):
+                    image.extend(chunk)
+                    if len(image) > COVER_MAX_BYTES:
+                        return ""
+                data = image
+    except (OSError, ValueError):
+        return ""
+    if not data or len(data) > COVER_MAX_BYTES:
+        return ""
+    return "data:image/;base64," + base64.b64encode(data).decode("ascii")
 
 
 class MediaSessionController:
-    """Puente compuesto entre ``PlayerBar`` y la sesión multimedia del sistema."""
-
     def __init__(self, player) -> None:
         self._player = player
         self._control = None
         self._checked = False
-        self._activated = False
-
-    # ── ciclo de vida ─────────────────────────────────────────────────
+        self._active = False
+        self._closed = False
+        self._android = False
+        self._lock = asyncio.Lock()
+        self._track = None
+        self._generation = 0
+        self._metadata = None
+        self._artwork = ""
+        self._artwork_task = None
+        self._transition_task = None
+        self._failures = 0
 
     def attach(self) -> None:
-        """Crea el control puente la primera vez en Android/Windows; no-op en Linux."""
-        if self._checked:
+        if self._checked or self._closed:
             return
         self._checked = True
-        p = self._player
+        page = self._player._page_ref
+        if getattr(page, "web", False):
+            return
+        self._android = is_android(page)
         try:
-            from ui.mobile import is_android
+            if self._android:
+                from flet_media_session import MediaSession
 
-            if not is_android(p._page_ref) and sys.platform != "win32":
+                control = MediaSession(on_action=self._on_action)
+                page.overlay.append(control)
+                try:
+                    page.update()
+                except Exception:
+                    page.overlay.remove(control)
+                    raise
+            elif sys.platform == "win32":
+                from services.windows_media_session import WindowsMediaSession
+
+                control = WindowsMediaSession(self._dispatch_action)
+            elif sys.platform == "darwin":
+                from services.macos_media_session import MacOSMediaSession
+
+                control = MacOSMediaSession(self._dispatch_action)
+            else:
                 return
-        except Exception:  # noqa: BLE001
-            return
-        try:
-            from flet_media_session import MediaSession
-        except Exception as exc:  # noqa: BLE001
-            p._log(f"[MediaSession] Extensión no disponible: {exc}")
-            return
-        ctrl = MediaSession(on_action=self._on_action)
-        self._control = ctrl
-        overlay = getattr(p._page_ref, "overlay", None)
-        if isinstance(overlay, list):
-            overlay.append(ctrl)
-        try:
-            p._page_ref.update()
-        except Exception:  # noqa: BLE001
-            pass
+            self._control = control
+        except Exception as exc:
+            self._player._log(f"[MediaSession] Control no disponible: {type(exc).__name__}")
 
-    async def _sync(self, metadata: dict[str, Any] | None) -> None:
-        ctrl = self._control
-        if ctrl is None:
-            return
-        p = self._player
-        try:
-            if not self._activated:
-                await ctrl.activate()
-                self._activated = True
-            if metadata is not None:
-                await ctrl.set_metadata(**metadata)
-            await ctrl.set_playback_state(
-                playing=p._audio_state is fta.AudioState.PLAYING,
-                position_ms=int(p._position_ms or 0),
-            )
-        except Exception as exc:  # noqa: BLE001
-            p._log(f"[MediaSession] No se pudo sincronizar: {exc}")
-            self._control = None
-
-    def _schedule(self, metadata: dict[str, Any] | None = None) -> None:
-        if self._control is None:
-            return
-        try:
-            self._player._page_ref.run_task(self._sync, metadata)
-        except Exception:  # noqa: BLE001
-            pass
-
-    # ── notificaciones desde PlayerBar (mismo seam que MPRIS) ─────────
+    async def jobs(self, command: str) -> bool:
+        self.attach()
+        return bool(self._android and self._control and await self._control.jobs(command))
 
     def notify(self) -> None:
-        """Sincroniza estado/posición con la sesión del sistema."""
-        self.attach()
-        self._schedule(None)
+        if self._closed:
+            return
+        current = self._player.queue.current
+        if current is not None and current is not self._track:
+            self.notify_playing(current)
+        elif self._control is not None:
+            self._player._page_ref.run_task(self._sync)
+
+    def reconcile(self) -> None:
+        """Vuelve a intentar la conexión tras regresar a primer plano."""
+        self._failures = 0
+        self.notify()
+
+    def begin_transition(self) -> None:
+        """Conserva la sesión existente mientras se prepara la siguiente pista."""
+        if self._android and self._active and not self._closed and self._transition_task is None:
+            self._transition_task = self._player._page_ref.run_task(self._expire_transition)
+
+    def end_transition(self) -> None:
+        task, self._transition_task = self._transition_task, None
+        if task is not None:
+            task.cancel()
+
+    async def _expire_transition(self) -> None:
+        await asyncio.sleep(_TRANSITION_TIMEOUT_S)
+        self._transition_task = None
+        async with self._lock:
+            if (
+                self._active
+                and self._transition_task is None
+                and self._player._audio_state is not fta.AudioState.PLAYING
+            ):
+                await self._deactivate()
 
     def notify_playing(self, playable_or_track: PlayableTrack | Track) -> None:
-        """Publica los metadatos de la pista entrante y luego el estado."""
         self.attach()
-        if self._control is None:
+        if self._control is None or self._closed:
             return
-        p = self._player
-        if isinstance(playable_or_track, PlayableTrack):
-            track = playable_or_track.track
-            duration_ms = p._duration_ms or playable_or_track.duration_ms or track.duration_ms
-            source_url = playable_or_track.path
-        else:
-            track = playable_or_track
-            duration_ms = p._duration_ms or track.duration_ms
-            source_url = getattr(track, "source_path", "") or getattr(track, "source_url", "")
-        img_url = track.img_url or ""
-        if not img_url and source_url and os.path.isfile(source_url):
+        if playable_or_track is not self._track:
+            self._track = playable_or_track
+            self._generation += 1
+            self._failures = 0
+            self._artwork = ""
+            if self._artwork_task is not None:
+                self._artwork_task.cancel()
+            track = self._track_info()
+            source = (
+                playable_or_track.path
+                if isinstance(playable_or_track, PlayableTrack)
+                else track.source_path
+            )
+            artwork = track.img_url or ""
+            if artwork or source:
+                self._artwork_task = self._player._page_ref.run_task(
+                    self._load_artwork, self._generation, artwork, source or "",
+                )
+        self._player._page_ref.run_task(self._sync)
+
+    def _track_info(self) -> Track:
+        return self._track.track if isinstance(self._track, PlayableTrack) else self._track
+
+    async def _load_artwork(self, generation: int, artwork: str, source: str) -> None:
+        try:
+            prepared = await asyncio.to_thread(_prepare_artwork, artwork, source, sys.platform == "darwin")
+        except (OSError, ValueError):
+            return
+        if self._closed or generation != self._generation or not prepared:
+            return
+        self._artwork = prepared
+        self._player._page_ref.run_task(self._sync)
+
+    async def _deactivate(self) -> None:
+        self._active = False
+        self._metadata = None
+        try:
+            await self._control.deactivate()
+        except Exception as exc:
+            self._player._log(f"[MediaSession] Falló desactivar: {type(exc).__name__}")
+
+    async def _sync(self) -> None:
+        async with self._lock:
+            for _ in range(2):
+                if self._closed or self._failures >= 2:
+                    return
+                p = self._player
+                audio_state = p._audio_state
+                status = {
+                    fta.AudioState.PLAYING: "playing",
+                    fta.AudioState.PAUSED: "paused",
+                }.get(audio_state, "stopped")
+                if status != "playing" and self._transition_task is not None:
+                    if self._active:
+                        try:
+                            await self._control.set_playback_state(
+                                status="buffering", position_ms=int(p._position_ms or 0),
+                            )
+                        except Exception as exc:
+                            p._log(f"[MediaSession] Falló publicar la transición: {type(exc).__name__}")
+                    return
+                if status == "stopped":
+                    if self._active:
+                        await self._deactivate()
+                    return
+                if self._track is None:
+                    return
+                if not self._active and self._android and not getattr(p._page_ref, "app_visible", True):
+                    return
+                try:
+                    if not self._active:
+                        if not await self._control.activate():
+                            raise RuntimeError("No se activó la sesión")
+                        self._active = True
+                    if self._closed:
+                        return
+                    generation = self._generation
+                    track = self._track_info()
+                    duration = p._duration_ms or track.duration_ms or 0
+                    metadata = (generation, duration, self._artwork)
+                    if metadata != self._metadata:
+                        if not await self._control.set_metadata(
+                            title=track.name or "",
+                            artist=track.artist or "",
+                            album=track.album or "",
+                            artwork_url=self._artwork,
+                            duration_ms=int(duration),
+                        ):
+                            raise RuntimeError("No se publicaron los metadatos")
+                        self._metadata = metadata
+                    if (
+                        not self._closed
+                        and generation == self._generation
+                        and p._audio_state is audio_state
+                    ):
+                        if not await self._control.set_playback_state(
+                            status=status, position_ms=int(p._position_ms or 0),
+                        ):
+                            raise RuntimeError("No se publicó el estado")
+                    self._failures = 0
+                    return
+                except Exception as exc:
+                    self._failures += 1
+                    self._player._log(f"[MediaSession] Falló sincronizar: {type(exc).__name__}")
+                    await self._deactivate()
+
+    async def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        self.end_transition()
+        if self._artwork_task is not None:
+            self._artwork_task.cancel()
+        try:
+            await asyncio.wait_for(self._close_control(), timeout=5.0)
+        except TimeoutError:
+            self._player._log("[MediaSession] Tiempo de cierre agotado")
+
+    async def _close_control(self) -> None:
+        async with self._lock:
+            if self._control is None:
+                return
             try:
-                from engine.parsers import _extract_embedded_cover, _folder_cover
+                if self._active:
+                    await self._deactivate()
+            finally:
+                control, self._control = self._control, None
+                if self._android:
+                    page = self._player._page_ref
+                    if control in page.overlay:
+                        page.overlay.remove(control)
+                        try:
+                            page.update()
+                        except Exception as exc:
+                            self._player._log(
+                                f"[MediaSession] No se pudo desmontar: {type(exc).__name__}"
+                            )
 
-                folder = os.path.dirname(os.path.abspath(source_url))
-                img_url = _folder_cover(folder) or _extract_embedded_cover(source_url)
-            except Exception:  # noqa: BLE001
-                pass
-        # El plugin acepta URL http(s) o ruta absoluta local; el resto (p. ej.
-        # data URIs de portadas embebidas) se omite para no publicar basura.
-        artwork = img_url if img_url.startswith(("http://", "https://", "file://")) or os.path.isabs(img_url) else ""
-        self._schedule(
-            {
-                "title": track.name or "",
-                "artist": track.artist or "",
-                "album": track.album or "",
-                "artwork_url": artwork,
-                "duration_ms": int(duration_ms or 0),
-            }
-        )
+    def _on_action(self, event) -> None:
+        data = getattr(event, "data", None)
+        if isinstance(data, dict):
+            self._dispatch_action(data.get("action"), data.get("position_ms"))
 
-    # ── acciones desde el sistema ─────────────────────────────────────
-
-    def _on_action(self, e) -> None:
-        data = getattr(e, "data", None)
-        if not isinstance(data, dict):
+    def _dispatch_action(self, action: str, position_ms: int | None = None) -> None:
+        if self._closed or not self._active:
             return
         p = self._player
-        action = str(data.get("action") or "")
-        if action == "play":
-            if p._audio_state is not fta.AudioState.PLAYING:
-                p._on_play_pause_click()
-        elif action in ("pause", "stop"):
-            if p._audio_state is fta.AudioState.PLAYING:
-                p._on_play_pause_click()
-            if action == "stop":
-                p.seek_to(0)
+        playing = p._audio_state is fta.AudioState.PLAYING
+        if action == "play_pause" or (action == "play" and not playing) or (action == "pause" and playing):
+            p._on_play_pause_click()
+        elif action == "stop":
+            p._stop_playback()
         elif action == "seek_to":
             try:
-                pos = int(data.get("position_ms") or 0)
-            except (TypeError, ValueError):
+                position = int(position_ms)
+            except (ValueError, TypeError, OverflowError):
                 return
-            p.seek_to(pos)
+            p.seek_to(position)
         elif action == "skip_to_next":
             p._on_next_click()
         elif action == "skip_to_previous":

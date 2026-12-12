@@ -450,21 +450,30 @@ jobs:
 
   build-android:
     name: Build Android (arm64-v8a .apk)
+    permissions:
+      contents: read
     needs: [unit-tests]
     if: github.ref != 'refs/tags/v5.5.1' || (github.event_name == 'workflow_dispatch' && inputs.android_only)
     runs-on: ubuntu-latest
+    concurrency:
+      group: android-apk
+      cancel-in-progress: false
+    outputs:
+      stable: ${{ steps.apk.outputs.stable }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Determine Version
+        env:
+          DISPATCH_VERSION: ${{ inputs.version }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "VERSION=${{ github.event.inputs.version }}" >> $GITHUB_ENV
-          else
-            TAG="${GITHUB_REF_NAME#v}"
-            echo "VERSION=$TAG" >> $GITHUB_ENV
+          VERSION="${DISPATCH_VERSION:-${GITHUB_REF_NAME#v}}"
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][A-Za-z0-9.+-]+)?$ ]]; then
+            echo "::error::Versión Android inválida"
+            exit 1
           fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
 
       - name: Set up Python 3.14
         uses: actions/setup-python@v5
@@ -477,32 +486,34 @@ jobs:
           distribution: "temurin"
           java-version: "17"
 
+      - name: Set up Flutter 3.47.9
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.47.9"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Install Android build tools
+        run: sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
+
       - name: Install Flet CLI
         run: |
           python -m pip install --upgrade pip
           pip install flet==1.1.4 flet-cli==1.1.4 flet-audio==1.1.4
 
-      - name: Stage Android adaptive icon
+      - name: Test patched SpotAPI without curl
         run: |
-          mkdir -p assets
-          cp resources/icon.png assets/icon.png
-
-      - name: Prepare optional Android signing keystore
-        id: signing
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-        run: |
-          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ] && [ -n "${ANDROID_KEY_ALIAS:-}" ]; then
-            KEYSTORE_PATH="${RUNNER_TEMP}/melomaniac-release.jks"
-            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
-            echo "keystore_path=$KEYSTORE_PATH" >> "$GITHUB_OUTPUT"
-            echo "signed=true" >> "$GITHUB_OUTPUT"
-            echo "Android release keystore decoded for signing."
-          else
-            echo "signed=false" >> "$GITHUB_OUTPUT"
-            echo "aviso: secretos de firma Android no configurados; se compilará APK sin keystore de release."
-          fi
+          python scripts/build_android.py --wheel-dir "$RUNNER_TEMP/android-wheels"
+          python -m venv "$RUNNER_TEMP/android-tests"
+          PYTHON="$RUNNER_TEMP/android-tests/bin/python"
+          python -c 'import tomllib; from pathlib import Path; print(*(d for d in tomllib.loads(Path("pyproject.toml").read_text())["project"]["dependencies"] if not d.startswith(("spotapi==", "flet-auth-webview", "flet-media-session"))), sep="\n")' > "$RUNNER_TEMP/android-tests/requirements.txt"
+          "$PYTHON" -m pip install -r "$RUNNER_TEMP/android-tests/requirements.txt" "$RUNNER_TEMP"/android-wheels/*.whl
+          "$PYTHON" -m pip check
+          ANDROID_ROOT=/system "$PYTHON" -c 'from importlib.metadata import version; from importlib.util import find_spec; assert find_spec("curl_cffi") is None; assert version("spotapi") == "1.2.8+android.1"; from services.platforms import spotify; assert spotify.HAS_SPOTIFY, spotify._SPOTIFY_IMPORT_ERROR; import yt_dlp'
+          ANDROID_ROOT=/system "$PYTHON" -m unittest tests.test_spotify_android_transport tests.test_android_packaging
 
       - name: Verify AuthWebView event handlers
         run: |
@@ -513,41 +524,62 @@ jobs:
           python -c "import sys; sys.path.insert(0, 'extensions/flet_media_session'); from flet_media_session import MediaSession; from flet.controls.control_event import get_event_field_type; w = MediaSession(); get_event_field_type(w, 'on_action')"
 
       - name: Build Android APK (arm64-v8a)
+        id: apk
         env:
-          FLET_ANDROID_SIGNING_KEY_STORE: ${{ steps.signing.outputs.keystore_path }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           FLET_ANDROID_SIGNING_KEY_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           FLET_ANDROID_SIGNING_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           FLET_ANDROID_SIGNING_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_CERT_SHA256: ${{ vars.ANDROID_CERT_SHA256 }}
+          ANDROID_VERSION_CODE_FLOOR: ${{ vars.ANDROID_VERSION_CODE_FLOOR }}
+          DO_NOT_TRACK: "1"
         run: |
-          flet build apk \
-            --arch arm64-v8a \
-            --python-version 3.14 \
-            --build-version "${{ env.VERSION }}" \
-            --build-number "${{ github.run_number }}" \
-            --yes \
-            --log-format github
-
-      - name: Stage Android APK artifact
-        run: |
-          mkdir -p dist-release
-          APK_SRC=$(find build/apk -maxdepth 2 -type f -name '*arm64-v8a*.apk' | head -n 1 || true)
-          if [ -z "$APK_SRC" ]; then
-            APK_SRC=$(find build/apk -maxdepth 2 -type f -name '*.apk' | head -n 1 || true)
+          CODE=$(python -c 'from scripts.build_android import candidate_code; print(candidate_code())')
+          CHANNEL=test
+          ARGS=()
+          if [[ "${{ inputs.android_only }}" != "true" && -n "$ANDROID_KEYSTORE_BASE64" && -n "$ANDROID_CERT_SHA256" &&
+                -n "$FLET_ANDROID_SIGNING_KEY_STORE_PASSWORD" &&
+                -n "$FLET_ANDROID_SIGNING_KEY_PASSWORD" && -n "$FLET_ANDROID_SIGNING_KEY_ALIAS" &&
+                "$ANDROID_VERSION_CODE_FLOOR" =~ ^(0|[1-9][0-9]{0,9})$ ]]; then
+            if (( CODE <= ANDROID_VERSION_CODE_FLOOR )); then
+              echo "::error::versionCode $CODE debe superar $ANDROID_VERSION_CODE_FLOOR"
+              exit 1
+            fi
+            CHANNEL=stable
+            ARGS+=(--stable)
+            umask 077
+            export FLET_ANDROID_SIGNING_KEY_STORE="$(mktemp "$RUNNER_TEMP/melomaniac-keystore.XXXXXX")"
+            trap 'rm -f "$FLET_ANDROID_SIGNING_KEY_STORE"' EXIT
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$FLET_ANDROID_SIGNING_KEY_STORE"
+            unset ANDROID_KEYSTORE_BASE64
+          else
+            echo "::warning::Firma estable o piso de versionCode pendientes. El APK quedará como artefacto de pruebas."
           fi
-          if [ -z "$APK_SRC" ] || [ ! -f "$APK_SRC" ]; then
-            echo "error: no se encontró el APK compilado en build/apk" >&2
-            ls -la build/apk || true
-            exit 1
+          SUFFIX="-test"
+          if [[ "$CHANNEL" == stable ]]; then
+            SUFFIX=""
           fi
-          APK_DEST="dist-release/Melomaniac-v${{ env.VERSION }}-android-arm64.apk"
-          cp "$APK_SRC" "$APK_DEST"
-          ls -lh "$APK_DEST"
+          APK="dist-release/Melomaniac-v${VERSION}-android-arm64${SUFFIX}.apk"
+          python scripts/build_android.py --version "$VERSION" --version-code "$CODE" --output "$APK" "${ARGS[@]}"
+          echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
+          echo "path=$APK" >> "$GITHUB_OUTPUT"
+          if [[ "$CHANNEL" == stable ]]; then
+            echo "stable=true" >> "$GITHUB_OUTPUT"
+          fi
 
-      - name: Upload Android artifacts
+      - name: Record Android candidate separately from release assets
         uses: actions/upload-artifact@v4
         with:
-          name: android-binaries
-          path: dist-release/*-android-arm64.apk
+          name: android-candidate-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/android-candidate.json
+          if-no-files-found: error
+
+      - name: Upload Android artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-${{ steps.apk.outputs.channel }}
+          path: ${{ steps.apk.outputs.path }}
+          if-no-files-found: error
 
   publish-to-release:
     name: Upload Binaries to GitHub Release
@@ -601,10 +633,10 @@ jobs:
           path: dist-release
 
       - name: Download Android artifacts
-        if: ${{ !inputs.exclude_android && env.TARGET_TAG != 'v5.5.1' }}
+        if: ${{ !inputs.exclude_android && env.TARGET_TAG != 'v5.5.1' && needs.build-android.outputs.stable == 'true' }}
         uses: actions/download-artifact@v4
         with:
-          name: android-binaries
+          name: android-stable
           path: dist-release
 
       - name: Install zstd and minisign

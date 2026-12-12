@@ -1,6 +1,6 @@
 """
 ╔══════════════════════════════════════════════════════════════════════╗
-║                         Melomaniac v5.5.1                            ║
+║                         Melomaniac v5.6.0                            ║
 ║                 Transferencia Universal de Playlists                 ║
 ╚══════════════════════════════════════════════════════════════════════╝
 
@@ -53,6 +53,7 @@ import flet as ft
 
 from core import i18n
 from core.i18n import t
+from core.jobs import JobJournal
 from core.state import AppState
 from services.api_service import MusicApiService
 from services import settings_store
@@ -139,7 +140,7 @@ async def main(page: ft.Page) -> None:
         previniendo procesos huérfanos y fugas de memoria.
     """
     try:
-        ensure_config_dir()
+        config_dir = ensure_config_dir()
         load_runtime_env()
         i18n.set_language(settings_store.get_language())
         # ──────────────────────────────────────────────────────────────
@@ -231,7 +232,10 @@ async def main(page: ft.Page) -> None:
         # de breakers huérfanos (regla 1). Se crea State primero con service
         # temporal None y luego se inyecta el Service.
 
-        state   = AppState(service=None)  # type: ignore[arg-type]
+        state = AppState(
+            service=None,  # type: ignore[arg-type]
+            job_journal=JobJournal(config_dir / "jobs.sqlite3"),
+        )
         service = MusicApiService(state.cb)
         state.service = service
         ui           = PlaylistManagerUI(page, state)
@@ -273,6 +277,7 @@ async def main(page: ft.Page) -> None:
         ui.auth_manager       = auth_manager
         service.auth_manager  = auth_manager
         state.on_auth_failure = auth_manager.record_operation_failure
+        await state.load_recoverable_jobs()
 
         # Pila raíz: la app y, encima, la bienvenida (primera ejecución o
         # reabierta desde Config). Al cerrar se retira el overlay.
@@ -294,6 +299,11 @@ async def main(page: ft.Page) -> None:
             clip_behavior=ft.ClipBehavior.HARD_EDGE,
         )
         page.add(viewport_host)
+        background_jobs = None
+        if on_android and getattr(ui, "player_bar", None) is not None:
+            from ui.mobile.background_jobs import BackgroundJobs
+
+            background_jobs = BackgroundJobs(state, page, ui.player_bar.background_jobs)
 
         def show_onboarding() -> None:
             from ui.setup.onboarding import OnboardingView
@@ -395,6 +405,8 @@ async def main(page: ft.Page) -> None:
                 shutdown_event.set()
                 return
             _shutdown_once[0] = True
+            if background_jobs is not None:
+                await background_jobs.close()
             
             # Cancelar circuit breakers — evita tareas _auto_reset huérfanas
             # cuando se cierra durante un cooldown de rate-limit
@@ -416,7 +428,10 @@ async def main(page: ft.Page) -> None:
             try:
                 player_bar = getattr(app_inst, "player_bar", None)
                 if player_bar is not None and hasattr(player_bar, "release"):
-                    player_bar.release()
+                    try:
+                        await player_bar.close_media_session()
+                    finally:
+                        player_bar.release()
                 for svc in list(getattr(page, "services", []) or []):
                     rel = getattr(svc, "release", None)
                     if callable(rel):
@@ -509,14 +524,14 @@ async def main(page: ft.Page) -> None:
                 _t = _threading.Thread(target=_force_exit, daemon=True, name="force-exit")
                 _t.start()
 
-        def _on_close(_) -> None:
+        async def _on_close(_) -> None:
             """
             Callback ejecutado al cerrar la ventana.
             
             Inicia el proceso de limpieza profunda de forma asíncrona
             para garantizar liberación ordenada de recursos.
             """
-            asyncio.create_task(hard_cleanup(ui, state, auth_manager, service))
+            await hard_cleanup(ui, state, auth_manager, service)
 
         def _on_window_state(e) -> None:
             ev_type = getattr(e, "type", None) or getattr(e, "data", None)
@@ -525,11 +540,21 @@ async def main(page: ft.Page) -> None:
             if tb is not None and ev_name in ("maximize", "unmaximize", "restore"):
                 tb.sync_maximized(ev_name == "maximize")
 
-        if not on_android:
+        async def _on_lifecycle(event: ft.AppLifecycleStateChangeEvent) -> None:
+            if background_jobs is not None:
+                background_jobs.changed()
+            if event.state in (ft.AppLifecycleState.RESUME, ft.AppLifecycleState.SHOW):
+                player = getattr(ui, "player_bar", None)
+                if player is not None:
+                    player.reconcile_media_session()
+
+        if on_android:
+            page.on_app_lifecycle_state_change = _on_lifecycle
+        else:
             page.window.on_event = _on_window_state
             tb = getattr(ui, "_title_bar", None)
             if tb is not None:
-                tb._on_close_cb = lambda: _on_close(None)
+                tb._on_close_cb = lambda: page.run_task(_on_close, None)
         page.on_close = _on_close
         await shutdown_event.wait()
 

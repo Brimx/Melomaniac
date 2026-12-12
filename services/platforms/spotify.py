@@ -4,14 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
-import logging
 import os
 import random
 import sys
 import threading
 import time
 import types
-from typing import Optional
+from typing import Callable, Optional
 
 from engine.match import (
     _fuzzy_flags_elastic,
@@ -37,6 +36,7 @@ from engine.normalizer import (
 )
 from core.library_models import PlaylistSummary
 from services.platforms._common import (
+    missing_occurrences,
     GLOBAL_API_SEMAPHORE,
     _as_text,
     catalog_album_item,
@@ -161,85 +161,79 @@ if HAS_SPOTIFY:
     _install_spotapi_totp_fallback_cache()
 
 
-def _make_spotify_config() -> Any:
-    """Selecciona el transporte de spotapi para la plataforma."""
-    try:
-        from core.platform import is_android as _is_android_sp
-        use_requests = _is_android_sp()
-    except Exception:
-        use_requests = False
+def _make_spotify_config() -> Config:
+    """Selecciona el transporte de Spotify para la plataforma."""
+    from core.platform import is_android
 
-    if not use_requests:
+    if not is_android():
         return Config(logger=NoopLogger())
 
-    try:
-        from core.platform import ensure_android_ca_bundle
-        from spotapi.http.request import StdClient
+    from core.platform import ensure_android_ca_bundle
+    from spotapi.http.request import StdClient
 
-        ca_bundle = ensure_android_ca_bundle()
+    ca_bundle = ensure_android_ca_bundle()
 
-        class _AndroidRequestsClient(StdClient):
-            def __init__(self, auto_retries: int = 1, ca_path: str | None = None) -> None:
-                super().__init__(auto_retries=auto_retries)
-                self.impersonate = "chrome131"
-                self.on_auth_failure = None
-                self.fail_exception = None
-                self.timeout = CFG_SPOTIFY_HTTP_TIMEOUT
-                self._ca_bundle = ca_path
+    class _AndroidRequestsClient(StdClient):
+        def __init__(self, ca_path: str | None = None) -> None:
+            # Una excepción de transporte puede ocultar una mutación ya aplicada.
+            super().__init__()
+            self.impersonate = "chrome131"
+            self.on_auth_failure = None
+            self.fail_exception = None
+            self.timeout = CFG_SPOTIFY_HTTP_TIMEOUT
+            self._ca_bundle = ca_path
 
-            @property
-            def cookies(self):
-                return self._client.cookies
+        @property
+        def cookies(self):
+            return self._client.cookies
 
-            @property
-            def headers(self):
-                return self._client.headers
+        @property
+        def headers(self):
+            return self._client.headers
 
-            def close(self) -> None:
-                self._client.close()
+        def close(self) -> None:
+            self._client.close()
 
-            def build_request(self, method: str, url: str | bytes, **kwargs):
-                kwargs.pop("danger", None)
-                kwargs.setdefault("timeout", self.timeout)
-                from core.platform import is_ephemeral_ca_path
+        def build_request(self, method: str, url: str | bytes, **kwargs):
+            kwargs.pop("danger", None)
+            kwargs.setdefault("timeout", self.timeout)
+            if method.upper() not in {"GET", "HEAD", "OPTIONS"}:
+                kwargs["allow_redirects"] = False
+            from core.platform import is_ephemeral_ca_path
 
-                if (
-                    not self._ca_bundle
-                    or not os.path.exists(self._ca_bundle)
-                    or is_ephemeral_ca_path(self._ca_bundle)
-                ):
-                    self._ca_bundle = ensure_android_ca_bundle()
-                if self._ca_bundle and os.path.exists(self._ca_bundle):
-                    kwargs.setdefault("verify", self._ca_bundle)
-                return super().build_request(method, url, **kwargs)
+            if (
+                not self._ca_bundle
+                or not os.path.exists(self._ca_bundle)
+                or is_ephemeral_ca_path(self._ca_bundle)
+            ):
+                self._ca_bundle = ensure_android_ca_bundle()
+            if self._ca_bundle and os.path.exists(self._ca_bundle):
+                kwargs.setdefault("verify", self._ca_bundle)
+            return super().build_request(method, url, **kwargs)
 
-            def request(self, method: str, url: str | bytes, *, authenticate: bool = False, danger: bool = False, **kwargs):
+        def request(self, method: str, url: str | bytes, *, authenticate: bool = False, danger: bool = False, **kwargs):
+            res = super().request(method, url, authenticate=authenticate, **kwargs)
+            if authenticate and res.status_code == 401 and self.on_auth_failure and self.on_auth_failure(res):
                 res = super().request(method, url, authenticate=authenticate, **kwargs)
-                if authenticate and res.fail and self.on_auth_failure and self.on_auth_failure(res):
-                    res = super().request(method, url, authenticate=authenticate, **kwargs)
-                if danger and res.fail and self.fail_exception:
-                    raise self.fail_exception(str(res.response))
-                return res
+            if method.upper() not in ("GET", "HEAD") and 300 <= res.status_code < 400:
+                raise RuntimeError("Spotify redirigió una escritura sin confirmarla")
+            if danger and res.fail and self.fail_exception:
+                raise self.fail_exception(str(res.response))
+            return res
 
-            def get(self, url: str | bytes, *, authenticate: bool = False, danger: bool = True, **kwargs):
-                return self.request("GET", url, authenticate=authenticate, danger=danger, **kwargs)
+        def get(self, url: str | bytes, *, authenticate: bool = False, danger: bool = True, **kwargs):
+            return self.request("GET", url, authenticate=authenticate, danger=danger, **kwargs)
 
-            def post(self, url: str | bytes, *, authenticate: bool = False, danger: bool = False, **kwargs):
-                return self.request("POST", url, authenticate=authenticate, danger=danger, **kwargs)
+        def post(self, url: str | bytes, *, authenticate: bool = False, danger: bool = False, **kwargs):
+            return self.request("POST", url, authenticate=authenticate, danger=danger, **kwargs)
 
-            def put(self, url: str | bytes, *, authenticate: bool = False, danger: bool = False, **kwargs):
-                return self.request("PUT", url, authenticate=authenticate, danger=danger, **kwargs)
+        def put(self, url: str | bytes, *, authenticate: bool = False, danger: bool = False, **kwargs):
+            return self.request("PUT", url, authenticate=authenticate, danger=danger, **kwargs)
 
-            def delete(self, url: str | bytes, *, authenticate: bool = False, danger: bool = False, **kwargs):
-                return self.request("DELETE", url, authenticate=authenticate, danger=danger, **kwargs)
+        def delete(self, url: str | bytes, *, authenticate: bool = False, danger: bool = False, **kwargs):
+            return self.request("DELETE", url, authenticate=authenticate, danger=danger, **kwargs)
 
-        return Config(logger=NoopLogger(), client=_AndroidRequestsClient(auto_retries=1, ca_path=ca_bundle))
-    except Exception as exc:
-        logging.getLogger(__name__).warning(
-            "Spotify Android: fallback al transporte predeterminado curl_cffi (%s)",
-            type(exc).__name__,
-        )
-        return Config(logger=NoopLogger())
+    return Config(logger=NoopLogger(), client=_AndroidRequestsClient(ca_path=ca_bundle))
 
 
 def _format_spotify_exc(exc: Exception) -> str:
@@ -430,9 +424,13 @@ class SpotifyClient:
                     genre=genre_sp,
                 ))
             offset += len(items)
-            if offset >= total or not items:
+            if offset >= total:
                 break
+            if not items:
+                raise RuntimeError("Spotify devolvió una página incompleta")
             d = fetch_page(offset)
+            if d.get("content", {}).get("totalCount") != total:
+                raise RuntimeError("La playlist de Spotify cambió durante la lectura")
             if cb:
                 cb(len(tracks), total, name)
         return PlaylistMeta(name=name, description=description), tracks
@@ -1111,7 +1109,8 @@ class SpotifyClient:
                 raise RateLimitError("Spotify", 60) from exc
             raise
 
-    def _sp_create(self, title: str, ids: list[str], description: str = "") -> tuple[bool, str, int, list[str]]:
+    def _sp_create(self, title: str, ids: list[str], description: str = "", *,
+                   on_created: Callable[[str], None] | None = None) -> tuple[bool, str, int, list[str]]:
         # SpotAPI (PrivatePlaylist.create_playlist) solo acepta título:
         # la descripción se ignora y se documenta con un warn en el log
         # del caller. Requeriría migrar a la Web API oficial con OAuth
@@ -1131,30 +1130,36 @@ class SpotifyClient:
             pl_id = normalize_playlist_id("Spotify", pl.create_playlist(title))
             if not pl_id:
                 return False, "Spotify no devolvió un ID de playlist válido", 0, []
-            # SpotAPI no asigna playlist_id al crear; sin set_playlist, un
-            # Song(pl).add_songs_to_playlist() revienta con
-            # ValueError("Playlist not set") y mata la transferencia entera.
-            pl.set_playlist(pl_id)
         except Exception as exc:  # pylint: disable=broad-exception-caught
             self.auth_error = str(exc)
             if self._sp_is_rate_limited(exc):
                 raise RateLimitError("Spotify", 60) from exc
             raise
         try:
-            rejected = self._sp_add_tracks(pl, ids)
+            if on_created:
+                on_created(pl_id)
+            pl.set_playlist(pl_id)
+            self._sp_add_tracks(pl, ids)
         except Exception as exc:  # pylint: disable=broad-exception-caught
             # La playlist ya existe aunque un lote posterior falle: adjunta el
             # contexto para enlazarla y reportar qué pistas quedaron pendientes.
             try:
                 confirmed = list(getattr(exc, "confirmed_ids", []))
-                confirmed_set = set(confirmed)
                 setattr(exc, "playlist_id", pl_id)
                 setattr(exc, "confirmed_ids", confirmed)
-                setattr(exc, "pending_ids", [i for i in ids if i not in confirmed_set])
+                setattr(exc, "pending_ids", missing_occurrences(ids, confirmed))
             except Exception:
                 pass
             raise
-        return True, pl_id, len(ids) - len(rejected), rejected
+        # Un POST aceptado puede contener errores parciales de GraphQL.
+        try:
+            _, tracks = self._sync_fetch_spotify(pl_id, None)
+            observed = [track.id for track in tracks]
+        except Exception:
+            return True, pl_id, -1, []
+        if observed != ids:
+            return True, pl_id, -1, []
+        return True, pl_id, len(ids), []
 
     @staticmethod
     def _sp_is_rate_limited(exc: BaseException) -> bool:
@@ -1201,8 +1206,7 @@ class SpotifyClient:
         Añade las canciones a la playlist por lotes de SPOTIFY_ADD_CHUNK.
 
         Fraccionar imita al cliente web: evita que una ráfaga de cientos de
-        tracks sea rechazada o rate-limiteada, y aísla un ID problemático
-        para que no tumbe la transferencia completa.
+        tracks sea rechazada. Una respuesta ambigua detiene los lotes.
 
         Args:
             pl: PrivatePlaylist con playlist_id ya asignado.
@@ -1217,34 +1221,25 @@ class SpotifyClient:
             return []
         if song is None:
             song = Song(pl)
-        rejected: list[str] = []
         confirmed: list[str] = []
         starts = list(range(0, len(ids), SPOTIFY_ADD_CHUNK))
         for index, start in enumerate(starts):
             chunk = ids[start:start + SPOTIFY_ADD_CHUNK]
-            wait = 1.5
-            for attempt in range(4):
-                try:
-                    song.add_songs_to_playlist(chunk)
-                    confirmed.extend(chunk)
-                    break
-                except Exception as exc:  # pylint: disable=broad-exception-caught
-                    rl = SpotifyClient._sp_is_rate_limited(exc)
-                    if attempt >= 3:
-                        if rl:
-                            rl_exc = RateLimitError("Spotify", 60)
-                            setattr(rl_exc, "confirmed_ids", list(confirmed))
-                            raise rl_exc from exc
-                        rejected.extend(chunk)
-                        break
-                    time.sleep(wait)
-                    wait *= 2
-                    if rl:
-                        wait = max(wait, 3.0)
+            try:
+                song.add_songs_to_playlist(chunk)
+                confirmed.extend(chunk)
+            except Exception as exc:
+                # Una respuesta perdida no demuestra que el servidor descartó el lote.
+                if SpotifyClient._sp_is_rate_limited(exc):
+                    limited = RateLimitError("Spotify", 60)
+                    limited.confirmed_ids = list(confirmed)
+                    raise limited from exc
+                exc.confirmed_ids = list(confirmed)
+                raise
             # Solo espacia lotes consecutivos; no penaliza una inserción suelta.
             if index < len(starts) - 1:
                 time.sleep(random.uniform(0.4, 0.8))
-        return rejected
+        return []
 
     # Interfaz uniforme para MusicApiService
     init = init_spotify

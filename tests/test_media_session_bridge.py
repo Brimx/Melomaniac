@@ -1,204 +1,298 @@
-"""tests/test_media_session_bridge.py — Puente MediaSession (Android) del reproductor."""
+"""Integración del reproductor con el mando multimedia del sistema."""
 
 from __future__ import annotations
 
 import asyncio
-import os
 import sys
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import mock
 
 import flet_audio as fta
 
 from core.models import Track
+from core.playback import build_stream_playable_track
 from ui.player.player_media_session import MediaSessionController
 
 
 class _FakeMediaSession:
-    instances: list["_FakeMediaSession"] = []
-
     def __init__(self, on_action=None):
         self.on_action = on_action
-        self.calls: list[tuple] = []
-        _FakeMediaSession.instances.append(self)
+        self.calls = []
+        self.fail_activate = 0
+        self.disconnect = False
 
     async def activate(self) -> bool:
         self.calls.append(("activate",))
+        if self.fail_activate:
+            self.fail_activate -= 1
+            return False
         return True
 
     async def deactivate(self) -> bool:
         self.calls.append(("deactivate",))
+        if self.disconnect:
+            raise ConnectionError
         return True
 
     async def set_metadata(self, **kwargs) -> bool:
-        self.calls.append(("set_metadata", kwargs))
+        self.calls.append(("metadata", kwargs))
         return True
 
     async def set_playback_state(self, **kwargs) -> bool:
-        self.calls.append(("set_playback_state", kwargs))
+        self.calls.append(("state", kwargs))
         return True
 
 
 class _FakePage:
-    def __init__(self) -> None:
-        self.overlay: list = []
+    def __init__(self, platform="android") -> None:
+        self.platform = platform
+        self.overlay = []
+        self.services = []
+        self.tasks = []
+        self.app_visible = True
+        self.disconnected = False
 
     def update(self) -> None:
-        pass
+        if self.disconnected:
+            raise ConnectionError
 
     def run_task(self, fn, *args):
-        asyncio.run(fn(*args))
+        task = asyncio.create_task(fn(*args))
+        self.tasks.append(task)
+        return task
 
-
-class _FakeQueue:
-    current = None
+    async def flush(self):
+        while self.tasks:
+            tasks, self.tasks = self.tasks, []
+            results = await asyncio.gather(*tasks, return_exceptions=True)
+            for result in results:
+                if isinstance(result, Exception):
+                    raise result
 
 
 class _FakePlayer:
     def __init__(self, page) -> None:
         self._page_ref = page
-        self.queue = _FakeQueue()
+        self.queue = SimpleNamespace(current=None)
         self._audio_state = fta.AudioState.PLAYING
         self._position_ms = 12_000
         self._duration_ms = 210_000
-        self.play_pause_calls = 0
-        self.next_calls = 0
-        self.prev_calls = 0
-        self.seek_calls: list[int] = []
+        self.actions = []
 
     def _log(self, _msg: str) -> None:
         pass
 
-    def _on_play_pause_click(self, _e=None) -> None:
-        self.play_pause_calls += 1
+    def _on_play_pause_click(self) -> None:
+        self.actions.append("toggle")
         self._audio_state = (
             fta.AudioState.PAUSED
             if self._audio_state is fta.AudioState.PLAYING
             else fta.AudioState.PLAYING
         )
 
-    def _on_next_click(self, _e=None) -> None:
-        self.next_calls += 1
+    def _on_next_click(self) -> None:
+        self.actions.append("next")
 
-    def _on_prev_click(self, _e=None) -> None:
-        self.prev_calls += 1
+    def _on_prev_click(self) -> None:
+        self.actions.append("prev")
+
+    def _stop_playback(self) -> None:
+        self.actions.append("stop")
+        self._audio_state = fta.AudioState.STOPPED
 
     def seek_to(self, target_ms: int) -> None:
-        self.seek_calls.append(int(target_ms))
+        self.actions.append(("seek", target_ms))
 
 
-class MediaSessionBridgeTests(unittest.TestCase):
+def _track(title, artwork=""):
+    return Track(
+        id=title, name=title, artist="Lush", album="Lush",
+        duration="3:30", img_url=artwork, platform="Spotify", duration_ms=210_000,
+    )
+
+
+class MediaSessionBridgeTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
-        _FakeMediaSession.instances.clear()
-        self._fake_mod = SimpleNamespace(MediaSession=_FakeMediaSession)
+        self.page = _FakePage()
+        self.player = _FakePlayer(self.page)
+        self.controller = MediaSessionController(self.player)
+        patch = mock.patch.dict(sys.modules, {
+            "flet_media_session": SimpleNamespace(MediaSession=_FakeMediaSession),
+        })
+        patch.start()
+        self.addCleanup(patch.stop)
 
-    def _controller(self, player) -> MediaSessionController:
-        return MediaSessionController(player)
+    async def test_android_syncs_latest_metadata_and_activates_once(self):
+        self.controller.notify_playing(_track("Old", "https://example.com/old.png"))
+        self.controller.notify_playing(_track("De-Luxe", "https://example.com/cover.jpg"))
+        await self.page.flush()
 
-    def test_android_attaches_and_syncs_metadata_and_state(self) -> None:
-        page = _FakePage()
-        player = _FakePlayer(page)
-        track = Track(
-            id="t1", name="De-Luxe", artist="Lush", album="Lush",
-            duration="3:30", img_url="https://example.com/cover.jpg",
-            platform="Spotify", duration_ms=210_000,
-        )
+        session, = self.page.overlay
+        self.assertEqual(session.calls.count(("activate",)), 1)
+        metadata = [data for name, *args in session.calls for data in args if name == "metadata"]
+        self.assertTrue(metadata)
+        self.assertTrue(all(item["title"] == "De-Luxe" for item in metadata))
+        self.assertEqual(metadata[-1]["artwork_url"], "https://example.com/cover.jpg")
+        self.assertEqual(metadata[-1]["duration_ms"], 210_000)
+        self.assertEqual(session.calls[-1], ("state", {"status": "playing", "position_ms": 12_000}))
+        await self.controller.close()
+        self.assertEqual(self.page.overlay, [])
+        self.assertEqual(session.calls[-1], ("deactivate",))
+
+    async def test_android_requires_visible_activity_for_activation(self):
+        self.page.app_visible = False
+        track = _track("De-Luxe")
+        self.player.queue.current = track
+        self.controller.notify()
+        await self.page.flush()
+        session, = self.page.overlay
+        self.assertEqual(session.calls, [])
+        self.page.app_visible = True
+        self.controller.reconcile()
+        await self.page.flush()
+        self.assertEqual(session.calls[0], ("activate",))
+        await self.controller.close()
+
+    async def test_android_preserves_session_between_two_tracks_when_hidden(self):
+        from services import settings_store
+        from ui.player.player_bar import PlayerBar
+
         with (
-            mock.patch.dict(sys.modules, {"flet_media_session": self._fake_mod}),
-            mock.patch.dict(os.environ, {"FLET_APP_STORAGE_DATA": "/tmp/app-data"}),
+            TemporaryDirectory() as temp,
+            mock.patch.object(settings_store, "SETTINGS_JSON", Path(temp) / "settings.json"),
+            mock.patch.object(settings_store, "ensure_config_dir"),
+            mock.patch.object(settings_store, "_CACHE", None),
         ):
-            ctrl = self._controller(player)
-            ctrl.notify_playing(track)
+            bar = PlayerBar(self.page)
+            bar._schedule_audio = mock.Mock()
+            bar._ensure_ticker = mock.Mock()
+            bar._schedule_stream_prefetch = mock.Mock()
+            path = Path(temp) / "first.wav"
+            path.write_bytes(b"RIFF")
+            first = _track("First")
+            first.source_path = str(path)
+            second = _track("Second")
+            release_resolver = asyncio.Event()
 
-        self.assertEqual(len(page.overlay), 1)
-        self.assertEqual(len(_FakeMediaSession.instances), 1)
-        calls = _FakeMediaSession.instances[0].calls
-        self.assertEqual(calls[0], ("activate",))
-        kind, meta = calls[1]
-        self.assertEqual(kind, "set_metadata")
-        self.assertEqual(meta["title"], "De-Luxe")
-        self.assertEqual(meta["artist"], "Lush")
-        self.assertEqual(meta["artwork_url"], "https://example.com/cover.jpg")
-        self.assertEqual(meta["duration_ms"], 210_000)
-        kind, state = calls[2]
-        self.assertEqual(kind, "set_playback_state")
-        self.assertTrue(state["playing"])
-        self.assertEqual(state["position_ms"], 12_000)
+            async def refresh(item, _sequence, **_kwargs):
+                await release_resolver.wait()
+                bar.queue.tracks[bar.queue._find_track_index(item)] = build_stream_playable_track(
+                    "https://example.com/second.m4a", item.track,
+                )
+                bar._load_and_play_current()
 
-    def test_system_actions_dispatch_to_player(self) -> None:
-        page = _FakePage()
-        player = _FakePlayer(page)
-        with (
-            mock.patch.dict(sys.modules, {"flet_media_session": self._fake_mod}),
-            mock.patch.dict(os.environ, {"FLET_APP_STORAGE_DATA": "/tmp/app-data"}),
+            bar._refresh_stream_and_play = refresh
+            try:
+                self.assertEqual(bar.play_tracks([first, second], include_remote=True), 2)
+                await self.page.flush()
+                session, = self.page.overlay
+                self.assertEqual(session.calls.count(("activate",)), 1)
+                self.page.app_visible = False
+                bar._on_state_change(SimpleNamespace(control=None, state=fta.AudioState.COMPLETED))
+                await asyncio.sleep(0)
+                self.assertNotIn(("deactivate",), session.calls)
+                self.assertEqual(session.calls[-1][1]["status"], "buffering")
+
+                release_resolver.set()
+                await asyncio.sleep(0)
+                await self.page.flush()
+                self.assertEqual(session.calls.count(("activate",)), 1)
+                self.assertNotIn(("deactivate",), session.calls)
+                titles = [call[1]["title"] for call in session.calls if call[0] == "metadata"]
+                self.assertEqual(list(dict.fromkeys(titles)), ["First", "Second"])
+                self.assertEqual(session.calls[-1][1]["status"], "playing")
+
+                bar._on_state_change(SimpleNamespace(control=None, state=fta.AudioState.COMPLETED))
+                await self.page.flush()
+                self.assertEqual(session.calls[-1], ("deactivate",))
+            finally:
+                await bar.close_media_session()
+                bar.release()
+
+    async def test_android_deactivates_when_transition_times_out(self):
+        self.controller.notify_playing(_track("De-Luxe"))
+        await self.page.flush()
+        session, = self.page.overlay
+        self.page.app_visible = False
+        self.player._audio_state = fta.AudioState.STOPPED
+        with mock.patch("ui.player.player_media_session._TRANSITION_TIMEOUT_S", 0):
+            self.controller.begin_transition()
+            self.controller.notify()
+            await self.page.flush()
+        self.assertEqual(session.calls[-1], ("deactivate",))
+        await self.controller.close()
+
+    async def test_commands_and_stop_share_the_player_handlers(self):
+        self.controller.notify_playing(_track("De-Luxe"))
+        await self.page.flush()
+        session, = self.page.overlay
+        for action in ("pause", "play", "play", "skip_to_next", "skip_to_previous"):
+            session.on_action(SimpleNamespace(data={"action": action}))
+        session.on_action(SimpleNamespace(data={"action": "seek_to", "position_ms": 5000}))
+        session.on_action(SimpleNamespace(data={"action": "seek_to"}))
+        session.on_action(SimpleNamespace(data={"action": "stop"}))
+        self.controller.notify()
+        await self.page.flush()
+
+        self.assertEqual(self.player.actions, ["toggle", "toggle", "next", "prev", ("seek", 5000), "stop"])
+        self.assertEqual(session.calls[-1], ("deactivate",))
+        session.on_action(SimpleNamespace(data={"action": "play"}))
+        self.assertEqual(self.player.actions[-1], "stop")
+        await self.controller.close()
+
+    async def test_retries_once_and_cleans_up_even_on_disconnect(self):
+        self.controller.attach()
+        session, = self.page.overlay
+        session.fail_activate = 4
+        self.controller.notify_playing(_track("Broken"))
+        await self.page.flush()
+        self.controller.notify()
+        await self.page.flush()
+        self.assertEqual(session.calls.count(("activate",)), 2)
+
+        session.fail_activate = 0
+        self.controller.notify_playing(_track("New"))
+        await self.page.flush()
+        self.assertEqual(session.calls.count(("activate",)), 3)
+
+        session.disconnect = self.page.disconnected = True
+        await self.controller.close()
+        self.assertEqual(self.page.overlay, [])
+        self.assertEqual(session.calls[-1], ("deactivate",))
+
+    async def test_linux_uses_only_mpris(self):
+        self.page.platform = "linux"
+        with mock.patch("ui.player.player_media_session.is_android", return_value=False):
+            with mock.patch.object(sys, "platform", "linux"):
+                self.controller.notify_playing(_track("De-Luxe"))
+        self.assertEqual(self.page.overlay, [])
+        self.assertIsNone(self.controller._control)
+
+    async def test_desktop_native_adapters_do_not_mount_flutter_extension(self):
+        for platform, service, cls in (
+            ("win32", "windows_media_session", "WindowsMediaSession"),
+            ("darwin", "macos_media_session", "MacOSMediaSession"),
         ):
-            ctrl = self._controller(player)
-            ctrl.attach()
-            handler = _FakeMediaSession.instances[0].on_action
-            self.assertIsNotNone(handler)
+            with self.subTest(platform=platform):
+                page = _FakePage(platform)
+                controller = MediaSessionController(_FakePlayer(page))
+                native = SimpleNamespace(**{cls: _FakeMediaSession})
+                with (
+                    mock.patch("ui.player.player_media_session.is_android", return_value=False),
+                    mock.patch.object(sys, "platform", platform),
+                    mock.patch.dict(sys.modules, {f"services.{service}": native}),
+                ):
+                    controller.notify_playing(_track("De-Luxe"))
+                    await page.flush()
+                self.assertEqual(page.overlay, [])
+                self.assertEqual(controller._control.calls[0], ("activate",))
+                await controller.close()
 
-            handler(SimpleNamespace(data={"action": "pause"}))
-            self.assertEqual(player.play_pause_calls, 1)
-            self.assertIs(player._audio_state, fta.AudioState.PAUSED)
-
-            handler(SimpleNamespace(data={"action": "play"}))
-            self.assertEqual(player.play_pause_calls, 2)
-            self.assertIs(player._audio_state, fta.AudioState.PLAYING)
-
-            # play repetido estando en PLAYING no debe re-disparar.
-            handler(SimpleNamespace(data={"action": "play"}))
-            self.assertEqual(player.play_pause_calls, 2)
-
-            handler(SimpleNamespace(data={"action": "seek_to", "position_ms": 5000}))
-            self.assertEqual(player.seek_calls, [5000])
-
-            handler(SimpleNamespace(data={"action": "skip_to_next"}))
-            handler(SimpleNamespace(data={"action": "skip_to_previous"}))
-            self.assertEqual(player.next_calls, 1)
-            self.assertEqual(player.prev_calls, 1)
-
-            handler(SimpleNamespace(data={"action": "stop"}))
-            self.assertEqual(player.play_pause_calls, 3)
-            self.assertEqual(player.seek_calls, [5000, 0])
-
-    def test_desktop_is_noop(self) -> None:
-        page = _FakePage()
-        player = _FakePlayer(page)
-        env = {k: v for k, v in os.environ.items() if k != "FLET_APP_STORAGE_DATA"}
-        with (
-            mock.patch.dict(sys.modules, {"flet_media_session": self._fake_mod}),
-            mock.patch.dict(os.environ, env, clear=True),
-            mock.patch.object(sys, "platform", "linux"),
-        ):
-            ctrl = self._controller(player)
-            ctrl.notify()
-            ctrl.notify_playing(Track(id="t", name="N", artist="A", album="", duration="1:00", img_url="", platform="Spotify"))
-        self.assertEqual(page.overlay, [])
-        self.assertEqual(_FakeMediaSession.instances, [])
-
-
-    def test_windows_attaches_without_android_env(self) -> None:
-        # Windows expone SMTC vía el mismo puente; Linux queda no-op (MPRIS).
-        page = _FakePage()
-        player = _FakePlayer(page)
-        env = {k: v for k, v in os.environ.items() if k != "FLET_APP_STORAGE_DATA"}
-        with (
-            mock.patch.dict(sys.modules, {"flet_media_session": self._fake_mod}),
-            mock.patch.dict(os.environ, env, clear=True),
-            mock.patch.object(sys, "platform", "win32"),
-        ):
-            ctrl = self._controller(player)
-            ctrl.notify()
-        self.assertEqual(len(page.overlay), 1)
-        self.assertEqual(len(_FakeMediaSession.instances), 1)
-        calls = _FakeMediaSession.instances[0].calls
-        self.assertEqual(calls[0], ("activate",))
-        self.assertEqual(calls[1][0], "set_playback_state")
-
-
-    def test_pyproject_registers_media_session_for_android(self) -> None:
-        text = open("pyproject.toml", encoding="utf-8").read()
+    def test_pyproject_registers_media_session_for_android(self):
+        text = Path("pyproject.toml").read_text(encoding="utf-8")
         self.assertIn('"flet-media-session"', text)
         self.assertIn('flet-media-session = "extensions/flet_media_session"', text)
 

@@ -63,6 +63,18 @@ class SpotifyAndroidTransportTest(unittest.TestCase):
             [0, 1],
         )
 
+    def test_redirect_is_not_a_successful_write(self):
+        with patch("core.platform.is_android", return_value=True):
+            client = spotify._make_spotify_config().client
+        self.addCleanup(client.close)
+        response = requests.Response()
+        response.status_code = 302
+        response._content = b""
+        with patch.object(client, "build_request", return_value=response) as send:
+            with self.assertRaises(RuntimeError):
+                client.post("https://example.invalid")
+            send.assert_called_once()
+
     def test_timeout_and_cookie_session(self):
         cookies = []
 
@@ -95,14 +107,26 @@ class SpotifyAndroidTransportTest(unittest.TestCase):
                 server.shutdown()
                 thread.join()
 
-    def test_fallback_logs_only_exception_type(self):
+    def test_android_does_not_fall_back_to_default_transport(self):
         with patch("core.platform.is_android", return_value=True), \
              patch("spotapi.http.request.StdClient.__init__", side_effect=RuntimeError("private-fixture")), \
-             self.assertLogs(spotify.__name__, level="WARNING") as logs:
-            config = spotify._make_spotify_config()
-        self.assertIsNotNone(config.client)
-        self.assertIn("curl_cffi (RuntimeError)", logs.output[0])
-        self.assertNotIn("private-fixture", logs.output[0])
+             patch.object(spotify, "Config") as config, \
+             self.assertRaisesRegex(RuntimeError, "private-fixture"):
+            spotify._make_spotify_config()
+        config.assert_not_called()
+
+    def test_android_does_not_replay_a_post_after_a_transport_failure(self):
+        from spotapi.exceptions import RequestError
+
+        with patch("core.platform.is_android", return_value=True):
+            client = spotify._make_spotify_config().client
+        self.addCleanup(client.close)
+        url = "https://example.invalid/"
+        with patch.object(client._client, "request", side_effect=requests.Timeout) as send:
+            with self.assertRaises(RequestError):
+                client.post(url, authenticate=True, json={})
+            send.assert_called_once()
+            self.assertFalse(send.call_args.kwargs["allow_redirects"])
 
     def test_sanitizes_invalid_ca_env_and_passes_explicit_verify(self):
         broken = "/nonexistent/sitepackages.zip/certifi/cacert.pem"

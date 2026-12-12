@@ -2,7 +2,13 @@
 
 **English** · [Español](CHANGELOG.es.md)
 
-## Unreleased
+## 5.6.0 — 2026-12-12
+
+- **Android Beta.** Separate ARM64 APK with SpotAPI over requests, persistent TLS certificates, in-app Apple account recovery and improved mobile dialogs.
+- **Sessions.** Save credentials atomically and distinguish confirmed rejection from temporary provider failures.
+- **Recovery.** Journal downloads and transfers in SQLite, publish files without overwriting existing music and check uncertain playlist writes before retrying. Android keeps active jobs in a foreground service when allowed.
+- **Playback.** Add Windows SMTC and macOS Now Playing controls and keep Android media sessions active between tracks. Linux retains MPRIS.
+- **Matching and lyrics.** Separate track editions in the cache, evaluate more YouTube candidates and avoid caching transient LRCLIB failures as missing lyrics.
 
 - **Android Beta & sign-in:** load YouTube Music translation catalogs from the APK. Keep WebView sessions when verification fails temporarily, and restore previous credentials if the platform confirms rejection.
 - **Spotify & Library:** preserve explicit track labels when loading or importing playlists, and show a clearer message in English and Spanish when a playlist is unavailable.

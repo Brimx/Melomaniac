@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 
 import flet as ft
 
@@ -24,6 +25,7 @@ from ui.dialogs.transfer_helpers import (
     add_tracks_to_existing_destination,
     get_synced_playlists_for,
     make_preflight_status_row,
+    resolve_tracks_for_destination,
 )
 from ui.theme.fonts import FONT_HEADLINE, FONT_TEXT
 from ui.theme.icons import PIcons
@@ -50,6 +52,9 @@ async def execute_new_playlist_transfer(
 ) -> None:
     """Ejecuta la creación de una o varias playlists según divisiones activas."""
     s = host.state
+    source, source_id = s.source, s.playlist_id
+    original_order = [(track.platform, track.id) for track in s.source_tracks]
+    original_tracks = Counter(original_order)
     if has_divisions:
         sel_divs = (
             s.active_segment_keys
@@ -58,6 +63,8 @@ async def execute_new_playlist_transfer(
         )
         overrides = per_div_dests or {}
         successes = 0
+        planned = 0
+        covered = Counter()
         seg_keys = list(s.segments.keys())
         for div in sorted(sel_divs, key=lambda k: seg_keys.index(k) if k in s.segments else 9999):
             div_tracks = s.segments.get(div, [])
@@ -68,19 +75,25 @@ async def execute_new_playlist_transfer(
             )
             if not div_selected:
                 continue
+            planned += 1
             name = s.segment_name(div)
             div_dest = overrides.get(div, "Mantener")
             if not div_dest or div_dest == "Mantener":
                 div_dest = dest
             try:
+                resolved = await resolve_tracks_for_destination(host, div_dest, div_selected)
+                if not resolved:
+                    continue
                 ok, msg, confirmed, _rejected = await s.create_remote_playlist(
                     div_dest,
                     f"{title} — {name}",
-                    [t.id for t in div_selected if t.id],
+                    [track.id for track in resolved],
                     description,
                 )
                 if ok:
-                    successes += 1
+                    if confirmed == len(div_selected) == len(resolved) and not _rejected:
+                        successes += 1
+                        covered.update((track.platform, track.id) for track in div_selected)
                     s.log(t("dialogs.transfer.log_division_success", division=name, destination=div_dest, count=confirmed))
                 else:
                     s.log(t("dialogs.transfer.log_division_failed", division=name, error=msg))
@@ -91,18 +104,39 @@ async def execute_new_playlist_transfer(
         )
         if overrides:
             s.division_destinations.update(overrides)
+        replacement_confirmed = bool(
+            planned and successes == planned and original_tracks and covered == original_tracks
+        )
     else:
+        previous_report = s.last_report
+        covered = Counter((track.platform, track.id) for track in s.tracks if track.selected)
         await s.transfer_playlist(
             title_override=title,
             description_override=description,
         )
+        report = s.last_report
+        replacement_confirmed = bool(
+            report and report is not previous_report and report.status == "DONE" and report.playlist_id
+            and not report.verification_pending and not report.missing
+            and report.confirmed == report.detected
+            and original_tracks and covered == original_tracks
+        )
 
-    if delete_original and s.playlist_id and s.source not in AppState.LOCAL_SOURCES:
+    if delete_original and source_id and source not in AppState.LOCAL_SOURCES:
+        if replacement_confirmed:
+            try:
+                _, current = await s.service.fetch_playlist(source, source_id, use_cache=False)
+                replacement_confirmed = [(tr.platform, tr.id) for tr in current] == original_order
+            except Exception:
+                replacement_confirmed = False
+        if not replacement_confirmed:
+            host._snack(t("dialogs.transfer.original_kept_unconfirmed"), error=True)
+            return
         try:
-            ok, msg = await s.delete_remote_playlist(s.source, s.playlist_id)
+            ok, msg = await s.delete_remote_playlist(source, source_id)
             if ok:
-                host._snack(t("dialogs.transfer.original_deleted", source=s.source))
-                s.log(f"[INFO] Original {s.playlist_id} eliminada tras reemplazo")
+                host._snack(t("dialogs.transfer.original_deleted", source=source))
+                s.log(f"[INFO] Original {source_id} eliminada tras reemplazo")
             else:
                 host._snack(t("dialogs.transfer.original_delete_failed", error=msg), error=True)
         except Exception as exc:  # pylint: disable=broad-exception-caught

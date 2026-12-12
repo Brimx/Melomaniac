@@ -3,10 +3,23 @@
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 
 from core.config import NETWORK_CONCURRENCY
 from core.i18n import t
 from core.models import Track
+
+
+def missing_occurrences(expected: list[str], observed) -> list[str]:
+    """Consume una aparición remota por cada pista solicitada, en orden."""
+    counts = Counter(observed)
+    missing = []
+    for tid in expected:
+        if counts[tid]:
+            counts[tid] -= 1
+        else:
+            missing.append(tid)
+    return missing
 
 
 def _as_text(value) -> str:

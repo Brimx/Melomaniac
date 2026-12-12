@@ -7,10 +7,16 @@ y comparten su `self`.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import time
+from collections import Counter
+from dataclasses import replace
+from sqlite3 import Error as JournalError
 from typing import Optional
 
 from core.transfer import (
+    TransferIssue,
     append_transfer_log,
     build_transfer_report,
     failure_reason_from_exc,
@@ -18,6 +24,7 @@ from core.transfer import (
 )
 from core.config import TRANSFER_MAX_CONSECUTIVE_ERRORS, get_transfer_concurrency
 from core.cache import make_cache_key, unwrap_search_result
+from core.jobs import opaque_id, track_snapshot
 from engine.match import FUZZY_IDEAL, FUZZY_REVISION_THRESHOLD, duration_to_seconds
 from services.authentication import TRANSFER_HISTORY_JSONL, youtube_http_status
 from core.models import SearchResult, Track, TransferState
@@ -28,6 +35,11 @@ from engine.normalizer import clean_metadata, normalize_isrc
 
 # Sentinela interno: la pista no llegó a procesarse porque el lote abortó.
 _TRANSFER_ABORTED = object()
+
+
+def _append_occurrence(tracks: list[Track], track: Track) -> None:
+    if all(candidate is not track for candidate in tracks):
+        tracks.append(track)
 
 
 def _extract_http_status(exc: BaseException) -> Optional[int]:
@@ -75,19 +87,115 @@ class TransferRunner:
         self._state = state
 
     async def transfer_playlist(self, title_override: Optional[str] = None,
-                                  description_override: Optional[str] = None) -> None:
+                                  description_override: Optional[str] = None,
+                                  *, recovery_id: str = "") -> None:
         if self._state.transfer_state == TransferState.RUNNING:
             self._state._log("[WARN] Ya hay una transferencia en curso.")
             return
         selected = [t for t in self._state.tracks if t.selected]
+        seen = set()
+        for ordinal, track in enumerate(selected):
+            if id(track) in seen:
+                selected[ordinal] = replace(track)
+            seen.add(id(track))
+        dest = self._state.destination
+        title = (title_override if title_override is not None
+                 else self._state.playlist_name).strip()
+        description = (description_override if description_override is not None
+                       else self._state.playlist_description)
+        journal = self._state.job_journal
+        if journal is None or not (recovery_id or (selected and title)):
+            await self._transfer_playlist(selected, dest, title, description)
+            return
+        try:
+            with journal.claim("transfer") as claimed:
+                if not claimed:
+                    self._state._log("[WARN] Otra instancia tiene una transferencia activa.")
+                    return
+                if recovery_id:
+                    phase, snapshot = journal.get(recovery_id)
+                    if phase in ("submitted", "review") and snapshot.get("playlist_id"):
+                        await self._verify_recovered_transfer(recovery_id, phase, snapshot)
+                        return
+                    if phase not in ("pending", "running", "prepared"):
+                        self._restore_report(recovery_id, phase, snapshot)
+                        self._state.notify()
+                        return
+                    selected = [Track(**row) for row in snapshot["tracks"]]
+                    dest, title, description = (
+                        snapshot["destination"], snapshot["title"], snapshot["description"],
+                    )
+                else:
+                    snapshot = {
+                        "destination": dest, "title": title, "description": description,
+                        "tracks": [track_snapshot(track) for track in selected],
+                        "started_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+                    }
+                    for job_id, phase, prior in journal.recoverable("transfer"):
+                        if phase in ("submitted", "review") and all(
+                            prior[key] == snapshot[key]
+                            for key in ("destination", "title", "tracks")
+                        ):
+                            self._restore_report(job_id, phase, prior)
+                            self._state.notify()
+                            return
+                    recovery_id = journal.create("transfer", snapshot)
+                journal.update(recovery_id, "running")
+                await self._transfer_playlist(selected, dest, title, description, recovery_id)
+        except (OSError, JournalError):
+            self._state._log("[ERROR] No se pudo guardar la transferencia en el diario.")
+            self._state.notify()
+
+    def restore(self, rows: list[tuple[str, str, dict]]) -> None:
+        if rows and self._state.last_report is None and self._state.transfer_state != TransferState.RUNNING:
+            self._restore_report(*rows[0])
+
+    async def _verify_recovered_transfer(self, job_id: str, phase: str, snapshot: dict) -> None:
+        """Lee el destino conocido. Una discrepancia mantiene la revisión."""
+        destination, playlist_id = snapshot["destination"], snapshot["playlist_id"]
+        expected = [row["destination_id"] for row in snapshot.get("intent", [])]
+        if expected and all(expected):
+            try:
+                if await self._ensure_auth(destination):
+                    read = self._state.service.read_playlist_ids
+                    observed = await read(destination, playlist_id)
+                    if len(observed) < len(expected) and observed == expected[:len(observed)]:
+                        await asyncio.sleep(0.5)
+                        observed = await read(destination, playlist_id)
+                    if observed == expected:
+                        self._state.job_journal.update(job_id, "confirmed", confirmed=len(observed))
+                        phase = "confirmed"
+                        snapshot["confirmed"] = len(observed)
+            except Exception:
+                self._state._log("[WARN] No se pudo verificar la transferencia interrumpida.")
+        self._restore_report(job_id, phase, snapshot)
+        self._state.notify()
+
+    def _restore_report(self, job_id: str, phase: str, snapshot: dict) -> None:
+        from core.transfer import TransferReport
+
+        issues = [
+            TransferIssue(Track(**snapshot["tracks"][item["ordinal"]]), item["kind"])
+            for item in snapshot.get("issues", [])
+        ]
+        self._state.last_report = TransferReport(
+            started_at=snapshot["started_at"], finished_at="", elapsed_s=0.0,
+            destination=snapshot["destination"], status="DONE" if phase == "confirmed" else "ERROR",
+            title=snapshot["title"], description=snapshot["description"],
+            playlist_id=snapshot.get("playlist_id", ""),
+            detected=len(snapshot["tracks"]), processed=len(snapshot.get("intent", [])),
+            confirmed=snapshot.get("confirmed", 0),
+            issues=issues,
+            verification_pending=phase in ("submitted", "review"),
+            recovery_id=job_id, recovery_phase="" if phase == "confirmed" else phase,
+        )
+        self._state.transfer_state = TransferState.DONE if phase == "confirmed" else TransferState.ERROR
+
+    async def _transfer_playlist(self, selected: list[Track], dest: str, eff_title: str,
+                                 eff_description: str, job_id: str = "") -> None:
         if not selected:
             return
-
-        dest = self._state.destination
-        eff_title = (title_override if title_override is not None
-                     else self._state.playlist_name).strip()
-        eff_description = (description_override if description_override is not None
-                           else self._state.playlist_description)
+        journal = self._state.job_journal if job_id else None
         self._state.transfer_started_at  = time.monotonic()
         self._state.transfer_finished_at = 0.0
         self._state.transfer_started_iso = datetime.now().astimezone().isoformat(timespec="seconds")
@@ -131,6 +239,9 @@ class TransferRunner:
 
         dest_ids: list[str]          = []
         dest_id_to_tracks: dict[str, list[Track]] = {}
+        intent = []
+        submitted = False
+        response_confirmed = False
         verification_pending = False
         completed_count = 0
         # BatchedNotifier: notifica cada 10 items para no saturar UI (regla 6)
@@ -166,8 +277,7 @@ class TransferRunner:
             if match.track_id and match.needs_review:
                 track.transfer_status = "revision_necesaria"
                 track.failure_reason = f"Confianza fuzzy <{FUZZY_REVISION_THRESHOLD}% (título/artista){suffix}"
-                if track not in self._state.pending_review_tracks:
-                    self._state.pending_review_tracks.append(track)
+                _append_occurrence(self._state.pending_review_tracks, track)
                 self._state._log(
                     f"[WARN]  ⚠ Revisión necesaria (fuzzy <{FUZZY_REVISION_THRESHOLD}%{suffix}): {track.name[:42]}"
                 )
@@ -178,8 +288,7 @@ class TransferRunner:
                     self._state._log(
                         f"[WARN]  ✗ Local · fuzzy <{FUZZY_IDEAL}% rechazado{suffix}: {track.name[:42]}"
                     )
-                    if track not in self._state.failed_tracks:
-                        self._state.failed_tracks.append(track)
+                    _append_occurrence(self._state.failed_tracks, track)
                 else:
                     track.transfer_status = "found"
                     self._state.count_processed += 1
@@ -200,8 +309,7 @@ class TransferRunner:
                 )
                 if not from_cache:
                     self._state._log(f"[ERROR]   ✗ No encontrada: {track.name[:42]}")
-                if track not in self._state.failed_tracks:
-                    self._state.failed_tracks.append(track)
+                _append_occurrence(self._state.failed_tracks, track)
             if from_cache:
                 self._state._log(f"[INFO]  ⚡ Caché: {track.name[:42]}")
             return match.track_id if track.transfer_status == "found" else None
@@ -217,22 +325,19 @@ class TransferRunner:
                 track.transfer_status = "error"
                 track.failure_reason = "Metadatos vacíos tras The Purge"
                 self._state._log(f"[ERROR] Metadatos vacíos, saltando: '{track.name[:42]}'")
-                if track not in self._state.failed_tracks:
-                    self._state.failed_tracks.append(track)
+                _append_occurrence(self._state.failed_tracks, track)
                 completed_count += 1
                 self._state.transfer_progress = completed_count
                 _batched_notify()
                 return None
 
             self._state.count_candidates += 1
-            cache_key = make_cache_key(track.name, track.artist, dest)
+            cache_key = make_cache_key(track.name, track.artist, dest, source=track)
             # Preferir duration_ms (ms exacto) si existe, fallback a parsing string
             local_dur_s = (track.duration_ms // 1000) if getattr(track, "duration_ms", 0) else duration_to_seconds(track.duration)
 
             if cache_key in self._state.service.search_cache:
                 cached = unwrap_search_result(self._state.service.search_cache[cache_key])
-                if cached.isrc:
-                    track.isrc = cached.isrc
                 chosen_id = _classify_match(track, cached, from_cache=True)
                 completed_count += 1
                 self._state.transfer_progress = completed_count
@@ -291,8 +396,6 @@ class TransferRunner:
 
             network_error_streak[0] = 0
             self._state.service.search_cache[cache_key] = match
-            if match.isrc:
-                track.isrc = match.isrc
             self._state.service.mark_search_cache_dirty()
 
             chosen_id = _classify_match(track, match, from_cache=False)
@@ -322,7 +425,7 @@ class TransferRunner:
                     exact = exact_matches.get(norm_isrc)
                     if exact and exact.track_id:
                         self._state.service.search_cache[make_cache_key(
-                            track.name, track.artist, dest
+                            track.name, track.artist, dest, source=track
                         )] = exact
                 if exact_matches:
                     self._state.service.save_search_cache()
@@ -352,7 +455,7 @@ class TransferRunner:
 
             first_rate_limit: Optional[RateLimitError] = None
             first_auth_error: Optional[Exception] = None
-            for track, result in zip(selected, results):
+            for ordinal, (track, result) in enumerate(zip(selected, results)):
                 if result is _TRANSFER_ABORTED:
                     continue
                 if isinstance(result, RateLimitError):
@@ -360,10 +463,8 @@ class TransferRunner:
                         first_rate_limit = result
                     track.transfer_status = "error"
                     track.failure_reason  = f"Rate limit ({result.retry_after}s)"
-                    if track not in self._state.failed_tracks:
-                        self._state.failed_tracks.append(track)
-                    if track not in self._state.transfer_error_tracks:
-                        self._state.transfer_error_tracks.append(track)
+                    _append_occurrence(self._state.failed_tracks, track)
+                    _append_occurrence(self._state.transfer_error_tracks, track)
                 elif isinstance(result, Exception):
                     if first_auth_error is None and (
                         self._record_auth_operation_failure(dest, result)
@@ -373,13 +474,20 @@ class TransferRunner:
                     track.transfer_status = "error"
                     track.failure_reason  = failure_reason_from_exc(result)
                     self._state._log(f"[ERROR] Excepción en '{track.name[:30]}': {result}")
-                    if track not in self._state.failed_tracks:
-                        self._state.failed_tracks.append(track)
-                    if track not in self._state.transfer_error_tracks:
-                        self._state.transfer_error_tracks.append(track)
+                    _append_occurrence(self._state.failed_tracks, track)
+                    _append_occurrence(self._state.transfer_error_tracks, track)
                 elif result:
-                    if result not in dest_id_to_tracks:
-                        dest_ids.append(result)
+                    prior = dest_id_to_tracks.get(result, ())
+                    if prior and (
+                        not track.id
+                        or (prior[0].platform, prior[0].id) != (track.platform, track.id)
+                    ):
+                        track.transfer_status = "revision_necesaria"
+                        track.failure_reason = "Otra pista de origen coincide con el mismo destino"
+                        self._state.pending_review_tracks.append(track)
+                        continue
+                    dest_ids.append(result)
+                    intent.append({"ordinal": ordinal, "destination_id": opaque_id(result)})
                     dest_id_to_tracks.setdefault(result, []).append(track)
 
             if first_rate_limit is not None:
@@ -410,11 +518,27 @@ class TransferRunner:
                 if dest == "Spotify" and eff_description.strip():
                     self._state._log("[WARN]  Spotify (SpotAPI) no soporta descripción; se crea solo con título.")
                 self._state.notify()
+                options = {}
+                if journal is not None:
+                    issue_kinds = {"not_found": "not_found", "revision_necesaria": "revision",
+                                   "pending": "error", "error": "error"}
+                    journal.update(job_id, "prepared", intent=intent, issues=[
+                        {"ordinal": ordinal, "kind": issue_kinds[track.transfer_status]}
+                        for ordinal, track in enumerate(selected)
+                        if track.transfer_status in issue_kinds
+                    ])
+                    journal.update(job_id, "submitted", attempt=1)
+                    submitted = True
+
+                    def _record_remote_id(playlist_id: str) -> None:
+                        journal.update(job_id, "submitted", playlist_id=opaque_id(playlist_id))
+
+                    options["on_created"] = _record_remote_id
                 ok, msg, confirmed_count, rejected_ids = await self._state.service.create_playlist(
-                    dest, eff_title, dest_ids, eff_description
+                    dest, eff_title, dest_ids, eff_description, **options,
                 )
                 if ok:
-                    if confirmed_count < 0:
+                    if confirmed_count < 0 or confirmed_count + len(rejected_ids) != len(dest_ids):
                         verification_pending = True
                         self._state.count_confirmed = 0
                         self._state.transfer_progress = len(dest_ids)
@@ -423,19 +547,22 @@ class TransferRunner:
                             f"verificar qué pistas entraron."
                         )
                     else:
+                        response_confirmed = True
                         self._state.count_confirmed   = confirmed_count
                         self._state.transfer_progress = confirmed_count
                     if msg and msg != "Playlist creada":
                         self._state.last_created_playlist_id = msg
+                    offset_by_id: dict[str, int] = {}
                     for vid in rejected_ids:
-                        for t in dest_id_to_tracks.get(vid, ()):
+                        matching = dest_id_to_tracks.get(vid, ())
+                        rejected_offset = offset_by_id.get(vid, 0) + 1
+                        offset_by_id[vid] = rejected_offset
+                        if rejected_offset <= len(matching):
+                            t = matching[-rejected_offset]
                             t.transfer_status = "error"
                             t.failure_reason  = "La API del destino no confirmó la inserción"
                             self._state._log(f"[ERROR] ⚠ No insertada por API ({dest}): {t.name[:42]}")
-                            if t in self._state.failed_tracks:
-                                self._state.failed_tracks.remove(t)
-                            if t not in self._state.api_rejected_tracks:
-                                self._state.api_rejected_tracks.append(t)
+                            _append_occurrence(self._state.api_rejected_tracks, t)
                     self._state._log(
                         f"[SUCCESS] ✅ Transferencia completa · "
                         f"Detectadas: {self._state.count_detected} · "
@@ -453,6 +580,9 @@ class TransferRunner:
             else:
                 raise RuntimeError("No se encontraron coincidencias en el destino.")
 
+        except asyncio.CancelledError:
+            self._state.transfer_state = TransferState.ERROR
+            raise
         except RateLimitError as e:
             self._state.cb[e.platform].trip(e.retry_after)
             self._absorb_partial_playlist(e, dest_id_to_tracks)
@@ -464,6 +594,26 @@ class TransferRunner:
             self._state._log(f"[ERROR] ✗ Error general: {e}")
             self._state.transfer_state = TransferState.ERROR
         finally:
+            recovery_phase = ""
+            if journal is not None:
+                if submitted:
+                    recovery_phase = "confirmed" if response_confirmed else "review"
+                elif self._state.transfer_state == TransferState.DONE:
+                    recovery_phase = "confirmed"
+                else:
+                    recovery_phase = "pending"
+                if submitted and not response_confirmed:
+                    verification_pending = True
+                fields = {"confirmed": self._state.count_confirmed}
+                try:
+                    if not self._state.last_created_playlist_id:
+                        _, saved = journal.get(job_id)
+                        self._state.last_created_playlist_id = saved.get("playlist_id", "")
+                    if self._state.last_created_playlist_id:
+                        fields["playlist_id"] = opaque_id(self._state.last_created_playlist_id)
+                    journal.update(job_id, recovery_phase, **fields)
+                except (OSError, JournalError):
+                    self._state._log("[WARN] No se pudo cerrar el diario de la transferencia.")
             # Persiste lo acumulado aunque la transferencia haya abortado.
             self._state.service.save_search_cache()
             self._finalize_transfer_report(
@@ -473,6 +623,9 @@ class TransferRunner:
                 description=eff_description,
                 verification_pending=verification_pending,
             )
+            if self._state.last_report is not None and recovery_phase in ("pending", "review"):
+                self._state.last_report.recovery_id = job_id
+                self._state.last_report.recovery_phase = recovery_phase
             self._state.notify()
 
     def _prepare_transfer_tracks(self, selected: list[Track]) -> None:
@@ -509,14 +662,11 @@ class TransferRunner:
         if confirmed_ids is None:
             return
         self._state.count_confirmed = len(confirmed_ids)
-        for vid in getattr(exc, "pending_ids", []):
-            for track in dest_id_to_tracks.get(vid, ()):
+        for vid, count in Counter(getattr(exc, "pending_ids", [])).items():
+            for track in dest_id_to_tracks.get(vid, ())[-count:]:
                 track.transfer_status = "error"
                 track.failure_reason = "Inserción interrumpida por error de API"
-                if track in self._state.failed_tracks:
-                    self._state.failed_tracks.remove(track)
-                if track not in self._state.api_rejected_tracks:
-                    self._state.api_rejected_tracks.append(track)
+                _append_occurrence(self._state.api_rejected_tracks, track)
 
     def _finalize_transfer_report(
         self,
@@ -567,7 +717,8 @@ class TransferRunner:
                     # Se encontró en el destino pero la playlist no llegó a
                     # crearse (o se desconoce su ID): no está en ningún lado.
                     track.transfer_status = "error"
-                    track.failure_reason = "No insertada: no se creó la playlist de destino"
+                    track.failure_reason = ("Inserción sin confirmar" if verification_pending
+                                            else "No insertada: no se creó la playlist de destino")
                     errored.append(track)
         report = build_transfer_report(
             started_at=self._state.transfer_started_iso or finished_iso,
@@ -589,6 +740,7 @@ class TransferRunner:
             api_rejected=self._state.api_rejected_tracks,
             errored=errored,
             verification_pending=verification_pending,
+            by_occurrence=tracks is not None,
         )
         self._state.last_report = report
         try:
@@ -615,16 +767,90 @@ class TransferRunner:
         return await self._state.service.add_track(platform, playlist_id, track_id)
 
     def remember_resolution(
-        self, name: str, artist: str, platform: str, track_id: str, *, isrc: str = ""
+        self, name: str, artist: str, platform: str, track_id: str, *, isrc: str = "",
+        source: Track | None = None,
     ) -> None:
         """Persiste en caché una resolución manual de alternativa."""
-        self._state.service.remember_resolution(name, artist, platform, track_id, isrc=isrc)
+        self._state.service.remember_resolution(name, artist, platform, track_id, isrc=isrc, source=source)
+
+    async def _write_resolved(self, platform: str, ids: list[str], *, title: str = "",
+                              description: str = "", playlist_id: str = "", tracks=None):
+        """Divisiones, exportaciones y anexos. Tras una duda solo permite releer."""
+        service, journal = self._state.service, self._state.job_journal
+        if not ids or not all(opaque_id(tid) for tid in ids):
+            raise ValueError("Identificadores de destino inválidos")
+        if tracks is not None and not opaque_id(playlist_id):
+            raise ValueError("Playlist de destino inválida")
+
+        def digest(items):
+            return hashlib.sha256(json.dumps(items).encode()).hexdigest()
+
+        target = {"platform": platform, "playlist": playlist_id, "title": title}
+        with journal.claim("transfer") as claimed:
+            if not claimed:
+                raise RuntimeError("Otra transferencia está activa")
+            for job, phase, prior in await asyncio.to_thread(journal.recoverable, "mutation"):
+                if prior["target"] != target:
+                    continue
+                if phase == "pending":
+                    # Aún no se había autorizado el primer POST.
+                    await asyncio.to_thread(journal.update, job, "cancelled")
+                    continue
+                remote = prior.get("remote")
+                if remote:
+                    observed = await service.read_playlist_ids(platform, remote)
+                    if digest(observed) == prior["expected"]:
+                        await asyncio.to_thread(journal.update, job, "confirmed")
+                        if prior["request"] == digest(ids):
+                            return True, remote, len(ids), []
+                raise RuntimeError("Comprueba el destino antes de repetir la operación anterior")
+
+            before = await service.read_playlist_ids(platform, playlist_id) if playlist_id else []
+            job = await asyncio.to_thread(journal.create, "mutation", {
+                "target": target, "remote": playlist_id, "request": digest(ids),
+                "expected": digest(before + ids),
+            })
+            await asyncio.to_thread(journal.update, job, "submitted")
+            if playlist_id:
+                await service.add_tracks_to_playlist(platform, playlist_id, tracks)
+                observed = await service.read_playlist_ids(platform, playlist_id)
+                if observed != before + ids:
+                    await asyncio.to_thread(journal.update, job, "review")
+                    raise RuntimeError("La playlist cambió o no confirmó todas las inserciones")
+                result = (True, playlist_id, len(ids), [])
+            else:
+                def created(pid):
+                    journal.update(job, "submitted", remote=opaque_id(pid))
+
+                result = await service.create_playlist(
+                    platform, title, ids, description, on_created=created,
+                )
+            ok, remote, count, rejected = result
+            if not ok or count != len(ids) or rejected:
+                await asyncio.to_thread(journal.update, job, "review")
+                raise RuntimeError("Inserción sin confirmar. Revisa la playlist de destino")
+            await asyncio.to_thread(journal.update, job, "confirmed")
+            return result
+
+    async def append_remote_tracks(self, platform: str, playlist_id: str, tracks: list[Track]) -> int:
+        if self._state.job_journal is None:
+            return await self._state.service.add_tracks_to_playlist(platform, playlist_id, tracks)
+        _, _, count, _ = await self._write_resolved(
+            platform, [tr.id for tr in tracks], playlist_id=playlist_id, tracks=tracks,
+        )
+        return count
 
     async def create_remote_playlist(
         self, platform: str, title: str, track_ids: list[str], description: str = ""
     ) -> tuple[bool, str, int, list[str]]:
         """Crea una playlist remota en la plataforma indicada."""
-        return await self._state.service.create_playlist(platform, title, track_ids, description)
+        if self._state.job_journal is None:
+            return await self._state.service.create_playlist(platform, title, track_ids, description)
+        try:
+            return await self._write_resolved(platform, track_ids, title=title, description=description)
+        except Exception as exc:
+            self._state._log(f"[WARN] {platform}: {type(exc).__name__}")
+            return False, "No se pudo confirmar la creación. Revisa el destino", 0, []
 
     async def delete_remote_playlist(self, platform: str, playlist_id: str) -> tuple[bool, str]:
         """Elimina una playlist remota en la plataforma indicada."""

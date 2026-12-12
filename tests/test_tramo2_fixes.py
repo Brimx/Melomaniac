@@ -257,7 +257,7 @@ class TestMatchingFlagsAndValidation(unittest.IsolatedAsyncioTestCase):
 
 
 class TestSpotifyPartialChunksAndRateLimits(unittest.TestCase):
-    def test_sp_add_tracks_only_rejects_failing_chunk_and_continues(self) -> None:
+    def test_sp_add_tracks_stops_on_ambiguous_response(self) -> None:
         ids = [f"id_{i}" for i in range(120)]  # 3 lotes: 50, 50, 20
         calls: list[list[str]] = []
 
@@ -272,11 +272,11 @@ class TestSpotifyPartialChunksAndRateLimits(unittest.TestCase):
                     raise RuntimeError("transient server error 500")
 
         with patch("services.platforms.spotify.time.sleep", return_value=None):
-            rejected = SpotifyClient._sp_add_tracks(MagicMock(), ids, song=_FakeSong())
+            with self.assertRaises(RuntimeError) as failure:
+                SpotifyClient._sp_add_tracks(MagicMock(), ids, song=_FakeSong())
 
-        self.assertEqual(rejected, ids[50:100])
-        # El lote 3 (id_100..id_119) sí se intentó tras fallar el lote 2
-        self.assertTrue(any(c == ids[100:120] for c in calls))
+        self.assertEqual(failure.exception.confirmed_ids, ids[:50])
+        self.assertEqual(calls, [ids[:50], ids[50:100]])
 
     def test_sp_create_attaches_partial_playlist_context_on_rate_limit(self) -> None:
         client = SpotifyClient()
@@ -489,7 +489,7 @@ class TestPoint2AndMediasTramo2(unittest.IsolatedAsyncioTestCase):
                 "Dup Two": SearchResult("shared_dest", False),
             }
         )
-        svc.search_cache[make_cache_key("Low Local", "Artist", "YouTube Music")] = SearchResult(
+        svc.search_cache[make_cache_key("Low Local", "Artist", "YouTube Music", source=local_low)] = SearchResult(
             "yt_low", needs_review=False, low_confidence=True
         )
         state = AppState(service=svc)

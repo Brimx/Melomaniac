@@ -1,20 +1,14 @@
-import 'dart:io';
+import 'dart:async';
 
 import 'package:flet/flet.dart';
 import 'package:flutter/widgets.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_media_session/flutter_media_session.dart';
 
-/// Control no-visual: mantiene viva la sesión multimedia del sistema y
-/// reenvía las acciones del usuario (notificación, lock screen, auriculares)
-/// a Python como evento "action". El audio lo sigue reproduciendo la app;
-/// aquí solo se publican metadatos/estado y se escuchan comandos.
 class MediaSessionControl extends StatefulWidget {
-  final Control control;
+  const MediaSessionControl({super.key, required this.control});
 
-  const MediaSessionControl({
-    super.key,
-    required this.control,
-  });
+  final Control control;
 
   @override
   State<MediaSessionControl> createState() => _MediaSessionControlState();
@@ -22,12 +16,57 @@ class MediaSessionControl extends StatefulWidget {
 
 class _MediaSessionControlState extends State<MediaSessionControl> {
   final FlutterMediaSession _session = FlutterMediaSession();
+  Future<void> _pending = Future<void>.value();
   bool _activated = false;
+  bool _needsCleanup = false;
+  bool _disposed = false;
 
   @override
   void initState() {
     super.initState();
     widget.control.addInvokeMethodListener(_invokeMethod);
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    widget.control.removeInvokeMethodListener(_invokeMethod);
+    _session.clearActionHandler();
+    unawaited(_enqueue(_deactivate).then<void>((_) {}, onError: (Object _) {}));
+    super.dispose();
+  }
+
+  Future<T> _enqueue<T>(Future<T> Function() operation) {
+    final result = _pending.then((_) => operation());
+    _pending = result.then<void>((_) {}, onError: (Object _) {});
+    return result;
+  }
+
+  void _trigger(String action, [Map<String, dynamic>? extra]) {
+    if (_activated && !_disposed) {
+      widget.control.triggerEvent("action", {
+        "action": action,
+        if (extra != null) ...extra,
+      });
+    }
+  }
+
+  Future<bool> _activate() async {
+    if (_activated) return true;
+    _needsCleanup = true;
+    final platform = FlutterMediaSessionPlatform.instance;
+    // Android exime las notificaciones de una MediaSession del permiso
+    // POST_NOTIFICATIONS. Aquí se activa sin esperar un diálogo del sistema.
+    await platform.activate().timeout(const Duration(seconds: 3));
+    await platform.updateAvailableActions({
+      MediaAction.play,
+      MediaAction.pause,
+      MediaAction.stop,
+      MediaAction.seekTo,
+      MediaAction.skipToNext,
+      MediaAction.skipToPrevious,
+    });
+    if (_disposed) return false;
     _session.setActionHandler(
       onPlay: () => _trigger("play"),
       onPause: () => _trigger("pause"),
@@ -37,88 +76,69 @@ class _MediaSessionControlState extends State<MediaSessionControl> {
       onSkipToNext: () => _trigger("skip_to_next"),
       onSkipToPrevious: () => _trigger("skip_to_previous"),
     );
+    _activated = true;
+    return true;
   }
 
-  @override
-  void dispose() {
-    widget.control.removeInvokeMethodListener(_invokeMethod);
+  Future<bool> _deactivate() async {
+    if (!_needsCleanup) return true;
+    _activated = false;
     _session.clearActionHandler();
-    super.dispose();
+    await _session.deactivate().timeout(const Duration(seconds: 2));
+    _needsCleanup = false;
+    return true;
   }
 
-  void _trigger(String action, [Map<String, dynamic>? extra]) {
-    widget.control.triggerEvent("action", {
-      "action": action,
-      if (extra != null) ...extra,
-    });
-  }
-
-  Future<dynamic> _invokeMethod(String name, dynamic args) async {
-    final data = args is Map
-        ? args.cast<String, dynamic>()
-        : <String, dynamic>{};
-    switch (name) {
-      case "activate":
-        if (!_activated) {
-          if (Platform.isWindows) {
-            // SMTC con identidad propia en vez de «Unknown Application».
-            try {
-              await _session.setAppId(
-                "Brimx.Melomaniac",
-                displayName: "Melomaniac",
-              );
-            } catch (_) {
-              // Sin AUMID los controles igualmente funcionan.
-            }
-          }
-          await _session.activate();
-          _activated = true;
-          await FlutterMediaSessionPlatform.instance
-              .updateAvailableActions({
-            MediaAction.play,
-            MediaAction.pause,
-            MediaAction.seekTo,
-            MediaAction.skipToNext,
-            MediaAction.skipToPrevious,
-          });
+  Future<dynamic> _invokeMethod(String name, dynamic args) => _enqueue(() async {
+        if (_disposed) return false;
+        final data =
+            args is Map ? args.cast<String, dynamic>() : <String, dynamic>{};
+        final platform = FlutterMediaSessionPlatform.instance;
+        switch (name) {
+          case "jobs":
+            return const MethodChannel("melomaniac/jobs")
+                .invokeMethod<bool>(data["command"] as String);
+          case "activate":
+            return _activate();
+          case "deactivate":
+            return _deactivate();
+          case "set_metadata":
+            if (!_activated) return false;
+            await platform.updateMetadata(
+              MediaMetadata(
+                title: (data["title"] ?? "") as String,
+                artist: (data["artist"] ?? "") as String,
+                album: (data["album"] ?? "") as String,
+                artworkUri: (data["artwork_url"] ?? "") as String,
+                duration: Duration(
+                  milliseconds: (data["duration_ms"] as num?)?.toInt() ?? 0,
+                ),
+              ),
+            );
+            return true;
+          case "set_playback_state":
+            if (!_activated) return false;
+            final status = switch (data["status"]) {
+              "playing" => PlaybackStatus.playing,
+              "paused" => PlaybackStatus.paused,
+              "buffering" => PlaybackStatus.buffering,
+              _ => PlaybackStatus.idle,
+            };
+            await platform.updatePlaybackState(
+              PlaybackState(
+                status: status,
+                position: Duration(
+                  milliseconds: (data["position_ms"] as num?)?.toInt() ?? 0,
+                ),
+                // Media3 recibe la velocidad configurada incluso al pausar.
+                speed: 1.0,
+              ),
+            );
+            return true;
+          default:
+            return false;
         }
-        return true;
-      case "deactivate":
-        if (_activated) {
-          await _session.deactivate();
-          _activated = false;
-        }
-        return true;
-      case "set_metadata":
-        await FlutterMediaSessionPlatform.instance.updateMetadata(
-          MediaMetadata(
-            title: (data["title"] ?? "") as String,
-            artist: (data["artist"] ?? "") as String,
-            album: (data["album"] ?? "") as String,
-            artworkUri: (data["artwork_url"] ?? "") as String,
-            duration: Duration(
-              milliseconds: (data["duration_ms"] as num?)?.toInt() ?? 0,
-            ),
-          ),
-        );
-        return true;
-      case "set_playback_state":
-        await FlutterMediaSessionPlatform.instance.updatePlaybackState(
-          PlaybackState(
-            status: data["playing"] == true
-                ? PlaybackStatus.playing
-                : PlaybackStatus.paused,
-            position: Duration(
-              milliseconds: (data["position_ms"] as num?)?.toInt() ?? 0,
-            ),
-            speed: (data["speed"] as num?)?.toDouble() ?? 1.0,
-          ),
-        );
-        return true;
-      default:
-        return null;
-    }
-  }
+      });
 
   @override
   Widget build(BuildContext context) {

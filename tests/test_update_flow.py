@@ -118,6 +118,11 @@ class InstallRootAndChannelTests(unittest.TestCase):
 class UpdateFlowTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
+        # El feed de la prueba solo contiene un tarball Linux. Simular el
+        # host del consumidor sin modificar sys.platform de todo el proceso.
+        host = mock.patch("services.update_flow.sys", platform="linux")
+        self.host = host.start()
+        self.addCleanup(host.stop)
         self.root = Path(self._tmp.name) / "install"
         self.v_old = self.root / "versions" / "4.12.0"
         self.v_old.mkdir(parents=True)
@@ -426,6 +431,7 @@ class UpdateFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(read_current(self.root), {"version": "4.13.0", "previous": "4.12.0"})
 
     async def test_versioned_inno_uses_setup_instead_of_portable_zip(self) -> None:
+        self.host.platform = "win32"
         entries = self.latest_payload["platforms"]
         entries["windows-x86_64"] = {
             "url": f"{self.base_dl}/Melomaniac-v4.13.0-windows-x64.zip",

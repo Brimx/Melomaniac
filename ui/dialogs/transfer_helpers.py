@@ -6,7 +6,8 @@ import asyncio
 
 import flet as ft
 
-from core.config import EXPORT_DEST_LABEL
+from core.config import EXPORT_DEST_LABEL, get_transfer_concurrency
+from engine.match import duration_to_seconds
 from core.i18n import t, tn
 from core.models import Track
 from core.state import AppState
@@ -157,23 +158,25 @@ async def resolve_tracks_for_destination(
 ) -> list[Track]:
     """Resuelve pistas que no tengan ID en ``dest`` usando el servicio."""
     service = getattr(host.state, "service", None)
-    resolved: list[Track] = []
-    pending: list[Track] = []
-    for tr in tracks:
-        if getattr(tr, "platform", "") == dest and getattr(tr, "id", ""):
-            resolved.append(tr)
-        else:
-            pending.append(tr)
-    if not pending or service is None or not hasattr(service, "search_with_fallback"):
-        return resolved
+    sem = asyncio.Semaphore(1 if dest == "Apple Music" else get_transfer_concurrency(dest))
 
     async def _resolve_one(tr: Track) -> Track | None:
-        try:
-            res = await service.search_with_fallback(dest, tr)
-        except Exception as exc:  # pylint: disable=broad-exception-caught
-            host.state.log(f"[WARN] Sin coincidencia para '{tr.name}' en {dest}: {exc}")
+        if tr.platform == dest and tr.id:
+            return tr
+        if service is None or not hasattr(service, "search_with_fallback"):
             return None
-        if res and getattr(res, "track_id", ""):
+        async with sem:
+            try:
+                res = await service.search_with_fallback(
+                    dest, tr.name, tr.artist,
+                    local_duration_s=tr.duration_ms // 1000 if tr.duration_ms else duration_to_seconds(tr.duration),
+                    local_duration_ms=tr.duration_ms, local_is_explicit=tr.is_explicit,
+                    local_isrc=tr.isrc,
+                )
+            except Exception as exc:
+                host.state.log(f"[WARN] {dest}: {type(exc).__name__}")
+                return None
+        if res and res.track_id and not res.needs_review and not res.low_confidence:
             return Track(
                 id=str(res.track_id),
                 name=tr.name,
@@ -188,23 +191,18 @@ async def resolve_tracks_for_destination(
             )
         return None
 
-    if dest == "Apple Music":
-        # Apple Music siempre secuencial por AppleRequestLimiter.
-        for tr in pending:
-            item = await _resolve_one(tr)
-            if item is not None:
-                resolved.append(item)
-    else:
-        sem = asyncio.Semaphore(3)
-
-        async def _bounded(tr: Track) -> Track | None:
-            async with sem:
-                return await _resolve_one(tr)
-
-        results = await asyncio.gather(*(_bounded(t) for t in pending), return_exceptions=True)
-        for item in results:
-            if isinstance(item, Track):
-                resolved.append(item)
+    # gather conserva el orden original al mezclar IDs directos y búsquedas.
+    results = await asyncio.gather(*(_resolve_one(tr) for tr in tracks))
+    resolved = []
+    origins = {}
+    for source, item in zip(tracks, results):
+        if item is None:
+            continue
+        origin = (source.platform, source.id)
+        if item.id in origins and (not source.id or origins[item.id] != origin):
+            continue
+        origins[item.id] = origin
+        resolved.append(item)
     return resolved
 
 
@@ -248,6 +246,8 @@ async def add_tracks_to_existing_destination(
     batch_fn = getattr(service, "add_tracks_to_playlist", None)
     if callable(batch_fn):
         try:
+            if getattr(host.state, "job_journal", None) is not None:
+                batch_fn = host.state.append_remote_tracks
             added = int(await batch_fn(dest, playlist_id, resolved))
         except Exception as exc:  # pylint: disable=broad-exception-caught
             host.state.log(f"[ERROR] add_tracks_to_playlist({dest}): {exc}")

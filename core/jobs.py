@@ -1,0 +1,108 @@
+"""Diario SQLite para trabajos interrumpibles."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import sqlite3
+from contextlib import closing, contextmanager
+from pathlib import Path
+from uuid import uuid4
+
+from core.models import Track
+
+
+def opaque_id(value: str) -> str:
+    """Solo admite identificadores, sin URLs ni parámetros de sesión."""
+    value = str(value or "")
+    return value if re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", value) else ""
+
+
+def track_snapshot(track: Track) -> dict:
+    return {
+        "id": opaque_id(track.id), "name": track.name, "artist": track.artist,
+        "album": track.album, "duration": track.duration, "img_url": "",
+        "platform": track.platform, "duration_ms": track.duration_ms,
+        "is_explicit": track.is_explicit, "isrc": opaque_id(track.isrc),
+        "genre": track.genre, "album_artist": track.album_artist,
+        "track_number": track.track_number, "release_date": track.release_date,
+    }
+
+
+class JobJournal:
+    def __init__(self, path: Path) -> None:
+        self.path = Path(path)
+
+    @contextmanager
+    def _connect(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS jobs (
+                    id TEXT PRIMARY KEY,
+                    kind TEXT NOT NULL,
+                    state TEXT NOT NULL,
+                    payload TEXT NOT NULL
+                )
+            """)
+            yield db
+
+    def create(self, kind: str, payload: dict) -> str:
+        return self.create_many(kind, [payload])[0]
+
+    def create_many(self, kind: str, payloads: list[dict]) -> list[str]:
+        rows = [(uuid4().hex, kind, json.dumps(payload, ensure_ascii=False))
+                for payload in payloads]
+        with self._connect() as db:
+            db.executemany("INSERT INTO jobs VALUES (?, ?, 'pending', ?)", rows)
+        return [row[0] for row in rows]
+
+    def get(self, job_id: str) -> tuple[str, dict]:
+        with self._connect() as db:
+            state, payload = db.execute(
+                "SELECT state, payload FROM jobs WHERE id = ?", (job_id,),
+            ).fetchone()
+        return state, json.loads(payload)
+
+    def update(self, job_id: str, state: str, **fields) -> None:
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            raw, = db.execute(
+                "SELECT payload FROM jobs WHERE id = ?", (job_id,),
+            ).fetchone()
+            payload = json.loads(raw)
+            payload.update(fields)
+            db.execute("UPDATE jobs SET state = ?, payload = ? WHERE id = ?",
+                       (state, json.dumps(payload, ensure_ascii=False), job_id))
+
+    def recoverable(self, kind: str) -> list[tuple[str, str, dict]]:
+        with self._connect() as db:
+            rows = db.execute("""
+                SELECT id, state, payload FROM jobs
+                WHERE kind = ? AND state IN ('pending', 'running', 'paused',
+                    'prepared', 'submitted', 'review')
+                ORDER BY rowid
+            """, (kind,)).fetchall()
+        return [(job_id, state, json.loads(payload)) for job_id, state, payload in rows]
+
+    @contextmanager
+    def claim(self, scope: str):
+        """Exclusión por proceso, liberada automáticamente al morir su dueño."""
+        lock = self.path.with_name(f"{self.path.name}.{scope}.lock")
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with lock.open("a+b") as handle:
+            handle.seek(0)
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                yield False
+            else:
+                # Cerrar el descriptor suelta el lock. Borrar la ruta aquí
+                # permitiría que otro proceso bloqueara un inode distinto.
+                yield True

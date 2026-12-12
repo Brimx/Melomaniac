@@ -29,14 +29,9 @@ def tls_ca_diagnostic() -> str:
         requests_state = classify_ca_path(DEFAULT_CA_BUNDLE_PATH)
     except Exception:
         requests_state = "no disponible"
-    try:
-        from curl_cffi.requests import session as _curl_sess
-        curl_state = classify_ca_path(getattr(_curl_sess, "DEFAULT_CACERT", None))
-    except Exception:
-        curl_state = "no disponible"
     variables = ("REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "SSL_CERT_FILE")
     return "\n".join([
-        f"TLS: certifi={certifi_state}; requests={requests_state}; curl_cffi={curl_state}",
+        f"TLS: certifi={certifi_state}; requests={requests_state}",
         *(f"{name}={classify_ca_path(os.environ.get(name))}" for name in variables),
     ])
 
@@ -216,19 +211,21 @@ def save_webview_session(
         except FileNotFoundError:
             return None
 
-    before = snapshot()
-    ok, message = persist_webview_cookies(platform, cookies)
-    after = snapshot() if ok else before
+    with auth.credential_lock:
+        before = snapshot()
+        ok, message = persist_webview_cookies(platform, cookies)
+        after = snapshot() if ok else before
 
     def restore() -> None:
-        if not ok or before == after or snapshot() != after:
-            return
-        if platform == "Apple Music" and isinstance(before, str):
-            auth.write_env_values({apple_key: before})
-        elif path is not None:
-            if isinstance(before, bytes):
-                path.write_bytes(before)
-            else:
-                path.unlink(missing_ok=True)
+        with auth.credential_lock:
+            if not ok or before == after or snapshot() != after:
+                return
+            if platform == "Apple Music" and isinstance(before, str):
+                auth.write_env_values({apple_key: before})
+            elif path is not None:
+                if isinstance(before, bytes):
+                    auth.write_credential_bytes(path, before)
+                else:
+                    path.unlink(missing_ok=True)
 
     return ok, message, restore

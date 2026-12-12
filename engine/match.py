@@ -349,7 +349,7 @@ def _yt_select_best(
     local_duration_s: Optional[int],
 ) -> Optional[dict]:
     """
-    Evalúa los primeros 3 resultados de ytmusicapi.search() y elige el mejor.
+    Evalúa los resultados de ytmusicapi.search() y elige el mejor.
     Tie-breaker A: preferir resultType == 'song'.
     Tie-breaker B: duración más cercana al original (±5s).
     Devuelve el dict elegido (ya validado) para evitar re-validar en el caller.
@@ -357,8 +357,8 @@ def _yt_select_best(
     DURATION_MARGIN_S = 5
 
     candidates: list[dict] = []
-    for result in results[:3]:
-        if not result.get('videoId'):
+    for result in results:
+        if not isinstance(result, dict) or not result.get('videoId'):
             continue
         if validar_match(name, artist, result, local_duration_s):
             candidates.append(result)

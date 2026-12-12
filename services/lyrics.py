@@ -328,6 +328,17 @@ def reset_rate_limit() -> None:
         _retry_after_until = 0.0
 
 
+def _saturated(resp) -> bool:
+    global _retry_after_until
+    if resp.status_code not in (429, 503):
+        return False
+    delay = _parse_retry_after(getattr(resp, "headers", {}).get("Retry-After"))
+    with _retry_lock:
+        _retry_after_until = max(_retry_after_until, time.monotonic() + delay)
+    _set_last_error(f"Proveedor de letras saturado (HTTP {resp.status_code}).")
+    return True
+
+
 def fetch_lyrics(
     track: Any = None,
     *,
@@ -341,7 +352,6 @@ def fetch_lyrics(
     raise_on_error: bool = False,
 ) -> LyricsResult | None:
     """Consulta caché en ``config/lyrics/`` y luego LRCLIB respetando ``Retry-After``."""
-    global _retry_after_until
     _set_last_error("")
     q_title, q_artist, q_album, q_duration_ms = _extract_query(
         track, title, artist, album, duration_ms
@@ -393,14 +403,9 @@ def fetch_lyrics(
             raise LyricsFetchError(msg) from exc
         return None
 
-    if resp.status_code in (429, 503):
-        delay = _parse_retry_after(resp.headers.get("Retry-After"))
-        with _retry_lock:
-            _retry_after_until = time.monotonic() + delay
-        msg = f"Proveedor de letras saturado (HTTP {resp.status_code})."
-        _set_last_error(msg)
+    if _saturated(resp):
         if raise_on_error:
-            raise LyricsFetchError(msg)
+            raise LyricsFetchError(get_last_error())
         return None
 
     body: dict[str, Any] | None = None
@@ -415,6 +420,10 @@ def fetch_lyrics(
             # Solo cachear negativo si el respaldo llegó a hablar con el
             # servidor sin errores de red; un fallo transitorio no debe
             # envenenar la caché por 24 h.
+            if not definitive_404:
+                _set_last_error(get_last_error() or "Respuesta incompleta del proveedor de letras.")
+                if raise_on_error:
+                    raise LyricsFetchError(get_last_error())
             if use_cache and definitive_404:
                 _write_cache(key, {"not_found": True, "cached_at": time.time()})
             return None
@@ -456,7 +465,7 @@ def fetch_lyrics(
 
     # Si /api/get devolvió instrumental (falso positivo frecuente en LRCLIB para
     # colaboraciones o variantes) o vacío, buscar en /api/search una entrada con letra real.
-    if not lines and not plain:
+    if not lines and not plain and not get_last_error():
         target_s = (q_duration_ms / 1000.0) if q_duration_ms > 0 else None
         better_lyrics = _search_lrclib_with_lyrics(
             q_title, q_artist, target_s, timeout_s=timeout_s
@@ -508,7 +517,7 @@ def _lrclib_fallback_after_404(
     escribir caché negativa.
     """
     saw_response = False
-    saw_network_error = False
+    saw_failure = False
     if album:
         params: dict[str, Any] = {"track_name": title, "artist_name": artist}
         if duration_ms > 0:
@@ -524,16 +533,24 @@ def _lrclib_fallback_after_404(
                 timeout=timeout_s,
                 verify=android_tls_verify(),
             )
+            if _saturated(resp):
+                return None, False
             saw_response = True
             if resp.status_code == 200:
                 try:
                     parsed = resp.json()
                 except ValueError:
                     parsed = None
-                if isinstance(parsed, dict):
+                if isinstance(parsed, dict) and any(
+                    k in parsed for k in ("plainLyrics", "syncedLyrics", "instrumental")
+                ):
                     body = parsed
+                else:
+                    saw_failure = True
+            elif resp.status_code != 404:
+                saw_failure = True
         except requests.RequestException:
-            saw_network_error = True
+            saw_failure = True
             body = None
         if body is not None and (
             str(body.get("syncedLyrics") or "").strip()
@@ -541,11 +558,11 @@ def _lrclib_fallback_after_404(
         ):
             return body, True
     target_s = (duration_ms / 1000.0) if duration_ms > 0 else None
-    best, search_saw_response, search_saw_network = _search_lrclib_with_lyrics_impl(
+    best, search_saw_response, search_failed = _search_lrclib_with_lyrics_impl(
         title, artist, target_s, timeout_s=timeout_s
     )
     definitive = (saw_response or search_saw_response) and not (
-        saw_network_error or search_saw_network
+        saw_failure or search_failed
     )
     return best, definitive
 
@@ -574,7 +591,7 @@ def _search_lrclib_by_duration(
         )
     except requests.RequestException:
         return None
-    if resp.status_code != 200:
+    if _saturated(resp) or resp.status_code != 200:
         return None
     try:
         items = resp.json()
@@ -631,7 +648,7 @@ def _search_lrclib_with_lyrics_impl(
     ]
     title_low = title.casefold().strip()
     saw_response = False
-    saw_network_error = False
+    saw_failure = False
     for params in queries:
         try:
             from core.platform import android_tls_verify
@@ -644,22 +661,32 @@ def _search_lrclib_with_lyrics_impl(
                 verify=android_tls_verify(),
             )
         except requests.RequestException:
-            saw_network_error = True
+            saw_failure = True
             continue
+        if _saturated(resp):
+            return None, True, True
         saw_response = True
+        if resp.status_code == 404:
+            continue
         if resp.status_code != 200:
+            saw_failure = True
             continue
         try:
             items = resp.json()
         except ValueError:
+            saw_failure = True
             continue
         if not isinstance(items, list):
+            saw_failure = True
             continue
 
         best: dict[str, Any] | None = None
         best_score: tuple[int, int, float] | None = None
         for cand in items:
-            if not isinstance(cand, dict):
+            if not isinstance(cand, dict) or not any(
+                k in cand for k in ("plainLyrics", "syncedLyrics", "instrumental")
+            ):
+                saw_failure = True
                 continue
             has_synced = bool(str(cand.get("syncedLyrics") or "").strip())
             has_plain = bool(str(cand.get("plainLyrics") or "").strip())
@@ -679,8 +706,8 @@ def _search_lrclib_with_lyrics_impl(
                 best_score = score
                 best = cand
         if best is not None:
-            return best, saw_response, saw_network_error
-    return None, saw_response, saw_network_error
+            return best, saw_response, saw_failure
+    return None, saw_response, saw_failure
 
 
 def get_lyrics(

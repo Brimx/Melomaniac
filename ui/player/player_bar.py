@@ -534,6 +534,7 @@ class PlayerBar(ft.Container):
             self._call_audio("seek", clamped)
         self._update_progress_visual(clamped)
         self._persist_playback_state()
+        self._media_session.notify()
 
     def set_volume_level(self, value: float, *, persist: bool = False) -> None:
         """Ajusta volumen (0.0..1.0) desde la barra o la escena ampliada."""
@@ -1570,6 +1571,7 @@ class PlayerBar(ft.Container):
                         self.queue.tracks[idx] = promoted
                     cur = promoted
             if cur.is_stream and cur.is_stream_expired():
+                self._media_session.begin_transition()
                 self._cancel_fade()
                 self._pending_seek_ms = None
                 self._expected_playing_stream = None
@@ -1579,6 +1581,7 @@ class PlayerBar(ft.Container):
                     # El audio anterior no debe seguir sonando mientras se resuelve el siguiente.
                     self._call_audio("pause")
                 self._audio_state = fta.AudioState.STOPPED
+                self._media_session.notify()
                 self._sync_ui()
                 try:
                     self._artist_txt.value = t("player.bar.resolving_audio")
@@ -1650,6 +1653,7 @@ class PlayerBar(ft.Container):
         self._radio_track_started(cur)
 
     def _stop_playback(self) -> None:
+        self._media_session.end_transition()
         self._reset_radio_context()
         self._radio_listen_pause()
         self._cancel_fade()
@@ -1669,6 +1673,15 @@ class PlayerBar(ft.Container):
         self._notify_mpris()
 
     # ── MPRIS (exposición al escritorio) ───────────────────────────────
+
+    async def background_jobs(self, command: str) -> bool:
+        return await self._media_session.jobs(command)
+
+    def reconcile_media_session(self) -> None:
+        self._media_session.reconcile()
+
+    async def close_media_session(self) -> None:
+        await self._media_session.close()
 
     def release(self) -> None:
         """Libera el decodificador nativo y detiene el ticker (hard_cleanup)."""
@@ -2093,8 +2106,9 @@ class PlayerBar(ft.Container):
             pass
 
     def _on_seek_complete(self, _e) -> None:
-        if not self._scrubbing:
+        if self._is_active_audio_event(_e) and not self._scrubbing:
             self._update_progress_visual(self._position_ms)
+            self._media_session.notify()
 
     def _on_state_change(self, e: fta.AudioStateChangeEvent) -> None:
         if not self._is_active_audio_event(e):
@@ -2134,6 +2148,8 @@ class PlayerBar(ft.Container):
                 )
                 return
         self._audio_state = state
+        if state == fta.AudioState.COMPLETED:
+            self._media_session.begin_transition()
         if state is fta.AudioState.PLAYING:
             if self._radio_started_at is None:
                 self._radio_started_at = time.monotonic()
@@ -2146,6 +2162,8 @@ class PlayerBar(ft.Container):
                 self._crossfade_triggered = False
                 self._position_ms = 0
                 self._audio_state = fta.AudioState.PLAYING
+                self._media_session.end_transition()
+                self._media_session.notify()
                 self._call_audio("play", 0)
                 self._ensure_ticker()
                 self._sync_ui()
@@ -2694,4 +2712,5 @@ class PlayerBar(ft.Container):
 
     def _notify_mpris_playing(self, playable_or_track: PlayableTrack | Track) -> None:
         self._mpris.notify_playing(playable_or_track)
+        self._media_session.end_transition()
         self._media_session.notify_playing(playable_or_track)

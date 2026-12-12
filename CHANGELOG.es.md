@@ -2,7 +2,15 @@
 
 [English](CHANGELOG.md) · **Español**
 
-## Sin publicar
+## 5.6.0 — 2026-12-12
+
+- **Android Beta.** APK ARM64 independiente con SpotAPI sobre requests, certificados persistentes, recuperación de Apple dentro del WebView y descargas M4A sin FFmpeg. Se corrigen la carga de traducciones de YouTube Music, la navegación atrás y los diálogos móviles.
+- **Sesiones.** Escritura atómica de credenciales y restauración de la sesión anterior ante rechazos confirmados.
+- **Recuperación.** Diario SQLite para descargas y transferencias, publicación de archivos sin sobrescritura y verificación del destino antes de repetir operaciones dudosas. Servicio Android para trabajos activos mientras el sistema lo permita.
+- **Reproductor.** Controles SMTC en Windows y Ahora suena en macOS. Mejor continuidad de la sesión multimedia Android entre pistas. Linux conserva MPRIS.
+- **Búsqueda y letras.** Separación de ediciones en caché, revisión de más candidatos y protección ante errores transitorios de LRCLIB.
+
+## 5.5.1 — 2026-12-11
 
 - **Reproducción en Windows:** remuxear los streams `.m4a` DASH cacheados de YouTube (`ftypdash`) a `M4A` estándar (`-c:a copy -movflags +faststart`) para que Windows Media Foundation los reproduzca sin saltar de inmediato a la siguiente pista; repara archivos DASH previos en caché y muestra un error claro si falta FFmpeg (#13).
 - **Sesiones en Linux:** incluir soporte de Secret Service (`secretstorage`/`jeepney`) en todos los paquetes de Linux (`AppImage`, `.tar.gz`, `.deb`, `.rpm`, `pacman`) y reintentar la lectura de sesiones Chromium (Brave, Chrome, Chromium, Edge, Vivaldi, Opera) con el llavero del sistema si la lectura inicial no encuentra la clave. Mostrar un diagnóstico si no se pueden descifrar las cookies.

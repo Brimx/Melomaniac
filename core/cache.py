@@ -10,8 +10,8 @@ from __future__ import annotations
 import asyncio
 from typing import Awaitable, Callable, Hashable, TypeVar, Union
 
-from core.models import SearchResult
-from engine.normalizer import clean_metadata
+from core.models import SearchResult, Track
+from engine.match import duration_to_seconds
 
 T = TypeVar("T")
 
@@ -56,16 +56,15 @@ class SingleFlight:
             self._inflight.pop(key, None)
 
 
-def make_cache_key(name: str, artist: str, destination: str) -> str:
-    """
-    Clave de caché normalizada: `cn|||ca|||dest`.
-
-    Usa `clean_metadata` para que "Bohemian Rhapsody (Remastered)"
-    comparta clave con "Bohemian Rhapsody".
-    Pasa datos simples, no controles UI (regla 10).
-    """
-    cn, ca = clean_metadata(name, artist)
-    return f"{cn.lower()}|||{ca.lower()}|||{destination}"
+def make_cache_key(name: str, artist: str, destination: str, *, source: Track | None = None) -> str:
+    """Las entradas antiguas sin identidad de edición quedan fuera de las consultas."""
+    return "v2:" + make_search_flight_key(
+        destination, name, artist,
+        duration_s=duration_to_seconds(getattr(source, "duration", "") or ""),
+        duration_ms=getattr(source, "duration_ms", 0),
+        is_explicit=getattr(source, "is_explicit", False),
+        isrc=getattr(source, "isrc", None),
+    )
 
 
 def unwrap_search_result(raw: Union[SearchResult, str, dict, None]) -> SearchResult:
@@ -106,16 +105,15 @@ def make_search_flight_key(
     Clave de deduplicación para búsquedas concurrentes.
 
     Incluye la plataforma y todos los datos que afectan al hunter: título y
-    artista limpios, duración en milisegundos (normaliza el fallback en
+    artista originales, duración en milisegundos (normaliza el fallback en
     segundos), flag explicit e ISRC. Dos pistas con la misma identidad
     comparten una sola búsqueda.
     """
-    cn, ca = clean_metadata(name, artist)
     ms = int(duration_ms or (duration_s * 1000 if duration_s else 0))
     return "|||".join((
         platform,
-        cn.lower(),
-        ca.lower(),
+        name.strip().casefold(),
+        artist.strip().casefold(),
         str(ms),
         "1" if is_explicit else "0",
         str(isrc or "").strip().upper(),

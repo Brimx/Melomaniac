@@ -13,6 +13,9 @@ import os
 import re
 import sys
 import time
+import tempfile
+import threading
+from contextlib import contextmanager
 from pathlib import Path
 
 from dotenv import dotenv_values, load_dotenv, set_key
@@ -169,14 +172,30 @@ def read_browser_json() -> dict:
         return {}
 
 
-def _chmod_0600(path: Path) -> None:
-    """Restringe permisos a solo lectura/escritura del dueño en POSIX (no-op en Windows)."""
-    if os.name == "nt":
-        return
-    try:
-        os.chmod(path, 0o600)
-    except OSError:
-        pass
+credential_lock = threading.RLock()
+
+
+@contextmanager
+def _credential_update(path: Path):
+    """Solo publica el archivo completo, en el mismo volumen y con permisos privados."""
+    with credential_lock:
+        fd, name = tempfile.mkstemp(dir=path.parent, prefix=".auth-")
+        os.close(fd)
+        staged = Path(name)
+        try:
+            yield staged
+            if os.name != "nt":
+                staged.chmod(0o600)
+            with staged.open("r+b") as stream:
+                os.fsync(stream.fileno())
+            os.replace(staged, path)
+        finally:
+            staged.unlink(missing_ok=True)
+
+
+def write_credential_bytes(path: Path, data: bytes) -> None:
+    with _credential_update(path) as staged:
+        staged.write_bytes(data)
 
 
 def write_browser_json(authorization: str = "", cookie: str = "") -> None:
@@ -189,10 +208,7 @@ def write_browser_json(authorization: str = "", cookie: str = "") -> None:
         "x-origin": BROWSER_JSON_FIXED["x-origin"],
         "Cookie": cookie.strip(),
     }
-    BROWSER_JSON.write_text(
-        json.dumps(data, indent=4, ensure_ascii=False), encoding="utf-8"
-    )
-    _chmod_0600(BROWSER_JSON)
+    write_credential_bytes(BROWSER_JSON, json.dumps(data, indent=4, ensure_ascii=False).encode())
 
 
 def read_env_values() -> dict[str, str]:
@@ -204,18 +220,19 @@ def read_env_values() -> dict[str, str]:
 def write_env_values(values: dict[str, str]) -> None:
     """Upsert the supported Apple Music values in ``config/.env``."""
     ensure_config_dir()
-    if not ENV_FILE.exists():
-        ENV_FILE.write_text(
-            "# APPLE MUSIC\n"
-            + "\n".join(f'{key}=""' for key in ENV_KEYS_APPLE)
-            + "\n",
-            encoding="utf-8",
-        )
-    for key, value in values.items():
-        if key in ENV_KEYS_ALL:
-            set_key(str(ENV_FILE), key, value, quote_mode="always")
-    _chmod_0600(ENV_FILE)
-    load_runtime_env(override=True)
+    with credential_lock:
+        with _credential_update(ENV_FILE) as staged:
+            if ENV_FILE.exists():
+                staged.write_bytes(ENV_FILE.read_bytes())
+            else:
+                staged.write_text(
+                    "# APPLE MUSIC\n" + "".join(f'{key}=""\n' for key in ENV_KEYS_APPLE),
+                    encoding="utf-8",
+                )
+            for key, value in values.items():
+                if key in ENV_KEYS_ALL:
+                    set_key(str(staged), key, value, quote_mode="always")
+        load_runtime_env(override=True)
 
 
 def read_spotify_cookies() -> dict:
@@ -238,10 +255,7 @@ def write_spotify_cookies(identifier: str, sp_dc: str, sp_key: str) -> None:
         "identifier": identifier.strip(),
         "cookies": cookies_map,
     }
-    SPOTIFY_COOKIES_JSON.write_text(
-        json.dumps(data, indent=4, ensure_ascii=False), encoding="utf-8"
-    )
-    _chmod_0600(SPOTIFY_COOKIES_JSON)
+    write_credential_bytes(SPOTIFY_COOKIES_JSON, json.dumps(data, indent=4, ensure_ascii=False).encode())
 
 
 class AuthFailureCode:
@@ -326,7 +340,6 @@ def preflight_result(platform: str, ok: bool, error: str = "", source: str = "")
             "no credentials",
             "missing config/",
             "sin sesión en navegador",
-            "missing",
             "falta sp_dc",
             "falta identifier",
             "falta authorization",
@@ -375,18 +388,14 @@ def preflight_result(platform: str, ok: bool, error: str = "", source: str = "")
 
     if platform == "Apple Music":
         result.error = raw_error or t("services.auth.check_failed", platform=platform)
-        if status in (401, 403) or any(
-            w in lower for w in ("401", "403", "expired", "token", "rechazada", "bloquea")
-        ):
+        if result.rejected:
             result.code = AuthFailureCode.APPLE_EXPIRED
             result.expired = True
         return result
 
     if platform == "Spotify":
         result.error = raw_error or t("services.auth.check_failed", platform=platform)
-        if status in (401, 403) or any(
-            w in lower for w in ("401", "403", "unauthorized", "invalid", "cookie", "login", "libraryv3", "falló")
-        ):
+        if result.rejected:
             result.code = AuthFailureCode.SPOTIFY_EXPIRED
             result.expired = True
         return result

@@ -6,7 +6,7 @@ import asyncio
 import random
 import threading
 import time
-from typing import Optional
+from typing import Callable, Optional
 from concurrent.futures import ThreadPoolExecutor
 
 import httpx
@@ -901,7 +901,7 @@ class AppleClient:
             raise
         except Exception:  # pylint: disable=broad-exception-caught
             return True, "Insertada (sin verificación posterior)"
-        if track_id in present:
+        if any(track_id in aliases for aliases in present):
             return True, playlist_id
         return False, "Apple Music no confirmó la inserción (canción no disponible)"
 
@@ -921,7 +921,8 @@ class AppleClient:
             added += len(chunk)
         return added
 
-    def _am_create(self, title: str, ids: list[str], description: str = "") -> tuple[bool, str, int, list[str]]:
+    def _am_create(self, title: str, ids: list[str], description: str = "", *,
+                   on_created: Callable[[str], None] | None = None) -> tuple[bool, str, int, list[str]]:
         if not ids:
             return False, "No hay canciones para insertar", 0, []
         chunks = [ids[start:start + APPLE_TRANSFER_BATCH]
@@ -938,10 +939,11 @@ class AppleClient:
         response.raise_for_status()
         body = response.json() if response.content else {}
         playlist_id = ((body.get("data") or [{}])[0]).get("id", "")
-        if len(chunks) > 1 and not playlist_id:
-            raise RuntimeError("Apple Music no devolvió el ID de la playlist para continuar los lotes")
+        if not playlist_id:
+            raise RuntimeError("Apple Music no devolvió el ID de la playlist")
+        if on_created:
+            on_created(playlist_id)
 
-        confirmed = len(first)
         added = list(first)
         try:
             for chunk in chunks[1:]:
@@ -951,43 +953,46 @@ class AppleClient:
                     timeout=15,
                 )
                 response.raise_for_status()
-                confirmed += len(chunk)
                 added.extend(chunk)
         except Exception as exc:  # pylint: disable=broad-exception-caught
             # La playlist ya existe aunque un lote posterior falle. Se adjunta
             # el contexto para que el reporte pueda enlazarla y listar lo
             # que quedó pendiente.
             try:
-                added_set = set(added)
                 setattr(exc, "playlist_id", playlist_id)
                 setattr(exc, "confirmed_ids", list(added))
-                setattr(exc, "pending_ids", [i for i in ids if i not in added_set])
+                setattr(exc, "pending_ids", ids[len(added):])
             except Exception:
                 pass
             raise
         # Apple acepta el POST aunque una canción no esté disponible en el
         # storefront y la descarta en silencio. Solo una lectura posterior
         # permite saber cuáles entraron de verdad.
-        if playlist_id:
-            try:
+        try:
+            present = self._am_playlist_track_ids(playlist_id, expected=len(ids))
+            rejected = self._missing_tracks(ids, present)
+            if rejected:
+                time.sleep(1.5)
                 present = self._am_playlist_track_ids(playlist_id, expected=len(ids))
-                unique_ids = set(ids)
-                if sum(1 for tid in unique_ids if tid in present) < len(unique_ids):
-                    # Consistencia eventual de la biblioteca: una lectura
-                    # inmediata puede no ver aún las últimas inserciones.
-                    time.sleep(1.5)
-                    present = self._am_playlist_track_ids(playlist_id, expected=len(ids))
-                rejected = [tid for tid in ids if tid not in present]
-                confirmed = len(ids) - len(rejected)
-                return True, playlist_id, confirmed, rejected
-            except (RateLimitError, AppleAuthError):
-                raise
-            except Exception:  # pylint: disable=broad-exception-caught
-                # La playlist ya existe: no se invalida la transferencia por
-                # un fallo de verificación. Se conservan los contadores
-                # optimistas y el estado queda registrado en el log.
-                pass
-        return True, playlist_id or "Playlist creada", confirmed, []
+                rejected = self._missing_tracks(ids, present)
+            return True, playlist_id, len(ids) - len(rejected), rejected
+        except Exception:
+            # El POST ya ocurrió. No repetirlo ni afirmar un conteo sin verificar.
+            return True, playlist_id, -1, []
+
+    @staticmethod
+    def _missing_tracks(expected: list[str], rows: list[set[str]]) -> list[str]:
+        # Una fila puede tener dos alias pero solo acredita una aparición.
+        missing = []
+        index = 0
+        for tid in expected:
+            if index < len(rows) and tid in rows[index]:
+                index += 1
+            else:
+                missing.append(tid)
+        if index != len(rows):
+            raise ValueError("Apple devolvió pistas adicionales o en otro orden")
+        return missing
 
     @staticmethod
     def _apple_identity_ids(item: dict) -> set[str]:
@@ -1011,23 +1016,34 @@ class AppleClient:
                     ids.add(str(value))
         return ids
 
-    def _am_playlist_track_ids(self, playlist_id: str, *, expected: int = 0) -> set[str]:
+    def _am_playlist_track_ids(self, playlist_id: str, *, expected: int = 0,
+                               canonical: bool = False) -> list:
         """Lee los IDs reales de una playlist de biblioteca paginando por offset."""
         url = f"{APPLE_API_BASE}/me/library/playlists/{playlist_id}/tracks"
-        found: set[str] = set()
+        found = []
         offset = 0
         while True:
             page = self._apple_track_page(url, offset)
             if not page:
                 break
             for item in page:
-                found.update(self._apple_identity_ids(item))
+                if canonical:
+                    params = (item.get("attributes") or {}).get("playParams") or {}
+                    tid = params.get("catalogId") or params.get("id") or item.get("id")
+                    if not tid:
+                        raise ValueError("Pista de Apple sin identificador")
+                    found.append(str(tid))
+                else:
+                    found.append(self._apple_identity_ids(item))
             if len(page) < APPLE_PAGE_SIZE:
                 break
             offset += APPLE_PAGE_SIZE
             if expected and offset >= expected + APPLE_PAGE_SIZE:
                 break
         return found
+
+    def playlist_ids(self, playlist_id: str) -> list[str]:
+        return self._am_playlist_track_ids(playlist_id, canonical=True)
 
     def _am_delete(self, pid: str) -> tuple[bool, str]:
         try:

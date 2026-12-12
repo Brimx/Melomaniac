@@ -11,6 +11,8 @@ from typing import Optional
 
 import flet as ft
 
+_METHOD_TIMEOUT = 4.0
+
 
 @ft.control("MediaSession")
 class MediaSession(ft.LayoutControl):
@@ -18,14 +20,17 @@ class MediaSession(ft.LayoutControl):
 
     on_action: Optional[ft.ControlEventHandler["MediaSession"]] = None
 
+    async def jobs(self, command: str) -> bool:
+        return bool(await self._invoke_method("jobs", {"command": command}, timeout=_METHOD_TIMEOUT))
+
     async def activate(self) -> bool:
         """Activa la sesión (en Android: foreground service + notificación)."""
-        res = await self._invoke_method("activate", {})
+        res = await self._invoke_method("activate", {}, timeout=_METHOD_TIMEOUT)
         return bool(res)
 
     async def deactivate(self) -> bool:
         """Desactiva la sesión y retira la notificación del sistema."""
-        res = await self._invoke_method("deactivate", {})
+        res = await self._invoke_method("deactivate", {}, timeout=_METHOD_TIMEOUT)
         return bool(res)
 
     async def set_metadata(
@@ -47,23 +52,23 @@ class MediaSession(ft.LayoutControl):
                 "artwork_url": str(artwork_url or ""),
                 "duration_ms": int(duration_ms or 0),
             },
+            timeout=_METHOD_TIMEOUT,
         )
         return bool(res)
 
     async def set_playback_state(
         self,
         *,
-        playing: bool = False,
+        status: str = "stopped",
         position_ms: int = 0,
-        speed: float = 1.0,
     ) -> bool:
-        """Publica estado (playing/paused), posición y velocidad de reproducción."""
+        """Publica estado y posición de reproducción."""
         res = await self._invoke_method(
             "set_playback_state",
             {
-                "playing": bool(playing),
+                "status": status,
                 "position_ms": int(position_ms or 0),
-                "speed": float(speed or 1.0),
             },
+            timeout=_METHOD_TIMEOUT,
         )
         return bool(res)

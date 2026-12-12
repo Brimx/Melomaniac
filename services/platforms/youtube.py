@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from functools import partial
 import threading
-from typing import Optional
+from typing import Callable, Optional
 
 import requests
 
@@ -19,6 +19,7 @@ from engine.match import (
     duration_to_seconds,
 )
 from services.platforms._common import (
+    missing_occurrences,
     GLOBAL_API_SEMAPHORE,
     _as_text,
     catalog_album_item,
@@ -615,7 +616,6 @@ class YouTubeClient:
                 return self._yt_pack_result(chosen, orig_name, orig_artist)
             return None
 
-        strict_empty_api = True
         best: Optional[dict] = None
         best_comb = -1
 
@@ -636,9 +636,7 @@ class YouTubeClient:
                     raise
 
         for query in strict_q:
-            had_results, pack = await _search_round(query)
-            if had_results:
-                strict_empty_api = False
+            _, pack = await _search_round(query)
             if not pack:
                 continue
             ideal = _process_pack(pack)
@@ -648,9 +646,9 @@ class YouTubeClient:
             if comb > best_comb:
                 best_comb, best = comb, chosen
 
-        if strict_empty_api and raw_q:
+        if best is None and raw_q:
             for query in raw_q:
-                had_results, pack = await _search_round(query)
+                _, pack = await _search_round(query)
                 if not pack:
                     continue
                 ideal = _process_pack(pack)
@@ -710,7 +708,8 @@ class YouTubeClient:
                 added += len(chunk)
         return added
 
-    def _yt_create(self, title: str, ids: list[str], description: str = "") -> tuple[bool, str, int, list[str]]:
+    def _yt_create(self, title: str, ids: list[str], description: str = "", *,
+                   on_created: Callable[[str], None] | None = None) -> tuple[bool, str, int, list[str]]:
         try:
             pl_id = self._ytm.create_playlist(title, description or "", video_ids=ids)
         except Exception as exc:  # pylint: disable=broad-exception-caught
@@ -718,12 +717,19 @@ class YouTubeClient:
             if _is_ytm_unauthorized(exc):
                 raise RuntimeError("Sesion YouTube Music expirada (401).") from exc
             raise
+        if not isinstance(pl_id, str) or not pl_id.strip():
+            raise RuntimeError("YouTube Music no devolvió el ID de la playlist")
+        if on_created:
+            on_created(pl_id)
         try:
             items = self._ytm.get_playlist(pl_id, limit=len(ids) + 10)
-            confirmed_ids = {t.get("videoId") for t in items.get("tracks", []) if t.get("videoId")}
-            rejected      = [vid for vid in ids if vid not in confirmed_ids]
-            confirmed_cnt = sum(1 for vid in ids if vid in confirmed_ids)
-            return True, pl_id, confirmed_cnt, rejected
+            observed = [t["videoId"] for t in items["tracks"]]
+            if not all(observed):
+                return True, pl_id, -1, []
+            rejected = missing_occurrences(ids, observed)
+            if len(observed) != len(ids) - len(rejected) or (not rejected and observed != ids):
+                return True, pl_id, -1, []
+            return True, pl_id, len(ids) - len(rejected), rejected
         except Exception:  # pylint: disable=broad-exception-caught
             # -1 indica que la lectura de verificación falló y el conteo real es desconocido.
             return True, pl_id, -1, []

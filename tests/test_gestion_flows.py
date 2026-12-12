@@ -266,6 +266,7 @@ class TestGestionFlows(unittest.TestCase):
             )
             self.assertEqual(added, 1)
             service.search_with_fallback.assert_awaited_once()
+            self.assertEqual(service.search_with_fallback.await_args.args, ("YouTube Music", "Song A", "Art A"))
             service.add_track.assert_awaited_once_with("YouTube Music", "PL123", "yt_resolved_1")
 
         asyncio.run(_run())
