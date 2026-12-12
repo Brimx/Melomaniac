@@ -293,12 +293,83 @@ class TestLrclibFetchAndCache(unittest.TestCase):
             resp_404.status_code = 404
             with patch("services.lyrics.requests.get", return_value=resp_404) as mock_get:
                 self.assertIsNone(fetch_lyrics(title="Missing", artist="Artist"))
-                # Negative cache evita segunda petición
+                # Negative cache evita repetir la cadena (get + 2 búsquedas de respaldo)
                 self.assertIsNone(fetch_lyrics(title="Missing", artist="Artist"))
-                self.assertEqual(mock_get.call_count, 1)
+                self.assertEqual(mock_get.call_count, 3)
 
             with patch("services.lyrics.requests.get", side_effect=requests.Timeout("timeout")):
                 self.assertIsNone(fetch_lyrics(title="NetErr", artist="Artist", use_cache=False))
+
+    def test_404_with_album_retries_without_album(self) -> None:
+        # Caso real: album_name de Apple («Alright - Single») no existe en
+        # LRCLIB y /api/get da 404, pero sin album_name hay letra sincronizada.
+        class _Resp:
+            def __init__(self, status_code: int, payload: object = None) -> None:
+                self.status_code = status_code
+                self._payload = payload or {}
+                self.headers: dict[str, str] = {}
+
+            def json(self) -> object:
+                return self._payload
+
+        def _fake_get(url: str, params=None, **_kwargs):
+            if url == lyrics_svc.LRCLIB_GET_URL and (params or {}).get("album_name"):
+                return _Resp(404)
+            return _Resp(200, {
+                "syncedLyrics": "[00:04.00]We gon' be alright",
+                "plainLyrics": "We gon' be alright",
+                "instrumental": False,
+                "duration": 194,
+            })
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(lyrics_svc, "CACHE_DIR", Path(tmp)):
+            with patch("services.lyrics.requests.get", side_effect=_fake_get):
+                res = fetch_lyrics(
+                    title="Alright",
+                    artist="Kendrick Lamar",
+                    album="Alright - Single",
+                    duration_ms=194_000,
+                    use_cache=False,
+                )
+        self.assertIsNotNone(res)
+        assert res is not None
+        self.assertTrue(res.synced)
+        self.assertIn("be alright", res.plain_text)
+
+    def test_404_falls_back_to_search_with_lyrics(self) -> None:
+        class _Resp:
+            def __init__(self, status_code: int, payload: object = None) -> None:
+                self.status_code = status_code
+                self._payload = payload or {}
+                self.headers: dict[str, str] = {}
+
+            def json(self) -> object:
+                return self._payload
+
+        def _fake_get(url: str, **_kwargs):
+            if url == lyrics_svc.LRCLIB_GET_URL:
+                return _Resp(404)
+            return _Resp(200, [{
+                "trackName": "Alright",
+                "artistName": "Kendrick Lamar",
+                "duration": 194,
+                "instrumental": False,
+                "syncedLyrics": "[00:04.00]We gon' be alright",
+                "plainLyrics": "We gon' be alright",
+            }])
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(lyrics_svc, "CACHE_DIR", Path(tmp)):
+            with patch("services.lyrics.requests.get", side_effect=_fake_get):
+                res = fetch_lyrics(
+                    title="Alright",
+                    artist="Kendrick Lamar",
+                    album="Alright - Single",
+                    duration_ms=194_000,
+                    use_cache=False,
+                )
+        self.assertIsNotNone(res)
+        assert res is not None
+        self.assertTrue(res.synced)
 
     def test_get_lyrics_offline_and_allow_network_false(self) -> None:
         with tempfile.TemporaryDirectory() as tmp, patch.object(lyrics_svc, "CACHE_DIR", Path(tmp)):

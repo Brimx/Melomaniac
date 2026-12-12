@@ -403,28 +403,36 @@ def fetch_lyrics(
             raise LyricsFetchError(msg)
         return None
 
+    body: dict[str, Any] | None = None
     if resp.status_code == 404:
-        if use_cache:
-            _write_cache(key, {"not_found": True, "cached_at": time.time()})
-        return None
-
-    if resp.status_code != 200:
+        # /api/get es exacto: un album_name de otra plataforma («Alright -
+        # Single» de Apple) da 404 aunque LRCLIB tenga la letra. Antes de
+        # cachear negativo: reintentar sin album y buscar con letra.
+        body = _lrclib_fallback_after_404(
+            q_title, q_artist, q_album, q_duration_ms, timeout_s=timeout_s
+        )
+        if body is None:
+            if use_cache:
+                _write_cache(key, {"not_found": True, "cached_at": time.time()})
+            return None
+    elif resp.status_code != 200:
         msg = f"Error HTTP {resp.status_code} al consultar letras."
         _set_last_error(msg)
         if raise_on_error:
             raise LyricsFetchError(msg)
         return None
-
-    try:
-        body = resp.json()
-    except ValueError as exc:
-        msg = "Respuesta inválida del proveedor de letras."
-        _set_last_error(msg)
-        if raise_on_error:
-            raise LyricsFetchError(msg) from exc
-        return None
-    if not isinstance(body, dict):
-        return None
+    else:
+        try:
+            parsed = resp.json()
+        except ValueError as exc:
+            msg = "Respuesta inválida del proveedor de letras."
+            _set_last_error(msg)
+            if raise_on_error:
+                raise LyricsFetchError(msg) from exc
+            return None
+        if not isinstance(parsed, dict):
+            return None
+        body = parsed
 
     # Si /api/get devolvió una edición con duración muy distinta (ej. radio edit),
     # buscamos en /api/search una versión sincronizada más cercana en duración.
@@ -480,6 +488,48 @@ def fetch_lyrics(
         instrumental=instrumental,
         source="lrclib",
     )
+
+
+def _lrclib_fallback_after_404(
+    title: str,
+    artist: str,
+    album: str,
+    duration_ms: int,
+    *,
+    timeout_s: float = 10.0,
+) -> dict[str, Any] | None:
+    """Respaldo tras un 404 de ``/api/get``: reintento sin album y búsqueda con letra."""
+    if album:
+        params: dict[str, Any] = {"track_name": title, "artist_name": artist}
+        if duration_ms > 0:
+            params["duration"] = round(duration_ms / 1000)
+        body: dict[str, Any] | None = None
+        try:
+            from core.platform import android_tls_verify
+
+            resp = requests.get(
+                LRCLIB_GET_URL,
+                params=params,
+                headers={"User-Agent": _USER_AGENT},
+                timeout=timeout_s,
+                verify=android_tls_verify(),
+            )
+            if resp.status_code == 200:
+                try:
+                    parsed = resp.json()
+                except ValueError:
+                    parsed = None
+                if isinstance(parsed, dict):
+                    body = parsed
+        except requests.RequestException:
+            body = None
+        if body is not None and (
+            str(body.get("syncedLyrics") or "").strip()
+            or str(body.get("plainLyrics") or "").strip()
+        ):
+            return body
+    target_s = (duration_ms / 1000.0) if duration_ms > 0 else None
+    return _search_lrclib_with_lyrics(title, artist, target_s, timeout_s=timeout_s)
 
 
 def _search_lrclib_by_duration(
