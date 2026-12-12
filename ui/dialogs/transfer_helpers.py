@@ -9,7 +9,7 @@ import flet as ft
 from core.config import EXPORT_DEST_LABEL, get_transfer_concurrency
 from engine.match import duration_to_seconds
 from core.i18n import t, tn
-from core.models import Track
+from core.models import Track, TransferState
 from core.state import AppState
 from ui.components.widgets import _ghost_btn, paper_shadow, safe_update
 from ui.theme.fonts import FONT_TEXT
@@ -23,6 +23,35 @@ from ui.theme.tokens import (
     SUCCESS,
     TEXT_MUTED,
 )
+
+
+async def ensure_lib_synced(lib, dest: str) -> None:
+    """Sincroniza ``dest`` bajo demanda si ``lib`` no tiene caché de ella.
+
+    Tolerante con stubs de prueba: si ``ensure_synced`` no devuelve un
+    awaitable, no hace nada.
+    """
+    if lib is None or dest not in AppState.PLATFORMS:
+        return
+    try:
+        if lib.get_playlists(dest):
+            return
+    except Exception:
+        return
+    fn = getattr(lib, "ensure_synced", None)
+    if not callable(fn):
+        return
+    try:
+        result = fn(dest)
+    except Exception:
+        return
+    if asyncio.iscoroutine(result) or isinstance(result, asyncio.Future):
+        await result
+
+
+async def ensure_synced_for_host(host, dest: str) -> None:
+    """Igual que :func:`ensure_lib_synced` tomando ``library_state`` del host."""
+    await ensure_lib_synced(getattr(host, "library_state", None), dest)
 
 
 def get_synced_playlists_for(host, dest: str) -> list:
@@ -154,11 +183,17 @@ def make_preflight_status_row(host, on_status_change=None):
 
 
 async def resolve_tracks_for_destination(
-    host, dest: str, tracks: list[Track]
+    host, dest: str, tracks: list[Track], *, on_progress=None
 ) -> list[Track]:
-    """Resuelve pistas que no tengan ID en ``dest`` usando el servicio."""
+    """Resuelve pistas que no tengan ID en ``dest`` usando el servicio.
+
+    ``on_progress(done, total)``, si se pasa, se invoca tras cada pista:
+    resolver cientos de canciones sin ningún avance parecía una transferencia
+    colgada que nunca iniciaba.
+    """
     service = getattr(host.state, "service", None)
     sem = asyncio.Semaphore(1 if dest == "Apple Music" else get_transfer_concurrency(dest))
+    done_count = 0
 
     async def _resolve_one(tr: Track) -> Track | None:
         if tr.platform == dest and tr.id:
@@ -191,8 +226,17 @@ async def resolve_tracks_for_destination(
             )
         return None
 
+    async def _tracked(tr: Track) -> Track | None:
+        nonlocal done_count
+        try:
+            return await _resolve_one(tr)
+        finally:
+            done_count += 1
+            if on_progress is not None:
+                on_progress(done_count, len(tracks))
+
     # gather conserva el orden original al mezclar IDs directos y búsquedas.
-    results = await asyncio.gather(*(_resolve_one(tr) for tr in tracks))
+    results = await asyncio.gather(*(_tracked(tr) for tr in tracks))
     resolved = []
     origins = {}
     for source, item in zip(tracks, results):
@@ -229,59 +273,115 @@ async def add_tracks_to_existing_destination(
             host._snack(t("dialogs.transfer_helpers.auth_failed", dest=dest), error=True)
             return 0
 
-    host._snack(
-        tn(
-            "dialogs.transfer_helpers.preparing_tracks.one",
-            "dialogs.transfer_helpers.preparing_tracks.other",
-            len(tracks),
-            playlist=playlist_name,
-        )
-    )
-    resolved = await resolve_tracks_for_destination(host, dest, tracks)
-    if not resolved:
-        host._snack(t("dialogs.transfer_helpers.no_matches", dest=dest), error=True)
+    state = host.state
+    if getattr(state, "transfer_state", TransferState.IDLE) == TransferState.RUNNING:
+        host._snack(t("dialogs.transfer_helpers.transfer_busy"), error=True)
         return 0
 
-    added = 0
-    batch_fn = getattr(service, "add_tracks_to_playlist", None)
-    if callable(batch_fn):
-        try:
-            if getattr(host.state, "job_journal", None) is not None:
-                batch_fn = host.state.append_remote_tracks
-            added = int(await batch_fn(dest, playlist_id, resolved))
-        except Exception as exc:  # pylint: disable=broad-exception-caught
-            host.state.log(f"[ERROR] add_tracks_to_playlist({dest}): {exc}")
-            host._snack(t("dialogs.transfer_helpers.add_error", error=exc), error=True)
-            return 0
-    elif callable(getattr(service, "add_track", None)):
-        for tr in resolved:
+    def _notify_state() -> None:
+        notify_fn = getattr(state, "notify", None)
+        if callable(notify_fn):
             try:
-                ok, _msg = await service.add_track(dest, playlist_id, tr.id)
-                if ok:
-                    added += 1
-            except Exception as exc:  # pylint: disable=broad-exception-caught
-                host.state.log(f"[WARN] add_track({tr.name}): {exc}")
-    else:
-        host._snack(t("dialogs.transfer_helpers.add_not_supported"), error=True)
-        return 0
+                notify_fn()
+            except Exception:
+                pass
 
-    host.state.log(
-        f"[SUCCESS] {added}/{len(resolved)} pistas añadidas a «{playlist_name}» ({dest})"
-    )
-    host._snack(
-        tn(
-            "dialogs.transfer_helpers.added_tracks.one",
-            "dialogs.transfer_helpers.added_tracks.other",
-            added,
-            playlist=playlist_name,
-            dest=dest,
+    # Progreso visible desde la resolución: sin esto, resolver cientos de
+    # canciones parecía que la transferencia «nunca iniciaba».
+    state.transfer_state = TransferState.RUNNING
+    state.transfer_total = len(tracks)
+    state.transfer_progress = 0
+    _notify_state()
+    try:
+        def _on_resolve_progress(done: int, _total: int) -> None:
+            state.transfer_progress = done
+            _notify_state()
+
+        host._snack(
+            tn(
+                "dialogs.transfer_helpers.preparing_tracks.one",
+                "dialogs.transfer_helpers.preparing_tracks.other",
+                len(tracks),
+                playlist=playlist_name,
+            )
         )
-    )
-    return added
+        resolved = await resolve_tracks_for_destination(
+            host, dest, tracks, on_progress=_on_resolve_progress
+        )
+        if not resolved:
+            host._snack(t("dialogs.transfer_helpers.no_matches", dest=dest), error=True)
+            return 0
+
+        # Solo se anexan las que faltan: reinsertar las ya presentes hacía
+        # fallar la verificación del diario y bloqueaba reintentos.
+        to_add = resolved
+        reader = getattr(service, "read_playlist_ids", None)
+        if callable(reader):
+            try:
+                present = {str(i) for i in (await reader(dest, playlist_id) or [])}
+            except Exception as exc:  # pylint: disable=broad-exception-caught
+                state.log(f"[WARN] No se pudo leer «{playlist_name}» ({dest}): {exc}")
+                present = set()
+            if present:
+                to_add = [tr for tr in resolved if str(tr.id) not in present]
+                if not to_add:
+                    host._snack(
+                        t("dialogs.add_to_playlist.already_in_playlist", playlist=playlist_name)
+                    )
+                    return 0
+
+        state.transfer_total = len(to_add)
+        state.transfer_progress = 0
+        _notify_state()
+
+        added = 0
+        batch_fn = getattr(service, "add_tracks_to_playlist", None)
+        if callable(batch_fn):
+            try:
+                if getattr(state, "job_journal", None) is not None:
+                    batch_fn = state.append_remote_tracks
+                added = int(await batch_fn(dest, playlist_id, to_add))
+            except Exception as exc:  # pylint: disable=broad-exception-caught
+                state.log(f"[ERROR] add_tracks_to_playlist({dest}): {exc}")
+                host._snack(t("dialogs.transfer_helpers.add_error", error=exc), error=True)
+                return 0
+            state.transfer_progress = len(to_add)
+        elif callable(getattr(service, "add_track", None)):
+            for tr in to_add:
+                try:
+                    ok, _msg = await service.add_track(dest, playlist_id, tr.id)
+                    if ok:
+                        added += 1
+                except Exception as exc:  # pylint: disable=broad-exception-caught
+                    state.log(f"[WARN] add_track({tr.name}): {exc}")
+                state.transfer_progress += 1
+                _notify_state()
+        else:
+            host._snack(t("dialogs.transfer_helpers.add_not_supported"), error=True)
+            return 0
+
+        state.log(
+            f"[SUCCESS] {added}/{len(to_add)} pistas añadidas a «{playlist_name}» ({dest})"
+        )
+        host._snack(
+            tn(
+                "dialogs.transfer_helpers.added_tracks.one",
+                "dialogs.transfer_helpers.added_tracks.other",
+                added,
+                playlist=playlist_name,
+                dest=dest,
+            )
+        )
+        return added
+    finally:
+        state.transfer_state = TransferState.IDLE
+        _notify_state()
 
 
 __all__ = [
     "add_tracks_to_existing_destination",
+    "ensure_lib_synced",
+    "ensure_synced_for_host",
     "get_synced_playlists_for",
     "make_preflight_status_row",
     "resolve_tracks_for_destination",

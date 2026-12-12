@@ -53,6 +53,7 @@ class LibraryState:
         self._snapshots: Dict[str, LibrarySnapshot] = load_library()
         self._listeners: list[Callable[[], None]] = []
         self._selected_platform: Optional[str] = None
+        self._sync_inflight: Dict[str, asyncio.Task] = {}
 
     # Observer
     def subscribe(self, cb: Callable[[], None]) -> None:
@@ -416,7 +417,32 @@ class LibraryState:
             self._selected_platform = platform
             self.notify()
 
+    async def ensure_synced(self, platform: str) -> LibrarySnapshot:
+        """Sincroniza bajo demanda solo si no hay caché de ``platform``.
+
+        Es el punto único para selectores fuera de Biblioteca (Gestión,
+        diálogos): no resincroniza si ya hay playlists cacheadas y comparte
+        una sincronización en curso en lugar de lanzar otra.
+        """
+        if platform not in PLATFORM_ORDER:
+            return self.get_snapshot(platform)
+        if self.get_playlists(platform):
+            return self.get_snapshot(platform)
+        return await self.sync_source(platform)
+
     async def sync_source(self, platform: str) -> LibrarySnapshot:
+        inflight = self._sync_inflight.get(platform)
+        if inflight is not None and not inflight.done():
+            return await asyncio.shield(inflight)
+        task = asyncio.create_task(self._sync_source(platform))
+        self._sync_inflight[platform] = task
+        try:
+            return await task
+        finally:
+            if self._sync_inflight.get(platform) is task:
+                del self._sync_inflight[platform]
+
+    async def _sync_source(self, platform: str) -> LibrarySnapshot:
         snap = self._snapshots.get(platform) or LibrarySnapshot(platform=platform)
         snap.state = LibraryLoadState.LOADING
         snap.error = ""

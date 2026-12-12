@@ -148,6 +148,9 @@ def build_sidebar(ui) -> None:
         elif val in AppState.PLATFORMS:
             asyncio.create_task(ui._refresh_auth_live(val))
             ui._refresh_playlist_picker(val)
+            # Bajo demanda: si nunca se sincronizó esa plataforma en
+            # Biblioteca, se sincroniza ahora en vez de mostrarla vacía.
+            ui._spawn_playlist_picker_sync(val)
 
     def _on_src_select(e) -> None:
         _apply_source_change(e.control.value)

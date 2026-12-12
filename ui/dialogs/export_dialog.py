@@ -25,6 +25,7 @@ from ui.components.widgets import (
 )
 from ui.dialogs.transfer_helpers import (
     add_tracks_to_existing_destination,
+    ensure_synced_for_host,
     get_synced_playlists_for,
     make_preflight_status_row,
     resolve_tracks_for_destination,
@@ -201,11 +202,25 @@ async def open_export_dialog(
         if not items:
             target_help.value = t("dialogs.export.no_synced_playlists", plat=plat)
 
+    async def _ensure_target_then_fill(plat: str) -> None:
+        if get_synced_playlists_for(host, plat):
+            return
+        target_help.visible = True
+        target_help.value = t("dialogs.export.syncing_playlists", plat=plat)
+        safe_update(target_help)
+        await ensure_synced_for_host(host, plat)
+        if str(getattr(target_plat_dd, "value", "") or default_plat) != plat:
+            return
+        _fill_target_playlists(plat)
+        safe_update(playlist_box)
+
     def _on_plat_select(e) -> None:
         plat = str(e.control.value or default_plat)
         _fill_target_playlists(plat)
         safe_update(playlist_box)
         asyncio.create_task(run_pf(plat))
+        if mode_state["mode"] == "playlist":
+            asyncio.create_task(_ensure_target_then_fill(plat))
 
     target_plat_dd = organize_dropdown(
         [(p, p) for p in AppState.PLATFORMS],
@@ -235,8 +250,10 @@ async def open_export_dialog(
         playlist_box.visible = new_mode == "playlist"
         if new_mode == "playlist":
             primary_btn.disabled = pf_state["ok"] is False
-            if pf_state["dest"] != str(target_plat_dd.value or default_plat):
-                asyncio.create_task(run_pf(str(target_plat_dd.value or default_plat)))
+            plat_now = str(target_plat_dd.value or default_plat)
+            if pf_state["dest"] != plat_now:
+                asyncio.create_task(run_pf(plat_now))
+            asyncio.create_task(_ensure_target_then_fill(plat_now))
         else:
             primary_btn.disabled = False
         safe_update(file_box)

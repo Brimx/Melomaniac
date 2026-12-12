@@ -799,22 +799,36 @@ class TransferRunner:
                 remote = prior.get("remote")
                 if remote:
                     observed = await service.read_playlist_ids(platform, remote)
-                    if digest(observed) == prior["expected"]:
+                    # Orden insensible además del exacto: algunas plataformas
+                    # reordenan o deduplican al insertar.
+                    if (
+                        digest(observed) == prior["expected"]
+                        or digest(sorted(observed)) == prior.get("expected_sorted")
+                    ):
                         await asyncio.to_thread(journal.update, job, "confirmed")
                         if prior["request"] == digest(ids):
                             return True, remote, len(ids), []
+                if phase == "review" and playlist_id and remote == playlist_id:
+                    # La verificación ya falló una vez (p. ej. la plataforma
+                    # deduplicó ids repetidos): el llamante anexa solo las que
+                    # faltan según una lectura fresca, así que el trabajo
+                    # anterior se supersede en vez de bloquear para siempre.
+                    await asyncio.to_thread(journal.update, job, "cancelled")
+                    continue
                 raise RuntimeError("Comprueba el destino antes de repetir la operación anterior")
 
             before = await service.read_playlist_ids(platform, playlist_id) if playlist_id else []
             job = await asyncio.to_thread(journal.create, "mutation", {
                 "target": target, "remote": playlist_id, "request": digest(ids),
                 "expected": digest(before + ids),
+                "expected_sorted": digest(sorted(before + ids)),
             })
             await asyncio.to_thread(journal.update, job, "submitted")
             if playlist_id:
                 await service.add_tracks_to_playlist(platform, playlist_id, tracks)
                 observed = await service.read_playlist_ids(platform, playlist_id)
-                if observed != before + ids:
+                tail = observed[len(before):] if observed[:len(before)] == before else None
+                if tail is None or Counter(tail) != Counter(ids):
                     await asyncio.to_thread(journal.update, job, "review")
                     raise RuntimeError("La playlist cambió o no confirmó todas las inserciones")
                 result = (True, playlist_id, len(ids), [])

@@ -23,6 +23,7 @@ from ui.components.widgets import (
 )
 from ui.dialogs.transfer_helpers import (
     add_tracks_to_existing_destination,
+    ensure_synced_for_host,
     get_synced_playlists_for,
     make_preflight_status_row,
     resolve_tracks_for_destination,
@@ -256,11 +257,26 @@ async def open_transfer_dialog(host, *, has_divisions: bool = False) -> None:
         safe_update(existing_box)
         safe_update(confirm_btn)
 
+    async def _ensure_existing(dest: str) -> None:
+        """Sincroniza el destino bajo demanda y repuebla el selector."""
+        if get_synced_playlists_for(host, dest):
+            return
+        existing_help.visible = True
+        existing_help.value = t("dialogs.transfer.syncing_playlists", dest=dest)
+        safe_update(existing_help)
+        await ensure_synced_for_host(host, dest)
+        if str(dest_dd.value or default_dest) != dest:
+            return
+        _refresh_existing_options(dest)
+        safe_update(existing_box)
+
     def _on_dest_select(e) -> None:
         dest = str(e.control.value or default_dest)
         _refresh_existing_options(dest)
         _sync_mode_visibility(dest)
         asyncio.create_task(run_preflight(dest))
+        if mode_state["mode"] == "existing":
+            asyncio.create_task(_ensure_existing(dest))
 
     dest_dd = organize_dropdown(
         [
@@ -284,7 +300,10 @@ async def open_transfer_dialog(host, *, has_divisions: bool = False) -> None:
             val = getattr(e.control, "value", "new")
         if val in ("new", "existing"):
             mode_state["mode"] = val
-        _sync_mode_visibility(str(dest_dd.value or default_dest))
+        dest_now = str(dest_dd.value or default_dest)
+        _sync_mode_visibility(dest_now)
+        if mode_state["mode"] == "existing":
+            asyncio.create_task(_ensure_existing(dest_now))
 
     try:
         mode_seg: ft.Control = app_segmented_toggle(
@@ -332,6 +351,9 @@ async def open_transfer_dialog(host, *, has_divisions: bool = False) -> None:
         mode = "new" if has_divisions else mode_state["mode"]
         if mode == "existing":
             target_pid = str(existing_dd.value or "").strip()
+            if not target_pid:
+                await _ensure_existing(dest)
+                target_pid = str(existing_dd.value or "").strip()
             if not target_pid:
                 host._snack(
                     t("dialogs.transfer.pick_synced_or_new", dest=dest),

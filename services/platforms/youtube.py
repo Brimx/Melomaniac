@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from functools import partial
 import threading
+import time
 from typing import Callable, Optional
 
 import requests
@@ -401,9 +402,17 @@ class YouTubeClient:
 
     def _yt_search_candidates_sync(self, query: str, limit: int = 5) -> list[Track]:
         if not self._ytm:
+            self._sync_init_youtube()
+        if not self._ytm:
             return []
         try:
             raw = self._ytm.search(query, filter="songs", limit=max(1, min(limit, 10)))
+            if not raw:
+                # Tras una transferencia grande la API devuelve vacío de
+                # forma transitoria; reintentar una vez evita el falso
+                # «no se encuentra» que obligaba a reescribir la búsqueda.
+                time.sleep(1)
+                raw = self._ytm.search(query, filter="songs", limit=max(1, min(limit, 10)))
         except Exception as exc:  # pylint: disable=broad-exception-caught
             self.auth_error = str(exc)
             if _is_ytm_unauthorized(exc):
@@ -670,16 +679,43 @@ class YouTubeClient:
             return "SUCCEEDED" in str(status.get("status", ""))
         return False
 
+    @staticmethod
+    def _yt_status_message(status) -> str:
+        """Mensaje corto de un fallo de edición; nunca el dict entero."""
+        fallback = "YouTube Music no confirmó la inserción"
+        if isinstance(status, dict):
+            value = str(status.get("status") or "").strip()
+            if value:
+                return value[:160]
+            err = status.get("error")
+            if isinstance(err, dict):
+                parts = [
+                    str(err.get("code") or "").strip(),
+                    str(err.get("message") or err.get("status") or "").strip(),
+                ]
+                msg = " ".join(p for p in parts if p).strip()
+                if msg:
+                    return msg[:160]
+            elif isinstance(err, str) and err.strip():
+                return err.strip()[:160]
+            return fallback
+        text = str(status or "").strip()
+        return text[:160] if text else fallback
+
     def _yt_add_track(self, playlist_id: str, track_id: str) -> tuple[bool, str]:
         if not self._ytm:
             self._sync_init_youtube()
         if not self._ytm:
             return False, "YouTube Music no disponible"
         try:
-            status = self._ytm.add_playlist_items(playlist_id, [track_id])
+            # duplicates=True: un id ya presente se omite (SKIP) en vez de
+            # rechazar toda la operación con el dict de error completo.
+            status = self._ytm.add_playlist_items(playlist_id, [track_id], duplicates=True)
             if self._yt_add_succeeded(status):
                 return True, playlist_id
-            return False, str(status or "YouTube Music no confirmó la inserción")
+            message = self._yt_status_message(status)
+            self.auth_error = message
+            return False, message
         except Exception as exc:  # pylint: disable=broad-exception-caught
             self.auth_error = str(exc)
             if _is_ytm_unauthorized(exc):
@@ -698,7 +734,9 @@ class YouTubeClient:
         for start in range(0, len(track_ids), chunk_size):
             chunk = track_ids[start:start + chunk_size]
             try:
-                status = self._ytm.add_playlist_items(playlist_id, chunk)
+                # duplicates=True: un duplicado en el lote no debe perder
+                # toda la tanda (la API no añade nada si rechaza duplicados).
+                status = self._ytm.add_playlist_items(playlist_id, chunk, duplicates=True)
             except Exception as exc:  # pylint: disable=broad-exception-caught
                 self.auth_error = str(exc)
                 if _is_ytm_unauthorized(exc):
@@ -706,6 +744,8 @@ class YouTubeClient:
                 raise
             if self._yt_add_succeeded(status):
                 added += len(chunk)
+            else:
+                self.auth_error = self._yt_status_message(status)
         return added
 
     def _yt_create(self, title: str, ids: list[str], description: str = "", *,

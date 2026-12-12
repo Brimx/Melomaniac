@@ -6,6 +6,7 @@
 
 - **Android Beta.** Separate ARM64 APK with SpotAPI over requests, persistent TLS certificates, in-app Apple account recovery and improved mobile dialogs.
 - **Sessions.** Save credentials atomically and distinguish confirmed rejection from temporary provider failures.
+- **Manage sync & existing playlists.** Playlist pickers in Manage (source, transfer to existing, add-to-playlist and export) sync on demand when a platform has no cached library yet, instead of showing empty. Appending to an existing playlist now shows resolution progress, only inserts tracks not already present, and a failed verification no longer blocks later appends of the missing tracks.
 - **Recovery.** Journal downloads and transfers in SQLite, publish files without overwriting existing music and check uncertain playlist writes before retrying. Android keeps active jobs in a foreground service when allowed.
 - **Playback.** Add Windows SMTC and macOS Now Playing controls and keep Android media sessions active between tracks. Linux retains MPRIS.
 - **Matching and lyrics.** Separate track editions in the cache, evaluate more YouTube candidates and avoid caching transient LRCLIB failures as missing lyrics.

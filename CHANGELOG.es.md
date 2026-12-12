@@ -6,6 +6,7 @@
 
 - **Android Beta.** APK ARM64 independiente con SpotAPI sobre requests, certificados persistentes, recuperación de Apple dentro del WebView y descargas M4A sin FFmpeg. Se corrigen la carga de traducciones de YouTube Music, la navegación atrás y los diálogos móviles.
 - **Sesiones.** Escritura atómica de credenciales y restauración de la sesión anterior ante rechazos confirmados.
+- **Sincronización en Gestión y playlists existentes.** Los selectores de playlist de Gestión (origen, transferir a existente, añadir a playlist y exportar) sincronizan bajo demanda cuando una plataforma aún no tiene biblioteca cacheada, en vez de aparecer vacíos. Añadir a una playlist existente ahora muestra el progreso de resolución, inserta solo las canciones que faltan y una verificación fallida ya no bloquea los anexos posteriores de las canciones ausentes.
 - **Recuperación.** Diario SQLite para descargas y transferencias, publicación de archivos sin sobrescritura y verificación del destino antes de repetir operaciones dudosas. Servicio Android para trabajos activos mientras el sistema lo permita.
 - **Reproductor.** Controles SMTC en Windows y Ahora suena en macOS. Mejor continuidad de la sesión multimedia Android entre pistas. Linux conserva MPRIS.
 - **Búsqueda y letras.** Separación de ediciones en caché, revisión de más candidatos y protección ante errores transitorios de LRCLIB.

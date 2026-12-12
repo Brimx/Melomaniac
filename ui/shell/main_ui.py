@@ -1809,6 +1809,7 @@ class PlaylistManagerUI:
             # Se releen las opciones: mientras estaba en modo URL pudo
             # cambiar el origen o terminar una sincronización en Biblioteca.
             self._refresh_playlist_picker(self.state.source)
+            self._spawn_playlist_picker_sync(self.state.source)
         for ctrl in (self._id_field, self._url_toggle_label, self._use_url_btn, getattr(self, "_load_btn", None)):
             if ctrl is None:
                 continue
@@ -1830,6 +1831,47 @@ class PlaylistManagerUI:
     async def _load_picked_playlist(self, pid: str) -> None:
         self._completion_snack_shown = False
         await self.state.load_playlist(pid)
+
+    def _spawn_playlist_picker_sync(self, platform: str) -> None:
+        """Lanza la sincronización bajo demanda del selector si no hay caché.
+
+        Sin bucle en ejecución (pruebas síncronas) no hace nada.
+        """
+        from ui.components.widgets import spawn_task
+
+        spawn_task(self._ensure_playlist_picker_synced(platform))
+
+    async def _ensure_playlist_picker_synced(self, platform: str) -> None:
+        """Sincroniza ``platform`` si el selector está vacío y lo repuebla.
+
+        Solo se invoca ante una acción explícita del usuario (cambiar el
+        origen o salir del modo URL), nunca al abrir/renderizar Gestión;
+        en Android comparte el mismo sidebar y no añade tráfico extra.
+        """
+        if self._url_mode or platform not in AppState.PLATFORMS:
+            return
+        lib = getattr(self, "library_state", None)
+        if lib is None:
+            return
+        try:
+            if lib.get_playlists(platform):
+                return
+        except Exception:
+            return
+        help_ctrl = getattr(self, "_playlist_help", None)
+        if help_ctrl is not None:
+            help_ctrl.value = t("manage.sidebar.syncing_playlists", platform=platform)
+            help_ctrl.visible = True
+            try:
+                help_ctrl.update()
+            except Exception:
+                pass
+        from ui.dialogs.transfer_helpers import ensure_lib_synced
+
+        await ensure_lib_synced(lib, platform)
+        if self._url_mode or self.state.source != platform:
+            return
+        self._refresh_playlist_picker(platform)
 
     def _refresh_playlist_picker(self, platform: str) -> None:
         """Rellena el selector con lo ya sincronizado para ``platform``.

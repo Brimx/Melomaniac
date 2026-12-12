@@ -1,0 +1,135 @@
+"""Sincronización bajo demanda en Gestión y anexo a playlist existente."""
+
+from __future__ import annotations
+
+import asyncio
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock
+
+from core.jobs import JobJournal
+from core.library_models import LibrarySnapshot, PlaylistSummary
+from core.models import Track, TransferState
+from core.state import AppState
+from core.transfer_flow import TransferRunner
+from services.library_state import LibraryState
+from ui.dialogs.transfer_helpers import add_tracks_to_existing_destination, ensure_lib_synced
+
+
+class TestEnsureSynced(unittest.IsolatedAsyncioTestCase):
+    def _lib(self, items):
+        # Aislar de la caché real en disco de Biblioteca.
+        from unittest.mock import patch
+
+        for target, value in (
+            ("services.library_state.load_library", {}),
+            ("services.library_state.save_library", None),
+        ):
+            patcher = patch(target, return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        service = MagicMock()
+        self._calls = 0
+
+        async def _list(platform):
+            self._calls += 1
+            await asyncio.sleep(0.01)
+            return items
+
+        service.list_library_playlists = AsyncMock(side_effect=_list)
+        lib = LibraryState(service=service)
+        lib._snapshots = {}
+        return lib
+
+    async def test_ensure_syncs_when_cache_empty(self) -> None:
+        summary = PlaylistSummary(platform="Spotify", id="p1", name="Una")
+        lib = self._lib([summary])
+        await lib.ensure_synced("Spotify")
+        self.assertEqual([p.id for p in lib.get_playlists("Spotify")], ["p1"])
+        self.assertEqual(self._calls, 1)
+
+    async def test_ensure_skips_when_cache_present(self) -> None:
+        lib = self._lib([])
+        lib._snapshots["Spotify"] = LibrarySnapshot(
+            platform="Spotify",
+            items=[PlaylistSummary(platform="Spotify", id="p1", name="Una")],
+        )
+        await ensure_lib_synced(lib, "Spotify")
+        self.assertEqual(self._calls, 0)
+
+    async def test_ensure_dedups_concurrent_syncs(self) -> None:
+        lib = self._lib([PlaylistSummary(platform="Spotify", id="p1", name="Una")])
+        await asyncio.gather(
+            lib.ensure_synced("Spotify"), lib.ensure_synced("Spotify")
+        )
+        self.assertEqual(self._calls, 1)
+
+
+class TestAddToExistingProgress(unittest.IsolatedAsyncioTestCase):
+    def _host(self, present):
+        service = MagicMock()
+        service.init_spotify = AsyncMock(return_value=True)
+        service.read_playlist_ids = AsyncMock(return_value=present)
+        state = AppState(service=service)
+        host = MagicMock()
+        host.state = state
+        host._snack = MagicMock()
+        return service, state, host
+
+    async def test_only_missing_tracks_are_appended(self) -> None:
+        service, state, host = self._host(["b"])
+        service.add_tracks_to_playlist = AsyncMock(return_value=2)
+        tracks = [
+            Track("a", "A", "Art", "", "3:00", "", "Spotify"),
+            Track("b", "B", "Art", "", "3:00", "", "Spotify"),
+            Track("c", "C", "Art", "", "3:00", "", "Spotify"),
+        ]
+        added = await add_tracks_to_existing_destination(
+            host, "Spotify", "pl1", "Destino", tracks
+        )
+        self.assertEqual(added, 2)
+        appended = service.add_tracks_to_playlist.await_args.args[2]
+        self.assertEqual([t.id for t in appended], ["a", "c"])
+        self.assertEqual(state.transfer_state, TransferState.IDLE)
+        self.assertEqual(state.transfer_total, 2)
+
+    async def test_all_present_short_circuits_without_append(self) -> None:
+        service, state, host = self._host(["a"])
+        service.add_tracks_to_playlist = AsyncMock(return_value=1)
+        tracks = [Track("a", "A", "Art", "", "3:00", "", "Spotify")]
+        added = await add_tracks_to_existing_destination(
+            host, "Spotify", "pl1", "Destino", tracks
+        )
+        self.assertEqual(added, 0)
+        service.add_tracks_to_playlist.assert_not_awaited()
+        self.assertEqual(state.transfer_state, TransferState.IDLE)
+
+
+class TestReviewSupersede(unittest.IsolatedAsyncioTestCase):
+    async def test_review_does_not_block_appending_missing(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        journal = JobJournal(Path(tmp.name) / "jobs.sqlite3")
+        service = MagicMock()
+        service.read_playlist_ids = AsyncMock(side_effect=[
+            ["orig"],               # before, primer intento
+            ["orig", "id"],         # verificación: solo entró una
+            ["orig", "id"],         # revisión del diario en el reintento
+            ["orig", "id"],         # before del reintento
+            ["orig", "id", "id2"],  # verificación del reintento
+        ])
+        service.add_tracks_to_playlist = AsyncMock(return_value=1)
+        runner = TransferRunner(MagicMock(service=service, job_journal=journal))
+        t_id = Track("id", "One", "Artist", "", "3:00", "", "Spotify")
+        t_id2 = Track("id2", "Two", "Artist", "", "3:00", "", "Spotify")
+        with self.assertRaises(RuntimeError):
+            await runner.append_remote_tracks("Spotify", "pl", [t_id, t_id2])
+        # El llamante ya filtró las presentes: solo falta id2.
+        self.assertEqual(
+            await runner.append_remote_tracks("Spotify", "pl", [t_id2]), 1
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

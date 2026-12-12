@@ -38,7 +38,7 @@ from ui.components.widgets import (
     segmented_row,
     spawn_task,
 )
-from ui.dialogs.transfer_helpers import add_tracks_to_existing_destination
+from ui.dialogs.transfer_helpers import add_tracks_to_existing_destination, ensure_lib_synced
 from ui.theme.fonts import FONT_TEXT
 from ui.theme.tokens import (
     BG_INSET,
@@ -167,6 +167,8 @@ def show_add_to_playlist_dialog(
         def _on_plat_change(e) -> None:
             selected_platform["value"] = str(e.control.value or "")
             _refresh_platform_playlists(selected_platform["value"])
+            if selected_platform["value"]:
+                spawn_task(_ensure_platform_then_refresh(selected_platform["value"]))
 
         dd_plat.on_select = _on_plat_change  # type: ignore
         _refresh_platform_playlists(selected_platform["value"])
@@ -191,12 +193,19 @@ def show_add_to_playlist_dialog(
             ),
         )
 
+    async def _ensure_platform_then_refresh(plat: str) -> None:
+        await ensure_lib_synced(library_state, plat)
+        if selected_platform["value"] == plat:
+            _refresh_platform_playlists(plat)
+
     def _on_tab_change(e) -> None:
         tab_state["value"] = e.control.value
         local_panel.visible = tab_state["value"] == "local"
         platform_panel.visible = tab_state["value"] == "platform"
         safe_update(local_panel)
         safe_update(platform_panel)
+        if tab_state["value"] == "platform" and selected_platform["value"]:
+            spawn_task(_ensure_platform_then_refresh(selected_platform["value"]))
 
     seg_tab = app_segmented_toggle(
         [

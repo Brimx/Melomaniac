@@ -264,7 +264,55 @@ class YouTubeSearchAndOverviewTest(unittest.TestCase):
             "YouTube Music", "https://music.youtube.com/playlist?list=PL123", tracks
         ))
         self.assertEqual(added, 2)
-        ytm.add_playlist_items.assert_called_once_with("PL123", ["v1", "v2"])
+        ytm.add_playlist_items.assert_called_once_with("PL123", ["v1", "v2"], duplicates=True)
+
+    def test_youtube_add_single_duplicate_is_skipped_not_error_dict(self) -> None:
+        svc = _make_service()
+        ytm = mock.MagicMock()
+
+        def _fake_add(playlist_id, video_ids, duplicates=False):
+            if not duplicates:
+                return {
+                    "responseContext": {"serviceTrackingParams": [{"service": "CSI"}]},
+                    "error": {"code": 400, "message": "Duplicate video", "status": "INVALID_ARGUMENT"},
+                }
+            return {"status": "STATUS_SUCCEEDED", "playlistEditResults": [{}]}
+
+        ytm.add_playlist_items.side_effect = _fake_add
+        svc._youtube._ytm = ytm
+        ok, _msg = svc._youtube._yt_add_track("PL1", "vGlue")
+        self.assertTrue(ok)
+        ytm.add_playlist_items.assert_called_once_with("PL1", ["vGlue"], duplicates=True)
+
+    def test_youtube_add_failure_message_is_short(self) -> None:
+        svc = _make_service()
+        ytm = mock.MagicMock()
+        ytm.add_playlist_items.return_value = {
+            "responseContext": {"serviceTrackingParams": [{"service": "CSI", "params": [{"key": "c", "value": "x" * 500}]}]},
+            "error": {"code": 400, "message": "Invalid playlist", "status": "INVALID_ARGUMENT"},
+        }
+        svc._youtube._ytm = ytm
+        ok, msg = svc._youtube._yt_add_track("PL1", "v1")
+        self.assertFalse(ok)
+        self.assertLessEqual(len(msg), 160)
+        self.assertNotIn("responseContext", msg)
+
+    def test_youtube_search_candidates_retries_empty_once(self) -> None:
+        svc = _make_service()
+        ytm = mock.MagicMock()
+        ytm.search.side_effect = [
+            [],
+            [{
+                "videoId": "vGlue", "title": "Glue Song",
+                "artists": [{"name": "beabadoobee"}], "album": {"name": "Beatopia"},
+                "duration": "2:16", "duration_seconds": 136, "thumbnails": [],
+            }],
+        ]
+        svc._youtube._ytm = ytm
+        with mock.patch("services.platforms.youtube.time.sleep", return_value=None):
+            out = svc._youtube._yt_search_candidates_sync("Glue Song beabadoobee", 5)
+        self.assertEqual([t.id for t in out], ["vGlue"])
+        self.assertEqual(ytm.search.call_count, 2)
 
 
 class AppleSearchAndOverviewTest(unittest.TestCase):
