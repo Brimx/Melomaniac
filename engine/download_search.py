@@ -1044,7 +1044,7 @@ def _resolve_watch_url(
                     final_ext,
                     watch_url,
                 )
-                ffmpeg_error = "FFmpeg no está disponible para preparar el audio de YouTube en Windows"
+                ffmpeg_error = "Falta FFmpeg. Instálalo desde Descargas para reproducir este audio de YouTube en Windows."
                 last_error = ffmpeg_error
                 continue
             elif not _verify_stream_url(stream_url):

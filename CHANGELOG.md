@@ -4,8 +4,11 @@
 
 ## Unreleased
 
-- **Windows playback:** remux cached YouTube DASH `.m4a` streams (`ftypdash`) to standard `M4A` (`-c:a copy -movflags +faststart`) so Windows Media Foundation plays them without skipping immediately to the next track; repair stale DASH files in cache and report a clear FFmpeg error when FFmpeg is unavailable (#13).
 - **Linux sign-in:** include Secret Service (`secretstorage`/`jeepney`) across all Linux packages (`AppImage`, `.tar.gz`, `.deb`, `.rpm`, `pacman`) and retry Chromium-based browser sessions (Brave, Chrome, Chromium, Edge, Vivaldi, Opera) through the system keyring when the default reader cannot access it. Show a keyring diagnostic if cookies cannot be decrypted.
+
+## 5.5.1 — 2026-12-11
+
+- Fixed Windows playback skipping YouTube tracks by converting cached DASH audio to standard M4A with FFmpeg. The app now explains when FFmpeg is required.
 
 ## 5.5.0 — 2026-12-09 · Android Beta stabilization, Radio/Autoplay, and Linux AppImage runtime
 
