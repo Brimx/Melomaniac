@@ -855,7 +855,7 @@ class PlayerBar(ft.Container):
             return False
         url = str(info.get("url") or "")
         if not url:
-            err = str(info.get("error") or t("player.bar.stream_resolve_failed"))
+            err = t(str(info.get("error") or "player.bar.stream_resolve_failed"))
             notify(self._page_ref, err, kind="error")
             return False
         return self.play_stream(url, track, info)
@@ -1447,7 +1447,7 @@ class PlayerBar(ft.Container):
             return
         url = str(info.get("url") or "")
         if not url:
-            err = str(info.get("error") or t("player.bar.stream_resolve_failed"))
+            err = t(str(info.get("error") or "player.bar.stream_resolve_failed"))
             self._skip_unresolvable(f"{item.track.name}: {err}")
             return
         fresh = build_stream_playable_track(url, item.track, info)

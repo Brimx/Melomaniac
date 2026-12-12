@@ -469,7 +469,11 @@ _NEUTRAL_RECORDING_QUALIFIERS = frozenset({
     "original version",
     "original mix",
     "explicit",
+    "explicit version",
     "clean",
+    "clean version",
+    "censored",
+    "uncensored",
     "official audio",
     "audio",
     "audio oficial",
@@ -570,6 +574,24 @@ def _recording_qualifiers(title: str) -> set[str]:
     return qualifiers
 
 
+def _explicit_edition(title: str, flag: Any) -> bool | None:
+    parts = re.split(r"[\[\]()]|\s+[-–—]\s+", title.casefold())
+    for part in parts[1:]:
+        marker = part.strip()
+        if marker in ("clean", "clean version", "censored"):
+            return False
+        if marker in ("explicit", "explicit version", "uncensored"):
+            return True
+    return flag if isinstance(flag, bool) else None
+
+
+def _track_edition(track: Any) -> bool | None:
+    flag = getattr(track, "is_explicit", None)
+    if flag is not True and getattr(track, "platform", "") not in ("Spotify", "Apple Music", "YouTube Music"):
+        flag = None
+    return _explicit_edition(str(getattr(track, "name", "") or ""), flag)
+
+
 def _search_ytmusic_songs(query: str, timeout_s: int) -> list[dict[str, Any]]:
     """Busca pistas de audio de estudio en YouTube Music (``filter='songs'``)."""
     try:
@@ -605,6 +627,7 @@ def _search_ytmusic_songs(query: str, timeout_s: int) -> list[dict[str, Any]]:
                 "artists": artists,
                 "duration": duration_s,
                 "is_live": False,
+                "isExplicit": item.get("isExplicit"),
                 "is_ytmusic_song": True,
             }
         )
@@ -612,11 +635,16 @@ def _search_ytmusic_songs(query: str, timeout_s: int) -> list[dict[str, Any]]:
 
 
 def _entry_matches_track(track: Any, entry: dict[str, Any]) -> bool:
+    title = str(entry.get("title") or "")
+    requested = _track_edition(track)
+    edition = _explicit_edition(title, entry.get("isExplicit"))
+    if (requested is True and edition is not True) or (requested is False and edition is True):
+        return False
     artist = str(entry.get("artist") or entry.get("channel") or entry.get("uploader") or "")
     artists = entry.get("artists") or [artist]
     return not _reject_live(entry) and _accept_result(
         track,
-        str(entry.get("title") or ""),
+        title,
         int(entry.get("duration") or 0),
         artists,
         is_ytmusic_song=bool(entry.get("is_ytmusic_song")),
@@ -801,6 +829,7 @@ def search_candidates(
             "score": round(_score_entry(track, entry), 1),
             "url": f"https://www.youtube.com/watch?v={video_id}",
             "is_ytmusic_song": bool(entry.get("is_ytmusic_song")),
+            "is_explicit": _explicit_edition(title, entry.get("isExplicit")),
         })
 
     if not candidates:
@@ -809,7 +838,11 @@ def search_candidates(
             "query": query, "candidates": [],
             "error": f"Ningún resultado coincide con la pista{hint}",
         }
-    candidates.sort(key=lambda c: c["score"], reverse=True)
+    requested = _track_edition(track)
+    candidates.sort(
+        key=lambda c: (requested is not None and c["is_explicit"] is requested, c["score"]),
+        reverse=True,
+    )
     return {"query": query, "candidates": candidates, "error": ""}
 
 
@@ -830,7 +863,7 @@ def _stream_cache_key(track: Any, vid: str) -> str:
     if vid:
         return f"yt:{vid}"
     dur_s = int(getattr(track, "duration_ms", 0) or 0) // 1000
-    return f"q:{_search_query(track).lower()}|{dur_s}"
+    return f"q:{_search_query(track).lower()}|{dur_s}|{_track_edition(track)}"
 
 
 def _stream_expiry_deadline(url: str, now: float) -> float:
@@ -989,6 +1022,10 @@ def _resolve_watch_url(
             return None, "Directo o vídeo demasiado largo descartado", True
         if not is_direct:
             cand_title = str(info.get("title") or getattr(track, "name", "") or "")
+            edition = _explicit_edition(cand_title, info.get("isExplicit"))
+            requested = _track_edition(track)
+            if edition is not None and requested is not None and edition != requested:
+                return None, "player.bar.stream_edition_mismatch", True
             cand_dur = int(info.get("duration") or 0)
             cand_artists: list[str] = []
             for a in (info.get("artists") or []):
@@ -1044,7 +1081,7 @@ def _resolve_watch_url(
                     final_ext,
                     watch_url,
                 )
-                ffmpeg_error = "Falta FFmpeg. Instálalo desde Descargas para reproducir este audio de YouTube en Windows."
+                ffmpeg_error = "player.bar.stream_ffmpeg_windows"
                 last_error = ffmpeg_error
                 continue
             elif not _verify_stream_url(stream_url):

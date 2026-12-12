@@ -12,6 +12,7 @@ import os
 from typing import Any
 from urllib.parse import urlparse
 
+from core.i18n import t
 from core.platform import classify_ca_path
 from services import authentication as auth
 
@@ -91,7 +92,7 @@ AUTH_SPECS: dict[str, WebViewAuthSpec] = {
             "https://www.youtube.com/",
             "https://music.youtube.com/",
         ),
-        hint="Inicia sesión en tu cuenta de Google en YouTube Music y pulsa Guardar.",
+        hint="mobile.auth.hint_youtube",
     ),
     "Spotify": WebViewAuthSpec(
         platform="Spotify",
@@ -102,7 +103,7 @@ AUTH_SPECS: dict[str, WebViewAuthSpec] = {
             "https://accounts.spotify.com/",
             "https://open.spotify.com/",
         ),
-        hint="Inicia sesión en Spotify hasta abrir el reproductor web y pulsa Guardar.",
+        hint="mobile.auth.hint_spotify",
     ),
     "Apple Music": WebViewAuthSpec(
         platform="Apple Music",
@@ -112,9 +113,9 @@ AUTH_SPECS: dict[str, WebViewAuthSpec] = {
             "https://amp-api.music.apple.com/",
             "https://music.apple.com/",
         ),
-        hint="Inicia sesión con tu Apple ID en Apple Music y pulsa Guardar.",
+        hint="mobile.auth.hint_apple",
         recovery_url="https://iforgot.apple.com/",
-        recovery_label="Desbloquear en el navegador",
+        recovery_label="mobile.auth.recovery_button",
     ),
 }
 
@@ -168,13 +169,13 @@ def persist_webview_cookies(platform: str, cookies: dict[str, str]) -> tuple[boo
     """Persiste las credenciales capturadas en ``CONFIG_DIR`` sin registrar secretos."""
     creds = extract_platform_credentials(platform, cookies)
     if creds is None:
-        return False, f"Aún no se detecta una sesión activa para {platform}."
+        return False, t("mobile.auth.not_detected", platform=platform)
 
     auth.ensure_config_dir()
 
     if platform == "YouTube Music":
         auth.write_browser_json(cookie=creds["cookie_header"])
-        return True, "Sesión de YouTube Music guardada."
+        return True, t("mobile.auth.saved", platform=platform)
 
     if platform == "Spotify":
         sp_cookies = creds.get("cookies") or {}
@@ -183,10 +184,10 @@ def persist_webview_cookies(platform: str, cookies: dict[str, str]) -> tuple[boo
             sp_dc=str(sp_cookies.get("sp_dc") or ""),
             sp_key=str(sp_cookies.get("sp_key") or ""),
         )
-        return True, "Sesión de Spotify guardada."
+        return True, t("mobile.auth.saved", platform=platform)
 
     if platform == "Apple Music":
         auth.write_env_values({"APPLE_MUSIC_USER_TOKEN": creds["media_user_token"]})
-        return True, "Token de Apple Music guardado."
+        return True, t("mobile.auth.saved", platform=platform)
 
-    return False, f"Plataforma no soportada: {platform}"
+    return False, t("mobile.auth.unsupported", platform=platform)

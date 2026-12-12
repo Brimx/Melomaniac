@@ -7,6 +7,8 @@ from typing import Any, Awaitable, Callable, Optional
 
 import flet as ft
 
+from core.i18n import t
+
 from services.mobile.auth_webview import (
     extract_platform_credentials,
     format_nav_diagnostic,
@@ -56,7 +58,7 @@ def open_auth_webview_dialog(
     """
     spec = get_auth_spec(platform)
     if spec is None:
-        notify(page, f"Plataforma no soportada: {platform}", kind="error")
+        notify(page, t("mobile.auth.unsupported", platform=platform), kind="error")
         return False
 
     try:
@@ -64,13 +66,13 @@ def open_auth_webview_dialog(
     except Exception:
         notify(
             page,
-            "Extensión AuthWebView no disponible en esta compilación. Usa el código MELO1:.",
+            t("mobile.auth.unavailable"),
             kind="error",
         )
         return False
 
     status_txt = app_text(
-        spec.hint,
+        t(spec.hint),
         size=FS_META,
         color=TEXT_MUTED,
         font_family=FONT_TEXT,
@@ -112,7 +114,7 @@ def open_auth_webview_dialog(
         if saved_flag["done"] or saved_flag["saving"]:
             return
         if extract_platform_credentials(platform, merged) is not None:
-            status_txt.value = "✓ Sesión detectada — abre tu biblioteca y pulsa Guardar."
+            status_txt.value = t("mobile.auth.detected")
             status_txt.color = SUCCESS
             safe_update(status_txt)
 
@@ -121,7 +123,7 @@ def open_auth_webview_dialog(
             return
         saved_flag["saving"] = True
         try:
-            status_txt.value = "Leyendo sesión..."
+            status_txt.value = t("mobile.auth.reading")
             status_txt.color = TEXT_MUTED
             safe_update(status_txt)
 
@@ -167,7 +169,7 @@ def open_auth_webview_dialog(
                 return
 
             if verify_session is not None:
-                status_txt.value = "Verificando sesión con la plataforma..."
+                status_txt.value = t("mobile.auth.verifying")
                 status_txt.color = TEXT_MUTED
                 safe_update(status_txt)
                 try:
@@ -177,10 +179,10 @@ def open_auth_webview_dialog(
                 if not v_ok:
                     _rollback_creds()
                     if "Could not find a suitable TLS CA certificate bundle" in (v_err or ""):
-                        status_txt.value = f"Error de certificado TLS.\n{tls_ca_diagnostic()}"
+                        status_txt.value = t("mobile.auth.tls_error", diagnostic=tls_ca_diagnostic())
                         status_txt.max_lines = 6
                     else:
-                        status_txt.value = f"Sesión rechazada: {(v_err or 'sin detalle')[:120]}"
+                        status_txt.value = t("mobile.auth.rejected", detail=(v_err or t("mobile.auth.no_detail"))[:120])
                         status_txt.max_lines = 2
                     status_txt.color = ERROR_COL
                     safe_update(status_txt)
@@ -213,7 +215,7 @@ def open_auth_webview_dialog(
         elif data:
             desc = str(data)
         if desc:
-            status_txt.value = f"Error de carga: {desc[:100]}"
+            status_txt.value = t("mobile.auth.load_error", detail=desc[:100])
             safe_update(status_txt)
 
     def _on_nav_diagnostic(e) -> None:
@@ -225,9 +227,7 @@ def open_auth_webview_dialog(
         if spec.recovery_url and isinstance(data, dict):
             kind = str(data.get("kind") or "").strip().lower()
             if kind == "blocked_scheme" or (kind == "create_window" and not data.get("has_url")):
-                status_txt.value = (
-                    "Si Apple bloquea el acceso aquí, usa «Desbloquear en el navegador» y vuelve a recargar."
-                )
+                status_txt.value = t("mobile.auth.recovery_blocked")
                 status_txt.color = WARNING
                 safe_update(status_txt)
 
@@ -245,14 +245,10 @@ def open_auth_webview_dialog(
             except Exception:
                 opened = False
             if opened:
-                status_txt.value = (
-                    "Desbloquea tu cuenta en el navegador, vuelve aquí y pulsa Recargar para iniciar sesión."
-                )
+                status_txt.value = t("mobile.auth.recovery_opened")
                 status_txt.color = TEXT_MUTED
             else:
-                status_txt.value = (
-                    f"Abre {spec.recovery_url} en tu navegador o usa el código MELO1: desde PC."
-                )
+                status_txt.value = t("mobile.auth.recovery_fallback", url=spec.recovery_url)
                 status_txt.color = WARNING
             safe_update(status_txt)
 
@@ -299,13 +295,13 @@ def open_auth_webview_dialog(
                     PIcons.X,
                     icon_color=TEXT_PRIMARY,
                     size=20,
-                    tooltip="Cancelar",
+                    tooltip=t("dialogs.common.cancel"),
                     on_click=_on_close,
                     width=40,
                     height=40,
                 ),
                 app_text(
-                    f"Iniciar sesión — {platform}",
+                    t("mobile.auth.title", platform=platform),
                     size=FS_BODY,
                     color=TEXT_PRIMARY,
                     font_family=FONT_HEADLINE_BOLD,
@@ -317,12 +313,12 @@ def open_auth_webview_dialog(
                     PIcons.ARROWS_CLOCKWISE,
                     icon_color=TEXT_PRIMARY,
                     size=18,
-                    tooltip="Recargar",
+                    tooltip=t("mobile.auth.reload"),
                     on_click=_on_reload_click,
                     width=38,
                     height=38,
                 ),
-                _primary_btn("Guardar", PIcons.CHECK, _on_save_click, height=36),
+                _primary_btn(t("dialogs.common.save"), PIcons.CHECK, _on_save_click, height=36),
             ],
             spacing=SPACE_1,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -339,7 +335,7 @@ def open_auth_webview_dialog(
                 content=ft.Row(
                     controls=[
                         _ghost_btn(
-                            spec.recovery_label or "Desbloquear en el navegador",
+                            t(spec.recovery_label),
                             PIcons.ARROW_SQUARE_OUT,
                             _on_recovery_click,
                             height=34,

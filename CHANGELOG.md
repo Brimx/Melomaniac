@@ -4,11 +4,13 @@
 
 ## Unreleased
 
-- **Linux sign-in:** include Secret Service (`secretstorage`/`jeepney`) across all Linux packages (`AppImage`, `.tar.gz`, `.deb`, `.rpm`, `pacman`) and retry Chromium-based browser sessions (Brave, Chrome, Chromium, Edge, Vivaldi, Opera) through the system keyring when the default reader cannot access it. Show a keyring diagnostic if cookies cannot be decrypted.
-
 ## 5.5.1 — 2026-12-11
 
 - Fixed Windows playback skipping YouTube tracks by converting cached DASH audio to standard M4A with FFmpeg. The app now explains when FFmpeg is required.
+- Preserved explicit and clean editions in YouTube playback and downloads.
+- Added English and Spanish messages for playback errors and Android sign-in.
+- Improved Chromium-based browser sign-in on Linux by bundling Secret Service support and retrying with the system keyring.
+- Android APK publication remains pending device validation.
 
 ## 5.5.0 — 2026-12-09 · Android Beta stabilization, Radio/Autoplay, and Linux AppImage runtime
 

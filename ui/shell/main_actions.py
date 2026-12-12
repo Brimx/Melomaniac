@@ -315,7 +315,7 @@ class ActionsController:
             return
         f = files[0]
         if not f.path:
-            ui._snack(t("manage.actions.read_file_error", error="Ruta de archivo no disponible"), error=True)
+            ui._snack(t("manage.actions.read_file_error", error=t("manage.actions.read_file_missing_path")), error=True)
             return
         if os.path.splitext(f.name)[1].lower() in {
             ".mp3", ".flac", ".aac", ".ogg", ".wav", ".m4a", ".wma", ".opus", ".aiff", ".aif",

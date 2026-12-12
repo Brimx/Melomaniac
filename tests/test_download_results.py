@@ -235,6 +235,25 @@ class SearchCandidatesTest(unittest.TestCase):
 
         self.assertEqual([candidate["video_id"] for candidate in result["candidates"]], ["new"])
 
+    def test_candidates_keep_the_requested_explicit_or_clean_edition(self) -> None:
+        track = Track(id="t", name="squabble up", artist="Kendrick Lamar", album="GNX",
+                      duration="2:38", img_url="", platform="Spotify", duration_ms=158000,
+                      is_explicit=True)
+        base = {"title": track.name, "channel": track.artist, "duration": 158}
+        entries = [
+            {**base, "id": "clean", "isExplicit": False},
+            {**base, "id": "unknown", "is_ytmusic_song": True},
+            {**base, "id": "explicit", "isExplicit": True},
+        ]
+        explicit_key = download_search._stream_cache_key(track, "")
+        with mock.patch.object(download_search, "_search_entries", return_value=(entries, "")):
+            result = downloader.search_candidates(track)
+            self.assertEqual([candidate["video_id"] for candidate in result["candidates"]], ["explicit"])
+            track.is_explicit = False
+            result = downloader.search_candidates(track)
+            self.assertEqual([candidate["video_id"] for candidate in result["candidates"]], ["clean", "unknown"])
+        self.assertNotEqual(explicit_key, download_search._stream_cache_key(track, ""))
+
     def test_same_title_by_another_artist_is_not_a_match(self) -> None:
         track = Track(id="t", name="Gimme Love", artist="Joji", album="Nectar", duration="3:35",
                       img_url="", platform="Spotify", duration_ms=215000)
