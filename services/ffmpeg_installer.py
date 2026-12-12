@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,6 +28,7 @@ import httpx
 from core.config import APP_VERSION, REPO_URL
 from core.platform import is_android
 from engine.download_paths import register_bin_dir, reset_ffmpeg_cache
+from services import settings_store
 from services.authentication import CONFIG_DIR, ensure_config_dir
 
 _BTBN_BASE = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest"
@@ -85,6 +87,26 @@ def can_auto_install_ffmpeg() -> bool:
     if is_android():
         return False
     return asset_name_for_platform() is not None
+
+
+def _today() -> str:
+    return time.strftime("%Y-%m-%d")
+
+
+def ffmpeg_auto_install_due() -> bool:
+    """Si toca intentar la instalación automática al arrancar.
+
+    Requiere plataforma soportada y que el último intento automático no
+    haya fallado hoy (evita repetir descarga y aviso en cada arranque).
+    """
+    if not can_auto_install_ffmpeg():
+        return False
+    return settings_store.get_ffmpeg_auto_install_fail_date() != _today()
+
+
+def record_ffmpeg_auto_install_failed() -> None:
+    """Marca que la instalación automática de hoy ya falló."""
+    settings_store.set_ffmpeg_auto_install_fail_date(_today())
 
 
 def _parse_checksum(checksums_text: str, asset_name: str) -> str:
@@ -157,7 +179,41 @@ def _verify_binary(ffmpeg_path: Path) -> bool:
         return False
 
 
+_inflight_install: asyncio.Task | None = None
+
+
 async def install_ffmpeg(
+    *,
+    on_progress: Callable[[int, int], None] | None = None,
+    timeout_s: float = 300.0,
+    transport: httpx.AsyncBaseTransport | None = None,
+    dest_dir: Path | None = None,
+) -> FfmpegInstallResult:
+    """Instala FFmpeg compartiendo una descarga ya en curso si la hay.
+
+    El arranque automático y los botones manuales pueden coincidir; sin
+    esto descargarían dos veces el mismo archivo hacia el mismo destino.
+    """
+    global _inflight_install
+    if _inflight_install is not None and not _inflight_install.done():
+        return await asyncio.shield(_inflight_install)
+    task = asyncio.ensure_future(
+        _install_ffmpeg_impl(
+            on_progress=on_progress,
+            timeout_s=timeout_s,
+            transport=transport,
+            dest_dir=dest_dir,
+        )
+    )
+    _inflight_install = task
+    try:
+        return await task
+    finally:
+        if _inflight_install is task:
+            _inflight_install = None
+
+
+async def _install_ffmpeg_impl(
     *,
     on_progress: Callable[[int, int], None] | None = None,
     timeout_s: float = 300.0,
@@ -253,7 +309,9 @@ __all__ = [
     "FfmpegInstallResult",
     "asset_name_for_platform",
     "can_auto_install_ffmpeg",
+    "ffmpeg_auto_install_due",
     "install_ffmpeg",
+    "record_ffmpeg_auto_install_failed",
     "managed_bin_dir",
     "register_managed_bin_dir",
 ]

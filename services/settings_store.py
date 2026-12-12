@@ -64,6 +64,7 @@ _KEY_LAST_PLAYBACK = "last_playback"
 _KEY_RECENT_PLAYLISTS = "recent_playlists"
 _KEY_LIBRARY_SORT_ORDER = "library_sort_order"
 _KEY_CHECK_UPDATES_ON_START = "check_updates_on_start"
+_KEY_FFMPEG_AUTO_INSTALL_FAIL_DATE = "ffmpeg_auto_install_fail_date"
 _RECENT_PLAYLISTS_MAX = 24
 
 _VALID_REPEAT = ("off", "all", "one")
@@ -500,6 +501,19 @@ def get_autoplay() -> bool:
 
 def set_autoplay(enabled: bool) -> None:
     _set_bool(_KEY_AUTOPLAY, enabled)
+
+
+def get_ffmpeg_auto_install_fail_date() -> str:
+    """Fecha (YYYY-MM-DD) del último fallo de la instalación automática de FFmpeg."""
+    return str(load_settings().get(_KEY_FFMPEG_AUTO_INSTALL_FAIL_DATE) or "").strip()
+
+
+def set_ffmpeg_auto_install_fail_date(value: str) -> None:
+    """Persiste la fecha del último fallo para no reintentar en cada arranque."""
+    with _LOCK:
+        data = load_settings()
+        data[_KEY_FFMPEG_AUTO_INSTALL_FAIL_DATE] = str(value or "").strip()
+        save_settings(data)
 
 
 def get_repeat() -> str:

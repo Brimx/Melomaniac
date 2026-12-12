@@ -352,15 +352,79 @@ async def main(page: ft.Page) -> None:
             if not on_android:
                 try:
                     from engine.download_paths import check_external_dependencies
-                    from services.ffmpeg_installer import register_managed_bin_dir
+                    from services.ffmpeg_installer import (
+                        can_auto_install_ffmpeg,
+                        ffmpeg_auto_install_due,
+                        install_ffmpeg,
+                        record_ffmpeg_auto_install_failed,
+                        register_managed_bin_dir,
+                    )
                     from ui.components.widgets import notify
 
                     register_managed_bin_dir()
                     deps = await asyncio.to_thread(check_external_dependencies)
                     missing = [d.name for d in deps if d.required and not d.available]
-                    if missing:
-                        missing_str = ", ".join(missing)
-                        msg = t("config.about.deps_missing_warn", deps=missing_str)
+                    ffmpeg_missing = any(
+                        d.name == "FFmpeg" and d.required and not d.available
+                        for d in deps
+                    )
+
+                    async def _auto_install_ffmpeg() -> None:
+                        """Instala FFmpeg al arrancar sin bloquear la UI."""
+                        state.log(f"[INFO] {t('config.about.deps_installing_ffmpeg')}")
+                        notify(page, t("config.about.deps_installing_ffmpeg"))
+                        last_bucket = -1
+
+                        def _prog(done: int, total: int) -> None:
+                            nonlocal last_bucket
+                            if total <= 0:
+                                return
+                            bucket = int(done * 100 / total) // 25
+                            if bucket > last_bucket:
+                                last_bucket = bucket
+                                state.log(
+                                    t(
+                                        "config.about.deps_install_ffmpeg_progress",
+                                        pct=bucket * 25,
+                                    )
+                                )
+
+                        try:
+                            res = await install_ffmpeg(on_progress=_prog)
+                        except Exception as exc:  # pylint: disable=broad-exception-caught
+                            record_ffmpeg_auto_install_failed()
+                            state.log(f"[WARN] FFmpeg: {exc}")
+                            notify(
+                                page,
+                                t("config.about.deps_missing_warn", deps="FFmpeg"),
+                                kind="warn",
+                            )
+                            return
+                        if res.ok:
+                            state.log("[INFO] FFmpeg instalado automáticamente al arrancar")
+                            notify(
+                                page,
+                                t("config.about.deps_install_ffmpeg_done"),
+                                kind="success",
+                            )
+                        else:
+                            record_ffmpeg_auto_install_failed()
+                            state.log(f"[WARN] FFmpeg: {res.error}")
+                            notify(
+                                page,
+                                (res.error or t("config.about.deps_missing_warn", deps="FFmpeg"))[:160],
+                                kind="error",
+                            )
+
+                    if ffmpeg_missing and ffmpeg_auto_install_due():
+                        asyncio.create_task(_auto_install_ffmpeg())
+                    elif ffmpeg_missing and can_auto_install_ffmpeg():
+                        state.log(
+                            "[INFO] FFmpeg: la instalación automática ya falló hoy; "
+                            "se reintenta mañana o desde Configuración"
+                        )
+                    elif missing:
+                        msg = t("config.about.deps_missing_warn", deps=", ".join(missing))
                         state.log(f"[WARN] {msg}")
                         notify(page, msg, kind="warn")
                 except Exception:  # pylint: disable=broad-exception-caught

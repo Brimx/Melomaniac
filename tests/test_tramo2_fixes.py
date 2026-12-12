@@ -13,6 +13,7 @@ import core.transfer_flow as transfer_flow
 from core.models import LoadState, SearchResult, Track, TransferState
 from core.state import AppState
 from engine.match import _fuzzy_flags_elastic, _fuzzy_scores_triple, validar_match
+from engine.normalizer import core_title
 from services.circuit_breaker import RateLimitError
 from services.platforms.spotify import SpotifyClient
 from services.platforms.youtube import YouTubeClient
@@ -174,6 +175,17 @@ class TestMatchingFlagsAndValidation(unittest.IsolatedAsyncioTestCase):
             comb, tit, art = _fuzzy_scores_triple(orig, artist, found, artist)
             self.assertEqual(tit, 100, orig)
             self.assertEqual(art, 100, orig)
+
+    def test_core_title_drops_feat_credit(self) -> None:
+        # El crédito feat. se mueve entre título y artistas según plataforma.
+        self.assertEqual(core_title("peekaboo (feat. AZ Chike)"), "peekaboo")
+        self.assertEqual(core_title("peekaboo feat. AZ Chike"), "peekaboo")
+        self.assertEqual(core_title("peekaboo - feat. AZ Chike"), "peekaboo")
+        _, tit, _ = _fuzzy_scores_triple(
+            "peekaboo (feat. AZ Chike)", "Kendrick Lamar",
+            "peekaboo", "Kendrick Lamar, AZ Chike",
+        )
+        self.assertEqual(tit, 100)
 
     def test_core_title_keeps_meaningful_subtitles(self) -> None:
         # Subtítulos reales e «Instrumental» NO son calificadores débiles:

@@ -275,6 +275,13 @@ def _is_weak_qualifier(segment: str) -> bool:
     return bool(norm and _WEAK_QUALIFIER_RE.match(norm))
 
 
+# Crédito feat./ft.: entre plataformas se mueve entre el título («peekaboo
+# (feat. AZ Chike)», Apple) y la lista de artistas (YouTube), sin cambiar la
+# grabación. Dejarlo hundía el título a ~59 y ningún candidato pasaba.
+_FEAT_SEGMENT_RE = re.compile(r"^(?:feat\.?|ft\.?)\b.*$", re.IGNORECASE)
+_FEAT_TRAILING_RE = re.compile(r"\s+(?:feat\.?|ft\.?)\s+.+$", re.IGNORECASE)
+
+
 def core_title(text: str) -> str:
     """Título sin segmentos calificadores débiles entre paréntesis o tras guion.
 
@@ -283,16 +290,17 @@ def core_title(text: str) -> str:
     sin este recorte, el mismo título en dos plataformas puntúa 48–66 en vez
     de idéntico y los hunters/resoluciones lo descartan pese a ser la misma
     grabación. Solo se eliminan calificadores débiles (demo, remaster, año,
-    versión, edit…); subtítulos, partes e instrumental se conservan para no
+    versión, edit…) y créditos feat./ft.; subtítulos, partes e instrumental se conservan para no
     fusionar grabaciones distintas. La igualdad de calificadores fuertes,
     cuando importa (streams), se exige aparte sobre los títulos crudos.
     """
     parts = re.split(r"[\[\]()]|\s+[-–—]\s+", str(text or ""))
     kept = [parts[0].strip()] if parts else []
     for segment in parts[1:]:
-        if not _is_weak_qualifier(segment):
+        if not _is_weak_qualifier(segment) and not _FEAT_SEGMENT_RE.match(segment.strip()):
             kept.append(segment.strip())
     core = " ".join(p for p in kept if p).strip()
+    core = _FEAT_TRAILING_RE.sub("", core).strip()
     return core or str(text or "").strip()
 
 

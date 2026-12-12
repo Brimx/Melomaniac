@@ -371,6 +371,36 @@ class SearchCandidatesTest(unittest.TestCase):
         ))
 
 
+    def test_feat_credit_position_does_not_reject_same_recording(self) -> None:
+        # Apple pone el feat en el título; YouTube en la lista de artistas.
+        # Sin tratarlo como crédito, el título puntuaba ~59 y ningún
+        # candidato verificado coincidía («peekaboo (feat. AZ Chike)» real).
+        apple = Track(id="p1", name="peekaboo (feat. AZ Chike)", artist="Kendrick Lamar",
+                      album="GNX", duration="2:55", img_url="", platform="Apple Music",
+                      duration_ms=175000)
+        self.assertTrue(download_search._entry_matches_track(
+            apple,
+            {"title": "peekaboo", "artists": ["Kendrick Lamar", "AZ Chike"],
+             "duration": 175, "is_ytmusic_song": True},
+        ))
+        self.assertTrue(download_search._accept_result(
+            apple, "peekaboo", 175, ["Kendrick Lamar"], is_ytmusic_song=True,
+        ))
+        # Inverso: origen limpio (Spotify) y candidato con feat en el título.
+        spotify = Track(id="p2", name="peekaboo", artist="Kendrick Lamar, AZ Chike",
+                        album="GNX", duration="2:55", img_url="", platform="Spotify",
+                        duration_ms=175000)
+        self.assertTrue(download_search._accept_result(
+            spotify, "peekaboo (feat. AZ Chike)", 175,
+            ["Kendrick Lamar", "AZ Chike"], is_ytmusic_song=True,
+        ))
+        # Un título realmente distinto sigue rechazándose.
+        self.assertFalse(download_search._accept_result(
+            apple, "peekaboo - AZ Chike Remix", 175, ["Kendrick Lamar"],
+            is_ytmusic_song=True,
+        ))
+
+
 class CrossDownloadManifestTest(unittest.TestCase):
     def test_write_download_manifest_clears_external_source_path(self) -> None:
         import tempfile

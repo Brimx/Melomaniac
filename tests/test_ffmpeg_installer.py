@@ -92,6 +92,77 @@ class TestFfmpegInstaller(unittest.IsolatedAsyncioTestCase):
             self.assertIn("SHA-256", res.error)
             self.assertFalse((dest / "ffmpeg.exe").exists())
 
+    async def test_concurrent_installs_share_one_download(self) -> None:
+        import asyncio
+
+        archive_bytes = _build_fake_ffmpeg_zip()
+        digest = hashlib.sha256(archive_bytes).hexdigest()
+        asset = "ffmpeg-master-latest-win64-lgpl.zip"
+        checksums = f"{digest}  {asset}\n"
+        asset_calls = {"n": 0}
+
+        async def _handler(request: httpx.Request) -> httpx.Response:
+            await asyncio.sleep(0.02)
+            if request.url.path.endswith("checksums.sha256"):
+                return httpx.Response(200, text=checksums)
+            asset_calls["n"] += 1
+            return httpx.Response(
+                200,
+                content=archive_bytes,
+                headers={"content-length": str(len(archive_bytes))},
+            )
+
+        transport = httpx.MockTransport(_handler)
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "bin"
+            orig_dirs = list(download_paths._extra_bin_dirs)
+            try:
+                with (
+                    mock.patch.object(ffmpeg_installer, "asset_name_for_platform", return_value=asset),
+                    mock.patch.object(ffmpeg_installer, "ensure_config_dir"),
+                    mock.patch.object(ffmpeg_installer, "_verify_binary", return_value=True),
+                ):
+                    res1, res2 = await asyncio.gather(
+                        ffmpeg_installer.install_ffmpeg(transport=transport, dest_dir=dest),
+                        ffmpeg_installer.install_ffmpeg(transport=transport, dest_dir=dest),
+                    )
+                self.assertTrue(res1.ok, msg=res1.error)
+                self.assertTrue(res2.ok, msg=res2.error)
+                self.assertEqual(asset_calls["n"], 1)
+            finally:
+                download_paths._extra_bin_dirs[:] = orig_dirs
+                download_paths.reset_ffmpeg_cache()
+
+    def test_auto_install_due_and_failure_record(self) -> None:
+        import time as _time
+
+        today = _time.strftime("%Y-%m-%d")
+        with (
+            mock.patch.object(ffmpeg_installer, "can_auto_install_ffmpeg", return_value=True),
+            mock.patch.object(
+                ffmpeg_installer.settings_store,
+                "get_ffmpeg_auto_install_fail_date",
+                return_value="2000-01-01",
+            ),
+        ):
+            self.assertTrue(ffmpeg_installer.ffmpeg_auto_install_due())
+        with (
+            mock.patch.object(ffmpeg_installer, "can_auto_install_ffmpeg", return_value=True),
+            mock.patch.object(
+                ffmpeg_installer.settings_store,
+                "get_ffmpeg_auto_install_fail_date",
+                return_value=today,
+            ),
+        ):
+            self.assertFalse(ffmpeg_installer.ffmpeg_auto_install_due())
+        with mock.patch.object(
+            ffmpeg_installer.settings_store, "set_ffmpeg_auto_install_fail_date"
+        ) as setter:
+            ffmpeg_installer.record_ffmpeg_auto_install_failed()
+            setter.assert_called_once_with(today)
+        with mock.patch.object(ffmpeg_installer, "can_auto_install_ffmpeg", return_value=False):
+            self.assertFalse(ffmpeg_installer.ffmpeg_auto_install_due())
+
     def test_managed_bin_dir_resolves_ffmpeg_and_zstd_without_path(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             bin_dir = Path(tmp) / "bin"
