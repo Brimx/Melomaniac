@@ -134,6 +134,7 @@ def build_context_menu_button(
     icon_color: str = TEXT_MUTED,
     width: float = 28,
     height: float = 28,
+    compact_target: bool = True,
     visible: bool = True,
     title: str | None = None,
     get_page: Callable[[], ft.Page | None] | None = None,
@@ -145,7 +146,7 @@ def build_context_menu_button(
     from ui.theme.tokens import MOBILE_TOUCH_TARGET
 
     _pg = get_page() if get_page is not None else None
-    if is_compact(_pg):
+    if is_compact(_pg) and compact_target:
         width = max(float(width), float(MOBILE_TOUCH_TARGET))
         height = max(float(height), float(MOBILE_TOUCH_TARGET))
         visible = True
@@ -201,10 +202,21 @@ def build_context_menu_button(
         safe_update(box)
 
     box.on_hover = _on_hover
-    box.on_click = _on_click
+
+    def _on_tap(e) -> None:
+        # La posición del toque viene en el propio evento de tap: el
+        # on_tap_down del GestureDetector no siempre se dispara antes del
+        # clic (en Flet web/deskop el menú abría centrado, sin anclar).
+        pos = getattr(e, "global_position", None)
+        if pos is not None:
+            tap_pos["x"] = getattr(pos, "x", None)
+            tap_pos["y"] = getattr(pos, "y", None)
+        _open_menu()
+
     btn = ft.GestureDetector(
         content=box,
         on_tap_down=_on_tap_down,
+        on_tap=_on_tap,
         visible=visible,
     )
     btn.actions = actions  # type: ignore[attr-defined]

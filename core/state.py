@@ -1096,12 +1096,6 @@ class AppState:
         """Elimina una playlist remota en la plataforma indicada."""
         return await self._transfer_runner.delete_remote_playlist(platform, playlist_id)
 
-    def download_selected(self, *, audio_format: str = "", destination_dir: str = "") -> asyncio.Task:
-        """Lanza la descarga de audio de las pistas seleccionadas."""
-        return self._download_runner.download_selected(
-            audio_format=audio_format, destination_dir=destination_dir
-        )
-
     def download_tracks(
         self,
         tracks: list[Track],

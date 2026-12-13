@@ -144,7 +144,7 @@ class PlaylistDetailView(ft.Container):
             else ""
         )
         self._count = app_text(
-            f"{count_label} · {summary.platform}{sync_suffix}",
+            f"{count_label}{sync_suffix}",
             size=11,
             color=TEXT_MUTED,
             font_family=mono_family("light"),
@@ -198,7 +198,7 @@ class PlaylistDetailView(ft.Container):
         else:
             self._open_btn = ft.Container()
 
-        self._shuffle_btn = _ghost_btn(t("playlist_detail.btn.shuffle"), PIcons.SHUFFLE, self._on_shuffle_play, height=40)
+        self._shuffle_btn = _header_icon_btn(PIcons.SHUFFLE, t("playlist_detail.btn.shuffle"), self._on_shuffle_play)
         self._shuffle_btn.disabled = True
         self._select_mode_btn = _header_icon_btn(
             PIcons.CHECK_CIRCLE,
@@ -430,6 +430,7 @@ class PlaylistDetailView(ft.Container):
             width=240,
             height=34,
             content_padding=ft.Padding.symmetric(horizontal=SPACE_2, vertical=0),
+            clearable=True,
             on_change=self._on_search_change,
         )
 
@@ -797,7 +798,7 @@ class PlaylistDetailView(ft.Container):
             # header count real tras cargar (fix Apple count 0 en summary)
             try:
                 tracks_lbl = tn("playlist_detail.header.tracks_one", "playlist_detail.header.tracks_other", len(tracks))
-                self._count.value = f"{tracks_lbl} • {self.summary.platform}"
+                self._count.value = tracks_lbl
             except Exception:
                 pass
             self._stop_skeleton_pulse()

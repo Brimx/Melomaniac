@@ -79,6 +79,7 @@ class CatalogController:
             prefix_icon=PIcons.MAGNIFYING_GLASS,
             expand=True,
             height=38,
+            clearable=True,
             on_submit=lambda _: asyncio.create_task(self._on_catalog_search_submit()),
         )
         ui._catalog_run_btn = _primary_btn(

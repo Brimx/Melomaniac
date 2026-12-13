@@ -216,7 +216,7 @@ class ConfigViewTests(unittest.TestCase):
         self.assertIsNone(view._body_frame.width)
         self.assertIsInstance(view._layout_host.content, ft.Column)
 
-    def test_no_duplicate_reduce_motion_in_apariencia_and_disabled_reasons(self) -> None:
+    def test_no_duplicate_reduce_motion_in_apariencia(self) -> None:
         view = ConfigView(_mock_page(1280))
         view.select_section("apariencia", update=False)
         ap_controls = _walk_controls(view._body_col)
@@ -224,7 +224,8 @@ class ConfigViewTests(unittest.TestCase):
         self.assertEqual(len(switches), 0)
         texts = [getattr(c, "value", "") for c in ap_controls if isinstance(c, ft.Text)]
         self.assertTrue(any("Ir a Accesibilidad" in str(t) for t in texts))
-        self.assertTrue(any("No disponible:" in str(t) for t in texts))
+        # B9: sin tarjeta «Próximamente» ni motivos de deshabilitado en Apariencia.
+        self.assertFalse(any("No disponible:" in str(t) for t in texts))
 
         view.select_section("accesibilidad", update=False)
         acc_switches = [c for c in _walk_controls(view._body_col) if isinstance(c, (ft.Switch, AppSwitch))]

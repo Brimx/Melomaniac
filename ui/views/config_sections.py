@@ -167,6 +167,10 @@ def cfg_card(
     )
 
 
+def _is_segmented(control) -> bool:
+    return type(control).__name__ == "SegmentedToggle"
+
+
 def cfg_row(
     title: str,
     desc: str,
@@ -196,10 +200,13 @@ def cfg_row(
         is_toggle = isinstance(control, ft.Switch) or type(control).__name__ == "AppSwitch"
         stacked = is_compact_env and not is_toggle
     if stacked and control is not None:
+        # Segmentado con ancho por contenido: en Column con STRETCH se
+        # estiraba a todo el ancho (B9). El Row tight lo contiene.
+        ctrl = ft.Row([control], tight=True) if _is_segmented(control) else control
         return ft.Container(
             padding=ft.Padding.symmetric(vertical=4),
             content=ft.Column(
-                controls=[*left, control],
+                controls=[*left, ctrl],
                 spacing=SPACE_2,
                 tight=True,
                 horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
@@ -233,12 +240,6 @@ def cfg_badge(label: str, kind: str = "muted") -> ft.Container:
         padding=ft.Padding.symmetric(horizontal=7, vertical=2),
         content=app_text(label.upper(), size=FS_META, color=color, font_family=mono_family("light")),
     )
-
-
-def _disabled_dropdown(label: str, value: str, text: str, width: float = 190) -> ft.Dropdown:
-    dd = organize_dropdown([(value, text)], value, label, width=width)
-    dd.disabled = True
-    return dd
 
 
 # ── Sección 01: Conexiones ─────────────────────────────────────────────
@@ -1039,20 +1040,7 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
         ],
     )
 
-    soon_card = cfg_card(
-        t("config.appearance.soon.card_title"),
-        "",
-        [
-            cfg_row(
-                t("config.appearance.soon.custom_theme_label"),
-                t("config.appearance.soon.custom_theme_desc"),
-                _disabled_dropdown(t("config.appearance.soon.editor_label"), "none", "—", width=130),
-                reason=t("config.appearance.soon.custom_theme_reason"),
-            ),
-        ],
-        muted_card=True,
-    )
-    return [profile_card, tema_card, fondo_card, explicit_card, idioma_card, movimiento_link_card, soon_card]
+    return [profile_card, tema_card, fondo_card, explicit_card, idioma_card, movimiento_link_card]
 
 
 # ── Sección 07: Datos ──────────────────────────────────────────────────

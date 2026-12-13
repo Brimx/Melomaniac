@@ -152,6 +152,23 @@ class TransferReportDialog:
                 (raw_w if raw_w > 0 else 390.0) - float(MOBILE_DIALOG_MARGIN),
             )
             body_min_width = 0
+            # F1: en compacto las acciones van en rejilla 2×2 a todo el ancho
+            # dentro del cuerpo, no apiladas a la derecha por AlertDialog.
+            for _a in actions:
+                _a.expand = True
+                _a.height = 48
+            _grid_rows = [
+                ft.Row(
+                    controls=actions[_i : _i + 2],
+                    spacing=SPACE_2,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                )
+                for _i in range(0, len(actions), 2)
+            ]
+            self._body.controls.append(
+                ft.Column(controls=_grid_rows, spacing=SPACE_2, tight=True)
+            )
+            actions = []
         self._dlg = app_dialog(
             t("dialogs.transfer_report.title"),
             ft.Container(

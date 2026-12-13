@@ -17,9 +17,9 @@ import flet as ft
 from core.config import PLATFORM_ORDER
 from core.i18n import t
 from ui.theme.fonts import FONT_HEADLINE, FONT_HEADLINE_BOLD, FONT_HEADLINE_SEMI, FONT_TEXT
-from ui.theme.icons import PIcons, app_icon
+from ui.theme.icons import PIcons, app_icon, app_icon_button
 from ui.theme.tokens import (
-    BG_INSET, BG_PANEL, BG_SURFACE,
+    BG_HOVER, BG_INSET, BG_PANEL, BG_SURFACE,
     BORDER_CONTROL, BORDER_MUTED,
     ACCENT, ACCENT_HALO, SUCCESS, WARNING, ERROR_COL,
     TEXT_PRIMARY, TEXT_MUTED,
@@ -93,6 +93,7 @@ class ConfigWizard:
         self._tab_panels:  list[ft.Container]  = []
         self._tab_buttons: list[ft.Container]  = []
         self._panel_holder: Optional[ft.Container] = None
+        self._panel_box: Optional[ft.Container] = None
         self._failed_platforms: set[str]       = set()
         self._active_tab_idx: int              = 0
         self._is_saving: bool                  = False
@@ -168,6 +169,8 @@ class ConfigWizard:
         self._active_tab_idx = idx
         if self._panel_holder is not None:
             self._panel_holder.content = self._tab_panels[idx]
+        if getattr(self, "_panel_box", None) is not None:
+            self._panel_box.height = None
         for i, btn in enumerate(self._tab_buttons):
             platform     = PLATFORM_ORDER[i]
             is_warn      = platform in self._failed_platforms
@@ -211,12 +214,18 @@ class ConfigWizard:
             TEXT_PRIMARY if idx == self._active_tab_idx else TEXT_MUTED
         )
         is_active = idx == self._active_tab_idx
+        try:
+            from ui.mobile import is_compact as _is_compact_tab
+
+            _compact_tab = _is_compact_tab(getattr(self, "page", None))
+        except Exception:  # noqa: BLE001 - sin página (tests) no es compacto
+            _compact_tab = False
         return ft.Container(
             content=ft.Row(
                 controls=[
-                    app_icon(icon, color=color, size=13),
+                    app_icon(icon, color=color, size=11 if _compact_tab else 13),
                     ft.Text(
-                        label, size=11, color=color,
+                        label, size=10 if _compact_tab else 11, color=color,
                         font_family=(
                             FONT_HEADLINE_SEMI
                             if is_active else FONT_HEADLINE
@@ -224,16 +233,19 @@ class ConfigWizard:
                     ),
                 ],
                 spacing=SPACE_2, tight=True,
+                alignment=ft.MainAxisAlignment.CENTER,
             ),
+            alignment=ft.Alignment.CENTER,
             bgcolor=ACCENT_HALO if is_active else ft.Colors.TRANSPARENT,
             border=ft.Border.all(
                 1,
                 (WARNING if warn else ACCENT) if is_active else ft.Colors.TRANSPARENT,
             ),
             border_radius=RADIUS_SHARP,
-            padding=ft.Padding.symmetric(horizontal=10, vertical=6),
+            padding=ft.Padding.symmetric(horizontal=6 if _compact_tab else 10, vertical=6),
             data=str(idx),
             ink=True,
+            expand=True if _compact_tab else None,
             on_click=self._on_tab_click,
         )
 
@@ -350,7 +362,7 @@ class ConfigWizard:
 
         panels = self._build_panels()
         self._tab_panels   = panels
-        self._panel_holder = ft.Container(content=panels[_initial_idx], expand=True)
+        self._panel_holder = ft.Container(content=panels[_initial_idx])
 
         self._tab_buttons = self._build_tab_buttons()
         body = self._build_dialog_body()
@@ -441,7 +453,30 @@ class ConfigWizard:
                 notify(self.page, "No se encontraron sesiones válidas en el código", kind="error")
             self._safe_dialog_update()
 
-        from ui.mobile import is_android
+        from ui.mobile import is_android, is_compact
+
+        _compact_bar = is_compact(self.page)
+        if _compact_bar:
+            _export_btn: ft.Control = app_icon_button(
+                PIcons.EXPORT, size=16, icon_color=TEXT_MUTED, hover_color_icon=TEXT_PRIMARY,
+                tooltip="Exportar", on_click=_on_export, width=36, height=36,
+                bgcolor=BG_INSET, hover_bgcolor=BG_HOVER,
+                border=ft.Border.all(0.8, BORDER_MUTED),
+                hover_border=ft.Border.all(0.8, BORDER_CONTROL),
+                border_radius=RADIUS_SHARP,
+            )
+            _import_btn: ft.Control = app_icon_button(
+                PIcons.DOWNLOAD_SIMPLE, size=16, icon_color=TEXT_MUTED, hover_color_icon=TEXT_PRIMARY,
+                tooltip="Importar", on_click=_on_import, width=36, height=36,
+                bgcolor=BG_INSET, hover_bgcolor=BG_HOVER,
+                border=ft.Border.all(0.8, BORDER_MUTED),
+                hover_border=ft.Border.all(0.8, BORDER_CONTROL),
+                border_radius=RADIUS_SHARP,
+            )
+        else:
+            _export_btn = _ghost_btn("Exportar", PIcons.EXPORT, _on_export, height=36)
+            _import_btn = _ghost_btn("Importar", PIcons.DOWNLOAD_SIMPLE, _on_import, height=36)
+        self._session_code_field.expand = True
 
         controls_list: list[ft.Control] = []
         if is_android(self.page):
@@ -481,14 +516,9 @@ class ConfigWizard:
                 size=FS_META - 1,
                 color=TEXT_MUTED,
             ),
-            self._session_code_field,
             ft.Row(
-                controls=[
-                    _ghost_btn("Exportar", PIcons.EXPORT, _on_export, height=34),
-                    _ghost_btn("Importar", PIcons.DOWNLOAD_SIMPLE, _on_import, height=34),
-                ],
+                controls=[self._session_code_field, _export_btn, _import_btn],
                 spacing=SPACE_1,
-                wrap=True,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
         ])
@@ -710,33 +740,33 @@ class ConfigWizard:
         )
 
     def _build_dialog_body(self) -> ft.Column:
-        from ui.mobile import is_android
+        from ui.mobile import is_android, is_compact
 
         if is_android(self.page):
             return self._build_android_body()
+        self._panel_box = ft.Container(
+            content=self._panel_holder,
+            bgcolor=BG_SURFACE,
+            border=ft.Border.all(0.8, BORDER_MUTED),
+            border_radius=RADIUS_SHARP,
+            padding=ft.Padding.all(0),
+            clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+        )
         return ft.Column(
             controls=[
                 ft.Container(
-                    content=ft.Row(controls=self._tab_buttons, spacing=SPACE_1, wrap=True),
+                    content=ft.Row(controls=self._tab_buttons, spacing=SPACE_1),
                     bgcolor=BG_INSET,
                     border_radius=RADIUS_SHARP,
                     padding=ft.Padding.all(4),
                     border=ft.Border.all(0.8, BORDER_MUTED),
                     shadow=paper_shadow(),
                 ),
-                ft.Container(
-                    content=self._panel_holder,
-                    expand=True,
-                    bgcolor=BG_SURFACE,
-                    border=ft.Border.all(0.8, BORDER_MUTED),
-                    border_radius=RADIUS_SHARP,
-                    padding=ft.Padding.all(0),
-                    clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
-                ),
+                self._panel_box,
+                ft.Container(height=SPACE_2),
                 self._build_session_code_bar(),
             ],
-            spacing=SPACE_2,
-            expand=True,
+            spacing=SPACE_1 if is_compact(self.page) else SPACE_2,
         )
 
     def _build_dialog(self, body: ft.Column) -> ft.AlertDialog:
@@ -759,18 +789,6 @@ class ConfigWizard:
 
         _on_android = is_android(self.page)
         _compact = is_compact(self.page)
-        _compact_h = 460
-        if _compact:
-            try:
-                _raw_h = float(
-                    getattr(self.page, "height", 0)
-                    or getattr(getattr(self.page, "window", None), "height", 0)
-                    or 760
-                )
-                if _raw_h > 0:
-                    _compact_h = max(360, min(580, int(_raw_h - 160)))
-            except (TypeError, ValueError):
-                _compact_h = 460
         actions = (
             [_ghost_btn(t("setup.wizard.close"), None, self._on_close_click, height=36)]
             if _on_android
@@ -784,7 +802,7 @@ class ConfigWizard:
             ft.Container(
                 content=body,
                 width=620,
-                height=_compact_h if _compact else 480,
+                height=None,
                 bgcolor=BG_PANEL,
                 border_radius=RADIUS_SHARP,
                 padding=ft.Padding.all(SPACE_2 if _compact else 4),
@@ -794,7 +812,7 @@ class ConfigWizard:
             width=620,
             bgcolor=BG_PANEL,
             radius=RADIUS_SHARP,
-            scrollable=_compact,
+            scrollable=True,
             page=self.page,
         )
         if _compact:
@@ -818,7 +836,9 @@ class ConfigWizard:
             spacing=SPACE_2,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         )
-        dlg.scrollable = _compact
+        # Sin override: el scrollable de app_dialog (True) manda también en
+        # escritorio; con False el AlertDialog estira el contenido a toda
+        # la ventana y deja el hueco bajo el bloque MELO1.
         dlg.clip_behavior = ft.ClipBehavior.ANTI_ALIAS
         return dlg
 
@@ -900,7 +920,7 @@ class ConfigWizard:
             icon_ctrl.color = SUCCESS
             src_label = source or t("setup.wizard.active_session")
             text_ctrl.value = t("setup.wizard.status_verified", source=src_label)
-            text_ctrl.color = SUCCESS
+            text_ctrl.color = TEXT_MUTED
         elif self._is_platform_checking(platform):
             icon_ctrl.value = PIcons.ARROWS_CLOCKWISE
             icon_ctrl.color = TEXT_MUTED
@@ -910,7 +930,7 @@ class ConfigWizard:
             icon_ctrl.value = PIcons.WARNING
             icon_ctrl.color = WARNING
             text_ctrl.value = error or t("setup.wizard.status_unverified")
-            text_ctrl.color = WARNING
+            text_ctrl.color = TEXT_MUTED
 
     def _on_retry_platform(self, platform: str) -> None:
         dd = self._source_dropdowns.get(platform)
@@ -963,9 +983,10 @@ class ConfigWizard:
             options=options,
             value=default_val,
             label=t("setup.wizard.session_source_label"),
-            width=320,
+            width=None,
         )
         dd.on_select = lambda e, p=platform: self._set_preferred_source(p, e.control.value)
+        dd.autofocus = True
         self._source_dropdowns[platform] = dd
 
         status_icon = app_icon(PIcons.INFO, size=15, color=TEXT_MUTED)
@@ -978,7 +999,7 @@ class ConfigWizard:
         self._status_rows[platform] = status_row
         self._update_status_row(platform)
 
-        from ui.mobile import is_android as _is_android_wizard
+        from ui.mobile import is_android as _is_android_wizard, is_compact
 
         on_android = _is_android_wizard(self.page)
         dd.visible = not on_android
@@ -993,38 +1014,68 @@ class ConfigWizard:
             chosen = str(dd_cur.value or "__global__") if dd_cur is not None else None
             open_in_preferred_browser(self.page, u, chosen, platform=p)
 
-        actions_row = ft.Row(
-            controls=[
-                _primary_btn(
-                    t("setup.wizard.open_login"),
-                    PIcons.ARROW_SQUARE_OUT,
-                    _open_login,
-                    height=38,
-                ),
-                _ghost_btn(
-                    t("setup.wizard.retry"),
-                    PIcons.ARROWS_CLOCKWISE,
-                    lambda _e, p=platform: self._on_retry_platform(p),
-                    height=38,
-                ),
-            ],
-            spacing=SPACE_2,
-            wrap=True,
+        _compact_hb = is_compact(self.page)
+        _open_btn = _primary_btn(
+            t("setup.wizard.open_login_short"),
+            PIcons.ARROW_SQUARE_OUT,
+            _open_login,
+            height=38,
         )
+        if _compact_hb:
+            # Móvil: primaria corta + «Reintentar» con etiqueta en la misma
+            # línea (sin hover, el icono solo no se entiende siempre).
+            _retry_btn: ft.Control = _ghost_btn(
+                t("setup.wizard.retry"),
+                PIcons.ARROWS_CLOCKWISE,
+                lambda _e, p=platform: self._on_retry_platform(p),
+                height=38,
+            )
+            actions_row: ft.Control | None = ft.Row(
+                controls=[_open_btn, _retry_btn],
+                spacing=SPACE_2,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            )
+            source_row: ft.Control = dd
+        else:
+            # PC: «Iniciar sesión» y reintentar (solo icono, mismo alto) en
+            # la misma fila que el desplegable de origen.
+            _retry_btn = app_icon_button(
+                PIcons.ARROWS_CLOCKWISE,
+                size=16,
+                icon_color=TEXT_MUTED,
+                hover_color_icon=TEXT_PRIMARY,
+                tooltip=t("setup.wizard.retry"),
+                on_click=lambda _e, p=platform: self._on_retry_platform(p),
+                width=38,
+                height=38,
+                bgcolor=BG_INSET,
+                hover_bgcolor=BG_HOVER,
+                border=ft.Border.all(0.8, BORDER_MUTED),
+                hover_border=ft.Border.all(0.8, BORDER_CONTROL),
+                border_radius=RADIUS_SHARP,
+            )
+            dd.width = 320
+            source_row = ft.Row(
+                controls=[dd, _open_btn, _retry_btn],
+                spacing=SPACE_2,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            )
+            actions_row = None
 
         unsupported = browser_session.unsupported_browsers()
         controls: list[ft.Control] = [
-            dd,
+            source_row,
             ft.Container(
                 content=status_row,
                 bgcolor=BG_INSET,
                 border=ft.Border.all(0.8, BORDER_MUTED),
                 shadow=paper_shadow(),
                 border_radius=RADIUS_SHARP,
-                padding=ft.Padding.symmetric(horizontal=10, vertical=8),
+                padding=ft.Padding.symmetric(horizontal=10, vertical=6 if _compact_hb else 8),
             ),
-            actions_row,
         ]
+        if actions_row is not None:
+            controls.append(actions_row)
         if unsupported:
             controls.append(
                 fixed_note(
@@ -1082,10 +1133,9 @@ class ConfigWizard:
             content=ft.Column(
                 controls=controls,
                 spacing=SPACE_3,
-                scroll=ft.ScrollMode.AUTO,
+                horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
             ),
             padding=ft.Padding.all(12),
-            expand=True,
         )
 
     # ── Tab 1: Apple Music (editable) ─────────────────────────────────
@@ -1109,9 +1159,8 @@ class ConfigWizard:
             ft.Column(controls=adv_controls, spacing=SPACE_3),
         )
         return ft.Container(
-            content=ft.Column(controls, spacing=SPACE_3, scroll=ft.ScrollMode.AUTO),
+            content=ft.Column(controls, spacing=SPACE_3),
             padding=ft.Padding.all(12),
-            expand=True,
         )
 
     # ── Tab 2: Spotify (editable) ─────────────────────────────────────
@@ -1147,10 +1196,9 @@ class ConfigWizard:
             content=ft.Column(
                 controls=controls,
                 spacing=SPACE_3,
-                scroll=ft.ScrollMode.AUTO,
+                horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
             ),
             padding=ft.Padding.all(12),
-            expand=True,
         )
 
     # ── Save logic (YouTube Music + Apple Music + Spotify) ─────────────

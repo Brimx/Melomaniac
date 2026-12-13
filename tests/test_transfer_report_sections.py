@@ -1,8 +1,11 @@
 import unittest
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
-from core.models import Track
+from core.models import Track, TransferState
 from core.transfer import TransferIssue, TransferReport
 from ui.dialogs.transfer_report import TransferReportDialog
+from ui.shell.main_ui import PlaylistManagerUI
 
 
 class _PageStub:
@@ -43,6 +46,33 @@ class SectionsRegression(unittest.TestCase):
         self.assertIsNone(dlg._body.scroll)
         self.assertIsNone(dlg._body.height)
         self.assertTrue(dlg._dlg.scrollable)
+
+
+class ReportDialogAtStartup(unittest.TestCase):
+    def _stub(self):
+        ui = PlaylistManagerUI.__new__(PlaylistManagerUI)
+        ui._report_dialog_shown = False
+        ui._report_seen_running = False
+        ui.page = _PageStub()
+        ui.state = SimpleNamespace(log=lambda *_a, **_k: None)
+        return ui
+
+    def test_terminal_state_restored_at_startup_does_not_open(self):
+        ui = self._stub()
+        state = SimpleNamespace(transfer_state=TransferState.ERROR, last_report=MagicMock())
+        with patch("ui.shell.main_ui.TransferReportDialog") as show:
+            ui._sync_report_dialog(state)
+            show.assert_not_called()
+
+    def test_opens_once_after_running_in_this_session(self):
+        ui = self._stub()
+        running = SimpleNamespace(transfer_state=TransferState.RUNNING, last_report=None)
+        done = SimpleNamespace(transfer_state=TransferState.ERROR, last_report=MagicMock())
+        with patch("ui.shell.main_ui.TransferReportDialog") as show:
+            ui._sync_report_dialog(running)
+            ui._sync_report_dialog(done)
+            ui._sync_report_dialog(done)
+            self.assertEqual(show.call_count, 1)
 
 
 if __name__ == "__main__":

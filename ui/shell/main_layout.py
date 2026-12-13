@@ -663,6 +663,7 @@ class LayoutController:
             width=210,
             height=34,
             content_padding=ft.Padding.symmetric(horizontal=SPACE_2, vertical=0),
+            clearable=True,
             on_change=ui._on_search_change,
         )
         ui._merge_btn = _ghost_btn(

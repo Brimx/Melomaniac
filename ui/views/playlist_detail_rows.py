@@ -35,6 +35,7 @@ from ui.theme.tokens import (
     SPACE_2,
     SPACE_4,
     TEXT_MUTED,
+    TRACK_POSITION_W,
     TEXT_PRIMARY,
 )
 
@@ -304,9 +305,9 @@ def build_detail_track_row(
             chk,
             ft.Container(
                 content=ft.Text(
-                    str(index), size=11, color=TEXT_MUTED, font_family=mono_family("light")
+                    str(index), size=11, color=TEXT_MUTED, font_family=mono_family("light"), no_wrap=True
                 ),
-                width=24,
+                width=TRACK_POSITION_W,
                 alignment=ft.Alignment.CENTER_LEFT,
                 visible=not _compact_row,
             ),
@@ -339,7 +340,6 @@ def build_detail_track_row(
         border=selection_border(is_selected),
         border_radius=RADIUS_NONE,
         padding=ft.Padding.symmetric(horizontal=8 if _compact_row else 12, vertical=8),
-        animate_opacity=ft.Animation(MOTION_HOVER_MS, ft.AnimationCurve.EASE_OUT),
         content=wrap_with_context_menu(
             row_inner,
             lambda tr=track, idx=index, ic=action_icon: view._track_context_actions(tr, idx, ic),

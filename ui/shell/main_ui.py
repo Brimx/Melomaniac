@@ -482,6 +482,7 @@ class PlaylistManagerUI:
             self._ui_loop = None
         self._failed_dialog_shown:    bool  = False
         self._report_dialog_shown:    bool  = False
+        self._report_seen_running:    bool  = False
         self._transfer_start:         float = 0.0
         self._completion_snack_shown: bool  = False
         self._last_download_state:    TransferState = getattr(state, "download_state", TransferState.IDLE)
@@ -1446,11 +1447,20 @@ class PlaylistManagerUI:
             self._content_progress.border = ft.Border.all(0.8, BORDER_LIGHT)
 
     def _sync_report_dialog(self, s) -> None:
-        """Abre el reporte una sola vez al cerrar la transferencia."""
+        """Abre el reporte una sola vez al cerrar la transferencia.
+
+        Solo si la transferencia corrió en esta sesión: un estado terminal
+        restaurado al arrancar (reporte de una corrida anterior) no debe
+        reabrir el diálogo en cada lanzamiento; ya queda en el post-mortem
+        de Gestión.
+        """
         if s.transfer_state == TransferState.RUNNING:
             self._report_dialog_shown = False
+            self._report_seen_running = True
             return
         if s.transfer_state not in (TransferState.DONE, TransferState.ERROR):
+            return
+        if not getattr(self, "_report_seen_running", False):
             return
         if self._report_dialog_shown:
             return

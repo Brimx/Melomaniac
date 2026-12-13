@@ -626,41 +626,6 @@ class DownloadRunner:
 
         return asyncio.create_task(_wait_batch())
 
-    def download_selected(
-        self,
-        *,
-        audio_format: str = "",
-        destination_dir: str = "",
-    ) -> asyncio.Task:
-        """Lanza la descarga de audio de las pistas seleccionadas.
-
-        Cada pista se resuelve como *coincidencia en YouTube*: si la pista
-        viene de YouTube Music se reutiliza su ``source_url``; si viene de
-        Apple Music o Spotify se busca la grabación equivalente. Nunca se
-        descarga desde la plataforma de origen.
-
-        El trabajo pesado corre con ``asyncio.to_thread`` porque ``yt_dlp``
-        es bloqueante. El estado se muta solo en el hilo de la UI.
-
-        Args:
-            audio_format: Formato de salida (``mp3``, ``m4a``, ``opus``,
-                ``flac``, ``wav``). Vacío usa ``DEFAULT_AUDIO_FORMAT``.
-            destination_dir: Directorio destino. Vacío usa la resolución
-                por defecto de ``engine.downloader``.
-
-        Returns:
-            La tarea creada. Si ya hay una descarga en curso, devuelve esa
-            misma tarea sin lanzar otra.
-        """
-        selected = [t for t in self._state.tracks if t.selected]
-        platforms = {t.platform for t in selected if t.platform}
-        return self._state.download_tracks(
-            selected,
-            audio_format=audio_format, destination_dir=destination_dir,
-            playlist_name=self._state.playlist_name if self._state.playlist_name else "",
-            platform=platforms.pop() if len(platforms) == 1 else "",
-        )
-
     def download_tracks(
         self,
         tracks: list[Track],

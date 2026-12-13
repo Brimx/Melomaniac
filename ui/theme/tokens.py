@@ -134,8 +134,9 @@ RAIL_VERSION_H_COLLAPSED = 0.1
 RAIL_ANIM_MS      = MOTION_PANEL_MS
 RAIL_ITEM_ANIM_MS = MOTION_ENTER_MS
 
-# Columna de posición de Gestión y Preview; debe mostrar cuatro dígitos.
-TRACK_POSITION_W = 40
+# Columna de posición de Gestión, Preview y Biblioteca; debe mostrar cuatro
+# dígitos a escala de interfaz alta (mono 11 → ~27 px; 56 deja aire sin saltar).
+TRACK_POSITION_W = 56
 
 # Medidas del reproductor integrado y panel de cola
 WINDOW_MIN_W            = 960

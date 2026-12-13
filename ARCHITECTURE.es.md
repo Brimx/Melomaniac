@@ -214,7 +214,7 @@ El diálogo Organizar conserva el orden actual o permite ordenar A→Z/Z→A y a
 
 ### Descargas de audio
 
-`AppState.download_selected()` coordina la cola y ejecuta las llamadas bloqueantes de `yt-dlp` en hilos (`asyncio.to_thread`), con concurrencia máxima `DOWNLOAD_CONCURRENCY=2`. `engine.downloader` reutiliza la URL de origen para pistas de YouTube Music o busca una coincidencia en YouTube para las demás fuentes; valida título y duración, extrae audio con FFmpeg y escribe metadatos/portada con Mutagen; en Android sin FFmpeg usa M4A nativo si está disponible. El archivo se publica mediante renombrado atómico tras superar el tamaño mínimo. Se ofrecen MP3 (predeterminado), M4A, Opus, FLAC y WAV con omisión inteligente de archivos existentes, pausa/reanudación y recuperación de faltantes.
+`AppState.download_tracks()` coordina la cola y ejecuta las llamadas bloqueantes de `yt-dlp` en hilos (`asyncio.to_thread`), con concurrencia máxima `DOWNLOAD_CONCURRENCY=2`. `engine.downloader` reutiliza la URL de origen para pistas de YouTube Music o busca una coincidencia en YouTube para las demás fuentes; valida título y duración, extrae audio con FFmpeg y escribe metadatos/portada con Mutagen; en Android sin FFmpeg usa M4A nativo si está disponible. El archivo se publica mediante renombrado atómico tras superar el tamaño mínimo. Se ofrecen MP3 (predeterminado), M4A, Opus, FLAC y WAV con omisión inteligente de archivos existentes, pausa/reanudación y recuperación de faltantes.
 
 La UI agrupa la cola por playlist y separa las completadas de la sesión. `services.settings_store` persiste la preferencia de omitir archivos existentes.
 

@@ -81,7 +81,7 @@ class DownloadsView(ft.Container):
 
     Args:
         page: Página Flet.
-        app_state: ``AppState`` con ``download_*`` y ``download_selected()``.
+        app_state: ``AppState`` con ``download_*``.
         library_state: ``LibraryState`` opcional; habilita «Indexar a Biblioteca».
     """
 
@@ -125,19 +125,14 @@ class DownloadsView(ft.Container):
         self._format_dd = organize_dropdown(
             [(fmt, fmt.upper()) for fmt in AUDIO_FORMATS],
             settings_store.get_download_format(),
-            t("downloads.format.label"),
+            "",
             width=116,
         )
         self._format_dd.tooltip = t("downloads.format.tooltip")
         self._format_dd.on_select = self._on_format_change
         self._dir_text = app_text("", size=11, color=TEXT_PRIMARY, font_family=mono_family("light"),
                                   max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
-        self._count_text = app_text("", size=11, color=TEXT_MUTED, font_family=FONT_TEXT)
 
-        self._start_btn = _primary_btn(
-            t("downloads.btn.start"), PIcons.DOWNLOAD_SIMPLE, self._on_start, width=160
-        )
-        self._start_btn.disabled = True
         self._pause_btn = _ghost_btn(
             t("downloads.btn.pause"), PIcons.PAUSE, self._on_pause,
             width=110, disabled=True,
@@ -225,38 +220,55 @@ class DownloadsView(ft.Container):
         self._current_text = app_text("", size=14, color=TEXT_PRIMARY, font_family=FONT_HEADLINE_BOLD,
                                       max_lines=1, overflow=ft.TextOverflow.ELLIPSIS, expand=True)
         self._status_chip_slot = ft.Container(visible=False)
+        _progress_info = ft.Column(
+            controls=[
+                ft.Row(
+                    controls=[self._current_text, self._status_chip_slot],
+                    spacing=SPACE_2,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+                ft.Row(
+                    controls=[self._progress, self._progress_pct_text],
+                    spacing=SPACE_2,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+                self._progress_text,
+            ],
+            spacing=SPACE_1,
+            expand=True,
+        )
+        if _compact:
+            # En compacto, estado/progreso arriba y acciones debajo a todo
+            # ancho: en una sola línea los botones estrangulaban la barra.
+            self._pause_btn.width = None
+            self._pause_btn.expand = True
+            self._cancel_btn.width = None
+            self._cancel_btn.expand = True
+            _progress_content: ft.Control = ft.Column(
+                controls=[
+                    ft.Row(
+                        controls=[self._progress_icon, _progress_info],
+                        spacing=SPACE_3,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                    ft.Row(controls=[self._pause_btn, self._cancel_btn], spacing=SPACE_2),
+                ],
+                spacing=SPACE_2,
+                tight=True,
+            )
+        else:
+            _progress_content = ft.Row(
+                controls=[self._progress_icon, _progress_info, self._pause_btn, self._cancel_btn],
+                spacing=SPACE_3,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            )
         self._progress_area = ft.Container(
             bgcolor=BG_PANEL,
             border=ft.Border.all(1, BORDER_MUTED),
             border_radius=RADIUS_SHARP,
             padding=ft.Padding.symmetric(horizontal=16, vertical=12),
             visible=False,
-            content=ft.Row(
-                controls=[
-                    self._progress_icon,
-                    ft.Column(
-                        controls=[
-                            ft.Row(
-                                controls=[self._current_text, self._status_chip_slot],
-                                spacing=SPACE_2,
-                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                            ),
-                            ft.Row(
-                                controls=[self._progress, self._progress_pct_text],
-                                spacing=SPACE_2,
-                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                            ),
-                            self._progress_text,
-                        ],
-                        spacing=SPACE_1,
-                        expand=True,
-                    ),
-                    self._pause_btn,
-                    self._cancel_btn,
-                ],
-                spacing=SPACE_3,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            ),
+            content=_progress_content,
         )
 
         # estado A: trabajos/playlists en descarga + cola activa + completados de la sesión
@@ -388,49 +400,8 @@ class DownloadsView(ft.Container):
             self._history_stack,
         ], spacing=SPACE_2, expand=True)
 
-        from ui.components.widgets import seigaiha_decoration
-
-        header_titles = ft.Column(
-            controls=[
-                kicker(t("downloads.header.kicker")),
-                app_text(t("downloads.header.title"), size=FS_PAGE, color=TEXT_PRIMARY, font_family=FONT_HEADLINE_BOLD),
-                app_text(
-                    t("downloads.header.subtitle"),
-                    size=12,
-                    color=TEXT_MUTED,
-                    font_family=FONT_TEXT,
-                ),
-            ],
-            spacing=SPACE_0,
-            tight=True,
-            expand=not _compact,
-        )
-        if _compact:
-            header_inner: ft.Control = ft.Column(
-                controls=[
-                    header_titles,
-                    ft.Row(
-                        controls=[self._count_text, ft.Container(expand=True), self._start_btn],
-                        spacing=SPACE_2,
-                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                    ),
-                ],
-                spacing=SPACE_2,
-                tight=True,
-            )
-        else:
-            header_inner = ft.Row(
-                controls=[header_titles, self._count_text, self._start_btn],
-                spacing=SPACE_3,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            )
-        header = ft.Container(
-            bgcolor=BG_PANEL,
-            image=seigaiha_decoration(opacity=0.06),
-            border_radius=RADIUS_SHARP,
-            padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_2),
-            content=header_inner,
-        )
+        # Sin cabecera «Descargas / En prensa»: la vista ya es Descargas y
+        # el título repetido no aporta (móvil y PC).
 
         # Condición persistente que el usuario debe resolver; no un toast.
         self._installing_ffmpeg = False
@@ -449,7 +420,6 @@ class DownloadsView(ft.Container):
 
         self.content = ft.Container(
             content=ft.Column(controls=[
-                header,
                 self._ffmpeg_banner,
                 self._progress_area,
                 config_strip,
@@ -502,15 +472,6 @@ class DownloadsView(ft.Container):
         settings_store.set_download_format(
             str(getattr(e.control, "value", "") or "")
         )
-
-    def _on_start(self, e=None) -> None:
-        fmt = (self._format_dd.value or DEFAULT_AUDIO_FORMAT).lower()
-        self._cancel_requested = False
-        try:
-            self.app_state.download_selected(audio_format=fmt, destination_dir=self._custom_dir)
-        except Exception as exc:  # noqa: BLE001 - la UI no debe caerse
-            self.app_state.log(f"[ERROR] No se pudo iniciar la descarga: {exc}")
-        self._refresh()
 
     def _on_pause(self, e=None) -> None:
         """Pausa la cola; si ya estaba pausada, la reanuda."""
@@ -905,10 +866,6 @@ class DownloadsView(ft.Container):
         if on_android:
             self._format_dd.value = ANDROID_AUDIO_FORMAT
         self._format_dd.disabled = running or on_android
-        self._start_btn.disabled = running or st.selected_count == 0 or not can_download
-        self._start_btn.tooltip = (
-            None if can_download else t("downloads.btn.start_no_ffmpeg_tooltip")
-        )
         paused = bool(getattr(st, "download_paused", False))
         self._pause_btn.disabled = not running and not paused
         self._pause_btn.tooltip = (
@@ -922,11 +879,6 @@ class DownloadsView(ft.Container):
         self._pick_dir_btn.disabled = running
         self._reset_dir_btn.disabled = running
         self._reset_dir_btn.visible = bool(self._custom_dir)
-        self._count_text.value = (
-            tn("downloads.selected_one", "downloads.selected_other", st.selected_count)
-            if st.selected_count
-            else ""
-        )
         self._dir_text.value = self._dir
 
         indexed = (

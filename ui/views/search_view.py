@@ -23,7 +23,7 @@ from ui.components.context_menu import (
     build_context_menu_button,
     wrap_with_context_menu,
 )
-from ui.components.song_row import _thumb_content_for
+from ui.components.song_row import ITEM_H, _thumb_content_for
 from ui.components.widgets import (
     _ghost_btn,
     _primary_btn,
@@ -35,18 +35,21 @@ from ui.components.widgets import (
     notify,
     organize_dropdown,
     safe_update,
+    scaled_height,
     spawn_task,
     title_line_with_explicit,
 )
 from ui.dialogs.add_to_playlist_dialog import show_add_to_playlist_dialog
 from ui.theme.fonts import FONT_HEADLINE, FONT_HEADLINE_BOLD, FONT_TEXT, mono_family
-from ui.theme.icons import PIcons, app_icon_button
+from ui.theme.icons import PIcons, app_icon, app_icon_button
 from ui.theme.tokens import (
     ACCENT,
+    BG_INSET,
     BG_LIST,
     BG_PANEL,
     BG_SURFACE,
     BORDER_MUTED,
+    BORDER_ROW,
     FS_META,
     RADIUS_SHARP,
     RADIUS_SM,
@@ -59,6 +62,13 @@ from ui.theme.tokens import (
     TEXT_MUTED,
     TEXT_PRIMARY,
 )
+
+
+_PLATFORM_ICONS = {
+    "YouTube Music": PIcons.YOUTUBE_LOGO,
+    "Apple Music": PIcons.APPLE_LOGO,
+    "Spotify": PIcons.SPOTIFY_LOGO,
+}
 
 
 def _search_thumb(img_url: str, *, box: int = 44, icon_size: int = 18) -> ft.Container:
@@ -96,47 +106,54 @@ class SearchView(ft.Container):
         self._platform: str = PLATFORM_ORDER[0] if PLATFORM_ORDER else "YouTube Music"
         self._kind: str = "songs"
         self._search_task: Optional[asyncio.Task] = None
+        self._debounce_task: Optional[asyncio.Task] = None
         self._detail_tracks: list[Track] = []
         self._detail_title_str: str = ""
         self._detail_platform: str = self._platform
         self._detail_cover: str = ""
         self._detail_id: str = ""
+        self._platform_btn: ft.Container | None = None
+        self._platform_icon: ft.Control | None = None
 
         self._platform_dd = organize_dropdown(
             [(p, p) for p in PLATFORM_ORDER],
             self._platform,
-            t("search.platform.label"),
+            "",
             width=170,
-            height=38,
+            height=44,
+            content_padding=ft.Padding.symmetric(horizontal=12, vertical=14),
             on_select=self._on_platform_change,
         )
         self._search_field = app_text_field(
             hint_text=t("search.input.hint"),
             prefix_icon=PIcons.MAGNIFYING_GLASS,
             expand=True,
-            height=38,
+            height=42,
+            clearable=True,
+            on_change=self._on_query_change,
             on_submit=lambda _e: self._trigger_search(),
         )
-        self._run_btn = _primary_btn(
-            t("search.btn.search"),
-            PIcons.MAGNIFYING_GLASS,
-            lambda _e: self._trigger_search(),
-            height=38,
-        )
+        from ui.mobile import is_compact as _is_compact_tabs
+
+        _compact_tabs = _is_compact_tabs(self._page_ref)
         self._tabs = app_segmented_toggle(
             [("songs", t("search.tab.songs")), ("albums", t("search.tab.albums")), ("artists", t("search.tab.artists"))],
             self._kind,
             on_change=self._on_tab_change,
-            height=34,
+            height=42,
+            expand=_compact_tabs,
+            text_size=10 if _compact_tabs else 11,
+            item_padding_h=8 if _compact_tabs else SPACE_3,
         )
         self._status_txt = app_text(
-            t("search.status.initial"),
+            "",
             size=FS_META,
             color=TEXT_MUTED,
             font_family=mono_family("light"),
+            visible=False,
         )
 
-        self._results_lv = ft.ListView(expand=True, spacing=SPACE_2)
+        self._results_lv = ft.ListView(expand=True, spacing=0)
         self._empty_box = ft.Container(
             expand=True,
             alignment=ft.Alignment.CENTER_LEFT,
@@ -158,7 +175,7 @@ class SearchView(ft.Container):
             overflow=ft.TextOverflow.ELLIPSIS,
             expand=True,
         )
-        self._detail_lv = ft.ListView(expand=True, spacing=SPACE_2)
+        self._detail_lv = ft.ListView(expand=True, spacing=0)
         self._detail_box = ft.Container(
             expand=True,
             visible=False,
@@ -242,20 +259,53 @@ class SearchView(ft.Container):
 
         compact = is_compact(self._page_ref)
         if compact:
-            self._platform_dd.width = 155
+            # Móvil: selector de plataforma como botón-icono (menú anclado al
+            # toque, como el «⋮» de las filas), mismo alto escalado que las
+            # tabs; el desplegable de texto no cabe.
+            from ui.components.context_menu import ContextMenuAction, build_context_menu_button
+
+            _platform_menu_btn = build_context_menu_button(
+                lambda: [
+                    ContextMenuAction(
+                        p,
+                        icon=_PLATFORM_ICONS.get(p),
+                        on_click=lambda pp=p: self._set_search_platform(pp),
+                    )
+                    for p in PLATFORM_ORDER
+                ],
+                icon=_PLATFORM_ICONS.get(self._platform, PIcons.MUSIC_NOTE),
+                icon_size=20,
+                icon_color=TEXT_PRIMARY,
+                width=48,
+                height=42,
+                compact_target=False,
+                tooltip=self._platform,
+                title=t("search.platform.label"),
+                get_page=lambda: self._page_ref,
+            )
+            self._platform_icon = _platform_menu_btn.content.content
+            self._platform_btn = ft.Container(
+                content=_platform_menu_btn,
+                width=48,
+                height=scaled_height(42),
+                alignment=ft.Alignment.CENTER,
+                bgcolor=BG_INSET,
+                border=ft.Border.all(0.8, BORDER_MUTED),
+                border_radius=RADIUS_SHARP,
+                tooltip=self._platform,
+            )
             self._status_txt.max_lines = 1
             self._status_txt.overflow = ft.TextOverflow.ELLIPSIS
             controls_header: list[ft.Control] = [
                 ft.Row(
-                    controls=[self._search_field, self._run_btn],
+                    controls=[self._search_field],
                     spacing=SPACE_2,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
                 ft.Row(
-                    controls=[self._platform_dd, self._tabs],
+                    controls=[self._platform_btn, self._tabs],
                     spacing=SPACE_2,
-                    scroll=ft.ScrollMode.AUTO,
-                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    vertical_alignment=ft.CrossAxisAlignment.START,
                 ),
                 self._status_txt,
             ]
@@ -275,15 +325,11 @@ class SearchView(ft.Container):
                     tight=True,
                 ),
                 ft.Row(
-                    controls=[self._platform_dd, self._search_field, self._run_btn],
+                    controls=[self._search_field, self._tabs, self._platform_dd],
                     spacing=SPACE_2,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
-                ft.Row(
-                    controls=[self._tabs, ft.Container(expand=True), self._status_txt],
-                    spacing=SPACE_3,
-                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                ),
+                self._status_txt,
             ]
 
         from ui.components.widgets import seigaiha_decoration
@@ -331,12 +377,63 @@ class SearchView(ft.Container):
         if str(self._search_field.value or "").strip():
             self._trigger_search()
 
+    def _set_search_platform(self, platform: str) -> None:
+        """Fija la plataforma desde el menú-icono móvil y rebusca si hay consulta."""
+        if platform not in PLATFORM_ORDER:
+            return
+        self._platform = platform
+        self._platform_dd.value = platform
+        if getattr(self, "_platform_icon", None) is not None:
+            self._platform_icon.value = _PLATFORM_ICONS.get(platform, PIcons.MUSIC_NOTE)
+            safe_update(self._platform_icon)
+        if getattr(self, "_platform_btn", None) is not None:
+            self._platform_btn.tooltip = platform
+        if str(self._search_field.value or "").strip():
+            self._trigger_search()
+
     def _on_tab_change(self, e) -> None:
         val = str(getattr(e.control, "value", "") or "songs")
         if val in ("songs", "albums", "artists"):
             self._kind = val
         if str(self._search_field.value or "").strip():
             self._trigger_search()
+
+    def _set_status(self, value: str) -> None:
+        """Estado de búsqueda: visible solo cuando hay algo que decir."""
+        self._status_txt.value = value
+        self._status_txt.visible = bool(value)
+
+    def _on_query_change(self, _e=None) -> None:
+        """Debounce de búsqueda: 0,5 s tras dejar de escribir (mín. 2 caracteres).
+
+        En móvil no hay Enter fiable (teclado suave), así que la búsqueda se
+        dispara sola al pausar; la búsqueda anterior se cancela en
+        ``_trigger_search`` y los límites de plataforma (p. ej. Apple) no se
+        golpean por tecla.
+        """
+        if self._debounce_task and not self._debounce_task.done():
+            self._debounce_task.cancel()
+        query = str(self._search_field.value or "").strip()
+        if len(query) < 2:
+            if not query:
+                if self._search_task and not self._search_task.done():
+                    self._search_task.cancel()
+                self._results_lv.controls.clear()
+                self._close_detail()
+                self._empty_box.visible = True
+                self._set_status("")
+                safe_update(self)
+            return
+
+        async def _debounced() -> None:
+            try:
+                await asyncio.sleep(0.5)
+            except asyncio.CancelledError:
+                return
+            if str(self._search_field.value or "").strip() == query:
+                self._trigger_search()
+
+        self._debounce_task = spawn_task(_debounced())
 
     def _trigger_search(self) -> None:
         if self._search_task and not self._search_task.done():
@@ -361,7 +458,7 @@ class SearchView(ft.Container):
         plat = self._platform
         kind = self._kind
         self._close_detail()
-        self._status_txt.value = t("search.status.searching", query=query, platform=plat)
+        self._set_status(t("search.status.searching", query=query, platform=plat))
         self._empty_box.visible = False
         safe_update(self)
 
@@ -389,7 +486,7 @@ class SearchView(ft.Container):
         except asyncio.CancelledError:
             return
         except Exception as exc:  # noqa: BLE001
-            self._status_txt.value = t("search.status.error", platform=plat, error=exc)
+            self._set_status(t("search.status.error", platform=plat, error=exc))
             safe_update(self._status_txt)
             return
 
@@ -399,18 +496,18 @@ class SearchView(ft.Container):
         lv = self._results_lv
         lv.controls.clear()
         if not results:
-            self._status_txt.value = t("search.status.no_results", platform=platform)
+            self._set_status(t("search.status.no_results", platform=platform))
             self._empty_box.visible = True
             safe_update(self)
             return
 
         self._empty_box.visible = False
-        self._status_txt.value = tn(
+        self._set_status(tn(
             "search.status.results_one",
             "search.status.results_other",
             len(results),
             platform=platform,
-        )
+        ))
         for item in results:
             item_id = str(item.get("id") or "")
             name = str(item.get("name") or t("search.item.untitled"))
@@ -478,13 +575,13 @@ class SearchView(ft.Container):
 
             lv.controls.append(
                 ft.Container(
-                    bgcolor=BG_SURFACE,
-                    border=ft.Border.all(0.6, BORDER_MUTED),
-                    border_radius=RADIUS_SHARP,
-                    padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_2),
+                    height=ITEM_H,
+                    bgcolor=BG_LIST,
+                    border=ft.Border.only(bottom=ft.BorderSide(0.5, BORDER_ROW)),
+                    padding=ft.Padding.symmetric(horizontal=12, vertical=8),
                     content=ft.Row(
                         controls=[thumb, info, action_btn],
-                        spacing=SPACE_3,
+                        spacing=SPACE_2,
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
                     ),
                 )
@@ -571,39 +668,37 @@ class SearchView(ft.Container):
             ])
             return items
 
-        play_btn = app_icon_button(
-            PIcons.PLAY,
-            size=16,
-            icon_color=ACCENT,
-            tooltip=t("search.btn.stream_tooltip"),
-            on_click=_play,
-            width=30,
-            height=30,
-        )
-        add_btn = _ghost_btn(
-            t("search.btn.add"),
+        add_btn = app_icon_button(
             PIcons.PLUS,
-            lambda _e: self._open_add_dialog([tr]),
+            size=16,
+            icon_color=TEXT_MUTED,
+            hover_color_icon=TEXT_PRIMARY,
+            tooltip=t("search.btn.add"),
+            on_click=lambda _e: self._open_add_dialog([tr]),
+            width=30,
             height=30,
         )
         menu_btn = build_context_menu_button(
             _ctx_actions,
-            width=28,
-            height=28,
+            width=30,
+            height=30,
+            compact_target=False,
             icon_size=16,
             title=tr.name,
             get_page=lambda: self._page_ref,
         )
         row_inner = ft.Row(
-            controls=[thumb, info, play_btn, add_btn, menu_btn],
+            controls=[thumb, info, add_btn, menu_btn],
             spacing=SPACE_2,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         )
+        from ui.mobile import is_compact as _is_compact_row
+
         return ft.Container(
-            bgcolor=BG_SURFACE,
-            border=ft.Border.all(0.6, BORDER_MUTED),
-            border_radius=RADIUS_SHARP,
-            padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_2),
+            height=ITEM_H,
+            bgcolor=BG_LIST,
+            border=ft.Border.only(bottom=ft.BorderSide(0.5, BORDER_ROW)),
+            padding=ft.Padding.symmetric(horizontal=8 if _is_compact_row(self._page_ref) else 12, vertical=8),
             ink=True,
             on_click=_play,
             content=wrap_with_context_menu(
@@ -620,7 +715,7 @@ class SearchView(ft.Container):
         if not callable(fn):
             notify(self._page_ref, t("search.notify.album_unavailable"), kind="error")
             return
-        self._status_txt.value = t("search.status.loading_album", name=fallback_name)
+        self._set_status(t("search.status.loading_album", name=fallback_name))
         safe_update(self._status_txt)
         try:
             meta, tracks = await fn(platform, album_id)
@@ -636,7 +731,7 @@ class SearchView(ft.Container):
         if not callable(fn):
             notify(self._page_ref, t("search.notify.artist_unavailable"), kind="error")
             return
-        self._status_txt.value = t("search.status.loading_artist", name=fallback_name)
+        self._set_status(t("search.status.loading_artist", name=fallback_name))
         safe_update(self._status_txt)
         try:
             meta, tracks = await fn(platform, artist_id)

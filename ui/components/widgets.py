@@ -38,7 +38,7 @@ from ui.theme.fonts import (
     FONT_HEADLINE, FONT_HEADLINE_BOLD,
     FONT_TEXT, FONT_TEXT_MEDIUM, FONT_TEXT_SEMI, font_family_for, mono_family,
 )
-from ui.theme.icons import app_icon, PIcons
+from ui.theme.icons import app_icon, app_icon_button, PIcons
 
 from ui.theme.tokens import (
     TEXT_PRIMARY, TEXT_MUTED,
@@ -669,6 +669,7 @@ def app_text_field(
     expand: bool = False,
     autofocus: bool = False,
     on_submit=None,
+    clearable: bool = False,
     content_padding=None,
     text_style: ft.TextStyle | None = None,
     border_radius: float = RADIUS_SHARP,
@@ -696,7 +697,9 @@ def app_text_field(
     suffix_icon = kwargs.pop("suffix_icon", None)
     if suffix_icon:
         kwargs["suffix_icon"] = _as_icon(suffix_icon, _icon_h)
-    return track_input_focus(ft.TextField(
+    _user_on_change = kwargs.pop("on_change", None)
+    _has_suffix = suffix_icon is not None or kwargs.get("suffix") is not None
+    field = track_input_focus(ft.TextField(
         label=label,
         hint_text=hint_text,
         value=value,
@@ -724,8 +727,37 @@ def app_text_field(
         text_size=kwargs.pop("text_size", 12),
         dense=kwargs.pop("dense", True),
         content_padding=content_padding or ft.Padding.symmetric(horizontal=12, vertical=8),
+        on_change=_user_on_change,
         **kwargs,
     ))
+    if clearable and not _has_suffix:
+        def _clear_field(_e):
+            field.value = ""
+            safe_update(field)
+            if callable(_user_on_change):
+                _user_on_change(SimpleNamespace(control=field))
+
+        _clear_btn = app_icon_button(
+            PIcons.X,
+            icon_color=TEXT_MUTED,
+            hover_color_icon=TEXT_PRIMARY,
+            size=12,
+            width=24,
+            height=24,
+            tooltip=t("common.clear"),
+            visible=bool(field.value),
+            on_click=_clear_field,
+        )
+        field.suffix = _clear_btn
+
+        def _on_change_wrapped(e):
+            _clear_btn.visible = bool(field.value)
+            safe_update(_clear_btn)
+            if callable(_user_on_change):
+                _user_on_change(e)
+
+        field.on_change = _on_change_wrapped
+    return field
 
 
 
@@ -1083,6 +1115,7 @@ def _primary_btn(
     height=None,
     *,
     disabled: bool = False,
+    expand: bool = False,
 ) -> ft.Button:
     """
     Crea un botón primario con fondo de acento y elevación en hover.
@@ -1159,13 +1192,14 @@ def _primary_btn(
         width=width,
         height=eff_height,
         disabled=disabled,
+        expand=True if expand else None,
     )
     if height is not None:
         btn._base_height = height
     return btn
 
 
-def _ghost_btn(text: str, icon: str | None, on_click, width=None, height=None, disabled: bool = False) -> ft.OutlinedButton:
+def _ghost_btn(text: str, icon: str | None, on_click, width=None, height=None, disabled: bool = False, expand: bool = False) -> ft.OutlinedButton:
     """
     Crea un botón secundario con borde y fondo transparente.
     
@@ -1236,6 +1270,7 @@ def _ghost_btn(text: str, icon: str | None, on_click, width=None, height=None, d
         ),
         width=width,
         height=eff_height,
+        expand=True if expand else None,
     )
     if height is not None:
         btn._base_height = height
@@ -1846,6 +1881,7 @@ class SegmentedToggle(ft.Container):
         height: int = 34,
         expand: bool = False,
         text_size: int = 11,
+        item_padding_h: int = SPACE_3,
     ) -> None:
         self._options = [(str(k), str(lbl)) for k, lbl in options]
         valid_keys = [k for k, _ in self._options]
@@ -1868,7 +1904,7 @@ class SegmentedToggle(ft.Container):
             seg = ft.Container(
                 content=txt,
                 height=eff_height - 2,
-                padding=ft.Padding.symmetric(horizontal=SPACE_3),
+                padding=ft.Padding.symmetric(horizontal=item_padding_h),
                 alignment=ft.Alignment.CENTER,
                 border_radius=RADIUS_NONE,
                 # Flet 1.1.2 envuelve en Expanded cualquier `expand` no nulo,
@@ -1951,6 +1987,7 @@ def app_segmented_control(
     height: int = 34,
     expand: bool = False,
     text_size: int = 11,
+    item_padding_h: int = SPACE_3,
 ) -> SegmentedToggle:
     """Control segmentado canónico (``RADIUS_SHARP``, ``BG_INSET``, sin pills Material)."""
     return SegmentedToggle(
@@ -1960,6 +1997,7 @@ def app_segmented_control(
         height=height,
         expand=expand,
         text_size=text_size,
+        item_padding_h=item_padding_h,
     )
 
 
@@ -1971,6 +2009,7 @@ def app_segmented_toggle(
     height: int = 34,
     expand: bool = False,
     text_size: int = 11,
+    item_padding_h: int = SPACE_3,
 ) -> SegmentedToggle:
     """Alias compatible de ``app_segmented_control``."""
     return app_segmented_control(
@@ -1980,6 +2019,7 @@ def app_segmented_toggle(
         height=height,
         expand=expand,
         text_size=text_size,
+        item_padding_h=item_padding_h,
     )
 
 

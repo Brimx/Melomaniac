@@ -1496,7 +1496,7 @@ class NowPlayingScene(ft.Container):
         if mobile_compact or (0 < self._scene_w < 520):
             avail_w = self._scene_w if self._scene_w > 0 else float(getattr(self._page_ref, "width", 390) or 390)
             show_disc = bool(self._show_disc_setting)
-            cov_sz = max(196, min(272, int(avail_w - 72)))
+            cov_sz = max(196, min(300, int(avail_w - 72)))
             art_sz = max(156, cov_sz - 2 * _COVER_FRAME_PAD)
             peek = int(round(cov_sz * 0.24)) if show_disc else 0
             disc_sz = int(round(cov_sz * 0.90))

@@ -145,6 +145,7 @@ def build_preview_row(track: Track, index: int) -> ft.Container:
         font_family=mono_family("light"),
         text_align=ft.TextAlign.CENTER,
         opacity=1.0,
+        no_wrap=True,
     )
     title_text = ft.Text(
         track.name, size=13, color=TEXT_PRIMARY,
@@ -372,6 +373,7 @@ class SongRow(ft.Container):
                 font_family=mono_family("light"),
                 text_align=ft.TextAlign.CENTER,
                 opacity=1.0,
+                no_wrap=True,
             )
         self._num_label = num_label
 
