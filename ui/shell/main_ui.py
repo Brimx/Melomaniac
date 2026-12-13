@@ -651,6 +651,20 @@ class PlaylistManagerUI:
             self.page.update()
         page.on_resize = _on_resize
 
+        def _on_platform_brightness_change(_e=None):
+            if settings_store.get_theme() != "system":
+                return
+            from ui.theme.tokens import reload_theme_live
+            reload_theme_live(self.page, "system")
+
+        page.on_platform_brightness_change = _on_platform_brightness_change
+        if settings_store.get_theme() == "system":
+            try:
+                from ui.theme.tokens import reload_theme_live
+                reload_theme_live(self.page, "system")
+            except Exception:
+                pass
+
         # ──────────────────────────────────────────────────────────────
         # SINCRONIZACIÓN INICIAL
         # ──────────────────────────────────────────────────────────────
@@ -1704,7 +1718,7 @@ class PlaylistManagerUI:
         if can_play:
             actions.extend([
                 ContextMenuAction(
-                    "Reproducir ahora",
+                    t("playlist_detail.menu.play"),
                     icon=PIcons.PLAY,
                     on_click=lambda tr=track: self._on_row_play(tr),
                 ),
@@ -1714,25 +1728,25 @@ class PlaylistManagerUI:
                     on_click=lambda: self.player_bar.start_radio(track),
                 ),
                 ContextMenuAction(
-                    "Reproducir siguiente",
+                    t("playlist_detail.menu.play_next"),
                     icon=PIcons.QUEUE,
                     on_click=lambda tr=track: self._on_row_play_next(tr),
                 ),
                 ContextMenuAction(
-                    "Añadir a la cola",
+                    t("playlist_detail.menu.add_to_queue"),
                     icon=PIcons.PLUS,
                     on_click=lambda tr=track: self._on_row_enqueue(tr),
                 ),
             ])
         actions.extend([
             ContextMenuAction(
-                "Añadir a playlist",
+                t("search.menu.add_to_playlist"),
                 icon=PIcons.BOOKS,
                 on_click=lambda tr=track: self._on_row_add_to_playlist(tr),
                 divider_before=bool(actions),
             ),
             ContextMenuAction(
-                "Descargar pista",
+                t("components.song_row.action_download"),
                 icon=PIcons.DOWNLOAD_SIMPLE,
                 on_click=lambda tr=track: self._on_row_download(tr.id),
             ),

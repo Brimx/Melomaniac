@@ -608,17 +608,18 @@ def apply_accessibility_theme(page: ft.Page | None) -> None:
     has_viewport_scale = getattr(page, "_ui_scale_host", None) is not None
     if has_viewport_scale:
         sync_ui_scale_viewport(page)
-    roots: list[Any] = []
-    if isinstance(getattr(page, "controls", None), list):
-        roots.extend(page.controls)
-    if isinstance(getattr(page, "overlay", None), list):
-        roots.extend(page.overlay)
-    if roots:
+    f_scale = settings_store.get_font_scale()
+    u_scale = settings_store.get_ui_scale()
+    controls = getattr(page, "controls", None)
+    if isinstance(controls, list) and controls:
         _rescale_control_tree(
-            roots,
-            settings_store.get_font_scale(),
-            100 if has_viewport_scale else settings_store.get_ui_scale(),
+            list(controls),
+            f_scale,
+            100 if has_viewport_scale else u_scale,
         )
+    overlay = getattr(page, "overlay", None)
+    if isinstance(overlay, list) and overlay:
+        _rescale_control_tree(list(overlay), f_scale, u_scale)
     safe_update(page)
 
 

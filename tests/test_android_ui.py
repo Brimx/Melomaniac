@@ -801,5 +801,92 @@ class TestMobileScrollCollapseB2(unittest.TestCase):
         self.assertIsNone(desktop_detail._list_view.on_scroll)
 
 
+class TestBlock4PolishB10B3C5I2(unittest.TestCase):
+    def test_library_card_width_fills_two_columns_in_compact_b10(self) -> None:
+        from core.library_models import LibraryLoadState
+        from ui.theme.tokens import SPACE_3
+        from ui.views.library_view import LibraryView
+
+        snap = SimpleNamespace(state=LibraryLoadState.IDLE, items=[], synced_at="", error="")
+        fake_state = SimpleNamespace(
+            subscribe=lambda _cb: None,
+            unsubscribe=lambda _cb: None,
+            set_service=lambda _s: None,
+            select_platform=lambda _p: None,
+            get_snapshot=lambda _p: snap,
+            local_folder_summaries=lambda: [],
+            downloaded_playlist_summaries=lambda: [],
+            imported_manifest_summaries=lambda: [],
+            local_folders=[],
+            available_platforms=lambda: ["Spotify"],
+        )
+        compact_page = _fake_page(width=390, height=844)
+        view = LibraryView(compact_page, fake_state, service=None)
+        w_phone = view._card_width()
+        self.assertEqual(w_phone, (390 - 24 - SPACE_3) // 2)
+        self.assertGreater(w_phone, 160)
+
+        # En tablet compacta (600 px) sube a 3 columnas en vez de inflar 2 tarjetas gigantes
+        tablet_page = _fake_page(width=600, height=960)
+        tview = LibraryView(tablet_page, fake_state, service=None)
+        w_tablet = tview._card_width()
+        self.assertLessEqual(w_tablet, 200)
+        self.assertGreaterEqual(w_tablet, 150)
+
+        desktop_page = _fake_page(width=1280, height=800)
+        dview = LibraryView(desktop_page, fake_state, service=None)
+        self.assertEqual(dview._card_width(), 160)
+
+    def test_playlist_detail_compact_groups_secondary_actions_and_shows_loading_c5_b3(self) -> None:
+        from core.library_models import PlaylistSummary
+        from ui.views.playlist_detail_view import PlaylistDetailView
+
+        summary = PlaylistSummary(
+            platform="Apple Music",
+            id="p1",
+            name="Mix",
+            track_count=20,
+            external_url="https://music.apple.com/pl/p1",
+        )
+        compact_page = _fake_page(width=390, height=844)
+        detail = PlaylistDetailView(
+            compact_page,
+            summary,
+            service=None,
+            on_back=lambda: None,
+            on_remove=lambda: None,
+            loader=lambda: [],
+        )
+        # B3: botón abrir externo oculto en cabecera compacta y agrupado en ⋮
+        self.assertFalse(detail._open_btn.visible)
+        more_labels = [a.label for a in detail._detail_more_actions()]
+        self.assertTrue(any("plataforma" in lbl.lower() or "platform" in lbl.lower() for lbl in more_labels))
+        # C5: banner de carga visible desde el primer frame
+        self.assertTrue(detail._skeleton_wrap.visible)
+        self.assertIsNotNone(detail._loading_banner)
+
+    def test_onboarding_appearance_step_present_in_mobile_and_resolves_system_i2(self) -> None:
+        from ui.setup.onboarding import ONBOARDING_STEPS, OnboardingView
+        from ui.theme.tokens import resolve_effective_theme
+
+        keys = [s.key for s in ONBOARDING_STEPS]
+        self.assertIn("appearance", keys)
+
+        light_page = _fake_page(width=390, height=844)
+        light_page.platform_brightness = ft.Brightness.LIGHT
+        dark_page = _fake_page(width=390, height=844)
+        dark_page.platform_brightness = ft.Brightness.DARK
+        self.assertEqual(resolve_effective_theme("system", page=light_page), "washi")
+        self.assertEqual(resolve_effective_theme("system", page=dark_page), "sala")
+        self.assertEqual(resolve_effective_theme("matcha", page=light_page), "matcha")
+
+        ob = OnboardingView(light_page, on_connect=lambda: None, on_close=lambda: None, bg_mode="none")
+        mobile_keys = [s.key for s in ob._steps]
+        self.assertIn("appearance", mobile_keys)
+        app_step = next(s for s in ob._steps if s.key == "appearance")
+        opts = app_step.build(ob)
+        self.assertEqual(len(opts), 8)  # system + 7 temas
+
+
 if __name__ == "__main__":
     unittest.main()

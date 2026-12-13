@@ -1517,7 +1517,7 @@ class PlayerBar(ft.Container):
             if self._stream_fail_streak >= max_streak and len(self.queue.order) > max_streak:
                 notify(
                     self._page_ref,
-                    "Se detuvo la reproducción tras varios errores consecutivos al resolver pistas.",
+                    t("player.notify.stopped_consecutive_errors"),
                     kind="warn",
                 )
             self._stream_fail_streak = 0

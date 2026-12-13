@@ -98,6 +98,7 @@ class PlaylistCard(ft.Container):
         is_favorite: bool = False,
         extra_actions: Optional[Sequence[ContextMenuAction]] = None,
         subtitle_line2: Optional[str] = None,
+        card_width: int = 160,
     ):
         self.summary = summary
         self._on_tap = on_tap
@@ -112,7 +113,8 @@ class PlaylistCard(ft.Container):
         self._is_favorite = bool(is_favorite)
         self._extra_actions = list(extra_actions or ())
 
-        cover_size = 140
+        resolved_w = max(120, int(card_width or 160))
+        cover_size = max(100, resolved_w - 20)
         if len(summary.cover_urls) >= 2:
             self._cover_box = _cover_grid(summary.cover_urls[:4], size=cover_size)
         else:
@@ -181,6 +183,10 @@ class PlaylistCard(ft.Container):
             overflow=ft.TextOverflow.ELLIPSIS,
         )
 
+        meta_controls: list[ft.Control] = [meta_line1]
+        if line2_val:
+            meta_controls.append(meta_line2)
+
         actions = self.context_actions()
         self._menu_btn = build_context_menu_button(
             self.context_actions,
@@ -192,7 +198,7 @@ class PlaylistCard(ft.Container):
         )
         footer = ft.Row(
             controls=[
-                ft.Column(controls=[meta_line1, meta_line2], spacing=SPACE_0, tight=True, expand=True),
+                ft.Column(controls=meta_controls, spacing=SPACE_0, tight=True, expand=True),
                 self._menu_btn,
             ],
             spacing=SPACE_1,
@@ -208,7 +214,7 @@ class PlaylistCard(ft.Container):
         )
         super().__init__(
             content=content,
-            width=160,
+            width=resolved_w,
             bgcolor=BG_SURFACE,
             border_radius=RADIUS_SM,
             padding=ft.Padding.all(10),

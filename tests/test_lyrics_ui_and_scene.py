@@ -859,6 +859,50 @@ class TestSpectrumRepeatAndQueueEnhancements(unittest.TestCase):
         self.assertIsInstance(row.content, ft.GestureDetector)
         self.assertIsNotNone(row.content.on_secondary_tap_down)
 
+    def test_now_playing_tech_line_and_overlay_accessibility_scale_i4_f5(self) -> None:
+        from core.playback import PlayableTrack
+        from ui.components.widgets import apply_accessibility_theme
+        from ui.player.now_playing_scene import NowPlayingScene
+
+        stream_item = PlayableTrack(
+            track=Track(id="1", name="Song 1", artist="Artist 1", album="Alb", duration="3:00", img_url="", platform="Spotify"),
+            path="https://example.com/audio.m4a",
+            container="m4a",
+            codec="mp4a.40.2",
+            bitrate_kbps=131,
+            is_stream=True,
+        )
+        local_item = PlayableTrack(
+            track=Track(id="2", name="Song 2", artist="Artist 2", album="Alb", duration="3:00", img_url="", platform="Local"),
+            path="/tmp/song.flac",
+            container="flac",
+            codec="flac",
+            bitrate_kbps=940,
+            sample_rate=44100,
+            is_stream=False,
+        )
+        s_line = NowPlayingScene._format_tech_line(stream_item)
+        l_line = NowPlayingScene._format_tech_line(local_item)
+        self.assertIn("M4A · AAC", s_line)
+        self.assertIn("131 kbps", s_line)
+        self.assertIn("FLAC", l_line)
+        self.assertIn("940 kbps", l_line)
+        self.assertIn("44.1 kHz", l_line)
+
+        # F5: apply_accessibility_theme reescala overlays aunque exista _ui_scale_host
+        from unittest.mock import patch
+        from ui.components.widgets import app_text
+
+        page = _FakePage()
+        page._ui_scale_host = ft.Container()
+        overlay_txt = app_text("Overlay", size=14)
+        page.overlay.append(ft.Container(content=overlay_txt))
+        with patch("services.settings_store.get_font_scale", return_value=125), patch(
+            "services.settings_store.get_ui_scale", return_value=110
+        ):
+            apply_accessibility_theme(page)
+        self.assertGreater(overlay_txt.size, 14)
+
 
 if __name__ == "__main__":
     unittest.main()

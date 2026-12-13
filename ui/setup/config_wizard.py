@@ -397,7 +397,7 @@ class ConfigWizard:
         from ui.components.widgets import app_text_field, notify
 
         self._session_code_field = app_text_field(
-            hint_text="Código de sesión (MELO1:...)",
+            hint_text=t("setup.wizard.session_code.hint"),
             dense=True,
         )
 
@@ -421,15 +421,15 @@ class ConfigWizard:
             except Exception:
                 copied = False
             if copied:
-                notify(self.page, "Código de sesión copiado al portapapeles")
+                notify(self.page, t("setup.wizard.session_code.copied"))
             else:
-                notify(self.page, "Código de sesión generado (cópialo manualmente)")
+                notify(self.page, t("setup.wizard.session_code.generated_manual"))
             self._safe_dialog_update()
 
         def _on_import(_e=None) -> None:
             raw_code = (self._session_code_field.value or "").strip()
             if not raw_code:
-                notify(self.page, "Pega un código de sesión primero", kind="error")
+                notify(self.page, t("setup.wizard.session_code.paste_first"), kind="error")
                 return
             try:
                 from services.mobile.session_transfer import import_session_code
@@ -450,7 +450,7 @@ class ConfigWizard:
                         pass
                 return
             else:
-                notify(self.page, "No se encontraron sesiones válidas en el código", kind="error")
+                notify(self.page, t("setup.wizard.session_code.none_found"), kind="error")
             self._safe_dialog_update()
 
         from ui.mobile import is_android, is_compact
@@ -482,7 +482,7 @@ class ConfigWizard:
         if is_android(self.page):
             controls_list.extend([
                 app_text(
-                    "Iniciar sesión en Android (WebView)",
+                    t("setup.wizard.android_webview.title"),
                     size=FS_META,
                     color=TEXT_MUTED,
                     font_family=FONT_HEADLINE,
@@ -506,13 +506,13 @@ class ConfigWizard:
 
         controls_list.extend([
             app_text(
-                "Transferir sesiones (PC ↔ Móvil)",
+                t("setup.wizard.session_code.title"),
                 size=FS_META,
                 color=TEXT_MUTED,
                 font_family=FONT_HEADLINE,
             ),
             app_text(
-                "Aviso: el código MELO1 contiene tus cookies y tokens sin cifrar. Compártelo solo entre tus dispositivos.",
+                t("setup.wizard.session_code.warning"),
                 size=FS_META - 1,
                 color=TEXT_MUTED,
             ),
@@ -630,7 +630,7 @@ class ConfigWizard:
         from ui.components.widgets import app_text_field, notify
 
         self._session_code_field = app_text_field(
-            hint_text="Código de sesión (MELO1:...)",
+            hint_text=t("setup.wizard.session_code.hint"),
             dense=True,
         )
 
@@ -655,14 +655,14 @@ class ConfigWizard:
                 copied = False
             notify(
                 self.page,
-                "Código de sesión copiado al portapapeles" if copied else "Código generado (cópialo manualmente)",
+                t("setup.wizard.session_code.copied") if copied else t("setup.wizard.session_code.generated_manual"),
             )
             self._safe_dialog_update()
 
         def _on_import_m(_e=None) -> None:
             raw_code = (self._session_code_field.value or "").strip()
             if not raw_code:
-                notify(self.page, "Pega un código de sesión primero", kind="error")
+                notify(self.page, t("setup.wizard.session_code.paste_first"), kind="error")
                 return
             try:
                 from services.mobile.session_transfer import import_session_code
@@ -682,7 +682,7 @@ class ConfigWizard:
                     except Exception:
                         pass
                 return
-            notify(self.page, "No se encontraron sesiones válidas en el código", kind="error")
+            notify(self.page, t("setup.wizard.session_code.none_found"), kind="error")
             self._safe_dialog_update()
 
         transfer_box = ft.Container(
@@ -693,13 +693,13 @@ class ConfigWizard:
             content=ft.Column(
                 controls=[
                     app_text(
-                        "Transferir sesiones (PC ↔ Móvil)",
+                        t("setup.wizard.session_code.title"),
                         size=12,
                         color=TEXT_PRIMARY,
                         font_family=FONT_HEADLINE_SEMI,
                     ),
                     app_text(
-                        "El código MELO1 incluye cookies sin cifrar; úsalo solo entre tus dispositivos.",
+                        t("setup.wizard.session_code.warning_short"),
                         size=11,
                         color=TEXT_MUTED,
                     ),
@@ -726,7 +726,7 @@ class ConfigWizard:
         return ft.Column(
             controls=[
                 app_text(
-                    "Inicia sesión en cada plataforma",
+                    t("setup.wizard.mobile.sign_in_prompt"),
                     size=12,
                     color=TEXT_MUTED,
                     font_family=FONT_HEADLINE,

@@ -687,6 +687,20 @@ class LibraryView(ft.Container):
             t("library.notify.fav_added", name=summary.name) if marked else t("library.notify.fav_removed", name=summary.name),
         )
 
+    def _card_width(self) -> int:
+        """Ancho fluido por columnas dinámicas en compacto/tablet (sin hueco ni tarjetas gigantes) y 160 px en PC (B10)."""
+        from ui.mobile import is_compact
+
+        if not is_compact(self._page_ref):
+            return 160
+        try:
+            page_w = int(getattr(self._page_ref, "width", 0) or 0)
+        except Exception:
+            page_w = 0
+        avail = max(300, (page_w if page_w > 0 else 390) - 24)
+        cols = max(2, (avail + SPACE_3) // 172)
+        return max(140, (avail - SPACE_3 * (cols - 1)) // cols)
+
     def _wrap_card(
         self,
         summary,
@@ -699,9 +713,12 @@ class LibraryView(ft.Container):
         on_save_manifest=None,
         on_remove_manifest=None,
         fav_keys: set[tuple[str, str]] | None = None,
+        card_width: int | None = None,
     ) -> ft.Container:
-        """Envuelve la tarjeta con ancho fijo (160 px) para reflow sin resize."""
+        """Envuelve la tarjeta con ancho fluido en compacto (2 cols) o 160 px en PC."""
         from services import favorites_store
+
+        resolved_w = card_width if card_width is not None else self._card_width()
 
         if fav_keys is not None:
             is_fav = (
@@ -726,6 +743,7 @@ class LibraryView(ft.Container):
             on_remove=(self._confirm_delete_playlist if can_delete else None),
             is_favorite=is_fav,
             subtitle_line2=subtitle_line2,
+            card_width=resolved_w,
         )
         overlays: list[ft.Control] = []
 
@@ -795,7 +813,7 @@ class LibraryView(ft.Container):
 
         content: ft.Control = ft.Stack(controls=[card, *overlays]) if overlays else card
         return ft.Container(
-            width=160,
+            width=resolved_w,
             alignment=ft.Alignment.TOP_LEFT,
             content=content,
         )
@@ -1262,6 +1280,7 @@ class LibraryView(ft.Container):
             self._wrap_card(
                 summ,
                 state,
+                subtitle_line2="",
                 on_save_manifest=(lambda _e, s=summ: self._save_remote_as_manifest(s)) if can_save else None,
                 fav_keys=fav_keys,
             )
@@ -1285,8 +1304,10 @@ class LibraryView(ft.Container):
                             self._wrap_card(
                                 summ,
                                 state,
+                                subtitle_line2="",
                                 on_save_manifest=(lambda _e, s=summ: self._save_remote_as_manifest(s)) if can_save else None,
                                 fav_keys=fav_keys,
+                                card_width=160,
                             )
                             for summ in recents
                         ],

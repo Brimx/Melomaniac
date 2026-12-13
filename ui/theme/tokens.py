@@ -272,6 +272,32 @@ def is_light_theme(theme_id: str | None = None) -> bool:
     return tid in LIGHT_THEMES
 
 
+def resolve_effective_theme(theme_id: str | None, page=None) -> str:
+    """Resuelve ``'system'`` según ``page.platform_brightness`` (claro → ``washi``, oscuro/desconocido → ``sala``)."""
+    tid = str(theme_id or "").strip().lower()
+    if tid == "system":
+        brightness = getattr(page, "platform_brightness", None)
+        if brightness is not None:
+            b_str = str(getattr(brightness, "value", brightness)).strip().lower()
+            if b_str == "light" or b_str.endswith(".light"):
+                return "washi"
+        return "sala"
+    if tid in IMPLEMENTED_THEMES:
+        return tid
+    return "sala"
+
+
+def get_theme_swatches(theme_id: str) -> tuple[str, str, str]:
+    """Devuelve ``(bg_deep, bg_surface, accent)`` del tema desde la fuente única de tokens."""
+    tid = str(theme_id or "sala").strip().lower()
+    overrides = DARK_THEME_OVERRIDES.get(tid) or {}
+    return (
+        overrides.get("BG_DEEP", _BASE_THEME_TOKENS["BG_DEEP"]),
+        overrides.get("BG_SURFACE", _BASE_THEME_TOKENS["BG_SURFACE"]),
+        overrides.get("ACCENT", _BASE_THEME_TOKENS["ACCENT"]),
+    )
+
+
 _THEME_TOKEN_KEYS: tuple[str, ...] = (
     "ACCENT", "ACCENT_HOVER", "ACCENT_DIM", "ACCENT_HALO", "ON_ACCENT",
     "BG_DEEP", "BG_PANEL", "BG_SURFACE", "SIDEBAR_BG",
@@ -561,7 +587,8 @@ def reload_theme_live(page, theme_id: str) -> str:
        repinta controles ya montados y refresca la página.
     """
     old_tokens = {k: globals()[k] for k in _THEME_TOKEN_KEYS}
-    resolved = apply_theme_tokens(theme_id)
+    effective_id = resolve_effective_theme(theme_id, page=page)
+    resolved = apply_theme_tokens(effective_id)
     new_tokens = {k: globals()[k] for k in _THEME_TOKEN_KEYS}
     color_map = {
         old_tokens[k]: new_tokens[k]

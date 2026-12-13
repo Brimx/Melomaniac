@@ -522,6 +522,15 @@ class NowPlayingScene(ft.Container):
             max_lines=1,
             overflow=ft.TextOverflow.ELLIPSIS,
         )
+        self._tech_info_txt = app_text(
+            "",
+            size=10,
+            color=TEXT_MUTED,
+            font_family=mono_family("light"),
+            max_lines=1,
+            overflow=ft.TextOverflow.ELLIPSIS,
+            visible=False,
+        )
 
         self._pos_txt = app_text("0:00", size=11, color=TEXT_MUTED, font_family=mono_family("light"))
         self._rem_txt = app_text("-0:00", size=11, color=TEXT_MUTED, font_family=mono_family("light"))
@@ -651,7 +660,7 @@ class NowPlayingScene(ft.Container):
             PIcons.PENCIL_SIMPLE,
             size=18,
             icon_color=TEXT_MUTED,
-            tooltip="Editar metadatos",
+            tooltip=t("player.scene.tooltip.edit_metadata"),
             on_click=self._on_edit_meta_click,
             width=34,
             height=34,
@@ -661,7 +670,7 @@ class NowPlayingScene(ft.Container):
             PIcons.DOTS_THREE_VERTICAL,
             size=20,
             icon_color=TEXT_MUTED,
-            tooltip="Más opciones",
+            tooltip=t("player.scene.tooltip.more_options"),
             on_click=self._on_more_options_click,
             width=36,
             height=36,
@@ -675,7 +684,7 @@ class NowPlayingScene(ft.Container):
         meta_and_actions = ft.Row(
             controls=[
                 ft.Column(
-                    controls=[self._title_line, self._artist_txt],
+                    controls=[self._title_line, self._artist_txt, self._tech_info_txt],
                     spacing=SPACE_1,
                     tight=True,
                     expand=True,
@@ -1265,6 +1274,16 @@ class NowPlayingScene(ft.Container):
         self._letra_view.set_active_visibility(
             self._show_right_setting and self._active_tab == _TAB_LETRA
         )
+        try:
+            from ui.components.widgets import _rescale_control_tree
+
+            _rescale_control_tree(
+                [self],
+                settings_store.get_font_scale(),
+                settings_store.get_ui_scale(),
+            )
+        except Exception:
+            pass
         self._safe_page_update()
 
         if reduce:
@@ -2117,6 +2136,38 @@ class NowPlayingScene(ft.Container):
         safe_update(self._cover_thumb)
         safe_update(self._mini_cover)
 
+    @staticmethod
+    def _format_tech_line(cur: PlayableTrack) -> str:
+        """Línea técnica compacta (I4): formato/códec · bitrate · sample rate · origen."""
+        if getattr(cur, "is_pending", False):
+            return t("player.scene.tech.streaming")
+        container = str(getattr(cur, "container", "") or "").strip().upper()
+        codec_raw = str(getattr(cur, "codec", "") or "").strip().lower()
+        if codec_raw.startswith("mp4a"):
+            codec = "AAC"
+        else:
+            codec = codec_raw.upper()
+        parts: list[str] = []
+        if container and codec and codec != container and container != "STREAM":
+            parts.append(f"{container} · {codec}")
+        elif container and container != "STREAM":
+            parts.append(container)
+        elif codec:
+            parts.append(codec)
+        bitrate = getattr(cur, "bitrate_kbps", None)
+        if bitrate:
+            parts.append(f"{int(bitrate)} kbps")
+        sr = getattr(cur, "sample_rate", None)
+        if sr:
+            parts.append(f"{sr / 1000:.1f} kHz" if sr % 1000 else f"{sr // 1000} kHz")
+        origin = (
+            t("player.scene.tech.streaming")
+            if getattr(cur, "is_stream", False)
+            else t("player.scene.tech.local")
+        )
+        parts.append(origin)
+        return " · ".join(parts)
+
     def refresh(self) -> None:
         if not self._is_open:
             self._needs_refresh = True
@@ -2138,7 +2189,10 @@ class NowPlayingScene(ft.Container):
                 cur.track.album,
                 cur.track.img_url,
                 cur.badge_text,
+                getattr(cur, "bitrate_kbps", None),
+                getattr(cur, "sample_rate", None),
                 bool(getattr(cur, "is_stream", False)),
+                bool(getattr(cur, "is_pending", False)),
             )
             if cur is not None
             else None
@@ -2179,6 +2233,9 @@ class NowPlayingScene(ft.Container):
                 else:
                     self._format_badge_txt.value = cur.badge_text
                     self._format_badge.visible = True
+                tech_str = self._format_tech_line(cur)
+                self._tech_info_txt.value = tech_str
+                self._tech_info_txt.visible = bool(tech_str)
                 self._refresh_ambient_for_cover(tr.img_url)
             else:
                 self._title_txt.value = t("player.bar.no_playback")
@@ -2198,9 +2255,12 @@ class NowPlayingScene(ft.Container):
                     self._rendered_cover_url = None
                     self._set_cover_art("")
                 self._format_badge.visible = False
+                self._tech_info_txt.value = ""
+                self._tech_info_txt.visible = False
                 self._refresh_ambient_for_cover("")
             safe_update(self._title_txt)
             safe_update(self._artist_txt)
+            safe_update(self._tech_info_txt)
             safe_update(self._mini_title)
             safe_update(self._mini_artist)
             safe_update(self._format_badge)

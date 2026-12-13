@@ -269,7 +269,7 @@ class MobileManageView(ft.Column):
             PIcons.DOTS_THREE_VERTICAL,
             icon_color=TEXT_PRIMARY,
             size=20,
-            tooltip="Más acciones",
+            tooltip=t("manage.mobile.more_actions"),
             on_click=lambda _e: self.open_actions_sheet(),
             width=MOBILE_TOUCH_TARGET - 2,
             height=MOBILE_TOUCH_TARGET - 2,

@@ -48,6 +48,10 @@ from ui.theme.tokens import (
     MOTION_HOVER_MS,
 )
 from ui.dialogs.recovery_panel import AlternativeSearchPanel, RecoveryCandidate
+from ui.components.context_menu import (
+    ContextMenuAction,
+    build_context_menu_button,
+)
 from ui.components.widgets import (
     _ghost_btn,
     _primary_btn,
@@ -297,6 +301,28 @@ class PlaylistDetailView(ft.Container):
                     )
                 )
 
+        self._on_remove_cb = on_remove
+        self._more_actions_btn = ft.Container(
+            bgcolor=BG_PANEL,
+            border=ft.Border.all(1, BORDER_MUTED),
+            border_radius=RADIUS_SHARP,
+            content=build_context_menu_button(
+                self._detail_more_actions,
+                tooltip=t("playlist_detail.btn.more_options"),
+                width=38,
+                height=38,
+                icon_size=18,
+            ),
+        )
+
+        if self._compact_view:
+            # En compacto (B3): una sola fila limpia — Reproducir, Aleatorio, Descargar (si aplica) y ⋮
+            compact_right: list[ft.Control] = []
+            if self._download_btn is not None:
+                compact_right.append(self._download_btn)
+            compact_right.append(self._more_actions_btn)
+            right_actions = compact_right
+
         left_actions = ft.Row(
             controls=[self._play_all_btn, self._shuffle_btn],
             spacing=SPACE_2,
@@ -316,6 +342,8 @@ class PlaylistDetailView(ft.Container):
             spacing=SPACE_2,
             wrap=self._compact_view,
         )
+        if self._compact_view:
+            self._open_btn.visible = False
         top_kicker_row = ft.Row(
             controls=[header_kicker, self._open_btn],
             alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
@@ -404,7 +432,31 @@ class PlaylistDetailView(ft.Container):
             expand=True,
             spacing=SPACE_0,
         )
-        self._skeleton_wrap = ft.Container(content=self._skeleton_list, expand=True, visible=True)
+        self._loading_banner = ft.Column(
+            controls=[
+                ft.ProgressBar(height=2, color=ACCENT, bgcolor=BG_SURFACE),
+                ft.Container(
+                    padding=ft.Padding.symmetric(horizontal=SPACE_2, vertical=SPACE_1),
+                    content=app_text(
+                        t("playlist_detail.loading"),
+                        size=FS_META,
+                        color=TEXT_MUTED,
+                        font_family=FONT_TEXT,
+                    ),
+                ),
+            ],
+            spacing=SPACE_1,
+            tight=True,
+        )
+        self._skeleton_wrap = ft.Container(
+            content=ft.Column(
+                controls=[self._loading_banner, self._skeleton_list],
+                spacing=SPACE_1,
+                expand=True,
+            ),
+            expand=True,
+            visible=True,
+        )
         self._sync_skeleton_count()
         self._list_view = ft.ListView(
             item_extent=ITEM_H,
@@ -524,6 +576,65 @@ class PlaylistDetailView(ft.Container):
             self._init_reload_task = asyncio.create_task(self.reload())
         except Exception:
             pass
+
+    def _detail_more_actions(self) -> list[ContextMenuAction]:
+        """Acciones secundarias agrupadas en ⋮ en modo compacto (B3)."""
+        actions: list[ContextMenuAction] = []
+        if not self._select_mode_btn.disabled:
+            actions.append(
+                ContextMenuAction(
+                    t("playlist_detail.btn.select"),
+                    icon=PIcons.CHECK_CIRCLE,
+                    on_click=self._toggle_selection_mode,
+                )
+            )
+        if self._export_audio_btn.visible and not self._export_audio_btn.disabled:
+            actions.append(
+                ContextMenuAction(
+                    t("playlist_detail.btn.export_audios"),
+                    icon=PIcons.EXPORT,
+                    on_click=lambda: self._on_export_audios(None),
+                )
+            )
+        if self._create_btn is not None and not self._create_btn.disabled:
+            actions.append(
+                ContextMenuAction(
+                    t("playlist_detail.btn.create_playlist"),
+                    icon=PIcons.PLAYLIST,
+                    on_click=self._on_create_playlist,
+                )
+            )
+        if self.summary.external_url:
+            actions.append(
+                ContextMenuAction(
+                    t("playlist_detail.btn.open_platform"),
+                    icon=PIcons.ARROW_SQUARE_OUT,
+                    on_click=lambda: self._launch(self.summary.external_url),
+                )
+            )
+        if self._is_local and not self._is_manifest:
+            actions.append(
+                ContextMenuAction(
+                    t("playlist_detail.btn.open_folder"),
+                    icon=PIcons.FOLDER_OPEN,
+                    on_click=self._open_folder,
+                )
+            )
+        if self._on_remove_cb is not None:
+            rm_label = (
+                t("playlist_detail.btn.remove_from_library")
+                if (self._is_manifest or self._is_local)
+                else t("library.delete.confirm_title")
+            )
+            actions.append(
+                ContextMenuAction(
+                    rm_label,
+                    icon=PIcons.TRASH,
+                    danger=True,
+                    on_click=self._on_remove_cb,
+                )
+            )
+        return actions
 
     def _open_folder(self) -> None:
         if not open_in_file_manager(self.summary.id):

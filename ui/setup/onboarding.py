@@ -178,7 +178,7 @@ def _step_prefs(view: "OnboardingView") -> list[ft.Control]:
         _ghost_btn(t("setup.onboarding.prefs.change_btn"), PIcons.PENCIL_SIMPLE, view.pick_dir, width=120, height=36),
     ], spacing=SPACE_2, vertical_alignment=ft.CrossAxisAlignment.CENTER)
     return [
-        app_text("Perfil local (opcional)", size=FS_SM, color=TEXT_MUTED, font_family=FONT_TEXT),
+        app_text(t("setup.onboarding.prefs.profile_label"), size=FS_SM, color=TEXT_MUTED, font_family=FONT_TEXT),
         profile_row,
         ft.Container(height=SPACE_1),
         app_text(t("setup.onboarding.prefs.folder_label"), size=FS_SM, color=TEXT_MUTED,
@@ -345,6 +345,104 @@ def _step_connect(view: "OnboardingView") -> list[ft.Control]:
     return controls
 
 
+def _step_appearance(view: "OnboardingView") -> list[ft.Control]:
+    """Paso de Apariencia (I2): «Seguir el sistema» + 7 temas con preview en vivo."""
+    from ui.theme.tokens import (
+        ACCENT_HALO,
+        BORDER_CONTROL,
+        IMPLEMENTED_THEMES,
+        get_theme_swatches,
+        reload_theme_live,
+        resolve_effective_theme,
+    )
+
+    page = view._page_ref
+    detected_sys = resolve_effective_theme("system", page=page)
+    detected_name = t(f"config.theme.{detected_sys}.name")
+    selected_ref = [settings_store.get_theme()]
+    rows_by_id: dict[str, tuple[ft.Container, ft.Control]] = {}
+
+    def _sync_selection_ui() -> None:
+        cur = selected_ref[0]
+        for tid, (tile, check_icon) in rows_by_id.items():
+            active = tid == cur
+            tile.bgcolor = ACCENT_HALO if active else BG_SURFACE
+            tile.border = ft.Border.all(1.5 if active else 0.8, ACCENT if active else BORDER_MUTED)
+            check_icon.visible = active
+
+    def _pick(tid: str) -> None:
+        selected_ref[0] = tid
+        settings_store.set_theme(tid)
+        reload_theme_live(page, tid)
+        _sync_selection_ui()
+        try:
+            view._items.update()
+        except Exception:
+            pass
+
+    def _swatch_dots(tid: str) -> ft.Row:
+        eff = resolve_effective_theme(tid, page=page)
+        bg_d, bg_s, acc = get_theme_swatches(eff)
+        return ft.Row(
+            controls=[
+                ft.Container(width=12, height=12, bgcolor=bg_d, border=ft.Border.all(0.8, BORDER_CONTROL), border_radius=RADIUS_SM),
+                ft.Container(width=12, height=12, bgcolor=bg_s, border=ft.Border.all(0.8, BORDER_CONTROL), border_radius=RADIUS_SM),
+                ft.Container(width=12, height=12, bgcolor=acc, border_radius=RADIUS_SM),
+            ],
+            spacing=SPACE_1,
+            tight=True,
+        )
+
+    def _build_option(tid: str, label: str, desc: str) -> ft.Container:
+        active = tid == selected_ref[0]
+        check = app_icon(PIcons.CHECK_CIRCLE, size=18, color=ACCENT)
+        check.visible = active
+        tile = ft.Container(
+            bgcolor=ACCENT_HALO if active else BG_SURFACE,
+            border=ft.Border.all(1.5 if active else 0.8, ACCENT if active else BORDER_MUTED),
+            border_radius=RADIUS_SM,
+            padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_2),
+            ink=True,
+            on_click=lambda _e, target=tid: _pick(target),
+            content=ft.Row(
+                controls=[
+                    _swatch_dots(tid),
+                    ft.Column(
+                        controls=[
+                            app_text(label, size=FS_SM, color=TEXT_PRIMARY, font_family=FONT_HEADLINE),
+                            app_text(desc, size=FS_META, color=TEXT_MUTED, font_family=FONT_TEXT),
+                        ],
+                        spacing=0,
+                        expand=True,
+                        tight=True,
+                    ),
+                    check,
+                ],
+                spacing=SPACE_2,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+        )
+        rows_by_id[tid] = (tile, check)
+        return tile
+
+    options: list[ft.Control] = [
+        _build_option(
+            "system",
+            t("setup.onboarding.appearance.system_label", theme=detected_name),
+            t("setup.onboarding.appearance.system_desc"),
+        )
+    ]
+    for tid in IMPLEMENTED_THEMES:
+        options.append(
+            _build_option(
+                tid,
+                t(f"config.theme.{tid}.name"),
+                t(f"config.theme.{tid}.note"),
+            )
+        )
+    return options
+
+
 def _step_done(view: "OnboardingView") -> list[ft.Control]:
     return [
         _feature(PIcons.CHECK_CIRCLE, t("setup.onboarding.done.ready_title"),
@@ -376,6 +474,8 @@ ONBOARDING_STEPS: tuple[Step, ...] = (
     Step("welcome", PIcons.HAND_WAVING, "setup.onboarding.step.welcome.title",
          "setup.onboarding.step.welcome.subtitle",
          _step_welcome),
+    Step("appearance", PIcons.SPARKLE, "setup.onboarding.step.appearance.title",
+         "setup.onboarding.step.appearance.subtitle", _step_appearance),
     Step("gestion", PIcons.ARROWS_LEFT_RIGHT, "setup.onboarding.step.gestion.title",
          "setup.onboarding.step.gestion.subtitle", _step_gestion),
     Step("library", PIcons.BOOKS, "setup.onboarding.step.library.title",
@@ -751,7 +851,7 @@ class OnboardingView(ft.Container):
         if files:
             src = getattr(files[0], "path", None) or ""
             if src and settings_store.save_profile_avatar_from_file(src):
-                notify(self._page_ref, "Foto de perfil guardada.", kind="success")
+                notify(self._page_ref, t("setup.onboarding.prefs.avatar_saved"), kind="success")
 
     def connect(self, e=None) -> None:
         if self._on_connect is not None:

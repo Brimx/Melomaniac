@@ -1151,7 +1151,7 @@ class ConfigView(ft.Container):
         if src:
             saved = settings_store.save_profile_avatar_from_file(src)
             if saved:
-                notify(self._page_ref, "Foto de perfil actualizada.", kind="success")
+                notify(self._page_ref, t("config.profile.avatar_updated"), kind="success")
                 self._rebuild_active_section()
                 safe_update(self)
                 self._changed()
