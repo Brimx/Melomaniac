@@ -155,6 +155,35 @@ class SearchCandidatesTest(unittest.TestCase):
         self.assertEqual(found["candidates"], [])
         self.assertIn("Sin resultados", found["error"])
 
+    def test_packaging_qualifiers_are_neutral_for_acceptance(self) -> None:
+        # «(Single Version)» de Spotify y «(Official Video)» de YouTube son la
+        # misma grabación sin el sufijo; no deben contar como edición distinta.
+        single = Track(id="t", name="Billie Jean (Single Version)", artist="Michael Jackson",
+                       album="", duration="", img_url="", platform="Spotify", duration_ms=294000)
+        self.assertTrue(download_search._accept_result(
+            single, "Billie Jean", 295, ["Michael Jackson"]))
+        plain = Track(id="t", name="Hotline Bling", artist="Drake",
+                      album="", duration="", img_url="", platform="Spotify", duration_ms=267000)
+        self.assertTrue(download_search._accept_result(
+            plain, "Hotline Bling (Official Video)", 269, ["Drake"]))
+        # Un calificador real (radio edit) sigue distinguiendo la grabación.
+        self.assertFalse(download_search._accept_result(
+            plain, "Hotline Bling (Radio Edit)", 267, ["Drake"]))
+
+    def test_wide_retry_recovers_candidate_when_first_pass_empty(self) -> None:
+        track = Track(id="t", name="Song", artist="Band", album="", duration="",
+                      img_url="", platform="", duration_ms=200000)
+        good = self._entry("good1", "Song", 200)
+        with mock.patch.object(
+            download_search, "_search_entries",
+            side_effect=[([], ""), ([good], "")],
+        ) as mocked:
+            found = downloader.search_candidates(track)
+        self.assertEqual([c["video_id"] for c in found["candidates"]], ["good1"])
+        self.assertEqual(mocked.call_count, 2)
+        self.assertFalse(mocked.call_args_list[1].kwargs["prefer_ytmusic"])
+        self.assertEqual(mocked.call_args_list[1].kwargs["result_count"], 15)
+
     def test_search_video_id_reuses_candidate_ranking(self) -> None:
         track = Track(id="t", name="Song", artist="Band", album="", duration="",
                       img_url="", platform="", duration_ms=200000)

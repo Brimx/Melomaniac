@@ -483,6 +483,13 @@ _NEUTRAL_RECORDING_QUALIFIERS = frozenset({
     "official audio",
     "audio",
     "audio oficial",
+    # Packaging, no grabación distinta: Spotify añade «(Single Version)» y
+    # YouTube publica la misma toma como vídeo oficial sin el sufijo. Tratarlos
+    # como calificadores distintivos rechazaba canciones correctas enteras
+    # (corpus 2026-12-12: «Billie Jean (Single Version)», «Hotline Bling»).
+    "single version",
+    "official video",
+    "official music video",
 })
 
 
@@ -716,6 +723,7 @@ def _score_entry(track: Any, entry: dict[str, Any]) -> float:
 
 def _search_entries(
     track: Any, timeout_s: int, *, prefer_ytmusic: bool = True,
+    result_count: int = 5,
 ) -> tuple[list[dict[str, Any]], str]:
     """Resuelve candidatos priorizando YouTube Music ``songs`` con respaldo ``ytsearchN:``.
 
@@ -738,7 +746,7 @@ def _search_entries(
         "extract_flat": "in_playlist",
         "socket_timeout": timeout_s,
         "extractor_args": {"youtube": {"player_client": [YOUTUBE_PLAYER_CLIENT]}},
-        "default_search": f"ytsearch{SEARCH_RESULT_COUNT}",
+        "default_search": f"ytsearch{result_count}",
     }
     jar = _load_cookie_jar()
     attempts: list[Any] = [None]
@@ -753,7 +761,7 @@ def _search_entries(
                 if cookie_jar is not None:
                     ydl.cookiejar = cookie_jar
                 info = ydl.extract_info(
-                    f"ytsearch{SEARCH_RESULT_COUNT}:{query}", download=False
+                    f"ytsearch{result_count}:{query}", download=False
                 )
         except Exception as exc:  # yt-dlp lanza DownloadError y variantes
             last_err = f"Búsqueda fallida: {exc}"
@@ -810,35 +818,49 @@ def search_candidates(
         url}], "error"}``.
     """
     query = _search_query(track)
-    entries, error = _search_entries(track, timeout_s, prefer_ytmusic=prefer_ytmusic)
-    if error:
-        return {"query": query, "candidates": [], "error": error}
 
-    candidates: list[dict[str, Any]] = []
-    rejected_live = 0
-    for entry in entries:
-        video_id = str(entry.get("id") or "")
-        if not video_id:
-            continue
-        if _reject_live(entry):
-            rejected_live += 1
-            continue
-        title = str(entry.get("title") or "")
-        duration_s = int(entry.get("duration") or 0)
-        if not _entry_matches_track(track, entry):
-            continue
-        candidates.append({
-            "video_id": video_id,
-            "title": title,
-            "channel": str(entry.get("channel") or entry.get("uploader") or ""),
-            "duration_s": duration_s,
-            "score": round(_score_entry(track, entry), 1),
-            "url": f"https://www.youtube.com/watch?v={video_id}",
-            "is_ytmusic_song": bool(entry.get("is_ytmusic_song")),
-            "is_explicit": _explicit_edition(title, entry.get("isExplicit")),
-        })
+    def _collect(raw_entries: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
+        found: list[dict[str, Any]] = []
+        rejected = 0
+        for entry in raw_entries:
+            video_id = str(entry.get("id") or "")
+            if not video_id:
+                continue
+            if _reject_live(entry):
+                rejected += 1
+                continue
+            title = str(entry.get("title") or "")
+            duration_s = int(entry.get("duration") or 0)
+            if not _entry_matches_track(track, entry):
+                continue
+            found.append({
+                "video_id": video_id,
+                "title": title,
+                "channel": str(entry.get("channel") or entry.get("uploader") or ""),
+                "duration_s": duration_s,
+                "score": round(_score_entry(track, entry), 1),
+                "url": f"https://www.youtube.com/watch?v={video_id}",
+                "is_ytmusic_song": bool(entry.get("is_ytmusic_song")),
+                "is_explicit": _explicit_edition(title, entry.get("isExplicit")),
+            })
+        return found, rejected
+
+    entries, error = _search_entries(track, timeout_s, prefer_ytmusic=prefer_ytmusic)
+    candidates, rejected_live = _collect(entries) if not error else ([], 0)
 
     if not candidates:
+        # Segundo pase ancho solo en fallo: ytsearch15 suele traer la versión
+        # Topic/oficial más abajo cuando las 5 primeras son letra/reacción.
+        wide_entries, wide_error = _search_entries(
+            track, timeout_s, prefer_ytmusic=False, result_count=15,
+        )
+        wide, wide_rejected = _collect(wide_entries)
+        candidates, rejected_live = wide, rejected_live + wide_rejected
+        error = error or wide_error
+
+    if not candidates:
+        if error:
+            return {"query": query, "candidates": [], "error": error}
         hint = " (se descartaron directos o vídeos demasiado largos)" if rejected_live else ""
         return {
             "query": query, "candidates": [],
