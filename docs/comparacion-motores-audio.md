@@ -9,6 +9,33 @@ Melomaniac mantiene `flet-audio 1.1.4` para reproducir. En Android, `flutter_med
 | AndroidX Media3 con ExoPlayer en MediaSessionService | El servicio posee el reproductor, la cola y la sesión, con independencia de la Activity. Permite pasar de pista con una fuente preparada aunque la UI quede suspendida. | Alternativa Android si el motor Flutter embebido impide integrar audio_service. Requiere un módulo nativo y sincronización del estado con Python. [Media3](https://developer.android.com/media/media3/session/background-playback) |
 | media_kit con bibliotecas de audio | Motor nativo multiplataforma y cola Flutter. Introduce librerías nativas adicionales por plataforma. | Comparar solo si hay fallas de decodificación o reproducción en varias plataformas. Requiere integrar el servicio Android y medir tamaño por ABI. [media_kit](https://pub.dev/packages/media_kit#installation) |
 
+## Ensayo de escritorio · Linux x86-64, 2026-12-13
+
+En el cliente Flet 1.1.4, los tres motores superaron las mismas cinco pruebas de reproducción y desplazamiento. Mantener el motor actual como referencia. El candidato para experimentar con el cliente ligero es `python-mpv`; el paquete de la aplicación, la continuidad de la cola y los controles del sistema aún requieren validación.
+
+| Cliente y motor | FLAC | ALAC/M4A | Ogg/Opus | DSD64/DSF | FLAC sobre HTTP con Range |
+|---|---|---|---|---|---|
+| Full · flet-audio 1.1.4 | Sí | Sí | Sí | Sí | Sí |
+| Full · media_kit 1.2.6 mediante flet-video 1.1.4 | Sí | Sí | Sí | Sí | Sí |
+| Light · python-mpv 1.0.8 y libmpv del sistema (mpv 0.42.0) | Sí | Sí | Sí | Sí | Sí |
+| Light · flet-audio 1.1.4 | Expiró la llamada al reproducir | — | — | — | — |
+
+**Qué se midió.** Se abrió una ventana Flet nativa oculta, con volumen silenciado. Cada archivo de ocho segundos comenzó a reproducirse y se solicitó un salto al segundo 4. La lectura posterior confirmó avance entre 4,20 y 4,27 s. Los valores son posiciones, no tiempos de carga. El servidor HTTP era local y aceptaba peticiones parciales. El resultado DSF acredita apertura y avance del reloj de reproducción; la calidad audible, la salida DSD nativa, las URLs firmadas y la reproducción en Windows quedan pendientes. El adaptador Flutter ensayado incorpora también vídeo; un futuro cliente Flutter de solo audio requeriría su propio build.
+
+**Tamaño.** Suma de los archivos regulares de los clientes Linux Ubuntu 24.04 amd64 de la misma versión, extraídos: **54,81 MiB full y 44,92 MiB light**. Los paquetes de distribución del cliente miden **21,42 y 17,99 MiB** comprimidos. La diferencia del instalador de Melomaniac sigue abierta: la prueba de python-mpv aprovechó libmpv y sus dependencias ya instaladas. En los snapshots de ambos clientes, `flet_audio` fue la única extensión instalada que el código de UI, dominio o servicios importa y que está disponible exclusivamente en full. El cliente ligero también omite extensiones que Melomaniac no importa, entre ellas `flet_video`. [Release de Flet 1.1.4](https://github.com/flet-dev/flet/releases/tag/v1.1.4)
+
+**Repetición.** Usar [el prototipo](../scripts/probe_desktop_audio.py) desde una sesión gráfica con una muestra de al menos seis segundos, en un entorno de prueba. Para `media-kit` instalar `flet-video==1.1.4`; para `mpv`, `python-mpv==1.0.8` y libmpv del sistema. `FLET_VIEW_PATH` debe señalar el directorio del ejecutable del cliente que se quiere medir. Una URL HTTP(S) se puede pasar en lugar del archivo. El código de salida es cero si el reloj avanza después del salto.
+
+```bash
+FLET_DESKTOP_FLAVOR=full python scripts/probe_desktop_audio.py flet muestra.flac
+FLET_DESKTOP_FLAVOR=full python scripts/probe_desktop_audio.py media-kit muestra.flac
+FLET_DESKTOP_FLAVOR=light python scripts/probe_desktop_audio.py mpv muestra.flac
+```
+
+**Integración pendiente antes de elegir motor.** Repetir con una URL real resuelta por la aplicación, caducidad y reintento, cambio de pista mientras se prepara la anterior y crossfade con dos reproductores. La precarga de URL está en `ui/player/player_bar.py:1499`. MPRIS y el puente de sesión consumen el estado de `PlayerBar`, incluida la identidad de `fta.AudioState` en `ui/player/player_mpris.py:75` y `ui/player/player_media_session.py:201`. El prototipo mantiene su código intacto. Verificar play, pausa, seek, avance automático y cierre desde los controles del sistema antes de sustituir el backend.
+
+**Android.** La versión fijada de `flutter_media_session` ya depende de `androidx.media3:media3-session:1.5.1`. Su `MediaLibraryService` publica la sesión con un `ForwardingPlayer` que reenvía órdenes a la aplicación. Una variante con ExoPlayer tendría que darle la reproducción al servicio, preparar la siguiente fuente y probar una sola sesión activa con pantalla bloqueada, archivos locales y streams. Este ensayo de escritorio no genera una APK ni valida esa variante. [Fuente del plugin 3.3.1](https://pub.dev/api/archives/flutter_media_session-3.3.1.tar.gz) · [Servicio de reproducción en Android](https://developer.android.com/media/media3/session/background-playback)
+
 ## Ensayo A/B en Android
 
 1. Construir A con el motor y puente actuales. Si A falla en decodificación, foco o continuidad de cola, construir B con el candidato just_audio y sustituir el puente en esa variante. Usar el mismo commit base, equipo físico, versión de Android, modo de batería y red. Registrar hash del APK y versiones de dependencias.
