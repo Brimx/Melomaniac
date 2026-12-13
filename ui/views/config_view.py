@@ -421,12 +421,15 @@ class ConfigView(ft.Container):
                     pass
             sheet_ref["sheet"] = None
 
-        def _pick(sid: str) -> None:
+        def _close_sheet() -> None:
             sh = sheet_ref["sheet"]
             if sh is not None:
                 sh.open = False
                 safe_update(sh)
             _cleanup_sheet()
+
+        def _pick(sid: str) -> None:
+            _close_sheet()
             self.select_section(sid)
 
         rows: list[ft.Control] = []
@@ -464,12 +467,15 @@ class ConfigView(ft.Container):
 
         sheet = ft.BottomSheet(
             bgcolor=BG_PANEL,
+            dismissible=True,
+            draggable=True,
             show_drag_handle=False,
+            use_safe_area=True,
             on_dismiss=lambda _e: _cleanup_sheet(),
             content=ft.Container(
                 bgcolor=BG_PANEL,
                 padding=ft.Padding.only(left=SPACE_2, right=SPACE_2, top=SPACE_1, bottom=SPACE_4),
-                content=ft.Column(controls=[sheet_drag_handle(), *rows], spacing=SPACE_1, tight=True, scroll=ft.ScrollMode.AUTO),
+                content=ft.Column(controls=[sheet_drag_handle(on_dismiss=_close_sheet), *rows], spacing=SPACE_1, tight=True, scroll=ft.ScrollMode.AUTO),
             ),
         )
         sheet_ref["sheet"] = sheet

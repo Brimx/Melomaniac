@@ -366,14 +366,39 @@ class LibraryView(ft.Container):
             padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_2),
             content=header_row,
         )
-        body = ft.Column(controls=[
-            header_box,
-            self._platform_row,
-            self._lib_bar,
-            self._local_legend,
-            self._loading_bar,
-            ft.Container(expand=True, content=self._list_stack),
-        ], spacing=SPACE_2, expand=True)
+        if compact:
+            from ui.components.widgets import make_scroll_collapse_handler
+
+            self._compact_header_group = ft.Column(
+                controls=[
+                    header_box,
+                    self._platform_row,
+                    self._lib_bar,
+                    self._local_legend,
+                ],
+                spacing=SPACE_2,
+                tight=True,
+            )
+            _on_lib_scroll, self._reset_compact_header = make_scroll_collapse_handler(
+                [self._compact_header_group]
+            )
+            self._grid.on_scroll = _on_lib_scroll
+            body = ft.Column(controls=[
+                self._compact_header_group,
+                self._loading_bar,
+                ft.Container(expand=True, content=self._list_stack),
+            ], spacing=SPACE_2, expand=True)
+        else:
+            self._compact_header_group = None
+            self._reset_compact_header = lambda: None
+            body = ft.Column(controls=[
+                header_box,
+                self._platform_row,
+                self._lib_bar,
+                self._local_legend,
+                self._loading_bar,
+                ft.Container(expand=True, content=self._list_stack),
+            ], spacing=SPACE_2, expand=True)
 
         self.content = ft.Container(content=body, padding=ft.Padding.all(12), expand=True)
 

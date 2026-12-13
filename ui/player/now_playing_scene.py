@@ -954,7 +954,7 @@ class NowPlayingScene(ft.Container):
 
             self._mode_dock = ft.Container(
                 alignment=ft.Alignment.CENTER,
-                padding=ft.Padding.only(top=SPACE_3),
+                padding=ft.Padding.only(top=SPACE_3, left=SPACE_1, right=SPACE_1, bottom=SPACE_2),
                 content=ft.Row(
                     controls=[
                         self._lyrics_mode_btn,
@@ -1001,6 +1001,11 @@ class NowPlayingScene(ft.Container):
         self._close_btn_wrap = ft.Container(left=24, top=20, content=close_btn)
         self._swipe_dy: float = 0.0
 
+        def _is_compact_gesture() -> bool:
+            from ui.mobile import is_compact as _ic
+
+            return bool(_ic(self._page_ref) or (0 < self._scene_w < SCENE_COMPACT_MAX_W))
+
         def _on_swipe_update(e: ft.DragUpdateEvent) -> None:
             dy = float(getattr(e, "local_delta", None).y if getattr(e, "local_delta", None) is not None else getattr(e, "delta_y", 0.0) or 0.0)
             self._swipe_dy = max(0.0, self._swipe_dy + dy)
@@ -1019,6 +1024,39 @@ class NowPlayingScene(ft.Container):
             else:
                 self._body.offset = ft.Offset(0, 0)
                 safe_update(self._body)
+
+        def _on_swipe_cancel(_e=None) -> None:
+            if self._swipe_dy > 0:
+                self._swipe_dy = 0.0
+                self._body.offset = ft.Offset(0, 0)
+                safe_update(self._body)
+
+        def _on_scene_swipe_update(e: ft.DragUpdateEvent) -> None:
+            if _is_compact_gesture():
+                _on_swipe_update(e)
+
+        def _on_scene_swipe_end(e: ft.DragEndEvent) -> None:
+            if _is_compact_gesture() or self._swipe_dy > 0:
+                _on_swipe_end(e)
+
+        # C2: swipe-down desde cualquier punto de la escena en móvil sin robar
+        # el seek horizontal ni el scroll vertical de Letra/Cola.
+        self._scene_swipe_detector = ft.GestureDetector(
+            content=left_col.content,
+            on_vertical_drag_update=_on_scene_swipe_update,
+            on_vertical_drag_end=_on_scene_swipe_end,
+            on_vertical_drag_cancel=_on_swipe_cancel,
+            drag_interval=16,
+            expand=True if _scene_compact else None,
+        )
+        left_col.content = self._scene_swipe_detector
+        self._compact_header.content = ft.GestureDetector(
+            content=self._compact_header.content,
+            on_vertical_drag_update=_on_scene_swipe_update,
+            on_vertical_drag_end=_on_scene_swipe_end,
+            on_vertical_drag_cancel=_on_swipe_cancel,
+            drag_interval=16,
+        )
 
         from ui.components.widgets import sheet_drag_handle
 
@@ -1082,6 +1120,26 @@ class NowPlayingScene(ft.Container):
             content=self._ascii_txt,
         )
 
+        # C3: SafeArea respeta el view_padding inferior (barra de 3 botones o
+        # gestos en Android) dejando el fondo ambiente a pantalla completa.
+        self._safe_area = ft.SafeArea(
+            avoid_intrusions_left=True,
+            avoid_intrusions_top=True,
+            avoid_intrusions_right=True,
+            avoid_intrusions_bottom=True,
+            maintain_bottom_view_padding=True,
+            expand=True,
+            content=ft.Stack(
+                expand=True,
+                fit=ft.StackFit.EXPAND,
+                controls=[
+                    body,
+                    self._close_btn_wrap,
+                    self._drag_handle_wrap,
+                ],
+            ),
+        )
+
         super().__init__(
             left=0,
             top=0,
@@ -1097,9 +1155,7 @@ class NowPlayingScene(ft.Container):
                 controls=[
                     self._amb_host,
                     self._ascii_layer,
-                    body,
-                    self._close_btn_wrap,
-                    self._drag_handle_wrap,
+                    self._safe_area,
                 ],
             ),
         )
@@ -1329,6 +1385,7 @@ class NowPlayingScene(ft.Container):
             and bool(getattr(self.player_bar, "is_playing", False))
             and self._show_disc_setting
             and not self._reduce_motion_setting
+            and bool(getattr(self._left_col, "visible", True))
         )
 
     def _sync_motion_state(self, *, force_disc: bool = False) -> None:
@@ -1538,13 +1595,35 @@ class NowPlayingScene(ft.Container):
             if compact
             else ft.Padding.symmetric(horizontal=_BODY_PAD_X, vertical=SPACE_5)
         )
+        was_left_visible = bool(self._left_col.visible)
+        new_left_visible = not (compact and show)
         self._columns_row.spacing = 0 if compact else SPACE_7
-        self._left_col.visible = not (compact and show)
+        self._left_col.visible = new_left_visible
         self._left_col.width = None if compact else _LEFT_COL_W
         self._left_col.expand = True if compact else None
         self._right_inner.width = None if compact else _RIGHT_COL_W
         self._compact_header.visible = bool(compact and show)
         safe_update(self._compact_header)
+
+        if was_left_visible and not new_left_visible:
+            # En compacto al abrir Letra/Cola Flutter desmonta _left_col:
+            # pausar en el ángulo real evita que al volver nazca detenido o acelerado.
+            self._disc.set_spinning(False)
+
+        def _schedule_disc_resume() -> None:
+            if was_left_visible or not new_left_visible:
+                return
+            if not self._should_spin_disc():
+                self._disc.set_spinning(False)
+                return
+            run_task = getattr(self._page_ref, "run_task", None)
+            if callable(run_task):
+                try:
+                    run_task(self._resume_disc_after_remount, gen)
+                    return
+                except Exception:
+                    pass
+            self._disc.set_spinning(True)
 
         if show and self._active_tab == _TAB_COLA and self._queue_dirty:
             self._refresh_queue_view(update=False)
@@ -1577,6 +1656,7 @@ class NowPlayingScene(ft.Container):
             col.visible = False
             safe_update(col)
             safe_update(self._left_col)
+            _schedule_disc_resume()
             return
 
         if compact:
@@ -1665,6 +1745,13 @@ class NowPlayingScene(ft.Container):
         self._right_col.opacity = 1.0
         self._right_col.offset = ft.Offset(0, 0)
         safe_update(self._right_col)
+
+    async def _resume_disc_after_remount(self, gen: int) -> None:
+        """Espera un frame tras remontar `_left_col` para iniciar el giro a 1x."""
+        await asyncio.sleep(0.05)
+        if gen != self._right_gen or self._disposed:
+            return
+        self._disc.set_spinning(self._should_spin_disc())
 
     async def _hide_right_panel(self, gen: int) -> None:
         await asyncio.sleep(MOTION_EXIT_MS / 1000)
@@ -2118,8 +2205,7 @@ class NowPlayingScene(ft.Container):
             safe_update(self._mini_artist)
             safe_update(self._format_badge)
             self._sync_track_actions(cur)
-            if self._should_spin_disc() and hasattr(self._disc, "refresh_spin"):
-                self._disc.refresh_spin()
+            self._disc.set_spinning(self._should_spin_disc())
             self._letra_view.refresh_track()
 
         transport_sig = (playing, has_queue, q.shuffle, q.repeat)
@@ -2456,12 +2542,19 @@ class NowPlayingScene(ft.Container):
 
         sheet = ft.BottomSheet(
             bgcolor=BG_PANEL,
+            dismissible=True,
+            draggable=True,
             show_drag_handle=False,
+            use_safe_area=True,
             on_dismiss=lambda _e: _cleanup_sheet(),
             content=ft.Container(
                 bgcolor=BG_PANEL,
                 padding=ft.Padding.only(left=SPACE_2, right=SPACE_2, top=SPACE_1, bottom=SPACE_4),
-                content=ft.Column(controls=[sheet_drag_handle(), *opts], spacing=SPACE_1, tight=True),
+                content=ft.Column(
+                    controls=[sheet_drag_handle(on_dismiss=_close_sheet), *opts],
+                    spacing=SPACE_1,
+                    tight=True,
+                ),
             ),
         )
         sheet_ref["sheet"] = sheet

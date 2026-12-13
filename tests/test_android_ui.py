@@ -249,6 +249,17 @@ class TestMiniPlayerAndManageMobile(unittest.TestCase):
         mm.open_source_dest_sheet()
         page.show_dialog.assert_called_once()
         self.assertIsInstance(mm._sheet, ft.BottomSheet)
+        self.assertTrue(mm._sheet.draggable)
+        self.assertTrue(mm._sheet.dismissible)
+        self.assertTrue(mm._sheet.use_safe_area)
+        # C4: swipe-down sobre la cabecera cierra la hoja conservando la «×» accesible
+        header_gd = mm._sheet.content.content.controls[0]
+        self.assertIsInstance(header_gd, ft.GestureDetector)
+        header_gd.on_vertical_drag_update(SimpleNamespace(delta_y=60.0, local_delta=None))
+        header_gd.on_vertical_drag_end(SimpleNamespace(primary_velocity=0.0))
+        self.assertIsNone(mm._sheet)
+
+        mm.open_source_dest_sheet()
         self.assertTrue(mm.close_source_dest_sheet())
 
 
@@ -691,6 +702,76 @@ class TestDialogsAndConfigAndroid(unittest.TestCase):
                 self.assertTrue((cfg / "spotify_cookies.json").is_file())
                 self.assertTrue((cfg / ".env").is_file())
                 self.assertTrue((cfg / "browser.json").is_file())
+
+
+class TestMobileScrollCollapseB2(unittest.TestCase):
+    def test_scroll_collapse_handler_hides_on_down_and_restores_on_top_or_up(self) -> None:
+        from ui.components.widgets import make_scroll_collapse_handler
+
+        hdr = ft.Container(visible=True)
+        on_scroll, reset = make_scroll_collapse_handler([hdr], cooldown_s=0.0)
+
+        # Lista corta (max_scroll_extent < min_extent) no colapsa
+        on_scroll(SimpleNamespace(pixels=40.0, scroll_delta=20.0, max_scroll_extent=60.0))
+        self.assertTrue(hdr.visible)
+
+        # Scroll hacia abajo con recorrido suficiente colapsa
+        on_scroll(SimpleNamespace(pixels=60.0, scroll_delta=20.0, max_scroll_extent=400.0))
+        self.assertFalse(hdr.visible)
+
+        # Scroll hacia arriba con intención vuelve a mostrar
+        on_scroll(SimpleNamespace(pixels=35.0, scroll_delta=-25.0, max_scroll_extent=400.0))
+        self.assertTrue(hdr.visible)
+
+        # Colapsa de nuevo y al volver arriba (<= 8 px) reaparece siempre
+        on_scroll(SimpleNamespace(pixels=80.0, scroll_delta=45.0, max_scroll_extent=400.0))
+        self.assertFalse(hdr.visible)
+        on_scroll(SimpleNamespace(pixels=0.0, scroll_delta=-2.0, max_scroll_extent=400.0))
+        self.assertTrue(hdr.visible)
+
+        # Reset fuerza visible
+        on_scroll(SimpleNamespace(pixels=80.0, scroll_delta=80.0, max_scroll_extent=400.0))
+        self.assertFalse(hdr.visible)
+        reset()
+        self.assertTrue(hdr.visible)
+
+    def test_search_view_collapses_filters_only_in_compact_keeping_search_fixed(self) -> None:
+        from ui.views.search_view import SearchView
+
+        compact_page = _fake_page(width=390, height=844)
+        compact_view = SearchView(compact_page, None, player_bar=MagicMock())
+        self.assertIsNotNone(compact_view._compact_filter_row)
+        self.assertIsNotNone(compact_view._results_lv.on_scroll)
+        compact_view._results_lv.on_scroll(
+            SimpleNamespace(pixels=64.0, scroll_delta=32.0, max_scroll_extent=500.0)
+        )
+        self.assertFalse(compact_view._compact_filter_row.visible)
+        self.assertTrue(compact_view._search_field.visible)
+
+        desktop_page = _fake_page(width=1280, height=800)
+        desktop_view = SearchView(desktop_page, None, player_bar=MagicMock())
+        self.assertIsNone(desktop_view._compact_filter_row)
+        self.assertIsNone(desktop_view._results_lv.on_scroll)
+
+    def test_playlist_detail_keeps_item_extent_and_collapses_header_only_in_compact(self) -> None:
+        from core.library_models import PlaylistSummary
+        from ui.components.song_row import ITEM_H
+        from ui.views.playlist_detail_view import PlaylistDetailView
+
+        summary = PlaylistSummary(platform="Spotify", id="p1", name="Mix", track_count=50)
+        compact_page = _fake_page(width=390, height=844)
+        detail = PlaylistDetailView(compact_page, summary, service=None, on_back=lambda: None, loader=lambda: [])
+        self.assertEqual(detail._list_view.item_extent, ITEM_H)
+        self.assertIsNotNone(detail._list_view.on_scroll)
+        detail._list_view.on_scroll(
+            SimpleNamespace(pixels=72.0, scroll_delta=30.0, max_scroll_extent=600.0)
+        )
+        self.assertFalse(detail._detail_header.visible)
+        self.assertFalse(detail._tracks_header.visible)
+
+        desktop_page = _fake_page(width=1280, height=800)
+        desktop_detail = PlaylistDetailView(desktop_page, summary, service=None, on_back=lambda: None, loader=lambda: [])
+        self.assertIsNone(desktop_detail._list_view.on_scroll)
 
 
 if __name__ == "__main__":

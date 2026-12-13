@@ -320,14 +320,12 @@ class MobileManageView(ft.Column):
         except Exception:
             pass
 
-        from ui.components.widgets import sheet_drag_handle
+        from ui.components.widgets import sheet_drag_handle, wrap_swipe_down_dismiss
 
-        sheet_body = ft.Container(
-            bgcolor=BG_PANEL,
-            padding=ft.Padding.only(left=SPACE_2, right=SPACE_2, top=SPACE_1, bottom=SPACE_3),
-            content=ft.Column(
+        sheet_header = wrap_swipe_down_dismiss(
+            ft.Column(
                 controls=[
-                    sheet_drag_handle(on_tap=lambda _e: self.close_source_dest_sheet()),
+                    sheet_drag_handle(on_dismiss=self.close_source_dest_sheet),
                     ft.Row(
                         controls=[
                             app_text(
@@ -349,6 +347,18 @@ class MobileManageView(ft.Column):
                         ],
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
                     ),
+                ],
+                spacing=SPACE_1,
+                tight=True,
+            ),
+            on_dismiss=self.close_source_dest_sheet,
+        )
+        sheet_body = ft.Container(
+            bgcolor=BG_PANEL,
+            padding=ft.Padding.only(left=SPACE_2, right=SPACE_2, top=SPACE_1, bottom=SPACE_3),
+            content=ft.Column(
+                controls=[
+                    sheet_header,
                     sidebar,
                 ],
                 spacing=SPACE_2,
@@ -469,12 +479,15 @@ class MobileManageView(ft.Column):
 
         sheet = ft.BottomSheet(
             bgcolor=BG_PANEL,
+            dismissible=True,
+            draggable=True,
             show_drag_handle=False,
+            use_safe_area=True,
             on_dismiss=lambda _e: _cleanup_sheet(),
             content=ft.Container(
                 bgcolor=BG_PANEL,
                 padding=ft.Padding.only(left=SPACE_2, right=SPACE_2, top=SPACE_1, bottom=SPACE_3),
-                content=ft.Column(controls=[sheet_drag_handle(on_tap=lambda _e: _close()), *rows], spacing=SPACE_1, tight=True),
+                content=ft.Column(controls=[sheet_drag_handle(on_dismiss=_close), *rows], spacing=SPACE_1, tight=True),
             ),
         )
         sheet_ref["sheet"] = sheet

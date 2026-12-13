@@ -490,6 +490,18 @@ class PlaylistDetailView(ft.Container):
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         )
 
+        self._detail_header = header
+        self._tracks_header = tracks_header
+        if _compact_view:
+            from ui.components.widgets import make_scroll_collapse_handler
+
+            _on_detail_scroll, self._reset_compact_header = make_scroll_collapse_handler(
+                [header, tracks_header]
+            )
+            self._list_view.on_scroll = _on_detail_scroll
+        else:
+            self._reset_compact_header = lambda: None
+
         body = ft.Column(controls=[
             top_row,
             header,
@@ -1453,6 +1465,8 @@ class PlaylistDetailView(ft.Container):
 
     def _render_visible_tracks(self, *, gen: int | None = None, update_ui: bool = True) -> None:
         self._cancel_batch_task()
+        if hasattr(self, "_reset_compact_header"):
+            self._reset_compact_header()
         self._row_checkboxes.clear()
         self._row_containers.clear()
         self._action_containers.clear()

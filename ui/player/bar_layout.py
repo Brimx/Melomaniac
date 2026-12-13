@@ -324,36 +324,44 @@ class VinylDisc(ft.Stack):
         except Exception:
             self._retry_scheduled = False
 
+    def _current_visual_angle(self) -> float:
+        """Estima el ángulo visual actual sin saltar al target de fin de tanda."""
+        if self._spinning and self._spin_started_at > 0.0:
+            elapsed_ms = max(0.0, (time.monotonic() - self._spin_started_at) * 1000.0)
+            frac = min(1.0, elapsed_ms / max(1, MOTION_DISC_SPAN_MS))
+            return self._spin_start_angle + frac * (math.tau * MOTION_DISC_SPIN_TURNS)
+        return self._angle
+
     def refresh_spin(self) -> None:
-        """Relanza el giro si el disco debe estar activo (tras reabrir escena o recuperar foco)."""
+        """Relanza el giro a cadencia 1x desde el ángulo visual actual."""
         if not self._should_spin:
             return
         self._retry_count = 0
+        current = self._current_visual_angle()
         self._spin_gen += 1
         self._spinning = True
-        self._advance_rotation(self._spin_gen)
+        self._advance_rotation(self._spin_gen, start_angle=current)
 
     def set_spinning(self, active: bool) -> None:
         self._should_spin = bool(active)
         if self._should_spin:
             if not self._spinning or self._is_spin_stale():
+                current = self._current_visual_angle()
                 self._spin_gen += 1
                 self._spinning = True
-                self._advance_rotation(self._spin_gen)
+                self._advance_rotation(self._spin_gen, start_angle=current)
         else:
             self._spin_gen += 1
             if self._spinning:
+                self._angle = self._current_visual_angle()
                 self._spinning = False
-                elapsed_ms = max(0.0, (time.monotonic() - self._spin_started_at) * 1000.0)
-                frac = min(1.0, elapsed_ms / max(1, MOTION_DISC_SPAN_MS))
-                self._angle = self._spin_start_angle + frac * (math.tau * MOTION_DISC_SPIN_TURNS)
                 self._rotator.animate_rotation = ft.Animation(
                     MOTION_DISC_STOP_MS, ft.AnimationCurve.LINEAR
                 )
                 self._rotator.rotate = ft.Rotate(self._angle, alignment=ft.Alignment.CENTER)
                 safe_update(self._rotator)
 
-    def _advance_rotation(self, gen: int | None = None) -> None:
+    def _advance_rotation(self, gen: int | None = None, *, start_angle: float | None = None) -> None:
         active_gen = self._spin_gen if gen is None else gen
         if not self._should_spin or active_gen != self._spin_gen:
             self._spinning = False
@@ -362,14 +370,16 @@ class VinylDisc(ft.Stack):
             self._spinning = False
             self._schedule_retry(active_gen)
             return
-        self._spin_start_angle = self._angle
+        base = self._angle if start_angle is None else start_angle
+        self._spin_start_angle = base
         self._spin_started_at = time.monotonic()
-        self._angle += math.tau * MOTION_DISC_SPIN_TURNS
+        self._angle = base + math.tau * MOTION_DISC_SPIN_TURNS
         self._rotator.animate_rotation = ft.Animation(
             MOTION_DISC_SPAN_MS, ft.AnimationCurve.LINEAR
         )
         self._rotator.rotate = ft.Rotate(self._angle, alignment=ft.Alignment.CENTER)
         if not safe_update(self._rotator):
+            self._angle = base
             self._spinning = False
             self._schedule_retry(active_gen)
 

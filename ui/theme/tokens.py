@@ -365,6 +365,13 @@ def _remap_state_or_value(val, color_map: dict[str, str], ci_map: dict[str, str]
         sc = getattr(val, "color", None)
         mapped = _remap_color_str(sc, color_map, ci_map) if isinstance(sc, str) else None
         return ft.BorderSide(val.width, mapped) if mapped is not None else val
+    if isinstance(val, ft.OutlineInputBorder):
+        bs = getattr(val, "side", None)
+        if isinstance(bs, ft.BorderSide):
+            new_bs = _remap_state_or_value(bs, color_map, ci_map)
+            if new_bs is not bs:
+                val.side = new_bs
+        return val
     if isinstance(val, ft.BoxShadow):
         sc = getattr(val, "color", None)
         mapped = _remap_color_str(sc, color_map, ci_map) if isinstance(sc, str) else None
@@ -415,6 +422,11 @@ def _recolor_control_tree(roots: list, color_map: dict[str, str]) -> int:
             "overlay_color",
             "active_track_color",
             "inactive_track_color",
+            "border_color",
+            "focused_border_color",
+            "cursor_color",
+            "selection_color",
+            "border_side",
         ):
             try:
                 cur = getattr(node, attr, None)
@@ -426,10 +438,26 @@ def _recolor_control_tree(roots: list, color_map: dict[str, str]) -> int:
                     updated += 1
             except Exception:
                 pass
+        for style_attr in ("text_style", "label_style", "hint_style", "helper_style"):
+            try:
+                ts = getattr(node, style_attr, None)
+                tsc = getattr(ts, "color", None) if ts is not None else None
+                if isinstance(tsc, str):
+                    mapped = _remap_color_str(tsc, color_map, ci_map)
+                    if mapped is not None:
+                        ts.color = mapped
+                        updated += 1
+            except Exception:
+                pass
         try:
             border = getattr(node, "border", None)
             if isinstance(border, ft.Border):
                 new_border = _remap_border_colors(border, color_map, ci_map)
+                if new_border is not border:
+                    node.border = new_border
+                    updated += 1
+            elif isinstance(border, (dict, ft.OutlineInputBorder)):
+                new_border = _remap_state_or_value(border, color_map, ci_map)
                 if new_border is not border:
                     node.border = new_border
                     updated += 1
@@ -482,18 +510,63 @@ def _recolor_control_tree(roots: list, color_map: dict[str, str]) -> int:
     return updated
 
 
+def _remap_callable_defaults(fn, color_map: dict[str, str]) -> None:
+    """Actualiza defaults de función que capturaron tokens de color al importar."""
+    defs = getattr(fn, "__defaults__", None)
+    if defs:
+        changed = False
+        new_defs = []
+        for val in defs:
+            mapped = color_map.get(val) if isinstance(val, str) else None
+            if mapped is not None:
+                new_defs.append(mapped)
+                changed = True
+            else:
+                new_defs.append(val)
+        if changed:
+            fn.__defaults__ = tuple(new_defs)
+    kwdefs = getattr(fn, "__kwdefaults__", None)
+    if kwdefs:
+        for k, val in list(kwdefs.items()):
+            mapped = color_map.get(val) if isinstance(val, str) else None
+            if mapped is not None:
+                kwdefs[k] = mapped
+
+
+def _remap_module_function_defaults(mod_name: str, mod_dict: dict, color_map: dict[str, str]) -> None:
+    """Propaga el nuevo tema a los argumentos por defecto de funciones/métodos en ``ui.*``."""
+    import inspect
+
+    if not color_map:
+        return
+    for obj in list(mod_dict.values()):
+        if getattr(obj, "__module__", None) != mod_name:
+            continue
+        if inspect.isfunction(obj):
+            _remap_callable_defaults(obj, color_map)
+        elif inspect.isclass(obj):
+            for member in list(vars(obj).values()):
+                if inspect.isfunction(member):
+                    _remap_callable_defaults(member, color_map)
+
+
 def reload_theme_live(page, theme_id: str) -> str:
     """Aplica ``theme_id`` en vivo sobre tokens, módulos ``ui.*`` y la página activa.
 
     1) Actualiza los tokens del módulo vía ``apply_theme_tokens(theme_id)``.
     2) Propaga los nuevos valores de ``_THEME_TOKEN_KEYS`` a los módulos ya
-       importados bajo ``ui.*`` cuyo valor coincida con el del tema previo.
+       importados bajo ``ui.*`` (variables y defaults de función).
     3) Actualiza ``page.bgcolor``, ``page.theme``, ``page.dark_theme``,
        repinta controles ya montados y refresca la página.
     """
     old_tokens = {k: globals()[k] for k in _THEME_TOKEN_KEYS}
     resolved = apply_theme_tokens(theme_id)
     new_tokens = {k: globals()[k] for k in _THEME_TOKEN_KEYS}
+    color_map = {
+        old_tokens[k]: new_tokens[k]
+        for k in _THEME_TOKEN_KEYS
+        if old_tokens[k] != new_tokens[k]
+    }
 
     for mod_name, mod in list(sys.modules.items()):
         if mod is None or mod_name == __name__:
@@ -506,15 +579,11 @@ def reload_theme_live(page, theme_id: str) -> str:
         for key in _THEME_TOKEN_KEYS:
             if key in mod_dict and mod_dict[key] == old_tokens[key]:
                 mod_dict[key] = new_tokens[key]
+        _remap_module_function_defaults(mod_name, mod_dict, color_map)
 
     if page is not None:
         from ui.components.widgets import build_accessibility_theme, safe_update
 
-        color_map = {
-            old_tokens[k]: new_tokens[k]
-            for k in _THEME_TOKEN_KEYS
-            if old_tokens[k] != new_tokens[k]
-        }
         try:
             page.bgcolor = BG_DEEP
         except Exception:
@@ -532,6 +601,14 @@ def reload_theme_live(page, theme_id: str) -> str:
             roots.extend(page.controls)
         if isinstance(getattr(page, "overlay", None), list):
             roots.extend(page.overlay)
+        views = getattr(page, "views", None)
+        if isinstance(views, list):
+            for view in views:
+                roots.append(view)
+                for attr in ("appbar", "navigation_bar", "bottom_appbar", "drawer", "end_drawer"):
+                    child = getattr(view, attr, None)
+                    if child is not None:
+                        roots.append(child)
         if roots and color_map:
             _recolor_control_tree(roots, color_map)
         safe_update(page)

@@ -68,10 +68,52 @@ class TestVinylDiscSpin(unittest.TestCase):
             disc.set_spinning(True)
             self.assertAlmostEqual(disc._angle, first_angle + _TURN_SPAN)
 
-            # refresh_spin fuerza otra tanda de giro aunque _spinning sea True.
-            prev_angle = disc._angle
-            disc.refresh_spin()
-            self.assertAlmostEqual(disc._angle, prev_angle + _TURN_SPAN)
+            # refresh_spin en curso mantiene cadencia 1x desde el ángulo visual real
+            # (no suma otra tanda completa sobre un target futuro, que aceleraba 2x/3x).
+            start_before = disc._spin_start_angle
+            with patch("ui.player.bar_layout.time.monotonic", return_value=10_005.0):
+                disc.refresh_spin()
+            expected_base = start_before + (5000.0 / MOTION_DISC_SPAN_MS) * _TURN_SPAN
+            self.assertAlmostEqual(disc._spin_start_angle, expected_base)
+            self.assertAlmostEqual(disc._angle, expected_base + _TURN_SPAN)
+
+    def test_repeated_refresh_spin_never_accelerates_beyond_one_turn_span(self) -> None:
+        disc = VinylDisc(size=64, compact=True)
+        now = [1000.0]
+        with (
+            patch("ui.player.bar_layout.is_mounted", return_value=True),
+            patch("ui.player.bar_layout.safe_update", return_value=True),
+            patch("ui.player.bar_layout.time.monotonic", side_effect=lambda: now[0]),
+        ):
+            disc.set_spinning(True)
+            for _ in range(5):
+                now[0] += 2.0
+                disc.refresh_spin()
+                # Cada tanda cubre exactamente _TURN_SPAN en MOTION_DISC_SPAN_MS (velocidad 1x).
+                self.assertAlmostEqual(disc._angle - disc._spin_start_angle, _TURN_SPAN)
+
+    def test_compact_lyrics_hide_and_return_resumes_disc_at_constant_rate(self) -> None:
+        disc = VinylDisc(size=64, compact=True)
+        now = [2000.0]
+        with (
+            patch("ui.player.bar_layout.is_mounted", return_value=True),
+            patch("ui.player.bar_layout.safe_update", return_value=True),
+            patch("ui.player.bar_layout.time.monotonic", side_effect=lambda: now[0]),
+        ):
+            disc.set_spinning(True)
+            now[0] += 4.0
+            # Abrir Letra en móvil pausa el disco en su ángulo visual real.
+            disc.set_spinning(False)
+            paused_angle = disc._angle
+            self.assertFalse(disc._spinning)
+            self.assertAlmostEqual(paused_angle, (4000.0 / MOTION_DISC_SPAN_MS) * _TURN_SPAN)
+
+            # Volver al disco tras leer Letra relanza exactamente a 1x desde paused_angle.
+            now[0] += 15.0
+            disc.set_spinning(True)
+            self.assertTrue(disc._spinning)
+            self.assertAlmostEqual(disc._spin_start_angle, paused_angle)
+            self.assertAlmostEqual(disc._angle - disc._spin_start_angle, _TURN_SPAN)
 
     def test_failed_update_leaves_should_spin_and_recovers_on_did_mount(self) -> None:
         disc = VinylDisc(size=64, compact=True)

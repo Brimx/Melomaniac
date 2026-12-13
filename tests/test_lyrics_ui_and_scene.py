@@ -668,6 +668,25 @@ class TestAmbientExtractionAndNowPlayingScene(unittest.TestCase):
                 scene._on_scene_resize(SimpleNamespace(width=stable + 50))
                 self.assertEqual(scene._scene_w, stable + 50)
 
+                # C3: SafeArea respeta el inset inferior (barra de 3 botones o gestos)
+                self.assertIsInstance(scene._safe_area, ft.SafeArea)
+                self.assertTrue(scene._safe_area.avoid_intrusions_bottom)
+                self.assertTrue(scene._safe_area.maintain_bottom_view_padding)
+
+                # C2: swipe-down desde cualquier punto del área de escena cierra en compacto
+                scene._scene_w = 390
+                scene.open()
+                self.assertTrue(scene.is_open)
+                # Arrastre corto no cierra y resetea offset
+                scene._scene_swipe_detector.on_vertical_drag_update(SimpleNamespace(delta_y=20.0, local_delta=None))
+                scene._scene_swipe_detector.on_vertical_drag_end(SimpleNamespace(primary_velocity=0.0))
+                self.assertTrue(scene.is_open)
+                self.assertEqual(scene._body.offset, ft.Offset(0, 0))
+                # Arrastre suficiente cierra la escena
+                scene._scene_swipe_detector.on_vertical_drag_update(SimpleNamespace(delta_y=64.0, local_delta=None))
+                scene._scene_swipe_detector.on_vertical_drag_end(SimpleNamespace(primary_velocity=0.0))
+                self.assertFalse(scene.is_open)
+
                 bar.release()
 
     def test_bar_mini_disc_and_scene_disc_spin_with_playback(self) -> None:

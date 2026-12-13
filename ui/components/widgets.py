@@ -1347,9 +1347,104 @@ def _status_icon(status: str) -> ft.Control:
     return app_icon(ico, color=col, size=15, fill=fill)
 
 
+def make_scroll_collapse_handler(
+    targets,
+    *,
+    collapse_at: float = 28.0,
+    expand_at: float = 8.0,
+    up_delta: float = 16.0,
+    min_extent: float = 120.0,
+    cooldown_s: float = 0.25,
+):
+    """Devuelve ``(on_scroll, reset)`` para colapsar cabeceras al scrollear en móvil.
+
+    Conserva ``item_extent`` en listas virtualizadas sin meter la cabecera dentro
+    del ``ListView`` y evita rebotes de layout tras ocultar/mostrar controles.
+    """
+    import time as _time
+
+    target_list = list(targets)
+    state = {"collapsed": False, "last_px": 0.0, "toggled_at": 0.0}
+
+    def _apply(collapsed: bool) -> None:
+        state["collapsed"] = collapsed
+        state["toggled_at"] = _time.monotonic()
+        for ctrl in target_list:
+            ctrl.visible = not collapsed
+            safe_update(ctrl)
+
+    def _on_scroll(e) -> None:
+        pixels = float(getattr(e, "pixels", 0.0) or 0.0)
+        raw_delta = getattr(e, "scroll_delta", None)
+        delta = float(raw_delta) if raw_delta is not None else (pixels - state["last_px"])
+        state["last_px"] = pixels
+        max_ext = getattr(e, "max_scroll_extent", None)
+
+        if pixels <= expand_at:
+            if state["collapsed"]:
+                _apply(False)
+            return
+
+        now = _time.monotonic()
+        if (now - state["toggled_at"]) < cooldown_s:
+            return
+
+        if not state["collapsed"]:
+            if max_ext is not None and float(max_ext) < min_extent:
+                return
+            if pixels >= collapse_at and delta > 4.0:
+                _apply(True)
+        elif delta <= -up_delta:
+            _apply(False)
+
+    def _reset() -> None:
+        state["last_px"] = 0.0
+        if state["collapsed"]:
+            _apply(False)
+
+    return _on_scroll, _reset
+
+
+def wrap_swipe_down_dismiss(
+    content: ft.Control,
+    on_dismiss,
+    *,
+    on_tap=None,
+    threshold: float = 36.0,
+    velocity: float = 240.0,
+) -> ft.GestureDetector:
+    """Envuelve un tirador o cabecera de hoja para cerrar por swipe-down."""
+    drag = {"dy": 0.0}
+
+    def _on_update(e: ft.DragUpdateEvent) -> None:
+        local = getattr(e, "local_delta", None)
+        dy = float(local.y if local is not None else getattr(e, "delta_y", 0.0) or 0.0)
+        drag["dy"] = max(0.0, drag["dy"] + dy)
+
+    def _on_end(e: ft.DragEndEvent) -> None:
+        vel = float(getattr(e, "primary_velocity", 0.0) or 0.0)
+        moved = drag["dy"]
+        drag["dy"] = 0.0
+        if moved >= threshold or vel >= velocity:
+            on_dismiss()
+
+    def _on_cancel(_e=None) -> None:
+        drag["dy"] = 0.0
+
+    return ft.GestureDetector(
+        content=content,
+        on_tap=on_tap,
+        on_vertical_drag_update=_on_update,
+        on_vertical_drag_end=_on_end,
+        on_vertical_drag_cancel=_on_cancel,
+        drag_interval=16,
+    )
+
+
 def sheet_drag_handle(
     *,
     on_tap=None,
+    on_dismiss=None,
     on_vertical_drag_update=None,
     on_vertical_drag_end=None,
     tooltip: str | None = None,
@@ -1377,6 +1472,12 @@ def sheet_drag_handle(
         padding=ft.Padding.symmetric(vertical=SPACE_2),
         content=pill,
     )
+    if on_dismiss is not None and on_vertical_drag_update is None and on_vertical_drag_end is None:
+        return wrap_swipe_down_dismiss(
+            bar,
+            on_dismiss,
+            on_tap=on_tap if on_tap is not None else (lambda _e: on_dismiss()),
+        )
     if on_tap is not None or on_vertical_drag_update is not None or on_vertical_drag_end is not None:
         return ft.GestureDetector(
             content=bar,
@@ -1584,15 +1685,17 @@ def apply_paper_relief(
 def selection_border(
     selected: bool,
     *,
-    base_color: str = BORDER_ROW,
-    bar_color: str = ACCENT,
+    base_color: str | None = None,
+    bar_color: str | None = None,
     bar_width: float = SELECTION_BAR_W,
     bottom_width: float = 0.5,
 ) -> ft.Border:
     """Marca de selección de 2 px a la izquierda sin fondo tintado en filas."""
+    resolved_base = BORDER_ROW if base_color is None else base_color
+    resolved_bar = ACCENT if bar_color is None else bar_color
     return ft.Border(
-        left=ft.BorderSide(bar_width, bar_color if selected else ft.Colors.TRANSPARENT),
-        bottom=ft.BorderSide(bottom_width, base_color),
+        left=ft.BorderSide(bar_width, resolved_bar if selected else ft.Colors.TRANSPARENT),
+        bottom=ft.BorderSide(bottom_width, resolved_base),
     )
 
 

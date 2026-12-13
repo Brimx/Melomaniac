@@ -32,6 +32,7 @@ from ui.components.widgets import (
     app_text_field,
     empty_state,
     kicker,
+    make_scroll_collapse_handler,
     notify,
     organize_dropdown,
     safe_update,
@@ -295,17 +296,22 @@ class SearchView(ft.Container):
             )
             self._status_txt.max_lines = 1
             self._status_txt.overflow = ft.TextOverflow.ELLIPSIS
+            self._compact_filter_row = ft.Row(
+                controls=[self._platform_btn, self._tabs],
+                spacing=SPACE_2,
+                vertical_alignment=ft.CrossAxisAlignment.START,
+            )
+            _on_search_scroll, self._reset_compact_header = make_scroll_collapse_handler(
+                [self._compact_filter_row]
+            )
+            self._results_lv.on_scroll = _on_search_scroll
             controls_header: list[ft.Control] = [
                 ft.Row(
                     controls=[self._search_field],
                     spacing=SPACE_2,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
-                ft.Row(
-                    controls=[self._platform_btn, self._tabs],
-                    spacing=SPACE_2,
-                    vertical_alignment=ft.CrossAxisAlignment.START,
-                ),
+                self._compact_filter_row,
                 self._status_txt,
             ]
         else:
@@ -372,6 +378,8 @@ class SearchView(ft.Container):
             _plat_btn_box.on_tap_down = _capture_desktop_plat_pos
             _plat_btn_box.on_click = _open_desktop_plat_menu
             self._platform_btn = _plat_btn_box
+            self._compact_filter_row = None
+            self._reset_compact_header = lambda: None
             controls_header = [
                 ft.Column(
                     controls=[
@@ -511,6 +519,7 @@ class SearchView(ft.Container):
         safe_update(self)
 
     async def _run_search(self) -> None:
+        self._reset_compact_header()
         query = str(self._search_field.value or "").strip()
         if not query:
             notify(self._page_ref, t("search.notify.empty_query"), kind="warn")

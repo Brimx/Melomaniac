@@ -273,6 +273,71 @@ class ConfigViewTests(unittest.TestCase):
             reload_theme_live(view._page_ref, "sala")
             self.assertEqual(view._page_ref.theme_mode, ft.ThemeMode.DARK)
 
+    def test_selection_accent_updates_live_across_sala_matcha_washi_and_back(self) -> None:
+        from ui.components.widgets import app_dialog, app_text, input_border, selection_border
+        from ui.theme import tokens as tok_mod
+        from ui.theme.tokens import DARK_THEME_OVERRIDES, reload_theme_live
+        from ui.views.playlist_detail_rows import apply_row_visual_state
+
+        page = _mock_page(1280)
+        page.controls = []
+        reload_theme_live(page, "sala")
+        try:
+            # Controles montados en Sala de escucha
+            mounted_row = ft.Container(
+                bgcolor=tok_mod.BG_HOVER,
+                border=selection_border(True),
+                content=ft.Checkbox(
+                    value=True,
+                    fill_color={ft.ControlState.SELECTED: tok_mod.ACCENT, ft.ControlState.DEFAULT: tok_mod.BG_SURFACE},
+                    border_side=ft.BorderSide(1.5, tok_mod.DECOR_LINE),
+                ),
+            )
+            page.controls.append(mounted_row)
+
+            # Sala -> Matcha: tanto montados como recién seleccionados/creados usan Matcha
+            reload_theme_live(page, "matcha")
+            matcha_accent = DARK_THEME_OVERRIDES["matcha"]["ACCENT"]
+            matcha_hover = DARK_THEME_OVERRIDES["matcha"]["BG_HOVER"]
+            self.assertEqual(mounted_row.border.left.color, matcha_accent)
+            self.assertEqual(mounted_row.bgcolor, matcha_hover)
+            self.assertEqual(mounted_row.content.fill_color[ft.ControlState.SELECTED], matcha_accent)
+
+            fresh_row = ft.Container()
+            apply_row_visual_state(fresh_row, selected=True)
+            self.assertEqual(fresh_row.border.left.color, matcha_accent)
+            self.assertEqual(fresh_row.bgcolor, matcha_hover)
+            ib = input_border()
+            self.assertEqual(ib[ft.ControlState.DEFAULT].side.color, DARK_THEME_OVERRIDES["matcha"]["BORDER_LIGHT"])
+            self.assertEqual(ib[ft.ControlState.FOCUSED].side.color, matcha_accent)
+            self.assertEqual(app_text("x").color, DARK_THEME_OVERRIDES["matcha"]["TEXT_PRIMARY"])
+            self.assertEqual(app_dialog("t", ft.Text("b"), []).bgcolor, DARK_THEME_OVERRIDES["matcha"]["BG_PANEL"])
+
+            # Matcha -> Washi: sin fugas de Sala ni Matcha
+            page.controls.append(fresh_row)
+            reload_theme_live(page, "washi")
+            washi_accent = DARK_THEME_OVERRIDES["washi"]["ACCENT"]
+            washi_hover = DARK_THEME_OVERRIDES["washi"]["BG_HOVER"]
+            washi_decor = DARK_THEME_OVERRIDES["washi"]["DECOR_LINE"]
+            self.assertEqual(mounted_row.border.left.color, washi_accent)
+            self.assertIn(
+                mounted_row.content.border_side.color,
+                (washi_decor, DARK_THEME_OVERRIDES["washi"]["BORDER_LIGHT"]),
+            )
+            self.assertEqual(fresh_row.border.left.color, washi_accent)
+            self.assertIn(
+                fresh_row.bgcolor,
+                (washi_hover, DARK_THEME_OVERRIDES["washi"]["CHIP_BG"]),
+            )
+            washi_new_row = ft.Container()
+            apply_row_visual_state(washi_new_row, selected=True)
+            self.assertEqual(washi_new_row.border.left.color, washi_accent)
+            self.assertEqual(washi_new_row.bgcolor, washi_hover)
+            self.assertEqual(selection_border(True).left.color, washi_accent)
+        finally:
+            reload_theme_live(page, "sala")
+            self.assertEqual(selection_border(True).left.color, tok_mod._BASE_THEME_TOKENS["ACCENT"])
+
     def test_descargas_mp4_lyrics_dropdown_persists_even_when_download_embed_off(self) -> None:
         on_change = MagicMock()
         view = ConfigView(_mock_page(1280), on_change=on_change)
