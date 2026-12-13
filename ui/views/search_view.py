@@ -114,14 +114,13 @@ class SearchView(ft.Container):
         self._detail_id: str = ""
         self._platform_btn: ft.Container | None = None
         self._platform_icon: ft.Control | None = None
+        self._platform_label: ft.Text | None = None
 
         self._platform_dd = organize_dropdown(
             [(p, p) for p in PLATFORM_ORDER],
             self._platform,
             "",
             width=170,
-            height=44,
-            content_padding=ft.Padding.symmetric(horizontal=12, vertical=14),
             on_select=self._on_platform_change,
         )
         self._search_field = app_text_field(
@@ -310,6 +309,69 @@ class SearchView(ft.Container):
                 self._status_txt,
             ]
         else:
+            from ui.components.context_menu import ContextMenuAction, show_context_menu
+
+            self._platform_icon = app_icon(
+                _PLATFORM_ICONS.get(self._platform, PIcons.MUSIC_NOTE),
+                size=15,
+                color=TEXT_PRIMARY,
+            )
+            self._platform_label = app_text(
+                self._platform,
+                size=12,
+                color=TEXT_PRIMARY,
+                font_family=FONT_TEXT,
+                max_lines=1,
+                overflow=ft.TextOverflow.ELLIPSIS,
+                expand=True,
+            )
+            _plat_caret = app_icon(PIcons.CARET_DOWN, size=14, color=TEXT_MUTED)
+            _plat_btn_box = ft.Container(
+                width=176,
+                height=42,
+                bgcolor=BG_INSET,
+                border=ft.Border.all(0.8, BORDER_MUTED),
+                border_radius=RADIUS_SHARP,
+                padding=ft.Padding.symmetric(horizontal=12, vertical=0),
+                alignment=ft.Alignment.CENTER_LEFT,
+                ink=True,
+                content=ft.Row(
+                    controls=[self._platform_icon, self._platform_label, _plat_caret],
+                    spacing=SPACE_2,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+            )
+
+            _last_pos: list[tuple[float | None, float | None]] = [(None, None)]
+
+            def _capture_desktop_plat_pos(e) -> None:
+                pos = getattr(e, "global_position", None)
+                gx = getattr(pos, "x", None) if pos is not None else getattr(e, "global_x", None)
+                gy = getattr(pos, "y", None) if pos is not None else getattr(e, "global_y", None)
+                if gx is not None and gy is not None:
+                    _last_pos[0] = (float(gx), float(gy))
+
+            def _open_desktop_plat_menu(e) -> None:
+                _capture_desktop_plat_pos(e)
+                gx, gy = _last_pos[0]
+                show_context_menu(
+                    self._page_ref,
+                    [
+                        ContextMenuAction(
+                            p,
+                            icon=_PLATFORM_ICONS.get(p),
+                            on_click=lambda pp=p: self._set_search_platform(pp),
+                        )
+                        for p in PLATFORM_ORDER
+                    ],
+                    x=gx,
+                    y=gy,
+                    title=t("search.platform.label"),
+                )
+
+            _plat_btn_box.on_tap_down = _capture_desktop_plat_pos
+            _plat_btn_box.on_click = _open_desktop_plat_menu
+            self._platform_btn = _plat_btn_box
             controls_header = [
                 ft.Column(
                     controls=[
@@ -325,7 +387,7 @@ class SearchView(ft.Container):
                     tight=True,
                 ),
                 ft.Row(
-                    controls=[self._search_field, self._tabs, self._platform_dd],
+                    controls=[self._search_field, self._tabs, self._platform_btn],
                     spacing=SPACE_2,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
@@ -386,6 +448,9 @@ class SearchView(ft.Container):
         if getattr(self, "_platform_icon", None) is not None:
             self._platform_icon.value = _PLATFORM_ICONS.get(platform, PIcons.MUSIC_NOTE)
             safe_update(self._platform_icon)
+        if getattr(self, "_platform_label", None) is not None:
+            self._platform_label.value = platform
+            safe_update(self._platform_label)
         if getattr(self, "_platform_btn", None) is not None:
             self._platform_btn.tooltip = platform
         if str(self._search_field.value or "").strip():
