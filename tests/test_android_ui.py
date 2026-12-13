@@ -887,6 +887,42 @@ class TestBlock4PolishB10B3C5I2(unittest.TestCase):
         opts = app_step.build(ob)
         self.assertEqual(len(opts), 8)  # system + 7 temas
 
+    def test_audit_polish_detail_compact_home_connections_search_history_and_skeletons(self) -> None:
+        from core.library_models import PlaylistSummary
+        from ui.components.skeletons import SkeletonRow
+        from ui.views.download_recovery import build_history_row
+        from ui.views.playlist_detail_view import PlaylistDetailView
+        from ui.views.search_view import SearchView
+
+        # 1) PlaylistDetailView en compacto: buscador expandido sin overflow, botón ⋮ 40×40 y batch bar con wrap
+        summary = PlaylistSummary(platform="Spotify", id="p1", name="Mix", track_count=20)
+        compact_page = _fake_page(width=390, height=844)
+        detail = PlaylistDetailView(compact_page, summary, service=None, on_back=lambda: None, loader=lambda: [])
+        self.assertTrue(detail._search_field.expand)
+        self.assertEqual(detail._more_actions_btn.width, 40)
+        self.assertEqual(detail._more_actions_btn.height, 40)
+        self.assertTrue(detail._batch_bar.content.wrap)
+
+        # 2) SearchView: detalle de álbum/artista incluye portada y kicker de plataforma
+        sv = SearchView(compact_page, app_state=None, library_state=None, player_bar=None)
+        sv._show_detail("Discovery", [], platform="Spotify", cover="https://img/cov.jpg", item_id="alb1")
+        self.assertEqual(sv._detail_kicker.value, "SPOTIFY")
+        self.assertEqual(sv._detail_title.value, "Discovery")
+
+        # 3) build_history_row compacto no usa 3 columnas fijas
+        h_compact = build_history_row("/tmp/a.m4a", "Song.m4a", "M4A", 1024, 1700000000.0, on_play=lambda _p: None, compact=True)
+        self.assertEqual(len(h_compact.content.controls), 2)
+        h_desktop = build_history_row("/tmp/a.m4a", "Song.m4a", "M4A", 1024, 1700000000.0, on_play=lambda _p: None, compact=False)
+        self.assertEqual(len(h_desktop.content.controls), 5)
+
+        # 4) SkeletonRow coincide con orden Gestión ([chk, num, thumb, title, album, dur, status]) y oculta álbum con cola
+        sk = SkeletonRow(0, show_album=True)
+        self.assertIs(sk.content.controls[0], sk._chk)
+        self.assertEqual(sk._status.width, 64)
+        self.assertTrue(sk._album.visible)
+        sk.set_album_visible(False, update=False)
+        self.assertFalse(sk._album.visible)
+
 
 if __name__ == "__main__":
     unittest.main()

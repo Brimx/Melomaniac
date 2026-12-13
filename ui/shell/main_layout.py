@@ -912,6 +912,10 @@ class LayoutController:
                     album_hdr.update()
                 except Exception:
                     pass
+        for sk in getattr(ui, "_skeletons", ()):
+            setter = getattr(sk, "set_album_visible", None)
+            if callable(setter):
+                setter(show_album, update=update)
         lv = getattr(ui, "_list_view", None)
         if lv is None:
             return

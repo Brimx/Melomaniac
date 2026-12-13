@@ -590,15 +590,19 @@ class ConfigView(ft.Container):
         self._layout_host = ft.Container(expand=True)
         self._rebuild_shell_layout()
 
+        body_controls: list[ft.Control] = []
+        if not self._is_compact:
+            body_controls.extend([
+                header,
+                ft.Divider(height=1, color=BORDER_MUTED),
+            ])
+        body_controls.append(self._layout_host)
+
         return ft.Container(
             expand=True,
-            padding=ft.Padding.all(16),
+            padding=ft.Padding.all(12 if self._is_compact else 16),
             content=ft.Column(
-                controls=[
-                    header,
-                    ft.Divider(height=1, color=BORDER_MUTED),
-                    self._layout_host,
-                ],
+                controls=body_controls,
                 spacing=SPACE_3,
                 expand=True,
                 horizontal_alignment=ft.CrossAxisAlignment.STRETCH,

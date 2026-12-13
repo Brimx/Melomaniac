@@ -266,58 +266,90 @@ def build_history_row(
     mtime: float,
     *,
     on_play: Callable[[str], None],
+    compact: bool = False,
 ) -> ft.Container:
     """Fila del historial de descargas locales en disco."""
+    date_txt = datetime.fromtimestamp(mtime).strftime("%Y-%m-%d %H:%M")
+    play_btn = app_icon_button(
+        PIcons.PLAY,
+        size=16,
+        icon_color=ACCENT,
+        hover_color_icon=ACCENT,
+        tooltip=t("downloads.history.play_tooltip"),
+        on_click=lambda _e, p=path: on_play(p),
+        width=36 if compact else 28,
+        height=36 if compact else 28,
+    )
+    if compact:
+        row_controls: list[ft.Control] = [
+            play_btn,
+            ft.Column(
+                controls=[
+                    app_text(
+                        name,
+                        size=12,
+                        color=TEXT_PRIMARY,
+                        font_family=FONT_TEXT,
+                        max_lines=1,
+                        overflow=ft.TextOverflow.ELLIPSIS,
+                    ),
+                    app_text(
+                        f"{ext} · {fmt_size(size)} · {date_txt}",
+                        size=FS_META,
+                        color=TEXT_MUTED,
+                        font_family=mono_family("light"),
+                        max_lines=1,
+                        overflow=ft.TextOverflow.ELLIPSIS,
+                    ),
+                ],
+                spacing=2,
+                tight=True,
+                expand=True,
+            ),
+        ]
+    else:
+        row_controls = [
+            play_btn,
+            app_text(
+                name,
+                size=12,
+                color=TEXT_PRIMARY,
+                font_family=FONT_TEXT,
+                max_lines=1,
+                overflow=ft.TextOverflow.ELLIPSIS,
+                expand=True,
+            ),
+            ft.Container(
+                width=56,
+                content=app_text(
+                    ext, size=FS_META, color=TEXT_MUTED, font_family=mono_family("light")
+                ),
+            ),
+            ft.Container(
+                width=72,
+                content=app_text(
+                    fmt_size(size),
+                    size=FS_META,
+                    color=TEXT_MUTED,
+                    font_family=mono_family("light"),
+                ),
+            ),
+            ft.Container(
+                width=110,
+                content=app_text(
+                    date_txt,
+                    size=FS_META,
+                    color=TEXT_MUTED,
+                    font_family=mono_family("light"),
+                ),
+            ),
+        ]
     row = ft.Container(
         padding=ft.Padding.symmetric(horizontal=10, vertical=6),
         border=ft.Border.only(bottom=ft.BorderSide(1, BORDER_ROW)),
         content=ft.Row(
-            controls=[
-                app_icon_button(
-                    PIcons.PLAY,
-                    size=16,
-                    icon_color=ACCENT,
-                    hover_color_icon=ACCENT,
-                    tooltip=t("downloads.history.play_tooltip"),
-                    on_click=lambda _e, p=path: on_play(p),
-                    width=28,
-                    height=28,
-                ),
-                app_text(
-                    name,
-                    size=12,
-                    color=TEXT_PRIMARY,
-                    font_family=FONT_TEXT,
-                    max_lines=1,
-                    overflow=ft.TextOverflow.ELLIPSIS,
-                    expand=True,
-                ),
-                ft.Container(
-                    width=56,
-                    content=app_text(
-                        ext, size=FS_META, color=TEXT_MUTED, font_family=mono_family("light")
-                    ),
-                ),
-                ft.Container(
-                    width=72,
-                    content=app_text(
-                        fmt_size(size),
-                        size=FS_META,
-                        color=TEXT_MUTED,
-                        font_family=mono_family("light"),
-                    ),
-                ),
-                ft.Container(
-                    width=110,
-                    content=app_text(
-                        datetime.fromtimestamp(mtime).strftime("%Y-%m-%d %H:%M"),
-                        size=FS_META,
-                        color=TEXT_MUTED,
-                        font_family=mono_family("light"),
-                    ),
-                ),
-            ],
-            spacing=SPACE_3,
+            controls=row_controls,
+            spacing=SPACE_2 if compact else SPACE_3,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
     )

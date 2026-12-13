@@ -391,7 +391,7 @@ def _build_column_cells(
 class SkeletonRow(_BaseSkeletonRow):
     """Fila skeleton ASCII alineada a las 7 columnas de Gestión."""
 
-    def __init__(self, _index: int, *, reduced_motion: bool | None = None):
+    def __init__(self, _index: int, *, show_album: bool = True, reduced_motion: bool | None = None):
         (
             self._num,
             self._thumb,
@@ -401,16 +401,17 @@ class SkeletonRow(_BaseSkeletonRow):
             primary_cell,
             cells,
         ) = _build_column_cells(_index, thumb_sz=55, num_width=TRACK_POSITION_W)
+        self._album.visible = bool(show_album)
 
         tail_offset = cells[-1].offset + len(cells[-1].base) + 1
         status_cell = _AsciiCell("░", offset=tail_offset, size=FS_META, base_color=DECOR_LINE)
         chk_cell = _AsciiCell("[░]", offset=tail_offset + 2, size=FS_META, base_color=DECOR_LINE)
-        self._status = ft.Container(width=26, alignment=ft.Alignment.CENTER, content=status_cell.text)
+        self._status = ft.Container(width=64, alignment=ft.Alignment.CENTER, content=status_cell.text)
         self._chk = ft.Container(width=32, alignment=ft.Alignment.CENTER, content=chk_cell.text)
         cells.extend([status_cell, chk_cell])
 
         _row = ft.Row(
-            controls=[self._num, self._thumb, self._title, self._album, self._dur, self._status, self._chk],
+            controls=[self._chk, self._num, self._thumb, self._title, self._album, self._dur, self._status],
             spacing=SPACE_4,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         )
@@ -422,6 +423,18 @@ class SkeletonRow(_BaseSkeletonRow):
             ascii_cells=cells,
             reduced_motion=reduced_motion,
         )
+
+    def set_album_visible(self, visible: bool, *, update: bool = True) -> None:
+        """Sincroniza la columna Álbum con el estado del panel de cola (D26)."""
+        want = bool(visible)
+        if self._album.visible == want:
+            return
+        self._album.visible = want
+        if update:
+            try:
+                self._album.update()
+            except Exception:
+                pass
 
 
 class PreviewSkeletonRow(_BaseSkeletonRow):

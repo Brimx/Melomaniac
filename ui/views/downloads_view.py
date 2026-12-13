@@ -590,7 +590,17 @@ class DownloadsView(ft.Container):
         self._history_empty.visible = (not has_results) and (not has_history)
 
     def _history_row(self, path: str, name: str, ext: str, size: int, mtime: float) -> ft.Container:
-        return build_history_row(path, name, ext, size, mtime, on_play=self._play_path)
+        from ui.mobile import is_compact
+
+        return build_history_row(
+            path,
+            name,
+            ext,
+            size,
+            mtime,
+            on_play=self._play_path,
+            compact=is_compact(self._page_ref),
+        )
 
     # ── cola activa ────────────────────────────────────────────────────
 

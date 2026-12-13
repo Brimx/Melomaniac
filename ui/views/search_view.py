@@ -45,6 +45,7 @@ from ui.theme.fonts import FONT_HEADLINE, FONT_HEADLINE_BOLD, FONT_TEXT, mono_fa
 from ui.theme.icons import PIcons, app_icon, app_icon_button
 from ui.theme.tokens import (
     ACCENT,
+    ACTION_BTN_H,
     BG_INSET,
     BG_LIST,
     BG_PANEL,
@@ -165,17 +166,105 @@ class SearchView(ft.Container):
             ),
         )
 
-        # Detalle de álbum / artista
+        # Detalle de álbum / artista (cabecera visual con portada, plataforma y conteo)
+        from ui.mobile import is_compact as _is_compact_search
+
+        _compact_search = _is_compact_search(page)
+        self._detail_cover_size = 84 if _compact_search else 104
+        self._detail_cover_box = ft.Container(
+            width=self._detail_cover_size,
+            height=self._detail_cover_size,
+            border_radius=RADIUS_SM,
+            bgcolor=SKELETON_DARK,
+            border=ft.Border.all(1, BORDER_MUTED),
+            clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+            alignment=ft.Alignment.CENTER,
+            content=_search_thumb("", box=self._detail_cover_size, icon_size=28),
+        )
+        self._detail_kicker = kicker("")
         self._detail_title = ft.Text(
             "",
-            size=15,
+            size=16 if _compact_search else 18,
             color=TEXT_PRIMARY,
             font_family=FONT_HEADLINE_BOLD,
-            max_lines=1,
+            max_lines=2,
             overflow=ft.TextOverflow.ELLIPSIS,
-            expand=True,
         )
-        self._detail_lv = ft.ListView(expand=True, spacing=0)
+        self._detail_count = app_text(
+            "",
+            size=FS_META,
+            color=TEXT_MUTED,
+            font_family=mono_family("light"),
+        )
+        self._detail_lv = ft.ListView(item_extent=ITEM_H, cache_extent=ITEM_H * 8, expand=True, spacing=0)
+        detail_actions_row = ft.Row(
+            controls=[
+                _primary_btn(
+                    t("search.detail.play_all"),
+                    PIcons.PLAY,
+                    lambda _e: self._play_detail_all(),
+                    height=ACTION_BTN_H,
+                ),
+                _ghost_btn(
+                    t("search.detail.save_to_library"),
+                    PIcons.BOOKS,
+                    lambda _e: self._save_detail_to_library(),
+                    height=ACTION_BTN_H,
+                ),
+                _ghost_btn(
+                    t("search.detail.add_to_playlist"),
+                    PIcons.PLAYLIST,
+                    lambda _e: self._open_add_dialog(list(self._detail_tracks)),
+                    height=ACTION_BTN_H,
+                ),
+                _ghost_btn(
+                    t("search.detail.download"),
+                    PIcons.DOWNLOAD_SIMPLE,
+                    lambda _e: self._download_tracks(
+                        list(self._detail_tracks),
+                        self._detail_title_str,
+                        self._detail_platform,
+                    ),
+                    height=ACTION_BTN_H,
+                ),
+                _ghost_btn(
+                    t("search.detail.load_in_gestion"),
+                    PIcons.ARROWS_LEFT_RIGHT,
+                    lambda _e: self._send_to_gestion(
+                        list(self._detail_tracks),
+                        self._detail_title_str,
+                        self._detail_platform,
+                    ),
+                    height=ACTION_BTN_H,
+                ),
+            ],
+            spacing=SPACE_2,
+            run_spacing=SPACE_2,
+            wrap=True,
+        )
+        detail_header_card = ft.Container(
+            bgcolor=BG_SURFACE,
+            border=ft.Border.all(1, BORDER_MUTED),
+            border_radius=RADIUS_SM,
+            padding=ft.Padding.all(SPACE_3),
+            content=ft.Row(
+                controls=[
+                    self._detail_cover_box,
+                    ft.Column(
+                        controls=[
+                            self._detail_kicker,
+                            self._detail_title,
+                            self._detail_count,
+                        ],
+                        spacing=SPACE_1,
+                        expand=True,
+                        tight=True,
+                    ),
+                ],
+                spacing=SPACE_3,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+        )
         self._detail_box = ft.Container(
             expand=True,
             visible=False,
@@ -189,58 +278,21 @@ class SearchView(ft.Container):
                                 icon_color=TEXT_PRIMARY,
                                 tooltip=t("search.detail.back_tooltip"),
                                 on_click=lambda _e: self._close_detail(),
-                                width=32,
-                                height=32,
+                                width=40 if _compact_search else 32,
+                                height=40 if _compact_search else 32,
                             ),
-                            self._detail_title,
+                            app_text(
+                                t("search.detail.back_tooltip"),
+                                size=12,
+                                color=TEXT_MUTED,
+                                visible=not _compact_search,
+                            ),
                         ],
                         spacing=SPACE_2,
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
                     ),
-                    ft.Row(
-                        controls=[
-                            _primary_btn(
-                                t("search.detail.play_all"),
-                                PIcons.PLAY,
-                                lambda _e: self._play_detail_all(),
-                                height=34,
-                            ),
-                            _ghost_btn(
-                                t("search.detail.save_to_library"),
-                                PIcons.BOOKS,
-                                lambda _e: self._save_detail_to_library(),
-                                height=34,
-                            ),
-                            _ghost_btn(
-                                t("search.detail.add_to_playlist"),
-                                PIcons.PLAYLIST,
-                                lambda _e: self._open_add_dialog(list(self._detail_tracks)),
-                                height=34,
-                            ),
-                            _ghost_btn(
-                                t("search.detail.download"),
-                                PIcons.DOWNLOAD_SIMPLE,
-                                lambda _e: self._download_tracks(
-                                    list(self._detail_tracks),
-                                    self._detail_title_str,
-                                    self._detail_platform,
-                                ),
-                                height=34,
-                            ),
-                            _ghost_btn(
-                                t("search.detail.load_in_gestion"),
-                                PIcons.ARROWS_LEFT_RIGHT,
-                                lambda _e: self._send_to_gestion(
-                                    list(self._detail_tracks),
-                                    self._detail_title_str,
-                                    self._detail_platform,
-                                ),
-                                height=34,
-                            ),
-                        ],
-                        spacing=SPACE_2,
-                        wrap=True,
-                    ),
+                    detail_header_card,
+                    detail_actions_row,
                     ft.Divider(height=1, color=BORDER_MUTED),
                     self._detail_lv,
                 ],
@@ -629,23 +681,23 @@ class SearchView(ft.Container):
                 continue
 
             if kind == "albums":
-                action_btn = _ghost_btn(
-                    t("search.btn.view_album"),
-                    PIcons.DISC,
-                    lambda _e, aid=item_id, aname=name, p=platform, cov=img_url: spawn_task(
-                        self._open_album(p, aid, aname, cov)
-                    ),
-                    height=32,
+                on_open_row = lambda _e, aid=item_id, aname=name, p=platform, cov=img_url: spawn_task(
+                    self._open_album(p, aid, aname, cov)
                 )
+                row_tip = t("search.btn.view_album")
             else:
-                action_btn = _ghost_btn(
-                    t("search.btn.view_artist"),
-                    PIcons.MUSIC_NOTES,
-                    lambda _e, arid=item_id, arname=name, p=platform, cov=img_url: spawn_task(
-                        self._open_artist(p, arid, arname, cov)
-                    ),
-                    height=32,
+                on_open_row = lambda _e, arid=item_id, arname=name, p=platform, cov=img_url: spawn_task(
+                    self._open_artist(p, arid, arname, cov)
                 )
+                row_tip = t("search.btn.view_artist")
+
+            chevron = ft.Container(
+                width=32,
+                height=32,
+                alignment=ft.Alignment.CENTER,
+                tooltip=row_tip,
+                content=app_icon(PIcons.CARET_RIGHT, size=16, color=TEXT_MUTED),
+            )
 
             lv.controls.append(
                 ft.Container(
@@ -653,8 +705,10 @@ class SearchView(ft.Container):
                     bgcolor=BG_LIST,
                     border=ft.Border.only(bottom=ft.BorderSide(0.5, BORDER_ROW)),
                     padding=ft.Padding.symmetric(horizontal=12, vertical=8),
+                    ink=True,
+                    on_click=on_open_row,
                     content=ft.Row(
-                        controls=[thumb, info, action_btn],
+                        controls=[thumb, info, chevron],
                         spacing=SPACE_2,
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
                     ),
@@ -829,12 +883,15 @@ class SearchView(ft.Container):
         self._detail_platform = platform
         self._detail_cover = cover
         self._detail_id = item_id
-        self._detail_title.value = tn(
-            "search.detail.title_one",
-            "search.detail.title_other",
+        self._detail_kicker.value = str(platform or "").upper()
+        self._detail_title.value = title
+        self._detail_count.value = tn(
+            "playlist_detail.header.tracks_one",
+            "playlist_detail.header.tracks_other",
             len(tracks),
-            title=title,
         )
+        cov_src = cover or next((getattr(tr, "img_url", "") for tr in tracks if getattr(tr, "img_url", "")), "")
+        self._detail_cover_box.content = _search_thumb(cov_src, box=self._detail_cover_size, icon_size=28)
         self._detail_lv.controls = [
             self._build_song_result_row(tr, platform=platform, collection_index=index)
             for index, tr in enumerate(tracks)

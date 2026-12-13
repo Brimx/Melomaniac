@@ -122,7 +122,7 @@ class PlaylistDetailView(ft.Container):
         self._compact_view = is_compact(page)
 
         # header
-        cover_size = 140
+        cover_size = 108 if self._compact_view else 140
         cover_url = summary.cover_urls[0] if summary.cover_urls else ""
         cover_box = ft.Container(
             width=cover_size,
@@ -303,15 +303,19 @@ class PlaylistDetailView(ft.Container):
 
         self._on_remove_cb = on_remove
         self._more_actions_btn = ft.Container(
+            width=40,
+            height=40,
             bgcolor=BG_PANEL,
             border=ft.Border.all(1, BORDER_MUTED),
             border_radius=RADIUS_SHARP,
+            alignment=ft.Alignment.CENTER,
             content=build_context_menu_button(
                 self._detail_more_actions,
                 tooltip=t("playlist_detail.btn.more_options"),
                 width=38,
                 height=38,
                 icon_size=18,
+                compact_target=False,
             ),
         )
 
@@ -399,6 +403,19 @@ class PlaylistDetailView(ft.Container):
             height=30,
             on_click=lambda _e: self.set_selection_mode(False),
         )
+        batch_controls: list[ft.Control] = [
+            self._select_all_chk,
+            app_text(t("playlist_detail.batch.all"), size=11, color=TEXT_MUTED, font_family=FONT_HEADLINE),
+            self._selected_count_label,
+        ]
+        if not self._compact_view:
+            batch_controls.append(ft.Container(expand=True))
+        batch_controls.extend([
+            self._batch_play_btn,
+            self._batch_queue_btn,
+            self._batch_download_btn,
+            self._batch_cancel_btn,
+        ])
         self._batch_bar = ft.Container(
             visible=False,
             bgcolor=BG_SURFACE,
@@ -406,17 +423,10 @@ class PlaylistDetailView(ft.Container):
             border_radius=RADIUS_SHARP,
             padding=ft.Padding.symmetric(horizontal=12, vertical=6),
             content=ft.Row(
-                controls=[
-                    self._select_all_chk,
-                    app_text(t("playlist_detail.batch.all"), size=11, color=TEXT_MUTED, font_family=FONT_HEADLINE),
-                    self._selected_count_label,
-                    ft.Container(expand=True),
-                    self._batch_play_btn,
-                    self._batch_queue_btn,
-                    self._batch_download_btn,
-                    self._batch_cancel_btn,
-                ],
+                controls=batch_controls,
                 spacing=SPACE_2,
+                run_spacing=SPACE_1,
+                wrap=self._compact_view,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
         )
@@ -488,12 +498,14 @@ class PlaylistDetailView(ft.Container):
             value="",
             hint_text=t("playlist_detail.search.hint"),
             prefix_icon=PIcons.MAGNIFYING_GLASS,
-            width=240,
+            width=None if self._compact_view else 240,
             height=34,
             content_padding=ft.Padding.symmetric(horizontal=SPACE_2, vertical=0),
             clearable=True,
             on_change=self._on_search_change,
         )
+        if self._compact_view:
+            self._search_field.expand = True
 
         self._header_chk_spacer = ft.Container(width=32, visible=self._selection_mode)
         from ui.theme.tokens import MOBILE_TOUCH_TARGET
@@ -530,22 +542,31 @@ class PlaylistDetailView(ft.Container):
                         width=48,
                         alignment=ft.Alignment.CENTER,
                     ),
-                    ft.Container(width=32),
-                    ft.Container(width=_back_sz),
+                    ft.Container(width=28 if _compact_view else 32),
+                    ft.Container(width=28 if _compact_view else _back_sz),
                 ],
                 spacing=SPACE_2 if _compact_view else SPACE_4,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
         )
 
+        top_controls: list[ft.Control] = [
+            app_icon_button(
+                PIcons.ARROW_LEFT,
+                size=18 if _compact_view else 16,
+                icon_color=TEXT_MUTED,
+                tooltip=t("playlist_detail.btn.back"),
+                on_click=lambda e: on_back(),
+                width=_back_sz,
+                height=_back_sz,
+            ),
+        ]
+        if not _compact_view:
+            top_controls.append(app_text(t("playlist_detail.btn.back"), size=12, color=TEXT_MUTED))
+            top_controls.append(ft.Container(expand=True))
+        top_controls.extend([self._search_count, self._search_field])
         top_row = ft.Row(
-            controls=[
-                app_icon_button(PIcons.ARROW_LEFT, size=18 if _compact_view else 16, icon_color=TEXT_MUTED, on_click=lambda e: on_back(), width=_back_sz, height=_back_sz),
-                app_text(t("playlist_detail.btn.back"), size=12, color=TEXT_MUTED),
-                ft.Container(expand=True),
-                self._search_count,
-                self._search_field,
-            ],
+            controls=top_controls,
             spacing=SPACE_2,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         )

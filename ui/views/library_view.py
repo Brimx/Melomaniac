@@ -20,7 +20,7 @@ from ui.theme.fonts import FONT_HEADLINE, FONT_HEADLINE_BOLD, FONT_TEXT, mono_fa
 from ui.components.playlist_card import PlaylistCard
 from ui.views.playlist_detail_view import PlaylistDetailView
 from ui.theme.tokens import (
-    ACCENT, ACCENT_HALO, BG_HOVER, BG_LIST, BG_PANEL, BG_SURFACE,
+    ACCENT, ACCENT_HALO, ACTION_BTN_H, BG_HOVER, BG_LIST, BG_PANEL, BG_SURFACE,
     BORDER_CONTROL, BORDER_LIGHT, BORDER_MUTED, ERROR_COL, FS_META, FS_PAGE,
     MOTION_HOVER_MS, RADIUS_PILL, RADIUS_SHARP, RADIUS_SM, SPACE_0, SPACE_1,
     SPACE_2, SPACE_3, SPACE_5, SUCCESS, TEXT_MUTED, TEXT_PRIMARY,
@@ -157,16 +157,16 @@ class LibraryView(ft.Container):
         self._rebuild_platform_selector()
 
         self._status_text = app_text("", size=11, color=TEXT_MUTED, font_family=mono_family("regular"))
-        self._refresh_btn = _ghost_btn(t("library.btn.refresh"), PIcons.ARROWS_CLOCKWISE, lambda e: self._on_refresh(), width=128, height=34)
+        self._refresh_btn = _ghost_btn(t("library.btn.refresh"), PIcons.ARROWS_CLOCKWISE, lambda e: self._on_refresh(), width=128, height=ACTION_BTN_H)
         self._import_manifest_btn = _ghost_btn(
             t("library.btn.import_playlist"),
             PIcons.PLAYLIST,
             lambda e: self._open_import_dialog(),
-            height=34,
+            height=ACTION_BTN_H,
         )
         self._import_manifest_btn.visible = self._platform == LOCAL_LIBRARY_LABEL
         self._add_folder_btn = _ghost_btn(t("library.btn.add_folder"), PIcons.FOLDER_PLUS,
-                                          lambda e: self._page_ref.run_task(self._pick_folder), height=34)
+                                          lambda e: self._page_ref.run_task(self._pick_folder), height=ACTION_BTN_H)
         self._add_folder_btn.visible = self._platform == LOCAL_LIBRARY_LABEL
 
         # Barra 3.2: sub-pestañas Local (3.3), búsqueda, filtros acumulativos y orden 3 estados
@@ -220,7 +220,7 @@ class LibraryView(ft.Container):
             _sort_label(self._sort_mode),
             PIcons.SLIDERS_HORIZONTAL,
             lambda _e: self._cycle_sort_mode(),
-            height=34,
+            height=ACTION_BTN_H,
         )
         if compact:
             self._search_field.width = None
@@ -313,15 +313,17 @@ class LibraryView(ft.Container):
         )
 
         if compact:
+            self._status_row: ft.Row | None = ft.Row(
+                controls=[
+                    self._status_text,
+                ],
+                spacing=SPACE_2,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                visible=bool(self._status_text.value),
+            )
             header_row: ft.Control = ft.Column(
                 controls=[
-                    ft.Row(
-                        controls=[
-                            self._status_text,
-                        ],
-                        spacing=SPACE_2,
-                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                    ),
+                    self._status_row,
                     ft.Row(
                         controls=[
                             self._import_manifest_btn,
@@ -337,6 +339,7 @@ class LibraryView(ft.Container):
                 tight=True,
             )
         else:
+            self._status_row = None
             header_row = ft.Row(
                 controls=[
                     ft.Column(
@@ -1267,6 +1270,8 @@ class LibraryView(ft.Container):
         else:
             self._loading_bar.visible = False
             self._status_text.value = ""
+        if getattr(self, "_status_row", None) is not None:
+            self._status_row.visible = bool(str(self._status_text.value or "").strip())
 
         filtered = self._filter_and_sort_items(snap.items, is_local=False)
         self._result_count_text.value = tn(
@@ -1369,6 +1374,8 @@ class LibraryView(ft.Container):
                 tn("library.local_status.folders_one", "library.local_status.folders_other", len(folders))
             )
         self._status_text.value = " · ".join(status_parts) if status_parts else t("library.local_status.empty")
+        if getattr(self, "_status_row", None) is not None:
+            self._status_row.visible = bool(str(self._status_text.value or "").strip())
 
         self._empty_title.value = t("library.local_empty.title")
         self._empty_sub.value = t("library.local_empty.subtitle")

@@ -470,18 +470,19 @@ class HomeView(ft.Container):
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
         )
+        self._recents_header = _section_header(
+            "03",
+            t("home.section.recents"),
+            trailing=_ghost_btn(
+                t("home.btn.view_library"),
+                PIcons.ARROW_RIGHT,
+                lambda _: self._go(1),
+                height=30,
+            ),
+        )
         recents_sec = ft.Column(
             controls=[
-                _section_header(
-                    "04",
-                    t("home.section.recents"),
-                    trailing=_ghost_btn(
-                        t("home.btn.view_library"),
-                        PIcons.ARROW_RIGHT,
-                        lambda _: self._go(1),
-                        height=30,
-                    ),
-                ),
+                self._recents_header,
                 self._recents_empty_box,
                 self._recents_row,
             ],
@@ -533,9 +534,10 @@ class HomeView(ft.Container):
             if compact
             else ft.Row(controls=starter_cards, spacing=SPACE_4)
         )
+        self._starters_header = _section_header("04", t("home.section.starters"))
         starters_sec = ft.Column(
             controls=[
-                _section_header("05", t("home.section.starters")),
+                self._starters_header,
                 starters_grid,
             ],
             spacing=SPACE_3,
@@ -629,16 +631,18 @@ class HomeView(ft.Container):
 
         hero_tex = seigaiha_decoration(opacity=0.07)
         if compact:
+            # En compacto MobileShell ya muestra el título «Inicio» y la barra
+            # inferior expone Gestión/Biblioteca: ahorramos espacio vertical y
+            # evitamos duplicación para dejar «Continuar» sobre el pliegue.
+            raw_kicker = str(self._hero_kicker.value or "")
+            if "·" in raw_kicker:
+                self._hero_kicker.value = raw_kicker.split("·", 1)[0].strip()
             return ft.Container(
                 bgcolor=BG_PANEL,
                 image=hero_tex,
                 padding=ft.Padding.symmetric(horizontal=SPACE_4, vertical=SPACE_3),
                 border=ft.Border.only(bottom=ft.BorderSide(1.0, BORDER_LIGHT)),
-                content=ft.Column(
-                    controls=[left, actions],
-                    spacing=SPACE_3,
-                    tight=True,
-                ),
+                content=left,
             )
         return ft.Container(
             height=HOME_HERO_H,
@@ -887,6 +891,10 @@ class HomeView(ft.Container):
         for idx, (plat, icon_glyph, _short) in enumerate(_PLATFORM_META):
             ok = auth_ok.get(plat)
             hint = str(auth_hint.get(plat) or "").strip()
+            for sep in (" · ", " — ", " - "):
+                if hint.casefold().startswith((plat + sep).casefold()):
+                    hint = hint[len(plat) + len(sep) :].strip()
+                    break
             if ok is True:
                 chip = status_chip(t("home.connections.status.valid"), kind="ok", icon=PIcons.CHECK_CIRCLE)
                 sub = hint or t("home.connections.sub.active")
@@ -1006,9 +1014,17 @@ class HomeView(ft.Container):
         for entry in fav_tracks:
             cards.append(self._build_favorite_track_card(entry))
         self._favorites_row.controls = cards
-        self._favorites_sec.visible = bool(cards)
+        has_favs = bool(cards)
+        self._favorites_sec.visible = has_favs
+        try:
+            self._recents_header.content.controls[0].value = "04" if has_favs else "03"
+            self._starters_header.content.controls[0].value = "05" if has_favs else "04"
+        except Exception:
+            pass
         if update:
             safe_update(self._favorites_sec)
+            safe_update(self._recents_header)
+            safe_update(self._starters_header)
 
     def _build_favorite_track_card(self, entry: dict[str, Any]) -> ft.Container:
         cover_url = str(entry.get("img_url") or "")

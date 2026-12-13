@@ -196,7 +196,9 @@ class PlaylistManagerUI:
                     self._stop_skeleton_pulse()
                 except Exception:
                     pass
-                self._skeletons = [SkeletonRow(i) for i in range(new_cnt)]
+                album_hdr = getattr(self, "_album_col_header", None)
+                show_album = True if album_hdr is None else bool(album_hdr.visible)
+                self._skeletons = [SkeletonRow(i, show_album=show_album) for i in range(new_cnt)]
                 self._skeleton_view.controls = self._skeletons
                 # preview skeletons espejo (mismo cnt, sin Estado/Sel)
                 if hasattr(self, '_preview_skeleton_view'):
