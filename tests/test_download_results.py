@@ -170,6 +170,62 @@ class SearchCandidatesTest(unittest.TestCase):
         self.assertFalse(download_search._accept_result(
             plain, "Hotline Bling (Radio Edit)", 267, ["Drake"]))
 
+    def test_loose_best_entry_picks_official_video_over_reaction(self) -> None:
+        # Reproducir ≠ transferir: sin «Canción» estricta vale el vídeo oficial
+        # para escuchar ahora; la reacción con otro canal queda última.
+        track = Track(id="t", name="Hotline Bling", artist="Drake", album="",
+                      duration="", img_url="", platform="Spotify", duration_ms=267000)
+        entries = [
+            {"id": "react1", "title": "Hotline Bling REACTION", "channel": "Random Dude",
+             "duration": 600},
+            {"id": "offvid", "title": "Hotline Bling (Official Video)", "channel": "Drake",
+             "duration": 269},
+        ]
+        best = download_search._loose_best_entry(track, entries)
+        self.assertIsNotNone(best)
+        self.assertEqual(best["id"], "offvid")
+        self.assertIsNone(download_search._loose_best_entry(
+            track, [{"id": "live1", "title": "Hotline Bling live stream", "channel": "Drake",
+                     "duration": 3600, "is_live": True}],
+        ))
+
+    def test_loose_resolve_skips_strict_acceptance(self) -> None:
+        class _FakeYDL:
+            def __init__(self, opts):
+                self.cookiejar = None
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def extract_info(self, url, download=True):
+                return {
+                    "url": "https://cdn.example/x.m4a", "ext": "m4a", "duration": 269,
+                    "title": "Hotline Bling (Official Video)", "artists": ["Someone Else"],
+                }
+
+        track = Track(id="t", name="Hotline Bling", artist="Drake", album="",
+                      duration="", img_url="", platform="Spotify", duration_ms=267000,
+                      is_explicit=True)
+        url = "https://www.youtube.com/watch?v=abc12345678"
+        with (
+            mock.patch("engine.download_search.yt_dlp.YoutubeDL", _FakeYDL),
+            mock.patch("engine.download_search._verify_stream_url", return_value=True),
+            mock.patch("engine.download_search._ensure_android_tls", return_value=None),
+        ):
+            strict, _err, hard = download_search._resolve_watch_url(
+                url, track, is_direct=False, timeout_s=10, jar=None,
+            )
+            loose, _err2, _hard2 = download_search._resolve_watch_url(
+                url, track, is_direct=False, timeout_s=10, jar=None, loose=True,
+            )
+        self.assertIsNone(strict)
+        self.assertTrue(hard)
+        self.assertIsNotNone(loose)
+        self.assertEqual(loose["url"], "https://cdn.example/x.m4a")
+
     def test_wide_retry_recovers_candidate_when_first_pass_empty(self) -> None:
         track = Track(id="t", name="Song", artist="Band", album="", duration="",
                       img_url="", platform="", duration_ms=200000)
@@ -964,6 +1020,7 @@ class Ola4AudioAndSettingsTest(unittest.TestCase):
             mock.patch("engine.download_search._requires_ffmpeg_remux", return_value=True),
             mock.patch("engine.download_search.yt_dlp.YoutubeDL", _VideoThenAudioYDL),
             mock.patch("engine.download_search._load_cookie_jar", return_value=None),
+            mock.patch("engine.download_search._direct_innertube_audio_url", return_value=None),
             mock.patch("engine.download_search._verify_stream_url", return_value=True),
             self.assertLogs("engine.download_search", level="WARNING") as logs,
         ):
@@ -999,6 +1056,7 @@ class Ola4AudioAndSettingsTest(unittest.TestCase):
             mock.patch("engine.download_search._requires_ffmpeg_remux", return_value=True),
             mock.patch("engine.download_search.yt_dlp.YoutubeDL", _VideoOnlyYDL),
             mock.patch("engine.download_search._load_cookie_jar", return_value=None),
+            mock.patch("engine.download_search._direct_innertube_audio_url", return_value=None),
             mock.patch("engine.download_search._verify_stream_url", return_value=True),
             self.assertLogs("engine.download_search", level="WARNING"),
         ):
@@ -1013,6 +1071,7 @@ class Ola4AudioAndSettingsTest(unittest.TestCase):
             mock.patch("engine.download_search._requires_ffmpeg_remux", return_value=True),
             mock.patch("engine.download_search.yt_dlp.YoutubeDL", _VideoOnlyYDL),
             mock.patch("engine.download_search._load_cookie_jar", return_value=None),
+            mock.patch("engine.download_search._direct_innertube_audio_url", return_value=None),
             mock.patch("engine.download_search._verify_stream_url", return_value=True),
             mock.patch("engine.download_search._remux_audio_only", return_value=""),
             self.assertLogs("engine.download_search", level="WARNING"),
@@ -1029,6 +1088,7 @@ class Ola4AudioAndSettingsTest(unittest.TestCase):
             mock.patch("engine.download_search._requires_ffmpeg_remux", return_value=False),
             mock.patch("engine.download_search.yt_dlp.YoutubeDL", _VideoOnlyYDL),
             mock.patch("engine.download_search._load_cookie_jar", return_value=None),
+            mock.patch("engine.download_search._direct_innertube_audio_url", return_value=None),
             mock.patch("engine.download_search._verify_stream_url", return_value=True),
         ):
             res_win = download_search.resolve_stream_info(tr, force_refresh=True)
@@ -1207,6 +1267,43 @@ class Ola4AudioAndSettingsTest(unittest.TestCase):
             self.assertTrue(linux_cached)
             self.assertTrue(download_search._is_dash_mp4_file(Path(linux_cached)))
             self.assertEqual(len(ffmpeg_calls), 0)
+
+
+class DirectInnertubeTest(unittest.TestCase):
+    def test_pick_prefers_plain_mp4_over_higher_bitrate_webm(self) -> None:
+        data = {"playabilityStatus": {"status": "OK"}, "streamingData": {"adaptiveFormats": [
+            {"url": "https://cdn.example/hi.webm", "mimeType": 'audio/webm; codecs="opus"', "bitrate": 160000},
+            {"url": "https://cdn.example/lo.m4a", "mimeType": 'audio/mp4; codecs="mp4a.40.2"', "bitrate": 128000},
+            {"url": "https://cdn.example/ciphered.m4a", "mimeType": 'audio/mp4; codecs="mp4a.40.2"',
+             "bitrate": 256000, "signatureCipher": "s=abc"},
+        ]}}
+        picked = download_search._pick_innertube_audio(data)
+        self.assertIsNotNone(picked)
+        self.assertEqual(picked["url"], "https://cdn.example/lo.m4a")
+        self.assertEqual(picked["ext"], "m4a")
+
+    def test_resolve_tries_direct_innertube_before_ytdlp(self) -> None:
+        class _ExplodingYDL:
+            def __init__(self, opts):
+                raise AssertionError("yt-dlp no debía invocarse")
+
+        track = Track(id="t", name="Song", artist="Band", album="", duration="",
+                      img_url="", platform="Spotify", duration_ms=200000)
+        direct = {
+            "url": "https://cdn.example/direct.m4a", "ext": "m4a", "acodec": "mp4a.40.2",
+            "abr": 128, "title": "Song", "author": "Band", "duration_s": 200,
+        }
+        with (
+            mock.patch.object(download_search, "_direct_innertube_audio_url", return_value=direct),
+            mock.patch("engine.download_search.yt_dlp.YoutubeDL", _ExplodingYDL),
+        ):
+            payload, err, hard = download_search._resolve_watch_url(
+                "https://www.youtube.com/watch?v=abc12345678", track,
+                is_direct=True, timeout_s=10, jar=None,
+            )
+        self.assertIsNotNone(payload)
+        self.assertEqual(payload["url"], "https://cdn.example/direct.m4a")
+        self.assertFalse(hard)
 
 
 class StreamStrategyOrderTest(unittest.TestCase):

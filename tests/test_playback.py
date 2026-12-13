@@ -265,10 +265,15 @@ class TestPlayerBarEnsureAudio(unittest.TestCase):
         with download_search._STREAM_CACHE_LOCK:
             download_search._STREAM_STRATEGY_WINNER.clear()
             download_search._STREAM_CACHE.clear()
+        self._direct_patch = patch.object(
+            download_search, "_direct_innertube_audio_url", return_value=None,
+        )
+        self._direct_patch.start()
 
     def tearDown(self) -> None:
         from services import settings_store
 
+        self._direct_patch.stop()
         self._p2.stop()
         self._p1.stop()
         settings_store._CACHE = None
@@ -641,10 +646,15 @@ class TestPlayerBarLifecycleAndEdgeCases(unittest.IsolatedAsyncioTestCase):
         with download_search._STREAM_CACHE_LOCK:
             download_search._STREAM_STRATEGY_WINNER.clear()
             download_search._STREAM_CACHE.clear()
+        self._direct_patch = patch.object(
+            download_search, "_direct_innertube_audio_url", return_value=None,
+        )
+        self._direct_patch.start()
 
     def tearDown(self) -> None:
         from services import settings_store
 
+        self._direct_patch.stop()
         self._p2.stop()
         self._p1.stop()
         settings_store._CACHE = None

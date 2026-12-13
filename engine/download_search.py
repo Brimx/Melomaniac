@@ -1030,9 +1030,163 @@ def _remember_stream_strategy(jar: Any, index: int) -> None:
         _STREAM_STRATEGY_WINNER[context] = index
 
 
+# --- Ruta directa Innertube (solo reproducción) -------------------------------
+# Un POST a ``youtubei/v1/player`` con cliente de TV/VR devuelve formatos de
+# audio con URL directa, sin el ``extract_info`` completo de yt-dlp (varias
+# peticiones + desafíos JS). yt-dlp queda de respaldo. El visitorData se
+# cachea 25 min.
+_INNERTUBE_VISITOR_TTL_S: float = 25 * 60.0
+_INNERTUBE_VISITOR_CACHE: dict[str, Any] = {"ts": 0.0, "value": ""}
+_INNERTUBE_LOCK = threading.Lock()
+_INNERTUBE_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+_INNERTUBE_CLIENTS: tuple[tuple[str, dict[str, Any], str, bool], ...] = (
+    ("VISIONOS", {
+        "clientName": "VISIONOS", "clientVersion": "1.02",
+        "deviceMake": "Apple", "deviceModel": "RealityDevice17,1",
+        "osName": "visionOS", "osVersion": "26.5.23O471",
+    }, "101", False),
+    ("ANDROID_VR", {
+        "clientName": "ANDROID_VR", "clientVersion": "1.61.48",
+        "deviceMake": "Oculus", "deviceModel": "Quest 3",
+        "androidSdkVersion": 32, "osName": "Android", "osVersion": "12L",
+    }, "28", False),
+    ("TVHTML5_SIMPLY_EMBEDDED_PLAYER", {
+        "clientName": "TVHTML5_SIMPLY_EMBEDDED_PLAYER", "clientVersion": "2.0",
+    }, "85", True),
+)
+
+
+def _innertube_visitor_data(client: httpx.Client) -> str:
+    with _INNERTUBE_LOCK:
+        cached = str(_INNERTUBE_VISITOR_CACHE["value"] or "")
+        if cached and time.time() - float(_INNERTUBE_VISITOR_CACHE["ts"]) < _INNERTUBE_VISITOR_TTL_S:
+            return cached
+    value = ""
+    try:
+        resp = client.get(
+            "https://www.youtube.com/watch?bpctr=9999999999&has_verified=1&v=dQw4w9WgXcQ",
+            headers={"User-Agent": _INNERTUBE_UA, "Accept-Language": "en-US,en;q=0.9"},
+            timeout=5.0,
+        )
+        match = re.search(r'"visitorData"\s*:\s*"([^"]{80,})"', resp.text or "")
+        if match:
+            value = match.group(1)
+    except Exception:
+        value = ""
+    if value:
+        with _INNERTUBE_LOCK:
+            _INNERTUBE_VISITOR_CACHE["ts"] = time.time()
+            _INNERTUBE_VISITOR_CACHE["value"] = value
+    return value
+
+
+def _pick_innertube_audio(data: dict[str, Any]) -> dict[str, Any] | None:
+    """Elige el mejor audio con URL directa (sin ``signatureCipher``) de la respuesta del player."""
+    status = str((data.get("playabilityStatus") or {}).get("status") or "")
+    if status and status != "OK":
+        return None
+    streaming = data.get("streamingData") or {}
+    formats = list(streaming.get("adaptiveFormats") or []) + list(streaming.get("formats") or [])
+    audios = [
+        f for f in formats
+        if f.get("url") and not f.get("signatureCipher") and not f.get("cipher")
+        and str(f.get("mimeType") or "").startswith("audio/")
+    ]
+    if not audios:
+        return None
+    mp4 = [f for f in audios if "mp4" in str(f.get("mimeType") or "")]
+    pool = mp4 or audios
+    chosen = max(pool, key=lambda f: int(f.get("bitrate") or 0))
+    mime = str(chosen.get("mimeType") or "")
+    codec = mime.split("codecs=")[-1].strip().strip('"') if "codecs=" in mime else ""
+    return {
+        "url": str(chosen["url"]),
+        "ext": "m4a" if "mp4" in mime else "webm" if "webm" in mime else "opus",
+        "acodec": codec or ("mp4a.40.2" if "mp4" in mime else "opus"),
+        "abr": int(round(int(chosen.get("bitrate") or 0) / 1000)) or None,
+    }
+
+
+def _direct_innertube_audio_url(video_id: str, timeout_s: float) -> dict[str, Any] | None:
+    """URL de audio directa vía Innertube para ``video_id``; ``None`` si ningún cliente la da."""
+    request_timeout = max(2.0, min(6.0, float(timeout_s or 6)))
+    try:
+        with httpx.Client(timeout=request_timeout, follow_redirects=True) as client:
+            visitor = _innertube_visitor_data(client)
+            for _name, base_payload, client_id, embedded in _INNERTUBE_CLIENTS:
+                payload = dict(base_payload)
+                payload["hl"] = "en"
+                payload["gl"] = "US"
+                if visitor:
+                    payload["visitorData"] = visitor
+                context: dict[str, Any] = {"client": payload}
+                if embedded:
+                    context["thirdParty"] = {"embedUrl": "https://www.youtube.com/"}
+                headers = {
+                    "Content-Type": "application/json",
+                    "User-Agent": _INNERTUBE_UA,
+                    "X-Goog-Api-Format-Version": "2",
+                    "X-YouTube-Client-Name": client_id,
+                    "X-YouTube-Client-Version": payload["clientVersion"],
+                }
+                if visitor:
+                    headers["X-Goog-Visitor-Id"] = visitor
+                try:
+                    resp = client.post(
+                        "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
+                        json={
+                            "videoId": video_id, "context": context,
+                            "contentCheckOk": True, "racyCheckOk": True,
+                        },
+                        headers=headers,
+                    )
+                    if resp.status_code != 200:
+                        continue
+                    data = resp.json()
+                except Exception:
+                    continue
+                picked = _pick_innertube_audio(data)
+                if not picked:
+                    continue
+                if not _verify_stream_url(picked["url"]):
+                    continue
+                details = data.get("videoDetails") or {}
+                picked.update({
+                    "title": str(details.get("title") or ""),
+                    "author": str(details.get("author") or ""),
+                    "duration_s": int(details.get("lengthSeconds") or 0),
+                })
+                return picked
+    except Exception:
+        return None
+    return None
+
+
 def _requires_ffmpeg_remux() -> bool:
     """True en Linux, donde GStreamer abre una ventana de vídeo con contenedores mixtos (itag 18)."""
     return sys.platform.startswith("linux")
+
+
+def _loose_best_entry(track: Any, entries: list[dict[str, Any]], *, min_score: float = 70.0) -> dict[str, Any] | None:
+    """Mejor entrada para *reproducir* sin candidatas estrictas (solo streaming).
+
+    Reproducir no es transferir: para escuchar ahora basta la mejor versión
+    disponible (vídeo oficial, lyric del canal correcto), sin exigir
+    título/artista/duración de descarga. Se filtra en directo/duración anómala
+    y se exige un score mínimo para no sonar cualquier cosa. Descarga y
+    transferencia siguen usando el filtro estricto de ``search_candidates``.
+    """
+    usable = [
+        e for e in entries
+        if str(e.get("id") or "") and not _reject_live(e)
+    ]
+    if not usable:
+        return None
+    best = max(usable, key=lambda e: _score_entry(track, e))
+    return best if _score_entry(track, best) >= min_score else None
 
 
 def _resolve_watch_url(
@@ -1043,6 +1197,7 @@ def _resolve_watch_url(
     timeout_s: int,
     jar: Any,
     is_ytmusic_song: bool = False,
+    loose: bool = False,
 ) -> tuple[dict[str, Any] | None, str, bool]:
     """Intenta resolver un ``watch_url`` probando clientes y sin cookies primero."""
     last_error = ""
@@ -1051,6 +1206,38 @@ def _resolve_watch_url(
     needs_remux = _requires_ffmpeg_remux()
     allow_video = has_ffmpeg or not needs_remux
     fmt_selector = YTDLP_STREAM_FORMAT_SELECTOR if allow_video else _AUDIO_ONLY_STREAM_FORMAT_SELECTOR
+
+    # Ruta directa primero (reproducción): un POST Innertube suele dar la URL
+    # en ~0,3 s frente a los ``extract_info`` en cascada de yt-dlp. Solo se
+    # salta la validación estricta para directos, «Canciones» del catálogo y
+    # el respaldo laxo; el resto valida con los datos del player y, si no
+    # pasa, cae a las estrategias de yt-dlp de abajo.
+    vid_match = re.search(r"[?&]v=([\w-]{11})", watch_url)
+    if vid_match:
+        direct = _direct_innertube_audio_url(vid_match.group(1), timeout_s)
+        if direct:
+            direct_ok = is_direct or loose or is_ytmusic_song
+            if not direct_ok:
+                direct_ok = _accept_result(
+                    track,
+                    direct["title"],
+                    direct["duration_s"],
+                    [direct["author"]] if direct["author"] else None,
+                    is_ytmusic_song=False,
+                ) and not _reject_live({"duration": direct["duration_s"]})
+            if direct_ok:
+                return {
+                    "url": direct["url"],
+                    "ext": direct["ext"],
+                    "acodec": direct["acodec"],
+                    "abr": direct["abr"],
+                    "asr": None,
+                    "duration_ms": direct["duration_s"] * 1000
+                    or int(getattr(track, "duration_ms", 0) or 0),
+                    "webpage_url": watch_url,
+                    "error": "",
+                }, "", False
+
     for strategy_idx, clients, cookie_jar in _ordered_stream_strategies(jar):
         opts: dict[str, Any] = {
             "quiet": True,
@@ -1075,7 +1262,7 @@ def _resolve_watch_url(
             continue
         if _reject_live(info):
             return None, "Directo o vídeo demasiado largo descartado", True
-        if not is_direct:
+        if not is_direct and not loose:
             cand_title = str(info.get("title") or getattr(track, "name", "") or "")
             edition = _explicit_edition(cand_title, info.get("isExplicit"))
             requested = _track_edition(track)
@@ -1246,19 +1433,30 @@ def resolve_stream_info(
     try:
         targets: list[tuple[str, bool, bool]] = []
         retry_with_ytdlp = False
+        loose_url = ""
         if vid:
             targets.append((f"https://www.youtube.com/watch?v={vid}", True, False))
         else:
             search = search_candidates(track, timeout_s=timeout_s)
             candidates = search.get("candidates") or []
             if not candidates:
-                return {"url": "", "error": search.get("error") or "Sin resultados en YouTube"}
-            targets = [
-                (str(c.get("url") or ""), False, bool(c.get("is_ytmusic_song")))
-                for c in candidates
-                if c.get("url")
-            ]
-            retry_with_ytdlp = any(c.get("is_ytmusic_song") for c in candidates)
+                # Reproducir ≠ transferir: sin versión estricta, se acepta la
+                # mejor disponible para escuchar ahora (vídeo oficial/lyric).
+                wide_entries, _wide_err = _search_entries(
+                    track, timeout_s, prefer_ytmusic=False, result_count=15,
+                )
+                best = _loose_best_entry(track, wide_entries)
+                if best is None:
+                    return {"url": "", "error": search.get("error") or "Sin resultados en YouTube"}
+                loose_url = f"https://www.youtube.com/watch?v={best['id']}"
+                targets = [(loose_url, False, False)]
+            else:
+                targets = [
+                    (str(c.get("url") or ""), False, bool(c.get("is_ytmusic_song")))
+                    for c in candidates
+                    if c.get("url")
+                ]
+                retry_with_ytdlp = any(c.get("is_ytmusic_song") for c in candidates)
         if not targets:
             return {"url": "", "error": "URL de reproducción no disponible"}
 
@@ -1275,6 +1473,7 @@ def resolve_stream_info(
                     timeout_s=timeout_s,
                     jar=jar,
                     is_ytmusic_song=cand_is_song,
+                    loose=watch_url == loose_url,
                 )
                 if payload is not None:
                     _put_cached_stream(cache_key, payload)
