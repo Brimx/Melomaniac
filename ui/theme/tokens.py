@@ -167,6 +167,7 @@ MOBILE_MINI_PLAYER_H    = 60
 MOBILE_MINI_THUMB_SZ    = 42
 MOBILE_MINI_PROGRESS_H  = 2
 MOBILE_TOUCH_TARGET     = 48
+ACTION_BTN_H            = 36  # Alto único para filas de acciones y botones de diálogo en PC
 MOBILE_ACTION_BAR_H     = 56
 MOBILE_DIALOG_MARGIN    = 32
 MOBILE_BASE_UI_SCALE    = 0.85  # 100 % en móvil/Android equivale al 85 % del layout desktop

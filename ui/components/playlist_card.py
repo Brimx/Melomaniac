@@ -92,6 +92,7 @@ class PlaylistCard(ft.Container):
         on_add_to_queue: Optional[Callable[[PlaylistSummary], Any]] = None,
         on_download: Optional[Callable[[PlaylistSummary], Any]] = None,
         on_open_external: Optional[Callable[[PlaylistSummary], Any]] = None,
+        on_add_songs: Optional[Callable[[PlaylistSummary], Any]] = None,
         on_remove: Optional[Callable[[PlaylistSummary], Any]] = None,
         on_toggle_favorite: Optional[Callable[[PlaylistSummary], Any]] = None,
         is_favorite: bool = False,
@@ -105,6 +106,7 @@ class PlaylistCard(ft.Container):
         self._on_add_to_queue = on_add_to_queue
         self._on_download = on_download
         self._on_open_external = on_open_external
+        self._on_add_songs = on_add_songs
         self._on_remove = on_remove
         self._on_toggle_favorite = on_toggle_favorite
         self._is_favorite = bool(is_favorite)
@@ -285,6 +287,14 @@ class PlaylistCard(ft.Container):
                     t("components.playlist_card.action_open_external"),
                     icon=PIcons.ARROW_SQUARE_OUT,
                     on_click=_open_ext,
+                )
+            )
+        if self._on_add_songs is not None:
+            actions.append(
+                ContextMenuAction(
+                    t("components.playlist_card.action_add_songs"),
+                    icon=PIcons.PLUS,
+                    on_click=lambda: self._on_add_songs(summary),
                 )
             )
         if self._on_remove is not None:

@@ -288,6 +288,14 @@ class PlaylistDetailView(ft.Container):
                 self._export_audio_btn,
                 self._select_mode_btn,
             ]
+            if on_remove is not None:
+                right_actions.append(
+                    _header_icon_btn(
+                        PIcons.TRASH,
+                        t("library.delete.confirm_title"),
+                        lambda _e: on_remove(),
+                    )
+                )
 
         left_actions = ft.Row(
             controls=[self._play_all_btn, self._shuffle_btn],

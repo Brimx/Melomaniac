@@ -472,6 +472,20 @@ def _build_now_playing_section(bar) -> tuple[ft.Stack, ft.Container]:
         height=track_action_size,
         visible=False,
     )
+    from ui.components.context_menu import build_context_menu_button
+
+    bar._track_menu_btn = build_context_menu_button(
+        bar.build_active_track_actions,
+        icon=PIcons.DOTS_THREE_VERTICAL,
+        icon_size=16,
+        icon_color=TEXT_MUTED,
+        width=track_action_size,
+        height=track_action_size,
+        compact_target=False,
+        tooltip=t("components.context_menu.more_options"),
+        get_page=lambda: bar._page_ref,
+    )
+    bar._track_menu_btn.visible = False
 
     # [badge formato inline junto al artista]
     bar._badge_txt = app_text(
@@ -516,6 +530,7 @@ def _build_now_playing_section(bar) -> tuple[ft.Stack, ft.Container]:
             tight=True,
         ),
     )
+    bar._meta_col = meta_col
 
     return bar._thumb_wrap, meta_col
 
@@ -1098,7 +1113,7 @@ def _assemble_bar_row(
     # ancho de la ventana y el centro (CAVA + progreso) crece con expand.
     bar._center_host.expand = 4
     left_row = ft.Row(
-        controls=[thumb_wrap, meta_col, bar._fav_btn, bar._metadata_btn],
+        controls=[thumb_wrap, meta_col, bar._fav_btn, bar._metadata_btn, bar._track_menu_btn],
         spacing=SPACE_1,
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
         tight=True,

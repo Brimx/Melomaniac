@@ -2525,6 +2525,26 @@ class NowPlayingScene(ft.Container):
                 t("player.radio.on" if self.player_bar.autoplay else "player.radio.off"),
                 self.player_bar.toggle_autoplay,
             ))
+        if callable(getattr(self.player_bar, "_on_add_to_playlist", None)):
+            opts.append(_opt(
+                PIcons.PLAYLIST,
+                t("search.detail.add_to_playlist"),
+                lambda: self.player_bar._on_add_to_playlist(tr),
+            ))
+        if not is_local and getattr(self.player_bar, "_app_state", None) is not None:
+            opts.append(_opt(
+                PIcons.DOWNLOAD_SIMPLE,
+                t("playlist_detail.menu.download_track"),
+                self.player_bar.download_active_track,
+            ))
+        if getattr(tr, "source_url", ""):
+            from ui.components.widgets import open_external
+
+            opts.append(_opt(
+                PIcons.ARROW_SQUARE_OUT,
+                t("playlist_detail.menu.open_origin"),
+                lambda url=tr.source_url: open_external(self._page_ref, url),
+            ))
         if is_local:
             opts.append(_opt(PIcons.PENCIL_SIMPLE, "Editar metadatos", self._on_edit_meta_click))
         def _cleanup_sheet() -> None:

@@ -271,8 +271,17 @@ class MobileManageView(ft.Column):
             size=20,
             tooltip="Más acciones",
             on_click=lambda _e: self.open_actions_sheet(),
+            width=MOBILE_TOUCH_TARGET - 2,
+            height=MOBILE_TOUCH_TARGET - 2,
+        )
+        self._btn_more_wrap = ft.Container(
             width=MOBILE_TOUCH_TARGET,
             height=MOBILE_TOUCH_TARGET,
+            alignment=ft.Alignment.CENTER,
+            bgcolor=BG_SURFACE,
+            border=ft.Border.all(1, BORDER_MUTED),
+            border_radius=RADIUS_SHARP,
+            content=self._btn_more,
         )
         self._action_bar = ft.Container(
             height=MOBILE_ACTION_BAR_H + SPACE_2,
@@ -282,12 +291,7 @@ class MobileManageView(ft.Column):
             content=ft.Row(
                 controls=[
                     self._btn_transfer,
-                    ft.Container(
-                        bgcolor=BG_SURFACE,
-                        border=ft.Border.all(1, BORDER_MUTED),
-                        border_radius=RADIUS_SHARP,
-                        content=self._btn_more,
-                    ),
+                    self._btn_more_wrap,
                 ],
                 spacing=SPACE_2,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -306,21 +310,174 @@ class MobileManageView(ft.Column):
         self.sync_from_state()
 
     def open_source_dest_sheet(self) -> None:
-        """Abre el BottomSheet «Fuente y destino» reutilizando ``ui._sidebar``."""
-        from ui.components.widgets import haptic
+        """Abre el BottomSheet compacto «Fuente y destino» (sin redundancias con Gestión)."""
+        import asyncio
+        from core.config import EXPORT_DEST_LABEL
+        from core.state import AppState
+        from ui.components.widgets import (
+            app_text_field,
+            haptic,
+            organize_dropdown,
+            sheet_drag_handle,
+            wrap_swipe_down_dismiss,
+        )
 
         haptic(self._page_ref, "light")
-        sidebar = getattr(self._ui, "_sidebar", None)
-        if sidebar is None:
-            return
-        # Quitar restricción de ancho fijo del sidebar sin usar expand dentro de Column scrollable.
-        try:
-            sidebar.width = None
-            sidebar.expand = None
-        except Exception:
-            pass
+        ui = self._ui
+        s = ui.state
+        page = self._page_ref
 
-        from ui.components.widgets import sheet_drag_handle, wrap_swipe_down_dismiss
+        def _spawn(coro) -> None:
+            if page is not None and hasattr(page, "run_task") and asyncio.iscoroutinefunction(coro):
+                page.run_task(coro)
+                return
+            try:
+                asyncio.get_running_loop().create_task(coro() if callable(coro) else coro)
+            except RuntimeError:
+                pass
+
+        def _src_label(key: str) -> str:
+            if key == "Archivo Local":
+                return t("manage.source.local_file")
+            if key == "Pegar Texto":
+                return t("manage.source.paste_text")
+            return key
+
+        def _dst_label(key: str) -> str:
+            return t("manage.dest.local_export") if key == EXPORT_DEST_LABEL else key
+
+        def _field_label(text: str) -> ft.Text:
+            return app_text(text, size=FS_META, color=TEXT_MUTED, font_family=FONT_HEADLINE_BOLD)
+
+        cur_src = getattr(s, "source", "") or AppState.SOURCE_OPTIONS[0]
+        cur_dst = getattr(s, "destination", "") or AppState.PLATFORMS[0]
+
+        src_opts = [(p, _src_label(p)) for p in AppState.SOURCE_OPTIONS]
+        dst_opts = [(p, _dst_label(p)) for p in (*AppState.PLATFORMS, EXPORT_DEST_LABEL)]
+
+        quick_load_box = ft.Column(controls=[], spacing=SPACE_2, tight=True)
+        url_field = app_text_field(
+            value=str(getattr(getattr(ui, "_id_field", None), "value", "") or ""),
+            hint_text="pl.xxxx  /  PLxxxx  /  URL",
+            prefix_icon=PIcons.LINK,
+            clearable=True,
+            expand=True,
+        )
+
+        def _trigger_url_load(_e=None) -> None:
+            raw = str(url_field.value or "").strip()
+            if not raw:
+                return
+            id_field = getattr(ui, "_id_field", None)
+            if id_field is not None:
+                id_field.value = raw
+            self.close_source_dest_sheet()
+            if hasattr(ui, "_on_load"):
+                res = ui._on_load(None)
+                if asyncio.iscoroutine(res):
+                    _spawn(res)
+
+        url_field.on_submit = _trigger_url_load
+
+        def _rebuild_quick_load(src_val: str) -> None:
+            quick_load_box.controls.clear()
+            if src_val == "Archivo Local":
+                btn = _primary_btn(
+                    t("manage.source.local_file"),
+                    PIcons.FOLDER_OPEN,
+                    lambda _e: (
+                        self.close_source_dest_sheet(),
+                        _spawn(ui._do_local_pick) if hasattr(ui, "_do_local_pick") else None,
+                    ),
+                    height=MOBILE_TOUCH_TARGET,
+                    expand=True,
+                )
+                quick_load_box.controls.append(ft.Row([btn]))
+            elif src_val == "Pegar Texto":
+                btn = _primary_btn(
+                    t("manage.source.paste_text"),
+                    PIcons.LIST_BULLETS,
+                    lambda _e: (
+                        self.close_source_dest_sheet(),
+                        ui._open_paste_dialog() if hasattr(ui, "_open_paste_dialog") else None,
+                    ),
+                    height=MOBILE_TOUCH_TARGET,
+                    expand=True,
+                )
+                quick_load_box.controls.append(ft.Row([btn]))
+            else:
+                lib = getattr(ui, "library_state", None)
+                synced = []
+                if lib is not None and hasattr(lib, "get_playlists"):
+                    try:
+                        synced = list(lib.get_playlists(src_val) or [])
+                    except Exception:
+                        synced = []
+                if synced:
+                    def _on_pick_pl(e) -> None:
+                        pid = str(getattr(e.control, "value", "") or "").strip()
+                        if not pid:
+                            return
+                        id_field = getattr(ui, "_id_field", None)
+                        if id_field is not None:
+                            id_field.value = pid
+                        self.close_source_dest_sheet()
+                        if hasattr(ui, "_on_load"):
+                            res = ui._on_load(None)
+                            if asyncio.iscoroutine(res):
+                                _spawn(res)
+
+                    pl_dd = organize_dropdown(
+                        [(str(p.id), f"{p.name or p.id} ({p.track_count})") for p in synced],
+                        "",
+                        "",
+                        width=None,
+                        expand=True,
+                        on_select=_on_pick_pl,
+                    )
+                    quick_load_box.controls.append(_field_label(t("manage.sidebar.library_playlist_label")))
+                    quick_load_box.controls.append(ft.Row([pl_dd]))
+                load_btn = _primary_btn(
+                    t("manage.sidebar.load_btn"),
+                    PIcons.DOWNLOAD_SIMPLE,
+                    _trigger_url_load,
+                    height=MOBILE_TOUCH_TARGET,
+                    expand=True,
+                )
+                quick_load_box.controls.append(_field_label(t("manage.sidebar.playlist_id_label")))
+                quick_load_box.controls.append(ft.Row([url_field]))
+                quick_load_box.controls.append(ft.Row([load_btn]))
+            safe_update(quick_load_box)
+
+        def _on_src_change(e) -> None:
+            val = str(getattr(e.control, "value", "") or cur_src)
+            if hasattr(s, "set_source"):
+                s.set_source(val)
+            else:
+                s.source = val
+            set_disp = getattr(ui, "_set_source_display", None)
+            if callable(set_disp):
+                try:
+                    set_disp(val)
+                except Exception:
+                    pass
+            _rebuild_quick_load(val)
+            self.sync_from_state()
+
+        def _on_dst_change(e) -> None:
+            val = str(getattr(e.control, "value", "") or cur_dst)
+            if hasattr(s, "set_destination"):
+                s.set_destination(val)
+            else:
+                s.destination = val
+            dst_dd_main = getattr(ui, "_dst_dd", None)
+            if dst_dd_main is not None:
+                dst_dd_main.value = val
+            self.sync_from_state()
+
+        src_dd = organize_dropdown(src_opts, cur_src, "", width=None, expand=True, on_select=_on_src_change)
+        dst_dd = organize_dropdown(dst_opts, cur_dst, "", width=None, expand=True, on_select=_on_dst_change)
+        _rebuild_quick_load(cur_src)
 
         sheet_header = wrap_swipe_down_dismiss(
             ft.Column(
@@ -355,13 +512,30 @@ class MobileManageView(ft.Column):
         )
         sheet_body = ft.Container(
             bgcolor=BG_PANEL,
-            padding=ft.Padding.only(left=SPACE_2, right=SPACE_2, top=SPACE_1, bottom=SPACE_3),
+            padding=ft.Padding.only(left=SPACE_3, right=SPACE_3, top=SPACE_1, bottom=SPACE_3),
             content=ft.Column(
                 controls=[
                     sheet_header,
-                    sidebar,
+                    ft.Column(
+                        controls=[
+                            _field_label(t("manage.sidebar.source_label")),
+                            ft.Row([src_dd]),
+                        ],
+                        spacing=SPACE_1,
+                        tight=True,
+                    ),
+                    ft.Column(
+                        controls=[
+                            _field_label(t("manage.sidebar.dest_label")),
+                            ft.Row([dst_dd]),
+                        ],
+                        spacing=SPACE_1,
+                        tight=True,
+                    ),
+                    ft.Divider(height=1, color=BORDER_ROW),
+                    quick_load_box,
                 ],
-                spacing=SPACE_2,
+                spacing=SPACE_3,
                 scroll=ft.ScrollMode.AUTO,
                 tight=True,
             ),

@@ -244,7 +244,8 @@ class TestMiniPlayerAndManageMobile(unittest.TestCase):
         )
         mm = MobileManageView(ui_stub)
         self.assertTrue(mm._action_bar.visible)
-        self.assertGreaterEqual(mm._btn_transfer.height, MOBILE_TOUCH_TARGET)
+        self.assertEqual(mm._btn_transfer.height, MOBILE_TOUCH_TARGET)
+        self.assertEqual(mm._btn_more_wrap.height, MOBILE_TOUCH_TARGET)
 
         mm.open_source_dest_sheet()
         page.show_dialog.assert_called_once()
@@ -252,8 +253,19 @@ class TestMiniPlayerAndManageMobile(unittest.TestCase):
         self.assertTrue(mm._sheet.draggable)
         self.assertTrue(mm._sheet.dismissible)
         self.assertTrue(mm._sheet.use_safe_area)
+        # B8: hoja dedicada Fuente/Destino con 2 dropdowns iguales y carga rápida en vacío
+        sheet_col = mm._sheet.content.content
+        dds = [
+            ctrl
+            for block in sheet_col.controls
+            for row in (getattr(block, "controls", None) or [])
+            for ctrl in (getattr(row, "controls", None) or [])
+            if isinstance(ctrl, ft.Dropdown)
+        ]
+        self.assertEqual(len(dds), 2)
+        self.assertTrue(all(d.expand for d in dds))
         # C4: swipe-down sobre la cabecera cierra la hoja conservando la «×» accesible
-        header_gd = mm._sheet.content.content.controls[0]
+        header_gd = sheet_col.controls[0]
         self.assertIsInstance(header_gd, ft.GestureDetector)
         header_gd.on_vertical_drag_update(SimpleNamespace(delta_y=60.0, local_delta=None))
         header_gd.on_vertical_drag_end(SimpleNamespace(primary_velocity=0.0))
@@ -261,6 +273,21 @@ class TestMiniPlayerAndManageMobile(unittest.TestCase):
 
         mm.open_source_dest_sheet()
         self.assertTrue(mm.close_source_dest_sheet())
+
+        # F2: adapt_dialog_for_compact unifica alturas de botones y acota campos anchos
+        from ui.components.widgets import _ghost_btn, _primary_btn, adapt_dialog_for_compact, app_dialog
+
+        wide_dd = ft.Dropdown(width=480, options=[])
+        dlg = app_dialog(
+            "Test",
+            ft.Column([wide_dd]),
+            [_ghost_btn("Cancelar", None, lambda _: None, height=34), _primary_btn("Aplicar", None, lambda _: None, height=36)],
+            width=560,
+            page=page,
+        )
+        adapt_dialog_for_compact(page, dlg)
+        self.assertLessEqual(wide_dd.width, 390 - 32 - 24)
+        self.assertTrue(all(a.height == MOBILE_TOUCH_TARGET for a in dlg.actions))
 
 
 class TestManageCatalogLayout(unittest.IsolatedAsyncioTestCase):

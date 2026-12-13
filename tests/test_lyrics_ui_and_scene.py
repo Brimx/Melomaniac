@@ -263,6 +263,27 @@ class TestBarTitleMarquee(unittest.IsolatedAsyncioTestCase):
                     bar._restart_title_marquee()
                 self.assertIsNone(bar._title_marquee_task)
 
+                # E5/E2: botón ⋮ en barra PC sigue al título y expone acciones según contexto
+                self.assertTrue(bar._track_menu_btn.visible)
+                long_pl = _make_playable(1)
+                long_pl.track.name = "Título extremadamente largo para comprobar el tope del marquee"
+                bar.queue.set_tracks([long_pl], start_index=0)
+                bar._sync_ui()
+                self.assertEqual(bar._meta_col.width, 224)  # título largo acotado para marquee
+                from dataclasses import replace as _dc_replace
+
+                short_pl = _dc_replace(_make_playable(1), is_stream=True, path="")
+                short_pl.track.name = "Rex"
+                short_pl.track.artist = "Art"
+                short_pl.track.source_url = "https://open.spotify.com/track/1"
+                bar.queue.set_tracks([short_pl], start_index=0)
+                bar._app_state = SimpleNamespace(download_tracks=mock.MagicMock())
+                bar._on_add_to_playlist = mock.MagicMock()
+                bar._sync_ui()
+                self.assertLess(bar._meta_col.width, 160)
+                labels = [a.label for a in bar.build_active_track_actions()]
+                self.assertGreaterEqual(len(labels), 5)
+
                 bar.release()
 
 

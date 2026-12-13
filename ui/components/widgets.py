@@ -768,6 +768,8 @@ def dialog_action(
     icon: str | None = None,
 ) -> ft.TextButton:
     """Acción de diálogo canónica. kind: primary/muted/danger."""
+    from ui.theme.tokens import ACTION_BTN_H
+
     color = {"primary": ACCENT, "muted": TEXT_MUTED, "danger": WARNING}.get(kind, ACCENT)
     is_glyph = bool(icon and len(icon) == 1 and ord(icon) >= 0xE000)
     if is_glyph:
@@ -780,12 +782,14 @@ def dialog_action(
         return ft.TextButton(
             content=content,
             on_click=on_click,
+            height=ACTION_BTN_H,
             style=ft.ButtonStyle(color={ft.ControlState.DEFAULT: color}),
         )
     return ft.TextButton(
         text,
         icon=icon,
         on_click=on_click,
+        height=ACTION_BTN_H,
         style=ft.ButtonStyle(color={ft.ControlState.DEFAULT: color}),
     )
 
@@ -877,6 +881,36 @@ def adapt_dialog_for_compact(
     except Exception:
         pass
     _sanitize_scrollable_tree(content, bounded_h=False)
+
+    # F2: unifica anchos de campos y alturas de botones de acción en compacto.
+    from ui.theme.tokens import MOBILE_TOUCH_TARGET
+
+    field_max_w = max(200.0, max_w - 24.0)
+    stack = [content]
+    while stack:
+        cur = stack.pop()
+        if cur is None:
+            continue
+        if isinstance(cur, (ft.Dropdown, ft.TextField)):
+            w = getattr(cur, "width", None)
+            if isinstance(w, (int, float)) and w > field_max_w:
+                try:
+                    cur.width = field_max_w
+                except Exception:
+                    pass
+        inner = getattr(cur, "content", None)
+        if inner is not None:
+            stack.append(inner)
+        ctrls = getattr(cur, "controls", None)
+        if isinstance(ctrls, (list, tuple)):
+            stack.extend(ctrls)
+
+    for act in list(getattr(dlg, "actions", None) or []):
+        if isinstance(act, (ft.Button, ft.OutlinedButton, ft.TextButton)):
+            try:
+                act.height = MOBILE_TOUCH_TARGET
+            except Exception:
+                pass
     return dlg
 
 

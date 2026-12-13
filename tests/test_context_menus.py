@@ -198,6 +198,7 @@ class TestCardAndSongRowContextMenus(unittest.TestCase):
             on_add_to_queue=lambda s: events.append(("queue", s.id)),
             on_download=lambda s: events.append(("download", s.id)),
             on_open_external=lambda s: events.append(("external", s.id)),
+            on_add_songs=lambda s: events.append(("add_songs", s.id)),
             on_remove=lambda s: events.append(("remove", s.id)),
         )
         self.assertIsInstance(card.content, ft.GestureDetector)
@@ -214,6 +215,7 @@ class TestCardAndSongRowContextMenus(unittest.TestCase):
                 "Añadir a la cola",
                 "Descargar playlist",
                 "Ver en plataforma",
+                "Añadir canciones…",
                 "Quitar de la Biblioteca",
             ],
         )
@@ -228,6 +230,7 @@ class TestCardAndSongRowContextMenus(unittest.TestCase):
                 ("queue", "pl_1"),
                 ("download", "pl_1"),
                 ("external", "pl_1"),
+                ("add_songs", "pl_1"),
                 ("remove", "pl_1"),
             ],
         )
@@ -282,6 +285,22 @@ class TestCardAndSongRowContextMenus(unittest.TestCase):
         sel_act = refreshed[-1]
         self.assertTrue(dl_act.disabled)
         self.assertEqual(sel_act.label, "Deseleccionar")
+
+    def test_song_row_context_actions_include_move_when_enabled(self) -> None:
+        tr = _make_track(2, selected=False)
+        moves: list[tuple[str, int]] = []
+        row = SongRow(
+            tr,
+            2,
+            on_toggle=lambda _tid: None,
+            on_move=lambda tid, delta: moves.append((tid, delta)),
+        )
+        actions = row.context_actions()
+        move_acts = [a for a in actions if a.label in ("Mover arriba", "Mover abajo")]
+        self.assertEqual([a.label for a in move_acts], ["Mover arriba", "Mover abajo"])
+        for act in move_acts:
+            act.on_click()
+        self.assertEqual(moves, [("tr_2", 1), ("tr_2", 3)])
 
 
 class TestPlaylistDetailViewFeatures(unittest.TestCase):

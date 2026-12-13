@@ -499,15 +499,17 @@ class LayoutController:
 
     def _build_contextual_bar(self) -> ft.Container:
         """Barra contextual unificada encima de la tabla."""
+        from ui.theme.tokens import ACTION_BTN_H
+
         ui = self._ui
         ui._ctx_organize_btn = _ghost_btn(
-            t("manage.ctx_bar.organize"), PIcons.SLIDERS_HORIZONTAL, ui._on_organize, height=34
+            t("manage.ctx_bar.organize"), PIcons.SLIDERS_HORIZONTAL, ui._on_organize, height=ACTION_BTN_H
         )
         ui._ctx_split_btn = _ghost_btn(
-            t("manage.ctx_bar.split"), PIcons.GIT_BRANCH, ui._on_split, height=34
+            t("manage.ctx_bar.split"), PIcons.GIT_BRANCH, ui._on_split, height=ACTION_BTN_H
         )
         ui._ctx_reorganize_btn = _ghost_btn(
-            t("manage.ctx_bar.reorganize"), PIcons.ARROWS_CLOCKWISE, ui._on_reorganize, height=34, disabled=True
+            t("manage.ctx_bar.reorganize"), PIcons.ARROWS_CLOCKWISE, ui._on_reorganize, height=ACTION_BTN_H, disabled=True
         )
         ui._organize_btn = ui._ctx_organize_btn
         ui._split_btn = ui._ctx_split_btn
@@ -657,11 +659,13 @@ class LayoutController:
         ui._track_count = ft.Text(
             "", size=FS_SM, color=TEXT_MUTED, font_family=mono_family("light"), opacity=1.0
         )
+        from ui.theme.tokens import ACTION_BTN_H
+
         ui._search_field = app_text_field(
             hint_text=t("manage.header.search_hint"),
             prefix_icon=PIcons.MAGNIFYING_GLASS,
             width=210,
-            height=34,
+            height=ACTION_BTN_H,
             content_padding=ft.Padding.symmetric(horizontal=SPACE_2, vertical=0),
             clearable=True,
             on_change=ui._on_search_change,
@@ -670,14 +674,14 @@ class LayoutController:
             t("manage.header.merge"),
             PIcons.QUEUE,
             lambda _: ui._open_merge_dialog(),
-            height=34,
+            height=ACTION_BTN_H,
         )
         ui._merge_btn.tooltip = t("manage.header.merge_tooltip")
         ui._catalog_search_btn = _ghost_btn(
             t("manage.header.catalog"),
             PIcons.GLOBE,
             lambda _: ui._on_toggle_catalog_search(),
-            height=34,
+            height=ACTION_BTN_H,
         )
         ui._catalog_search_btn.tooltip = t("manage.header.catalog_tooltip")
         ui._segment_dd = ft.Dropdown(
@@ -1152,14 +1156,16 @@ class LayoutController:
             visible=False,
         )
         ui._division_col = ft.Column([ui._division_label, ui._division_popup], spacing=SPACE_0, tight=True)
+        from ui.theme.tokens import ACTION_BTN_H
+
         ui._partition_dd = None
         ui._partition_btn = _ghost_btn(
-            t("manage.division.all"), PIcons.FUNNEL, lambda _: ui._open_partition_picker()
+            t("manage.division.all"), PIcons.FUNNEL, lambda _: ui._open_partition_picker(), height=ACTION_BTN_H
         )
         ui._partition_btn.visible = False
         ui._partition_btn.tooltip = t("manage.division.all_tooltip")
         ui._edit_division_btn = _ghost_btn(
-            t("manage.division.edit"), PIcons.PENCIL_SIMPLE, lambda _: ui._open_edit_division_dialog()
+            t("manage.division.edit"), PIcons.PENCIL_SIMPLE, lambda _: ui._open_edit_division_dialog(), height=ACTION_BTN_H
         )
         ui._edit_division_btn.visible = False
         ui._edit_division_btn.tooltip = t("manage.division.edit_tooltip")

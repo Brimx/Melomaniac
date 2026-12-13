@@ -645,7 +645,12 @@ class LibraryView(ft.Container):
             self._on_back_from_detail()
 
         loader = _load_manifest if is_manifest else (_load_local if local else None)
-        on_remove = _remove_manifest if is_manifest else (_remove_local if local else None)
+        can_remove_remote = (not local) and self.app_state is not None
+        on_remove = (
+            (lambda: self._confirm_delete_playlist(summary, from_detail=True))
+            if (is_manifest or local or can_remove_remote)
+            else None
+        )
 
         self._detail = PlaylistDetailView(
             self._page_ref, summary, self.service, on_back=self._on_back_from_detail,
@@ -705,11 +710,20 @@ class LibraryView(ft.Container):
             )
         else:
             is_fav = favorites_store.is_favorite_playlist(summary.platform, summary.id)
+        is_local_item = summary.platform == LOCAL_LIBRARY_LABEL
+        is_manifest_item = bool(
+            hasattr(self.library_state, "is_imported_manifest")
+            and self.library_state.is_imported_manifest(summary)
+        )
+        can_add = (not is_local_item) or is_manifest_item
+        can_delete = is_local_item or self.app_state is not None
         card = PlaylistCard(
             summary,
             state=state,
             on_tap=self._on_open_playlist,
             on_toggle_favorite=self._on_toggle_favorite_playlist,
+            on_add_songs=(self._open_add_songs_dialog if can_add else None),
+            on_remove=(self._confirm_delete_playlist if can_delete else None),
             is_favorite=is_fav,
             subtitle_line2=subtitle_line2,
         )
@@ -785,6 +799,160 @@ class LibraryView(ft.Container):
             alignment=ft.Alignment.TOP_LEFT,
             content=content,
         )
+
+    def _confirm_delete_playlist(self, summary, *, from_detail: bool = False) -> None:
+        """Confirma y elimina una playlist local o remota (E3)."""
+        from ui.components.widgets import app_dialog, close_dialog, dialog_action, show_dialog
+
+        is_local = summary.platform == LOCAL_LIBRARY_LABEL
+        is_manifest = bool(
+            hasattr(self.library_state, "is_imported_manifest")
+            and self.library_state.is_imported_manifest(summary)
+        )
+        dlg_ref: list[ft.AlertDialog | None] = [None]
+
+        def _cancel(_e=None) -> None:
+            close_dialog(self._page_ref, dlg_ref[0])
+
+        def _confirm(_e=None) -> None:
+            close_dialog(self._page_ref, dlg_ref[0])
+            if is_manifest:
+                self._remove_manifest(summary)
+                if from_detail:
+                    self._on_back_from_detail()
+                return
+            if is_local:
+                is_downloaded_sub = bool(
+                    str(summary.id) not in set(getattr(self.library_state, "local_folders", []) or [])
+                    and hasattr(self.library_state, "remove_downloaded_playlist")
+                )
+                if is_downloaded_sub:
+                    self.library_state.remove_downloaded_playlist(summary.id)
+                elif hasattr(self.library_state, "remove_local_folder"):
+                    self.library_state.remove_local_folder(summary.id)
+                if from_detail:
+                    self._on_back_from_detail()
+                else:
+                    self._refresh()
+                notify(self._page_ref, t("library.delete.success", name=summary.name))
+                return
+
+            async def _delete_remote() -> None:
+                if self.app_state is None or not hasattr(self.app_state, "delete_remote_playlist"):
+                    return
+                ok, msg = await self.app_state.delete_remote_playlist(summary.platform, summary.id)
+                if ok:
+                    snap = self.library_state.get_snapshot(summary.platform)
+                    if snap is not None and isinstance(getattr(snap, "items", None), list):
+                        snap.items = [it for it in snap.items if str(it.id) != str(summary.id)]
+                    if from_detail:
+                        self._on_back_from_detail()
+                    else:
+                        self._refresh()
+                    notify(self._page_ref, t("library.delete.success", name=summary.name))
+                else:
+                    notify(
+                        self._page_ref,
+                        t("library.delete.error", name=summary.name, error=msg or "error"),
+                        kind="error",
+                    )
+
+            try:
+                self._page_ref.run_task(_delete_remote)
+            except Exception:
+                try:
+                    asyncio.get_running_loop().create_task(_delete_remote())
+                except RuntimeError:
+                    pass
+
+        dlg = app_dialog(
+            t("library.delete.confirm_title"),
+            app_text(
+                t("library.delete.confirm_body", name=summary.name, platform=summary.platform),
+                size=FS_SM,
+                color=TEXT_PRIMARY,
+            ),
+            [
+                dialog_action(t("dialogs.common.cancel"), _cancel, kind="muted"),
+                dialog_action(t("library.delete.confirm_btn"), _confirm, kind="danger", icon=PIcons.TRASH),
+            ],
+            width=420,
+            icon=PIcons.TRASH,
+            page=self._page_ref,
+        )
+        dlg_ref[0] = dlg
+        show_dialog(self._page_ref, dlg)
+
+    def _open_add_songs_dialog(self, summary) -> None:
+        """Abre búsqueda rápida para añadir canciones directamente a ``summary`` (E3)."""
+        from types import SimpleNamespace
+        from core.models import Track
+        from engine.local_manifests import append_tracks_to_manifest
+        from ui.components.widgets import app_dialog, close_dialog, dialog_action, show_dialog
+        from ui.dialogs.recovery_panel import AlternativeSearchPanel, RecoveryCandidate
+        from ui.dialogs.transfer_helpers import add_tracks_to_existing_destination
+
+        is_manifest = bool(
+            hasattr(self.library_state, "is_imported_manifest")
+            and self.library_state.is_imported_manifest(summary)
+        )
+        search_platform = "YouTube Music" if is_manifest else summary.platform
+        dlg_ref: list[ft.AlertDialog | None] = [None]
+
+        async def _search(query: str) -> list[Track]:
+            if self.app_state is None:
+                return []
+            if hasattr(self.app_state, "search_candidates"):
+                return list(await self.app_state.search_candidates(search_platform, query, 8) or [])
+            return []
+
+        async def _add(cand: RecoveryCandidate) -> None:
+            if is_manifest:
+                updated, added = await asyncio.to_thread(append_tracks_to_manifest, summary.id, [cand.track])
+                if updated is not None and added > 0:
+                    if hasattr(self.library_state, "notify"):
+                        self.library_state.notify()
+                    notify(self._page_ref, t("dialogs.add_to_playlist.local_added.one", n=added, playlist=summary.name))
+                else:
+                    notify(self._page_ref, t("dialogs.add_to_playlist.already_in_playlist", playlist=summary.name))
+                return
+            host = SimpleNamespace(
+                state=self.app_state,
+                page=self._page_ref,
+                _snack=lambda msg, error=False: notify(self._page_ref, msg, kind="error" if error else "info"),
+            )
+            added = await add_tracks_to_existing_destination(
+                host, summary.platform, summary.id, summary.name, [cand.track]
+            )
+            if added > 0 and hasattr(self.library_state, "notify"):
+                self.library_state.notify()
+
+        panel = AlternativeSearchPanel(
+            self._page_ref,
+            Track(id="", name=summary.name, artist=summary.platform, album="", duration="", img_url="", platform=search_platform),
+            search_fn=_search,
+            on_select=_add,
+            initial_query="",
+            action_label=t("dialogs.add_to_playlist.add_btn"),
+            action_icon=PIcons.PLUS,
+        )
+
+        def _close(_e=None) -> None:
+            panel.close()
+            close_dialog(self._page_ref, dlg_ref[0])
+
+        dlg = app_dialog(
+            t("components.playlist_card.action_add_songs"),
+            panel,
+            [dialog_action(t("dialogs.common.close"), _close, kind="muted")],
+            width=560,
+            icon=PIcons.PLUS,
+            scrollable=True,
+            page=self._page_ref,
+        )
+        dlg.on_dismiss = lambda _e: panel.close()
+        dlg_ref[0] = dlg
+        show_dialog(self._page_ref, dlg)
 
     def _remove_manifest(self, summary) -> None:
         """Elimina un manifiesto local importado desde la vista Local."""

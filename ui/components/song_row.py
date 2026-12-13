@@ -589,6 +589,23 @@ class SongRow(ft.Container):
                     on_click=_open_ext,
                 )
             )
+        if self._on_move is not None:
+            actions.append(
+                ContextMenuAction(
+                    t("components.song_row.action_move_up"),
+                    icon=PIcons.ARROW_UP,
+                    on_click=lambda: self._on_move(tr.id, max(1, self._index - 1)),
+                    disabled=self._index <= 1,
+                    divider_before=bool(actions),
+                )
+            )
+            actions.append(
+                ContextMenuAction(
+                    t("components.song_row.action_move_down"),
+                    icon=PIcons.ARROW_DOWN,
+                    on_click=lambda: self._on_move(tr.id, self._index + 1),
+                )
+            )
         actions.append(
             ContextMenuAction(
                 t("components.song_row.action_deselect")

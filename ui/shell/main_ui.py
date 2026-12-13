@@ -563,6 +563,7 @@ class PlaylistManagerUI:
                         pass
 
             self.player_bar._on_add_to_playlist = _add_to_playlist
+            self.player_bar._app_state = self.state
             if hasattr(self.player_bar, "restore_last_playback"):
                 try:
                     self.player_bar.restore_last_playback()
@@ -1735,13 +1736,34 @@ class PlaylistManagerUI:
                 icon=PIcons.DOWNLOAD_SIMPLE,
                 on_click=lambda tr=track: self._on_row_download(tr.id),
             ),
+        ])
+        if not str(getattr(self.state, "search_query", "") or "").strip():
+            vis = self.state.visible_tracks()
+            pos = next((i for i, tr in enumerate(vis, 1) if tr.id == track.id), 0)
+            if pos > 0 and len(vis) > 1:
+                actions.extend([
+                    ContextMenuAction(
+                        t("components.song_row.action_move_up"),
+                        icon=PIcons.ARROW_UP,
+                        on_click=lambda tid=track.id, p=pos: self.state.move_track_to_position(tid, p - 1),
+                        disabled=pos <= 1,
+                        divider_before=True,
+                    ),
+                    ContextMenuAction(
+                        t("components.song_row.action_move_down"),
+                        icon=PIcons.ARROW_DOWN,
+                        on_click=lambda tid=track.id, p=pos: self.state.move_track_to_position(tid, p + 1),
+                        disabled=pos >= len(vis),
+                    ),
+                ])
+        actions.append(
             ContextMenuAction(
                 "Deseleccionar" if getattr(track, "selected", True) else "Seleccionar",
                 icon=PIcons.CHECK,
                 on_click=lambda tr=track: self.state.toggle_track(tr.id),
                 divider_before=True,
             ),
-        ])
+        )
         pos = getattr(e, "global_position", None) if e is not None else None
         show_context_menu(
             self.page,

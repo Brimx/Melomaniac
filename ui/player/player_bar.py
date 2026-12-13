@@ -155,6 +155,7 @@ class PlayerBar(ft.Container):
         self._on_toggle_queue = on_toggle_queue
         self._on_open_lyrics = on_open_lyrics
         self._on_add_to_playlist: Callable[[Any], Any] | None = None
+        self._app_state: Any = None
         self._last_thumb_url: str | None = None
         self._title_marquee_task: asyncio.Task | None = None
         self._title_marquee_seq: int = 0
@@ -463,6 +464,95 @@ class PlayerBar(ft.Container):
 
     def _on_edit_metadata_click(self, _e=None) -> None:
         self.open_metadata_editor_for_item(self.queue.current)
+
+    def download_active_track(self) -> bool:
+        """Encola la descarga de la pista activa si no existe ya en disco."""
+        cur = self.queue.current
+        st = getattr(self, "_app_state", None)
+        if cur is None or st is None or not hasattr(st, "download_tracks"):
+            return False
+        src_path = getattr(cur, "path", "") or getattr(cur.track, "source_path", "") or ""
+        if src_path and not getattr(cur, "is_stream", False) and os.path.isfile(src_path):
+            return False
+        from services import settings_store
+        from ui.components.widgets import notify
+
+        try:
+            st.download_tracks([cur.track], destination_dir=settings_store.get_download_dir())
+            notify(self._page_ref, t("playlist_detail.notify.queued_selected_one", n=1))
+            return True
+        except Exception as exc:  # noqa: BLE001
+            notify(self._page_ref, t("playlist_detail.notify.download_start_error", error=exc), kind="error")
+            return False
+
+    def build_active_track_actions(self) -> list:
+        """Acciones unificadas de la pista activa para barra PC (E5) y Reproduciendo (E2)."""
+        from ui.components.context_menu import ContextMenuAction
+        from ui.components.widgets import open_external
+
+        cur = self.queue.current
+        if cur is None:
+            return []
+        tr = cur.track
+        src_path = getattr(cur, "path", "") or getattr(tr, "source_path", "") or ""
+        is_local = bool(src_path and not getattr(cur, "is_stream", False) and os.path.isfile(src_path))
+        actions: list[ContextMenuAction] = [
+            ContextMenuAction(
+                t("playlist_detail.menu.play_next"),
+                icon=PIcons.SKIP_FORWARD,
+                on_click=lambda: self.insert_next_track(tr),
+            ),
+            ContextMenuAction(
+                t("playlist_detail.menu.enqueue"),
+                icon=PIcons.QUEUE,
+                on_click=lambda: self.enqueue_track(tr),
+            ),
+        ]
+        if callable(getattr(self, "_on_add_to_playlist", None)):
+            actions.append(
+                ContextMenuAction(
+                    t("search.detail.add_to_playlist"),
+                    icon=PIcons.PLAYLIST,
+                    on_click=lambda: self._on_add_to_playlist(tr),
+                )
+            )
+        if not is_local and getattr(self, "_app_state", None) is not None:
+            actions.append(
+                ContextMenuAction(
+                    t("playlist_detail.menu.download_track"),
+                    icon=PIcons.DOWNLOAD_SIMPLE,
+                    on_click=self.download_active_track,
+                )
+            )
+        if getattr(tr, "source_url", ""):
+            actions.append(
+                ContextMenuAction(
+                    t("playlist_detail.menu.open_origin"),
+                    icon=PIcons.ARROW_SQUARE_OUT,
+                    on_click=lambda url=tr.source_url: open_external(self._page_ref, url),
+                )
+            )
+        idx = getattr(self.queue, "pos", -1)
+        if 0 <= idx < len(self.queue.order):
+            actions.append(
+                ContextMenuAction(
+                    t("player.queue.remove"),
+                    icon=PIcons.TRASH,
+                    on_click=lambda i=idx: self._remove_active_from_queue(i),
+                    danger=True,
+                    divider_before=True,
+                )
+            )
+        return actions
+
+    def _remove_active_from_queue(self, index: int) -> None:
+        if hasattr(self, "remove_from_queue"):
+            self.remove_from_queue(index)
+            return
+        if 0 <= index < len(self.queue.order):
+            self.queue.remove(index)
+            self._sync_ui()
+            self._notify_listeners()
 
     def _restart_title_marquee(self) -> None:
         """Recorre el título cuando no cabe, sin exigir scroll manual.
@@ -2675,6 +2765,16 @@ class PlayerBar(ft.Container):
 
         self._queue_count_txt.value = str(len(self.queue.order))
         self._metadata_btn.visible = bool(cur and not cur.is_stream and cur.path)
+        if hasattr(self, "_track_menu_btn"):
+            self._track_menu_btn.visible = cur is not None
+        meta_col = getattr(self, "_meta_col", None)
+        if meta_col is not None:
+            title_s = str(getattr(self._title_txt, "value", "") or "")
+            artist_s = str(getattr(self._artist_txt, "value", "") or "")
+            exp_w = 22 if getattr(self._explicit_badge, "visible", False) else 0
+            badge_w = 48 if getattr(self._badge_box, "visible", False) else 0
+            est_w = max(len(title_s) * 7.8 + exp_w, len(artist_s) * 6.6 + badge_w) + 8
+            meta_col.width = min(224, max(76, int(est_w)))
         is_fav = self._is_current_favorite()
         if hasattr(self, "_fav_btn"):
             set_icon_button_state(
