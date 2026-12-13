@@ -1240,6 +1240,8 @@ class PlaylistManagerUI:
         """Actualiza selectores y hint segun fuente (regla 6 SRP)."""
         if hasattr(self, "_set_source_display") and getattr(self._src_dd, "value", None) != s.source:
             self._set_source_display(s.source)
+        if self._catalog_open:
+            self._catalog._sync_catalog_source()
         if self._playlist_section.visible != (not is_local_src):
             self._playlist_section.visible = not is_local_src
             self._playlist_divider.visible = not is_local_src

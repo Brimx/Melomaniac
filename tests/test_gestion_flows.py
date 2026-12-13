@@ -344,17 +344,18 @@ class TestGestionFlows(unittest.TestCase):
             )
 
             _page, state, ui = self._build_ui(service=service)
+            state.set_source("YouTube Music")
             ui._on_toggle_catalog_search()
             self.assertTrue(ui._catalog_panel.visible)
             self.assertFalse(ui._col_headers.visible)
 
             # Tab Canciones
-            await ui._run_catalog_search("catalog", kind="songs", platform="YouTube Music")
+            await ui._run_catalog_search("catalog", kind="songs")
             self.assertEqual(len(ui._catalog_results_lv.controls), 1)
 
             # Tab Álbumes + abrir álbum + cargar en Gestión
             ui._catalog_tab = "albums"
-            await ui._run_catalog_search("great", kind="albums", platform="YouTube Music")
+            await ui._run_catalog_search("great", kind="albums")
             self.assertEqual(len(ui._catalog_results_lv.controls), 1)
             await ui._open_catalog_album("YouTube Music", "alb1", "Great Album")
             self.assertTrue(ui._catalog_detail_bar.visible)
@@ -368,7 +369,7 @@ class TestGestionFlows(unittest.TestCase):
             # Tab Artistas + abrir artista
             ui._toggle_catalog_panel(True)
             ui._catalog_tab = "artists"
-            await ui._run_catalog_search("artist", kind="artists", platform="YouTube Music")
+            await ui._run_catalog_search("artist", kind="artists")
             await ui._open_catalog_artist("YouTube Music", "art1", "Artist X")
             self.assertTrue(ui._catalog_detail_bar.visible)
             self.assertEqual([t.name for t in ui._catalog_detail_tracks], ["Artist Hit"])
@@ -521,6 +522,101 @@ class TestGestionFlows(unittest.TestCase):
         passed_tracks = state.download_tracks.call_args.args[0]
         self.assertEqual([t.id for t in passed_tracks], ["yt1"])
 
+    def test_catalog_follows_source_and_confirms_before_replacing(self) -> None:
+        async def _run():
+            service = MagicMock()
+            song = _make_track("new", "Nueva", platform="Spotify")
+            service.search_catalog = AsyncMock(return_value=[
+                {"id": song.id, "name": song.name, "track": song}
+            ])
+            page, state, ui = self._build_ui(service=service)
+            state.set_source("Spotify")
+            state.load_local_tracks([_make_track("old", "Anterior")], "Anterior")
+            state.set_destination("Apple Music")
+            ui._on_toggle_catalog_search()
+            self.assertFalse(any(isinstance(c, ft.Dropdown) for c in _walk_controls(ui._catalog_panel)))
+            ui._catalog_query_field.value = "Nueva"
+            await ui._catalog_run_btn.on_click(None)
+            service.search_catalog.assert_awaited_once_with("Spotify", "Nueva", kind="songs", limit=20)
+            load = ui._catalog_results_lv.controls[0].content.controls[-1]
+            load.on_click(None)
+            self.assertEqual([track.id for track in state.tracks], ["old"])
+            await page.dialogs[-1].actions[0].on_click(None)
+            self.assertTrue(ui._catalog_open)
+            self.assertEqual([track.id for track in state.tracks], ["old"])
+
+            load.on_click(None)
+            await page.dialogs[-1].actions[1].on_click(None)
+            self.assertFalse(ui._catalog_open)
+            self.assertEqual([track.id for track in state.tracks], ["new"])
+            self.assertEqual(state.source, "Spotify")
+            self.assertEqual(state.destination, "Apple Music")
+            self.assertTrue(state.destination_confirmed)
+
+        asyncio.run(_run())
+
+    def test_catalog_discards_late_results_when_source_becomes_local(self) -> None:
+        async def _run():
+            started = asyncio.Event()
+            finish = asyncio.Event()
+
+            async def search(*args, **kwargs):
+                started.set()
+                await finish.wait()
+                return [{"id": "late", "name": "Resultado anterior"}]
+
+            service = MagicMock()
+            service.search_catalog = AsyncMock(side_effect=search)
+            _page, state, ui = self._build_ui(service=service)
+            ui._on_toggle_catalog_search()
+            ui._catalog_query_field.value = "consulta"
+            pending = asyncio.create_task(ui._catalog_run_btn.on_click(None))
+            await asyncio.wait_for(started.wait(), timeout=2)
+            state.set_source("Archivo Local")
+            ui._catalog._sync_catalog_source()
+            finish.set()
+            await pending
+            self.assertTrue(ui._catalog_query_field.disabled)
+            self.assertFalse(ui._catalog_tabs.visible)
+            self.assertEqual(ui._catalog_results_lv.controls, [])
+            await ui._catalog_run_btn.on_click(None)
+            service.search_catalog.assert_awaited_once()
+
+        asyncio.run(_run())
+
+    def test_catalog_clears_pending_search_after_close_or_empty_tab_change(self) -> None:
+        async def _run():
+            for change_tab in (False, True):
+                with self.subTest(change_tab=change_tab):
+                    started = asyncio.Event()
+                    finish = asyncio.Event()
+
+                    async def search(*args, **kwargs):
+                        started.set()
+                        await finish.wait()
+                        return [{"id": "late", "name": "Resultado anterior"}]
+
+                    service = MagicMock()
+                    service.search_catalog = AsyncMock(side_effect=search)
+                    _page, _state, ui = self._build_ui(service=service)
+                    ui._on_toggle_catalog_search()
+                    ui._catalog_query_field.value = "consulta"
+                    pending = asyncio.create_task(ui._catalog_run_btn.on_click(None))
+                    await asyncio.wait_for(started.wait(), timeout=2)
+                    if change_tab:
+                        ui._catalog_query_field.value = ""
+                        ui._catalog_tabs._item_controls["albums"][0].on_click(None)
+                        self.assertEqual(ui._catalog_tab, "albums")
+                    else:
+                        ui._on_toggle_catalog_search()
+                        ui._on_toggle_catalog_search()
+                    finish.set()
+                    await pending
+                    self.assertNotIn("Buscando", ui._catalog_status.value)
+                    self.assertEqual(ui._catalog_results_lv.controls, [])
+
+        asyncio.run(_run())
+
     def test_catalog_search_fallback_without_search_catalog(self) -> None:
         async def _run():
             cand = _make_track("c1", "Fallback Song", "Fallback Artist", platform="Spotify")
@@ -530,16 +626,17 @@ class TestGestionFlows(unittest.TestCase):
             del service.fetch_artist_overview
             service.search_candidates = AsyncMock(return_value=[cand])
 
-            _page, _state, ui = self._build_ui(service=service)
+            _page, state, ui = self._build_ui(service=service)
+            state.set_source("Spotify")
             ui._toggle_catalog_panel(True)
 
             # Fallback de Canciones a search_candidates
-            await ui._run_catalog_search("fallback", kind="songs", platform="Spotify")
+            await ui._run_catalog_search("fallback", kind="songs")
             service.search_candidates.assert_awaited_once()
             self.assertEqual(len(ui._catalog_results_lv.controls), 1)
 
             # Álbumes / Artistas sin search_catalog ni fetch_* no lanzan excepción
-            await ui._run_catalog_search("x", kind="albums", platform="Spotify")
+            await ui._run_catalog_search("x", kind="albums")
             self.assertEqual(len(ui._catalog_results_lv.controls), 0)
             await ui._open_catalog_album("Spotify", "alb_missing", "Missing Album")
             await ui._open_catalog_artist("Spotify", "art_missing", "Missing Artist")

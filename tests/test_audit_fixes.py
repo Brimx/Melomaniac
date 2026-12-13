@@ -136,7 +136,6 @@ class TestCatalogSidebarAndStateGuards(unittest.TestCase):
         sb_sec = ft.Column(visible=True)
         sb_div = ft.Divider(visible=True)
         ctx_bar = ft.Container(visible=True)
-        cat_panel = ft.Container(visible=False)
         col_hdrs = ft.Container(visible=True)
         list_area = ft.Container(visible=True)
 
@@ -148,7 +147,7 @@ class TestCatalogSidebarAndStateGuards(unittest.TestCase):
             _contextual_bar=ctx_bar,
             _sidebar_actions_section=sb_sec,
             _sidebar_actions_divider=sb_div,
-            _catalog_panel=cat_panel,
+            _catalog_detail_stack=[],
             _col_headers=col_hdrs,
             _list_area=list_area,
             _content=ft.Container(),
@@ -156,6 +155,7 @@ class TestCatalogSidebarAndStateGuards(unittest.TestCase):
         )
         ui._layout = LayoutController(ui)
         cat = CatalogController(ui)
+        ui._catalog_panel = cat.build_catalog_panel()
         cat._toggle_catalog_panel(True)
         self.assertTrue(ui._catalog_open)
         self.assertFalse(sb_sec.visible)

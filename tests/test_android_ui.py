@@ -271,6 +271,7 @@ class TestManageCatalogLayout(unittest.IsolatedAsyncioTestCase):
             _col_headers=ft.Container(),
             _telemetry=SimpleNamespace(container=ft.Container(visible=False)),
             _catalog_detail_stack=[],
+            _catalog_tab="songs",
         )
         catalog = CatalogController(ui)
         ui._on_toggle_catalog_search = catalog._on_toggle_catalog_search

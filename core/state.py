@@ -545,7 +545,8 @@ class AppState:
             self.notify()
 
     def load_local_tracks(self, tracks: list, playlist_name: str | None = None,
-                             playlist_description: str = "") -> None:
+                             playlist_description: str = "", *,
+                             preserve_destination: bool = False) -> None:
         if self.transfer_state == TransferState.RUNNING:
             self._log("[WARN] Transferencia en curso; no se pueden cargar pistas locales.")
             return
@@ -566,7 +567,8 @@ class AppState:
         self.load_error    = ""
         self.lazy_scan_running = False
         self.lazy_scan_done    = False
-        self.destination_confirmed = False
+        if not preserve_destination:
+            self.destination_confirmed = False
         self._log(f"[INFO] Ingesta local · {len(tracks)} pistas cargadas")
         self.notify()
 

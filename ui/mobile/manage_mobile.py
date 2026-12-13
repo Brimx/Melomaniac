@@ -463,6 +463,8 @@ class MobileManageView(ft.Column):
             _item(PIcons.DOWNLOAD_SIMPLE, t("manage.actions.download"), lambda: ui._on_batch_download() if hasattr(ui, "_on_batch_download") else None),
             _item(PIcons.TRASH, t("manage.header.clear_session_tooltip"), lambda: ui._on_clear_session(None) if hasattr(ui, "_on_clear_session") else None),
         ]
+        if hasattr(ui, "_on_toggle_catalog_search"):
+            rows.insert(0, _item(PIcons.GLOBE, t("manage.header.catalog"), ui._on_toggle_catalog_search))
         from ui.components.widgets import sheet_drag_handle
 
         sheet = ft.BottomSheet(
