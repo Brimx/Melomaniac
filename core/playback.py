@@ -208,6 +208,20 @@ class PlayQueue:
             if self._same_playable(self.tracks[track_idx], item):
                 if play_now:
                     return self.select(pos_idx)
+                if pos_idx == self.pos:
+                    return self.current
+                # Ya está en la cola: moverla al bloque encolado tras la
+                # actual (mismo criterio que una pista nueva), sin duplicar.
+                # Antes esto era un no-op silencioso y la cola «no reflejaba
+                # nada» al encolar una pista ya presente.
+                object.__setattr__(self.tracks[track_idx], "queued_by_user", True)
+                self.order.pop(pos_idx)
+                if pos_idx < self.pos:
+                    self.pos -= 1
+                insert_at = self.pos + 1
+                while insert_at < len(self.order) and self.tracks[self.order[insert_at]].queued_by_user:
+                    insert_at += 1
+                self.order.insert(insert_at, track_idx)
                 return self.current
 
         new_track_idx = len(self.tracks)

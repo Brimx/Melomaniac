@@ -103,6 +103,17 @@ class TestPlayQueue(unittest.TestCase):
         hits = [t for t in q.tracks if t.track.id == "s_dup"]
         self.assertEqual(len(hits), 1)
 
+    def test_enqueue_existing_moves_into_user_block_without_duplicating(self) -> None:
+        # Reproducido por el autor (2026-12-13): encolar una pista que ya
+        # está en la cola no reflejaba nada (quedaba en su sitio).
+        q = PlayQueue(self.items, rng=random.Random(42))
+        q.enqueue(_make_item(3))
+        names = [t.track.name for t in q.ordered_tracks()]
+        self.assertEqual(names[:2], ["Track 0", "Track 3"])
+        self.assertEqual(len([t for t in q.tracks if t.track.id == "id_3"]), 1)
+        self.assertTrue(q.ordered_tracks()[1].queued_by_user)
+        self.assertEqual(q.pos, 0)
+
     def test_shuffle_twice_preserves_current_and_restores_original_order_by_identity(self) -> None:
         # Dos instancias distintas con los mismos metadatos para verificar identidad (`is`)
         dup_a = _make_item(1, name="Same Song")
