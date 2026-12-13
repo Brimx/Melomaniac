@@ -187,6 +187,18 @@ class TestMatchingFlagsAndValidation(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(tit, 100)
 
+    def test_core_title_drops_with_credit(self) -> None:
+        # «(with X)» de Spotify es el mismo crédito feat. que se mueve entre
+        # plataformas; sin recortarlo el título puntuaba ~48 («luther (with sza)»).
+        self.assertEqual(core_title("luther (with sza)"), "luther")
+        self.assertEqual(core_title("lovely (with Khalid)"), "lovely")
+        self.assertEqual(core_title("Stay With Me"), "Stay With Me")
+        _, tit, _ = _fuzzy_scores_triple(
+            core_title("luther (with sza)"), "Kendrick Lamar, SZA",
+            core_title("luther"), "Kendrick Lamar",
+        )
+        self.assertGreaterEqual(tit, 92)
+
     def test_core_title_keeps_meaningful_subtitles(self) -> None:
         # Subtítulos reales e «Instrumental» NO son calificadores débiles:
         # recortarlos fusionaba grabaciones distintas con 100% (regresión).

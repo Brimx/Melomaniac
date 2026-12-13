@@ -279,6 +279,9 @@ def _is_weak_qualifier(segment: str) -> bool:
 # (feat. AZ Chike)», Apple) y la lista de artistas (YouTube), sin cambiar la
 # grabación. Dejarlo hundía el título a ~59 y ningún candidato pasaba.
 _FEAT_SEGMENT_RE = re.compile(r"^(?:feat\.?|ft\.?)\b.*$", re.IGNORECASE)
+# «(with X)» es la misma colaboración que feat.: Spotify lo escribe en el título
+# («luther (with sza)») y YouTube lo mueve a la lista de artistas.
+_WITH_SEGMENT_RE = re.compile(r"^with\b.*$", re.IGNORECASE)
 _FEAT_TRAILING_RE = re.compile(r"\s+(?:feat\.?|ft\.?)\s+.+$", re.IGNORECASE)
 
 
@@ -297,7 +300,11 @@ def core_title(text: str) -> str:
     parts = re.split(r"[\[\]()]|\s+[-–—]\s+", str(text or ""))
     kept = [parts[0].strip()] if parts else []
     for segment in parts[1:]:
-        if not _is_weak_qualifier(segment) and not _FEAT_SEGMENT_RE.match(segment.strip()):
+        if (
+            not _is_weak_qualifier(segment)
+            and not _FEAT_SEGMENT_RE.match(segment.strip())
+            and not _WITH_SEGMENT_RE.match(segment.strip())
+        ):
             kept.append(segment.strip())
     core = " ".join(p for p in kept if p).strip()
     core = _FEAT_TRAILING_RE.sub("", core).strip()
