@@ -652,7 +652,13 @@ def _entry_matches_track(track: Any, entry: dict[str, Any]) -> bool:
     requested = _track_edition(track)
     edition = _explicit_edition(title, entry.get("isExplicit"))
     if (requested is True and edition is not True) or (requested is False and edition is True):
-        return False
+        # Una «Canción» del catálogo de YouTube Music con flag explícito
+        # contrario no se veta: el flag varía entre plataformas para la misma
+        # grabación (Spotify marca «Uno por Ellas» no-explícita y YT Music
+        # explícita) y el ranking ya prefiere la edición coincidente. Sin flag
+        # (None) o en resultados de búsqueda sueltos se mantiene el veto.
+        if not (entry.get("is_ytmusic_song") and edition is not None):
+            return False
     artist = str(entry.get("artist") or entry.get("channel") or entry.get("uploader") or "")
     artists = entry.get("artists") or [artist]
     return not _reject_live(entry) and _accept_result(
@@ -1036,6 +1042,7 @@ def _resolve_watch_url(
     is_direct: bool,
     timeout_s: int,
     jar: Any,
+    is_ytmusic_song: bool = False,
 ) -> tuple[dict[str, Any] | None, str, bool]:
     """Intenta resolver un ``watch_url`` probando clientes y sin cookies primero."""
     last_error = ""
@@ -1072,7 +1079,10 @@ def _resolve_watch_url(
             cand_title = str(info.get("title") or getattr(track, "name", "") or "")
             edition = _explicit_edition(cand_title, info.get("isExplicit"))
             requested = _track_edition(track)
-            if edition is not None and requested is not None and edition != requested:
+            if (
+                edition is not None and requested is not None and edition != requested
+                and not is_ytmusic_song
+            ):
                 return None, "player.bar.stream_edition_mismatch", True
             cand_dur = int(info.get("duration") or 0)
             cand_artists: list[str] = []
@@ -1234,17 +1244,17 @@ def resolve_stream_info(
             _STREAM_INFLIGHT[cache_key] = own_event
 
     try:
-        targets: list[tuple[str, bool]] = []
+        targets: list[tuple[str, bool, bool]] = []
         retry_with_ytdlp = False
         if vid:
-            targets.append((f"https://www.youtube.com/watch?v={vid}", True))
+            targets.append((f"https://www.youtube.com/watch?v={vid}", True, False))
         else:
             search = search_candidates(track, timeout_s=timeout_s)
             candidates = search.get("candidates") or []
             if not candidates:
                 return {"url": "", "error": search.get("error") or "Sin resultados en YouTube"}
             targets = [
-                (str(c.get("url") or ""), False)
+                (str(c.get("url") or ""), False, bool(c.get("is_ytmusic_song")))
                 for c in candidates
                 if c.get("url")
             ]
@@ -1256,7 +1266,7 @@ def resolve_stream_info(
         last_error = ""
         tried_urls: set[str] = set()
         while targets:
-            for watch_url, is_direct in targets:
+            for watch_url, is_direct, cand_is_song in targets:
                 tried_urls.add(watch_url)
                 payload, err, hard_reject = _resolve_watch_url(
                     watch_url,
@@ -1264,6 +1274,7 @@ def resolve_stream_info(
                     is_direct=is_direct,
                     timeout_s=timeout_s,
                     jar=jar,
+                    is_ytmusic_song=cand_is_song,
                 )
                 if payload is not None:
                     _put_cached_stream(cache_key, payload)
@@ -1277,7 +1288,7 @@ def resolve_stream_info(
             retry_with_ytdlp = False
             fallback = search_candidates(track, timeout_s=timeout_s, prefer_ytmusic=False)
             targets = [
-                (c["url"], False) for c in fallback["candidates"]
+                (c["url"], False, bool(c.get("is_ytmusic_song"))) for c in fallback["candidates"]
                 if c.get("url") and c["url"] not in tried_urls
             ]
 

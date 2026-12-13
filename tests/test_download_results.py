@@ -283,6 +283,30 @@ class SearchCandidatesTest(unittest.TestCase):
             self.assertEqual([candidate["video_id"] for candidate in result["candidates"]], ["clean", "unknown"])
         self.assertNotEqual(explicit_key, download_search._stream_cache_key(track, ""))
 
+    def test_catalog_song_with_opposite_explicit_flag_is_not_vetoed(self) -> None:
+        # Spotify marca la pista no-explícita y la «Canción» de YouTube Music
+        # explícita (misma grabación): no debe vetarla el flag; el ranking sí
+        # prefiere la edición coincidente cuando existe.
+        track = Track(id="t", name="Uno por Ellas", artist="Canserbero, Apache", album="",
+                      duration="", img_url="", platform="Spotify", duration_ms=198000,
+                      is_explicit=False)
+        entries = [
+            {"id": "expl", "title": "Uno por Ellas", "channel": "Canserbero y Apache",
+             "artists": ["Canserbero", "Apache"],
+             "duration": 198, "is_ytmusic_song": True, "isExplicit": True},
+            {"id": "clean", "title": "Uno por Ellas", "channel": "Canserbero y Apache",
+             "artists": ["Canserbero", "Apache"],
+             "duration": 198, "is_ytmusic_song": True, "isExplicit": False},
+            {"id": "video", "title": "Uno por Ellas", "channel": "Canserbero y Apache",
+             "duration": 198, "isExplicit": True},
+        ]
+        with mock.patch.object(download_search, "_search_entries", return_value=(entries, "")):
+            result = downloader.search_candidates(track)
+        self.assertEqual(
+            [candidate["video_id"] for candidate in result["candidates"]],
+            ["clean", "expl"],
+        )
+
     def test_same_title_by_another_artist_is_not_a_match(self) -> None:
         track = Track(id="t", name="Gimme Love", artist="Joji", album="Nectar", duration="3:35",
                       img_url="", platform="Spotify", duration_ms=215000)
