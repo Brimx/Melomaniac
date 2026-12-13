@@ -337,6 +337,7 @@ class PlaylistDetailView(ft.Container):
         # Barra de acciones por lote (modo selección múltiple)
         self._select_all_chk = ft.Checkbox(
             value=False,
+            tristate=True,
             fill_color={
                 ft.ControlState.SELECTED: ACCENT,
                 ft.ControlState.DEFAULT: BG_SURFACE,
@@ -1493,6 +1494,7 @@ class PlaylistDetailView(ft.Container):
                         self._build_track_row(tr, i, has_file=has_file_snapshot.get(id(tr), False))
                         for i, tr in enumerate(remaining_tracks, _INITIAL_ROW_BATCH + 1)
                     )
+        self._sync_selection_ui(notify_ui=False)
         if update_ui:
             safe_update(self)
 
@@ -1516,21 +1518,41 @@ class PlaylistDetailView(ft.Container):
             except Exception:
                 pass
 
-    def _on_select_all_change(self, e) -> None:
-        self.select_all(bool(getattr(e, "control", None) and e.control.value))
+    def _on_select_all_change(self, _e=None) -> None:
+        visible = self._visible_tracks()
+        if not visible:
+            self._sync_selection_ui(notify_ui=True)
+            return
+        vis_selected = sum(1 for tr in visible if id(tr) in self._selected_ids)
+        all_visible_selected = vis_selected == len(visible)
+        self.select_all(not all_visible_selected)
 
     def _sync_selection_ui(self, *, notify_ui: bool = False) -> None:
         if not hasattr(self, "_selected_count_label"):
             return
         selected = self.selected_tracks()
         count = len(selected)
-        total = len(self._tracks)
-        self._selected_count_label.value = tn(
+        visible = self._visible_tracks()
+        vis_total = len(visible)
+        vis_selected = sum(1 for tr in visible if id(tr) in self._selected_ids)
+        hidden_selected = max(0, count - vis_selected)
+
+        label = tn(
             "playlist_detail.batch.selected_one",
             "playlist_detail.batch.selected_other",
             count,
         )
-        self._select_all_chk.value = total > 0 and count == total
+        if hidden_selected > 0:
+            label = f"{label} {tn('playlist_detail.batch.hidden_one', 'playlist_detail.batch.hidden_other', hidden_selected)}"
+        self._selected_count_label.value = label
+
+        self._select_all_chk.disabled = vis_total == 0
+        if vis_total == 0 or vis_selected == 0:
+            self._select_all_chk.value = False
+        elif vis_selected == vis_total:
+            self._select_all_chk.value = True
+        else:
+            self._select_all_chk.value = None
         has_playable = any(
             self._has_file_by_id.get(id(t), False)
             or bool(t.source_path and os.path.isfile(t.source_path))

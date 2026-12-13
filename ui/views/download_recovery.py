@@ -508,8 +508,14 @@ async def open_youtube_recovery_dialog(
         icon=PIcons.MAGNIFYING_GLASS,
     )
 
+    panel_ref: list[AlternativeSearchPanel | None] = [None]
+
     def _close(_e=None) -> None:
+        if panel_ref[0] is not None:
+            panel_ref[0].close()
         close_dialog(page, dlg)
+
+    dlg.on_dismiss = lambda _e: panel_ref[0].close() if panel_ref[0] is not None else None
 
     def _current_fmt() -> str:
         return str(format_dd.value or selected_fmt["value"] or initial_fmt).lower()
@@ -535,6 +541,7 @@ async def open_youtube_recovery_dialog(
         query_trailing=[format_dd],
         action_trailing=[retry_btn],
     )
+    panel_ref[0] = panel
     sized_body.content = panel
     dlg.actions = [dialog_action(t("downloads.recovery.close"), _close, kind="muted")]
     page.show_dialog(dlg)

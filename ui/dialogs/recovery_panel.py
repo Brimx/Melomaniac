@@ -168,6 +168,10 @@ class AlternativeSearchPanel(ft.Column):
         self._empty_message = empty_message or t("dialogs.recovery.empty_results")
         self._on_refresh = on_refresh
         self.searching = False
+        self.selecting = False
+        self.closed = False
+        self._search_gen = 0
+        self._action_buttons: list[ft.Control] = []
         self.last_query = (
             initial_query if initial_query is not None
             else default_search_query(original.name, original.artist)
@@ -222,19 +226,32 @@ class AlternativeSearchPanel(ft.Column):
             self.results_column,
         ]
 
+    def close(self) -> None:
+        """Marca el panel como cerrado para ignorar respuestas tardías."""
+        self.closed = True
+        self._search_gen += 1
+
+    def will_unmount(self) -> None:
+        self.close()
+        super().will_unmount()
+
     def set_status(self, message: str, *, kind: str = "muted") -> None:
+        if self.closed:
+            return
         color = ERROR_COL if kind == "error" else WARNING if kind == "warning" else TEXT_MUTED
         self.status_text.value = str(message or "")[:160]
         self.status_text.color = color
         self.refresh()
 
     async def run_search(self) -> None:
-        if self.searching:
+        if self.closed or self.searching or self.selecting:
             return
         query = (self.query_field.value or "").strip()
         if not query:
             self.set_status(t("dialogs.recovery.enter_query"), kind="warning")
             return
+        self._search_gen += 1
+        gen = self._search_gen
         self.searching = True
         self.search_btn.disabled = True
         self.spinner.visible = True
@@ -243,20 +260,27 @@ class AlternativeSearchPanel(ft.Column):
         self.refresh()
         try:
             raw = await self._search_fn(query)
+            if self.closed or gen != self._search_gen:
+                return
             if isinstance(raw, tuple) and len(raw) == 2:
                 items, empty_msg = raw
             else:
                 items, empty_msg = raw, ""
             self.render_results(items, query, empty_message=empty_msg)
         except Exception as exc:  # pylint: disable=broad-exception-caught
+            if self.closed or gen != self._search_gen:
+                return
             self.results_column.controls.clear()
+            self._action_buttons.clear()
             self.status_text.value = t("dialogs.recovery.search_error", error=exc)[:160]
             self.status_text.color = ERROR_COL
         finally:
-            self.searching = False
-            self.search_btn.disabled = False
-            self.spinner.visible = False
-            self.refresh()
+            if gen == self._search_gen:
+                self.searching = False
+            if not self.closed and gen == self._search_gen:
+                self.search_btn.disabled = self.selecting
+                self.spinner.visible = False
+                self.refresh()
 
     def render_results(
         self,
@@ -265,7 +289,10 @@ class AlternativeSearchPanel(ft.Column):
         *,
         empty_message: str = "",
     ) -> None:
+        if self.closed:
+            return
         self.results_column.controls.clear()
+        self._action_buttons.clear()
         self.last_query = query
         candidates = [
             item if isinstance(item, RecoveryCandidate) else RecoveryCandidate(track=item)
@@ -294,16 +321,19 @@ class AlternativeSearchPanel(ft.Column):
             )
             preview = build_preview_row(cand.track, index)
             preview.bgcolor = BG_PANEL
+            cand_status = app_text("", size=FS_META, color=TEXT_MUTED, font_family=FONT_TEXT, visible=False)
             action_btn = _primary_btn(
                 self._action_label,
                 self._action_icon,
-                lambda _e, c=cand: self._trigger_select(c),
+                lambda _e, c=cand, st=cand_status: self._trigger_select(c, st),
                 width=124,
                 height=36,
             )
+            action_btn.disabled = self.selecting
+            self._action_buttons.append(action_btn)
             if compact:
                 self.results_column.controls.append(
-                    self._build_compact_candidate_row(cand, score, action_btn)
+                    self._build_compact_candidate_row(cand, score, action_btn, cand_status)
                 )
                 continue
             row_items: list[ft.Control] = [
@@ -318,6 +348,7 @@ class AlternativeSearchPanel(ft.Column):
                     app_text(cand.note, size=FS_META, color=TEXT_MUTED, font_family=FONT_TEXT)
                 )
             row_items.extend([
+                cand_status,
                 app_text(
                     f"{int(score)}{cand.score_suffix}",
                     size=FS_META,
@@ -333,7 +364,11 @@ class AlternativeSearchPanel(ft.Column):
             ))
 
     def _build_compact_candidate_row(
-        self, cand: RecoveryCandidate, score: float, action_btn: ft.Control
+        self,
+        cand: RecoveryCandidate,
+        score: float,
+        action_btn: ft.Control,
+        cand_status: ft.Text,
     ) -> ft.Control:
         """Fila móvil: miniatura + título/artista arriba; acción debajo.
 
@@ -381,6 +416,7 @@ class AlternativeSearchPanel(ft.Column):
                 cand.note, size=FS_META, color=TEXT_MUTED,
                 font_family=FONT_TEXT, expand=True,
             ))
+        bottom_controls.append(cand_status)
         bottom_controls.append(ft.Container(expand=True))
         bottom_controls.append(action_btn)
         return ft.Container(
@@ -399,26 +435,83 @@ class AlternativeSearchPanel(ft.Column):
             border=ft.Border.only(bottom=ft.BorderSide(0.5, BORDER_ROW)),
         )
 
-    def _trigger_select(self, cand: RecoveryCandidate) -> None:
-        if inspect.iscoroutinefunction(self._on_select):
-            self._page_ref.run_task(self._invoke_select_async, cand)
+    def _set_actions_disabled(self, disabled: bool) -> None:
+        self.search_btn.disabled = disabled or self.searching
+        for btn in self._action_buttons:
+            btn.disabled = disabled
+
+    def _trigger_select(self, cand: RecoveryCandidate, status_lbl: ft.Text | None = None) -> None:
+        if self.closed or self.selecting:
             return
-        res = self._on_select(cand)
+        self.selecting = True
+        self._set_actions_disabled(True)
+        if status_lbl is not None:
+            status_lbl.value = t("dialogs.recovery.applying")
+            status_lbl.color = TEXT_MUTED
+            status_lbl.visible = True
+        self.refresh()
+        if inspect.iscoroutinefunction(self._on_select):
+            self._page_ref.run_task(self._invoke_select_async, cand, status_lbl)
+            return
+        try:
+            res = self._on_select(cand)
+        except Exception as exc:  # pylint: disable=broad-exception-caught
+            self._finish_select(status_lbl, failed=True, error=str(exc))
+            return
         if inspect.isawaitable(res):
             async def _await_res() -> None:
-                await res
+                failed = False
+                err = ""
+                try:
+                    out = await res
+                    failed = out is False
+                except Exception as exc:  # pylint: disable=broad-exception-caught
+                    failed = True
+                    err = str(exc)
+                finally:
+                    self._finish_select(status_lbl, failed=failed, error=err)
             self._page_ref.run_task(_await_res)
+            return
+        self._finish_select(status_lbl, failed=(res is False))
 
-    async def _invoke_select_async(self, cand: RecoveryCandidate) -> None:
-        self.search_btn.disabled = True
-        self.refresh()
+    async def _invoke_select_async(
+        self, cand: RecoveryCandidate, status_lbl: ft.Text | None = None
+    ) -> None:
+        failed = False
+        err = ""
         try:
-            await self._on_select(cand)  # type: ignore[misc]
+            out = await self._on_select(cand)  # type: ignore[misc]
+            failed = out is False
+        except Exception as exc:  # pylint: disable=broad-exception-caught
+            failed = True
+            err = str(exc)
         finally:
-            self.search_btn.disabled = False
-            self.refresh()
+            self._finish_select(status_lbl, failed=failed, error=err)
+
+    def _finish_select(
+        self, status_lbl: ft.Text | None, *, failed: bool = False, error: str = ""
+    ) -> None:
+        self.selecting = False
+        if self.closed:
+            return
+        had_error = failed or (self.status_text.color == ERROR_COL and bool(self.status_text.value))
+        if status_lbl is not None:
+            if had_error:
+                status_lbl.value = t("dialogs.recovery.apply_error")
+                status_lbl.color = ERROR_COL
+                status_lbl.visible = True
+            else:
+                status_lbl.value = ""
+                status_lbl.visible = False
+        if failed and error:
+            self.status_text.value = t("dialogs.recovery.search_error", error=error)[:160]
+            self.status_text.color = ERROR_COL
+        self._set_actions_disabled(False)
+        self.refresh()
 
     def refresh(self) -> None:
+        if self.closed:
+            return
         try:
             self.update()
         except Exception:  # pylint: disable=broad-exception-caught

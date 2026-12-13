@@ -183,6 +183,7 @@ class TransferReportDialog:
             scrollable=True,
             page=self.page,
         )
+        self._dlg.on_dismiss = lambda _e: self._search_panel.close() if self._search_panel is not None else None
         show_dialog(self.page, self._dlg)
 
     # ── Vistas ─────────────────────────────────────────────────────
@@ -190,6 +191,8 @@ class TransferReportDialog:
     def _render_report(self) -> None:
         self._view = "report"
         self._active_issue = None
+        if self._search_panel is not None:
+            self._search_panel.close()
         self._search_panel = None
         controls: list[ft.Control] = [
             self._build_header(),
@@ -531,6 +534,8 @@ class TransferReportDialog:
                 self.show()
 
     def _on_close(self, _e=None) -> None:
+        if self._search_panel is not None:
+            self._search_panel.close()
         close_dialog(self.page, self._dlg)
 
     # ── Utilidades ─────────────────────────────────────────────────

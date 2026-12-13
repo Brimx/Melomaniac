@@ -199,6 +199,7 @@ def open_metadata_editor_dialog(
         "writable": False,
         "file_exists": False,
         "closed": False,
+        "confirm_discard": False,
         "active_tab": "metadata",
         "initial_meta": {k: "" for k in _META_KEYS},
         "initial_lyrics": "",
@@ -508,6 +509,7 @@ def open_metadata_editor_dialog(
     def _sync_save_button(*, update_ui: bool = True) -> None:
         isrc_ok = _is_isrc_valid()
         tn_ok = _is_track_number_valid()
+        dirty = _is_dirty()
         can_save = (
             not state["loading"]
             and not state["saving"]
@@ -515,9 +517,11 @@ def open_metadata_editor_dialog(
             and state["writable"]
             and isrc_ok
             and tn_ok
-            and _is_dirty()
+            and dirty
         )
         save_btn.disabled = not can_save
+        if not dirty and state["confirm_discard"]:
+            _set_confirm_discard(False, update_ui=update_ui)
         if update_ui:
             safe_update(save_btn)
 
@@ -857,22 +861,82 @@ def open_metadata_editor_dialog(
         if getattr(page, "_metadata_editor_active", None) is dlg_ref[0]:
             _set_page_attr(page, "_metadata_editor_active", None)
 
-    def _on_cancel(_e: Any = None) -> None:
+    def _force_close(_e: Any = None) -> None:
         _detach_dialog()
         close_dialog(page, dlg_ref[0])
+
+    def _set_confirm_discard(show: bool, *, update_ui: bool = True) -> None:
+        state["confirm_discard"] = show
+        discard_bar.visible = show
+        if update_ui:
+            safe_update(discard_bar)
+
+    def _request_close(_e: Any = None) -> bool:
+        if state["closed"]:
+            return True
+        if state["saving"]:
+            return False
+        if not _is_dirty():
+            _force_close()
+            return True
+        _set_confirm_discard(True, update_ui=True)
+        return False
+
+    def _on_cancel(_e: Any = None) -> None:
+        _request_close()
+
+    keep_editing_btn = dialog_action(
+        t("dialogs.metadata.keep_editing_btn"),
+        lambda _e: _set_confirm_discard(False, update_ui=True),
+        kind="muted",
+    )
+    discard_btn = dialog_action(
+        t("dialogs.metadata.discard_btn"),
+        _force_close,
+        kind="danger",
+    )
+    discard_bar = ft.Container(
+        visible=False,
+        bgcolor=BG_SURFACE,
+        border=ft.Border.all(1, WARNING),
+        border_radius=RADIUS_SM,
+        padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_2),
+        content=ft.Column(
+            controls=[
+                ft.Row(
+                    controls=[
+                        app_icon(PIcons.WARNING, size=16, color=WARNING),
+                        app_text(
+                            t("dialogs.metadata.unsaved_prompt"),
+                            size=FS_SM,
+                            color=TEXT_PRIMARY,
+                            expand=True,
+                        ),
+                    ],
+                    spacing=SPACE_2,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+                ft.Row(
+                    controls=[keep_editing_btn, discard_btn],
+                    spacing=SPACE_2,
+                    alignment=ft.MainAxisAlignment.END,
+                ),
+            ],
+            spacing=SPACE_2,
+            tight=True,
+        ),
+    )
 
     def _on_save(_e: Any = None) -> None:
         if state["loading"] or state["saving"] or not state["file_exists"] or not state["writable"]:
             return
-        if not _is_isrc_valid():
+        if not _is_isrc_valid() or not _is_track_number_valid():
             _sync_save_button(update_ui=True)
             return
         if not _is_dirty():
             return
-
-        if not _is_isrc_valid() or not _is_track_number_valid():
-            _sync_save_button(update_ui=True)
-            return
+        if state["confirm_discard"]:
+            _set_confirm_discard(False, update_ui=True)
 
         cur_meta = _current_meta_values()
         norm_isrc = normalize_isrc(cur_meta["isrc"]) if cur_meta["isrc"] else ""
@@ -1072,9 +1136,6 @@ def open_metadata_editor_dialog(
 
             state["saving"] = False
             if not ok:
-                if dlg_ref[0] is not None:
-                    dlg_ref[0].modal = False
-                    safe_update(dlg_ref[0])
                 set_button_text(save_btn, t("dialogs.metadata.save_changes_btn"), icon=PIcons.FLOPPY_DISK)
                 cancel_btn.disabled = False
                 change_cover_btn.disabled = not state["writable"]
@@ -1107,6 +1168,7 @@ def open_metadata_editor_dialog(
             header_box,
             tabs_row,
             status_box,
+            discard_bar,
             metadata_pane,
             lyrics_pane,
         ],
@@ -1124,8 +1186,11 @@ def open_metadata_editor_dialog(
         radius=RADIUS_SM,
         scrollable=True,
     )
-    dlg.modal = False
+    # modal=True desde la apertura: Flutter fija barrierDismissible al crear
+    # la ruta; así Escape/toque exterior no cierran sin pasar por _request_close.
+    dlg.modal = True
     dlg.on_dismiss = _detach_dialog
+    dlg._on_request_close = _request_close
     dlg_ref[0] = dlg
 
     _set_page_attr(page, "_metadata_editor_active", dlg)

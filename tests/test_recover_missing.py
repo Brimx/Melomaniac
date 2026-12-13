@@ -664,6 +664,82 @@ class DownloadsViewRecoveryTest(unittest.TestCase):
 
             asyncio.run(_run())
 
+    def test_recovery_panel_blocks_double_click_restores_on_error_and_ignores_late_search(self) -> None:
+        from ui.dialogs.recovery_panel import AlternativeSearchPanel, RecoveryCandidate
+
+        orig = Track(
+            id="1", name="Track One", artist="Artist", album="",
+            duration="3:20", img_url="", platform="Spotify", duration_ms=200000,
+        )
+        cand = RecoveryCandidate(
+            track=Track(
+                id="c1", name="Track One", artist="Artist", album="Alb",
+                duration="3:20", img_url="", platform="YouTube Music", duration_ms=200000,
+            ),
+            score=96.0,
+        )
+        page = _DummyPage()
+        calls: list[str] = []
+        gate = asyncio.Event()
+        refresh_count = {"n": 0}
+
+        async def _slow_failing_select(c: RecoveryCandidate) -> None:
+            calls.append(c.track.id)
+            await gate.wait()
+            raise RuntimeError("boom")
+
+        async def _run() -> None:
+            panel = AlternativeSearchPanel(
+                page,
+                orig,
+                search_fn=lambda _q: asyncio.sleep(0, result=[cand]),
+                on_select=_slow_failing_select,
+                on_refresh=lambda: refresh_count.__setitem__("n", refresh_count["n"] + 1),
+            )
+            await panel.run_search()
+            self.assertEqual(len(panel._action_buttons), 1)
+            btn = panel._action_buttons[0]
+
+            # Doble clic sobre el mismo candidato lento: solo 1 operación y botones bloqueados
+            btn.on_click(None)
+            btn.on_click(None)
+            self.assertTrue(panel.selecting)
+            self.assertTrue(btn.disabled)
+            self.assertTrue(panel.search_btn.disabled)
+            await asyncio.sleep(0)
+            self.assertEqual(calls, ["c1"])
+
+            # Al fallar, se restauran los botones y aparece estado junto al candidato
+            gate.set()
+            await asyncio.sleep(0.02)
+            self.assertFalse(panel.selecting)
+            self.assertFalse(btn.disabled)
+            self.assertFalse(panel.search_btn.disabled)
+
+            # Cerrar el panel durante una búsqueda lenta descarta la respuesta tardía
+            search_gate = asyncio.Event()
+            async def _late_search(_q: str) -> list[RecoveryCandidate]:
+                await search_gate.wait()
+                return [cand]
+
+            panel2 = AlternativeSearchPanel(
+                page,
+                orig,
+                search_fn=_late_search,
+                on_select=lambda _c: None,
+                on_refresh=lambda: refresh_count.__setitem__("n", refresh_count["n"] + 1),
+            )
+            t_search = asyncio.create_task(panel2.run_search())
+            await asyncio.sleep(0)
+            panel2.close()
+            before_refreshes = refresh_count["n"]
+            search_gate.set()
+            await t_search
+            self.assertEqual(panel2.results_column.controls, [])
+            self.assertEqual(refresh_count["n"], before_refreshes)
+
+        asyncio.run(_run())
+
 
 unittest.main()
 """

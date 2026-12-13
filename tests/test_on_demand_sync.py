@@ -157,6 +157,70 @@ class TestReviewSupersede(unittest.IsolatedAsyncioTestCase):
             await runner.append_remote_tracks("Spotify", "pl", [t_id2]), 1
         )
 
+    async def test_apple_append_retries_eventual_consistency_before_review(self) -> None:
+        from unittest.mock import patch
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        journal = JobJournal(Path(tmp.name) / "jobs.sqlite3")
+        service = MagicMock()
+        service.read_playlist_ids = AsyncMock(side_effect=[
+            ["orig"],              # before
+            ["orig"],              # primera lectura inmediata: Apple aún no propagó
+            ["orig", "1440857781"],  # segunda lectura tras 1.5 s: confirmada
+        ])
+        service.add_tracks_to_playlist = AsyncMock(return_value=1)
+        runner = TransferRunner(MagicMock(service=service, job_journal=journal))
+        track = Track("1440857781", "Song", "Artist", "", "3:00", "", "Apple Music")
+        with patch("core.transfer_flow.asyncio.sleep", new=AsyncMock()) as sleep_mock:
+            count = await runner.append_remote_tracks("Apple Music", "p.abc", [track])
+        self.assertEqual(count, 1)
+        sleep_mock.assert_awaited_once_with(1.5)
+
+    def test_apple_empty_playlist_404_and_library_song_type(self) -> None:
+        from services.platforms.apple import AppleClient
+
+        client = AppleClient.__new__(AppleClient)
+        sent_payloads = []
+
+        class _FakeResp:
+            def __init__(self, status_code: int, body=None) -> None:
+                self.status_code = status_code
+                self._body = body or {}
+
+            def json(self):
+                return self._body
+
+            def raise_for_status(self) -> None:
+                if self.status_code >= 400:
+                    err = RuntimeError(f"HTTP {self.status_code}")
+                    err.response = self
+                    raise err
+
+        def _fake_request(method, url, **kwargs):
+            if method == "get" and url.endswith("/tracks"):
+                return _FakeResp(404, {"errors": [{"code": "40403", "detail": "No related resources found for tracks"}]})
+            if method == "post":
+                sent_payloads.append(kwargs.get("json"))
+                return _FakeResp(204)
+            return _FakeResp(200, {"data": []})
+
+        client._am_request = _fake_request
+        client._am_check_status = lambda _r: None
+
+        # Playlist vacía de biblioteca devuelve [] en vez de lanzar 404
+        self.assertEqual(client.playlist_ids("p.empty"), [])
+
+        # IDs de catálogo usan "songs" y los de biblioteca "library-songs"
+        self.assertEqual(client._am_add_tracks("p.empty", ["1440857781", "i.lib123"]), 2)
+        self.assertEqual(
+            sent_payloads[0],
+            {"data": [
+                {"id": "1440857781", "type": "songs"},
+                {"id": "i.lib123", "type": "library-songs"},
+            ]},
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

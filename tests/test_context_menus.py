@@ -450,6 +450,66 @@ class TestPlaylistDetailViewFeatures(unittest.TestCase):
 
         asyncio.run(_run())
 
+    def test_selection_under_filter_tracks_visible_partial_and_hidden(self) -> None:
+        async def _run() -> None:
+            tracks = [_make_track(i) for i in range(10)]
+            for i, tr in enumerate(tracks):
+                tr.name = f"{'Alpha' if i < 2 else 'Beta'} Track {i}"
+            view, _page, _player_bar, _queue, app_state = self._build_detail_with_tracks(tracks)
+            try:
+                await view.reload()
+                view.set_selection_mode(True)
+
+                # Filtrar 2 de 10 ("Alpha")
+                view._search_query = "alpha"
+                view._render_visible_tracks(update_ui=False)
+                self.assertEqual(len(view._visible_tracks()), 2)
+                self.assertIs(view._select_all_chk.value, False)
+
+                # Seleccionar 1 de 2 visibles -> estado parcial (None)
+                view.toggle_track_selection(tracks[0])
+                self.assertIsNone(view._select_all_chk.value)
+                self.assertEqual(view._selected_count_label.value, "1 seleccionada")
+
+                # Clic en casilla maestra -> selecciona las 2 visibles -> True (no False por total=10)
+                view._on_select_all_change(None)
+                self.assertIs(view._select_all_chk.value, True)
+                self.assertEqual([t.id for t in view.selected_tracks()], ["tr_0", "tr_1"])
+
+                # Cambiar filtro a "beta" oculta las 2 seleccionadas
+                view._search_query = "beta"
+                view._render_visible_tracks(update_ui=False)
+                self.assertIs(view._select_all_chk.value, False)
+                self.assertEqual(view._selected_count_label.value, "2 seleccionadas (2 ocultas)")
+
+                # Marcar 1 visible de "beta" -> parcial + 2 ocultas; descarga envía los 3 IDs
+                view.toggle_track_selection(tracks[2])
+                self.assertIsNone(view._select_all_chk.value)
+                self.assertEqual(view._selected_count_label.value, "3 seleccionadas (2 ocultas)")
+                view._on_batch_download()
+                sent_before = [t.id for t in app_state.download_tracks.call_args[0][0]]
+                self.assertEqual(sent_before, ["tr_0", "tr_1", "tr_2"])
+
+                # Quitar filtro -> desaparece el aviso de ocultas y coinciden los 3 IDs
+                view._search_query = ""
+                view._render_visible_tracks(update_ui=False)
+                self.assertIsNone(view._select_all_chk.value)
+                self.assertEqual(view._selected_count_label.value, "3 seleccionadas")
+                self.assertEqual([t.id for t in view.selected_tracks()], sent_before)
+
+                # Con todas las visibles filtradas marcadas, otro clic desmarca solo las visibles
+                view._search_query = "alpha"
+                view._render_visible_tracks(update_ui=False)
+                self.assertIs(view._select_all_chk.value, True)
+                view._on_select_all_change(None)
+                self.assertIs(view._select_all_chk.value, False)
+                self.assertEqual([t.id for t in view.selected_tracks()], ["tr_2"])
+                self.assertEqual(view._selected_count_label.value, "1 seleccionada (1 oculta)")
+            finally:
+                view.will_unmount()
+
+        asyncio.run(_run())
+
     def test_row_context_menu_play_next_and_selection(self) -> None:
         async def _run() -> None:
             with tempfile.TemporaryDirectory() as tmp:

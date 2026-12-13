@@ -11,7 +11,7 @@ from core.config import EXPORT_FORMATS
 from core.i18n import t, tn
 from core.models import Track
 from core.state import AppState
-from engine.exporters import default_export_path, export_tracks
+from engine.exporters import default_export_path, export_tracks, resolve_export_path
 from ui.components.widgets import (
     show_dialog,
     _ghost_btn,
@@ -71,14 +71,17 @@ async def open_export_dialog(
     order_val = getattr(host.state, "local_export_order", "artist-title")
 
     def _on_fmt_change(e) -> None:
-        host.state.local_export_format = e.control.value
-        # Si la ruta no se editó a mano, sigue al formato elegido.
-        if (path_field.value or "") == last_suggested[0]:
-            new_path = str(default_export_path(host.state.playlist_name, e.control.value))
-            path_field.value = new_path
-            path_field.hint_text = new_path
-            last_suggested[0] = new_path
-            safe_update(path_field)
+        fmt = e.control.value
+        host.state.local_export_format = fmt
+        current = (path_field.value or "").strip()
+        new_default = str(default_export_path(host.state.playlist_name, fmt))
+        path_field.hint_text = new_default
+        if not current or current == last_suggested[0]:
+            path_field.value = new_default
+        else:
+            path_field.value = str(resolve_export_path(current, fmt))
+        last_suggested[0] = new_default
+        safe_update(path_field)
 
     def _on_order_change_exp(e) -> None:
         try:
@@ -92,16 +95,12 @@ async def open_export_dialog(
         if val in ("artist-title", "title-artist"):
             host.state.local_export_order = val
 
-    fmt_dd = ft.Dropdown(
-        label=t("dialogs.export.format_label"),
-        value=fmt_val,
+    fmt_dd = organize_dropdown(
+        [(k, k.upper()) for k in EXPORT_FORMATS],
+        fmt_val,
+        t("dialogs.export.format_label"),
         width=160,
-        height=38,
         bgcolor=BG_INPUT,
-        border=input_border(),
-        text_style=ft.TextStyle(color=TEXT_PRIMARY, size=11, font_family=FONT_TEXT),
-        content_padding=ft.Padding.symmetric(horizontal=10, vertical=0),
-        options=[ft.dropdown.Option(k, k.upper()) for k in EXPORT_FORMATS],
         on_select=_on_fmt_change,
     )
     order_seg = host._make_order_segmented(order_val, on_change=_on_order_change_exp)
@@ -136,8 +135,8 @@ async def open_export_dialog(
         t("dialogs.export.choose_btn"),
         PIcons.FOLDER_OPEN,
         lambda e: host.page.run_task(_pick_save, e),
-        width=90,
-        height=38,
+        width=96,
+        height=46,
     )
     file_box = ft.Column(
         [
@@ -322,12 +321,7 @@ async def open_export_dialog(
             path = (path_field.value or "").strip() or str(
                 default_export_path(host.state.playlist_name, fmt)
             )
-            p = Path(path).expanduser()
-            ext = "m3u8" if fmt == "m3u" else fmt
-            if not p.suffix:
-                p = Path(str(p) + f".{ext}")
-            elif p.suffix.lstrip(".").lower() != ext:
-                p = p.with_suffix(f".{ext}")
+            p = resolve_export_path(path, fmt)
             try:
                 out = export_tracks(
                     src_tracks,

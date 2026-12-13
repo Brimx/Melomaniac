@@ -141,10 +141,17 @@ def handle_mobile_back(ui: Any) -> str:
 
     page = getattr(ui, "page", None)
     overlay = list(getattr(page, "overlay", []) or []) if page is not None else []
+    active_meta = getattr(page, "_metadata_editor_active", None) if page is not None else None
+    if active_meta is not None and active_meta not in overlay:
+        overlay.append(active_meta)
     for ctrl in reversed(overlay):
         if isinstance(ctrl, (ft.AlertDialog, ft.BottomSheet)) and bool(getattr(ctrl, "open", False)):
             if isinstance(ctrl, ft.AlertDialog):
-                close_dialog(page, ctrl)
+                req_close = getattr(ctrl, "_on_request_close", None)
+                if callable(req_close):
+                    req_close()
+                else:
+                    close_dialog(page, ctrl)
             else:
                 ctrl.open = False
                 safe_update(ctrl)

@@ -889,10 +889,14 @@ class AppleClient:
             return SearchResult(None, False)
         return self._am_pack_result(best[0], best[1], orig_name, orig_artist)
 
+    @staticmethod
+    def _apple_track_type(track_id: str) -> str:
+        return "library-songs" if str(track_id).startswith("i.") else "songs"
+
     def _am_add_track(self, playlist_id: str, track_id: str) -> tuple[bool, str]:
         response = self._am_request(
             "post", f"{APPLE_API_BASE}/me/library/playlists/{playlist_id}/tracks",
-            json={"data": [{"id": track_id, "type": "songs"}]}, timeout=15,
+            json={"data": [{"id": track_id, "type": self._apple_track_type(track_id)}]}, timeout=15,
         )
         response.raise_for_status()
         try:
@@ -914,7 +918,7 @@ class AppleClient:
             response = self._am_request(
                 "post",
                 f"{APPLE_API_BASE}/me/library/playlists/{playlist_id}/tracks",
-                json={"data": [{"id": tid, "type": "songs"} for tid in chunk]},
+                json={"data": [{"id": tid, "type": self._apple_track_type(tid)} for tid in chunk]},
                 timeout=15,
             )
             response.raise_for_status()
@@ -1016,6 +1020,31 @@ class AppleClient:
                     ids.add(str(value))
         return ids
 
+    def _is_empty_apple_playlist(self, playlist_id: str, exc: Exception) -> bool:
+        """Apple responde 404 en ``/tracks`` cuando una playlist de biblioteca está vacía."""
+        resp = getattr(exc, "response", None)
+        if getattr(resp, "status_code", None) != 404:
+            return False
+        try:
+            body = resp.json() if resp is not None else {}
+        except Exception:
+            body = {}
+        for err in (body.get("errors") or []) if isinstance(body, dict) else []:
+            if not isinstance(err, dict):
+                continue
+            code = str(err.get("code") or "")
+            detail = str(err.get("detail") or "").lower()
+            if code == "40403" or "no related resources" in detail:
+                return True
+        try:
+            check = self._am_request("get", f"{APPLE_API_BASE}/me/library/playlists/{playlist_id}", timeout=10)
+            self._am_check_status(check)
+            return check.status_code == 200
+        except (RateLimitError, AppleAuthError):
+            raise
+        except Exception:
+            return False
+
     def _am_playlist_track_ids(self, playlist_id: str, *, expected: int = 0,
                                canonical: bool = False) -> list:
         """Lee los IDs reales de una playlist de biblioteca paginando por offset."""
@@ -1023,7 +1052,12 @@ class AppleClient:
         found = []
         offset = 0
         while True:
-            page = self._apple_track_page(url, offset)
+            try:
+                page = self._apple_track_page(url, offset)
+            except Exception as exc:
+                if offset == 0 and self._is_empty_apple_playlist(playlist_id, exc):
+                    return []
+                raise
             if not page:
                 break
             for item in page:

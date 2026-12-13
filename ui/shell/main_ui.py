@@ -966,6 +966,16 @@ class PlaylistManagerUI:
                     pass
 
         def _close_overlay() -> None:
+            overlay = list(getattr(self.page, "overlay", []) or [])
+            active_meta = getattr(self.page, "_metadata_editor_active", None)
+            if active_meta is not None and active_meta not in overlay:
+                overlay.append(active_meta)
+            for ctrl in reversed(overlay):
+                if isinstance(ctrl, ft.AlertDialog) and bool(getattr(ctrl, "open", False)):
+                    req_close = getattr(ctrl, "_on_request_close", None)
+                    if callable(req_close):
+                        req_close()
+                        return
             pb = getattr(self, "player_bar", None)
             scene = getattr(pb, "_now_playing_scene", None) if pb is not None else None
             if scene is not None and (

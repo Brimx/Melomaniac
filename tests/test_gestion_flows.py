@@ -492,6 +492,15 @@ class TestGestionFlows(unittest.TestCase):
                 await asyncio.sleep(0.02)
                 self.assertEqual(len(seen_handlers), 1)
                 self.assertEqual(tfs[0].value, str(picked_path))
+                # Cambiar formato tras elegir carpeta/nombre conserva ambos y actualiza el sufijo (G1)
+                dds = [c for c in _walk_controls(dlg_file) if isinstance(c, ft.Dropdown)]
+                fmt_dd = next(d for d in dds if d.value == "txt")
+                fmt_dd.value = "csv"
+                fmt_dd.on_select(types.SimpleNamespace(control=fmt_dd))
+                self.assertEqual(tfs[0].value, str(picked_path.with_suffix(".csv")))
+                fmt_dd.value = "txt"
+                fmt_dd.on_select(types.SimpleNamespace(control=fmt_dd))
+                self.assertEqual(tfs[0].value, str(picked_path))
                 tfs[0].value = str(out_path)
                 dlg_file.actions[-1].on_click(None)
                 await asyncio.sleep(0.02)

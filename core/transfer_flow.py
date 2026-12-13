@@ -828,6 +828,11 @@ class TransferRunner:
                 await service.add_tracks_to_playlist(platform, playlist_id, tracks)
                 observed = await service.read_playlist_ids(platform, playlist_id)
                 tail = observed[len(before):] if observed[:len(before)] == before else None
+                if platform == "Apple Music" and (tail is None or Counter(tail) != Counter(ids)):
+                    # Apple refleja POST /tracks con consistencia eventual (~1–2 s).
+                    await asyncio.sleep(1.5)
+                    observed = await service.read_playlist_ids(platform, playlist_id)
+                    tail = observed[len(before):] if observed[:len(before)] == before else None
                 if tail is None or Counter(tail) != Counter(ids):
                     await asyncio.to_thread(journal.update, job, "review")
                     raise RuntimeError("La playlist cambió o no confirmó todas las inserciones")

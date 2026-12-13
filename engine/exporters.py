@@ -111,7 +111,7 @@ def _tracks_to_m3u(tracks: list[Track], order: Order) -> str:
 def _tracks_to_xspf(tracks: list[Track], playlist_name: str) -> str:
     NS = "http://xspf.org/ns/0/"
     ET.register_namespace("", NS)
-    playlist = ET.Element(f"{{{NS}}}playlist", version="1", xmlns=NS)
+    playlist = ET.Element(f"{{{NS}}}playlist", version="1")
     title_el = ET.SubElement(playlist, "title")
     title_el.text = playlist_name or "Playlist"
     tracklist = ET.SubElement(playlist, "trackList")
@@ -194,5 +194,28 @@ def default_export_path(playlist_name: str, fmt: ExportFormat = "txt", directory
     fmt = fmt.lower().strip().lstrip(".")  # type: ignore
     ext = "m3u8" if fmt == "m3u" else fmt
     base = _resolve_export_dir(directory)
-    fname = f"{_sane_filename(playlist_name)}.{ext}"
+    stem = _sane_filename(playlist_name).rstrip(".") or "Playlist"
+    fname = f"{stem}.{ext}"
     return base / fname
+
+
+def resolve_export_path(path: Path | str, fmt: ExportFormat = "txt") -> Path:
+    """Resuelve el sufijo de una ruta escrita por el usuario contra el formato.
+
+    Sin sufijo se añade; con un sufijo de formato conocido pero distinto se
+    sustituye; con un sufijo desconocido (p. ej. «Vol. 1» o «M.M.») se
+    conserva el nombre intacto y se añade la extensión.
+    """
+    from typing import get_args
+
+    fmt = str(fmt).lower().strip().lstrip(".")
+    ext = "m3u8" if fmt == "m3u" else fmt
+    p = Path(path).expanduser()
+    suffix = p.suffix.lstrip(".").lower()
+    if suffix == ext:
+        return p
+    known = {str(f).lower().lstrip(".") for f in get_args(ExportFormat)} | {"m3u8"}
+    if suffix in known:
+        return p.with_suffix(f".{ext}")
+    clean = str(p).rstrip(".")
+    return Path(f"{clean}.{ext}")

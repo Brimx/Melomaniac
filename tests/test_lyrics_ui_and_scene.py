@@ -112,6 +112,134 @@ class TestMetadataLyricsEditor(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(editor.value, "A lyric from LRCLIB")
             self.assertFalse(dialog.actions[1].disabled)
 
+    @staticmethod
+    def _make_sample_mp3(path: Path) -> None:
+        # Frame MPEG1 Layer III mínimo válido + ID3v2 para pruebas reales con Mutagen
+        from mutagen.id3 import ID3, TIT2, TPE1
+
+        mp3_frame = b"\xff\xfb\x90\x00" + b"\x00" * 413
+        path.write_bytes(mp3_frame * 4)
+        tags = ID3()
+        tags.add(TIT2(encoding=3, text="Original Title"))
+        tags.add(TPE1(encoding=3, text="Original Artist"))
+        tags.save(str(path))
+
+    async def test_clean_editor_closes_immediately(self) -> None:
+        from ui.dialogs import metadata_editor
+
+        tasks = []
+        track = _make_playable().track
+        with tempfile.TemporaryDirectory() as tmp:
+            audio = Path(tmp) / "clean.mp3"
+            self._make_sample_mp3(audio)
+            track.source_path = str(audio)
+            page = _FakePage()
+            with (
+                mock.patch.object(metadata_editor, "show_dialog", side_effect=lambda _p, d: setattr(d, "open", True)),
+                mock.patch.object(metadata_editor, "notify"),
+                mock.patch.object(metadata_editor, "spawn_task", side_effect=tasks.append),
+            ):
+                dialog = metadata_editor.open_metadata_editor_dialog(page, track)
+                await tasks.pop(0)
+                self.assertTrue(dialog.modal)
+                dialog._on_request_close()
+                self.assertFalse(dialog.open)
+
+    async def test_dirty_editor_guards_close_and_discard_preserves_file(self) -> None:
+        from ui.dialogs import metadata_editor
+        from ui.mobile.shell import handle_mobile_back
+
+        tasks = []
+        track = _make_playable().track
+        with tempfile.TemporaryDirectory() as tmp:
+            audio = Path(tmp) / "dirty.mp3"
+            self._make_sample_mp3(audio)
+            original_bytes = audio.read_bytes()
+            track.source_path = str(audio)
+            page = _FakePage()
+            with (
+                mock.patch.object(metadata_editor, "show_dialog", side_effect=lambda _p, d: setattr(d, "open", True)),
+                mock.patch.object(metadata_editor, "notify"),
+                mock.patch.object(metadata_editor, "spawn_task", side_effect=tasks.append),
+            ):
+                dialog = metadata_editor.open_metadata_editor_dialog(page, track)
+                await tasks.pop(0)
+                body = dialog.content.content
+                discard_bar = body.controls[3]
+                lyrics_field = body.controls[-1].controls[1]
+
+                # Editar letra vuelve modal el diálogo (bloquea toque exterior)
+                lyrics_field.value = "Línea editada sin guardar"
+                lyrics_field.on_change(None)
+                self.assertTrue(dialog.modal)
+                self.assertFalse(discard_bar.visible)
+
+                # Botón Atrás / Cancelar no cierra: muestra confirmación inline
+                fake_ui = SimpleNamespace(page=page, player_bar=None, player_queue=None, _panel_biblioteca=None, _panel_buscar=None, _current_module=0)
+                self.assertEqual(handle_mobile_back(fake_ui), "dialog")
+                self.assertTrue(dialog.open)
+                self.assertTrue(discard_bar.visible)
+
+                # Seguir editando oculta el aviso y conserva cambios
+                keep_btn, discard_btn = discard_bar.content.controls[1].controls
+                keep_btn.on_click(None)
+                self.assertFalse(discard_bar.visible)
+                self.assertTrue(dialog.open)
+                self.assertEqual(lyrics_field.value, "Línea editada sin guardar")
+
+                # Cancelar + Descartar cierra y deja el archivo intacto
+                dialog.actions[0].on_click(None)
+                self.assertTrue(discard_bar.visible)
+                discard_btn.on_click(None)
+                self.assertFalse(dialog.open)
+                self.assertEqual(audio.read_bytes(), original_bytes)
+
+    async def test_save_writes_once_and_persists_lyrics(self) -> None:
+        from engine import audio_metadata
+        from services.lyrics import load_local_lyrics
+        from ui.dialogs import metadata_editor
+
+        tasks = []
+        track = _make_playable().track
+        with tempfile.TemporaryDirectory() as tmp:
+            audio = Path(tmp) / "save_once.mp3"
+            self._make_sample_mp3(audio)
+            track.source_path = str(audio)
+            page = _FakePage()
+            write_calls = 0
+            orig_write_lyrics = audio_metadata.write_lyrics
+
+            def _counting_write_lyrics(*args, **kwargs):
+                nonlocal write_calls
+                write_calls += 1
+                return orig_write_lyrics(*args, **kwargs)
+
+            with (
+                mock.patch.object(metadata_editor, "show_dialog", side_effect=lambda _p, d: setattr(d, "open", True)),
+                mock.patch.object(metadata_editor, "notify"),
+                mock.patch.object(metadata_editor, "spawn_task", side_effect=tasks.append),
+                mock.patch.object(audio_metadata, "write_lyrics", side_effect=_counting_write_lyrics),
+            ):
+                dialog = metadata_editor.open_metadata_editor_dialog(page, track)
+                await tasks.pop(0)
+                body = dialog.content.content
+                lyrics_field = body.controls[-1].controls[1]
+                lyrics_field.value = "Guardada una vez"
+                lyrics_field.on_change(None)
+
+                # Doble clic en Guardar solo dispara una escritura
+                save_btn = dialog.actions[1]
+                save_btn.on_click(None)
+                save_btn.on_click(None)
+                self.assertEqual(len(tasks), 1)
+                await tasks.pop(0)
+
+                self.assertEqual(write_calls, 1)
+                self.assertFalse(dialog.open)
+                reloaded = load_local_lyrics(str(audio))
+                self.assertIsNotNone(reloaded)
+                self.assertIn("Guardada una vez", reloaded.plain_text)
+
 
 class TestBarTitleMarquee(unittest.IsolatedAsyncioTestCase):
     async def test_long_title_starts_marquee_and_reduce_motion_skips_it(self) -> None:
