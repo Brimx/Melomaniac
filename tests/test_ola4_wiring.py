@@ -115,27 +115,36 @@ class TestLyricsWiringAndErrors(unittest.TestCase):
                 status_code=200,
                 json=lambda: {"plainLyrics": "Line one\nLine two", "syncedLyrics": "", "instrumental": False},
             )
-            # Tras un 404, fetch_lyrics agota el respaldo (sin album no aplica:
-            # 2 búsquedas) antes de escribir la caché negativa.
-            with patch(
-                "services.lyrics.requests.get",
-                side_effect=[resp_404, resp_404, resp_404, resp_ok],
-            ) as mock_get:
+            # Tras un 404, fetch_lyrics agota el respaldo LRCLIB (sin album no
+            # aplica: 2 búsquedas) y el de NetEase (sin candidatas) antes de
+            # escribir la caché negativa.
+            sequence = iter([resp_404, resp_404, resp_404, resp_ok])
+            netease_empty = MagicMock(status_code=200, json=lambda: {"result": {"songs": []}})
+
+            def _dispatch(url, **_kw):
+                return netease_empty if "music.163.com" in str(url) else next(sequence)
+
+            with patch("services.lyrics.requests.get", side_effect=_dispatch) as mock_get:
                 self.assertIsNone(lyrics_svc.get_lyrics(title="Song", artist="Artist"))
                 # Caché negativa vigente: no debe consultar la red con use_cache=True
                 self.assertIsNone(lyrics_svc.get_lyrics(title="Song", artist="Artist"))
-                self.assertEqual(mock_get.call_count, 3)
+                self.assertEqual(mock_get.call_count, 4)
 
                 # Botón Reintentar (use_cache=False) sí salta la caché negativa
                 res = lyrics_svc.get_lyrics(title="Song", artist="Artist", use_cache=False)
                 self.assertIsNotNone(res)
                 self.assertEqual(res.plain_text, "Line one\nLine two")
-                self.assertEqual(mock_get.call_count, 4)
+                self.assertEqual(mock_get.call_count, 5)
 
     def test_distinguishes_network_and_5xx_errors_from_404(self) -> None:
         with tempfile.TemporaryDirectory() as tmp, patch.object(lyrics_svc, "CACHE_DIR", Path(tmp)):
             resp_404 = MagicMock(status_code=404)
-            with patch("services.lyrics.requests.get", return_value=resp_404):
+            netease_empty = MagicMock(status_code=200, json=lambda: {"result": {"songs": []}})
+
+            def _dispatch_404(url, **_kw):
+                return netease_empty if "music.163.com" in str(url) else resp_404
+
+            with patch("services.lyrics.requests.get", side_effect=_dispatch_404):
                 self.assertIsNone(
                     lyrics_svc.get_lyrics(title="Missing", artist="Artist", raise_on_error=True)
                 )

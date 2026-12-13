@@ -127,16 +127,25 @@ class TestLibraryFailures(unittest.TestCase):
                 lyrics.reset_rate_limit()
                 response = MagicMock(status_code=status, headers={"Retry-After": "60"})
                 response.json.side_effect = ValueError("not JSON")
+                sequence = iter([MagicMock(status_code=404)] + [response] * 6)
+                netease_down = MagicMock(status_code=500, headers={})
+
+                def _dispatch(url, **_kw):
+                    return netease_down if "music.163.com" in str(url) else next(sequence)
+
                 with self.subTest(album=album, status=status), patch.object(
                     lyrics, "_read_cache", return_value=(False, None)
                 ), patch.object(lyrics, "_write_cache") as save, patch.object(
-                    lyrics.requests, "get", side_effect=[MagicMock(status_code=404)] + [response] * 4
+                    lyrics.requests, "get", side_effect=_dispatch
                 ) as get:
                     with self.assertRaises(lyrics.LyricsFetchError):
                         lyrics.fetch_lyrics(title="One", artist="Artist", album=album, raise_on_error=True)
                     if status in (429, 503):
                         lyrics.fetch_lyrics(title="Two", artist="Artist")
-                        self.assertEqual(get.call_count, 2)
+                        # LRCLIB (404 + reintento sin album si aplica, hasta
+                        # saturar) + intentos NetEase (fallo técnico, sin
+                        # escribir caché) en la 1.ª y en la 2.ª llamada.
+                        self.assertEqual(get.call_count, 4)
                     save.assert_not_called()
 
 class TestResolvedWrites(unittest.IsolatedAsyncioTestCase):

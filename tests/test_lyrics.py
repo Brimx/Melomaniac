@@ -280,22 +280,30 @@ class TestLrclibFetchAndCache(unittest.TestCase):
             with patch("services.lyrics.requests.get", return_value=resp_429) as mock_get, \
                  patch("services.lyrics.time.monotonic", side_effect=[100.0, 100.0, 110.0, 131.0, 131.0]):
                 self.assertIsNone(fetch_lyrics(title="A", artist="B"))
-                # Dentro de la ventana Retry-After: no debe llamar a HTTP
-                self.assertIsNone(fetch_lyrics(title="C", artist="D"))
-                self.assertEqual(mock_get.call_count, 1)
-                # Pasados 30s vuelve a intentar
+                # Dentro de la ventana Retry-After de LRCLIB: solo intenta el
+                # respaldo NetEase (proveedor independiente), que también da 429.
                 self.assertIsNone(fetch_lyrics(title="C", artist="D"))
                 self.assertEqual(mock_get.call_count, 2)
+                # Pasados 30s vuelve a intentar LRCLIB
+                self.assertIsNone(fetch_lyrics(title="C", artist="D"))
+                self.assertEqual(mock_get.call_count, 3)
 
     def test_fetch_handles_404_and_network_error(self) -> None:
         with tempfile.TemporaryDirectory() as tmp, patch.object(lyrics_svc, "CACHE_DIR", Path(tmp)):
             resp_404 = MagicMock()
             resp_404.status_code = 404
-            with patch("services.lyrics.requests.get", return_value=resp_404) as mock_get:
+
+            def _dispatch(url, **_kw):
+                if "music.163.com" in str(url):
+                    return _fake_resp(200, {"result": {"songs": []}})
+                return resp_404
+
+            with patch("services.lyrics.requests.get", side_effect=_dispatch) as mock_get:
                 self.assertIsNone(fetch_lyrics(title="Missing", artist="Artist"))
-                # Negative cache evita repetir la cadena (get + 2 búsquedas de respaldo)
+                # Negative cache (404 LRCLIB + NetEase sin candidatas) evita
+                # repetir la cadena: get + 2 búsquedas de respaldo + 1 NetEase.
                 self.assertIsNone(fetch_lyrics(title="Missing", artist="Artist"))
-                self.assertEqual(mock_get.call_count, 3)
+                self.assertEqual(mock_get.call_count, 4)
 
             with patch("services.lyrics.requests.get", side_effect=requests.Timeout("timeout")):
                 self.assertIsNone(fetch_lyrics(title="NetErr", artist="Artist", use_cache=False))
@@ -586,6 +594,66 @@ class TestDownloaderOptInLyrics(unittest.TestCase):
                 r3 = lyrics_svc.translate_lyrics_lines(["Hola mundo"], "es")
                 self.assertTrue(r3.same_language)
                 self.assertEqual(r3.lines, [])
+
+
+def _fake_resp(status_code=200, payload=None):
+    return SimpleNamespace(
+        status_code=status_code,
+        headers={},
+        json=lambda: payload if payload is not None else {},
+    )
+
+
+class TestNeteaseFallback(unittest.TestCase):
+    """Respaldo NetEase: matching estricto y semántica definitivo/técnico."""
+
+    def tearDown(self) -> None:
+        reset_rate_limit()
+
+    def test_happy_path_skips_cover_and_returns_synced(self) -> None:
+        search = {
+            "result": {
+                "songs": [
+                    {"id": 1, "name": "晴天 (原唱 周杰伦)", "artists": [{"name": "RyaVocal"}], "duration": 270738},
+                    {"id": 2, "name": "晴天", "artists": [{"name": "周杰伦"}], "duration": 269000},
+                ]
+            }
+        }
+        lyric = {"code": 200, "lrc": {"lyric": "[00:01.00]故事的开头\n[00:05.00]我在想你"}}
+        with patch.object(lyrics_svc.requests, "get", side_effect=[_fake_resp(200, search), _fake_resp(200, lyric)]) as get:
+            result, definitive = lyrics_svc._fetch_netease_lyrics("晴天", "周杰伦", 269_000)
+        self.assertTrue(definitive)
+        self.assertIsNotNone(result)
+        self.assertEqual(result.source, "netease")
+        self.assertTrue(result.synced)
+        self.assertEqual(result.lines[0].text, "故事的开头")
+        # La segunda llamada (letra) pide el id bueno, no el cover.
+        self.assertEqual(get.call_args_list[1].kwargs["params"]["id"], 2)
+
+    def test_artist_mismatch_is_definitive_without_lyric_call(self) -> None:
+        search = {"result": {"songs": [{"id": 9, "name": "晴天", "artists": [{"name": "Alguien Más"}], "duration": 269000}]}}
+        with patch.object(lyrics_svc.requests, "get", return_value=_fake_resp(200, search)) as get:
+            result, definitive = lyrics_svc._fetch_netease_lyrics("晴天", "周杰伦", 269_000)
+        self.assertIsNone(result)
+        self.assertTrue(definitive)
+        self.assertEqual(get.call_count, 1)
+
+    def test_http_error_is_not_definitive(self) -> None:
+        with patch.object(lyrics_svc.requests, "get", return_value=_fake_resp(500)):
+            result, definitive = lyrics_svc._fetch_netease_lyrics("晴天", "周杰伦", 269_000)
+        self.assertIsNone(result)
+        self.assertFalse(definitive)
+
+    def test_fetch_lyrics_falls_back_to_netease_after_lrclib_404(self) -> None:
+        search = {"result": {"songs": [{"id": 2, "name": "晴天", "artists": [{"name": "周杰伦"}], "duration": 269000}]}}
+        lyric = {"code": 200, "lrc": {"lyric": "[00:01.00]故事的开头"}}
+        with (
+            patch.object(lyrics_svc.requests, "get", side_effect=[_fake_resp(404), _fake_resp(200, search), _fake_resp(200, lyric)]),
+            patch.object(lyrics_svc, "_lrclib_fallback_after_404", return_value=(None, True)),
+        ):
+            result = fetch_lyrics(title="晴天", artist="周杰伦", duration_ms=269_000, use_cache=False)
+        self.assertIsNotNone(result)
+        self.assertEqual(result.source, "netease")
 
 
 if __name__ == "__main__":
