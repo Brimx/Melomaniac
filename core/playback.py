@@ -37,6 +37,9 @@ class PlayableTrack:
     expires_at: float = 0.0
     is_pending: bool = False
     webpage_url: str = ""
+    # Marcada por PlayQueue al entrar por «poner en cola»/«reproducir siguiente»:
+    # forma el bloque inmediato tras la pista actual, antes del resto de la lista.
+    queued_by_user: bool = False
 
     def is_stream_expired(self, *, now: float | None = None, margin_s: float = 120.0) -> bool:
         """Indica si una URL de streaming caducó, está por caducar o aún no se resolvió."""
@@ -131,6 +134,8 @@ class PlayQueue:
         start_index: int = 0,
     ) -> PlayableTrack | None:
         self.tracks = list(tracks)
+        for item in self.tracks:
+            object.__setattr__(item, "queued_by_user", False)
         self.history.clear()
         if not self.tracks:
             self.order = []
@@ -171,25 +176,51 @@ class PlayQueue:
         start_index = self._rng.randrange(len(playables))
         return self.set_tracks(playables, start_index=start_index)
 
+    @staticmethod
+    def _same_playable(existing: PlayableTrack, item: PlayableTrack) -> bool:
+        if existing is item:
+            return True
+        if item.path and existing.path == item.path:
+            return True
+        if existing.is_stream and item.is_stream:
+            et, it = existing.track, item.track
+            if et.id and it.id and et.id == it.id and et.platform == it.platform:
+                return True
+        return False
+
+    def _queued_block_after_current(self) -> list[int]:
+        """Índices de pista del bloque encolado por el usuario tras la actual, en su orden."""
+        return [
+            track_idx
+            for track_idx in self.order
+            if track_idx != self.order[self.pos]
+            and self.tracks[track_idx].queued_by_user
+        ] if 0 <= self.pos < len(self.order) else []
+
     def enqueue(
         self,
         item: PlayableTrack,
         *,
         play_now: bool = False,
     ) -> PlayableTrack | None:
+        """Añade al bloque encolado tras la actual; ``play_now`` la reproduce al momento."""
         for pos_idx, track_idx in enumerate(self.order):
-            existing = self.tracks[track_idx]
-            if existing is item or (item.path and existing.path == item.path):
+            if self._same_playable(self.tracks[track_idx], item):
                 if play_now:
                     return self.select(pos_idx)
                 return self.current
 
         new_track_idx = len(self.tracks)
         self.tracks.append(item)
-        self.order.append(new_track_idx)
-        new_pos = len(self.order) - 1
         if play_now or self.pos < 0:
-            return self.select(new_pos)
+            self.order.append(new_track_idx)
+            return self.select(len(self.order) - 1)
+
+        object.__setattr__(item, "queued_by_user", True)
+        insert_at = self.pos + 1
+        while insert_at < len(self.order) and self.tracks[self.order[insert_at]].queued_by_user:
+            insert_at += 1
+        self.order.insert(insert_at, new_track_idx)
         return self.current
 
     def insert_next(self, item: PlayableTrack) -> PlayableTrack | None:
@@ -198,15 +229,7 @@ class PlayQueue:
             return self.enqueue(item, play_now=True)
 
         def _same_item(existing: PlayableTrack) -> bool:
-            if existing is item:
-                return True
-            if item.path and existing.path == item.path:
-                return True
-            if existing.is_stream and item.is_stream:
-                et, it = existing.track, item.track
-                if et.id and it.id and et.id == it.id and et.platform == it.platform:
-                    return True
-            return False
+            return self._same_playable(existing, item)
 
         for pos_idx, track_idx in enumerate(self.order):
             if _same_item(self.tracks[track_idx]):
@@ -216,6 +239,7 @@ class PlayQueue:
                 self.move(pos_idx, dest)
                 return self.tracks[track_idx]
 
+        object.__setattr__(item, "queued_by_user", True)
         new_track_idx = len(self.tracks)
         self.tracks.append(item)
         self.order.insert(self.pos + 1, new_track_idx)
@@ -283,29 +307,39 @@ class PlayQueue:
             return
 
         cur = self.current
+        queued = self._queued_block_after_current()
+        queued_set = set(queued)
         if self.shuffle:
             if cur is not None:
                 cur_idx = self._find_track_index(cur)
-                rest = [i for i in range(len(self.tracks)) if i != cur_idx]
+                rest = [
+                    i for i in range(len(self.tracks))
+                    if i != cur_idx and i not in queued_set
+                ]
                 if self.smart_shuffle:
                     prev_artist = self._artist_key_for_index(cur_idx)
                     shuffled = self._smart_shuffle_indices(rest, prev_artist=prev_artist)
                 else:
                     self._rng.shuffle(rest)
                     shuffled = rest
-                self.order = [cur_idx] + shuffled
+                self.order = [cur_idx] + queued + shuffled
                 self.pos = 0
             else:
-                rest = list(range(len(self.tracks)))
+                rest = [i for i in range(len(self.tracks)) if i not in queued_set]
                 if self.smart_shuffle:
-                    self.order = self._smart_shuffle_indices(rest)
+                    shuffled = self._smart_shuffle_indices(rest)
                 else:
                     self._rng.shuffle(rest)
-                    self.order = rest
+                    shuffled = rest
+                self.order = queued + shuffled
         else:
-            self.order = list(range(len(self.tracks)))
+            self.order = [i for i in range(len(self.tracks)) if i not in queued_set]
             if cur is not None:
-                self.pos = self._find_order_pos(cur)
+                cur_idx = self._find_track_index(cur)
+                self.pos = self.order.index(cur_idx) if cur_idx in self.order else -1
+                if self.pos >= 0:
+                    for offset, track_idx in enumerate(queued, start=1):
+                        self.order.insert(self.pos + offset, track_idx)
             elif self.pos >= len(self.order):
                 self.pos = -1
 

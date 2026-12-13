@@ -1441,9 +1441,10 @@ class LayoutController:
             import sys as _sys
 
             if _sys.platform == "win32":
-                from services.smtc_service import SMTCService
-
-                ui.player_bar.attach_mpris(SMTCService())
+                # Windows usa MediaSessionController (WindowsMediaSession) como
+                # único puente SMTC; adjuntar también SMTCService creaba una
+                # segunda sesión SMTC que competía en el flyout del sistema.
+                pass
             elif _sys.platform.startswith("linux"):
                 from services.mpris_service import MPRISService
 

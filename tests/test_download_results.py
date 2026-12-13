@@ -1156,5 +1156,26 @@ class Ola4AudioAndSettingsTest(unittest.TestCase):
             self.assertEqual(len(ffmpeg_calls), 0)
 
 
+class StreamStrategyOrderTest(unittest.TestCase):
+    def tearDown(self) -> None:
+        with download_search._STREAM_CACHE_LOCK:
+            download_search._STREAM_STRATEGY_WINNER.clear()
+
+    def test_winner_goes_first_within_its_context_only(self) -> None:
+        with download_search._STREAM_CACHE_LOCK:
+            download_search._STREAM_STRATEGY_WINNER.clear()
+        download_search._remember_stream_strategy(None, 1)
+        ordered = download_search._ordered_stream_strategies(None)
+        self.assertEqual(ordered[0][0], 1)
+        self.assertEqual([i for i, _, _ in ordered], [1, 0])
+        # El contexto con cookies no hereda la ganadora anónima.
+        jar = object()
+        ordered_cookies = download_search._ordered_stream_strategies(jar)
+        self.assertEqual(ordered_cookies[0][0], 0)
+        download_search._remember_stream_strategy(jar, 3)
+        ordered_cookies = download_search._ordered_stream_strategies(jar)
+        self.assertEqual([i for i, _, _ in ordered_cookies], [3, 0, 1, 2])
+
+
 if __name__ == "__main__":
     unittest.main()

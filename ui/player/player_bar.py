@@ -945,7 +945,7 @@ class PlayerBar(ft.Container):
         return len(playables)
 
     def enqueue_track(self, track: Track, *, include_remote: bool | None = None) -> bool:
-        """Añade ``track`` (local o streaming pendiente) al final de la cola."""
+        """Añade ``track`` (local o streaming pendiente) al bloque encolado tras la actual."""
         if include_remote is None:
             include_remote = bool(getattr(settings_store, "get_stream_without_download", lambda: True)())
         playable = build_playable_for_track(track, include_remote=include_remote)

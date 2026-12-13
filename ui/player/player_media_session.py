@@ -239,6 +239,17 @@ class MediaSessionController:
                         ):
                             raise RuntimeError("No se publicaron los metadatos")
                         self._metadata = metadata
+                    set_modes = getattr(self._control, "set_modes", None)
+                    if callable(set_modes):
+                        try:
+                            result = set_modes(
+                                shuffle=bool(getattr(p.queue, "shuffle", False)),
+                                repeat=getattr(p.queue, "repeat", None),
+                            )
+                            if asyncio.iscoroutine(result):
+                                await result
+                        except Exception as exc:
+                            p._log(f"[MediaSession] Falló publicar modos: {type(exc).__name__}")
                     if (
                         not self._closed
                         and generation == self._generation
@@ -252,7 +263,8 @@ class MediaSessionController:
                     return
                 except Exception as exc:
                     self._failures += 1
-                    self._player._log(f"[MediaSession] Falló sincronizar: {type(exc).__name__}")
+                    detail = str(exc)[:80] if isinstance(exc, RuntimeError) else type(exc).__name__
+                    self._player._log(f"[MediaSession] Falló sincronizar: {detail}")
                     await self._deactivate()
 
     async def close(self) -> None:
@@ -290,9 +302,9 @@ class MediaSessionController:
     def _on_action(self, event) -> None:
         data = getattr(event, "data", None)
         if isinstance(data, dict):
-            self._dispatch_action(data.get("action"), data.get("position_ms"))
+            self._dispatch_action(data.get("action"), data.get("position_ms"), data.get("value"))
 
-    def _dispatch_action(self, action: str, position_ms: int | None = None) -> None:
+    def _dispatch_action(self, action: str, position_ms: int | None = None, value=None) -> None:
         if self._closed or not self._active:
             return
         p = self._player
@@ -311,3 +323,7 @@ class MediaSessionController:
             p._on_next_click()
         elif action == "skip_to_previous":
             p._on_prev_click()
+        elif action == "set_shuffle" and value is not None:
+            p._mpris._set_shuffle(bool(value))
+        elif action == "set_repeat" and value is not None:
+            p._mpris._set_loop(str(value))

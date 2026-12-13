@@ -45,6 +45,10 @@ class _FakeMediaSession:
         self.calls.append(("state", kwargs))
         return True
 
+    async def set_modes(self, **kwargs) -> bool:
+        self.calls.append(("modes", kwargs))
+        return True
+
 
 class _FakePage:
     def __init__(self, platform="android") -> None:
@@ -223,6 +227,24 @@ class MediaSessionBridgeTests(unittest.IsolatedAsyncioTestCase):
             self.controller.notify()
             await self.page.flush()
         self.assertEqual(session.calls[-1], ("deactivate",))
+        await self.controller.close()
+
+    async def test_modes_are_published_and_system_changes_route_to_mpris(self):
+        self.controller.notify_playing(_track("De-Luxe"))
+        await self.page.flush()
+        session, = self.page.overlay
+        modes = [args for name, *args in session.calls if name == "modes"]
+        self.assertTrue(modes)
+        self.assertEqual(modes[-1][0], {"shuffle": False, "repeat": None})
+
+        seen = []
+        self.player._mpris = SimpleNamespace(
+            _set_shuffle=lambda value: seen.append(("shuffle", value)),
+            _set_loop=lambda value: seen.append(("loop", value)),
+        )
+        self.controller._dispatch_action("set_shuffle", value=True)
+        self.controller._dispatch_action("set_repeat", value="Track")
+        self.assertEqual(seen, [("shuffle", True), ("loop", "Track")])
         await self.controller.close()
 
     async def test_commands_and_stop_share_the_player_handlers(self):

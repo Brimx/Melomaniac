@@ -56,6 +56,53 @@ class TestPlayQueue(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0, msg=proc.stderr)
 
+    def test_enqueue_lands_after_current_and_appends_to_user_block(self) -> None:
+        q = PlayQueue(self.items, rng=random.Random(42))
+        extra_a, extra_b, extra_c = _make_item(10), _make_item(11), _make_item(12)
+        q.enqueue(extra_a)
+        q.enqueue(extra_b)
+        # Primera encolada tras la actual; la segunda al final del bloque, no de la lista.
+        names = [t.track.name for t in q.ordered_tracks()]
+        self.assertEqual(names[:3], ["Track 0", "Track 10", "Track 11"])
+        self.assertEqual(q.pos, 0)
+        # Al avanzar, el resto del bloque sigue siendo lo siguiente.
+        q.enqueue(extra_c)
+        self.assertIs(q.next(), extra_a)
+        names = [t.track.name for t in q.ordered_tracks()]
+        self.assertEqual(names[1:4], ["Track 10", "Track 11", "Track 12"])
+
+    def test_enqueue_after_insert_next_appends_to_block(self) -> None:
+        q = PlayQueue(self.items, rng=random.Random(42))
+        nxt, queued = _make_item(20), _make_item(21)
+        q.insert_next(nxt)
+        q.enqueue(queued)
+        names = [t.track.name for t in q.ordered_tracks()]
+        self.assertEqual(names[:3], ["Track 0", "Track 20", "Track 21"])
+
+    def test_shuffle_preserves_user_queued_block(self) -> None:
+        q = PlayQueue(self.items, rng=random.Random(42))
+        extra = _make_item(30)
+        q.enqueue(extra)
+        q.set_shuffle(True)
+        self.assertIs(q.current, self.items[0])
+        self.assertIs(q.ordered_tracks()[1], extra)
+        q.set_shuffle(False)
+        self.assertIs(q.current, self.items[0])
+        self.assertIs(q.ordered_tracks()[1], extra)
+
+    def test_enqueue_stream_duplicate_does_not_duplicate(self) -> None:
+        from core.playback import build_pending_stream_track
+
+        q = PlayQueue(self.items, rng=random.Random(42))
+        tr = Track(
+            id="s_dup", name="Stream", artist="Artist", album="",
+            duration="3:00", img_url="", platform="Spotify", duration_ms=180_000,
+        )
+        q.enqueue(build_pending_stream_track(tr))
+        q.enqueue(build_pending_stream_track(tr))
+        hits = [t for t in q.tracks if t.track.id == "s_dup"]
+        self.assertEqual(len(hits), 1)
+
     def test_shuffle_twice_preserves_current_and_restores_original_order_by_identity(self) -> None:
         # Dos instancias distintas con los mismos metadatos para verificar identidad (`is`)
         dup_a = _make_item(1, name="Same Song")
@@ -213,6 +260,11 @@ class TestPlayerBarEnsureAudio(unittest.TestCase):
         )
         self._p1.start()
         self._p2.start()
+        from engine import download_search
+
+        with download_search._STREAM_CACHE_LOCK:
+            download_search._STREAM_STRATEGY_WINNER.clear()
+            download_search._STREAM_CACHE.clear()
 
     def tearDown(self) -> None:
         from services import settings_store
@@ -505,7 +557,10 @@ class TestPlayerBarEnsureAudio(unittest.TestCase):
 
             invalidate_stream_cache(tr)
             resolve_stream_info(tr)
-            self.assertEqual(len(attempts), 6)
+            # Con memoria de estrategia ganadora, la segunda resolución va
+            # directa a cookies (índice 2) sin repetir los dos fallos anónimos.
+            self.assertEqual(len(attempts), 4)
+            self.assertTrue(attempts[3][1])
 
         # La verificación rechaza 403 y prueba el siguiente intento.
         clear_stream_cache()
@@ -581,6 +636,11 @@ class TestPlayerBarLifecycleAndEdgeCases(unittest.IsolatedAsyncioTestCase):
         )
         self._p1.start()
         self._p2.start()
+        from engine import download_search
+
+        with download_search._STREAM_CACHE_LOCK:
+            download_search._STREAM_STRATEGY_WINNER.clear()
+            download_search._STREAM_CACHE.clear()
 
     def tearDown(self) -> None:
         from services import settings_store
@@ -1318,9 +1378,10 @@ class TestPlayerBarLifecycleAndEdgeCases(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(bar.enqueue_track(stream_end, include_remote=True))
 
         ordered_names = [bar.queue.tracks[i].track.name for i in bar.queue.order]
+        # Encolar va tras el bloque «siguiente» recién insertado, no al final de la lista.
         self.assertEqual(
             ordered_names,
-            [files[0].track.name, "Next Stream", files[1].track.name, "End Stream"],
+            [files[0].track.name, "Next Stream", "End Stream", files[1].track.name],
         )
         # Re-invocar play_next sobre "End Stream" la mueve justo después de la actual
         self.assertTrue(bar.play_next(stream_end, include_remote=True))

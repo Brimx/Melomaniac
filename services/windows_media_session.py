@@ -43,6 +43,7 @@ class WindowsMediaSession:
         self._loop = None
         self._button_token = None
         self._seek_token = None
+        self._property_token = None
         self._owns_apartment = False
         self._duration_ms = 0
 
@@ -63,6 +64,10 @@ class WindowsMediaSession:
             self._controls = controls
             self._button_token = controls.add_button_pressed(self._button_pressed)
             self._seek_token = controls.add_playback_position_change_requested(self._seek_requested)
+            try:
+                self._property_token = controls.add_property_changed(self._property_changed)
+            except Exception:
+                self._property_token = None
             controls.is_play_enabled = controls.is_pause_enabled = True
             controls.is_next_enabled = controls.is_previous_enabled = True
             controls.is_stop_enabled = True
@@ -82,9 +87,11 @@ class WindowsMediaSession:
                     controls.remove_button_pressed(self._button_token)
                 if self._seek_token is not None:
                     controls.remove_playback_position_change_requested(self._seek_token)
+                if self._property_token is not None:
+                    controls.remove_property_changed(self._property_token)
                 controls.is_enabled = False
         finally:
-            self._button_token = self._seek_token = None
+            self._button_token = self._seek_token = self._property_token = None
             try:
                 if host is not None:
                     host.close()
@@ -94,11 +101,11 @@ class WindowsMediaSession:
                     ctypes.windll.combase.RoUninitialize()
         return True
 
-    def _dispatch(self, action: str, position_ms: int | None = None) -> None:
+    def _dispatch(self, action: str, position_ms: int | None = None, value=None) -> None:
         loop = self._loop
         if loop is not None:
             try:
-                loop.call_soon_threadsafe(self._on_action, action, position_ms)
+                loop.call_soon_threadsafe(self._on_action, action, position_ms, value)
             except RuntimeError:
                 pass
 
@@ -109,6 +116,38 @@ class WindowsMediaSession:
 
     def _seek_requested(self, _sender, args) -> None:
         self._dispatch("seek_to", int(args.requested_playback_position.total_seconds() * 1000))
+
+    def _property_changed(self, sender, args) -> None:
+        prop = str(getattr(args, "property", "")).lower()
+        if "shuffle" in prop:
+            self._dispatch("set_shuffle", value=bool(getattr(sender, "shuffle_enabled", False)))
+        elif "repeat" in prop:
+            raw = str(getattr(sender, "auto_repeat_mode", "")).lower()
+            value = "Track" if "track" in raw else "Playlist" if "list" in raw else "None"
+            self._dispatch("set_repeat", value=value)
+
+    def set_modes(self, *, shuffle: bool, repeat) -> bool:
+        """Publica aleatorio/repetir en el flyout; el volumen no tiene API SMTC."""
+        controls = self._controls
+        if controls is None:
+            return False
+        controls.shuffle_enabled = bool(shuffle)
+        name = str(getattr(repeat, "name", "") or repeat or "").upper()
+        mode_name = (
+            "Track" if name in ("ONE", "TRACK") else "Playlist" if name in ("ALL", "PLAYLIST", "LIST") else "None"
+        )
+        auto_repeat = None
+        for module_name in ("winrt.windows.media.playback", "winsdk.windows.media.playback"):
+            try:
+                module = __import__(module_name, fromlist=["MediaPlaybackAutoRepeatMode"])
+                auto_repeat = getattr(module, "MediaPlaybackAutoRepeatMode", None)
+                if auto_repeat is not None:
+                    break
+            except Exception:
+                continue
+        if auto_repeat is not None:
+            controls.auto_repeat_mode = getattr(auto_repeat, mode_name)
+        return True
 
     async def set_metadata(
         self, *, title: str, artist: str, album: str, artwork_url: str, duration_ms: int,

@@ -53,6 +53,10 @@ _STREAM_TMP_MAX: int = 16
 _STREAM_CACHE_LOCK = threading.Lock()
 _STREAM_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 _STREAM_INFLIGHT: dict[str, threading.Event] = {}
+# Índice de la estrategia de yt-dlp que resolvió la última vez, por contexto
+# (anónimo/con cookies): empezar por ella evita pagar 10s+ de fallos en serie
+# («not a bot»/formato no disponible) en cada pista nueva del mismo contexto.
+_STREAM_STRATEGY_WINNER: dict[str, int] = {}
 
 
 def _stream_temp_dir() -> Path:
@@ -978,6 +982,26 @@ def _stream_strategies(jar: Any) -> list[tuple[list[str], Any]]:
     return strategies
 
 
+def _ordered_stream_strategies(jar: Any) -> list[tuple[int, list[str], Any]]:
+    """Estrategias con la última ganadora del contexto primero (índice original incluido)."""
+    strategies = [
+        (idx, clients, jar_value)
+        for idx, (clients, jar_value) in enumerate(_stream_strategies(jar))
+    ]
+    context = "cookies" if jar is not None else "anon"
+    with _STREAM_CACHE_LOCK:
+        winner = _STREAM_STRATEGY_WINNER.get(context)
+    if winner is not None and 0 <= winner < len(strategies) and winner != 0:
+        strategies.insert(0, strategies.pop(winner))
+    return strategies
+
+
+def _remember_stream_strategy(jar: Any, index: int) -> None:
+    context = "cookies" if jar is not None else "anon"
+    with _STREAM_CACHE_LOCK:
+        _STREAM_STRATEGY_WINNER[context] = index
+
+
 def _requires_ffmpeg_remux() -> bool:
     """True en Linux, donde GStreamer abre una ventana de vídeo con contenedores mixtos (itag 18)."""
     return sys.platform.startswith("linux")
@@ -998,7 +1022,7 @@ def _resolve_watch_url(
     needs_remux = _requires_ffmpeg_remux()
     allow_video = has_ffmpeg or not needs_remux
     fmt_selector = YTDLP_STREAM_FORMAT_SELECTOR if allow_video else _AUDIO_ONLY_STREAM_FORMAT_SELECTOR
-    for clients, cookie_jar in _stream_strategies(jar):
+    for strategy_idx, clients, cookie_jar in _ordered_stream_strategies(jar):
         opts: dict[str, Any] = {
             "quiet": True,
             "no_warnings": True,
@@ -1132,6 +1156,7 @@ def _resolve_watch_url(
         )
         abr_raw = chosen.get("abr") or info.get("abr")
         asr_raw = chosen.get("asr") or info.get("asr")
+        _remember_stream_strategy(jar, strategy_idx)
         return {
             "url": final_url,
             "ext": final_ext,
