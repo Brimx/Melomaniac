@@ -36,7 +36,9 @@ from ui.components.widgets import (
     organize_dropdown,
     safe_update,
     segmented_row,
+    set_button_text,
     spawn_task,
+    status_banner,
 )
 from ui.dialogs.transfer_helpers import add_tracks_to_existing_destination, ensure_lib_synced
 from ui.theme.fonts import FONT_TEXT
@@ -80,7 +82,8 @@ def show_add_to_playlist_dialog(
     local_mode = {"value": "existing" if manifests else "new"}
     selected_manifest_id = {"value": manifests[0].manifest_id if manifests else ""}
     selected_platform = {"value": connected[0] if connected else ""}
-    selected_dest_pl = {"value": ""}
+    # None permite el destino inicial; "" exige una nueva elección tras perderlo.
+    selected_dest_pl: dict[str, str | None] = {"value": None}
     dest_pl_names: dict[str, str] = {}
 
     # ── Pestaña Local ──────────────────────────────────────────────────
@@ -126,6 +129,8 @@ def show_add_to_playlist_dialog(
         )
         local_controls.append(segmented_row(seg_local_mode))
     local_controls.extend([local_existing_wrap, local_new_wrap])
+    local_error = status_banner("", kind="error")
+    local_controls.append(local_error)
     local_panel = ft.Column(local_controls, tight=True, spacing=SPACE_2, visible=True)
 
     # ── Pestaña Plataformas ────────────────────────────────────────────
@@ -150,8 +155,12 @@ def show_add_to_playlist_dialog(
             ft.dropdown.Option(k, lbl)
             for k, lbl in (opts or [("", t("dialogs.add_to_playlist.sync_in_library_hint"))])
         ]
-        selected_dest_pl["value"] = opts[0][0] if opts else ""
-        dd_plat_pl.value = selected_dest_pl["value"]
+        choice = selected_dest_pl["value"]
+        if choice is None and opts:
+            selected_dest_pl["value"] = opts[0][0]
+        elif choice and choice not in dest_pl_names:
+            selected_dest_pl["value"] = ""
+        dd_plat_pl.value = selected_dest_pl["value"] or ""
         safe_update(dd_plat_pl)
 
     dd_plat_pl.on_select = lambda e: selected_dest_pl.__setitem__("value", str(e.control.value or ""))  # type: ignore
@@ -165,10 +174,13 @@ def show_add_to_playlist_dialog(
         )
 
         def _on_plat_change(e) -> None:
-            selected_platform["value"] = str(e.control.value or "")
-            _refresh_platform_playlists(selected_platform["value"])
-            if selected_platform["value"]:
-                spawn_task(_ensure_platform_then_refresh(selected_platform["value"]))
+            plat = str(e.control.value or "")
+            if plat != selected_platform["value"]:
+                selected_dest_pl["value"] = None
+            selected_platform["value"] = plat
+            _refresh_platform_playlists(plat)
+            if plat:
+                spawn_task(_ensure_platform_then_refresh(plat))
 
         dd_plat.on_select = _on_plat_change  # type: ignore
         _refresh_platform_playlists(selected_platform["value"])
@@ -249,76 +261,64 @@ def show_add_to_playlist_dialog(
             except Exception:
                 pass
 
-    def _on_submit(_e) -> None:
+    async def _on_submit(_e) -> None:
+        if add_btn.disabled:
+            return
         if tab_state["value"] == "local":
-            if local_mode["value"] == "new" or not selected_manifest_id["value"]:
-                name = str(tf_new_name.value or "").strip()
-                if not name:
-                    notify(page, t("dialogs.add_to_playlist.enter_local_name"), kind="error")
-                    return
-                close_dialog(page, dlg_ref.get("dlg"))
-
-                async def _create_local() -> None:
+            mid = selected_manifest_id["value"]
+            create_new = local_mode["value"] == "new" or not mid
+            name = str(tf_new_name.value or "").strip()
+            if create_new and not name:
+                notify(page, t("dialogs.add_to_playlist.enter_local_name"), kind="error")
+                return
+            content.disabled = add_btn.disabled = cancel_btn.disabled = True
+            local_error.visible = False
+            set_button_text(add_btn, t("dialogs.add_to_playlist.local_saving"))
+            safe_update(dlg)
+            error = ""
+            try:
+                if create_new:
                     await asyncio.to_thread(
                         save_local_manifest,
                         platform=LOCAL_LIBRARY_LABEL,
                         name=name,
                         tracks=track_list,
                     )
-                    _finish_local_save()
-                    notify(
-                        page,
-                        t(
-                            "dialogs.add_to_playlist.local_created",
-                            name=name,
-                            count=len(track_list),
-                        ),
-                    )
-
-                try:
-                    page.run_task(_create_local)
-                except Exception:
-                    spawn_task(_create_local())
-                return
-
-            mid = selected_manifest_id["value"]
-            close_dialog(page, dlg_ref.get("dlg"))
-
-            async def _append_local() -> None:
-                updated, added = await asyncio.to_thread(append_tracks_to_manifest, mid, track_list)
-                if updated is None:
-                    notify(page, t("dialogs.add_to_playlist.local_not_found"), kind="error")
-                    return
-                _finish_local_save()
-                if added > 0:
-                    notify(
-                        page,
-                        tn(
+                    message = t("dialogs.add_to_playlist.local_created", name=name, count=len(track_list))
+                else:
+                    updated, added = await asyncio.to_thread(append_tracks_to_manifest, mid, track_list)
+                    if updated is None:
+                        error = t("dialogs.add_to_playlist.local_not_found")
+                    elif added > 0:
+                        message = tn(
                             "dialogs.add_to_playlist.local_added.one",
                             "dialogs.add_to_playlist.local_added.other",
                             added,
                             playlist=updated.name,
-                        ),
-                    )
-                else:
-                    notify(
-                        page,
-                        t("dialogs.add_to_playlist.already_in_playlist", playlist=updated.name),
-                    )
-
-            try:
-                page.run_task(_append_local)
+                        )
+                    else:
+                        message = t("dialogs.add_to_playlist.already_in_playlist", playlist=updated.name)
             except Exception:
-                spawn_task(_append_local())
+                error = t("dialogs.add_to_playlist.local_write_error")
+            if error:
+                local_error.content.controls[1].value = error
+                local_error.visible = True
+                content.disabled = add_btn.disabled = cancel_btn.disabled = False
+                set_button_text(add_btn, t("dialogs.add_to_playlist.add_btn"))
+                safe_update(dlg)
+                return
+            close_dialog(page, dlg)
+            _finish_local_save()
+            notify(page, message)
             return
 
         # Pestaña Plataformas
         plat = selected_platform["value"]
         pl_id = selected_dest_pl["value"]
-        if not plat or not pl_id:
+        if not plat or not pl_id or pl_id not in dest_pl_names:
             notify(page, t("dialogs.add_to_playlist.select_platform_and_playlist"), kind="error")
             return
-        pl_name = dest_pl_names.get(pl_id, pl_id)
+        pl_name = dest_pl_names[pl_id]
         close_dialog(page, dlg_ref.get("dlg"))
 
         async def _add_remote() -> None:
@@ -327,22 +327,21 @@ def show_add_to_playlist_dialog(
                 page=page,
                 _snack=lambda msg, error=False: notify(page, msg, kind="error" if error else "info"),
             )
-            await add_tracks_to_existing_destination(host, plat, pl_id, pl_name, track_list)
-            _finish_local_save()
+            added = await add_tracks_to_existing_destination(host, plat, pl_id, pl_name, track_list)
+            if added > 0:
+                _finish_local_save()
 
         try:
             page.run_task(_add_remote)
         except Exception:
             spawn_task(_add_remote())
 
-    actions = [
-        _ghost_btn(t("dialogs.common.cancel"), None, lambda _: close_dialog(page, dlg_ref.get("dlg")), height=36),
-        _primary_btn(t("dialogs.add_to_playlist.add_btn"), None, _on_submit, height=36),
-    ]
+    cancel_btn = _ghost_btn(t("dialogs.common.cancel"), None, lambda _: close_dialog(page, dlg), height=36)
+    add_btn = _primary_btn(t("dialogs.add_to_playlist.add_btn"), None, _on_submit, height=36)
     dlg = app_dialog(
         t("dialogs.add_to_playlist.title"),
         ft.Container(content=content, width=380, padding=ft.Padding.all(SPACE_2)),
-        actions,
+        [cancel_btn, add_btn],
         width=420,
         bgcolor=BG_SURFACE,
         radius=RADIUS_SM,

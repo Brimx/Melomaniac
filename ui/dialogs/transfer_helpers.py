@@ -360,6 +360,20 @@ async def add_tracks_to_existing_destination(
             host._snack(t("dialogs.transfer_helpers.add_not_supported"), error=True)
             return 0
 
+        if added < len(to_add):
+            state.log(f"[WARN] {added}/{len(to_add)} pistas añadidas a «{playlist_name}» ({dest})")
+            host._snack(
+                t(
+                    "dialogs.transfer_helpers.add_incomplete",
+                    added=added,
+                    total=len(to_add),
+                    playlist=playlist_name,
+                    dest=dest,
+                ),
+                error=True,
+            )
+            return added
+
         state.log(
             f"[SUCCESS] {added}/{len(to_add)} pistas añadidas a «{playlist_name}» ({dest})"
         )

@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
+from core.i18n import t
 from core.jobs import JobJournal
 from core.library_models import LibrarySnapshot, PlaylistSummary
 from core.models import Track, TransferState
@@ -94,6 +95,31 @@ class TestAddToExistingProgress(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state.transfer_state, TransferState.IDLE)
         self.assertEqual(state.transfer_total, 2)
 
+    async def test_zero_or_partial_write_is_reported_as_error(self) -> None:
+        for count in (0, 1):
+            with self.subTest(added=count):
+                service, state, host = self._host(["b"])
+                service.init_apple = AsyncMock(return_value=True)
+                service.add_tracks_to_playlist = AsyncMock(return_value=count)
+                tracks = [
+                    Track(tid, tid.upper(), "Art", "", "3:00", "", "Apple Music")
+                    for tid in ("a", "b", "c")
+                ]
+
+                added = await add_tracks_to_existing_destination(
+                    host, "Apple Music", "pl1", "Destino", tracks
+                )
+
+                self.assertEqual(added, count)
+                host._snack.assert_called_with(
+                    t(
+                        "dialogs.transfer_helpers.add_incomplete",
+                        added=count, total=2, playlist="Destino", dest="Apple Music",
+                    ),
+                    error=True,
+                )
+                self.assertEqual(state.transfer_state, TransferState.IDLE)
+
     async def test_all_present_short_circuits_without_append(self) -> None:
         service, state, host = self._host(["a"])
         service.add_tracks_to_playlist = AsyncMock(return_value=1)
@@ -103,6 +129,7 @@ class TestAddToExistingProgress(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(added, 0)
         service.add_tracks_to_playlist.assert_not_awaited()
+        host._snack.assert_called_with(t("dialogs.add_to_playlist.already_in_playlist", playlist="Destino"))
         self.assertEqual(state.transfer_state, TransferState.IDLE)
 
 

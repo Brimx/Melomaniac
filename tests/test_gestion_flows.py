@@ -297,6 +297,7 @@ class TestGestionFlows(unittest.TestCase):
 
             ui._open_merge_dialog()
             dlg = page.dialogs[-1]
+            dlg.open = True
             controls = _walk_controls(dlg)
             checkboxes = [c for c in controls if isinstance(c, ft.Checkbox)]
             self.assertEqual(len(checkboxes), 3)
@@ -304,12 +305,11 @@ class TestGestionFlows(unittest.TestCase):
             self.assertTrue(checkboxes[-1].value)
             # Marca la segunda fuente (Lista 2)
             checkboxes[1].value = True
-            checkboxes[1].on_change(types.SimpleNamespace(control=checkboxes[1]))
+            await checkboxes[1].on_change(types.SimpleNamespace(control=checkboxes[1]))
 
             # Dispara acción Fusionar
-            merge_btn = dlg.actions[-1]
-            merge_btn.on_click(None)
-            await asyncio.sleep(0.05)
+            merge_btn = dlg.actions[1]
+            await merge_btn.on_click(None)
 
             self.assertEqual(state.playlist_name, "Playlist Fusionada")
             self.assertEqual([t.name for t in state.tracks], ["Alpha", "Beta"])

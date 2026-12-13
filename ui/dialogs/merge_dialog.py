@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+from functools import partial
 
 import flet as ft
 
 from core.i18n import t, tn
-from core.models import LoadState, Track
+from core.models import Track
 from core.state import AppState
 from engine.parsers import build_local_tracks, parse_local_playlist_with_paths
 from services.local_index import scan_folder_async
@@ -16,11 +17,13 @@ from ui.components.widgets import (
     _ghost_btn,
     _primary_btn,
     app_dialog,
+    app_text,
     app_text_field,
     debounce,
     limit_label,
     paper_shadow,
     safe_update,
+    set_button_text,
 )
 from ui.dialogs.transfer_helpers import get_synced_playlists_for
 from ui.theme.fonts import FONT_TEXT, mono_family
@@ -46,7 +49,6 @@ def open_merge_dialog(host) -> None:
     if host.state.tracks:
         sources.append(
             {
-                "key": "__current__",
                 "kind": "current",
                 "label": t("dialogs.merge.source_current", name=host.state.playlist_name, count=len(host.state.tracks)),
                 "platform": host.state.source,
@@ -60,7 +62,6 @@ def open_merge_dialog(host) -> None:
             for p in get_synced_playlists_for(host, plat):
                 sources.append(
                     {
-                        "key": f"{plat}::{p.id}",
                         "kind": "remote",
                         "label": f"{p.name or p.id} · {plat} ({p.track_count})",
                         "platform": plat,
@@ -75,7 +76,6 @@ def open_merge_dialog(host) -> None:
         for p in local_items:
             sources.append(
                 {
-                    "key": f"local::{p.id}",
                     "kind": "local_summary",
                     "label": t("dialogs.merge.source_local", name=p.name or p.id, count=p.track_count),
                     "summary_id": str(p.id),
@@ -96,6 +96,7 @@ def open_merge_dialog(host) -> None:
     )
     limit_txt = ft.Text("", size=FS_META, color=TEXT_MUTED, font_family=mono_family("light"))
     lv = ft.ListView(spacing=SPACE_1, height=230)
+    status = app_text("", size=FS_META, color=TEXT_MUTED, visible=False)
     dedup_chk = ft.Checkbox(
         label=t("dialogs.merge.dedup_label"),
         value=True,
@@ -103,6 +104,21 @@ def open_merge_dialog(host) -> None:
         check_color=TEXT_PRIMARY,
         label_style=ft.TextStyle(color=TEXT_PRIMARY, size=12, font_family=FONT_TEXT),
     )
+    busy = False
+    closed = False
+    resolved: dict[int, list[Track]] = {}
+
+    def _clear_resolution() -> None:
+        resolved.clear()
+        status.visible = False
+        partial_btn.visible = False
+        set_button_text(merge_btn, t("dialogs.merge.merge_btn"))
+        safe_update(dlg)
+
+    async def _select_source(e, item: dict) -> None:
+        if not busy and not closed and dlg.open:
+            item["selected"] = bool(e.control.value)
+            _clear_resolution()
 
     def _rebuild_list(query: str = "") -> None:
         q = (query or "").strip().lower()
@@ -116,7 +132,7 @@ def open_merge_dialog(host) -> None:
                 fill_color={ft.ControlState.SELECTED: ACCENT},
                 check_color=TEXT_PRIMARY,
                 label_style=ft.TextStyle(color=TEXT_PRIMARY, size=12, font_family=FONT_TEXT),
-                on_change=lambda e, item=it: item.__setitem__("selected", bool(e.control.value)),
+                on_change=partial(_select_source, item=it),
             )
             for it in shown
         ]
@@ -138,6 +154,8 @@ def open_merge_dialog(host) -> None:
     )
 
     async def _add_local_file(_e) -> None:
+        if busy or closed or not dlg.open:
+            return
         try:
             files = await host._file_picker.pick_files(
                 dialog_title=t("dialogs.merge.pick_file_title"),
@@ -145,7 +163,7 @@ def open_merge_dialog(host) -> None:
             )
         except Exception:
             files = None
-        if not files:
+        if not files or busy or closed or not dlg.open:
             return
         f = files[0]
         try:
@@ -163,7 +181,6 @@ def open_merge_dialog(host) -> None:
             return
         sources.append(
             {
-                "key": f"file::{f.path}",
                 "kind": "current",
                 "label": t("dialogs.merge.source_file", name=f.name, count=len(tracks)),
                 "tracks": tracks,
@@ -171,83 +188,109 @@ def open_merge_dialog(host) -> None:
             }
         )
         _rebuild_list(filter_field.value or "")
+        _clear_resolution()
 
-    dlg_ref: dict = {}
+    async def _on_dismiss(_e=None) -> None:
+        nonlocal closed
+        closed = True
+
+    async def _cancel(_e=None) -> None:
+        await _on_dismiss()
+        host._close_dlg(dlg)
+
+    def _set_busy(value: bool) -> None:
+        nonlocal busy
+        busy = value
+        merge_btn.disabled = partial_btn.disabled = add_file_btn.disabled = lv.disabled = value
+        safe_update(dlg)
+
+    def _commit_merge(track_lists: list[list[Track]]) -> None:
+        nonlocal closed
+        try:
+            merged = host.state.merge_sources(
+                track_lists,
+                name=(name_field.value or "").strip() or default_merged_name,
+                deduplicate=bool(dedup_chk.value),
+            )
+            if not merged:
+                host._snack(t("dialogs.transfer_helpers.transfer_busy"), error=True)
+                return
+            closed = True
+            host._close_dlg(dlg)
+            if dedup_chk.value:
+                msg = tn(
+                    "dialogs.merge.done_dedup.one",
+                    "dialogs.merge.done_dedup.other",
+                    len(merged),
+                    total=sum(map(len, track_lists)),
+                )
+            else:
+                msg = tn("dialogs.merge.done_raw.one", "dialogs.merge.done_raw.other", len(merged))
+            host._snack(msg)
+        except Exception as exc:  # pylint: disable=broad-exception-caught
+            host._snack(t("dialogs.merge.merge_error", error=exc), error=True)
+
+    async def _continue_partial(_e=None) -> None:
+        if not closed and dlg.open and not busy and partial_btn.visible:
+            _commit_merge([resolved[id(item)] for item in sources if id(item) in resolved])
 
     async def _execute_merge(_e=None) -> None:
+        if busy or closed or not dlg.open:
+            return
         picked = [it for it in sources if it.get("selected")]
         if len(picked) < 2:
             host._snack(t("dialogs.merge.min_sources_pick"), error=True)
             return
-        final_name = (name_field.value or "").strip() or default_merged_name
-        deduplicate = bool(dedup_chk.value)
-        host._close_dlg(dlg_ref["dlg"])
-        prev_load_state = host.state.load_state
-        host.state.load_state = LoadState.LOADING_TRACKS
-        host.state.notify()
-        resolved_lists: list[list[Track]] = []
+        status.value = t("dialogs.merge.loading_sources")
+        status.visible = True
+        partial_btn.visible = False
+        _set_busy(True)
         service = getattr(host.state, "service", None)
         try:
             for it in picked:
-                kind = it["kind"]
-                if kind == "current":
-                    resolved_lists.append(list(it["tracks"]))
-                elif kind == "remote":
-                    if service is None or not hasattr(service, "fetch_playlist"):
-                        continue
-                    try:
-                        _meta, tracks = await service.fetch_playlist(
-                            it["platform"], it["playlist_id"], None
-                        )
-                        if tracks:
-                            resolved_lists.append(list(tracks))
-                    except Exception as exc:  # pylint: disable=broad-exception-caught
-                        host.state.log(f"[WARN] Error cargando '{it['label']}': {exc}")
-                elif kind == "local_summary" and lib is not None:
-                    sid = it["summary_id"]
-                    try:
+                key = id(it)
+                if key in resolved:
+                    continue
+                tracks = []
+                try:
+                    if it["kind"] == "current":
+                        tracks = it["tracks"]
+                    elif it["kind"] == "remote" and hasattr(service, "fetch_playlist"):
+                        _meta, tracks = await service.fetch_playlist(it["platform"], it["playlist_id"], None)
+                    elif it["kind"] == "local_summary" and lib is not None:
+                        sid = it["summary_id"]
                         manifest = await asyncio.to_thread(lib.load_local_manifest, sid)
-                        if manifest is not None and getattr(manifest, "tracks", None):
-                            resolved_lists.append(list(manifest.tracks))
-                            continue
-                        folder_tracks = await scan_folder_async(sid)
-                        if folder_tracks:
-                            resolved_lists.append(list(folder_tracks))
-                    except Exception as exc:  # pylint: disable=broad-exception-caught
-                        host.state.log(f"[WARN] Error leyendo local '{it['label']}': {exc}")
+                        tracks = getattr(manifest, "tracks", None) or await scan_folder_async(sid)
+                except Exception as exc:  # pylint: disable=broad-exception-caught
+                    host.state.log(f"[WARN] Error cargando '{it['label']}': {exc}")
+                if closed or not dlg.open:
+                    return
+                if tracks:
+                    resolved[key] = list(tracks)
 
-            if len(resolved_lists) < 2:
-                host.state.load_state = prev_load_state
-                host.state.notify()
-                host._snack(t("dialogs.merge.min_sources_loaded"), error=True)
+            missing = [it["label"] for it in picked if id(it) not in resolved]
+            if not missing:
+                status.visible = False
+                _commit_merge([resolved[id(it)] for it in picked])
                 return
-            raw_total = sum(len(lst) for lst in resolved_lists)
-            merged = host.state.merge_sources(
-                resolved_lists,
-                name=final_name,
-                deduplicate=deduplicate,
-            )
-            msg = (
-                tn(
-                    "dialogs.merge.done_dedup.one",
-                    "dialogs.merge.done_dedup.other",
-                    len(merged),
-                    total=raw_total,
-                )
-                if deduplicate
-                else tn(
-                    "dialogs.merge.done_raw.one",
-                    "dialogs.merge.done_raw.other",
-                    len(merged),
-                )
-            )
-            host._snack(msg)
-        except Exception as exc:  # pylint: disable=broad-exception-caught
-            host.state.load_state = prev_load_state
-            host.state.notify()
-            host._snack(t("dialogs.merge.merge_error", error=exc), error=True)
+
+            status.value = t("dialogs.merge.sources_unavailable", sources=", ".join(missing))
+            if len(resolved) < 2:
+                status.value += "\n" + t("dialogs.merge.min_sources_loaded")
+            else:
+                set_button_text(partial_btn, t("dialogs.merge.partial_btn", loaded=len(resolved), total=len(picked)))
+                partial_btn.visible = True
+            set_button_text(merge_btn, t("dialogs.merge.retry_btn"))
+        finally:
+            if not closed and dlg.open:
+                _set_busy(False)
 
     _rebuild_list("")
+    action_height = 36
+    add_file_btn = _ghost_btn(t("dialogs.merge.add_file_btn"), PIcons.FOLDER_OPEN, _add_local_file, height=action_height)
+    merge_btn = _primary_btn(t("dialogs.merge.merge_btn"), PIcons.QUEUE, _execute_merge, height=action_height)
+    partial_btn = _ghost_btn("", None, _continue_partial, height=action_height)
+    partial_btn.visible = False
 
     dlg = app_dialog(
         t("dialogs.merge.title"),
@@ -255,15 +298,7 @@ def open_merge_dialog(host) -> None:
             [
                 name_field,
                 ft.Row(
-                    [
-                        filter_field,
-                        _ghost_btn(
-                            t("dialogs.merge.add_file_btn"),
-                            PIcons.FOLDER_OPEN,
-                            lambda e: asyncio.create_task(_add_local_file(e)),
-                            height=36,
-                        ),
-                    ],
+                    [filter_field, add_file_btn],
                     spacing=SPACE_2,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
@@ -277,23 +312,21 @@ def open_merge_dialog(host) -> None:
                     padding=ft.Padding.all(SPACE_2),
                 ),
                 dedup_chk,
+                status,
             ],
             spacing=SPACE_3,
             tight=True,
         ),
         [
-            _ghost_btn(t("dialogs.common.cancel"), None, lambda _: host._close_dlg(dlg), height=36),
-            _primary_btn(
-                t("dialogs.merge.merge_btn"),
-                PIcons.QUEUE,
-                lambda e: asyncio.create_task(_execute_merge(e)),
-                height=36,
-            ),
+            _ghost_btn(t("dialogs.common.cancel"), None, _cancel, height=action_height),
+            merge_btn,
+            partial_btn,
         ],
         width=540,
         icon=PIcons.QUEUE,
+        scrollable=True,
     )
-    dlg_ref["dlg"] = dlg
+    dlg.on_dismiss = _on_dismiss
     show_dialog(host.page, dlg)
 
 

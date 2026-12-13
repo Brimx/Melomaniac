@@ -1342,6 +1342,7 @@ class LayoutController:
         content_controls = (
             [
                 ui._content_progress,
+                ui._catalog_panel,
                 ui._list_area,
                 ui._telemetry.container,
             ]

@@ -72,6 +72,13 @@ async def open_export_dialog(
 
     def _on_fmt_change(e) -> None:
         host.state.local_export_format = e.control.value
+        # Si la ruta no se editó a mano, sigue al formato elegido.
+        if (path_field.value or "") == last_suggested[0]:
+            new_path = str(default_export_path(host.state.playlist_name, e.control.value))
+            path_field.value = new_path
+            path_field.hint_text = new_path
+            last_suggested[0] = new_path
+            safe_update(path_field)
 
     def _on_order_change_exp(e) -> None:
         try:
@@ -100,6 +107,7 @@ async def open_export_dialog(
     order_seg = host._make_order_segmented(order_val, on_change=_on_order_change_exp)
 
     default_path = str(default_export_path(host.state.playlist_name, fmt_val))
+    last_suggested = [default_path]
     path_field = app_text_field(
         value=default_path,
         label=t("dialogs.export.dest_path_label"),
@@ -315,8 +323,11 @@ async def open_export_dialog(
                 default_export_path(host.state.playlist_name, fmt)
             )
             p = Path(path).expanduser()
+            ext = "m3u8" if fmt == "m3u" else fmt
             if not p.suffix:
-                p = Path(str(p) + f".{fmt.replace('m3u', 'm3u8')}")
+                p = Path(str(p) + f".{ext}")
+            elif p.suffix.lstrip(".").lower() != ext:
+                p = p.with_suffix(f".{ext}")
             try:
                 out = export_tracks(
                     src_tracks,

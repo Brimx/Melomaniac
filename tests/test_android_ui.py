@@ -29,6 +29,8 @@ from ui.mobile.shell import (
     bind_android_back,
     handle_mobile_back,
 )
+from ui.shell.catalog_panel import CatalogController
+from ui.shell.main_layout import LayoutController
 from ui.shell.nav_rail import HOME_MODULE_IDX, SEARCH_MODULE_IDX
 from ui.theme.tokens import MOBILE_TOUCH_TARGET
 
@@ -248,6 +250,66 @@ class TestMiniPlayerAndManageMobile(unittest.TestCase):
         page.show_dialog.assert_called_once()
         self.assertIsInstance(mm._sheet, ft.BottomSheet)
         self.assertTrue(mm.close_source_dest_sheet())
+
+
+class TestManageCatalogLayout(unittest.IsolatedAsyncioTestCase):
+    def _build_manage_content(self, page):
+        search = AsyncMock(return_value=[{"id": "track", "name": "Test song"}])
+        ui = SimpleNamespace(
+            page=page,
+            state=SimpleNamespace(
+                source="YouTube Music",
+                destination="Spotify",
+                tracks=[],
+                load_state=LoadState.IDLE,
+                service=SimpleNamespace(search_catalog=search),
+            ),
+            SKELETON_COUNT=0,
+            _sidebar=ft.Container(),
+            _content_progress=ft.Container(),
+            _contextual_bar=ft.Container(),
+            _col_headers=ft.Container(),
+            _telemetry=SimpleNamespace(container=ft.Container(visible=False)),
+            _catalog_detail_stack=[],
+        )
+        catalog = CatalogController(ui)
+        ui._on_toggle_catalog_search = catalog._on_toggle_catalog_search
+        ui._toggle_catalog_panel = catalog._toggle_catalog_panel
+        ui._run_catalog_search = catalog._run_catalog_search
+        ui._catalog_panel = catalog.build_catalog_panel()
+        layout = LayoutController(ui)
+        layout._build_list_and_preview_panels()
+        with patch.object(layout, "_sync_workflow_ui"):
+            layout._assemble_content_area(ft.Container(), ui._col_headers)
+        return ui, search
+
+    async def test_compact_catalog_opens_from_empty_manage_searches_and_closes(self) -> None:
+        ui, search = self._build_manage_content(_fake_page(width=360))
+        ui._panel_gestion = MobileManageView(ui)
+        mounted = ui._panel_gestion.controls[1].content.content.controls
+        self.assertTrue(ui._list_area.visible)
+        self.assertFalse(ui._catalog_panel.visible)
+
+        explore = ui._empty_state.content.controls[-1].controls[0]
+        explore.on_click(None)
+
+        self.assertFalse(ui._list_area.visible)
+        self.assertTrue(ui._catalog_panel.visible)
+        self.assertTrue(any(control is ui._catalog_panel and control.visible for control in mounted))
+
+        ui._catalog_query_field.value = "Test song"
+        await ui._catalog_run_btn.on_click(None)
+        search.assert_awaited_once_with("YouTube Music", "Test song", kind="songs", limit=20)
+        self.assertEqual(len(ui._catalog_results_lv.controls), 1)
+
+        ui._catalog_close_btn.on_click(None)
+        self.assertFalse(ui._catalog_panel.visible)
+        self.assertTrue(ui._list_area.visible)
+        self.assertTrue(ui._empty_state.visible)
+
+    def test_catalog_is_mounted_once_on_desktop(self) -> None:
+        ui, _ = self._build_manage_content(_fake_page(width=1280))
+        self.assertEqual(sum(control is ui._catalog_panel for control in ui._content.content.controls), 1)
 
 
 class TestDialogsAndConfigAndroid(unittest.TestCase):
