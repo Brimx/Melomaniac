@@ -72,6 +72,7 @@ class MediaSessionController:
         self._artwork_task = None
         self._transition_task = None
         self._failures = 0
+        self._just_attached = False
 
     def attach(self) -> None:
         if self._checked or self._closed:
@@ -92,6 +93,7 @@ class MediaSessionController:
                 except Exception:
                     page.overlay.remove(control)
                     raise
+                self._just_attached = True
             elif sys.platform == "win32":
                 from services.windows_media_session import WindowsMediaSession
 
@@ -192,7 +194,10 @@ class MediaSessionController:
 
     async def _sync(self) -> None:
         async with self._lock:
-            for _ in range(2):
+            if self._just_attached and self._android:
+                self._just_attached = False
+                await asyncio.sleep(0.12)
+            for attempt in range(2):
                 if self._closed or self._failures >= 2:
                     return
                 p = self._player
@@ -263,9 +268,12 @@ class MediaSessionController:
                     return
                 except Exception as exc:
                     self._failures += 1
-                    detail = str(exc)[:80] if isinstance(exc, RuntimeError) else type(exc).__name__
+                    msg = str(exc).strip()[:100]
+                    detail = f"{type(exc).__name__}: {msg}" if msg else type(exc).__name__
                     self._player._log(f"[MediaSession] Falló sincronizar: {detail}")
                     await self._deactivate()
+                    if attempt == 0 and self._android and not self._closed:
+                        await asyncio.sleep(0.15)
 
     async def close(self) -> None:
         if self._closed:

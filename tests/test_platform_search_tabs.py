@@ -789,3 +789,68 @@ class SearchDetailRecoveryTests(unittest.TestCase):
             await view._open_artist_by_name("Spotify", "Artist")
             view._open_artist.assert_not_awaited()
         asyncio.run(run())
+
+    def test_youtube_public_catalog_works_without_authenticated_session(self) -> None:
+        from services.platforms import youtube as yt_mod
+
+        client = yt_mod.YouTubeClient()
+        self.assertIsNone(client._ytm)
+        anon_stub = mock.MagicMock()
+        anon_stub.search.return_value = [
+            {
+                "videoId": "vid123",
+                "title": "Digital Love",
+                "artists": [{"name": "Daft Punk"}],
+                "album": {"name": "Discovery"},
+                "duration": "4:58",
+                "duration_seconds": 298,
+                "thumbnails": [{"url": "https://img.example/a.jpg"}],
+            }
+        ]
+        anon_stub.get_album.return_value = {
+            "title": "Discovery",
+            "artists": [{"name": "Daft Punk"}],
+            "year": "2001",
+            "tracks": [
+                {
+                    "videoId": "vid123",
+                    "title": "Digital Love",
+                    "artists": [{"name": "Daft Punk"}],
+                    "duration": "4:58",
+                    "duration_seconds": 298,
+                }
+            ],
+        }
+        anon_stub.get_artist.return_value = {
+            "name": "Daft Punk",
+            "channelId": "UC_dp",
+            "songs": {"results": []},
+            "albums": {"results": []},
+        }
+
+        with (
+            mock.patch.object(yt_mod, "HAS_YTMUSIC", True),
+            mock.patch.object(yt_mod, "YTMusic", return_value=anon_stub) as ctor,
+        ):
+            songs = client.search_catalog("Daft Punk", "songs", limit=5)
+            meta, tracks = client.fetch_album("MPREb_123")
+            artist = client.fetch_artist("UC_dp")
+            cands = client.search_candidates("Digital Love", limit=3)
+
+        ctor.assert_called_once()
+        self.assertEqual(len(songs), 1)
+        self.assertEqual(songs[0]["id"], "vid123")
+        self.assertEqual(meta.name, "Discovery")
+        self.assertEqual(len(tracks), 1)
+        self.assertEqual(artist["artist"]["name"], "Daft Punk")
+        self.assertEqual(len(cands), 1)
+
+        # Sesión expirada (401) también cae al cliente anónimo en lecturas públicas.
+        expired_stub = mock.MagicMock()
+        expired_stub.search.side_effect = RuntimeError("Server returned HTTP 401: Unauthorized")
+        client._ytm = expired_stub
+        with mock.patch.object(yt_mod, "HAS_YTMUSIC", True):
+            songs_after_401 = client.search_catalog("Daft Punk", "songs", limit=5)
+        self.assertEqual(len(songs_after_401), 1)
+        self.assertEqual(songs_after_401[0]["id"], "vid123")
+        client.cleanup()

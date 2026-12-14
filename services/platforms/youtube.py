@@ -122,6 +122,7 @@ class YouTubeClient:
 
     def __init__(self, timeout: float = CFG_YOUTUBE_HTTP_TIMEOUT) -> None:
         self._ytm = None
+        self._ytm_anon = None
         self._ytm_lock = threading.RLock()
         self.auth_error: str = ""
         self.session_source: str = ""
@@ -146,6 +147,39 @@ class YouTubeClient:
         except OSError:
             pass
         self._ytm = None
+        self._ytm_anon = None
+
+    def _ytm_anon_client(self):
+        """Cliente ``YTMusic`` anónimo reutilizable para catálogo y lecturas públicas."""
+        if not HAS_YTMUSIC:
+            return None
+        with self._ytm_lock:
+            self._sync_http_session_tls()
+            if self._ytm_anon is None:
+                self._ytm_anon = YTMusic(requests_session=self._yt_http_session)
+            return self._ytm_anon
+
+    def _ytm_public_client(self):
+        """Usa la sesión autenticada si existe; si no, cae al cliente anónimo."""
+        if not HAS_YTMUSIC:
+            return None
+        if self._ytm is not None:
+            return self._ytm
+        return self._ytm_anon_client()
+
+    def _call_public_ytm(self, op: Callable):
+        """Ejecuta una lectura pública de catálogo con respaldo anónimo ante 401."""
+        client = self._ytm_public_client()
+        if client is None:
+            return None
+        try:
+            return op(client)
+        except Exception as exc:  # pylint: disable=broad-exception-caught
+            if client is self._ytm and _is_ytm_unauthorized(exc):
+                anon = self._ytm_anon_client()
+                if anon is not None:
+                    return op(anon)
+            raise
 
     def ensure_ready(self) -> None:
         """Inicialización perezosa homogénea (YouTube inicializa bajo demanda)."""
@@ -401,18 +435,21 @@ class YouTubeClient:
         )
 
     def _yt_search_candidates_sync(self, query: str, limit: int = 5) -> list[Track]:
-        if not self._ytm:
-            self._sync_init_youtube()
-        if not self._ytm:
+        if not HAS_YTMUSIC:
             return []
+        capped = max(1, min(limit, 10))
         try:
-            raw = self._ytm.search(query, filter="songs", limit=max(1, min(limit, 10)))
+            raw = self._call_public_ytm(
+                lambda cli: cli.search(query, filter="songs", limit=capped)
+            )
             if not raw:
                 # Tras una transferencia grande la API devuelve vacío de
                 # forma transitoria; reintentar una vez evita el falso
                 # «no se encuentra» que obligaba a reescribir la búsqueda.
                 time.sleep(1)
-                raw = self._ytm.search(query, filter="songs", limit=max(1, min(limit, 10)))
+                raw = self._call_public_ytm(
+                    lambda cli: cli.search(query, filter="songs", limit=capped)
+                )
         except Exception as exc:  # pylint: disable=broad-exception-caught
             self.auth_error = str(exc)
             if _is_ytm_unauthorized(exc):
@@ -457,13 +494,13 @@ class YouTubeClient:
         )
 
     def _yt_search_catalog_sync(self, query: str, kind: str, limit: int = 20) -> list[dict]:
-        if not self._ytm:
-            self._sync_init_youtube()
-        if not self._ytm:
+        if not HAS_YTMUSIC:
             return []
         capped = max(1, min(int(limit), 50))
         try:
-            raw = self._ytm.search(query, filter=kind, limit=capped)
+            raw = self._call_public_ytm(
+                lambda cli: cli.search(query, filter=kind, limit=capped)
+            )
         except Exception as exc:  # pylint: disable=broad-exception-caught
             self.auth_error = str(exc)
             if _is_ytm_unauthorized(exc):
@@ -499,16 +536,17 @@ class YouTubeClient:
         return out[:capped]
 
     def _yt_fetch_album_sync(self, album_id: str) -> tuple[PlaylistMeta, list[Track]]:
-        if not self._ytm:
-            self._sync_init_youtube()
-        if not self._ytm:
-            raise RuntimeError("YouTube Music no disponible. Comprueba config/browser.json.")
-        try:
-            if not album_id.startswith("MPRE") and hasattr(self._ytm, "get_album_browse_id"):
-                resolved = self._ytm.get_album_browse_id(album_id)
+        if not HAS_YTMUSIC:
+            raise RuntimeError("ytmusicapi no instalado.")
+        def _fetch(cli):
+            aid = album_id
+            if not aid.startswith("MPRE") and hasattr(cli, "get_album_browse_id"):
+                resolved = cli.get_album_browse_id(aid)
                 if resolved:
-                    album_id = resolved
-            alb = self._ytm.get_album(album_id)
+                    aid = resolved
+            return cli.get_album(aid)
+        try:
+            alb = self._call_public_ytm(_fetch)
         except Exception as exc:  # pylint: disable=broad-exception-caught
             self.auth_error = str(exc)
             if _is_ytm_unauthorized(exc):
@@ -539,12 +577,10 @@ class YouTubeClient:
         return PlaylistMeta(name=title, description=description), tracks
 
     def _yt_fetch_artist_sync(self, artist_id: str) -> dict:
-        if not self._ytm:
-            self._sync_init_youtube()
-        if not self._ytm:
-            raise RuntimeError("YouTube Music no disponible. Comprueba config/browser.json.")
+        if not HAS_YTMUSIC:
+            raise RuntimeError("ytmusicapi no instalado.")
         try:
-            art = self._ytm.get_artist(artist_id)
+            art = self._call_public_ytm(lambda cli: cli.get_artist(artist_id))
         except Exception as exc:  # pylint: disable=broad-exception-caught
             self.auth_error = str(exc)
             if _is_ytm_unauthorized(exc):
