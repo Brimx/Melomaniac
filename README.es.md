@@ -20,7 +20,7 @@
 [![Spotify](https://img.shields.io/badge/Spotify-Supported-1DB954?logo=spotify&logoColor=white)](https://open.spotify.com/)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPLv3-4c1f9e.svg)](LICENSE)
 
-[Sitio oficial](https://melomaniac-music.vercel.app/?lang=es) · [Descargas](https://github.com/Brimx/Melomaniac/releases/latest) · [Arquitectura](ARCHITECTURE.es.md) · [Diseño](DESIGN.es.md) · [Cambios](CHANGELOG.es.md) · [Notas de versión](RELEASE_NOTES.es.md)
+[Sitio oficial](https://melomaniac.dev/?lang=es) · [Descargas](https://github.com/Brimx/Melomaniac/releases/latest) · [Arquitectura](ARCHITECTURE.es.md) · [Diseño](DESIGN.es.md) · [Cambios](CHANGELOG.es.md) · [Notas de versión](RELEASE_NOTES.es.md)
 
 <br />
 
@@ -38,7 +38,7 @@ Aplicación de escritorio y Android para **transferir playlists entre YouTube Mu
   <img src="assets/screenshots/demo.gif" alt="Demo de Melomaniac: transferencia y matching" width="720" />
 </p>
 
-*Transferencia y comparación de versiones en 14 s. Más capturas y clips en [la web](https://melomaniac-music.vercel.app/?lang=es).*
+*Transferencia y comparación de versiones en 14 s. Más capturas y clips en [la web](https://melomaniac.dev/?lang=es).*
 
 ---
 
@@ -84,7 +84,7 @@ Después le añadí una biblioteca local y un reproductor integrado. Uso Linux y
 |---|---|
 | ![Diálogo Organizar con orden por artista](assets/screenshots/organizar-dialog.webp) | ![Reporte de transferencia con pistas confirmadas en Spotify](assets/screenshots/transfer-report.webp) |
 
-[Ver el recorrido de funciones y los siete temas en el sitio oficial](https://melomaniac-music.vercel.app/?lang=es#funciones).
+[Ver el recorrido de funciones y los siete temas en el sitio oficial](https://melomaniac.dev/?lang=es#funciones).
 
 ## Roadmap
 
@@ -93,7 +93,7 @@ Después le añadí una biblioteca local y un reproductor integrado. Uso Linux y
 - **Flow (descubrimiento):** perfil local de recomendaciones basado en tu biblioteca, tus favoritos y el futuro historial de escucha. La meta es sugerir música más allá de lo último que escuchaste y explicar cada recomendación.
 - **Android:** desde 5.7.0 el APK ARM64 es mayormente estable (descargas M4A nativas cuando hay un flujo compatible), aún sujeto a refinamientos y a validación en dispositivos, incluida la reproducción con la pantalla apagada.
 
-[Ver el roadmap en el sitio oficial](https://melomaniac-music.vercel.app/?lang=es#roadmap).
+[Ver el roadmap en el sitio oficial](https://melomaniac.dev/?lang=es#roadmap).
 
 ---
 

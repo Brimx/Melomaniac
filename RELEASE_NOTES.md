@@ -44,9 +44,9 @@ The current documented stable version is `5.7.0`. See the [changelog](CHANGELOG.
 
 [Download Melomaniac 5.4.0](https://github.com/Brimx/Melomaniac/releases/tag/v5.4.0)
 
-> **AppImage repackaged (2026-12-08):** the Linux AppImage first published with this release could not start because its bundled media libraries were incomplete. It has been replaced. If you downloaded it recently and it did not open, download it again from this release or from the [downloads page](https://melomaniac-music.vercel.app/). The filename is unchanged, so delete the old copy first.
+> **AppImage repackaged (2026-12-08):** the Linux AppImage first published with this release could not start because its bundled media libraries were incomplete. It has been replaced. If you downloaded it recently and it did not open, download it again from this release or from the [downloads page](https://melomaniac.dev/). The filename is unchanged, so delete the old copy first.
 
-> **AppImage reempaquetado (2026-12-08):** el AppImage de Linux publicado inicialmente con esta versión no podía iniciarse porque le faltaban bibliotecas multimedia. Ya fue reemplazado. Si lo descargaste hace poco y no abrió, descárgalo de nuevo desde esta versión o desde la [página de descargas](https://melomaniac-music.vercel.app/). El nombre del archivo no cambió: borra la copia anterior antes.
+> **AppImage reempaquetado (2026-12-08):** el AppImage de Linux publicado inicialmente con esta versión no podía iniciarse porque le faltaban bibliotecas multimedia. Ya fue reemplazado. Si lo descargaste hace poco y no abrió, descárgalo de nuevo desde esta versión o desde la [página de descargas](https://melomaniac.dev/). El nombre del archivo no cambió: borra la copia anterior antes.
 
 - **Desktop (Linux, Windows, macOS — Stable):** stricter audio matching (title, artist, recording version, duration) with YouTube playback fallback, Linux streaming without opening a video window when FFmpeg is missing, in-player local metadata editor, windowed queue with background prefetching, smoother CAVA visualizer, continuous multi-turn vinyl rotation, centered transport, and auto-scrolling long titles.
 - **License:** Melomaniac moves from MIT to **GNU GPL v3.0** for compatibility with `spotapi` (GPL-3.0) and `mutagen` (GPL-2.0-or-later).

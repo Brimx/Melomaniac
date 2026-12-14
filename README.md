@@ -20,7 +20,7 @@
 [![Spotify](https://img.shields.io/badge/Spotify-Supported-1DB954?logo=spotify&logoColor=white)](https://open.spotify.com/)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPLv3-4c1f9e.svg)](LICENSE)
 
-[Official site](https://melomaniac-music.vercel.app/?lang=en) · [Downloads](https://github.com/Brimx/Melomaniac/releases/latest) · [Architecture](ARCHITECTURE.md) · [Design](DESIGN.md) · [Changes](CHANGELOG.md) · [Release Notes](RELEASE_NOTES.md)
+[Official site](https://melomaniac.dev/?lang=en) · [Downloads](https://github.com/Brimx/Melomaniac/releases/latest) · [Architecture](ARCHITECTURE.md) · [Design](DESIGN.md) · [Changes](CHANGELOG.md) · [Release Notes](RELEASE_NOTES.md)
 
 <br />
 
@@ -38,7 +38,7 @@ Desktop application to **transfer playlists between YouTube Music, Apple Music, 
   <img src="assets/screenshots/demo-en.gif" alt="Melomaniac demo: playlist transfer and track matching" width="720" />
 </p>
 
-*Playlist transfer and track matching in 14 seconds. More screenshots and clips on [the website](https://melomaniac-music.vercel.app/?lang=en).*
+*Playlist transfer and track matching in 14 seconds. More screenshots and clips on [the website](https://melomaniac.dev/?lang=en).*
 
 ---
 
@@ -84,7 +84,7 @@ I later added a local library and a built-in player. I use Linux and wanted to l
 |---|---|
 | ![Organize dialog sorting tracks by artist](assets/screenshots/organizar-dialog.webp) | ![Transfer report showing tracks confirmed on Spotify](assets/screenshots/transfer-report.webp) |
 
-[See the full feature tour and seven themes on the website](https://melomaniac-music.vercel.app/?lang=en#funciones).
+[See the full feature tour and seven themes on the website](https://melomaniac.dev/?lang=en#funciones).
 
 ## Roadmap
 
@@ -93,7 +93,7 @@ I later added a local library and a built-in player. I use Linux and wanted to l
 - **Flow (discovery):** a local recommendation profile based on your library, favorites, and planned listening history. The goal is to recommend music beyond your most recent plays and explain each suggestion.
 - **Android:** since 5.7.0 the ARM64 APK is mostly stable (native M4A downloads when a compatible stream is available), still subject to refinements and device validation, including screen-off playback.
 
-[See the roadmap on the website](https://melomaniac-music.vercel.app/?lang=en#roadmap).
+[See the roadmap on the website](https://melomaniac.dev/?lang=en#roadmap).
 
 ---
 
