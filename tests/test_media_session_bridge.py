@@ -319,5 +319,52 @@ class MediaSessionBridgeTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('flet-media-session = "extensions/flet_media_session"', text)
 
 
+class TestWindowsModes(unittest.IsolatedAsyncioTestCase):
+    async def test_smtc_repeat_and_shuffle_use_request_events(self):
+        import ctypes
+        import runpy
+        from core.playback import RepeatMode
+
+        media = mock.MagicMock()
+        modes = media.MediaPlaybackAutoRepeatMode = SimpleNamespace(NONE=0, TRACK=1, LIST=2)
+        host = mock.MagicMock()
+        controls = host.system_media_transport_controls
+        modules = {
+            "winrt.windows.foundation": mock.MagicMock(),
+            "winrt.windows.media": media,
+            "winrt.windows.media.playback": SimpleNamespace(MediaPlayer=lambda: host),
+            "winrt.windows.storage.streams": mock.MagicMock(),
+        }
+        events = mock.Mock()
+        with mock.patch.dict(sys.modules, modules), mock.patch.object(
+            ctypes, "windll", create=True
+        ) as windll:
+            windll.combase.RoInitialize.return_value = 0
+            adapter = runpy.run_path("services/windows_media_session.py")["WindowsMediaSession"](events)
+            await adapter.activate()
+            try:
+                for repeat, expected in ((RepeatMode.ALL, modes.LIST), (RepeatMode.ONE, modes.TRACK),
+                                         (RepeatMode.OFF, modes.NONE)):
+                    adapter.set_modes(shuffle=True, repeat=repeat)
+                    self.assertEqual(controls.auto_repeat_mode, expected)
+                    self.assertTrue(controls.shuffle_enabled)
+                shuffle = controls.add_shuffle_enabled_change_requested.call_args.args[0]
+                repeat = controls.add_auto_repeat_mode_change_requested.call_args.args[0]
+                shuffle(controls, SimpleNamespace(requested_shuffle_enabled=False))
+                repeat(controls, SimpleNamespace(requested_auto_repeat_mode=modes.LIST))
+                await asyncio.sleep(0)
+                self.assertEqual(events.call_args_list, [
+                    mock.call("set_shuffle", None, False), mock.call("set_repeat", None, "Playlist"),
+                ])
+            finally:
+                await adapter.deactivate()
+            controls.remove_shuffle_enabled_change_requested.assert_called_once_with(
+                controls.add_shuffle_enabled_change_requested.return_value
+            )
+            controls.remove_auto_repeat_mode_change_requested.assert_called_once_with(
+                controls.add_auto_repeat_mode_change_requested.return_value
+            )
+
+
 if __name__ == "__main__":
     unittest.main()

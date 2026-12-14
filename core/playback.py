@@ -192,9 +192,8 @@ class PlayQueue:
         """Índices de pista del bloque encolado por el usuario tras la actual, en su orden."""
         return [
             track_idx
-            for track_idx in self.order
-            if track_idx != self.order[self.pos]
-            and self.tracks[track_idx].queued_by_user
+            for track_idx in self.order[self.pos + 1:]
+            if self.tracks[track_idx].queued_by_user
         ] if 0 <= self.pos < len(self.order) else []
 
     def enqueue(
@@ -249,6 +248,7 @@ class PlayQueue:
             if _same_item(self.tracks[track_idx]):
                 if pos_idx == self.pos:
                     return self.current
+                object.__setattr__(self.tracks[track_idx], "queued_by_user", True)
                 dest = self.pos + 1 if pos_idx > self.pos else self.pos
                 self.move(pos_idx, dest)
                 return self.tracks[track_idx]
@@ -266,7 +266,13 @@ class PlayQueue:
         if cur is not None and queue_pos != self.pos:
             self.history.append(cur)
         self.pos = queue_pos
-        return self.current
+        return self._consume_current()
+
+    def _consume_current(self) -> PlayableTrack | None:
+        item = self.current
+        if item is not None and item.queued_by_user:
+            object.__setattr__(item, "queued_by_user", False)
+        return item
 
     def clear(self) -> None:
         self.tracks.clear()
@@ -398,7 +404,7 @@ class PlayQueue:
 
         if self.pos + 1 < len(self.order):
             self.pos += 1
-            return self.current
+            return self._consume_current()
 
         if self.repeat == RepeatMode.ALL:
             self.pos = 0
@@ -457,7 +463,7 @@ class PlayQueue:
         if was_current:
             if queue_pos < len(self.order):
                 self.pos = queue_pos
-                return self.current
+                return self._consume_current()
             if self.repeat == RepeatMode.ALL:
                 self.pos = 0
                 return self.current

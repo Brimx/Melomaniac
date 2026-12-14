@@ -345,6 +345,93 @@ class TestLyricsPaneAndSync(unittest.TestCase):
         pane._line_controls[2][0].on_click(None)
         self.assertEqual(seek_calls, [9000])
 
+    def test_long_lyrics_update_only_changed_rows_and_seek_long_once(self) -> None:
+        bar = SimpleNamespace(queue=PlayQueue([]), position_ms=0, _lyrics_cache={})
+        pane = LyricsPane(SimpleNamespace(), bar, initially_visible=True)
+        lines = [_FakeLyricLine(i * 1000, f"Verso {i}") for i in range(350)]
+        pane._apply_result(_FakeLyricsResult(lines=lines, synced=True))
+        page = mock.Mock()
+        with (
+            mock.patch("ui.player.player_queue.is_mounted", side_effect=lambda ctrl: ctrl is pane),
+            mock.patch.object(LyricsPane, "page", new_callable=mock.PropertyMock, return_value=page),
+            mock.patch.object(pane, "_safe_update") as whole,
+            mock.patch.object(pane, "_request_scroll") as scroll,
+        ):
+            pane.sync_position(1000)
+            self.assertEqual(page.update.call_count, 1)
+            self.assertLessEqual(len(page.update.call_args.args), 6)
+            whole.assert_not_called()
+            pane.sync_position(1200)
+            self.assertEqual(page.update.call_count, 1)
+            self.assertEqual(scroll.call_count, 1)
+            pane.sync_position(300000)
+            whole.assert_called_once()
+            self.assertEqual(page.update.call_count, 1)
+            self.assertAlmostEqual(pane._line_controls[200][0].opacity, 0.06)
+            self.assertAlmostEqual(pane._line_controls[300][0].opacity, 1.0)
+            self.assertAlmostEqual(pane._line_controls[302][0].opacity, 0.38)
+            pane.sync_position(2000)
+            self.assertAlmostEqual(pane._line_controls[2][0].opacity, 1.0)
+            self.assertAlmostEqual(pane._line_controls[300][0].opacity, 0.24)
+            self.assertAlmostEqual(pane._line_controls[0][0].opacity, 0.14)
+            pane.sync_position(-1)
+            self.assertTrue(all(row.opacity == 0.45 for row, *_ in pane._line_controls))
+        pane.dispose()
+
+    def test_hidden_lyrics_defer_cached_render_and_reopen_at_current_position(self) -> None:
+        item = _make_playable(1)
+        bar = SimpleNamespace(queue=PlayQueue([item]), position_ms=1000, _lyrics_cache={})
+        pane = LyricsPane(SimpleNamespace(), bar)
+        key = pane._track_key(item)
+        bar._lyrics_cache[key] = _FakeLyricsResult(
+            lines=[_FakeLyricLine(0, "Inicio"), _FakeLyricLine(1000, "Uno"), _FakeLyricLine(5000, "Dos")],
+            synced=True,
+        )
+        with (
+            mock.patch("ui.player.player_queue._lyrics_enabled", return_value=True),
+            mock.patch.object(pane, "_request_scroll") as scroll,
+            mock.patch("ui.player.player_queue.safe_update") as update,
+        ):
+            pane.refresh_track()
+            self.assertEqual(pane._status, "empty")
+            update.assert_not_called()
+            pane.set_active_visibility(True, publish=False)
+            self.assertEqual(pane._active_idx, 1)
+            scroll.assert_called_once()
+            update.assert_not_called()
+            first = pane._line_controls[0][0]
+            pane.set_active_visibility(False)
+            bar.position_ms = 5000
+            pane._on_position(5000, 10000)
+            self.assertEqual(pane._active_idx, 1)
+            pane.set_active_visibility(True, publish=False)
+            self.assertEqual(pane._active_idx, 2)
+            self.assertIs(pane._line_controls[0][0], first)
+            self.assertAlmostEqual(pane._line_controls[2][0].opacity, 1.0)
+            self.assertEqual(scroll.call_count, 2)
+        pane.dispose()
+
+    def test_autoscroll_coalesces_and_does_not_dispatch_when_hidden(self) -> None:
+        async def _run() -> None:
+            bar = SimpleNamespace(queue=PlayQueue([]), position_ms=0)
+            pane = LyricsPane(SimpleNamespace(), bar, initially_visible=True)
+            with (
+                mock.patch("ui.player.player_queue.is_mounted", return_value=True),
+                mock.patch.object(pane._scroll_col, "scroll_to", new_callable=mock.AsyncMock) as scroll,
+            ):
+                pane._request_scroll("one", 120)
+                pane._request_scroll("two", 0)
+                await asyncio.sleep(0.04)
+                scroll.assert_awaited_once()
+                self.assertEqual(scroll.call_args.kwargs["scroll_key"], "two")
+                pane._request_scroll("stale", 0)
+                pane.set_active_visibility(False)
+                await asyncio.sleep(0.04)
+                scroll.assert_awaited_once()
+            pane.dispose()
+
+        asyncio.run(_run())
+
     def test_lyrics_rows_rebuilt_without_freezing(self) -> None:
         """Un segundo render no debe congelar las filas (Flet reconcilia por key)."""
         from flet.controls.object_patch import ObjectPatch

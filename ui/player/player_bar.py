@@ -604,9 +604,16 @@ class PlayerBar(ft.Container):
 
         if bool(getattr(settings_store, "get_reduce_motion", lambda: False)()):
             return
-        self._title_marquee_task = self._spawn_ui_task(
-            self._run_title_marquee(self._title_marquee_seq)
-        )
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            schedule = getattr(self._page_ref, "run_task", None)
+            if callable(schedule):
+                schedule(self._run_title_marquee, self._title_marquee_seq)
+        else:
+            self._title_marquee_task = self._track_task(
+                loop.create_task(self._run_title_marquee(self._title_marquee_seq))
+            )
 
     async def _run_title_marquee(self, seq: int) -> None:
         row = getattr(self, "_title_row", None)
@@ -1617,6 +1624,8 @@ class PlayerBar(ft.Container):
                         continue
                     idx = self.queue._find_track_index(item)
                     if idx >= 0 and self.queue.tracks[idx] is item:
+                        if item.queued_by_user:
+                            fresh = replace(fresh, queued_by_user=True)
                         self.queue.tracks[idx] = fresh
             except asyncio.CancelledError:
                 return

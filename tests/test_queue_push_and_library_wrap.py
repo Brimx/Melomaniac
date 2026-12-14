@@ -125,35 +125,45 @@ with tempfile.TemporaryDirectory() as tmp:
         tc.assertEqual(restored.width, 0)
         tc.assertFalse(restored.visible)
 
-items = [
-    PlaylistSummary(
-        id="p1",
-        name="Test Playlist",
-        platform="Spotify",
-        track_count=12,
-        cover_urls=[],
-    )
-]
-view = LibraryView(_DummyPage(), _DummyLibraryState(items), service=None)
-tc.assertIsInstance(view._grid, ft.Column)
-tc.assertEqual(view._grid.scroll, ft.ScrollMode.AUTO)
-tc.assertTrue(view._grid.expand)
-tc.assertIsInstance(view._grid_row, ft.Row)
-tc.assertTrue(view._grid_row.wrap)
-tc.assertEqual(view._grid_row.spacing, 12)
-tc.assertEqual(view._grid_row.run_spacing, 12)
-tc.assertEqual(len(view._grid_row.controls), 1)
-tc.assertEqual(view._grid_row.controls[0].width, 160)
-tc.assertTrue(view._grid.visible)
-tc.assertFalse(view._empty.visible)
+with tempfile.TemporaryDirectory() as tmp:
+    with (
+        mock.patch.object(settings_store, "SETTINGS_JSON", Path(tmp) / "settings.json"),
+        mock.patch.object(settings_store, "ensure_config_dir", lambda: None),
+        mock.patch("services.favorites_store.FAVORITES_JSON", Path(tmp) / "favorites.json"),
+    ):
+        items = [
+            PlaylistSummary(
+                id="p1",
+                name="Test Playlist",
+                platform="Spotify",
+                track_count=12,
+                cover_urls=[],
+            )
+        ]
+        view = LibraryView(_DummyPage(), _DummyLibraryState(items), service=None)
+        view._platform = "Spotify"
+        view._refresh()
+        tc.assertIsInstance(view._grid, ft.Column)
+        tc.assertEqual(view._grid.scroll, ft.ScrollMode.AUTO)
+        tc.assertTrue(view._grid.expand)
+        tc.assertIsInstance(view._grid_row, ft.Row)
+        tc.assertTrue(view._grid_row.wrap)
+        tc.assertEqual(view._grid_row.spacing, 12)
+        tc.assertEqual(view._grid_row.run_spacing, 12)
+        tc.assertEqual(len(view._grid_row.controls), 1)
+        tc.assertEqual(view._grid_row.controls[0].width, 160)
+        tc.assertTrue(view._grid.visible)
+        tc.assertFalse(view._empty.visible)
 
-tc.assertEqual(len(view._platform_row.controls), len(SOURCES))
-view._build()
-tc.assertEqual(len(view._platform_row.controls), len(SOURCES))
+        tc.assertEqual(len(view._platform_row.controls), len(SOURCES) + 1)
+        view._build()
+        tc.assertEqual(len(view._platform_row.controls), len(SOURCES) + 1)
 
-empty_view = LibraryView(_DummyPage(), _DummyLibraryState([]), service=None)
-tc.assertFalse(empty_view._grid.visible)
-tc.assertTrue(empty_view._empty.visible)
+        empty_view = LibraryView(_DummyPage(), _DummyLibraryState([]), service=None)
+        empty_view._platform = "Spotify"
+        empty_view._refresh()
+        tc.assertFalse(empty_view._grid.visible)
+        tc.assertTrue(empty_view._empty.visible)
 """
 
 

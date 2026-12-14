@@ -751,6 +751,7 @@ class NowPlayingScene(ft.Container):
         self._scene_cava = None
         self._scene_cava_task: asyncio.Task | None = None
         self._scene_cava_seq: int = 0
+        self._scene_cava_resting: bool | None = None
         if _scene_compact:
             try:
                 from ui.player.bar_layout import BarCavaVisualizer
@@ -1081,7 +1082,7 @@ class NowPlayingScene(ft.Container):
         self._apply_right_panel(animate=False)
         self._apply_tab_styles()
         self._letra_view.set_active_visibility(
-            self._show_right_setting and self._active_tab == _TAB_LETRA
+            self._show_right_setting and self._active_tab == _TAB_LETRA, publish=False
         )
         try:
             from ui.components.widgets import _rescale_control_tree
@@ -1341,17 +1342,20 @@ class NowPlayingScene(ft.Container):
         was_open = self._show_right_setting
         tab_changed = normalized != self._active_tab
         self._active_tab = normalized
-        _save_queue_prefs(tab=normalized)
+        if tab_changed:
+            _save_queue_prefs(tab=normalized)
         self._show_right_setting = True
-        self._persist_right_open(True)
+        if not was_open:
+            self._persist_right_open(True)
 
         if self._active_tab == _TAB_COLA and self._queue_dirty:
             self._refresh_queue_view(update=False)
-        self._letra_view.set_active_visibility(self._is_open and self._active_tab == _TAB_LETRA)
+        self._letra_view.set_active_visibility(self._is_open and self._active_tab == _TAB_LETRA, publish=False)
 
         if was_open and tab_changed:
-            self._sync_mode_dock_styles()
+            self._sync_mode_dock_styles(update=False)
             self._crossfade_tabs()
+            self._safe_update()
         else:
             self._apply_tab_styles()
             self._apply_right_panel()
@@ -1751,7 +1755,7 @@ class NowPlayingScene(ft.Container):
         if self._show_right_setting and self._active_tab == _TAB_COLA and self._queue_dirty:
             self._refresh_queue_view(update=False)
         self._letra_view.set_active_visibility(
-            self._is_open and self._show_right_setting and self._active_tab == _TAB_LETRA
+            self._is_open and self._show_right_setting and self._active_tab == _TAB_LETRA, publish=False
         )
         self._crossfade_tabs()
         self._safe_update()
@@ -2564,12 +2568,16 @@ class NowPlayingScene(ft.Container):
             if task is not None and not task.done():
                 task.cancel()
             self._scene_cava_task = None
-            try:
-                cava.set_resting(active=self._is_open and not self._reduce_motion_setting)
-                safe_update(cava)
-            except Exception:
-                pass
+            active = self._is_open and not self._reduce_motion_setting
+            if self._scene_cava_resting != active:
+                self._scene_cava_resting = active
+                try:
+                    cava.set_resting(active=active)
+                    safe_update(cava)
+                except Exception:
+                    pass
             return
+        self._scene_cava_resting = None
         task = getattr(self, "_scene_cava_task", None)
         if task is not None and not task.done():
             return

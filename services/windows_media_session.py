@@ -9,6 +9,7 @@ from datetime import timedelta
 
 from winrt.windows.foundation import Uri
 from winrt.windows.media import (
+    MediaPlaybackAutoRepeatMode,
     MediaPlaybackStatus,
     MediaPlaybackType,
     SystemMediaTransportControlsButton,
@@ -43,7 +44,7 @@ class WindowsMediaSession:
         self._loop = None
         self._button_token = None
         self._seek_token = None
-        self._property_token = None
+        self._shuffle_token = self._repeat_token = None
         self._owns_apartment = False
         self._duration_ms = 0
 
@@ -64,10 +65,8 @@ class WindowsMediaSession:
             self._controls = controls
             self._button_token = controls.add_button_pressed(self._button_pressed)
             self._seek_token = controls.add_playback_position_change_requested(self._seek_requested)
-            try:
-                self._property_token = controls.add_property_changed(self._property_changed)
-            except Exception:
-                self._property_token = None
+            self._shuffle_token = controls.add_shuffle_enabled_change_requested(self._shuffle_requested)
+            self._repeat_token = controls.add_auto_repeat_mode_change_requested(self._repeat_requested)
             controls.is_play_enabled = controls.is_pause_enabled = True
             controls.is_next_enabled = controls.is_previous_enabled = True
             controls.is_stop_enabled = True
@@ -87,11 +86,13 @@ class WindowsMediaSession:
                     controls.remove_button_pressed(self._button_token)
                 if self._seek_token is not None:
                     controls.remove_playback_position_change_requested(self._seek_token)
-                if self._property_token is not None:
-                    controls.remove_property_changed(self._property_token)
+                if self._shuffle_token is not None:
+                    controls.remove_shuffle_enabled_change_requested(self._shuffle_token)
+                if self._repeat_token is not None:
+                    controls.remove_auto_repeat_mode_change_requested(self._repeat_token)
                 controls.is_enabled = False
         finally:
-            self._button_token = self._seek_token = self._property_token = None
+            self._button_token = self._seek_token = self._shuffle_token = self._repeat_token = None
             try:
                 if host is not None:
                     host.close()
@@ -117,36 +118,31 @@ class WindowsMediaSession:
     def _seek_requested(self, _sender, args) -> None:
         self._dispatch("seek_to", int(args.requested_playback_position.total_seconds() * 1000))
 
-    def _property_changed(self, sender, args) -> None:
-        prop = str(getattr(args, "property", "")).lower()
-        if "shuffle" in prop:
-            self._dispatch("set_shuffle", value=bool(getattr(sender, "shuffle_enabled", False)))
-        elif "repeat" in prop:
-            raw = str(getattr(sender, "auto_repeat_mode", "")).lower()
-            value = "Track" if "track" in raw else "Playlist" if "list" in raw else "None"
+    def _shuffle_requested(self, _sender, args) -> None:
+        self._dispatch("set_shuffle", value=args.requested_shuffle_enabled)
+
+    def _repeat_requested(self, _sender, args) -> None:
+        value = {
+            MediaPlaybackAutoRepeatMode.NONE: "None",
+            MediaPlaybackAutoRepeatMode.TRACK: "Track",
+            MediaPlaybackAutoRepeatMode.LIST: "Playlist",
+        }.get(args.requested_auto_repeat_mode)
+        if value is not None:
             self._dispatch("set_repeat", value=value)
 
     def set_modes(self, *, shuffle: bool, repeat) -> bool:
-        """Publica aleatorio/repetir en el flyout; el volumen no tiene API SMTC."""
+        """Publica los modos de la cola en los controles multimedia de Windows."""
         controls = self._controls
         if controls is None:
             return False
         controls.shuffle_enabled = bool(shuffle)
         name = str(getattr(repeat, "name", "") or repeat or "").upper()
-        mode_name = (
-            "Track" if name in ("ONE", "TRACK") else "Playlist" if name in ("ALL", "PLAYLIST", "LIST") else "None"
-        )
-        auto_repeat = None
-        for module_name in ("winrt.windows.media.playback", "winsdk.windows.media.playback"):
-            try:
-                module = __import__(module_name, fromlist=["MediaPlaybackAutoRepeatMode"])
-                auto_repeat = getattr(module, "MediaPlaybackAutoRepeatMode", None)
-                if auto_repeat is not None:
-                    break
-            except Exception:
-                continue
-        if auto_repeat is not None:
-            controls.auto_repeat_mode = getattr(auto_repeat, mode_name)
+        if name in ("ONE", "TRACK"):
+            controls.auto_repeat_mode = MediaPlaybackAutoRepeatMode.TRACK
+        elif name in ("ALL", "PLAYLIST", "LIST"):
+            controls.auto_repeat_mode = MediaPlaybackAutoRepeatMode.LIST
+        else:
+            controls.auto_repeat_mode = MediaPlaybackAutoRepeatMode.NONE
         return True
 
     async def set_metadata(

@@ -33,7 +33,8 @@ from ui.components.song_row import _thumb_content_for
 from ui.theme.tokens import (
     ACCENT, ACCENT_HALO, BG_PANEL, BG_SURFACE, BORDER_MUTED,
     DECOR_LINE, FS_META, MOTION_ENTER_MS, MOTION_HOVER_MS,
-    MOTION_PANEL_MS, PLAYER_QUEUE_W, RADIUS_SHARP, RADIUS_SM,
+    MOTION_PANEL_MS,
+    PLAYER_QUEUE_W, RADIUS_SHARP, RADIUS_SM,
     SPACE_0, SPACE_1, SPACE_2, SPACE_3, SPACE_4,
     TEXT_MUTED, TEXT_PRIMARY,
 )
@@ -110,39 +111,6 @@ def _import_lyrics_service() -> Any:
         return lyrics_svc
     except ImportError:
         return None
-
-
-def _active_line_index(lines: list[Any], position_ms: int, lyrics_svc: Any = None) -> int:
-    if not lines:
-        return -1
-    if lyrics_svc is not None:
-        fn = getattr(lyrics_svc, "active_line_index", None)
-        if callable(fn):
-            try:
-                return int(fn(lines, position_ms))
-            except Exception:
-                pass
-    times = [int(getattr(line, "time_ms", 0)) for line in lines]
-    pos = bisect_right(times, int(position_ms)) - 1
-    return pos if pos >= 0 else -1
-
-
-def _schedule_coro(page: ft.Page | None, coro: Any) -> None:
-    if not asyncio.iscoroutine(coro):
-        return
-    if spawn_task(coro) is not None:
-        return
-    run_task = getattr(page, "run_task", None)
-    if callable(run_task):
-        try:
-            async def _runner() -> None:
-                await coro
-
-            run_task(_runner)
-            return
-        except Exception:
-            pass
-    coro.close()
 
 
 def build_queue_row(
@@ -351,6 +319,10 @@ class LyricsPane(ft.Container):
         self._result: Any = None
         self._error_msg = ""
         self._active_idx = -1
+        self._line_times: list[int] = []
+        self._scroll_request: tuple[str, int] | None = None
+        self._scroll_pending = False
+        self._defer_publish = False
         self._line_controls: list[tuple[ft.Container, ft.Text, str, int]] = []
         # Las filas se reconstruyen enteras en cada render. Si la key se repite,
         # Flet 1.1.2 reconcilia el par y marca la instancia nueva como congelada
@@ -451,7 +423,8 @@ class LyricsPane(ft.Container):
         self._lyrics_prefs = cur_prefs
         self._cache.clear()
         self._loaded_key = None
-        self.refresh_track(force_reload=True)
+        if self._actively_visible:
+            self.refresh_track(force_reload=True)
 
     def _on_lyrics_settings_changed(self) -> None:
         if threading.get_ident() == self._ui_tid:
@@ -468,15 +441,30 @@ class LyricsPane(ft.Container):
         unsub_pos = getattr(self.player_bar, "unsubscribe_position", None)
         if callable(unsub_pos):
             unsub_pos(self._on_position)
+        self._actively_visible = False
+        self._scroll_request = None
+        self._fetch_gen += 1
+        self._translate_gen += 1
         if hasattr(settings_store, "unsubscribe"):
             settings_store.unsubscribe(self._on_lyrics_settings_changed)
 
-    def set_active_visibility(self, visible_flag: bool) -> None:
-        self._actively_visible = bool(visible_flag)
-        if self._actively_visible:
-            self.refresh_track()
-            pos_ms = int(getattr(self.player_bar, "position_ms", 0) or 0)
-            self.sync_position(pos_ms, force=True)
+    def set_active_visibility(self, visible_flag: bool, *, publish: bool = True) -> None:
+        visible_flag = bool(visible_flag)
+        if visible_flag == self._actively_visible:
+            return
+        self._actively_visible = visible_flag
+        if visible_flag:
+            self._defer_publish = not publish
+            try:
+                before = self._row_gen
+                self.refresh_track()
+                if before == self._row_gen:
+                    pos_ms = int(getattr(self.player_bar, "position_ms", 0) or 0)
+                    self.sync_position(pos_ms, force=True)
+            finally:
+                self._defer_publish = False
+        else:
+            self._scroll_request = None
 
     @staticmethod
     def _track_key(cur: PlayableTrack | None) -> tuple | None:
@@ -486,7 +474,11 @@ class LyricsPane(ft.Container):
         return (cur.path, tr.id, tr.name, tr.artist)
 
     def refresh_track(self, *, force_reload: bool = False) -> None:
+        if not self._actively_visible and not force_reload:
+            return
         if not _lyrics_enabled():
+            if self._status == "disabled" and not force_reload:
+                return
             self._fetch_gen += 1
             self._loaded_key = None
             self._result = None
@@ -496,6 +488,8 @@ class LyricsPane(ft.Container):
         cur = self.player_bar.queue.current
         key = self._track_key(cur)
         if key is None:
+            if self._status == "empty" and not force_reload:
+                return
             self._fetch_gen += 1
             self._loaded_key = None
             self._result = None
@@ -517,9 +511,6 @@ class LyricsPane(ft.Container):
             self._apply_result(self._cache[key])
             return
 
-        if not self._actively_visible and not force_reload:
-            return
-
         import time as _time
 
         self._loaded_key = key
@@ -532,15 +523,14 @@ class LyricsPane(ft.Container):
         from ui.components.widgets import debounce
 
         gen = self._fetch_gen
-        debounce(
-            ("lyrics_fetch", id(self)),
-            lambda c=cur, k=key, g=gen: (
-                self._start_fetch(c, k, force_reload=False)
-                if g == self._fetch_gen and self._actively_visible
-                else None
-            ),
-            delay=0.18,
-        )
+        def _start_deferred() -> None:
+            if gen == self._fetch_gen:
+                if self._actively_visible:
+                    self._start_fetch(cur, key, force_reload=False)
+                else:
+                    self._loaded_key = None
+
+        debounce(("lyrics_fetch", id(self)), _start_deferred, delay=0.18)
 
     def _start_fetch(self, cur: PlayableTrack, key: tuple, *, force_reload: bool = False) -> None:
         lyrics_svc = _import_lyrics_service()
@@ -605,6 +595,9 @@ class LyricsPane(ft.Container):
             except Exception as exc:
                 if gen != self._fetch_gen:
                     return
+                if not self._actively_visible:
+                    self._loaded_key = None
+                    return
                 self._error_msg = str(exc) or t("player.lyrics.fetch_error")
                 self._render_state("error")
                 return
@@ -613,6 +606,9 @@ class LyricsPane(ft.Container):
                 return
             if res is not None and not getattr(res, "error", ""):
                 self._cache[key] = res
+            if not self._actively_visible:
+                self._loaded_key = None
+                return
             self._apply_result(res)
 
         if spawn_task(_load()) is None:
@@ -647,8 +643,6 @@ class LyricsPane(ft.Container):
         plain_text = str(getattr(res, "plain_text", "") or "").strip()
         if getattr(res, "synced", False) and lines:
             self._render_synced(lines, str(getattr(res, "source", "") or ""))
-            pos_ms = int(getattr(self.player_bar, "position_ms", 0) or 0)
-            self.sync_position(pos_ms, force=True)
             return
         if plain_text or lines:
             plain_lines = (
@@ -662,6 +656,7 @@ class LyricsPane(ft.Container):
         self._render_state("none")
 
     def _render_state(self, kind: str) -> None:
+        self._scroll_request = None
         self._status = kind
         self._active_idx = -1
         self._line_controls.clear()
@@ -770,8 +765,6 @@ class LyricsPane(ft.Container):
         source = str(getattr(res, "source", "") or "")
         if getattr(res, "synced", False) and lines:
             self._render_synced(lines, source, translations=tr_lines)
-            pos_ms = int(getattr(self.player_bar, "position_ms", 0) or 0)
-            self.sync_position(pos_ms, force=True)
         else:
             plain_lines = self._current_raw_lines()
             if plain_lines:
@@ -840,6 +833,7 @@ class LyricsPane(ft.Container):
                     self._safe_update()
 
     def _render_plain(self, lines: list[str], source: str, *, translations: list[str] | None = None) -> None:
+        self._scroll_request = None
         self._status = "plain"
         self._active_idx = -1
         self._line_controls.clear()
@@ -893,7 +887,9 @@ class LyricsPane(ft.Container):
 
     def _render_synced(self, lines: list[Any], source: str, *, translations: list[str] | None = None) -> None:
         self._status = "synced"
-        self._active_idx = -1
+        self._active_idx = -2  # fuerza el estilo inicial de todas las filas
+        self._line_times = []
+        self._scroll_request = None
         self._line_controls.clear()
         self._row_gen += 1
         self._row_key_prefix = f"lyr{self._row_gen}"
@@ -947,6 +943,7 @@ class LyricsPane(ft.Container):
                 on_click=(lambda _e, ms=time_ms: seek_fn(ms)) if callable(seek_fn) else None,
                 content=row_body,
             )
+            self._line_times.append(time_ms)
             self._line_controls.append((row, txt, text, time_ms))
             controls.append(row)
         controls.append(ft.Container(height=pad_bottom))
@@ -962,75 +959,117 @@ class LyricsPane(ft.Container):
         self._source_txt.value = t("player.lyrics.source_prefix", source=source_label)
         self._sync_translate_btn()
         self._footer.visible = True
-        self._safe_update()
+        pos_ms = int(getattr(self.player_bar, "position_ms", 0) or 0)
+        self.sync_position(pos_ms, force=True, new_rows=True)
 
     def _on_position(self, pos_ms: int, _dur_ms: int) -> None:
         if not self._actively_visible:
             return
         self.sync_position(pos_ms, force=False)
 
-    def sync_position(self, pos_ms: int, *, force: bool = False) -> None:
+    def sync_position(self, pos_ms: int, *, force: bool = False, new_rows: bool = False) -> None:
         if self._status != "synced" or not self._line_controls:
             return
-        lines = getattr(self._result, "lines", None) or []
-        idx = _active_line_index(lines, pos_ms, _import_lyrics_service())
-        if idx == self._active_idx and not force:
+        idx = bisect_right(self._line_times, pos_ms) - 1
+        previous = self._active_idx
+        if idx == previous and not force:
             return
         self._active_idx = idx
-        for i, (row, txt, raw_text, _ms) in enumerate(self._line_controls):
-            if idx < 0:
-                row.opacity = 0.45
-                txt.color = TEXT_MUTED
-                txt.font_family = font_family_for(raw_text)
-                continue
-            delta = i - idx
-            if delta == 0:
-                row.opacity = 1.0
-                txt.color = TEXT_PRIMARY
-                txt.font_family = font_family_for(raw_text, "bold")
-            elif delta < 0:
-                # Líneas ya pasadas: fade out progresivo.
-                past = -delta
-                row.opacity = 0.28 if past == 1 else (0.14 if past == 2 else 0.06)
-                txt.color = TEXT_MUTED
-                txt.font_family = font_family_for(raw_text)
-            elif delta == 1:
-                row.opacity = 0.58
-                txt.color = TEXT_PRIMARY
-                txt.font_family = font_family_for(raw_text)
-            elif delta == 2:
-                row.opacity = 0.38
-                txt.color = TEXT_MUTED
-                txt.font_family = font_family_for(raw_text)
+        changed: list[ft.Control] = []
+        # Los estilos son constantes fuera de la franja del verso activo.
+        # Un avance normal toca seis filas; un seek largo toca el intervalo
+        # atravesado, y entrar/salir del estado pre-letra toca todas.
+        if idx != previous:
+            if min(idx, previous) < 0:
+                lo, hi = 0, len(self._line_controls)
             else:
-                row.opacity = 0.24
-                txt.color = TEXT_MUTED
-                txt.font_family = font_family_for(raw_text)
+                lo = max(0, min(idx, previous) - 2)
+                hi = min(len(self._line_controls), max(idx, previous) + 3)
+            for i in range(lo, hi):
+                row, txt, raw_text, _ms = self._line_controls[i]
+                delta = i - idx
+                if idx < 0:
+                    opacity, color = 0.45, TEXT_MUTED
+                elif delta == 0:
+                    opacity, color = 1.0, TEXT_PRIMARY
+                elif delta < 0:
+                    past = -delta
+                    opacity, color = (0.28 if past == 1 else 0.14 if past == 2 else 0.06), TEXT_MUTED
+                elif delta == 1:
+                    opacity, color = 0.58, TEXT_PRIMARY
+                elif delta == 2:
+                    opacity, color = 0.38, TEXT_MUTED
+                else:
+                    opacity, color = 0.24, TEXT_MUTED
+                if row.opacity == opacity and txt.color == color and not new_rows:
+                    continue
+                row.opacity = opacity
+                txt.color = color
+                # Solo cambia el peso tipográfico al entrar/salir de la activa.
+                if new_rows or i in (idx, previous):
+                    txt.font_family = font_family_for(raw_text, "bold") if i == idx else font_family_for(raw_text)
+                changed.append(row)
 
-        self._safe_update()
+        if new_rows:
+            self._safe_update()
+        elif changed and self._actively_visible and not self._defer_publish and is_mounted(self):
+            if len(changed) > 6:
+                # Flet envía un patch por control: en un seek largo es más
+                # barato un único diff de la columna que cientos de envíos.
+                self._safe_update()
+            else:
+                try:
+                    self.page.update(*changed)
+                except Exception:
+                    self._safe_update()
 
-        if 0 <= idx < len(self._line_controls) and self._actively_visible and is_mounted(self._scroll_col):
-            dur = 0 if (force or _is_reduce_motion()) else MOTION_PANEL_MS
-            # Alinea 1-2 líneas antes para ubicar el verso activo a ~1/4 desde arriba
-            # (zona 3/4) en lugar de pegarlo al borde superior.
-            lead = 2
-            target_key = (
-                f"{self._row_key_prefix}_{idx - lead}"
-                if idx >= lead
-                else f"{self._row_key_prefix}_top"
-            )
+        if idx >= 0 and self._actively_visible:
+            target = f"{self._row_key_prefix}_{idx - 2}" if idx >= 2 else f"{self._row_key_prefix}_top"
+            if force or idx != previous:
+                self._request_scroll(target, 0 if force or _is_reduce_motion() else MOTION_PANEL_MS)
+        elif idx < 0 and previous >= 0 and self._actively_visible:
+            self._request_scroll(f"{self._row_key_prefix}_top", 0)
+
+    def _request_scroll(self, target: str, duration: int) -> None:
+        # Coalesce mientras se monta el panel o llegan varios seeks; no
+        # programar un RPC sobre una columna que ya se ocultó.
+        self._scroll_request = (target, duration)
+        if self._scroll_pending:
+            return
+
+        async def _scroll_latest() -> None:
             try:
-                coro = self._scroll_col.scroll_to(
-                    scroll_key=target_key,
-                    duration=dur,
-                    curve=ft.AnimationCurve.EASE_IN_OUT,
+                await asyncio.sleep(1 / 60)
+                request = self._scroll_request
+                self._scroll_request = None
+                if request is None or not self._actively_visible or not is_mounted(self._scroll_col):
+                    return
+                key, dur = request
+                await self._scroll_col.scroll_to(
+                    scroll_key=key, duration=dur, curve=ft.AnimationCurve.EASE_IN_OUT,
                 )
-                _schedule_coro(self._page_ref, coro)
             except Exception:
                 pass
+            finally:
+                self._scroll_pending = False
+                if self._scroll_request is not None and self._actively_visible:
+                    self._request_scroll(*self._scroll_request)
+
+        self._scroll_pending = True
+        if spawn_task(_scroll_latest()) is None:
+            run_task = getattr(self._page_ref, "run_task", None)
+            if isinstance(self._page_ref, ft.Page) and callable(run_task):
+                try:
+                    run_task(_scroll_latest)
+                    return
+                except Exception:
+                    pass
+            self._scroll_pending = False
+            self._scroll_request = None
 
     def _safe_update(self) -> None:
-        safe_update(self)
+        if not self._defer_publish:
+            safe_update(self)
 
 
 def _load_queue_prefs() -> tuple[bool, str]:

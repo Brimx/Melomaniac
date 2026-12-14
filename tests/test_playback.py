@@ -90,6 +90,27 @@ class TestPlayQueue(unittest.TestCase):
         self.assertIs(q.current, self.items[0])
         self.assertIs(q.ordered_tracks()[1], extra)
 
+    def test_consumed_queue_items_lose_priority(self) -> None:
+        q = PlayQueue(self.items)
+        first, second = _make_item(10), _make_item(11)
+        q.enqueue(first)
+        q.enqueue(second)
+        self.assertIs(q.next(), first)
+        self.assertFalse(first.queued_by_user)
+        self.assertIs(q.next(), second)
+        self.assertFalse(second.queued_by_user)
+        q.next()
+        self.assertEqual(q._queued_block_after_current(), [])
+
+    def test_insert_existing_next_keeps_priority_over_later_requests(self) -> None:
+        q = PlayQueue(self.items)
+        q.insert_next(_make_item(3))
+        extra = _make_item(10)
+        q.enqueue(extra)
+        for enabled in (False, True, False):
+            q.set_shuffle(enabled)
+            self.assertEqual(q.ordered_tracks()[1:3], [self.items[3], extra])
+
     def test_enqueue_stream_duplicate_does_not_duplicate(self) -> None:
         from core.playback import build_pending_stream_track
 
@@ -613,10 +634,9 @@ class TestPlayerBarEnsureAudio(unittest.TestCase):
         clear_stream_cache()
 
         # UI: el badge de formato se oculta para pistas de streaming (no muestra "STREAM").
-        import flet as ft
         from ui.player.player_bar import PlayerBar
 
-        bar = PlayerBar(ft.Page)
+        bar = PlayerBar(SimpleNamespace(services=[]))
         pending = build_pending_stream_track(tr)
         bar.queue.set_tracks([pending], start_index=0)
         bar._sync_ui()
