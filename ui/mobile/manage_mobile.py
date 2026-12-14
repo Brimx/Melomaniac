@@ -665,7 +665,7 @@ class MobileManageView(ft.Column):
         )
 
         sheet = ft.BottomSheet(
-            content=sheet_body,
+            content=ft.SafeArea(top=False, content=sheet_body),
             bgcolor=BG_PANEL,
             dismissible=True,
             draggable=True,
@@ -781,10 +781,13 @@ class MobileManageView(ft.Column):
             show_drag_handle=False,
             use_safe_area=True,
             on_dismiss=lambda _e: _cleanup_sheet(),
-            content=ft.Container(
-                bgcolor=BG_PANEL,
-                padding=ft.Padding.only(left=SPACE_2, right=SPACE_2, top=SPACE_1, bottom=SPACE_3),
-                content=ft.Column(controls=[sheet_drag_handle(on_dismiss=_close), *rows], spacing=SPACE_1, tight=True),
+            content=ft.SafeArea(
+                top=False,
+                content=ft.Container(
+                    bgcolor=BG_PANEL,
+                    padding=ft.Padding.only(left=SPACE_2, right=SPACE_2, top=SPACE_1, bottom=SPACE_3),
+                    content=ft.Column(controls=[sheet_drag_handle(on_dismiss=_close), *rows], spacing=SPACE_1, tight=True),
+                ),
             ),
         )
         sheet_ref["sheet"] = sheet

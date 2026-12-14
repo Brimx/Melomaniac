@@ -68,6 +68,7 @@ class MediaSessionController:
         self._track = None
         self._generation = 0
         self._metadata = None
+        self._modes = None
         self._artwork = ""
         self._artwork_task = None
         self._transition_task = None
@@ -187,6 +188,7 @@ class MediaSessionController:
     async def _deactivate(self) -> None:
         self._active = False
         self._metadata = None
+        self._modes = None
         try:
             await self._control.deactivate()
         except Exception as exc:
@@ -246,15 +248,21 @@ class MediaSessionController:
                         self._metadata = metadata
                     set_modes = getattr(self._control, "set_modes", None)
                     if callable(set_modes):
-                        try:
-                            result = set_modes(
-                                shuffle=bool(getattr(p.queue, "shuffle", False)),
-                                repeat=getattr(p.queue, "repeat", None),
-                            )
-                            if asyncio.iscoroutine(result):
-                                await result
-                        except Exception as exc:
-                            p._log(f"[MediaSession] Falló publicar modos: {type(exc).__name__}")
+                        cur_modes = (
+                            bool(getattr(p.queue, "shuffle", False)),
+                            getattr(p.queue, "repeat", None),
+                        )
+                        if cur_modes != self._modes:
+                            try:
+                                result = set_modes(
+                                    shuffle=cur_modes[0],
+                                    repeat=cur_modes[1],
+                                )
+                                if asyncio.iscoroutine(result):
+                                    await result
+                                self._modes = cur_modes
+                            except Exception as exc:
+                                p._log(f"[MediaSession] Falló publicar modos: {type(exc).__name__}")
                     if (
                         not self._closed
                         and generation == self._generation
@@ -335,3 +343,7 @@ class MediaSessionController:
             p._mpris._set_shuffle(bool(value))
         elif action == "set_repeat" and value is not None:
             p._mpris._set_loop(str(value))
+        elif action == "toggle_shuffle":
+            p._on_shuffle_click()
+        elif action == "cycle_repeat":
+            p._on_repeat_click()

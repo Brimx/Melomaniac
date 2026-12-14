@@ -1456,11 +1456,14 @@ class PlayerQueuePanel(ft.Container):
                         pass
 
         sheet = ft.BottomSheet(
-            content=ft.Container(
-                content=self._body_box,
-                height=sheet_h,
-                bgcolor=BG_PANEL,
-                padding=ft.Padding.only(bottom=SPACE_2),
+            content=ft.SafeArea(
+                top=False,
+                content=ft.Container(
+                    content=self._body_box,
+                    height=sheet_h,
+                    bgcolor=BG_PANEL,
+                    padding=ft.Padding.only(bottom=SPACE_2),
+                ),
             ),
             bgcolor=BG_PANEL,
             dismissible=True,

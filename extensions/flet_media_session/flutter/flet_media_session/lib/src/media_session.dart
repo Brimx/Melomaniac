@@ -20,6 +20,41 @@ class _MediaSessionControlState extends State<MediaSessionControl> {
   bool _activated = false;
   bool _needsCleanup = false;
   bool _disposed = false;
+  bool _shuffle = false;
+  MediaRepeatMode _repeatMode = MediaRepeatMode.none;
+
+  MediaAction _shuffleAction() => MediaAction.custom(
+        name: "shuffle",
+        customLabel: "Shuffle",
+        customIconResource: _shuffle ? "ic_shuffle_on" : "ic_shuffle_off",
+      );
+
+  MediaAction _repeatAction() {
+    final icon = switch (_repeatMode) {
+      MediaRepeatMode.one => "ic_repeat_one",
+      MediaRepeatMode.all => "ic_repeat_on",
+      MediaRepeatMode.none => "ic_repeat_off",
+    };
+    return MediaAction.custom(
+      name: "repeat",
+      customLabel: "Repeat",
+      customIconResource: icon,
+    );
+  }
+
+  Future<void> _syncActions() async {
+    final platform = FlutterMediaSessionPlatform.instance;
+    await platform.updateAvailableActions({
+      MediaAction.play,
+      MediaAction.pause,
+      MediaAction.stop,
+      MediaAction.seekTo,
+      MediaAction.skipToNext,
+      MediaAction.skipToPrevious,
+      _shuffleAction(),
+      _repeatAction(),
+    });
+  }
 
   @override
   void initState() {
@@ -58,14 +93,7 @@ class _MediaSessionControlState extends State<MediaSessionControl> {
     // Android exime las notificaciones de una MediaSession del permiso
     // POST_NOTIFICATIONS. Aquí se activa sin esperar un diálogo del sistema.
     await platform.activate().timeout(const Duration(seconds: 3));
-    await platform.updateAvailableActions({
-      MediaAction.play,
-      MediaAction.pause,
-      MediaAction.stop,
-      MediaAction.seekTo,
-      MediaAction.skipToNext,
-      MediaAction.skipToPrevious,
-    });
+    await _syncActions();
     if (_disposed) return false;
     _session.setActionHandler(
       onPlay: () => _trigger("play"),
@@ -75,6 +103,8 @@ class _MediaSessionControlState extends State<MediaSessionControl> {
           _trigger("seek_to", {"position_ms": position.inMilliseconds}),
       onSkipToNext: () => _trigger("skip_to_next"),
       onSkipToPrevious: () => _trigger("skip_to_previous"),
+      onShuffle: () => _trigger("toggle_shuffle"),
+      onRepeat: () => _trigger("cycle_repeat"),
     );
     _activated = true;
     return true;
@@ -116,6 +146,17 @@ class _MediaSessionControlState extends State<MediaSessionControl> {
               ),
             );
             return true;
+          case "set_modes":
+            _shuffle = data["shuffle"] == true;
+            _repeatMode = switch (data["repeat"]) {
+              "one" => MediaRepeatMode.one,
+              "all" => MediaRepeatMode.all,
+              _ => MediaRepeatMode.none,
+            };
+            if (_activated) {
+              await _syncActions();
+            }
+            return true;
           case "set_playback_state":
             if (!_activated) return false;
             final status = switch (data["status"]) {
@@ -132,6 +173,8 @@ class _MediaSessionControlState extends State<MediaSessionControl> {
                 ),
                 // Media3 recibe la velocidad configurada incluso al pausar.
                 speed: 1.0,
+                repeatMode: _repeatMode,
+                shuffleModeEnabled: _shuffle,
               ),
             );
             return true;

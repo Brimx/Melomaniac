@@ -56,6 +56,27 @@ class MediaSession(ft.LayoutControl):
         )
         return bool(res)
 
+    async def set_modes(
+        self,
+        *,
+        shuffle: bool = False,
+        repeat=None,
+    ) -> bool:
+        """Publica modos aleatorio y repetir (off/all/one) en la notificación."""
+        rep = getattr(repeat, "name", repeat)
+        rep_str = str(rep or "off").strip().lower()
+        if rep_str not in ("off", "all", "one"):
+            rep_str = "off"
+        res = await self._invoke_method(
+            "set_modes",
+            {
+                "shuffle": bool(shuffle),
+                "repeat": rep_str,
+            },
+            timeout=_METHOD_TIMEOUT,
+        )
+        return bool(res)
+
     async def set_playback_state(
         self,
         *,
