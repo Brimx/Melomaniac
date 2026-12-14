@@ -170,7 +170,7 @@ MOBILE_TOUCH_TARGET     = 48
 ACTION_BTN_H            = 36  # Alto único para filas de acciones y botones de diálogo en PC
 MOBILE_ACTION_BAR_H     = 56
 MOBILE_DIALOG_MARGIN    = 32
-MOBILE_BASE_UI_SCALE    = 0.85  # 100 % en móvil/Android equivale al 85 % del layout desktop
+MOBILE_BASE_UI_SCALE    = 0.80  # 100 % en móvil/Android equivale al 80 % del layout desktop
 MOBILE_BASE_FONT_SCALE  = 0.88  # reducción adicional de títulos grandes (>= FS_ROW) en móvil
 
 # Listas de selección en diálogos: se muestran por tramos para no construir

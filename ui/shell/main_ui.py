@@ -1735,7 +1735,7 @@ class PlaylistManagerUI:
                     on_click=lambda tr=track: self._on_row_play_next(tr),
                 ),
                 ContextMenuAction(
-                    t("playlist_detail.menu.add_to_queue"),
+                    t("playlist_detail.menu.enqueue"),
                     icon=PIcons.PLUS,
                     on_click=lambda tr=track: self._on_row_enqueue(tr),
                 ),

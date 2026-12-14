@@ -305,3 +305,35 @@ class I18nIntegrationTests(unittest.IsolatedAsyncioTestCase):
                     on_progress=progress.append,
                 )
         self.assertEqual([step.message for step in progress], ["Downloading update…"])
+
+    def test_all_static_i18n_keys_exist_in_es_and_en_catalogs(self) -> None:
+        import ast
+
+        root_dir = Path(__file__).resolve().parent.parent
+        es = json.loads((root_dir / "resources/i18n/es.json").read_text(encoding="utf-8"))
+        en = json.loads((root_dir / "resources/i18n/en.json").read_text(encoding="utf-8"))
+        missing: list[str] = []
+        for entry in ("app.py", "core", "engine", "services", "ui"):
+            rp = root_dir / entry
+            files = [rp] if rp.is_file() else sorted(rp.rglob("*.py"))
+            for fp in files:
+                tree = ast.parse(fp.read_text(encoding="utf-8"))
+                for node in ast.walk(tree):
+                    if not isinstance(node, ast.Call):
+                        continue
+                    fn = (
+                        node.func.id
+                        if isinstance(node.func, ast.Name)
+                        else (node.func.attr if isinstance(node.func, ast.Attribute) else "")
+                    )
+                    keys: list[str] = []
+                    if fn == "t" and node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
+                        keys.append(node.args[0].value)
+                    elif fn == "tn" and len(node.args) >= 2:
+                        for idx in (0, 1):
+                            if isinstance(node.args[idx], ast.Constant) and isinstance(node.args[idx].value, str):
+                                keys.append(node.args[idx].value)
+                    for k in keys:
+                        if k not in es or k not in en:
+                            missing.append(f"{fp.relative_to(root_dir)}:{node.lineno} -> {k}")
+        self.assertEqual(missing, [], f"Claves i18n faltantes: {missing}")
