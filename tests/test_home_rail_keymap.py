@@ -156,6 +156,22 @@ class TestCollapsibleNavRail(unittest.TestCase):
         build_nav_rail(ui)
         return ui
 
+    def test_switch_publishes_visible_module_once_without_fade(self) -> None:
+        ui = self._build_rail_harness()
+        target = ui._module_panels[1]
+        target.refresh = MagicMock()
+        with (
+            patch("ui.shell.nav_rail.safe_update", return_value=True) as publish,
+            patch("ui.components.widgets.safe_update") as extra,
+        ):
+            ui._select_module(1)
+            ui._select_module(1)
+            target.refresh.assert_called_once_with(update=False)
+            self.assertEqual(sum(c.args[0] is target for c in publish.call_args_list), 1)
+            self.assertTrue(target.visible)
+            self.assertEqual(target.opacity, 1.0)
+            extra.assert_not_called()
+
     def test_five_destinations_brand_slot_and_persisted_collapse(self) -> None:
         ui = self._build_rail_harness(width=1280.0)
         self.assertEqual(len(ui._rail_dests), 6)
@@ -302,7 +318,10 @@ class TestHomeViewAndMainUIIntegration(unittest.TestCase):
         self.assertIsNotNone(getattr(ui, "_panel_inicio", None))
         self.assertIsNotNone(getattr(ui, "_panel_buscar", None))
         self.assertEqual(len(ui._module_panels), 6)
-        self.assertEqual(len(ui._module_stack.controls), 6)
+        self.assertEqual(len(ui._module_stack.controls), 7)
+        self.assertIsNot(ui._module_stack.controls, ui._module_panels)
+        self.assertIn(ui._entity_view, ui._module_stack.controls)
+        self.assertNotIn(ui._entity_view, ui._module_panels)
         self.assertIs(ui._module_panels[HOME_MODULE_IDX], ui._panel_inicio)
         self.assertIs(ui._module_panels[SEARCH_MODULE_IDX], ui._panel_buscar)
         self.assertIs(ui._panel_config.service, dummy_service)

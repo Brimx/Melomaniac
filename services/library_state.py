@@ -467,14 +467,18 @@ class LibraryState:
             return await asyncio.shield(inflight)
         task = asyncio.create_task(self._sync_source(platform))
         self._sync_inflight[platform] = task
-        try:
-            return await task
-        finally:
-            if self._sync_inflight.get(platform) is task:
+        def _finished(done):
+            if self._sync_inflight.get(platform) is done:
                 del self._sync_inflight[platform]
+            if not done.cancelled():
+                done.exception()  # retrieve even if all callers cancelled
+
+        task.add_done_callback(_finished)
+        return await asyncio.shield(task)
 
     async def _sync_source(self, platform: str) -> LibrarySnapshot:
         snap = self._snapshots.get(platform) or LibrarySnapshot(platform=platform)
+        self._snapshots[platform] = snap
         snap.state = LibraryLoadState.LOADING
         snap.error = ""
         self.notify()
@@ -500,6 +504,10 @@ class LibraryState:
                 favorites_store.refresh_favorite_playlists(items)
             except Exception:
                 pass
+        except asyncio.CancelledError:
+            snap.state = LibraryLoadState.STALE if snap.items else LibraryLoadState.IDLE
+            self.notify()
+            raise
         except RateLimitError as e:
             # conserva catálogo válido y marca STALE
             snap.error = f"Rate limit {e.retry_after}s"

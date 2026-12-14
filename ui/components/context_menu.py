@@ -270,6 +270,8 @@ def show_context_menu(
                 except Exception:
                     pass
             if host is not None:
+                if host.content is not ctrl:
+                    return
                 host.content = None
                 host.visible = False
                 if update_page:

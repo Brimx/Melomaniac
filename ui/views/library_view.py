@@ -123,8 +123,13 @@ class LibraryView(ft.Container):
         ][:6]
         # inicial: pestaña Inicio de Biblioteca (Fijados, Accesos y Recientes globales)
         self._platform = HOME_TAB_KEY
+        self._local_sections = ([], [], [])
+        self._local_kinds: dict[str, str] = {}
+        self._local_registered_folders: set[str] = set()
+        self._local_dirty = True
+        self._local_loading = False
         self._build()
-        self.library_state.subscribe(lambda: self._refresh())
+        self.library_state.subscribe(self._invalidate_local)
         if self.app_state is not None and hasattr(self.app_state, "subscribe"):
             self.app_state.subscribe(self._on_app_state_changed)
         self._on_fav_changed = self._refresh
@@ -363,13 +368,7 @@ class LibraryView(ft.Container):
         if plat == HOME_TAB_KEY:
             return 0
         if plat == LOCAL_LIBRARY_LABEL:
-            if hasattr(self.library_state, "local_folder_summaries"):
-                return (
-                    len(self.library_state.local_folder_summaries())
-                    + len(self.library_state.downloaded_playlist_summaries())
-                    + len(self.library_state.imported_manifest_summaries())
-                )
-            return len(self.library_state.local_summaries())
+            return sum(len(items) for items in self._local_sections)
         snap = self.library_state.get_snapshot(plat)
         return len(snap.items) if snap and snap.items else 0
 
@@ -536,16 +535,11 @@ class LibraryView(ft.Container):
         if plat != self._platform:
             self._reset_filters_state()
         self._platform = plat
-        self._rebuild_platform_selector()
         if plat not in (HOME_TAB_KEY, ALL_PLAYLISTS_TAB_KEY, LOCAL_LIBRARY_LABEL):
             self.library_state.select_platform(plat)
             # auto sync
             spawn_task(self.library_state.sync_source(plat))
         self._refresh()
-        try:
-            self.update()
-        except Exception:
-            pass
 
     def _on_platform_click(self, e) -> None:
         self._on_platform_select(str(e.control.data))
@@ -560,8 +554,8 @@ class LibraryView(ft.Container):
             notify(self._page_ref, t("library.notify.folder_already_added"))
 
     def _on_refresh(self) -> None:
-        if self._platform == LOCAL_LIBRARY_LABEL:
-            self._refresh()
+        if self._platform in (LOCAL_LIBRARY_LABEL, HOME_TAB_KEY, ALL_PLAYLISTS_TAB_KEY):
+            self._invalidate_local()
             return
         if not self._platform:
             return
@@ -668,10 +662,7 @@ class LibraryView(ft.Container):
         except Exception:
             pass
         # push detail
-        is_manifest = bool(
-            hasattr(self.library_state, "is_imported_manifest")
-            and self.library_state.is_imported_manifest(summary)
-        )
+        is_manifest = self._local_item_kind(summary) == "manifest"
         local = summary.platform == LOCAL_LIBRARY_LABEL
 
         async def _load_manifest():
@@ -681,10 +672,6 @@ class LibraryView(ft.Container):
             meta = PlaylistMeta(name=manifest.name, description=manifest.description)
             return meta, list(manifest.tracks)
 
-        def _remove_manifest() -> None:
-            self.library_state.remove_local_manifest(summary.id)
-            self._on_back_from_detail()
-
         async def _load_local():
             # Con índice, solo se lee Mutagen de lo nuevo o modificado; las
             # pistas ya conocidas vuelven con sus tags y su portada.
@@ -693,24 +680,11 @@ class LibraryView(ft.Container):
             tracks = await scan_folder_async(summary.id)
             return None, tracks
 
-        def _remove_local() -> None:
-            is_downloaded_sub = bool(
-                not is_manifest
-                and local
-                and str(summary.id) not in set(self.library_state.local_folders)
-                and hasattr(self.library_state, "remove_downloaded_playlist")
-            )
-            if is_downloaded_sub:
-                self.library_state.remove_downloaded_playlist(summary.id)
-            else:
-                self.library_state.remove_local_folder(summary.id)
-            self._on_back_from_detail()
-
         loader = _load_manifest if is_manifest else (_load_local if local else None)
         can_remove_remote = (not local) and self.app_state is not None
         on_remove = (
             (lambda: self._confirm_delete_playlist(summary, from_detail=True))
-            if (is_manifest or local or can_remove_remote)
+            if (self._can_remove_local_item(summary) or can_remove_remote)
             else None
         )
 
@@ -727,20 +701,16 @@ class LibraryView(ft.Container):
             player_bar=getattr(self, "player_bar", None),
             is_imported_manifest=is_manifest,
         )
+        self._show_playlist_detail()
+
+    def _show_playlist_detail(self) -> None:
         self.content = self._detail
-        try:
-            self.update()
-        except Exception:
-            pass
+        safe_update(self)
 
     def _on_back_from_detail(self) -> None:
         self._detail = None
         self._build()  # rebuild to restore grid state (simple)
         self._refresh()
-        try:
-            self.update()
-        except Exception:
-            pass
 
     def _on_toggle_pin_playlist(self, summary) -> None:
         cov = summary.cover_urls[0] if getattr(summary, "cover_urls", None) else ""
@@ -772,8 +742,13 @@ class LibraryView(ft.Container):
             library_state=self.library_state,
             default_platform=default_plat,
             picker=self._picker,
-            on_created=lambda plat, _pid: self._on_platform_select(plat),
+            on_created=self._on_created_playlist,
         )
+
+    def _on_created_playlist(self, platform, _pid) -> None:
+        if platform == LOCAL_LIBRARY_LABEL:
+            self._local_tab = "playlists"
+        self._on_platform_select(platform)
 
     def _open_favorite_tracks(self) -> None:
         """Abre vista de detalle dedicada exclusivamente a las canciones favoritas."""
@@ -832,11 +807,7 @@ class LibraryView(ft.Container):
             player_bar=getattr(self, "player_bar", None),
             is_imported_manifest=True,
         )
-        self.content = self._detail
-        try:
-            self.update()
-        except Exception:
-            pass
+        self._show_playlist_detail()
 
     def _open_all_downloaded_tracks(self) -> None:
         """Abre vista unificada con todas las canciones descargadas en disco (sin importar carpeta/playlist)."""
@@ -866,7 +837,7 @@ class LibraryView(ft.Container):
                 if lf and os.path.isdir(str(lf)):
                     raw_candidates.append(os.path.abspath(str(lf)))
             if hasattr(self.library_state, "downloaded_playlist_summaries"):
-                for s in self.library_state.downloaded_playlist_summaries() or ():
+                for s in self._local_sections[1]:
                     folder = str(getattr(s, "id", "") or "").strip()
                     if folder and os.path.isdir(folder):
                         raw_candidates.append(os.path.abspath(folder))
@@ -915,11 +886,7 @@ class LibraryView(ft.Container):
             player_bar=getattr(self, "player_bar", None),
             is_imported_manifest=False,
         )
-        self.content = self._detail
-        try:
-            self.update()
-        except Exception:
-            pass
+        self._show_playlist_detail()
 
     def _on_toggle_favorite_playlist(self, summary) -> None:
         from services import favorites_store
@@ -935,10 +902,7 @@ class LibraryView(ft.Container):
         if self._on_open_gestion is None:
             return
         local = summary.platform == LOCAL_LIBRARY_LABEL
-        is_manifest = bool(
-            hasattr(self.library_state, "is_imported_manifest")
-            and self.library_state.is_imported_manifest(summary)
-        )
+        is_manifest = self._local_item_kind(summary) == "manifest"
 
         async def _load_and_send() -> None:
             tracks = []
@@ -1008,12 +972,9 @@ class LibraryView(ft.Container):
         else:
             is_fav = favorites_store.is_favorite_playlist(summary.platform, summary.id)
         is_local_item = summary.platform == LOCAL_LIBRARY_LABEL
-        is_manifest_item = bool(
-            hasattr(self.library_state, "is_imported_manifest")
-            and self.library_state.is_imported_manifest(summary)
-        )
+        is_manifest_item = self._local_item_kind(summary) == "manifest"
         can_add = (not is_local_item) or is_manifest_item
-        can_delete = is_local_item or self.app_state is not None
+        can_delete = self._can_remove_local_item(summary) if is_local_item else self.app_state is not None
         from ui.mobile import is_compact as _is_compact_card
 
         is_pinned = settings_store.is_library_item_pinned(summary.platform, summary.id)
@@ -1105,15 +1066,18 @@ class LibraryView(ft.Container):
             content=content,
         )
 
+    def _can_remove_local_item(self, summary) -> bool:
+        kind = self._local_item_kind(summary)
+        return kind in ("manifest", "downloaded") or (
+            kind == "folder" and str(summary.id) in self._local_registered_folders
+        )
+
     def _confirm_delete_playlist(self, summary, *, from_detail: bool = False) -> None:
         """Confirma y elimina una playlist local o remota (E3)."""
         from ui.components.widgets import app_dialog, close_dialog, dialog_action, show_dialog
 
         is_local = summary.platform == LOCAL_LIBRARY_LABEL
-        is_manifest = bool(
-            hasattr(self.library_state, "is_imported_manifest")
-            and self.library_state.is_imported_manifest(summary)
-        )
+        is_manifest = self._local_item_kind(summary) == "manifest"
         dlg_ref: list[ft.AlertDialog | None] = [None]
 
         def _cancel(_e=None) -> None:
@@ -1122,19 +1086,21 @@ class LibraryView(ft.Container):
         def _confirm(_e=None) -> None:
             close_dialog(self._page_ref, dlg_ref[0])
             if is_manifest:
-                self._remove_manifest(summary)
-                if from_detail:
+                removed = self._remove_manifest(summary)
+                if from_detail and removed:
                     self._on_back_from_detail()
                 return
             if is_local:
-                is_downloaded_sub = bool(
-                    str(summary.id) not in set(getattr(self.library_state, "local_folders", []) or [])
-                    and hasattr(self.library_state, "remove_downloaded_playlist")
-                )
-                if is_downloaded_sub:
-                    self.library_state.remove_downloaded_playlist(summary.id)
-                elif hasattr(self.library_state, "remove_local_folder"):
-                    self.library_state.remove_local_folder(summary.id)
+                kind = self._local_item_kind(summary)
+                removed = False
+                if kind == "downloaded":
+                    removed = self.library_state.remove_downloaded_playlist(summary.id)
+                elif kind == "folder" and self._can_remove_local_item(summary):
+                    removed = self.library_state.remove_local_folder(summary.id)
+                if not removed:
+                    notify(self._page_ref, t("library.delete.error", name=summary.name,
+                                             error=t("library.notify.manifest_remove_error")), kind="error")
+                    return
                 if from_detail:
                     self._on_back_from_detail()
                 else:
@@ -1197,10 +1163,7 @@ class LibraryView(ft.Container):
         from ui.dialogs.recovery_panel import AlternativeSearchPanel, RecoveryCandidate
         from ui.dialogs.transfer_helpers import add_tracks_to_existing_destination
 
-        is_manifest = bool(
-            hasattr(self.library_state, "is_imported_manifest")
-            and self.library_state.is_imported_manifest(summary)
-        )
+        is_manifest = self._local_item_kind(summary) == "manifest"
         search_platform = "YouTube Music" if is_manifest else summary.platform
         dlg_ref: list[ft.AlertDialog | None] = [None]
 
@@ -1259,10 +1222,10 @@ class LibraryView(ft.Container):
         dlg_ref[0] = dlg
         show_dialog(self._page_ref, dlg)
 
-    def _remove_manifest(self, summary) -> None:
+    def _remove_manifest(self, summary) -> bool:
         """Elimina un manifiesto local importado desde la vista Local."""
         if not hasattr(self.library_state, "remove_local_manifest"):
-            return
+            return False
         removed = self.library_state.remove_local_manifest(summary.id)
         if removed:
             if self._detail is None:
@@ -1276,6 +1239,8 @@ class LibraryView(ft.Container):
                 notify(self._page_ref, t("library.notify.manifest_remove_error"), kind="error")
             except Exception:
                 pass
+
+        return removed
 
     def _save_remote_as_manifest(self, summary) -> None:
         """Guarda una playlist remota como manifiesto local sin descargar audio."""
@@ -1503,13 +1468,70 @@ class LibraryView(ft.Container):
 
     def refresh(self, *, update: bool = True) -> None:
         """Refresca la vista al volver desde el rail sin pisar detalles abiertos."""
-        del update
+        self._local_dirty = True
+        self._refresh(update=update)
+
+    def _invalidate_local(self) -> None:
+        self._local_dirty = True
         self._refresh()
 
-    def _refresh(self) -> None:
-        # called via library_state notify
+    def _request_local_sections(self) -> None:
+        if not self._local_dirty or self._local_loading:
+            return
+        self._local_loading = True
+        self._local_dirty = False
+        previous = self._local_sections, self._local_registered_folders
+
+        def collect():
+            lib = self.library_state
+            if hasattr(lib, "local_folder_summaries"):
+                sections = (lib.local_folder_summaries(), lib.downloaded_playlist_summaries(),
+                            lib.imported_manifest_summaries())
+            else:
+                sections = (lib.local_summaries(), [], [])
+            registered = set(getattr(lib, "local_folders", ()) or ())
+            if (sections, registered) == previous:
+                return None
+            folders, downloads, manifests = sections
+            kinds = {item.id: "downloaded" for item in downloads}
+            kinds.update((item.id, "folder") for item in folders)
+            kinds.update((item.id, "manifest") for item in manifests)
+            return sections, registered, kinds
+
+        async def load():
+            try:
+                result = await asyncio.to_thread(collect)
+            except Exception:
+                self._local_dirty = True
+                return
+            finally:
+                self._local_loading = False
+            if self._local_dirty:
+                self._request_local_sections()
+            elif result is not None:
+                self._local_sections, self._local_registered_folders, self._local_kinds = result
+                self._refresh()
+
+        try:
+            self._page_ref.run_task(load)
+        except RuntimeError:
+            self._local_loading = False
+            self._local_dirty = True
+
+    def _local_item_kind(self, summary) -> str:
+        if summary.platform != LOCAL_LIBRARY_LABEL:
+            return ""
+        return self._local_kinds.get(summary.id, "")
+
+    def _refresh(self, *, update: bool = True) -> None:
+        self._request_local_sections()
         if self._detail is not None:
             return
+        self._render_grid()
+        if update:
+            safe_update(self)
+
+    def _render_grid(self) -> None:
         stored_sort = _sort_mode_from_settings()
         if stored_sort != self._sort_mode:
             self._sort_mode = stored_sort
@@ -1618,23 +1640,12 @@ class LibraryView(ft.Container):
         self._grid.visible = not show_empty and not show_filter_empty
         self._empty.visible = show_empty
         self._filter_empty.visible = show_filter_empty
-        try:
-            self.update()
-        except Exception:
-            pass
 
     def _all_known_summaries_by_key(self) -> dict[tuple[str, str], object]:
         by_key: dict[tuple[str, str], object] = {}
         for p in self._visible_sources():
             if p == LOCAL_LIBRARY_LABEL:
-                if hasattr(self.library_state, "local_folder_summaries"):
-                    items = (
-                        list(self.library_state.local_folder_summaries())
-                        + list(self.library_state.downloaded_playlist_summaries())
-                        + list(self.library_state.imported_manifest_summaries())
-                    )
-                else:
-                    items = list(self.library_state.local_summaries())
+                items = [s for section in self._local_sections for s in section]
             else:
                 get_pl = getattr(self.library_state, "get_playlists", None)
                 if callable(get_pl):
@@ -1812,10 +1823,6 @@ class LibraryView(ft.Container):
             )
 
         self._grid.controls = sections
-        try:
-            self.update()
-        except Exception:
-            pass
 
     def _refresh_all_playlists(self) -> None:
         """Subvista unificada de Playlists: combina las 3 plataformas (y manifiestos locales)."""
@@ -1835,12 +1842,7 @@ class LibraryView(ft.Container):
         seen_keys: set[tuple[str, str]] = set()
         for plat in self._visible_sources():
             if plat == LOCAL_LIBRARY_LABEL:
-                extra = (
-                    list(self.library_state.imported_manifest_summaries())
-                    + list(self.library_state.downloaded_playlist_summaries())
-                    if hasattr(self.library_state, "imported_manifest_summaries")
-                    else []
-                )
+                extra = self._local_sections[1] + self._local_sections[2]
             else:
                 get_pl = getattr(self.library_state, "get_playlists", None)
                 if callable(get_pl):
@@ -1912,22 +1914,11 @@ class LibraryView(ft.Container):
         self._grid.visible = not show_empty and not show_filter_empty
         self._empty.visible = show_empty
         self._filter_empty.visible = show_filter_empty
-        try:
-            self.update()
-        except Exception:
-            pass
 
     def _refresh_local(self) -> None:
         """Fuente Local: separa Carpetas (3.3) y Playlists locales (descargadas + importadas)."""
         self._rebuild_platform_selector()
-        if hasattr(self.library_state, "local_folder_summaries"):
-            folders = self.library_state.local_folder_summaries()
-            downloaded = self.library_state.downloaded_playlist_summaries()
-            imported = self.library_state.imported_manifest_summaries()
-        else:
-            folders = self.library_state.local_summaries()
-            downloaded = []
-            imported = []
+        folders, downloaded, imported = self._local_sections
 
         self._add_folder_btn.visible = True
         self._import_manifest_btn.visible = True
@@ -1984,10 +1975,7 @@ class LibraryView(ft.Container):
                 LibraryLoadState.READY,
                 subtitle_line2=t("library.local_card.downloaded"),
                 on_remove_manifest=(
-                    (lambda _e, s=summ: (
-                        self.library_state.remove_downloaded_playlist(s.id)
-                        and self._refresh()
-                    ))
+                    (lambda _e, s=summ: self._confirm_delete_playlist(s))
                     if hasattr(self.library_state, "remove_downloaded_playlist")
                     else None
                 ),
@@ -2032,7 +2020,3 @@ class LibraryView(ft.Container):
         self._grid.visible = not show_empty and not show_filter_empty
         self._empty.visible = show_empty
         self._filter_empty.visible = show_filter_empty
-        try:
-            self.update()
-        except Exception:
-            pass

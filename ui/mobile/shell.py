@@ -157,6 +157,17 @@ def handle_mobile_back(ui: Any) -> str:
                 safe_update(ctrl)
             return "dialog"
 
+    entity = getattr(ui, "_entity_view", None)
+    if entity is not None and bool(getattr(entity, "visible", False)):
+        entity._on_detail_back()
+        return "detail"
+
+    search = getattr(ui, "_panel_buscar", None)
+    if getattr(ui, "_current_module", None) == SEARCH_MODULE_IDX and search is not None:
+        if bool(getattr(getattr(search, "_detail_box", None), "visible", False)):
+            (getattr(search, "_on_detail_back", None) or search._close_detail)()
+            return "detail"
+
     # 3. Detalle de playlist en Biblioteca o detalle en Buscar
     lib_panel = getattr(ui, "_panel_biblioteca", None)
     if lib_panel is not None:
@@ -188,7 +199,7 @@ def handle_mobile_back(ui: Any) -> str:
             or getattr(search_panel, "_detail_open", False)
         )
         if search_detail_open:
-            closer = getattr(search_panel, "_close_detail", None) or getattr(search_panel, "close_detail", None)
+            closer = getattr(search_panel, "_on_detail_back", None) or getattr(search_panel, "_close_detail", None) or getattr(search_panel, "close_detail", None)
             if callable(closer):
                 closer()
                 return "detail"
@@ -337,7 +348,11 @@ class MobileShell(ft.SafeArea):
             )
         except Exception:
             logo_ctrl = app_icon(PIcons.DISC, size=22, color=ACCENT)
-        logo_ctrl.on_click = self._on_brand_tap
+        logo_ctrl = ft.Container(
+            content=logo_ctrl, on_click=self._on_brand_tap,
+            width=MOBILE_TOUCH_TARGET, height=MOBILE_TOUCH_TARGET,
+            alignment=ft.Alignment.CENTER,
+        )
 
         self.header = ft.Container(
             height=MOBILE_HEADER_H,

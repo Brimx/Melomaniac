@@ -837,7 +837,8 @@ class PlaylistManagerUI:
         ev = getattr(self, "_entity_view", None)
         if ev is not None and ev.visible:
             ev.visible = False
-            safe_update(getattr(self, "_module_stack", None) or ev)
+            if not safe_update(ev):
+                safe_update(getattr(self, "_module_stack", None) or ev)
 
     def _open_entity_target(self) -> Any:
         """Devuelve la vista destino sin mover el rail: Buscar si ya estás ahí, o el overlay contextual."""
@@ -846,8 +847,10 @@ class PlaylistManagerUI:
             return getattr(self, "_panel_buscar", None)
         ev = getattr(self, "_entity_view", None)
         if ev is not None:
-            ev.visible = True
-            safe_update(getattr(self, "_module_stack", None) or ev)
+            if not ev.visible:
+                ev.visible = True
+                if not safe_update(ev):
+                    safe_update(getattr(self, "_module_stack", None) or ev)
             return ev
         return getattr(self, "_panel_buscar", None)
 

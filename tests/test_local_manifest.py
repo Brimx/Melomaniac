@@ -24,6 +24,7 @@ from services.library_state import LibraryState
 
 
 _UI_SUBPROC_SCRIPT = """
+import asyncio
 import json
 import tempfile
 import unittest
@@ -47,6 +48,8 @@ class _DummyPage:
         self.dialogs = []
 
     def run_task(self, fn, *args, **kwargs):
+        if fn.__name__ == "load":
+            return asyncio.run(fn(*args, **kwargs))
         raise RuntimeError("headless")
 
     def show_dialog(self, dlg) -> None:
@@ -81,6 +84,12 @@ with tempfile.TemporaryDirectory() as tmp:
 
     with (
         mock.patch.object(authentication, "CONFIG_DIR", cfg_dir),
+        mock.patch("engine.download_paths.resolve_download_dir", return_value=cfg_dir / "downloads"),
+        mock.patch("services.local_index._index", None),
+        mock.patch("services.local_index.LOCAL_INDEX_JSON", cfg_dir / "local_index.json"),
+        mock.patch("services.local_index.LOCAL_THUMBNAILS_JSON", cfg_dir / "local_thumbnails.json"),
+        mock.patch("services.favorites_store.FAVORITES_JSON", cfg_dir / "favorites.json"),
+        mock.patch("services.cover_cache.download_image_to", return_value=None),
         mock.patch.object(settings_store, "SETTINGS_JSON", cfg_dir / "settings.json"),
         mock.patch.object(settings_store, "ensure_config_dir", lambda: cfg_dir.mkdir(parents=True, exist_ok=True)),
         mock.patch.object(library_store, "LIBRARY_JSON", cfg_dir / "library_playlists.json"),
@@ -113,6 +122,14 @@ with tempfile.TemporaryDirectory() as tmp:
         page = _DummyPage()
         view = LibraryView(page, state, service=None)
 
+        # Un refresco de Inicio / filtros usa el índice cargado, sin volver a escanear.
+        with mock.patch.object(state, "local_folder_summaries", side_effect=AssertionError("scan on refresh")) as scan:
+            view._refresh()
+            tc.assertEqual(scan.call_count, 0)
+        view._on_created_playlist(LOCAL_LIBRARY_LABEL, saved.manifest_id)
+        tc.assertEqual(view._local_tab, "playlists")
+        view._set_local_tab("carpetas")
+
         # Cambiar a la fuente Local
         class _Evt:
             def __init__(self, data):
@@ -131,6 +148,18 @@ with tempfile.TemporaryDirectory() as tmp:
         tc.assertIn("1 importada (sin audio)", view._status_text.value)
         tc.assertIn("1 descargada", view._status_text.value)
         tc.assertIn("1 carpeta local", view._status_text.value)
+
+        # Una raíz automática de descargas no puede desvincularse ni borrar su manifiesto.
+        automatic = cfg_dir / "downloads"
+        automatic.mkdir()
+        (automatic / "track2.mp3").write_bytes(b"")
+        view.refresh()
+        auto_summary = next(s for s in view._local_sections[0] if s.id == str(automatic))
+        tc.assertFalse(view._can_remove_local_item(auto_summary))
+        tc.assertTrue(view._can_remove_local_item(next(s for s in view._local_sections[0] if s.id == str(folder_a))))
+        (automatic / "track2.mp3").unlink()
+        automatic.rmdir()
+        view.refresh()
 
         # Abrir el manifiesto importado debe configurar loader y on_remove en PlaylistDetailView
         imported_summ = state.imported_manifest_summaries()[0]
@@ -390,6 +419,12 @@ class TestLibraryStateManifestIntegration(unittest.IsolatedAsyncioTestCase):
             fake_svc = _FakeService()
             with (
                 mock.patch.object(authentication, "CONFIG_DIR", cfg_dir),
+                mock.patch("engine.download_paths.resolve_download_dir", return_value=cfg_dir / "downloads"),
+                mock.patch("services.local_index._index", None),
+                mock.patch("services.local_index.LOCAL_INDEX_JSON", cfg_dir / "local_index.json"),
+                mock.patch("services.local_index.LOCAL_THUMBNAILS_JSON", cfg_dir / "local_thumbnails.json"),
+                mock.patch("services.favorites_store.FAVORITES_JSON", cfg_dir / "favorites.json"),
+                mock.patch("services.cover_cache.download_image_to", return_value=None),
                 mock.patch.object(settings_store, "SETTINGS_JSON", cfg_dir / "settings.json"),
                 mock.patch.object(
                     settings_store,

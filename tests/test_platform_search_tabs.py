@@ -731,3 +731,61 @@ class SpotifySearchAndOverviewTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class SearchDetailRecoveryTests(unittest.TestCase):
+    def test_missing_and_failed_named_entities_restore_previous_screen(self):
+        from types import SimpleNamespace
+        from ui.views.search_view import SearchView
+        for method, args in (
+            ("_open_artist_by_name", ("Spotify", "Artist")),
+            ("_open_album_by_name", ("Spotify", "Album", "Artist")),
+        ):
+            for failure in (False, True):
+                view = object.__new__(SearchView)
+                search = mock.AsyncMock(return_value=[])
+                if failure:
+                    search.side_effect = RuntimeError("failed")
+                view.app_state = SimpleNamespace(service=SimpleNamespace(search_catalog=search))
+                view._detail_req_seq = 0
+                view._detail_current = {"title": "previous"}
+                view._detail_box = SimpleNamespace(visible=True)
+                view._page_ref = None
+                view._resolve_catalog_platform = lambda value: value
+                view._set_status = mock.Mock()
+                view._show_detail_loading = mock.Mock()
+                view._restore_failed_detail = mock.Mock()
+                with mock.patch("ui.views.search_view.notify"):
+                    asyncio.run(getattr(view, method)(*args))
+                view._restore_failed_detail.assert_called_once()
+
+    def test_back_during_loading_restores_current_without_popping_history(self):
+        from ui.views.search_view import SearchView
+        view = object.__new__(SearchView)
+        view._detail_req_seq = 3
+        view._detail_loading = True
+        view._detail_stack = [{"title": "older"}]
+        view._restore_failed_detail = mock.Mock()
+        view._on_detail_back()
+        self.assertEqual(view._detail_req_seq, 4)
+        self.assertEqual(len(view._detail_stack), 1)
+        view._restore_failed_detail.assert_called_once()
+
+    def test_late_named_response_cannot_reopen_after_back(self):
+        from types import SimpleNamespace
+        from ui.views.search_view import SearchView
+        async def run():
+            view = object.__new__(SearchView)
+            async def search(*args, **kwargs):
+                view._detail_req_seq += 1
+                return [{"id": "late", "name": "Artist"}]
+            view.app_state = SimpleNamespace(service=SimpleNamespace(search_catalog=search))
+            view._detail_req_seq = 0
+            view._detail_current = None
+            view._detail_box = SimpleNamespace(visible=True)
+            view._resolve_catalog_platform = lambda value: value
+            view._set_status = mock.Mock()
+            view._show_detail_loading = mock.Mock()
+            view._open_artist = mock.AsyncMock()
+            await view._open_artist_by_name("Spotify", "Artist")
+            view._open_artist.assert_not_awaited()
+        asyncio.run(run())

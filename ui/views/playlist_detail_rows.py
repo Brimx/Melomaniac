@@ -405,7 +405,7 @@ def build_detail_track_row(
             _trigger_row_click()
 
         try:
-            task = asyncio.create_task(_press_and_act())
+            task = asyncio.get_running_loop().create_task(_press_and_act())
             view._press_tasks.add(task)
             task.add_done_callback(view._press_tasks.discard)
         except Exception:

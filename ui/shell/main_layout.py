@@ -1548,7 +1548,7 @@ class LayoutController:
         for i, p in enumerate(ui._module_panels):
             p.visible = (i == 0)
         ui._module_stack = ft.Stack(
-            controls=ui._module_panels,
+            controls=list(ui._module_panels),
             expand=True,
             fit=ft.StackFit.EXPAND,
         )

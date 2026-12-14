@@ -672,11 +672,8 @@ class PlaylistDetailView(ft.Container):
         ], spacing=SPACE_2, expand=True)
 
         self.content = ft.Container(content=body, padding=ft.Padding.all(12), expand=True)
-        # kick load
-        try:
-            self._init_reload_task = asyncio.create_task(self.reload())
-        except Exception:
-            pass
+        # Si se construye sin loop, diferir la primera lectura hasta el montaje.
+        self._init_reload_task = spawn_task(self.reload())
 
     def _detail_more_actions(self) -> list[ContextMenuAction]:
         """Acciones secundarias agrupadas en ⋮ en modo compacto (B2/B3)."""
@@ -978,6 +975,10 @@ class PlaylistDetailView(ft.Container):
 
     def did_mount(self) -> None:
         self._unmounted = False
+        if self._init_reload_task is None and self._load_gen == 0:
+            self._init_reload_task = spawn_task(self.reload())
+            if self._init_reload_task is None:
+                self._page_ref.run_task(self.reload)
 
     def will_unmount(self) -> None:
         self._unmounted = True

@@ -174,7 +174,8 @@ def show_create_playlist_dialog(
     busy = [False]
 
     def _close(_e=None) -> None:
-        close_dialog(page, dlg_ref["dlg"])
+        if not busy[0]:
+            close_dialog(page, dlg_ref["dlg"])
 
     def _on_submit(_e=None) -> None:
         if busy[0]:
@@ -189,72 +190,63 @@ def show_create_playlist_dialog(
             safe_update(status_txt)
             return
         busy[0] = True
-        create_btn.disabled = True
+        cover = chosen_cover[0]
+        body.disabled = create_btn.disabled = cancel_btn.disabled = True
         status_txt.value = t("library.create_dialog.creating")
         status_txt.color = TEXT_MUTED
-        safe_update(create_btn)
-        safe_update(status_txt)
+        safe_update(dlg_ref["dlg"])
 
         async def _run() -> None:
             try:
                 if plat == LOCAL_LIBRARY_LABEL:
-                    pid = f"local_{int(time.time() * 1000)}"
+                    created_id = f"local_{int(time.time() * 1000)}"
                     saved_cover = ""
-                    if chosen_cover[0]:
+                    if cover:
                         saved_cover = await asyncio.to_thread(
-                            settings_store.save_playlist_cover_from_file,
-                            LOCAL_LIBRARY_LABEL,
-                            pid,
-                            chosen_cover[0],
+                            settings_store.save_playlist_cover_from_file, plat, created_id, cover
                         )
                     await asyncio.to_thread(
-                        save_local_manifest,
-                        platform=LOCAL_LIBRARY_LABEL,
-                        playlist_id=pid,
-                        name=title,
-                        img_url=saved_cover,
-                        tracks=[],
+                        save_local_manifest, platform=plat, playlist_id=created_id,
+                        name=title, img_url=saved_cover, tracks=[],
                     )
-                    if library_state is not None and hasattr(library_state, "notify"):
-                        library_state.notify()
-                    close_dialog(page, dlg_ref["dlg"])
-                    notify(page, t("library.create_dialog.created", name=title))
-                    if callable(on_created):
-                        on_created(LOCAL_LIBRARY_LABEL, pid)
-                    return
-
-                if service is None or not hasattr(service, "create_playlist"):
-                    raise RuntimeError(t("library.create_dialog.error_no_service"))
-                ok, pl_id, _added, _rej = await service.create_playlist(
-                    plat,
-                    title,
-                    [],
-                    desc,
-                    privacy_status=priv if plat == "YouTube Music" else None,
-                )
-                if not ok or not str(pl_id or "").strip():
-                    raise RuntimeError(str(pl_id or t("library.create_dialog.error_generic")))
-                created_id = str(pl_id).strip()
-                if chosen_cover[0]:
-                    await asyncio.to_thread(
-                        settings_store.save_playlist_cover_from_file,
-                        plat,
-                        created_id,
-                        chosen_cover[0],
+                else:
+                    if service is None or not hasattr(service, "create_playlist"):
+                        raise RuntimeError(t("library.create_dialog.error_no_service"))
+                    ok, pl_id, _added, _rej = await service.create_playlist(
+                        plat, title, [], desc,
+                        privacy_status=priv if plat == "YouTube Music" else None,
                     )
-                if library_state is not None and hasattr(library_state, "refresh_source"):
-                    spawn_task(library_state.refresh_source(plat))
-                close_dialog(page, dlg_ref["dlg"])
-                notify(page, t("library.create_dialog.created", name=title))
-                if callable(on_created):
-                    on_created(plat, created_id)
-            except Exception as exc:  # noqa: BLE001
+                    if not ok or not str(pl_id or "").strip():
+                        raise RuntimeError(str(pl_id or t("library.create_dialog.error_generic")))
+                    created_id = str(pl_id).strip()
+            except Exception as exc:
                 busy[0] = False
-                create_btn.disabled = False
+                body.disabled = create_btn.disabled = cancel_btn.disabled = False
                 status_txt.value = t("library.create_dialog.error_failed", error=exc)
                 status_txt.color = ERROR_COL
-                safe_update(create_btn)
-                safe_update(status_txt)
+                safe_update(dlg_ref["dlg"])
+                return
+
+            # Tras recibir el ID no se debe volver a enviar el POST, aunque falle la portada.
+            cover_failed = False
+            if plat != LOCAL_LIBRARY_LABEL and cover:
+                try:
+                    cover_failed = not await asyncio.to_thread(
+                        settings_store.save_playlist_cover_from_file, plat, created_id, cover
+                    )
+                except Exception:
+                    cover_failed = True
+            close_dialog(page, dlg_ref["dlg"])
+            if cover_failed:
+                notify(page, t("library.create_dialog.cover_failed", name=title), kind="warn")
+            else:
+                notify(page, t("library.create_dialog.created", name=title))
+            if plat == LOCAL_LIBRARY_LABEL and hasattr(library_state, "notify"):
+                library_state.notify()
+            elif hasattr(library_state, "refresh_source"):
+                spawn_task(library_state.refresh_source(plat))
+            if callable(on_created):
+                on_created(plat, created_id)
 
         if hasattr(page, "run_task"):
             page.run_task(_run)
@@ -289,6 +281,7 @@ def show_create_playlist_dialog(
         icon=PIcons.LIST_PLUS,
         page=page,
     )
+    dlg._on_request_close = _close
     dlg_ref["dlg"] = dlg
     show_dialog(page, dlg)
     return dlg

@@ -654,6 +654,10 @@ class SearchView(ft.Container):
 
     def _on_detail_back(self) -> None:
         """Regresa a la vista anterior dentro de la pila de detalle o cierra al buscador."""
+        self._detail_req_seq += 1
+        if getattr(self, "_detail_loading", False):
+            self._restore_failed_detail()
+            return
         if self._detail_stack:
             prev = self._detail_stack.pop()
             self._restore_detail_snapshot(prev)
@@ -662,6 +666,7 @@ class SearchView(ft.Container):
 
     def _close_detail(self) -> None:
         self._detail_req_seq += 1
+        self._detail_loading = False
         self._detail_stack.clear()
         self._detail_current = None
         self._detail_box.visible = False
@@ -675,8 +680,21 @@ class SearchView(ft.Container):
             self._search_header_div.visible = True
         safe_update(self)
 
+    def _publish_detail(self) -> None:
+        self._detail_box.visible = True
+        safe_update(self)
+
+    def _restore_failed_detail(self) -> None:
+        """Restaura la pantalla anterior si falla la solicitud de detalle vigente."""
+        self._detail_loading = False
+        if self._detail_current is not None:
+            self._restore_detail_snapshot(dict(self._detail_current))
+        else:
+            self._close_detail()
+
     def _show_detail_loading(self, status_msg: str) -> None:
         """Limpia contenido previo del detalle y muestra carga inmediata mientras se consulta."""
+        self._detail_loading = True
         self._detail_lv.controls = [
             ft.Container(
                 padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_4),
@@ -695,8 +713,7 @@ class SearchView(ft.Container):
             self._search_header_panel.visible = False
         if getattr(self, "_search_header_div", None) is not None:
             self._search_header_div.visible = False
-        self._detail_box.visible = True
-        safe_update(self)
+        self._publish_detail()
 
     @staticmethod
     def _pick_best_catalog_match(
@@ -1186,6 +1203,7 @@ class SearchView(ft.Container):
             meta, tracks = await fn(platform, album_id)
         except Exception as exc:  # noqa: BLE001
             if req_seq == self._detail_req_seq:
+                self._restore_failed_detail()
                 notify(self._page_ref, t("search.notify.album_load_error", error=exc), kind="error")
             return
         if req_seq != self._detail_req_seq:
@@ -1261,6 +1279,7 @@ class SearchView(ft.Container):
                 )
         except Exception as exc:  # noqa: BLE001
             if req_seq == self._detail_req_seq:
+                self._restore_failed_detail()
                 notify(self._page_ref, t("search.notify.artist_load_error", error=exc), kind="error")
             return
 
@@ -1331,11 +1350,13 @@ class SearchView(ft.Container):
             items = await search_fn(plat, primary_artist, kind="artists", limit=5)
         except Exception as exc:  # noqa: BLE001
             if req_seq == self._detail_req_seq:
+                self._restore_failed_detail()
                 notify(self._page_ref, t("search.notify.artist_load_error", error=exc), kind="error")
             return
         if req_seq != self._detail_req_seq:
             return
         if not items:
+            self._restore_failed_detail()
             notify(self._page_ref, t("search.notify.artist_unavailable"), kind="warn")
             return
         best = self._pick_best_catalog_match(items, primary_artist)
@@ -1352,6 +1373,7 @@ class SearchView(ft.Container):
                 _req_seq=req_seq,
             )
         else:
+            self._restore_failed_detail()
             notify(self._page_ref, t("search.notify.artist_unavailable"), kind="warn")
 
     def _artist_more_actions(self) -> list[ContextMenuAction]:
@@ -1492,6 +1514,7 @@ class SearchView(ft.Container):
             "tracks": list(tracks),
             "albums": list(albums),
         }
+        self._detail_loading = False
         self._detail_tracks = list(tracks)
         self._detail_albums = list(albums)
         self._detail_title_str = artist_name
@@ -1586,8 +1609,7 @@ class SearchView(ft.Container):
             self._search_header_panel.visible = False
         if getattr(self, "_search_header_div", None) is not None:
             self._search_header_div.visible = False
-        self._detail_box.visible = True
-        safe_update(self)
+        self._publish_detail()
 
     def _restore_detail_snapshot(self, snap: dict) -> None:
         if snap.get("mode") == "artist_section":
@@ -1638,11 +1660,13 @@ class SearchView(ft.Container):
                 items = await search_fn(plat, album_name, kind="albums", limit=5)
         except Exception as exc:  # noqa: BLE001
             if req_seq == self._detail_req_seq:
+                self._restore_failed_detail()
                 notify(self._page_ref, t("search.notify.album_load_error", error=exc), kind="error")
             return
         if req_seq != self._detail_req_seq:
             return
         if not items:
+            self._restore_failed_detail()
             notify(self._page_ref, t("search.notify.album_unavailable"), kind="warn")
             return
         best = self._pick_best_catalog_match(items, album_name, artist_name)
@@ -1659,6 +1683,7 @@ class SearchView(ft.Container):
                 _req_seq=req_seq,
             )
         else:
+            self._restore_failed_detail()
             notify(self._page_ref, t("search.notify.album_unavailable"), kind="warn")
 
     def _build_artist_hero(self, name: str, cover: str, platform: str, subtitle: str) -> ft.Container:
@@ -1786,6 +1811,7 @@ class SearchView(ft.Container):
         is_artist: bool = False,
         artist_subtitle: str = "",
     ) -> None:
+        self._detail_loading = False
         self._detail_tracks = list(tracks)
         self._detail_albums = list(albums or ())
         self._detail_title_str = title
@@ -1898,8 +1924,7 @@ class SearchView(ft.Container):
             self._search_header_panel.visible = False
         if getattr(self, "_search_header_div", None) is not None:
             self._search_header_div.visible = False
-        self._detail_box.visible = True
-        safe_update(self)
+        self._publish_detail()
 
     # ── Acciones sobre pistas / colecciones ────────────────────────────
 

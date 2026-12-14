@@ -78,6 +78,17 @@ class TestAddToExistingProgress(unittest.IsolatedAsyncioTestCase):
         host._snack = MagicMock()
         return service, state, host
 
+    async def test_unknown_destination_never_writes(self) -> None:
+        service, state, host = self._host([])
+        service.read_playlist_ids.side_effect = TimeoutError()
+        service.add_tracks_to_playlist = AsyncMock()
+        track = Track("a", "A", "Art", "", "3:00", "", "Spotify")
+        self.assertEqual(await add_tracks_to_existing_destination(
+            host, "Spotify", "pl1", "Destino", [track]
+        ), 0)
+        service.add_tracks_to_playlist.assert_not_awaited()
+        self.assertEqual(state.transfer_state, TransferState.IDLE)
+
     async def test_only_missing_tracks_are_appended(self) -> None:
         service, state, host = self._host(["b"])
         service.add_tracks_to_playlist = AsyncMock(return_value=2)
@@ -134,6 +145,33 @@ class TestAddToExistingProgress(unittest.IsolatedAsyncioTestCase):
 
 
 class TestReviewSupersede(unittest.IsolatedAsyncioTestCase):
+    def test_apple_empty_playlist_omits_relationships(self):
+        from services.platforms.apple import AppleClient
+
+        client = AppleClient.__new__(AppleClient)
+        response = MagicMock(content=b"json")
+        response.json.return_value = {"data": [{"id": "p.abc"}]}
+        client._am_request = MagicMock(return_value=response)
+        client._am_playlist_track_ids = MagicMock()
+        created = MagicMock()
+        result = client.create_playlist("Jazz", [], "Desc", on_created=created)
+        self.assertEqual(result, (True, "p.abc", 0, []))
+        self.assertEqual(client._am_request.call_args.kwargs["json"],
+                         {"attributes": {"name": "Jazz", "description": "Desc"}})
+        created.assert_called_once_with("p.abc")
+        client._am_playlist_track_ids.assert_not_called()
+
+    async def test_journal_rechecks_late_additions(self):
+        with tempfile.TemporaryDirectory() as folder:
+            journal = JobJournal(Path(folder) / "jobs.sqlite3")
+            service = MagicMock()
+            service.read_playlist_ids = AsyncMock(side_effect=[["a"], ["a", "b"]])
+            service.add_tracks_to_playlist = AsyncMock(return_value=1)
+            runner = TransferRunner(MagicMock(service=service, job_journal=journal))
+            tracks = [Track(key, key, "Art", "", "", "", "Spotify") for key in ("a", "b")]
+            self.assertEqual(await runner.append_remote_tracks("Spotify", "pl", tracks), 1)
+            service.add_tracks_to_playlist.assert_awaited_once_with("Spotify", "pl", tracks[1:])
+
     async def test_review_does_not_block_appending_missing(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

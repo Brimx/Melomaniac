@@ -738,6 +738,7 @@ class TestContextMenuLibraryAndSettingsCoercion(unittest.TestCase):
             open_artist_by_name=lambda a, p: opened.append(("buscar_artist", a, p)),
         )
         fake_ui = SimpleNamespace(
+            page=None,
             _current_module=1,  # Biblioteca
             _entity_view=ev,
             _panel_buscar=buscar,

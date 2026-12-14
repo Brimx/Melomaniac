@@ -543,6 +543,14 @@ class TestDialogsAndConfigAndroid(unittest.TestCase):
         self.assertEqual(btn.style.side[ft.ControlState.DEFAULT].color, "#D94A38")
         self.assertEqual(canvas.shapes[0].paint.color, "#80D94A38")
 
+    def test_back_consumes_contextual_history_above_home(self) -> None:
+        calls = []
+        entity = SimpleNamespace(visible=True, _on_detail_back=lambda: calls.append("entity"))
+        ui = SimpleNamespace(_entity_view=entity, _current_module=4, page=_fake_page())
+        self.assertEqual(handle_mobile_back(ui), "detail")
+        self.assertEqual(calls, ["entity"])
+        self.assertEqual(ui._current_module, 4)
+
     def test_mobile_back_closes_library_and_search_details(self) -> None:
         from ui.mobile.shell import handle_mobile_back
 
