@@ -818,15 +818,18 @@ class TestBlock4PolishB10B3C5I2(unittest.TestCase):
         compact_page = _fake_page(width=390, height=844)
         view = LibraryView(compact_page, fake_state, service=None)
         w_phone = view._card_width()
-        self.assertEqual(w_phone, (390 - 24 - SPACE_3) // 2)
-        self.assertGreater(w_phone, 160)
+        from ui.components.widgets import ui_scale_factor
 
-        # En tablet compacta (600 px) sube a 3 columnas en vez de inflar 2 tarjetas gigantes
+        eff_w = int(390.0 / (ui_scale_factor(page=compact_page) or 1.0))
+        self.assertEqual(w_phone, (eff_w - 28 - SPACE_3 * 2) // 3)
+        self.assertGreaterEqual(w_phone, 120)
+
+        # En tablet compacta (600 px) sube a 4+ columnas en vez de inflar tarjetas gigantes
         tablet_page = _fake_page(width=600, height=960)
         tview = LibraryView(tablet_page, fake_state, service=None)
         w_tablet = tview._card_width()
         self.assertLessEqual(w_tablet, 200)
-        self.assertGreaterEqual(w_tablet, 150)
+        self.assertGreaterEqual(w_tablet, 120)
 
         desktop_page = _fake_page(width=1280, height=800)
         dview = LibraryView(desktop_page, fake_state, service=None)
@@ -898,11 +901,33 @@ class TestBlock4PolishB10B3C5I2(unittest.TestCase):
         self.assertEqual(detail._more_actions_btn.height, 40)
         self.assertTrue(detail._batch_bar.content.wrap)
 
-        # 2) SearchView: detalle de álbum/artista incluye portada y kicker de plataforma
+        # 2) SearchView: detalle de álbum/artista oculta barra de búsqueda, incluye portada y álbumes (B2/B3)
         sv = SearchView(compact_page, app_state=None, library_state=None, player_bar=None)
-        sv._show_detail("Discovery", [], platform="Spotify", cover="https://img/cov.jpg", item_id="alb1")
+        sv._show_detail(
+            "Discovery",
+            [],
+            platform="Spotify",
+            cover="https://img/cov.jpg",
+            item_id="alb1",
+            albums=[{"id": "a2", "name": "Homework", "year": "1997", "img_url": ""}],
+        )
         self.assertEqual(sv._detail_kicker.value, "SPOTIFY")
         self.assertEqual(sv._detail_title.value, "Discovery")
+        self.assertFalse(sv._search_header_panel.visible)
+        self.assertGreaterEqual(len(sv._detail_lv.controls), 3)
+        sv._close_detail()
+        self.assertTrue(sv._search_header_panel.visible)
+
+        # 2b) PlaylistDetailView poda sufijo redundante '· 14 tracks' y expone 'Añadir canciones…'
+        from ui.views.playlist_detail_view import _clean_detail_description
+
+        self.assertEqual(_clean_detail_description("Santiago Montenegro · 14 tracks"), "Santiago Montenegro")
+        self.assertEqual(_clean_detail_description("14 canciones"), "")
+        detail_add = PlaylistDetailView(
+            compact_page, summary, service=None, on_back=lambda: None, on_add_songs=lambda: None, loader=lambda: []
+        )
+        more_lbls = [a.label for a in detail_add._detail_more_actions()]
+        self.assertTrue(any("añadir" in lbl.lower() or "add" in lbl.lower() for lbl in more_lbls))
 
         # 3) build_history_row compacto no usa 3 columnas fijas
         h_compact = build_history_row("/tmp/a.m4a", "Song.m4a", "M4A", 1024, 1700000000.0, on_play=lambda _p: None, compact=True)

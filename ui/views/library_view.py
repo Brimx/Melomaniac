@@ -194,7 +194,8 @@ class LibraryView(ft.Container):
             value=self._search_query,
             hint_text=t("library.search.hint"),
             width=230,
-            height=34,
+            height=40,
+            dense=True,
             prefix_icon=PIcons.MAGNIFYING_GLASS,
             on_change=self._on_search_change,
         )
@@ -217,10 +218,10 @@ class LibraryView(ft.Container):
 
         self._result_count_text = app_text("", size=11, color=TEXT_MUTED, font_family=mono_family("regular"))
         self._sort_btn = _ghost_btn(
-            _sort_label(self._sort_mode),
+            self._filter_menu_label(),
             PIcons.SLIDERS_HORIZONTAL,
-            lambda _e: self._cycle_sort_mode(),
-            height=ACTION_BTN_H,
+            lambda e: self._open_filter_menu(e),
+            height=40,
         )
         if compact:
             self._search_field.width = None
@@ -235,11 +236,12 @@ class LibraryView(ft.Container):
                     ft.Row(
                         controls=[
                             self._local_seg,
-                            *self._filter_chip_btns.values(),
-                            self._result_count_text,
+                            self._import_manifest_btn,
+                            self._add_folder_btn,
                         ],
                         spacing=SPACE_2,
-                        scroll=ft.ScrollMode.AUTO,
+                        run_spacing=SPACE_2,
+                        wrap=True,
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
                     ),
                 ],
@@ -251,10 +253,11 @@ class LibraryView(ft.Container):
                 controls=[
                     self._local_seg,
                     self._search_field,
-                    *self._filter_chip_btns.values(),
+                    self._sort_btn,
                     ft.Container(expand=True),
                     self._result_count_text,
-                    self._sort_btn,
+                    self._import_manifest_btn,
+                    self._add_folder_btn,
                 ],
                 spacing=SPACE_2,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -312,98 +315,24 @@ class LibraryView(ft.Container):
             spacing=SPACE_0,
         )
 
-        if compact:
-            self._status_row: ft.Row | None = ft.Row(
-                controls=[
-                    self._status_text,
-                ],
-                spacing=SPACE_2,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                visible=bool(self._status_text.value),
-            )
-            header_row: ft.Control = ft.Column(
-                controls=[
-                    self._status_row,
-                    ft.Row(
-                        controls=[
-                            self._import_manifest_btn,
-                            self._add_folder_btn,
-                            self._refresh_btn,
-                        ],
-                        spacing=SPACE_2,
-                        run_spacing=SPACE_2,
-                        wrap=True,
-                    ),
-                ],
-                spacing=SPACE_2,
-                tight=True,
-            )
-        else:
-            self._status_row = None
-            header_row = ft.Row(
-                controls=[
-                    ft.Column(
-                        controls=[
-                            kicker(t("library.header.kicker")),
-                            app_text(t("library.header.title"), size=FS_PAGE, color=TEXT_PRIMARY, font_family=FONT_HEADLINE_BOLD),
-                        ],
-                        spacing=SPACE_0,
-                        tight=True,
-                    ),
-                    self._status_text,
-                    ft.Container(expand=True),
-                    self._import_manifest_btn,
-                    self._add_folder_btn,
-                    self._refresh_btn,
-                ],
-                spacing=SPACE_3,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            )
-
-        from ui.components.widgets import seigaiha_decoration
-
-        header_box = ft.Container(
-            bgcolor=BG_PANEL,
-            image=seigaiha_decoration(opacity=0.06),
-            border_radius=RADIUS_SHARP,
-            padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_2),
-            content=header_row,
-        )
-        if compact:
-            from ui.components.widgets import make_scroll_collapse_handler
-
-            self._compact_header_group = ft.Column(
-                controls=[
-                    header_box,
-                    self._platform_row,
-                    self._lib_bar,
-                    self._local_legend,
-                ],
-                spacing=SPACE_2,
-                tight=True,
-            )
-            _on_lib_scroll, self._reset_compact_header = make_scroll_collapse_handler(
-                [self._compact_header_group]
-            )
-            self._grid.on_scroll = _on_lib_scroll
-            body = ft.Column(controls=[
-                self._compact_header_group,
-                self._loading_bar,
-                ft.Container(expand=True, content=self._list_stack),
-            ], spacing=SPACE_2, expand=True)
-        else:
-            self._compact_header_group = None
-            self._reset_compact_header = lambda: None
-            body = ft.Column(controls=[
-                header_box,
+        self._status_row: ft.Row | None = None
+        self._compact_header_group = None
+        self._reset_compact_header = lambda: None
+        self._grid_row.spacing = SPACE_3
+        self._grid_row.run_spacing = SPACE_3
+        body = ft.Column(
+            controls=[
                 self._platform_row,
                 self._lib_bar,
                 self._local_legend,
                 self._loading_bar,
                 ft.Container(expand=True, content=self._list_stack),
-            ], spacing=SPACE_2, expand=True)
+            ],
+            spacing=SPACE_3,
+            expand=True,
+        )
 
-        self.content = ft.Container(content=body, padding=ft.Padding.all(12), expand=True)
+        self.content = ft.Container(content=body, padding=ft.Padding.all(14 if compact else 16), expand=True)
 
     def _platform_count(self, plat: str) -> int:
         if plat == LOCAL_LIBRARY_LABEL:
@@ -428,27 +357,129 @@ class LibraryView(ft.Container):
         if self._detail is None:
             safe_update(self._platform_row)
 
+    def _filter_menu_label(self) -> str:
+        """Etiqueta compacta del botón de filtros y orden (B1)."""
+        base = _sort_label(self._sort_mode)
+        n_flt = len(self._active_filters)
+        return f"{base} · {n_flt}" if n_flt else base
+
+    def _sync_filter_btn_label(self) -> None:
+        from ui.components.widgets import set_button_text
+
+        set_button_text(self._sort_btn, self._filter_menu_label())
+
+    def _set_sort_mode(self, mode: int) -> None:
+        self._sort_mode = int(mode) % 3
+        try:
+            settings_store.set_library_sort(_SORT_MODES[self._sort_mode])
+        except Exception:
+            pass
+        self._sync_filter_btn_label()
+        self._refresh()
+
+    def _open_filter_menu(self, e=None) -> None:
+        """Abre menú unificado de filtros, orden y sincronización manual discreta (B1)."""
+        from ui.components.context_menu import ContextMenuAction, show_context_menu
+
+        is_local = self._platform == LOCAL_LIBRARY_LABEL
+        actions: list[ContextMenuAction] = []
+        for fkey, flbl_key in _FILTER_DEFS:
+            if is_local and fkey == "today":
+                continue
+            active = fkey in self._active_filters
+            actions.append(
+                ContextMenuAction(
+                    t(flbl_key),
+                    icon=PIcons.CHECK_CIRCLE if active else PIcons.CIRCLE,
+                    on_click=lambda k=fkey: (self._toggle_filter(k), self._sync_filter_btn_label()),
+                )
+            )
+        if self._active_filters:
+            actions.append(
+                ContextMenuAction(
+                    t("library.filter_empty.action"),
+                    icon=PIcons.X,
+                    on_click=lambda: (self._clear_filters(), self._sync_filter_btn_label()),
+                )
+            )
+        for idx in range(3):
+            active = self._sort_mode == idx
+            actions.append(
+                ContextMenuAction(
+                    _sort_label(idx),
+                    icon=PIcons.CHECK_CIRCLE if active else PIcons.SLIDERS_HORIZONTAL,
+                    divider_before=(idx == 0),
+                    on_click=lambda m=idx: self._set_sort_mode(m),
+                )
+            )
+        if not is_local:
+            actions.append(
+                ContextMenuAction(
+                    t("library.btn.refresh"),
+                    icon=PIcons.ARROWS_CLOCKWISE,
+                    divider_before=True,
+                    on_click=lambda: self._on_refresh(),
+                )
+            )
+        gx = gy = None
+        if e is not None:
+            pos = getattr(e, "global_position", None)
+            if pos is not None:
+                gx, gy = getattr(pos, "x", None), getattr(pos, "y", None)
+        show_context_menu(self._page_ref, actions, x=gx, y=gy)
+
     def _rebuild_platform_selector(self) -> None:
-        """Pestañas subrayadas compactas solo para plataformas con sesión/caché + Local."""
+        """Pestañas subrayadas: icono+contador en móvil, icono+label+contador en PC (B1)."""
+        from ui.mobile import is_compact
+
+        compact = is_compact(self._page_ref)
         sources = self._visible_sources()
         self._visible_sources_cache = tuple(sources)
         if not self._platform or self._platform not in sources:
             self._platform = sources[0] if sources else LOCAL_LIBRARY_LABEL
         active_key = self._platform
-        items: list[tuple[str, str]] = []
+        controls: list[ft.Control] = []
         for plat in sources:
-            short = _short_label(plat)
+            active = plat == active_key
+            glyph = PLATFORM_ICONS.get(plat, PIcons.FOLDER)
             count = self._platform_count(plat)
-            label = f"{short}  {count}" if count > 0 else short
-            items.append((plat, label))
-        items_key = tuple(items)
-        if self._platform_tabs is None or self._platform_tabs_key != items_key:
-            self._platform_tabs = tab_underline(items, active_key, self._on_platform_select)
-            self._platform_tabs_key = items_key
-        else:
-            self._platform_tabs.set_active(active_key, update=False)
-        tabs = self._platform_tabs
-        controls = list(tabs.controls)
+            row_items: list[ft.Control] = [
+                app_icon(glyph, size=16, color=ACCENT if active else TEXT_MUTED),
+            ]
+            if not compact:
+                row_items.append(
+                    ft.Text(
+                        _short_label(plat),
+                        size=12,
+                        color=TEXT_PRIMARY if active else TEXT_MUTED,
+                        font_family=FONT_HEADLINE if active else FONT_TEXT,
+                    )
+                )
+            if count > 0:
+                row_items.append(
+                    ft.Text(
+                        str(count),
+                        size=FS_META,
+                        color=TEXT_PRIMARY if active else TEXT_MUTED,
+                        font_family=mono_family("medium" if active else "regular"),
+                    )
+                )
+            tab_btn = ft.Container(
+                tooltip=plat,
+                padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_2),
+                border=ft.Border.only(
+                    bottom=ft.BorderSide(2.0 if active else 0.0, ACCENT if active else ft.Colors.TRANSPARENT)
+                ),
+                ink=True,
+                on_click=lambda _e, p=plat: self._on_platform_select(p),
+                content=ft.Row(
+                    controls=row_items,
+                    spacing=SPACE_2 if not compact else SPACE_1,
+                    tight=True,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+            )
+            controls.append(tab_btn)
         missing = [p for p in PLATFORM_ORDER if p not in sources]
         if missing and callable(self._on_open_wizard):
             controls.append(
@@ -469,9 +500,9 @@ class LibraryView(ft.Container):
                 )
             )
         self._platform_row.controls[:] = controls
-        self._platform_row.spacing = tabs.spacing
-        self._platform_row.tight = tabs.tight
-        self._platform_btns = {plat: ctrl for plat, ctrl in zip(sources, tabs.controls)}
+        self._platform_row.spacing = SPACE_3
+        self._platform_row.tight = True
+        self._platform_btns = {plat: ctrl for plat, ctrl in zip(sources, controls[: len(sources)])}
 
     def _on_platform_select(self, plat: str) -> None:
         if plat != self._platform:
@@ -655,12 +686,14 @@ class LibraryView(ft.Container):
             else None
         )
 
+        can_add = (not local) or is_manifest
         self._detail = PlaylistDetailView(
             self._page_ref, summary, self.service, on_back=self._on_back_from_detail,
             app_state=self.app_state,
             library_state=self.library_state,
             loader=loader,
             on_remove=on_remove,
+            on_add_songs=(lambda: self._open_add_songs_dialog(summary)) if can_add else None,
             on_open_downloads=self._on_open_downloads,
             on_open_gestion=self._on_open_gestion,
             player_bar=getattr(self, "player_bar", None),
@@ -691,18 +724,22 @@ class LibraryView(ft.Container):
         )
 
     def _card_width(self) -> int:
-        """Ancho fluido por columnas dinámicas en compacto/tablet (sin hueco ni tarjetas gigantes) y 160 px en PC (B10)."""
+        """Ancho fluido a 3 columnas en móvil (4+ en tablet) y 160 px en PC compensando escala (B1)."""
+        from ui.components.widgets import ui_scale_factor
         from ui.mobile import is_compact
 
         if not is_compact(self._page_ref):
             return 160
         try:
-            page_w = int(getattr(self._page_ref, "width", 0) or 0)
+            page_w = float(getattr(self._page_ref, "width", 0) or 0)
         except Exception:
-            page_w = 0
-        avail = max(300, (page_w if page_w > 0 else 390) - 24)
-        cols = max(2, (avail + SPACE_3) // 172)
-        return max(140, (avail - SPACE_3 * (cols - 1)) // cols)
+            page_w = 0.0
+        raw_w = page_w if page_w > 0 else 390.0
+        scale_f = ui_scale_factor(page=self._page_ref) or 1.0
+        eff_w = raw_w / max(0.5, float(scale_f))
+        avail = max(300, int(eff_w) - 28)
+        cols = 3 if raw_w < 540 else max(4, (avail + SPACE_3) // 160)
+        return max(120, (avail - SPACE_3 * (cols - 1)) // cols)
 
     def _wrap_card(
         self,
@@ -737,6 +774,8 @@ class LibraryView(ft.Container):
         )
         can_add = (not is_local_item) or is_manifest_item
         can_delete = is_local_item or self.app_state is not None
+        from ui.mobile import is_compact as _is_compact_card
+
         card = PlaylistCard(
             summary,
             state=state,
@@ -747,6 +786,7 @@ class LibraryView(ft.Container):
             is_favorite=is_fav,
             subtitle_line2=subtitle_line2,
             card_width=resolved_w,
+            compact_footer=_is_compact_card(self._page_ref),
         )
         overlays: list[ft.Control] = []
 
@@ -1229,8 +1269,7 @@ class LibraryView(ft.Container):
         stored_sort = _sort_mode_from_settings()
         if stored_sort != self._sort_mode:
             self._sort_mode = stored_sort
-            from ui.components.widgets import set_button_text
-            set_button_text(self._sort_btn, _sort_label(self._sort_mode))
+            self._sync_filter_btn_label()
         # rebuild grid for selected platform
         plat = self._platform or (PLATFORM_ORDER[0] if PLATFORM_ORDER else None)
         if not plat:

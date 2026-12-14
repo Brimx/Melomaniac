@@ -78,11 +78,35 @@ from ui.components.context_menu import (
 _INITIAL_ROW_BATCH = 40
 _ROW_CHUNK_SIZE = 40
 
+_DETAIL_PLATFORM_ICONS = {
+    "YouTube Music": PIcons.YOUTUBE_LOGO,
+    "Apple Music": PIcons.APPLE_LOGO,
+    "Spotify": PIcons.SPOTIFY_LOGO,
+    LOCAL_LIBRARY_LABEL: PIcons.FOLDER,
+}
+
+
+def _clean_detail_description(desc: str) -> str:
+    """Elimina sufijos redundantes tipo '· 14 tracks' o '14 canciones' que ya muestra el conteo."""
+    import re
+
+    txt = str(desc or "").strip()
+    if not txt:
+        return ""
+    cleaned = re.sub(
+        r"(?:\s*[·•—-]\s*)?\b\d+\s+(?:tracks?|songs?|canciones?|pistas?)\b",
+        "",
+        txt,
+        flags=re.IGNORECASE,
+    ).strip(" ·•—-")
+    return cleaned
+
 
 class PlaylistDetailView(ft.Container):
     def __init__(self, page: ft.Page, summary: PlaylistSummary, service, on_back: Callable[[], None],
                  app_state=None, library_state=None, loader: Optional[Callable] = None,
                  on_remove: Optional[Callable[[], None]] = None,
+                 on_add_songs: Optional[Callable[[], None]] = None,
                  on_open_downloads: Optional[Callable[[], None]] = None,
                  on_open_gestion: Optional[Callable[[str, list], None]] = None,
                  player_bar=None,
@@ -117,12 +141,14 @@ class PlaylistDetailView(ft.Container):
         self._manifest_base_name: str = ""
         self._search_query: str = ""
 
+        from ui.components.widgets import scaled_height
         from ui.mobile import is_compact
 
         self._compact_view = is_compact(page)
+        self._on_add_songs_cb = on_add_songs
 
-        # header
-        cover_size = 108 if self._compact_view else 140
+        # header (B2: portada +30 %, icono pequeño de plataforma, botones a igual altura)
+        cover_size = 140 if self._compact_view else 180
         cover_url = summary.cover_urls[0] if summary.cover_urls else ""
         cover_box = ft.Container(
             width=cover_size,
@@ -132,11 +158,20 @@ class PlaylistDetailView(ft.Container):
             border=ft.Border.all(1, BORDER_MUTED),
             clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
             alignment=ft.Alignment.CENTER,
-            content=_thumb_content_for(cover_url, box=cover_size, icon_size=32),
+            content=_thumb_content_for(cover_url, box=cover_size, icon_size=38),
         )
-        header_kicker = kicker(str(summary.platform or ""))
+        plat_glyph = _DETAIL_PLATFORM_ICONS.get(str(summary.platform or ""), PIcons.MUSIC_NOTE)
+        header_kicker = ft.Container(
+            tooltip=str(summary.platform or ""),
+            content=app_icon(plat_glyph, size=15, color=TEXT_MUTED),
+        )
         self._title = app_text(summary.name, size=20, color=TEXT_PRIMARY, font_family=FONT_HEADLINE_BOLD)
-        self._desc = app_text(summary.description or "", size=11, color=TEXT_MUTED, font_family=FONT_TEXT, max_lines=3, overflow=ft.TextOverflow.ELLIPSIS) if summary.description else ft.Container()
+        clean_desc = _clean_detail_description(summary.description or "")
+        self._desc = (
+            app_text(clean_desc, size=11, color=TEXT_MUTED, font_family=FONT_TEXT, max_lines=3, overflow=ft.TextOverflow.ELLIPSIS)
+            if clean_desc
+            else ft.Container()
+        )
         count_label = (
             tn("playlist_detail.header.tracks_one", "playlist_detail.header.tracks_other", summary.track_count)
             if summary.track_count is not None
@@ -154,6 +189,9 @@ class PlaylistDetailView(ft.Container):
             font_family=mono_family("light"),
         )
 
+        btn_h = int(scaled_height(40) or 40)
+        self._header_btn_h = btn_h
+
         def _header_icon_btn(
             glyph: str,
             tooltip_txt: str,
@@ -169,8 +207,8 @@ class PlaylistDetailView(ft.Container):
                 hover_color_icon=TEXT_PRIMARY,
                 tooltip=tooltip_txt,
                 on_click=on_click,
-                width=40,
-                height=40,
+                width=btn_h,
+                height=btn_h,
                 bgcolor=BG_PANEL,
                 hover_bgcolor=BG_HOVER,
                 border=ft.Border.all(1, BORDER_MUTED),
@@ -302,9 +340,18 @@ class PlaylistDetailView(ft.Container):
                 )
 
         self._on_remove_cb = on_remove
+        if self._on_add_songs_cb is not None and not self._compact_view:
+            right_actions.insert(
+                0,
+                _header_icon_btn(
+                    PIcons.PLUS,
+                    t("components.playlist_card.action_add_songs"),
+                    lambda _e: self._on_add_songs_cb(),
+                ),
+            )
         self._more_actions_btn = ft.Container(
-            width=40,
-            height=40,
+            width=btn_h,
+            height=btn_h,
             bgcolor=BG_PANEL,
             border=ft.Border.all(1, BORDER_MUTED),
             border_radius=RADIUS_SHARP,
@@ -312,8 +359,8 @@ class PlaylistDetailView(ft.Container):
             content=build_context_menu_button(
                 self._detail_more_actions,
                 tooltip=t("playlist_detail.btn.more_options"),
-                width=38,
-                height=38,
+                width=max(24, btn_h - 2),
+                height=max(24, btn_h - 2),
                 icon_size=18,
                 compact_target=False,
             ),
@@ -348,10 +395,18 @@ class PlaylistDetailView(ft.Container):
         )
         if self._compact_view:
             self._open_btn.visible = False
-        top_kicker_row = ft.Row(
-            controls=[header_kicker, self._open_btn],
-            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        corner_items: list[ft.Control] = [header_kicker]
+        if not self._compact_view and summary.external_url:
+            corner_items.append(self._open_btn)
+        corner_badge = ft.Container(
+            right=0,
+            top=0,
+            content=ft.Row(
+                controls=corner_items,
+                spacing=SPACE_1,
+                tight=True,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
         )
 
         header = ft.Container(
@@ -360,18 +415,31 @@ class PlaylistDetailView(ft.Container):
             border_radius=RADIUS_SM,
             padding=ft.Padding.all(14),
             margin=ft.Margin.only(bottom=SPACE_2),
-            content=ft.Row(
+            content=ft.Stack(
                 controls=[
-                    cover_box,
-                    ft.Column(
-                        controls=[top_kicker_row, self._title, self._count, self._desc, actions_row],
-                        spacing=SPACE_1,
-                        expand=True,
-                        alignment=ft.MainAxisAlignment.CENTER,
+                    ft.Row(
+                        controls=[
+                            cover_box,
+                            ft.Column(
+                                controls=[
+                                    ft.Container(
+                                        padding=ft.Padding.only(right=24),
+                                        content=self._title,
+                                    ),
+                                    self._count,
+                                    self._desc,
+                                    actions_row,
+                                ],
+                                spacing=SPACE_1,
+                                expand=True,
+                                alignment=ft.MainAxisAlignment.CENTER,
+                            ),
+                        ],
+                        spacing=SPACE_4,
+                        vertical_alignment=ft.CrossAxisAlignment.END,
                     ),
+                    corner_badge,
                 ],
-                spacing=SPACE_4,
-                vertical_alignment=ft.CrossAxisAlignment.END,
             ),
         )
 
@@ -595,8 +663,16 @@ class PlaylistDetailView(ft.Container):
             pass
 
     def _detail_more_actions(self) -> list[ContextMenuAction]:
-        """Acciones secundarias agrupadas en ⋮ en modo compacto (B3)."""
+        """Acciones secundarias agrupadas en ⋮ en modo compacto (B2/B3)."""
         actions: list[ContextMenuAction] = []
+        if self._on_add_songs_cb is not None:
+            actions.append(
+                ContextMenuAction(
+                    t("components.playlist_card.action_add_songs"),
+                    icon=PIcons.PLUS,
+                    on_click=self._on_add_songs_cb,
+                )
+            )
         if not self._select_mode_btn.disabled:
             actions.append(
                 ContextMenuAction(

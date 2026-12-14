@@ -99,6 +99,7 @@ class PlaylistCard(ft.Container):
         extra_actions: Optional[Sequence[ContextMenuAction]] = None,
         subtitle_line2: Optional[str] = None,
         card_width: int = 160,
+        compact_footer: bool = False,
     ):
         self.summary = summary
         self._on_tap = on_tap
@@ -195,17 +196,32 @@ class PlaylistCard(ft.Container):
             height=24,
             icon_size=15,
             visible=bool(actions),
+            compact_target=False,
         )
-        footer = ft.Row(
-            controls=[
-                ft.Column(controls=meta_controls, spacing=SPACE_0, tight=True, expand=True),
-                self._menu_btn,
-            ],
-            spacing=SPACE_1,
-            vertical_alignment=ft.CrossAxisAlignment.END,
-        )
-
-        col = ft.Column(controls=[cover_stack, name, footer], spacing=SPACE_2, tight=True)
+        if compact_footer:
+            name.expand = True
+            col = ft.Column(
+                controls=[
+                    cover_stack,
+                    ft.Row(
+                        controls=[name, self._menu_btn],
+                        spacing=SPACE_1,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                ],
+                spacing=SPACE_1,
+                tight=True,
+            )
+        else:
+            footer = ft.Row(
+                controls=[
+                    ft.Column(controls=meta_controls, spacing=SPACE_0, tight=True, expand=True),
+                    self._menu_btn,
+                ],
+                spacing=SPACE_1,
+                vertical_alignment=ft.CrossAxisAlignment.END,
+            )
+            col = ft.Column(controls=[cover_stack, name, footer], spacing=SPACE_2, tight=True)
         content = wrap_with_context_menu(
             col,
             self.context_actions,

@@ -166,11 +166,11 @@ class SearchView(ft.Container):
             ),
         )
 
-        # Detalle de álbum / artista (cabecera visual con portada, plataforma y conteo)
+        # Detalle unificado de álbum / artista (B2 + B3: portada +30 %, icono plataforma, botones como Playlist)
         from ui.mobile import is_compact as _is_compact_search
 
         _compact_search = _is_compact_search(page)
-        self._detail_cover_size = 84 if _compact_search else 104
+        self._detail_cover_size = 140 if _compact_search else 180
         self._detail_cover_box = ft.Container(
             width=self._detail_cover_size,
             height=self._detail_cover_size,
@@ -179,17 +179,38 @@ class SearchView(ft.Container):
             border=ft.Border.all(1, BORDER_MUTED),
             clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
             alignment=ft.Alignment.CENTER,
-            content=_search_thumb("", box=self._detail_cover_size, icon_size=28),
+            content=_search_thumb("", box=self._detail_cover_size, icon_size=38),
         )
         self._detail_kicker = kicker("")
+        self._detail_platform_icon = app_icon(PIcons.MUSIC_NOTE, size=15, color=TEXT_MUTED)
+        self._detail_platform_badge = ft.Container(
+            tooltip="",
+            content=self._detail_platform_icon,
+        )
         self._detail_title = ft.Text(
             "",
-            size=16 if _compact_search else 18,
+            size=18 if _compact_search else 20,
             color=TEXT_PRIMARY,
             font_family=FONT_HEADLINE_BOLD,
             max_lines=2,
             overflow=ft.TextOverflow.ELLIPSIS,
         )
+        self._detail_artist_txt = app_text(
+            "",
+            size=12,
+            color=ACCENT,
+            font_family=FONT_HEADLINE,
+            max_lines=1,
+            overflow=ft.TextOverflow.ELLIPSIS,
+        )
+        self._detail_artist_btn = ft.Container(
+            visible=False,
+            ink=True,
+            on_click=self._on_detail_artist_click,
+            content=self._detail_artist_txt,
+        )
+        self._detail_artist_external_url: str = ""
+        self._detail_is_artist: bool = False
         self._detail_count = app_text(
             "",
             size=FS_META,
@@ -197,85 +218,108 @@ class SearchView(ft.Container):
             font_family=mono_family("light"),
         )
         self._detail_lv = ft.ListView(cache_extent=ITEM_H * 8, expand=True, spacing=0)
+
+        detail_btn_h = int(scaled_height(40) or 40)
+
+        def _detail_icon_btn(glyph: str, tip: str, on_click) -> ft.Container:
+            return app_icon_button(
+                glyph,
+                size=18,
+                icon_color=TEXT_MUTED,
+                hover_color_icon=TEXT_PRIMARY,
+                tooltip=tip,
+                on_click=on_click,
+                width=detail_btn_h,
+                height=detail_btn_h,
+                bgcolor=BG_PANEL,
+                hover_bgcolor=BG_INSET,
+                border=ft.Border.all(1, BORDER_MUTED),
+                border_radius=RADIUS_SHARP,
+            )
+
+        self._detail_more_btn = ft.Container(
+            width=detail_btn_h,
+            height=detail_btn_h,
+            bgcolor=BG_PANEL,
+            border=ft.Border.all(1, BORDER_MUTED),
+            border_radius=RADIUS_SHARP,
+            alignment=ft.Alignment.CENTER,
+            content=build_context_menu_button(
+                self._detail_more_actions,
+                tooltip=t("playlist_detail.btn.more_options"),
+                width=max(24, detail_btn_h - 2),
+                height=max(24, detail_btn_h - 2),
+                icon_size=18,
+                compact_target=False,
+            ),
+        )
         detail_actions_row = ft.Row(
             controls=[
                 _primary_btn(
-                    t("search.detail.play_all"),
+                    t("playlist_detail.btn.play"),
                     PIcons.PLAY,
                     lambda _e: self._play_detail_all(),
-                    height=ACTION_BTN_H,
+                    height=40,
                 ),
-                _ghost_btn(
-                    t("search.detail.save_to_library"),
-                    PIcons.BOOKS,
-                    lambda _e: self._save_detail_to_library(),
-                    height=ACTION_BTN_H,
+                _detail_icon_btn(
+                    PIcons.SHUFFLE,
+                    t("playlist_detail.btn.shuffle"),
+                    lambda _e: self._play_detail_shuffle(),
                 ),
-                _ghost_btn(
-                    t("search.detail.add_to_playlist"),
-                    PIcons.PLAYLIST,
-                    lambda _e: self._open_add_dialog(list(self._detail_tracks)),
-                    height=ACTION_BTN_H,
-                ),
-                _ghost_btn(
-                    t("search.detail.download"),
+                _detail_icon_btn(
                     PIcons.DOWNLOAD_SIMPLE,
+                    t("search.detail.download"),
                     lambda _e: self._download_tracks(
                         list(self._detail_tracks),
                         self._detail_title_str,
                         self._detail_platform,
                     ),
-                    height=ACTION_BTN_H,
                 ),
-                _ghost_btn(
-                    t("search.detail.load_in_gestion"),
-                    PIcons.ARROWS_LEFT_RIGHT,
-                    lambda _e: self._send_to_gestion(
-                        list(self._detail_tracks),
-                        self._detail_title_str,
-                        self._detail_platform,
-                    ),
-                    height=ACTION_BTN_H,
-                ),
+                self._detail_more_btn,
             ],
             spacing=SPACE_2,
-            run_spacing=SPACE_2,
-            wrap=True,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            wrap=_compact_search,
         )
         detail_header_card = ft.Container(
             bgcolor=BG_SURFACE,
             border=ft.Border.all(1, BORDER_MUTED),
             border_radius=RADIUS_SM,
-            padding=ft.Padding.all(SPACE_3),
-            content=ft.Row(
+            padding=ft.Padding.all(14),
+            content=ft.Stack(
                 controls=[
-                    self._detail_cover_box,
-                    ft.Column(
+                    ft.Row(
                         controls=[
-                            self._detail_kicker,
-                            self._detail_title,
-                            self._detail_count,
+                            self._detail_cover_box,
+                            ft.Column(
+                                controls=[
+                                    ft.Container(
+                                        padding=ft.Padding.only(right=24),
+                                        content=self._detail_title,
+                                    ),
+                                    self._detail_artist_btn,
+                                    self._detail_count,
+                                    detail_actions_row,
+                                ],
+                                spacing=SPACE_1,
+                                expand=True,
+                                alignment=ft.MainAxisAlignment.CENTER,
+                            ),
                         ],
-                        spacing=SPACE_1,
-                        expand=True,
-                        tight=True,
+                        spacing=SPACE_3,
+                        vertical_alignment=ft.CrossAxisAlignment.END,
+                    ),
+                    ft.Container(
+                        right=0,
+                        top=0,
+                        content=self._detail_platform_badge,
                     ),
                 ],
-                spacing=SPACE_3,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
         )
         self._detail_header_block = ft.Container(
             margin=ft.Margin.only(bottom=SPACE_2),
-            content=ft.Column(
-                controls=[
-                    detail_header_card,
-                    detail_actions_row,
-                    ft.Divider(height=1, color=BORDER_MUTED),
-                ],
-                spacing=SPACE_2,
-                tight=True,
-            ),
+            content=detail_header_card,
         )
         self._detail_box = ft.Container(
             expand=True,
@@ -323,8 +367,6 @@ class SearchView(ft.Container):
             # Móvil: selector de plataforma como botón-icono (menú anclado al
             # toque, como el «⋮» de las filas), mismo alto escalado que las
             # tabs; el desplegable de texto no cabe.
-            from ui.components.context_menu import ContextMenuAction, build_context_menu_button
-
             _platform_menu_btn = build_context_menu_button(
                 lambda: [
                     ContextMenuAction(
@@ -382,7 +424,7 @@ class SearchView(ft.Container):
                 ),
             ]
         else:
-            from ui.components.context_menu import ContextMenuAction, show_context_menu
+            from ui.components.context_menu import show_context_menu
 
             self._platform_icon = app_icon(
                 _PLATFORM_ICONS.get(self._platform, PIcons.MUSIC_NOTE),
@@ -479,6 +521,8 @@ class SearchView(ft.Container):
             padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_2),
             content=ft.Column(controls=controls_header, spacing=SPACE_2, tight=True),
         )
+        self._search_header_panel = header_panel
+        self._search_header_div = ft.Divider(height=1, color=BORDER_MUTED)
 
         self.content = ft.Container(
             expand=True,
@@ -488,8 +532,8 @@ class SearchView(ft.Container):
             ),
             content=ft.Column(
                 controls=[
-                    header_panel,
-                    ft.Divider(height=1, color=BORDER_MUTED),
+                    self._search_header_panel,
+                    self._search_header_div,
                     ft.Stack(
                         controls=[self._results_stack, self._detail_box],
                         expand=True,
@@ -587,6 +631,10 @@ class SearchView(ft.Container):
     def _close_detail(self) -> None:
         self._detail_box.visible = False
         self._results_stack.visible = True
+        if getattr(self, "_search_header_panel", None) is not None:
+            self._search_header_panel.visible = True
+        if getattr(self, "_search_header_div", None) is not None:
+            self._search_header_div.visible = True
         safe_update(self)
 
     async def _run_search(self) -> None:
@@ -817,6 +865,25 @@ class SearchView(ft.Container):
                     on_click=lambda: self._send_to_gestion([tr], tr.name, platform),
                 ),
             ])
+            if tr.artist:
+                items.append(
+                    ContextMenuAction(
+                        t("search.btn.view_artist"),
+                        icon=PIcons.MUSIC_NOTES,
+                        on_click=lambda a=tr.artist, p=platform: spawn_task(self._open_artist_by_name(p, a)),
+                        divider_before=True,
+                    )
+                )
+            if tr.album:
+                items.append(
+                    ContextMenuAction(
+                        t("search.btn.view_album"),
+                        icon=PIcons.DISC,
+                        on_click=lambda alb=tr.album, a=tr.artist, p=platform: spawn_task(
+                            self._open_album_by_name(p, alb, a)
+                        ),
+                    )
+                )
             return items
 
         add_btn = app_icon_button(
@@ -878,19 +945,286 @@ class SearchView(ft.Container):
 
     async def _open_artist(self, platform: str, artist_id: str, fallback_name: str, cover: str) -> None:
         service = getattr(self.app_state, "service", None)
-        fn = getattr(service, "fetch_artist_top_tracks", None) if service is not None else None
-        if not callable(fn):
+        overview_fn = getattr(service, "fetch_artist_overview", None) if service is not None else None
+        legacy_fn = getattr(service, "fetch_artist_top_tracks", None) if service is not None else None
+        if not callable(overview_fn) and not callable(legacy_fn):
             notify(self._page_ref, t("search.notify.artist_unavailable"), kind="error")
             return
         self._set_status(t("search.status.loading_artist", name=fallback_name))
         safe_update(self._status_txt)
         try:
-            meta, tracks = await fn(platform, artist_id)
+            if callable(overview_fn):
+                data = await overview_fn(platform, artist_id)
+                art_meta = (data or {}).get("artist") or {}
+                title = str(art_meta.get("name") or fallback_name or t("search.detail.artist_fallback"))
+                art_cover = str(art_meta.get("img_url") or cover or "")
+                tracks = list((data or {}).get("top_tracks") or ())
+                albums = list((data or {}).get("albums") or ())
+                self._detail_artist_external_url = str(art_meta.get("external_url") or "").strip()
+                self._show_detail(
+                    title,
+                    tracks,
+                    platform=platform,
+                    cover=art_cover,
+                    item_id=artist_id,
+                    albums=albums,
+                    is_artist=True,
+                    artist_subtitle=str(art_meta.get("subtitle") or art_meta.get("description") or "").strip(),
+                )
+            else:
+                meta, tracks = await legacy_fn(platform, artist_id)
+                title = getattr(meta, "name", "") or fallback_name or t("search.detail.artist_fallback")
+                self._show_detail(
+                    title, list(tracks or ()), platform=platform, cover=cover, item_id=artist_id, is_artist=True
+                )
         except Exception as exc:  # noqa: BLE001
             notify(self._page_ref, t("search.notify.artist_load_error", error=exc), kind="error")
             return
-        title = getattr(meta, "name", "") or fallback_name or t("search.detail.artist_fallback")
-        self._show_detail(title, list(tracks or ()), platform=platform, cover=cover, item_id=artist_id)
+
+    def _detail_more_actions(self) -> list[ContextMenuAction]:
+        return [
+            ContextMenuAction(
+                t("search.detail.save_to_library"),
+                icon=PIcons.BOOKS,
+                on_click=self._save_detail_to_library,
+            ),
+            ContextMenuAction(
+                t("search.detail.add_to_playlist"),
+                icon=PIcons.PLAYLIST,
+                on_click=lambda: self._open_add_dialog(list(self._detail_tracks)),
+            ),
+            ContextMenuAction(
+                t("search.detail.load_in_gestion"),
+                icon=PIcons.ARROWS_LEFT_RIGHT,
+                on_click=lambda: self._send_to_gestion(
+                    list(self._detail_tracks),
+                    self._detail_title_str,
+                    self._detail_platform,
+                ),
+            ),
+        ]
+
+    def _play_detail_shuffle(self) -> None:
+        import random
+
+        pb = self.player_bar
+        if pb is None or not self._detail_tracks:
+            return
+        tracks = list(self._detail_tracks)
+        random.shuffle(tracks)
+        if hasattr(pb, "play_tracks"):
+            n = pb.play_tracks(tracks, start_index=0, include_remote=True)
+            if n:
+                notify(self._page_ref, tn("search.notify.playing_one", "search.notify.playing_other", n))
+
+    def _on_detail_artist_click(self, _e=None) -> None:
+        """Al tocar el nombre del artista en un álbum, abre su perfil (B2)."""
+        name = (self._detail_artist_name or "").strip()
+        plat = self._detail_platform or self._platform
+        if name:
+            spawn_task(self._open_artist_by_name(plat, name))
+
+    async def _open_artist_by_name(self, platform: str, artist_name: str) -> None:
+        service = getattr(self.app_state, "service", None)
+        search_fn = getattr(service, "search_catalog", None) if service is not None else None
+        if not callable(search_fn):
+            return
+        try:
+            items = await search_fn(platform, artist_name, "artists", limit=5)
+        except Exception:
+            return
+        if not items:
+            return
+        first = items[0]
+        aid = str(first.get("id") or "")
+        aname = str(first.get("name") or artist_name)
+        acov = str(first.get("img_url") or "")
+        if aid:
+            await self._open_artist(platform, aid, aname, acov)
+
+    def _artist_more_actions(self) -> list[ContextMenuAction]:
+        """Acciones propias del perfil de artista (radio, abrir en plataforma, ver todas)."""
+        from ui.components.widgets import open_external
+
+        actions: list[ContextMenuAction] = []
+        if self.player_bar is not None and self._detail_tracks and hasattr(self.player_bar, "start_radio"):
+            actions.append(
+                ContextMenuAction(
+                    t("player.radio.start"),
+                    icon=PIcons.BROADCAST,
+                    on_click=lambda: self.player_bar.start_radio(self._detail_tracks[0]),
+                )
+            )
+        if self._detail_title_str:
+            actions.append(
+                ContextMenuAction(
+                    t("search.tab.songs"),
+                    icon=PIcons.MAGNIFYING_GLASS,
+                    on_click=lambda: self._search_artist_section(self._detail_title_str, "songs"),
+                )
+            )
+            actions.append(
+                ContextMenuAction(
+                    t("search.tab.albums"),
+                    icon=PIcons.DISC,
+                    on_click=lambda: self._search_artist_section(self._detail_title_str, "albums"),
+                )
+            )
+        if self._detail_artist_external_url:
+            actions.append(
+                ContextMenuAction(
+                    t("playlist_detail.menu.open_origin"),
+                    icon=PIcons.ARROW_SQUARE_OUT,
+                    on_click=lambda url=self._detail_artist_external_url: open_external(self._page_ref, url),
+                    divider_before=bool(actions),
+                )
+            )
+        return actions
+
+    def _search_artist_section(self, artist_name: str, kind: str) -> None:
+        """Abre Buscar filtrado en 'songs' o 'albums' para ver todo el catálogo del artista."""
+        self._close_detail()
+        self._kind = kind
+        if hasattr(self, "_tabs") and hasattr(self._tabs, "set_value"):
+            try:
+                self._tabs.set_value(kind)
+            except Exception:
+                pass
+        self._search_field.value = artist_name
+        safe_update(self._search_field)
+        self._trigger_search()
+
+    async def _open_album_by_name(self, platform: str, album_name: str, artist_name: str = "") -> None:
+        service = getattr(self.app_state, "service", None)
+        search_fn = getattr(service, "search_catalog", None) if service is not None else None
+        if not callable(search_fn):
+            return
+        q = f"{album_name} {artist_name}".strip()
+        try:
+            items = await search_fn(platform, q, "albums", limit=5)
+        except Exception:
+            return
+        if not items:
+            return
+        first = items[0]
+        aid = str(first.get("id") or "")
+        aname = str(first.get("name") or album_name)
+        acov = str(first.get("img_url") or "")
+        if aid:
+            await self._open_album(platform, aid, aname, acov)
+
+    def _build_artist_hero(self, name: str, cover: str, platform: str, subtitle: str) -> ft.Container:
+        """Cabecera de artista coherente con el estilo afilado Neo-Ukiyo de Melomaniac (B3)."""
+        plat_glyph = _PLATFORM_ICONS.get(platform, PIcons.MUSIC_NOTE)
+        btn_h = int(scaled_height(40) or 40)
+        cover_sz = 136
+        avatar = ft.Container(
+            width=cover_sz,
+            height=cover_sz,
+            border_radius=RADIUS_SM,
+            bgcolor=SKELETON_DARK,
+            border=ft.Border.all(1, BORDER_MUTED),
+            clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+            alignment=ft.Alignment.CENTER,
+            content=_search_thumb(cover, box=cover_sz, icon_size=40),
+        )
+        controls_col: list[ft.Control] = [
+            avatar,
+            ft.Text(
+                name,
+                size=22,
+                color=TEXT_PRIMARY,
+                font_family=FONT_HEADLINE_BOLD,
+                text_align=ft.TextAlign.CENTER,
+                max_lines=2,
+                overflow=ft.TextOverflow.ELLIPSIS,
+            ),
+        ]
+        if subtitle:
+            controls_col.append(
+                app_text(
+                    subtitle,
+                    size=FS_META,
+                    color=TEXT_MUTED,
+                    font_family=FONT_TEXT,
+                    max_lines=2,
+                    overflow=ft.TextOverflow.ELLIPSIS,
+                    text_align=ft.TextAlign.CENTER,
+                )
+            )
+        artist_actions = self._artist_more_actions()
+        action_btns: list[ft.Control] = [
+            _primary_btn(
+                t("playlist_detail.btn.play"),
+                PIcons.PLAY,
+                lambda _e: self._play_detail_all(),
+                height=40,
+            ),
+            app_icon_button(
+                PIcons.SHUFFLE,
+                size=18,
+                icon_color=TEXT_MUTED,
+                hover_color_icon=TEXT_PRIMARY,
+                tooltip=t("playlist_detail.btn.shuffle"),
+                on_click=lambda _e: self._play_detail_shuffle(),
+                width=btn_h,
+                height=btn_h,
+                bgcolor=BG_PANEL,
+                hover_bgcolor=BG_INSET,
+                border=ft.Border.all(1, BORDER_MUTED),
+                border_radius=RADIUS_SHARP,
+            ),
+        ]
+        if artist_actions:
+            action_btns.append(
+                ft.Container(
+                    width=btn_h,
+                    height=btn_h,
+                    bgcolor=BG_PANEL,
+                    border=ft.Border.all(1, BORDER_MUTED),
+                    border_radius=RADIUS_SHARP,
+                    alignment=ft.Alignment.CENTER,
+                    content=build_context_menu_button(
+                        self._artist_more_actions,
+                        tooltip=t("playlist_detail.btn.more_options"),
+                        width=max(24, btn_h - 2),
+                        height=max(24, btn_h - 2),
+                        icon_size=18,
+                        compact_target=False,
+                    ),
+                )
+            )
+        controls_col.append(
+            ft.Row(
+                controls=action_btns,
+                spacing=SPACE_2,
+                alignment=ft.MainAxisAlignment.CENTER,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            )
+        )
+        return ft.Container(
+            bgcolor=BG_SURFACE,
+            border=ft.Border.all(1, BORDER_MUTED),
+            border_radius=RADIUS_SM,
+            padding=ft.Padding.symmetric(horizontal=SPACE_4, vertical=SPACE_4),
+            margin=ft.Margin.only(bottom=SPACE_2),
+            content=ft.Stack(
+                controls=[
+                    ft.Column(
+                        controls=controls_col,
+                        spacing=SPACE_2,
+                        horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                        tight=True,
+                    ),
+                    ft.Container(
+                        right=0,
+                        top=0,
+                        tooltip=platform,
+                        content=app_icon(plat_glyph, size=15, color=TEXT_MUTED),
+                    ),
+                ],
+            ),
+        )
 
     def _show_detail(
         self,
@@ -900,6 +1234,9 @@ class SearchView(ft.Container):
         platform: str,
         cover: str = "",
         item_id: str = "",
+        albums: list[dict] | None = None,
+        is_artist: bool = False,
+        artist_subtitle: str = "",
     ) -> None:
         self._detail_tracks = list(tracks)
         self._detail_title_str = title
@@ -907,22 +1244,111 @@ class SearchView(ft.Container):
         self._detail_cover = cover
         self._detail_id = item_id
         self._detail_kicker.value = str(platform or "").upper()
+        self._detail_platform_icon.value = _PLATFORM_ICONS.get(platform, PIcons.MUSIC_NOTE)
+        self._detail_platform_badge.tooltip = str(platform or "")
         self._detail_title.value = title
         self._detail_count.value = tn(
             "playlist_detail.header.tracks_one",
             "playlist_detail.header.tracks_other",
             len(tracks),
         )
+        inferred_artist = (
+            ""
+            if is_artist
+            else next((str(getattr(tr, "artist", "") or "").strip() for tr in tracks if getattr(tr, "artist", "")), "")
+        )
+        self._detail_artist_name = inferred_artist
+        self._detail_artist_txt.value = inferred_artist
+        self._detail_artist_btn.visible = bool(inferred_artist)
         cov_src = cover or next((getattr(tr, "img_url", "") for tr in tracks if getattr(tr, "img_url", "")), "")
-        self._detail_cover_box.content = _search_thumb(cov_src, box=self._detail_cover_size, icon_size=28)
-        self._detail_lv.controls = [
-            self._detail_header_block,
-            *[
-                self._build_song_result_row(tr, platform=platform, collection_index=index)
-                for index, tr in enumerate(tracks)
-            ],
-        ]
+        self._detail_cover_box.content = _search_thumb(cov_src, box=self._detail_cover_size, icon_size=38)
+
+        self._detail_is_artist = bool(is_artist)
+        header_ctrl: ft.Control = (
+            self._build_artist_hero(title, cov_src, platform, artist_subtitle)
+            if is_artist
+            else self._detail_header_block
+        )
+        rows: list[ft.Control] = [header_ctrl]
+        if is_artist and tracks:
+            rows.append(
+                ft.Container(
+                    padding=ft.Padding.symmetric(horizontal=SPACE_2, vertical=SPACE_2),
+                    ink=True,
+                    on_click=lambda _e, nm=title: self._search_artist_section(nm, "songs"),
+                    content=ft.Row(
+                        controls=[
+                            kicker(f"{t('search.tab.songs')} ({len(tracks)})"),
+                            ft.Container(expand=True),
+                            app_icon(PIcons.CARET_RIGHT, size=14, color=TEXT_MUTED),
+                        ],
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                )
+            )
+        rows.extend(
+            self._build_song_result_row(tr, platform=platform, collection_index=index)
+            for index, tr in enumerate(tracks)
+        )
+        if albums:
+            from core.library_models import PlaylistSummary
+            from ui.components.playlist_card import PlaylistCard
+
+            rows.append(
+                ft.Container(
+                    padding=ft.Padding.only(left=SPACE_2, right=SPACE_2, top=SPACE_3, bottom=SPACE_2),
+                    ink=True,
+                    on_click=lambda _e, nm=title: self._search_artist_section(nm, "albums"),
+                    content=ft.Row(
+                        controls=[
+                            kicker(f"{t('search.tab.albums')} ({len(albums)})"),
+                            ft.Container(expand=True),
+                            app_icon(PIcons.CARET_RIGHT, size=14, color=TEXT_MUTED),
+                        ],
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                )
+            )
+            album_cards: list[ft.Control] = []
+            for alb in albums:
+                aid = str(alb.get("id") or "")
+                aname = str(alb.get("name") or "")
+                asub = str(alb.get("year") or alb.get("subtitle") or "")
+                acov = str(alb.get("img_url") or "")
+                alb_summary = PlaylistSummary(
+                    platform=platform,
+                    id=aid,
+                    name=aname,
+                    cover_urls=[acov] if acov else [],
+                    track_count=None,
+                )
+                album_cards.append(
+                    PlaylistCard(
+                        alb_summary,
+                        on_tap=lambda _s, xid=aid, xname=aname, xcov=acov, xp=platform: spawn_task(
+                            self._open_album(xp, xid, xname, xcov)
+                        ),
+                        subtitle_line2=asub,
+                        card_width=142,
+                        compact_footer=False,
+                    )
+                )
+            rows.append(
+                ft.Container(
+                    padding=ft.Padding.only(bottom=SPACE_3),
+                    content=ft.Row(
+                        controls=album_cards,
+                        spacing=SPACE_3,
+                        scroll=ft.ScrollMode.AUTO,
+                    ),
+                )
+            )
+        self._detail_lv.controls = rows
         self._results_stack.visible = False
+        if getattr(self, "_search_header_panel", None) is not None:
+            self._search_header_panel.visible = False
+        if getattr(self, "_search_header_div", None) is not None:
+            self._search_header_div.visible = False
         self._detail_box.visible = True
         safe_update(self)
 
