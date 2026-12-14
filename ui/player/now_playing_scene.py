@@ -305,6 +305,12 @@ class NowPlayingScene(ft.Container):
             max_lines=1,
             overflow=ft.TextOverflow.ELLIPSIS,
         )
+        self._artist_tap = ft.Container(
+            content=self._artist_txt,
+            ink=True,
+            border_radius=RADIUS_SHARP,
+            on_click=self._on_artist_line_click,
+        )
         self._tech_info_txt = app_text(
             "",
             size=10,
@@ -467,7 +473,7 @@ class NowPlayingScene(ft.Container):
         meta_and_actions = ft.Row(
             controls=[
                 ft.Column(
-                    controls=[self._title_line, self._artist_txt, self._tech_info_txt],
+                    controls=[self._title_line, self._artist_tap, self._tech_info_txt],
                     spacing=SPACE_1,
                     tight=True,
                     expand=True,
@@ -641,6 +647,20 @@ class NowPlayingScene(ft.Container):
             color=TEXT_MUTED,
             font_family=FONT_TEXT,
         )
+        ap_init = bool(getattr(player_bar, "autoplay", False))
+        self._queue_autoplay_btn = app_icon_button(
+            glyph="∞",
+            size=16,
+            icon_color=ACCENT if ap_init else TEXT_MUTED,
+            tooltip=t("player.radio.on" if ap_init else "player.radio.off"),
+            on_click=lambda _e: getattr(self.player_bar, "toggle_autoplay", lambda: None)(),
+            width=30,
+            height=30,
+            bgcolor=BG_SURFACE,
+            border=ft.Border.all(1, ACCENT if ap_init else BORDER_MUTED),
+            border_radius=RADIUS_SHARP,
+        )
+        self._queue_autoplay_btn.icon_text.font_family = FONT_TEXT
         self._queue_list = ft.ReorderableListView(
             item_extent=QUEUE_ROW_H,
             build_controls_on_demand=True,
@@ -662,8 +682,13 @@ class NowPlayingScene(ft.Container):
         self._cola_view = ft.Column(
             controls=[
                 ft.Row(
-                    controls=[section_label(t("player.queue.section_queue")), self._queue_count_txt],
-                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                    controls=[
+                        section_label(t("player.queue.section_queue")),
+                        ft.Container(expand=True),
+                        self._queue_count_txt,
+                        self._queue_autoplay_btn,
+                    ],
+                    spacing=SPACE_2,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
                 ft.Stack(
@@ -1803,9 +1828,16 @@ class NowPlayingScene(ft.Container):
         cur: PlayableTrack | None = q.current
         cur_pos = int(getattr(q, "pos", -1))
 
+        ap_on = bool(getattr(self.player_bar, "autoplay", False))
+        if hasattr(self, "_queue_autoplay_btn"):
+            self._queue_autoplay_btn.icon_text.color = ACCENT if ap_on else TEXT_MUTED
+            self._queue_autoplay_btn.icon_text.font_family = FONT_TEXT
+            self._queue_autoplay_btn.border = ft.Border.all(1, ACCENT if ap_on else BORDER_MUTED)
+            self._queue_autoplay_btn.tooltip = t("player.radio.on" if ap_on else "player.radio.off")
         queue_sig = (
             tuple((id(pt), pt.path, pt.track.id) for pt in items),
             id(cur) if cur is not None else None,
+            ap_on,
         )
         if not self._queue_dirty and queue_sig == self._last_queue_sig:
             return
@@ -2346,6 +2378,50 @@ class NowPlayingScene(ft.Container):
 
         self.player_bar._spawn_ui_task(_show())
 
+    def _on_artist_line_click(self, e=None) -> None:
+        """Al tocar artista/álbum en Reproduciendo, ofrece ir a artista o álbum (D1)."""
+        from ui.components.context_menu import ContextMenuAction, show_context_menu
+
+        cur = getattr(getattr(self.player_bar, "queue", None), "current", None)
+        tr = getattr(cur, "track", None) if cur is not None else None
+        if tr is None or self._page_ref is None:
+            return
+        artist_name = str(getattr(tr, "artist", "") or "").strip()
+        album_name = str(getattr(tr, "album", "") or "").strip()
+        plat = str(getattr(tr, "platform", "") or "")
+        on_art = getattr(self.player_bar, "_on_view_artist", None)
+        on_alb = getattr(self.player_bar, "_on_view_album", None)
+        actions: list[ContextMenuAction] = []
+        if artist_name and callable(on_art):
+            actions.append(
+                ContextMenuAction(
+                    t("search.btn.view_artist"),
+                    icon=PIcons.MUSIC_NOTES,
+                    on_click=lambda a=artist_name, p=plat, fn=on_art: fn(a, p),
+                )
+            )
+        if album_name and callable(on_alb):
+            actions.append(
+                ContextMenuAction(
+                    t("search.btn.view_album"),
+                    icon=PIcons.DISC,
+                    on_click=lambda alb=album_name, a=artist_name, p=plat, fn=on_alb: fn(alb, a, p),
+                )
+            )
+        if not actions:
+            return
+        if len(actions) == 1 and actions[0].on_click is not None:
+            actions[0].on_click()
+            return
+        pos = getattr(e, "global_position", None) if e is not None else None
+        show_context_menu(
+            self._page_ref,
+            actions,
+            x=getattr(pos, "x", None),
+            y=getattr(pos, "y", None),
+            title=artist_name or album_name,
+        )
+
     def _on_more_options_click(self, _e=None) -> None:
         from ui.components.widgets import haptic
 
@@ -2387,6 +2463,23 @@ class NowPlayingScene(ft.Container):
             _opt(PIcons.BROADCAST, t("player.radio.start"), lambda: self.player_bar.start_radio(tr)),
             _opt(PIcons.SPARKLE, t("player.radio.similar"), lambda: self._show_similar_tracks(cur)),
         ]
+        tr_artist = str(getattr(tr, "artist", "") or "").strip()
+        tr_album = str(getattr(tr, "album", "") or "").strip()
+        tr_plat = str(getattr(tr, "platform", "") or "")
+        on_art = getattr(self.player_bar, "_on_view_artist", None)
+        on_alb = getattr(self.player_bar, "_on_view_album", None)
+        if tr_artist and callable(on_art):
+            opts.append(_opt(
+                PIcons.MUSIC_NOTES,
+                t("search.btn.view_artist"),
+                lambda a=tr_artist, p=tr_plat, fn=on_art: fn(a, p),
+            ))
+        if tr_album and callable(on_alb):
+            opts.append(_opt(
+                PIcons.DISC,
+                t("search.btn.view_album"),
+                lambda alb=tr_album, a=tr_artist, p=tr_plat, fn=on_alb: fn(alb, a, p),
+            ))
         from ui.mobile import is_compact
 
         if is_compact(self._page_ref):

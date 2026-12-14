@@ -805,6 +805,23 @@ class PlaylistManagerUI:
         )
         search.visible = False
         self._panel_buscar = search
+        # Vista flotante contextual de Artista/Álbum: se muestra sobre el módulo
+        # activo sin mover la selección del rail/barra inferior.
+        entity_view = SearchView(
+            self.page,
+            self.state,
+            library_state=getattr(self, "library_state", None),
+            player_bar=getattr(self, "player_bar", None),
+            on_load_in_gestion=_load_in_gestion,
+            on_open_downloads=lambda: self._select_module(2) if hasattr(self, "_select_module") else None,
+            on_close_overlay=self._close_entity_overlay,
+        )
+        entity_view.visible = False
+        self._entity_view = entity_view
+        pb = getattr(self, "player_bar", None)
+        if pb is not None:
+            pb._on_view_artist = self._navigate_to_artist
+            pb._on_view_album = self._navigate_to_album
         if len(panels) > SEARCH_MODULE_IDX:
             panels[SEARCH_MODULE_IDX] = search
             if len(stack.controls) > SEARCH_MODULE_IDX:
@@ -813,6 +830,52 @@ class PlaylistManagerUI:
             panels.append(search)
             if search not in stack.controls:
                 stack.controls.append(search)
+        if entity_view not in stack.controls:
+            stack.controls.append(entity_view)
+
+    def _close_entity_overlay(self) -> None:
+        ev = getattr(self, "_entity_view", None)
+        if ev is not None and ev.visible:
+            ev.visible = False
+            safe_update(getattr(self, "_module_stack", None) or ev)
+
+    def _open_entity_target(self) -> Any:
+        """Devuelve la vista destino sin mover el rail: Buscar si ya estás ahí, o el overlay contextual."""
+        if getattr(self, "_current_module", 0) == SEARCH_MODULE_IDX:
+            self._close_entity_overlay()
+            return getattr(self, "_panel_buscar", None)
+        ev = getattr(self, "_entity_view", None)
+        if ev is not None:
+            ev.visible = True
+            safe_update(getattr(self, "_module_stack", None) or ev)
+            return ev
+        return getattr(self, "_panel_buscar", None)
+
+    def _navigate_to_artist(self, artist_name: str, platform: str = "") -> None:
+        """Cierra la escena si está abierta y muestra el perfil del artista sin mover el rail."""
+        pb = getattr(self, "player_bar", None)
+        scene = getattr(pb, "_now_playing_scene", None) if pb is not None else None
+        if scene is not None and getattr(scene, "is_open", False):
+            try:
+                scene.close()
+            except Exception:
+                pass
+        target = self._open_entity_target()
+        if target is not None and hasattr(target, "open_artist_by_name"):
+            target.open_artist_by_name(artist_name, platform)
+
+    def _navigate_to_album(self, album_name: str, artist_name: str = "", platform: str = "") -> None:
+        """Cierra la escena si está abierta y muestra el álbum sin mover el rail."""
+        pb = getattr(self, "player_bar", None)
+        scene = getattr(pb, "_now_playing_scene", None) if pb is not None else None
+        if scene is not None and getattr(scene, "is_open", False):
+            try:
+                scene.close()
+            except Exception:
+                pass
+        target = self._open_entity_target()
+        if target is not None and hasattr(target, "open_album_by_name"):
+            target.open_album_by_name(album_name, artist_name, platform)
 
     def _open_playlist_from_home(self, summary) -> None:
         """Abre una playlist reciente desde Inicio saltando a Biblioteca."""
@@ -1754,6 +1817,23 @@ class PlaylistManagerUI:
                 on_click=lambda tr=track: self._on_row_download(tr.id),
             ),
         ])
+        if str(getattr(track, "artist", "") or "").strip():
+            actions.append(
+                ContextMenuAction(
+                    t("search.btn.view_artist"),
+                    icon=PIcons.MUSIC_NOTES,
+                    on_click=lambda a=track.artist, p=getattr(track, "platform", ""): self._navigate_to_artist(a, p),
+                    divider_before=True,
+                )
+            )
+        if str(getattr(track, "album", "") or "").strip():
+            actions.append(
+                ContextMenuAction(
+                    t("search.btn.view_album"),
+                    icon=PIcons.DISC,
+                    on_click=lambda alb=track.album, a=track.artist, p=getattr(track, "platform", ""): self._navigate_to_album(alb, a, p),
+                )
+            )
         if not str(getattr(self.state, "search_query", "") or "").strip():
             vis = self.state.visible_tracks()
             pos = next((i for i, tr in enumerate(vis, 1) if tr.id == track.id), 0)

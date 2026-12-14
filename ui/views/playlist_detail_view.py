@@ -367,32 +367,34 @@ class PlaylistDetailView(ft.Container):
         )
 
         if self._compact_view:
-            # En compacto (B3): una sola fila limpia — Reproducir, Aleatorio, Descargar (si aplica) y ⋮
-            compact_right: list[ft.Control] = []
+            # En compacto (B3): izquierda [Reproducir, Aleatorio, Descargar] y solo [⋮] alineado a la derecha.
+            compact_left: list[ft.Control] = [self._play_all_btn, self._shuffle_btn]
             if self._download_btn is not None:
-                compact_right.append(self._download_btn)
-            compact_right.append(self._more_actions_btn)
-            right_actions = compact_right
-
-        left_actions = ft.Row(
-            controls=[self._play_all_btn, self._shuffle_btn],
-            spacing=SPACE_2,
-            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            tight=True,
-        )
-        right_actions_row = ft.Row(
-            controls=right_actions,
-            spacing=SPACE_2,
-            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            tight=True,
-        )
-        actions_row = ft.Row(
-            controls=[left_actions, right_actions_row],
-            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            spacing=SPACE_2,
-            wrap=self._compact_view,
-        )
+                compact_left.append(self._download_btn)
+            actions_row = ft.Row(
+                controls=[*compact_left, ft.Container(expand=True), self._more_actions_btn],
+                spacing=SPACE_2,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            )
+        else:
+            left_actions = ft.Row(
+                controls=[self._play_all_btn, self._shuffle_btn],
+                spacing=SPACE_2,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                tight=True,
+            )
+            right_actions_row = ft.Row(
+                controls=right_actions,
+                spacing=SPACE_2,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                tight=True,
+            )
+            actions_row = ft.Row(
+                controls=[left_actions, right_actions_row],
+                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                spacing=SPACE_2,
+            )
         if self._compact_view:
             self._open_btn.visible = False
         corner_items: list[ft.Control] = [header_kicker]
@@ -420,23 +422,32 @@ class PlaylistDetailView(ft.Container):
                     ft.Row(
                         controls=[
                             cover_box,
-                            ft.Column(
-                                controls=[
-                                    ft.Container(
-                                        padding=ft.Padding.only(right=24),
-                                        content=self._title,
-                                    ),
-                                    self._count,
-                                    self._desc,
-                                    actions_row,
-                                ],
-                                spacing=SPACE_1,
+                            ft.Container(
+                                height=cover_size,
                                 expand=True,
-                                alignment=ft.MainAxisAlignment.CENTER,
+                                content=ft.Column(
+                                    controls=[
+                                        ft.Column(
+                                            controls=[
+                                                ft.Container(
+                                                    padding=ft.Padding.only(right=24),
+                                                    content=self._title,
+                                                ),
+                                                self._count,
+                                                self._desc,
+                                            ],
+                                            spacing=SPACE_1,
+                                            tight=True,
+                                        ),
+                                        actions_row,
+                                    ],
+                                    spacing=SPACE_1,
+                                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                                ),
                             ),
                         ],
                         spacing=SPACE_4,
-                        vertical_alignment=ft.CrossAxisAlignment.END,
+                        vertical_alignment=ft.CrossAxisAlignment.START,
                     ),
                     corner_badge,
                 ],
@@ -689,11 +700,11 @@ class PlaylistDetailView(ft.Container):
                     on_click=lambda: self._on_export_audios(None),
                 )
             )
-        if self._create_btn is not None and not self._create_btn.disabled:
+        if self._on_open_gestion is not None and self._tracks:
             actions.append(
                 ContextMenuAction(
-                    t("playlist_detail.btn.create_playlist"),
-                    icon=PIcons.PLAYLIST,
+                    t("search.detail.load_in_gestion"),
+                    icon=PIcons.ARROWS_LEFT_RIGHT,
                     on_click=self._on_create_playlist,
                 )
             )
@@ -745,7 +756,11 @@ class PlaylistDetailView(ft.Container):
         if not self._tracks or self._on_open_gestion is None:
             notify(self._page_ref, t("playlist_detail.notify.no_tracks_for_playlist"), kind="error")
             return
-        self._on_open_gestion(self.summary.name, list(self._tracks))
+        plat = "" if (self._is_local or self._is_manifest) else str(self.summary.platform or "")
+        try:
+            self._on_open_gestion(self.summary.name, list(self._tracks), platform=plat)
+        except TypeError:
+            self._on_open_gestion(self.summary.name, list(self._tracks))
 
     def _playlist_download_identity(self) -> tuple[str, str]:
         """Nombre base y plataforma de origen para subcarpeta de descargas."""

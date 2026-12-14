@@ -43,6 +43,42 @@ _DEFAULT_RETRY_AFTER_S = 60.0
 _MAX_CACHE_FILES = 500
 
 _TS_RE = re.compile(r"\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]")
+_NETEASE_TS_RE = re.compile(r"\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?(?:-\d+)?\]")
+_CREDIT_ONLY_RE = re.compile(
+    r"^(?:"
+    r"作词|作曲|编曲|制作人|混音|母带|和声|录音|监制|出品|统筹|统筹策划|"
+    r"词\s*[:：]|曲\s*[:：]|"
+    r"(?:lyricist|composer|producer|arranger|writer|written\s+by|composed\s+by|produced\s+by|mixed\s+by|mastered\s+by|by)\s*[:：]"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def _is_credit_only_line(text: str) -> bool:
+    cleaned = _NETEASE_TS_RE.sub("", text or "").strip()
+    if not cleaned:
+        return True
+    return bool(_CREDIT_ONLY_RE.match(cleaned))
+
+
+def _has_usable_lyrics_text(lines: Sequence[LyricLine], plain: str) -> bool:
+    if lines:
+        real_lines = [ln for ln in lines if ln.text and not _is_credit_only_line(ln.text)]
+        if real_lines:
+            return True
+    if plain:
+        raw_lines = [ln.strip() for ln in plain.splitlines() if ln.strip()]
+        if any(_NETEASE_TS_RE.search(ln) and "-" in ln for ln in raw_lines):
+            # Etiquetas crudas estilo NetEase [00:00.00-1] que no se limpiaron
+            non_credit = [
+                _NETEASE_TS_RE.sub("", ln).strip()
+                for ln in raw_lines
+                if not _is_credit_only_line(ln)
+            ]
+            return len([x for x in non_credit if x]) >= 2
+        non_credit = [ln for ln in raw_lines if not _is_credit_only_line(ln)]
+        return bool(non_credit)
+    return False
 _retry_after_until: float = 0.0
 _retry_lock = threading.Lock()
 _last_error_local = threading.local()
@@ -270,6 +306,8 @@ def _read_cache(key: str) -> tuple[bool, LyricsResult | None]:
     lines = parse_lrc(synced_raw)
     if not lines and not plain and not instrumental:
         return False, None
+    if not instrumental and not _has_usable_lyrics_text(lines, plain):
+        return False, None
     if lines and not plain:
         plain = "\n".join(line.text for line in lines if line.text)
     return True, LyricsResult(
@@ -469,11 +507,19 @@ def _fetch_netease_lyrics(
         raw = str(((lyric_data.get("lrc") or {}).get("lyric")) or "").strip()
         if not raw:
             continue
-        lines = parse_lrc(raw)
-        plain = "\n".join(line.text for line in lines if line.text) if lines else "\n".join(
-            _TS_RE.sub("", line).strip() for line in raw.splitlines() if _TS_RE.sub("", line).strip()
-        )
-        if not lines and not plain:
+        lines = [ln for ln in parse_lrc(raw) if ln.text and not _is_credit_only_line(ln.text)]
+        if lines:
+            plain = "\n".join(line.text for line in lines if line.text)
+        else:
+            cleaned_rows = [
+                _NETEASE_TS_RE.sub("", line).strip()
+                for line in raw.splitlines()
+            ]
+            cleaned_rows = [row for row in cleaned_rows if row and not _is_credit_only_line(row)]
+            plain = "\n".join(cleaned_rows)
+        if not _has_usable_lyrics_text(lines, plain):
+            continue
+        if not lines and len([row for row in plain.splitlines() if row.strip()]) < 2:
             continue
         return LyricsResult(
             lines=lines,
@@ -496,6 +542,7 @@ def fetch_lyrics(
     duration_ms: int = 0,
     use_cache: bool = True,
     allow_network: bool = True,
+    allow_netease: bool = True,
     timeout_s: float = 10.0,
     raise_on_error: bool = False,
 ) -> LyricsResult | None:
@@ -519,26 +566,27 @@ def fetch_lyrics(
     with _retry_lock:
         cooldown_until = _retry_after_until
     if time.monotonic() < cooldown_until:
-        # El límite es de LRCLIB; NetEase es un proveedor independiente.
-        netease_result, _netease_definitive = _fetch_netease_lyrics(
-            q_title, q_artist, q_duration_ms, timeout_s=timeout_s
-        )
-        if netease_result is not None:
-            if use_cache:
-                _write_cache(
-                    key,
-                    {
-                        "synced_lyrics": netease_result.to_lrc(),
-                        "plain_lyrics": netease_result.plain_text,
-                        "instrumental": False,
-                        "cached_at": time.time(),
-                    },
-                )
-            return netease_result
-        if get_last_error():
-            if raise_on_error:
-                raise LyricsFetchError(get_last_error())
-            return None
+        if allow_netease:
+            # El límite es de LRCLIB; NetEase es un proveedor independiente.
+            netease_result, _netease_definitive = _fetch_netease_lyrics(
+                q_title, q_artist, q_duration_ms, timeout_s=timeout_s
+            )
+            if netease_result is not None:
+                if use_cache:
+                    _write_cache(
+                        key,
+                        {
+                            "synced_lyrics": netease_result.to_lrc(),
+                            "plain_lyrics": netease_result.plain_text,
+                            "instrumental": False,
+                            "cached_at": time.time(),
+                        },
+                    )
+                return netease_result
+            if get_last_error():
+                if raise_on_error:
+                    raise LyricsFetchError(get_last_error())
+                return None
         msg = "Proveedor de letras en espera por límite de peticiones."
         _set_last_error(msg)
         if raise_on_error:
@@ -585,24 +633,24 @@ def fetch_lyrics(
             q_title, q_artist, q_album, q_duration_ms, timeout_s=timeout_s
         )
         if body is None:
-            # Respaldo NetEase antes de rendirse: solo si tampoco convincente
-            # ahí se cachea la ausencia (y solo si ningún proveedor falló por
-            # red; un fallo transitorio no debe envenenar la caché por 24 h).
-            netease_result, netease_definitive = _fetch_netease_lyrics(
-                q_title, q_artist, q_duration_ms, timeout_s=timeout_s
-            )
-            if netease_result is not None:
-                if use_cache:
-                    _write_cache(
-                        key,
-                        {
-                            "synced_lyrics": netease_result.to_lrc(),
-                            "plain_lyrics": netease_result.plain_text,
-                            "instrumental": False,
-                            "cached_at": time.time(),
-                        },
-                    )
-                return netease_result
+            netease_definitive = True
+            if allow_netease:
+                # Respaldo NetEase antes de rendirse: solo si LRCLIB no encontró nada.
+                netease_result, netease_definitive = _fetch_netease_lyrics(
+                    q_title, q_artist, q_duration_ms, timeout_s=timeout_s
+                )
+                if netease_result is not None:
+                    if use_cache:
+                        _write_cache(
+                            key,
+                            {
+                                "synced_lyrics": netease_result.to_lrc(),
+                                "plain_lyrics": netease_result.plain_text,
+                                "instrumental": False,
+                                "cached_at": time.time(),
+                            },
+                        )
+                    return netease_result
             if not definitive_404 or not netease_definitive:
                 _set_last_error(get_last_error() or "Respuesta incompleta del proveedor de letras.")
                 if raise_on_error:
@@ -661,7 +709,7 @@ def fetch_lyrics(
 
     # Respaldo NetEase también cuando LRCLIB no trajo letra utilizable
     # (incluido su falso «instrumental» frecuente).
-    if not lines and not plain:
+    if allow_netease and not lines and not plain:
         netease_result, _netease_definitive = _fetch_netease_lyrics(
             q_title, q_artist, q_duration_ms, timeout_s=timeout_s
         )
@@ -926,9 +974,10 @@ def get_lyrics(
     duration_ms: int = 0,
     use_cache: bool = True,
     allow_network: bool = True,
+    allow_netease: bool = True,
     raise_on_error: bool = False,
 ) -> LyricsResult | None:
-    """Orden: ``.lrc`` local -> tags embebidos -> caché ``config/lyrics/`` -> LRCLIB."""
+    """Orden: ``.lrc`` local -> tags embebidos -> caché ``config/lyrics/`` -> LRCLIB (y NetEase opcional)."""
     _set_last_error("")
     if audio_path:
         local = load_local_lyrics(audio_path)
@@ -942,6 +991,7 @@ def get_lyrics(
         duration_ms=duration_ms,
         use_cache=use_cache,
         allow_network=allow_network,
+        allow_netease=allow_netease,
         raise_on_error=raise_on_error,
     )
 

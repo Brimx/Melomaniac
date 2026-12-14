@@ -673,7 +673,7 @@ class AppleClient:
         r = self._am_request(
             "get",
             url,
-            params={"views": "top-songs,full-albums"},
+            params={"views": "top-songs,full-albums,singles"},
             timeout=10,
         )
         self._am_check_status(r)

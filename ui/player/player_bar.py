@@ -158,6 +158,8 @@ class PlayerBar(ft.Container):
         self._on_toggle_queue = on_toggle_queue
         self._on_open_lyrics = on_open_lyrics
         self._on_add_to_playlist: Callable[[Any], Any] | None = None
+        self._on_view_artist: Callable[[str, str], Any] | None = None
+        self._on_view_album: Callable[[str, str, str], Any] | None = None
         self._app_state: Any = None
         self._last_thumb_url: str | None = None
         self._title_marquee_task: asyncio.Task | None = None
@@ -227,6 +229,10 @@ class PlayerBar(ft.Container):
         self._expected_playing_stream: PlayableTrack | None = None
         self._stream_retry_count: int = 0
         self._stream_fail_streak: int = 0
+        self._playback_load_id: int = 0
+        self._playback_confirmed_playing: bool = False
+        self._pending_play_start_pos: int = 0
+        self._post_play_seek_ms: int | None = None
         self._disposed: bool = False
 
         # Instrumentación de cadencia de on_position_change
@@ -269,7 +275,12 @@ class PlayerBar(ft.Container):
         self._register_audio_service(audio)
         return audio
 
-    def _ensure_audio(self, src: str | None = None) -> fta.Audio:
+    def _ensure_audio(
+        self,
+        src: str | None = None,
+        *,
+        initial_volume: float | None = None,
+    ) -> fta.Audio:
         """Devuelve la instancia única de ``fta.Audio`` y actualiza ``src`` si se indica.
 
         Desde ``flet-audio`` 1.1.2 (#6133) ``Audio`` puede crearse sin ``src``
@@ -282,7 +293,11 @@ class PlayerBar(ft.Container):
 
         if src is not None:
             audio.src = src
-            audio.volume = 0.0 if self._muted else self._volume
+            audio.volume = (
+                float(initial_volume)
+                if initial_volume is not None
+                else (0.0 if self._muted else self._volume)
+            )
             audio.release_mode = fta.ReleaseMode.STOP
             try:
                 audio.update()
@@ -499,24 +514,39 @@ class PlayerBar(ft.Container):
         tr = cur.track
         src_path = getattr(cur, "path", "") or getattr(tr, "source_path", "") or ""
         is_local = bool(src_path and not getattr(cur, "is_stream", False) and os.path.isfile(src_path))
+        plat = str(getattr(tr, "platform", "") or "")
         actions: list[ContextMenuAction] = [
             ContextMenuAction(
-                t("playlist_detail.menu.play_next"),
-                icon=PIcons.SKIP_FORWARD,
-                on_click=lambda: self.insert_next_track(tr),
-            ),
-            ContextMenuAction(
-                t("playlist_detail.menu.enqueue"),
-                icon=PIcons.QUEUE,
-                on_click=lambda: self.enqueue_track(tr),
+                t("player.radio.start"),
+                icon=PIcons.BROADCAST,
+                on_click=lambda track=tr: self.start_radio(track),
             ),
         ]
+        artist_name = str(getattr(tr, "artist", "") or "").strip()
+        album_name = str(getattr(tr, "album", "") or "").strip()
+        if artist_name and callable(getattr(self, "_on_view_artist", None)):
+            actions.append(
+                ContextMenuAction(
+                    t("search.btn.view_artist"),
+                    icon=PIcons.MUSIC_NOTES,
+                    on_click=lambda a=artist_name, p=plat: self._on_view_artist(a, p),
+                )
+            )
+        if album_name and callable(getattr(self, "_on_view_album", None)):
+            actions.append(
+                ContextMenuAction(
+                    t("search.btn.view_album"),
+                    icon=PIcons.DISC,
+                    on_click=lambda alb=album_name, a=artist_name, p=plat: self._on_view_album(alb, a, p),
+                )
+            )
         if callable(getattr(self, "_on_add_to_playlist", None)):
             actions.append(
                 ContextMenuAction(
                     t("search.detail.add_to_playlist"),
                     icon=PIcons.PLAYLIST,
                     on_click=lambda: self._on_add_to_playlist(tr),
+                    divider_before=bool(actions),
                 )
             )
         if not is_local and getattr(self, "_app_state", None) is not None:
@@ -677,7 +707,13 @@ class PlayerBar(ft.Container):
         task.add_done_callback(self._bg_tasks.discard)
         return task
 
-    def _schedule_audio(self, fn: Callable, *args, **kwargs) -> None:
+    def _schedule_audio(
+        self,
+        fn: Callable,
+        *args,
+        on_error: Callable[[Exception], Any] | None = None,
+        **kwargs,
+    ) -> None:
         """Ejecuta métodos de ``flet_audio.Audio`` tanto si son sync como coroutine."""
         if self._disposed:
             return
@@ -685,6 +721,11 @@ class PlayerBar(ft.Container):
             result = fn(*args, **kwargs)
         except Exception as exc:  # noqa: BLE001
             self._log(f"[AUDIO] Fallo al invocar {getattr(fn, '__name__', fn)}: {exc}")
+            if callable(on_error):
+                try:
+                    on_error(exc)
+                except Exception:
+                    pass
             return
         if asyncio.iscoroutine(result):
             async def _run_audio_coro() -> None:
@@ -694,6 +735,13 @@ class PlayerBar(ft.Container):
                     raise
                 except Exception as exc:  # noqa: BLE001
                     self._log(f"[AUDIO] Error en {getattr(fn, '__name__', fn)}: {exc}")
+                    if callable(on_error):
+                        try:
+                            res_err = on_error(exc)
+                            if asyncio.iscoroutine(res_err):
+                                await res_err
+                        except Exception:
+                            pass
 
             try:
                 self._track_task(asyncio.get_running_loop().create_task(_run_audio_coro()))
@@ -1664,17 +1712,63 @@ class PlayerBar(ft.Container):
             start_pos = min(start_pos, max(0, dur_ms - 1000))
         self._position_ms = start_pos
         self._duration_ms = dur_ms
-        audio = self._ensure_audio(src)
+        self._playback_load_id += 1
+        load_id = self._playback_load_id
+        self._playback_confirmed_playing = False
+        self._pending_play_start_pos = start_pos
+        self._post_play_seek_ms = start_pos if start_pos > 0 else None
         fade_s = int(getattr(settings_store, "get_fade_seconds", lambda: 0)() or 0)
         use_fade = fade_s > 0 and not self._muted and self._volume > 0.0
-        if use_fade:
-            audio.volume = 0.0
+        audio = self._ensure_audio(src, initial_volume=0.0 if use_fade else None)
+        self._audio_state = fta.AudioState.PLAYING
+
+        async def _retry_or_revert_play(_exc: Exception) -> None:
+            if (
+                self._disposed
+                or load_id != self._playback_load_id
+                or self._audio_state != fta.AudioState.PLAYING
+                or self.audio is not audio
+            ):
+                return
             try:
                 audio.update()
             except Exception:
                 pass
-        self._audio_state = fta.AudioState.PLAYING
-        self._schedule_audio(audio.play, start_pos)
+            await asyncio.sleep(0.14)
+            if (
+                self._disposed
+                or load_id != self._playback_load_id
+                or self._audio_state != fta.AudioState.PLAYING
+                or self.audio is not audio
+                or self._playback_confirmed_playing
+            ):
+                return
+            try:
+                if start_pos <= 0:
+                    res = audio.resume()
+                else:
+                    res = audio.play(start_pos)
+                if asyncio.iscoroutine(res):
+                    await res
+                return
+            except Exception as retry_exc:  # noqa: BLE001
+                self._log(f"[AUDIO] Reintento de reproducción fallido: {retry_exc}")
+            if (
+                not self._disposed
+                and load_id == self._playback_load_id
+                and not self._playback_confirmed_playing
+                and self._audio_state == fta.AudioState.PLAYING
+            ):
+                self._audio_state = fta.AudioState.PAUSED
+                self._stop_ticker()
+                self._sync_ui()
+                self._notify_listeners()
+                self._notify_mpris()
+
+        self._schedule_audio(audio.play, start_pos, on_error=_retry_or_revert_play)
+        self._spawn_ui_task(
+            self._ensure_playback_started(load_id, audio, start_pos, is_stream=bool(cur.is_stream))
+        )
         if use_fade:
             self._start_fade_in(audio, fade_s)
         self._ensure_ticker()
@@ -1692,6 +1786,7 @@ class PlayerBar(ft.Container):
         self._cancel_fade()
         self._cancel_stream_prefetch()
         self._pending_seek_ms = None
+        self._post_play_seek_ms = None
         self._expected_playing_stream = None
         self._stream_req_seq += 1
         self._audio_state = fta.AudioState.STOPPED
@@ -1792,6 +1887,9 @@ class PlayerBar(ft.Container):
             self._radio_started_at = time.monotonic()
             self._expected_playing_stream = cur if cur.is_stream else None
             audio = self.audio
+            self._playback_load_id += 1
+            resume_load_id = self._playback_load_id
+            self._playback_confirmed_playing = False
             use_fade = fade_s > 0 and audio is not None and not self._muted and self._volume > 0.0
             if use_fade and audio is not None:
                 audio.volume = 0.0
@@ -1801,12 +1899,27 @@ class PlayerBar(ft.Container):
                     pass
             elif audio is not None:
                 self._apply_volume()
+            target_pos = max(0, int(self._position_ms or 0))
             if self._pending_seek_ms is not None and audio is not None:
-                seek_pos = self._pending_seek_ms
+                seek_pos = max(0, int(self._pending_seek_ms))
                 self._pending_seek_ms = None
+                target_pos = seek_pos
+                self._pending_play_start_pos = seek_pos
+                self._post_play_seek_ms = seek_pos if seek_pos > 0 else None
                 self._schedule_audio(audio.play, seek_pos)
             else:
+                self._pending_play_start_pos = target_pos
+                self._post_play_seek_ms = None
                 self._call_audio("resume")
+            if audio is not None:
+                self._spawn_ui_task(
+                    self._ensure_playback_started(
+                        resume_load_id,
+                        audio,
+                        target_pos,
+                        is_stream=bool(cur.is_stream),
+                    )
+                )
             if use_fade and audio is not None:
                 self._start_fade_in(audio, min(1.0, float(fade_s)))
             self._ensure_ticker()
@@ -2058,10 +2171,69 @@ class PlayerBar(ft.Container):
         ctrl = getattr(e, "control", None)
         return ctrl is None or ctrl is self.audio
 
+    async def _ensure_playback_started(
+        self,
+        load_id: int,
+        audio: fta.Audio,
+        start_pos: int,
+        *,
+        is_stream: bool = False,
+    ) -> None:
+        """Verifica que el backend nativo arrancó realmente; destraba GStreamer/Android si quedó pausado."""
+        def _still_waiting() -> bool:
+            return (
+                not self._disposed
+                and load_id == self._playback_load_id
+                and self._audio_state == fta.AudioState.PLAYING
+                and not self._playback_confirmed_playing
+                and self.audio is audio
+            )
+
+        async def _position_advanced() -> bool:
+            try:
+                pos = await asyncio.wait_for(audio.get_current_position(), timeout=1.0)
+                if _to_ms(pos) > start_pos:
+                    self._playback_confirmed_playing = True
+                    return True
+            except Exception:
+                pass
+            return False
+
+        try:
+            await asyncio.sleep(1.1 if is_stream else 0.45)
+        except asyncio.CancelledError:
+            return
+        if not _still_waiting() or await _position_advanced():
+            return
+        # Primer impulso: resume directo (evita seek(0) bloqueante en GStreamer).
+        if start_pos > 0:
+            self._post_play_seek_ms = start_pos
+        self._schedule_audio(audio.resume)
+        try:
+            await asyncio.sleep(0.5)
+        except asyncio.CancelledError:
+            return
+        if not _still_waiting() or await _position_advanced():
+            return
+        # Segundo impulso: ciclo limpio pause -> resume para destrabar pipeline atascado.
+        self._schedule_audio(audio.pause)
+        try:
+            await asyncio.sleep(0.08)
+        except asyncio.CancelledError:
+            return
+        if not _still_waiting():
+            return
+        if start_pos > 0:
+            self._post_play_seek_ms = start_pos
+        self._schedule_audio(audio.resume)
+
     def _on_audio_loaded(self, e) -> None:
         if not self._is_active_audio_event(e):
             return
-        async def _probe_duration() -> None:
+        load_id = self._playback_load_id
+        start_pos = self._pending_play_start_pos
+
+        async def _probe_duration_and_confirm() -> None:
             audio = self.audio
             if audio is None:
                 return
@@ -2074,9 +2246,32 @@ class PlayerBar(ft.Container):
                         self._update_progress_visual(self._position_ms)
             except Exception as exc:  # noqa: BLE001
                 self._log(t("player.log_duration_failed", error=exc))
+            if (
+                self._disposed
+                or load_id != self._playback_load_id
+                or self._audio_state != fta.AudioState.PLAYING
+                or self._playback_confirmed_playing
+                or self.audio is not audio
+            ):
+                return
+            await asyncio.sleep(0.15)
+            if (
+                self._disposed
+                or load_id != self._playback_load_id
+                or self._audio_state != fta.AudioState.PLAYING
+                or self._playback_confirmed_playing
+                or self.audio is not audio
+            ):
+                return
+            try:
+                res = audio.resume() if start_pos <= 0 else audio.play(start_pos)
+                if asyncio.iscoroutine(res):
+                    await res
+            except Exception as exc:  # noqa: BLE001
+                self._log(f"[AUDIO] Reanudación tras carga falló: {exc}")
 
         try:
-            self._track_task(asyncio.get_running_loop().create_task(_probe_duration()))
+            self._track_task(asyncio.get_running_loop().create_task(_probe_duration_and_confirm()))
         except RuntimeError:
             pass
 
@@ -2181,6 +2376,37 @@ class PlayerBar(ft.Container):
                 )
                 return
         self._audio_state = state
+        if state == fta.AudioState.PLAYING:
+            self._playback_confirmed_playing = True
+            pending_post_seek = self._post_play_seek_ms
+            if pending_post_seek is not None and pending_post_seek > 0:
+                self._post_play_seek_ms = None
+                cur_load_id = self._playback_load_id
+
+                async def _apply_post_play_seek(target_ms: int = pending_post_seek, lid: int = cur_load_id) -> None:
+                    try:
+                        await asyncio.sleep(0.15)
+                    except asyncio.CancelledError:
+                        return
+                    if (
+                        self._disposed
+                        or lid != self._playback_load_id
+                        or self._audio_state != fta.AudioState.PLAYING
+                    ):
+                        return
+                    audio_ref = self.audio
+                    if audio_ref is None:
+                        return
+                    try:
+                        pos_now = _to_ms(await asyncio.wait_for(audio_ref.get_current_position(), timeout=1.0))
+                    except Exception:
+                        pos_now = self._position_ms
+                    if abs(pos_now - target_ms) > 2500:
+                        self._position_ms = target_ms
+                        self._call_audio("seek", target_ms)
+                        self._update_progress_visual(target_ms)
+
+                self._spawn_ui_task(_apply_post_play_seek())
         if state == fta.AudioState.COMPLETED:
             self._media_session.begin_transition()
         if state is fta.AudioState.PLAYING:
@@ -2364,6 +2590,8 @@ class PlayerBar(ft.Container):
                     ):
                         continue
                     ms = _to_ms(pos)
+                    if ms > self._pending_play_start_pos:
+                        self._playback_confirmed_playing = True
                     if ms >= 0 and self._accept_polled_position(ms):
                         self._position_ms = ms
                     if self._duration_ms <= 0:
@@ -2698,10 +2926,7 @@ class PlayerBar(ft.Container):
                 fill=False,
             )
             self._repeat_btn.tooltip = t("player.bar.repeat_off")
-        if hasattr(self, "_autoplay_btn"):
-            from ui.mobile import is_compact
-
-            self._autoplay_btn.visible = not is_compact(self._page_ref)
+        if getattr(self, "_autoplay_btn", None) is not None:
             set_icon_button_state(self._autoplay_btn, color=ACCENT if self.autoplay else TEXT_MUTED)
             self._autoplay_btn.icon_text.font_family = FONT_TEXT
             self._autoplay_btn.tooltip = t("player.radio.on" if self.autoplay else "player.radio.off")

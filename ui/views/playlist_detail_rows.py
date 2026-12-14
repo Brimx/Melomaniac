@@ -157,6 +157,32 @@ def build_track_context_actions(
                 on_click=lambda: view._add_track_to_playlist(track),
             )
         )
+    on_view_artist = getattr(view, "_on_view_artist", None) or (
+        getattr(player, "_on_view_artist", None) if player is not None else None
+    )
+    on_view_album = getattr(view, "_on_view_album", None) or (
+        getattr(player, "_on_view_album", None) if player is not None else None
+    )
+    tr_artist = str(getattr(track, "artist", "") or "").strip()
+    tr_album = str(getattr(track, "album", "") or "").strip()
+    tr_plat = str(getattr(track, "platform", "") or "")
+    if tr_artist and callable(on_view_artist):
+        actions.append(
+            ContextMenuAction(
+                t("search.btn.view_artist"),
+                icon=PIcons.MUSIC_NOTES,
+                on_click=lambda a=tr_artist, p=tr_plat, fn=on_view_artist: fn(a, p),
+                divider_before=bool(actions),
+            )
+        )
+    if tr_album and callable(on_view_album):
+        actions.append(
+            ContextMenuAction(
+                t("search.btn.view_album"),
+                icon=PIcons.DISC,
+                on_click=lambda alb=tr_album, a=tr_artist, p=tr_plat, fn=on_view_album: fn(alb, a, p),
+            )
+        )
     if track.source_url:
         actions.append(
             ContextMenuAction(

@@ -27,7 +27,7 @@ from ui.theme.fonts import (
     FONT_HEADLINE, FONT_HEADLINE_BOLD, FONT_PHOSPHOR, FONT_PHOSPHOR_FILL,
     FONT_TEXT, font_family_for, mono_family,
 )
-from ui.theme.icons import PIcons, app_icon, app_icon_button
+from ui.theme.icons import PIcons, app_icon, app_icon_button, set_icon_button_state
 from ui.components.context_menu import ContextMenuAction, wrap_with_context_menu
 from ui.components.song_row import _thumb_content_for
 from ui.theme.tokens import (
@@ -97,6 +97,11 @@ def _lyrics_enabled() -> bool:
 def _lyrics_allow_network() -> bool:
     prov = str(_read_setting("get_lyrics_provider", "lyrics_provider", "lrclib") or "lrclib").lower()
     return prov not in ("off", "none", "local", "disabled")
+
+
+def _lyrics_allow_netease() -> bool:
+    prov = str(_read_setting("get_lyrics_provider", "lyrics_provider", "lrclib") or "lrclib").lower()
+    return prov == "lrclib"
 
 
 def _import_lyrics_service() -> Any:
@@ -550,6 +555,7 @@ class LyricsPane(ft.Container):
         tr = cur.track
         dur_ms = int(cur.duration_ms or getattr(self.player_bar, "duration_ms", 0) or 0)
         allow_net = _lyrics_allow_network()
+        allow_ne = _lyrics_allow_netease()
 
         def _call_lyrics() -> Any:
             kwargs: dict[str, Any] = {
@@ -565,6 +571,8 @@ class LyricsPane(ft.Container):
                 params = sig.parameters
             except (TypeError, ValueError):
                 params = {}
+            if "allow_netease" in params:
+                kwargs["allow_netease"] = allow_ne
             if "raise_on_error" in params:
                 kwargs["raise_on_error"] = True
             if force_reload:
@@ -1116,6 +1124,19 @@ class PlayerQueuePanel(ft.Container):
             color=TEXT_MUTED,
             font_family=FONT_TEXT,
         )
+        self._autoplay_btn = app_icon_button(
+            glyph="∞",
+            size=16,
+            icon_color=ACCENT if getattr(player_bar, "autoplay", False) else TEXT_MUTED,
+            tooltip=t("player.radio.on" if getattr(player_bar, "autoplay", False) else "player.radio.off"),
+            on_click=lambda _e: getattr(self.player_bar, "toggle_autoplay", lambda: None)(),
+            width=30,
+            height=30,
+            bgcolor=BG_SURFACE,
+            border=ft.Border.all(1, ACCENT if getattr(player_bar, "autoplay", False) else BORDER_MUTED),
+            border_radius=RADIUS_SHARP,
+        )
+        self._autoplay_btn.icon_text.font_family = FONT_TEXT
         self._clear_btn = _ghost_btn(
             t("player.queue.clear"),
             PIcons.TRASH,
@@ -1214,8 +1235,10 @@ class PlayerQueuePanel(ft.Container):
                             spacing=SPACE_1,
                             expand=True,
                         ),
+                        self._autoplay_btn,
                         self._clear_btn,
                     ],
+                    spacing=SPACE_1,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
                 self._section_toggle_wrap,
@@ -1529,7 +1552,12 @@ class PlayerQueuePanel(ft.Container):
         if base_sig != self._last_queue_base_sig:
             self._last_queue_base_sig = base_sig
 
-        queue_sig = (base_sig, self._queue_section)
+        ap_on = bool(getattr(self.player_bar, "autoplay", False))
+        set_icon_button_state(self._autoplay_btn, color=ACCENT if ap_on else TEXT_MUTED)
+        self._autoplay_btn.icon_text.font_family = FONT_TEXT
+        self._autoplay_btn.border = ft.Border.all(1, ACCENT if ap_on else BORDER_MUTED)
+        self._autoplay_btn.tooltip = t("player.radio.on" if ap_on else "player.radio.off")
+        queue_sig = (base_sig, self._queue_section, ap_on)
         if not self._queue_dirty and queue_sig == self._last_queue_sig:
             return
         self._queue_dirty = False

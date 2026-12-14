@@ -142,8 +142,8 @@ class ActionsController:
         ui.state.reset_session()
         ui._snack(t("manage.actions.session_cleared"))
 
-    def _open_folder_in_gestion(self, name: str, tracks: list) -> None:
-        """Carga una carpeta local de la Biblioteca en Gestión como playlist."""
+    def _open_folder_in_gestion(self, name: str, tracks: list, *, platform: str = "") -> None:
+        """Carga una carpeta o playlist de Biblioteca en Gestión."""
         ui = self._ui
         if not tracks:
             ui._snack(t("manage.actions.folder_empty"), error=True)
@@ -152,11 +152,12 @@ class ActionsController:
         ui._pm_cleared_for_load = True
         ui._telemetry.clear_postmortem()
         ui.state.load_local_tracks(list(tracks), playlist_name=name or t("manage.actions.local_playlist_default"))
-        ui.state.set_source("Archivo Local")
+        src = platform if platform in AppState.PLATFORMS else "Archivo Local"
+        ui.state.set_source(src)
         if hasattr(ui, "_set_source_display"):
-            ui._set_source_display("Archivo Local")
+            ui._set_source_display(src)
         else:
-            ui._src_dd.value = "Archivo Local"
+            ui._src_dd.value = src
         ui._select_module(0)
         ui._snack(tn("manage.actions.folder_loaded_one", "manage.actions.folder_loaded_other", len(tracks), name=name))
 

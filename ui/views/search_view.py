@@ -96,24 +96,34 @@ class SearchView(ft.Container):
         player_bar=None,
         on_load_in_gestion: Optional[Callable[[list[Track], str, str], None]] = None,
         on_open_downloads: Optional[Callable[[], None]] = None,
+        on_close_overlay: Optional[Callable[[], None]] = None,
     ) -> None:
-        super().__init__(expand=True, bgcolor=ft.Colors.TRANSPARENT)
+        super().__init__(
+            expand=True,
+            bgcolor=BG_LIST if on_close_overlay is not None else ft.Colors.TRANSPARENT,
+        )
         self._page_ref = page
         self.app_state = app_state
         self.library_state = library_state
         self.player_bar = player_bar
         self._on_load_in_gestion = on_load_in_gestion
         self._on_open_downloads = on_open_downloads
+        self._on_close_overlay = on_close_overlay
 
         self._platform: str = PLATFORM_ORDER[0] if PLATFORM_ORDER else "YouTube Music"
         self._kind: str = "songs"
         self._search_task: Optional[asyncio.Task] = None
         self._debounce_task: Optional[asyncio.Task] = None
         self._detail_tracks: list[Track] = []
+        self._detail_albums: list[dict] = []
         self._detail_title_str: str = ""
         self._detail_platform: str = self._platform
         self._detail_cover: str = ""
         self._detail_id: str = ""
+        self._detail_artist_external_url: str = ""
+        self._detail_stack: list[dict] = []
+        self._detail_current: dict | None = None
+        self._detail_req_seq: int = 0
         self._platform_btn: ft.Container | None = None
         self._platform_icon: ft.Control | None = None
         self._platform_label: ft.Text | None = None
@@ -275,11 +285,11 @@ class SearchView(ft.Container):
                         self._detail_platform,
                     ),
                 ),
+                ft.Container(expand=True),
                 self._detail_more_btn,
             ],
             spacing=SPACE_2,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            wrap=_compact_search,
         )
         detail_header_card = ft.Container(
             bgcolor=BG_SURFACE,
@@ -291,23 +301,32 @@ class SearchView(ft.Container):
                     ft.Row(
                         controls=[
                             self._detail_cover_box,
-                            ft.Column(
-                                controls=[
-                                    ft.Container(
-                                        padding=ft.Padding.only(right=24),
-                                        content=self._detail_title,
-                                    ),
-                                    self._detail_artist_btn,
-                                    self._detail_count,
-                                    detail_actions_row,
-                                ],
-                                spacing=SPACE_1,
+                            ft.Container(
+                                height=self._detail_cover_size,
                                 expand=True,
-                                alignment=ft.MainAxisAlignment.CENTER,
+                                content=ft.Column(
+                                    controls=[
+                                        ft.Column(
+                                            controls=[
+                                                ft.Container(
+                                                    padding=ft.Padding.only(right=24),
+                                                    content=self._detail_title,
+                                                ),
+                                                self._detail_artist_btn,
+                                                self._detail_count,
+                                            ],
+                                            spacing=SPACE_1,
+                                            tight=True,
+                                        ),
+                                        detail_actions_row,
+                                    ],
+                                    spacing=SPACE_1,
+                                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                                ),
                             ),
                         ],
                         spacing=SPACE_3,
-                        vertical_alignment=ft.CrossAxisAlignment.END,
+                        vertical_alignment=ft.CrossAxisAlignment.START,
                     ),
                     ft.Container(
                         right=0,
@@ -333,7 +352,7 @@ class SearchView(ft.Container):
                                 size=18,
                                 icon_color=TEXT_PRIMARY,
                                 tooltip=t("search.detail.back_tooltip"),
-                                on_click=lambda _e: self._close_detail(),
+                                on_click=lambda _e: self._on_detail_back(),
                                 width=40 if _compact_search else 32,
                                 height=40 if _compact_search else 32,
                             ),
@@ -523,6 +542,11 @@ class SearchView(ft.Container):
         )
         self._search_header_panel = header_panel
         self._search_header_div = ft.Divider(height=1, color=BORDER_MUTED)
+        if self._on_close_overlay is not None:
+            self._search_header_panel.visible = False
+            self._search_header_div.visible = False
+            self._results_stack.visible = False
+            self._detail_box.visible = True
 
         self.content = ft.Container(
             expand=True,
@@ -628,14 +652,201 @@ class SearchView(ft.Container):
             self._search_task.cancel()
         self._search_task = spawn_task(self._run_search())
 
+    def _on_detail_back(self) -> None:
+        """Regresa a la vista anterior dentro de la pila de detalle o cierra al buscador."""
+        if self._detail_stack:
+            prev = self._detail_stack.pop()
+            self._restore_detail_snapshot(prev)
+            return
+        self._close_detail()
+
     def _close_detail(self) -> None:
+        self._detail_req_seq += 1
+        self._detail_stack.clear()
+        self._detail_current = None
         self._detail_box.visible = False
+        if callable(self._on_close_overlay):
+            self._on_close_overlay()
+            return
         self._results_stack.visible = True
         if getattr(self, "_search_header_panel", None) is not None:
             self._search_header_panel.visible = True
         if getattr(self, "_search_header_div", None) is not None:
             self._search_header_div.visible = True
         safe_update(self)
+
+    def _show_detail_loading(self, status_msg: str) -> None:
+        """Limpia contenido previo del detalle y muestra carga inmediata mientras se consulta."""
+        self._detail_lv.controls = [
+            ft.Container(
+                padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_4),
+                content=ft.Row(
+                    controls=[
+                        ft.ProgressRing(width=18, height=18, stroke_width=2, color=ACCENT),
+                        app_text(status_msg, size=13, color=TEXT_MUTED, font_family=FONT_TEXT),
+                    ],
+                    spacing=SPACE_2,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+            )
+        ]
+        self._results_stack.visible = False
+        if getattr(self, "_search_header_panel", None) is not None:
+            self._search_header_panel.visible = False
+        if getattr(self, "_search_header_div", None) is not None:
+            self._search_header_div.visible = False
+        self._detail_box.visible = True
+        safe_update(self)
+
+    @staticmethod
+    def _pick_best_catalog_match(
+        items: list[dict],
+        target_name: str,
+        artist_name: str = "",
+    ) -> dict:
+        """Elige la mejor coincidencia por nombre (y artista si aplica) antes de caer a items[0]."""
+        tgt = (target_name or "").strip().lower()
+        art = (artist_name or "").strip().lower()
+        primary_art = art.split(",")[0].split("&")[0].strip() if art else ""
+
+        def _score(it: dict) -> tuple[int, int]:
+            nm = str(it.get("name") or "").strip().lower()
+            sub = str(it.get("artist") or it.get("subtitle") or "").strip().lower()
+            name_rank = 0
+            if tgt and nm == tgt:
+                name_rank = 3
+            elif tgt and (nm.startswith(tgt) or tgt.startswith(nm)):
+                name_rank = 2
+            elif tgt and (tgt in nm or nm in tgt):
+                name_rank = 1
+            art_rank = 0
+            if primary_art and sub:
+                if primary_art == sub:
+                    art_rank = 2
+                elif primary_art in sub or sub in primary_art:
+                    art_rank = 1
+            return (name_rank, art_rank)
+
+        return max(items, key=_score)
+
+    @staticmethod
+    def _extract_release_year(alb: dict) -> str:
+        import re as _re
+
+        for key in ("release_date", "year", "subtitle"):
+            raw = str(alb.get(key) or "").strip()
+            if not raw:
+                continue
+            m = _re.search(r"\b(19\d{2}|20\d{2})\b", raw)
+            if m:
+                return m.group(1)
+        return ""
+
+    @classmethod
+    def _sort_releases_newest_first(cls, albums: list[dict]) -> list[dict]:
+        """Ordena álbumes y singles del lanzamiento más reciente al más antiguo."""
+        import re as _re
+
+        def _key(item: tuple[int, dict]) -> tuple[int, str, int]:
+            idx, alb = item
+            rdate = str(alb.get("release_date") or "").strip()
+            if rdate and _re.match(r"^\d{4}-\d{2}-\d{2}", rdate):
+                return (1, rdate[:10], -idx)
+            yr = cls._extract_release_year(alb)
+            if yr:
+                return (1, f"{yr}-00-00", -idx)
+            return (0, "", -idx)
+
+        return [alb for _, alb in sorted(enumerate(albums), key=_key, reverse=True)]
+
+    async def _send_album_to_gestion(self, platform: str, album_id: str, album_name: str) -> None:
+        service = getattr(self.app_state, "service", None)
+        fn = getattr(service, "fetch_album_tracks", None) if service is not None else None
+        if not callable(fn) or not album_id:
+            notify(self._page_ref, t("search.notify.album_unavailable"), kind="error")
+            return
+        try:
+            meta, tracks = await fn(platform, album_id)
+        except Exception as exc:  # noqa: BLE001
+            notify(self._page_ref, t("search.notify.album_load_error", error=exc), kind="error")
+            return
+        title = getattr(meta, "name", "") or album_name
+        self._send_to_gestion(list(tracks or ()), title, platform)
+
+    def _build_album_card(
+        self,
+        alb: dict,
+        *,
+        platform: str,
+        card_width: int,
+        compact_footer: bool,
+    ) -> ft.Control:
+        from core.library_models import PlaylistSummary
+        from ui.components.playlist_card import PlaylistCard
+
+        aid = str(alb.get("id") or "")
+        aname = str(alb.get("name") or "")
+        yr = self._extract_release_year(alb)
+        sub_raw = str(alb.get("year") or alb.get("subtitle") or "").strip()
+        year_label = yr or sub_raw
+        acov = str(alb.get("img_url") or "")
+        alb_summary = PlaylistSummary(
+            platform=platform,
+            id=aid,
+            name=aname,
+            cover_urls=[acov] if acov else [],
+            track_count=None,
+            external_url=str(alb.get("external_url") or ""),
+        )
+        extra = [
+            ContextMenuAction(
+                t("search.detail.load_in_gestion"),
+                icon=PIcons.ARROWS_LEFT_RIGHT,
+                on_click=lambda xid=aid, xname=aname, xp=platform: spawn_task(
+                    self._send_album_to_gestion(xp, xid, xname)
+                ),
+            )
+        ] if aid and callable(self._on_load_in_gestion) else []
+        return PlaylistCard(
+            alb_summary,
+            on_tap=lambda _s, xid=aid, xname=aname, xcov=acov, xp=platform: spawn_task(
+                self._open_album(xp, xid, xname, xcov, push_history=True)
+            ),
+            subtitle_line2=year_label,
+            compact_subtitle=year_label,
+            show_count=False,
+            extra_actions=extra,
+            card_width=card_width,
+            compact_footer=compact_footer,
+        )
+
+    def _resolve_catalog_platform(self, platform: str = "") -> str:
+        plat = str(platform or "").strip()
+        if plat in PLATFORM_ORDER:
+            return plat
+        if self._platform in PLATFORM_ORDER:
+            return self._platform
+        return PLATFORM_ORDER[0] if PLATFORM_ORDER else "YouTube Music"
+
+    def open_artist_by_name(self, artist_name: str, platform: str = "") -> None:
+        """Entrada pública para navegar desde cualquier vista al perfil de un artista."""
+        name = str(artist_name or "").strip()
+        if not name:
+            return
+        self._detail_stack.clear()
+        self._detail_current = None
+        plat = self._resolve_catalog_platform(platform)
+        spawn_task(self._open_artist_by_name(plat, name, push_history=False))
+
+    def open_album_by_name(self, album_name: str, artist_name: str = "", platform: str = "") -> None:
+        """Entrada pública para navegar desde cualquier vista al detalle de un álbum."""
+        alb = str(album_name or "").strip()
+        if not alb:
+            return
+        self._detail_stack.clear()
+        self._detail_current = None
+        plat = self._resolve_catalog_platform(platform)
+        spawn_task(self._open_album_by_name(plat, alb, artist_name, push_history=False))
 
     async def _run_search(self) -> None:
         self._reset_compact_header()
@@ -788,7 +999,12 @@ class SearchView(ft.Container):
         safe_update(self)
 
     def _build_song_result_row(
-        self, tr: Track, *, platform: str, collection_index: int | None = None,
+        self,
+        tr: Track,
+        *,
+        platform: str,
+        collection_index: int | None = None,
+        rank_number: int | None = None,
     ) -> ft.Container:
         def _play(_e=None) -> None:
             if collection_index is None:
@@ -905,8 +1121,23 @@ class SearchView(ft.Container):
             title=tr.name,
             get_page=lambda: self._page_ref,
         )
+        row_controls: list[ft.Control] = []
+        if rank_number is not None:
+            row_controls.append(
+                ft.Container(
+                    width=22,
+                    alignment=ft.Alignment.CENTER,
+                    content=app_text(
+                        str(rank_number),
+                        size=FS_META,
+                        color=TEXT_MUTED,
+                        font_family=mono_family("medium"),
+                    ),
+                )
+            )
+        row_controls.extend([thumb, info, add_btn, menu_btn])
         row_inner = ft.Row(
-            controls=[thumb, info, add_btn, menu_btn],
+            controls=row_controls,
             spacing=SPACE_2,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         )
@@ -927,34 +1158,79 @@ class SearchView(ft.Container):
             ),
         )
 
-    async def _open_album(self, platform: str, album_id: str, fallback_name: str, cover: str) -> None:
+    async def _open_album(
+        self,
+        platform: str,
+        album_id: str,
+        fallback_name: str,
+        cover: str,
+        *,
+        push_history: bool = False,
+        _req_seq: int | None = None,
+    ) -> None:
         service = getattr(self.app_state, "service", None)
         fn = getattr(service, "fetch_album_tracks", None) if service is not None else None
         if not callable(fn):
             notify(self._page_ref, t("search.notify.album_unavailable"), kind="error")
             return
-        self._set_status(t("search.status.loading_album", name=fallback_name))
-        safe_update(self._status_txt)
+        if _req_seq is None:
+            self._detail_req_seq += 1
+            req_seq = self._detail_req_seq
+        else:
+            req_seq = _req_seq
+        prev_snap = dict(self._detail_current) if (push_history and self._detail_current is not None) else None
+        status_msg = t("search.status.loading_album", name=fallback_name)
+        self._set_status(status_msg)
+        self._show_detail_loading(status_msg)
         try:
             meta, tracks = await fn(platform, album_id)
         except Exception as exc:  # noqa: BLE001
-            notify(self._page_ref, t("search.notify.album_load_error", error=exc), kind="error")
+            if req_seq == self._detail_req_seq:
+                notify(self._page_ref, t("search.notify.album_load_error", error=exc), kind="error")
             return
+        if req_seq != self._detail_req_seq:
+            return
+        if push_history and prev_snap is not None:
+            self._detail_stack.append(prev_snap)
+        elif not push_history:
+            self._detail_stack.clear()
         title = getattr(meta, "name", "") or fallback_name or t("search.detail.album_fallback")
         self._show_detail(title, list(tracks or ()), platform=platform, cover=cover, item_id=album_id)
 
-    async def _open_artist(self, platform: str, artist_id: str, fallback_name: str, cover: str) -> None:
+    async def _open_artist(
+        self,
+        platform: str,
+        artist_id: str,
+        fallback_name: str,
+        cover: str,
+        *,
+        push_history: bool = False,
+        _req_seq: int | None = None,
+    ) -> None:
         service = getattr(self.app_state, "service", None)
         overview_fn = getattr(service, "fetch_artist_overview", None) if service is not None else None
         legacy_fn = getattr(service, "fetch_artist_top_tracks", None) if service is not None else None
         if not callable(overview_fn) and not callable(legacy_fn):
             notify(self._page_ref, t("search.notify.artist_unavailable"), kind="error")
             return
-        self._set_status(t("search.status.loading_artist", name=fallback_name))
-        safe_update(self._status_txt)
+        if _req_seq is None:
+            self._detail_req_seq += 1
+            req_seq = self._detail_req_seq
+        else:
+            req_seq = _req_seq
+        prev_snap = dict(self._detail_current) if (push_history and self._detail_current is not None) else None
+        status_msg = t("search.status.loading_artist", name=fallback_name)
+        self._set_status(status_msg)
+        self._show_detail_loading(status_msg)
         try:
             if callable(overview_fn):
                 data = await overview_fn(platform, artist_id)
+                if req_seq != self._detail_req_seq:
+                    return
+                if push_history and prev_snap is not None:
+                    self._detail_stack.append(prev_snap)
+                elif not push_history:
+                    self._detail_stack.clear()
                 art_meta = (data or {}).get("artist") or {}
                 title = str(art_meta.get("name") or fallback_name or t("search.detail.artist_fallback"))
                 art_cover = str(art_meta.get("img_url") or cover or "")
@@ -973,12 +1249,19 @@ class SearchView(ft.Container):
                 )
             else:
                 meta, tracks = await legacy_fn(platform, artist_id)
+                if req_seq != self._detail_req_seq:
+                    return
+                if push_history and prev_snap is not None:
+                    self._detail_stack.append(prev_snap)
+                elif not push_history:
+                    self._detail_stack.clear()
                 title = getattr(meta, "name", "") or fallback_name or t("search.detail.artist_fallback")
                 self._show_detail(
                     title, list(tracks or ()), platform=platform, cover=cover, item_id=artist_id, is_artist=True
                 )
         except Exception as exc:  # noqa: BLE001
-            notify(self._page_ref, t("search.notify.artist_load_error", error=exc), kind="error")
+            if req_seq == self._detail_req_seq:
+                notify(self._page_ref, t("search.notify.artist_load_error", error=exc), kind="error")
             return
 
     def _detail_more_actions(self) -> list[ContextMenuAction]:
@@ -1020,27 +1303,56 @@ class SearchView(ft.Container):
     def _on_detail_artist_click(self, _e=None) -> None:
         """Al tocar el nombre del artista en un álbum, abre su perfil (B2)."""
         name = (self._detail_artist_name or "").strip()
-        plat = self._detail_platform or self._platform
+        plat = self._resolve_catalog_platform(self._detail_platform or self._platform)
         if name:
-            spawn_task(self._open_artist_by_name(plat, name))
+            spawn_task(self._open_artist_by_name(plat, name, push_history=True))
 
-    async def _open_artist_by_name(self, platform: str, artist_name: str) -> None:
+    async def _open_artist_by_name(
+        self,
+        platform: str,
+        artist_name: str,
+        *,
+        push_history: bool = True,
+    ) -> None:
         service = getattr(self.app_state, "service", None)
         search_fn = getattr(service, "search_catalog", None) if service is not None else None
         if not callable(search_fn):
+            notify(self._page_ref, t("search.notify.artist_unavailable"), kind="error")
             return
+        self._detail_req_seq += 1
+        req_seq = self._detail_req_seq
+        was_detail_open = bool(self._detail_box.visible and self._detail_current is not None)
+        plat = self._resolve_catalog_platform(platform)
+        primary_artist = artist_name.split(",")[0].split("&")[0].strip() or artist_name.strip()
+        status_msg = t("search.status.loading_artist", name=primary_artist)
+        self._set_status(status_msg)
+        self._show_detail_loading(status_msg)
         try:
-            items = await search_fn(platform, artist_name, "artists", limit=5)
-        except Exception:
+            items = await search_fn(plat, primary_artist, kind="artists", limit=5)
+        except Exception as exc:  # noqa: BLE001
+            if req_seq == self._detail_req_seq:
+                notify(self._page_ref, t("search.notify.artist_load_error", error=exc), kind="error")
+            return
+        if req_seq != self._detail_req_seq:
             return
         if not items:
+            notify(self._page_ref, t("search.notify.artist_unavailable"), kind="warn")
             return
-        first = items[0]
-        aid = str(first.get("id") or "")
-        aname = str(first.get("name") or artist_name)
-        acov = str(first.get("img_url") or "")
+        best = self._pick_best_catalog_match(items, primary_artist)
+        aid = str(best.get("id") or "")
+        aname = str(best.get("name") or primary_artist)
+        acov = str(best.get("img_url") or "")
         if aid:
-            await self._open_artist(platform, aid, aname, acov)
+            await self._open_artist(
+                plat,
+                aid,
+                aname,
+                acov,
+                push_history=bool(push_history and was_detail_open),
+                _req_seq=req_seq,
+            )
+        else:
+            notify(self._page_ref, t("search.notify.artist_unavailable"), kind="warn")
 
     def _artist_more_actions(self) -> list[ContextMenuAction]:
         """Acciones propias del perfil de artista (radio, abrir en plataforma, ver todas)."""
@@ -1059,15 +1371,15 @@ class SearchView(ft.Container):
             actions.append(
                 ContextMenuAction(
                     t("search.tab.songs"),
-                    icon=PIcons.MAGNIFYING_GLASS,
-                    on_click=lambda: self._search_artist_section(self._detail_title_str, "songs"),
+                    icon=PIcons.MUSIC_NOTES,
+                    on_click=lambda: spawn_task(self._open_artist_section("songs")),
                 )
             )
             actions.append(
                 ContextMenuAction(
                     t("search.tab.albums"),
                     icon=PIcons.DISC,
-                    on_click=lambda: self._search_artist_section(self._detail_title_str, "albums"),
+                    on_click=lambda: spawn_task(self._open_artist_section("albums")),
                 )
             )
         if self._detail_artist_external_url:
@@ -1081,37 +1393,273 @@ class SearchView(ft.Container):
             )
         return actions
 
-    def _search_artist_section(self, artist_name: str, kind: str) -> None:
-        """Abre Buscar filtrado en 'songs' o 'albums' para ver todo el catálogo del artista."""
-        self._close_detail()
-        self._kind = kind
-        if hasattr(self, "_tabs") and hasattr(self._tabs, "set_value"):
+    async def _open_artist_section(self, kind: str) -> None:
+        """Abre una subvista dedicada de Canciones o Álbumes dentro del perfil del artista."""
+        artist_name = (self._detail_title_str or "").strip()
+        platform = self._resolve_catalog_platform(self._detail_platform or self._platform)
+        if not artist_name:
+            return
+        base_tracks = list(self._detail_tracks)
+        base_albums = list(self._detail_albums)
+        if self._detail_current is not None:
+            self._detail_stack.append(dict(self._detail_current))
+
+        service = getattr(self.app_state, "service", None)
+        search_fn = getattr(service, "search_catalog", None) if service is not None else None
+        norm_artist = artist_name.lower()
+
+        if kind == "songs":
+            merged: list[Track] = list(base_tracks)
+            seen_keys = {
+                (str(getattr(tr, "id", "") or ""), str(getattr(tr, "name", "") or "").lower())
+                for tr in merged
+            }
+            if callable(search_fn):
+                try:
+                    raw = await search_fn(platform, artist_name, kind="songs", limit=40)
+                    for item in raw or ():
+                        tr = item.get("track") if isinstance(item, dict) else None
+                        if tr is None and isinstance(item, dict):
+                            tr = Track(
+                                id=str(item.get("id") or ""),
+                                name=str(item.get("name") or ""),
+                                artist=str(item.get("artist") or item.get("subtitle") or artist_name),
+                                album=str(item.get("album") or ""),
+                                duration=str(item.get("duration") or ""),
+                                img_url=str(item.get("img_url") or ""),
+                                platform=platform,
+                                source_url=str(item.get("external_url") or ""),
+                            )
+                        if tr is None:
+                            continue
+                        tr_art = str(getattr(tr, "artist", "") or "").lower()
+                        if norm_artist and tr_art and norm_artist not in tr_art:
+                            continue
+                        key = (str(getattr(tr, "id", "") or ""), str(getattr(tr, "name", "") or "").lower())
+                        if key in seen_keys:
+                            continue
+                        seen_keys.add(key)
+                        merged.append(tr)
+                except Exception:
+                    pass
+            self._show_artist_section_view(artist_name, platform, kind="songs", tracks=merged, albums=[])
+            return
+
+        merged_albums: list[dict] = list(base_albums)
+        seen_alb = {
+            (str(a.get("id") or ""), str(a.get("name") or "").lower())
+            for a in merged_albums
+            if isinstance(a, dict)
+        }
+        if callable(search_fn):
             try:
-                self._tabs.set_value(kind)
+                raw = await search_fn(platform, artist_name, kind="albums", limit=40)
+                for alb in raw or ():
+                    if not isinstance(alb, dict):
+                        continue
+                    sub = str(alb.get("artist") or alb.get("subtitle") or "").lower()
+                    if norm_artist and sub and norm_artist not in sub and "single" not in sub and "ep" not in sub:
+                        continue
+                    key = (str(alb.get("id") or ""), str(alb.get("name") or "").lower())
+                    if key in seen_alb:
+                        continue
+                    seen_alb.add(key)
+                    merged_albums.append(alb)
             except Exception:
                 pass
-        self._search_field.value = artist_name
-        safe_update(self._search_field)
-        self._trigger_search()
+        merged_albums = self._sort_releases_newest_first(merged_albums)
+        self._show_artist_section_view(artist_name, platform, kind="albums", tracks=[], albums=merged_albums)
 
-    async def _open_album_by_name(self, platform: str, album_name: str, artist_name: str = "") -> None:
+    def _show_artist_section_view(
+        self,
+        artist_name: str,
+        platform: str,
+        *,
+        kind: str,
+        tracks: list[Track],
+        albums: list[dict],
+    ) -> None:
+        """Renderiza la subvista completa de Canciones o Álbumes dentro del detalle del artista."""
+        from core.library_models import PlaylistSummary
+        from ui.components.playlist_card import PlaylistCard
+        from ui.mobile import is_compact as _is_compact_sec
+
+        self._detail_current = {
+            "mode": "artist_section",
+            "title": artist_name,
+            "platform": platform,
+            "kind": kind,
+            "tracks": list(tracks),
+            "albums": list(albums),
+        }
+        self._detail_tracks = list(tracks)
+        self._detail_albums = list(albums)
+        self._detail_title_str = artist_name
+        self._detail_platform = platform
+        self._detail_is_artist = False
+
+        sec_title = t("search.tab.songs") if kind == "songs" else t("search.tab.albums")
+        count_n = len(tracks) if kind == "songs" else len(albums)
+        header_controls: list[ft.Control] = [
+            kicker(artist_name.upper()),
+            ft.Text(
+                f"{sec_title} ({count_n})",
+                size=20,
+                color=TEXT_PRIMARY,
+                font_family=FONT_HEADLINE_BOLD,
+                max_lines=1,
+                overflow=ft.TextOverflow.ELLIPSIS,
+            ),
+        ]
+        if kind == "songs" and tracks:
+            btn_h = int(scaled_height(40) or 40)
+            header_controls.append(
+                ft.Row(
+                    controls=[
+                        _primary_btn(
+                            t("playlist_detail.btn.play"),
+                            PIcons.PLAY,
+                            lambda _e: self._play_detail_all(),
+                            height=40,
+                        ),
+                        app_icon_button(
+                            PIcons.SHUFFLE,
+                            size=18,
+                            icon_color=TEXT_MUTED,
+                            hover_color_icon=TEXT_PRIMARY,
+                            tooltip=t("playlist_detail.btn.shuffle"),
+                            on_click=lambda _e: self._play_detail_shuffle(),
+                            width=btn_h,
+                            height=btn_h,
+                            bgcolor=BG_PANEL,
+                            hover_bgcolor=BG_INSET,
+                            border=ft.Border.all(1, BORDER_MUTED),
+                            border_radius=RADIUS_SHARP,
+                        ),
+                    ],
+                    spacing=SPACE_2,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                )
+            )
+        rows: list[ft.Control] = [
+            ft.Container(
+                bgcolor=BG_SURFACE,
+                border=ft.Border.all(1, BORDER_MUTED),
+                border_radius=RADIUS_SM,
+                padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_3),
+                margin=ft.Margin.only(bottom=SPACE_2),
+                content=ft.Column(controls=header_controls, spacing=SPACE_2, tight=True),
+            )
+        ]
+        if kind == "songs":
+            rows.extend(
+                self._build_song_result_row(tr, platform=platform, collection_index=index)
+                for index, tr in enumerate(tracks)
+            )
+        else:
+            compact = _is_compact_sec(self._page_ref)
+            card_w = 132 if compact else 156
+            sorted_albs = self._sort_releases_newest_first(albums)
+            cards = [
+                self._build_album_card(
+                    alb,
+                    platform=platform,
+                    card_width=card_w,
+                    compact_footer=compact,
+                )
+                for alb in sorted_albs
+            ]
+            rows.append(
+                ft.Container(
+                    padding=ft.Padding.only(bottom=SPACE_3),
+                    content=ft.Row(
+                        controls=cards,
+                        wrap=True,
+                        spacing=SPACE_3,
+                        run_spacing=SPACE_3,
+                    ),
+                )
+            )
+        self._detail_lv.controls = rows
+        self._results_stack.visible = False
+        if getattr(self, "_search_header_panel", None) is not None:
+            self._search_header_panel.visible = False
+        if getattr(self, "_search_header_div", None) is not None:
+            self._search_header_div.visible = False
+        self._detail_box.visible = True
+        safe_update(self)
+
+    def _restore_detail_snapshot(self, snap: dict) -> None:
+        if snap.get("mode") == "artist_section":
+            self._show_artist_section_view(
+                str(snap.get("title") or ""),
+                str(snap.get("platform") or self._platform),
+                kind=str(snap.get("kind") or "songs"),
+                tracks=list(snap.get("tracks") or ()),
+                albums=list(snap.get("albums") or ()),
+            )
+            return
+        self._detail_artist_external_url = str(snap.get("external_url") or "")
+        self._show_detail(
+            str(snap.get("title") or ""),
+            list(snap.get("tracks") or ()),
+            platform=str(snap.get("platform") or self._platform),
+            cover=str(snap.get("cover") or ""),
+            item_id=str(snap.get("item_id") or ""),
+            albums=list(snap.get("albums") or ()) or None,
+            is_artist=bool(snap.get("is_artist", False)),
+            artist_subtitle=str(snap.get("artist_subtitle") or ""),
+        )
+
+    async def _open_album_by_name(
+        self,
+        platform: str,
+        album_name: str,
+        artist_name: str = "",
+        *,
+        push_history: bool = True,
+    ) -> None:
         service = getattr(self.app_state, "service", None)
         search_fn = getattr(service, "search_catalog", None) if service is not None else None
         if not callable(search_fn):
+            notify(self._page_ref, t("search.notify.album_unavailable"), kind="error")
             return
+        self._detail_req_seq += 1
+        req_seq = self._detail_req_seq
+        was_detail_open = bool(self._detail_box.visible and self._detail_current is not None)
+        plat = self._resolve_catalog_platform(platform)
         q = f"{album_name} {artist_name}".strip()
+        status_msg = t("search.status.loading_album", name=album_name)
+        self._set_status(status_msg)
+        self._show_detail_loading(status_msg)
         try:
-            items = await search_fn(platform, q, "albums", limit=5)
-        except Exception:
+            items = await search_fn(plat, q, kind="albums", limit=5)
+            if not items and artist_name:
+                items = await search_fn(plat, album_name, kind="albums", limit=5)
+        except Exception as exc:  # noqa: BLE001
+            if req_seq == self._detail_req_seq:
+                notify(self._page_ref, t("search.notify.album_load_error", error=exc), kind="error")
+            return
+        if req_seq != self._detail_req_seq:
             return
         if not items:
+            notify(self._page_ref, t("search.notify.album_unavailable"), kind="warn")
             return
-        first = items[0]
-        aid = str(first.get("id") or "")
-        aname = str(first.get("name") or album_name)
-        acov = str(first.get("img_url") or "")
+        best = self._pick_best_catalog_match(items, album_name, artist_name)
+        aid = str(best.get("id") or "")
+        aname = str(best.get("name") or album_name)
+        acov = str(best.get("img_url") or "")
         if aid:
-            await self._open_album(platform, aid, aname, acov)
+            await self._open_album(
+                plat,
+                aid,
+                aname,
+                acov,
+                push_history=bool(push_history and was_detail_open),
+                _req_seq=req_seq,
+            )
+        else:
+            notify(self._page_ref, t("search.notify.album_unavailable"), kind="warn")
 
     def _build_artist_hero(self, name: str, cover: str, platform: str, subtitle: str) -> ft.Container:
         """Cabecera de artista coherente con el estilo afilado Neo-Ukiyo de Melomaniac (B3)."""
@@ -1239,10 +1787,23 @@ class SearchView(ft.Container):
         artist_subtitle: str = "",
     ) -> None:
         self._detail_tracks = list(tracks)
+        self._detail_albums = list(albums or ())
         self._detail_title_str = title
         self._detail_platform = platform
         self._detail_cover = cover
         self._detail_id = item_id
+        self._detail_current = {
+            "mode": "detail",
+            "title": title,
+            "tracks": list(tracks),
+            "platform": platform,
+            "cover": cover,
+            "item_id": item_id,
+            "albums": list(albums or ()),
+            "is_artist": bool(is_artist),
+            "artist_subtitle": artist_subtitle,
+            "external_url": self._detail_artist_external_url if is_artist else "",
+        }
         self._detail_kicker.value = str(platform or "").upper()
         self._detail_platform_icon.value = _PLATFORM_ICONS.get(platform, PIcons.MUSIC_NOTE)
         self._detail_platform_badge.tooltip = str(platform or "")
@@ -1275,10 +1836,10 @@ class SearchView(ft.Container):
                 ft.Container(
                     padding=ft.Padding.symmetric(horizontal=SPACE_2, vertical=SPACE_2),
                     ink=True,
-                    on_click=lambda _e, nm=title: self._search_artist_section(nm, "songs"),
+                    on_click=lambda _e: spawn_task(self._open_artist_section("songs")),
                     content=ft.Row(
                         controls=[
-                            kicker(f"{t('search.tab.songs')} ({len(tracks)})"),
+                            kicker(f"TOP {len(tracks)} · {t('search.tab.songs').upper()}"),
                             ft.Container(expand=True),
                             app_icon(PIcons.CARET_RIGHT, size=14, color=TEXT_MUTED),
                         ],
@@ -1287,21 +1848,24 @@ class SearchView(ft.Container):
                 )
             )
         rows.extend(
-            self._build_song_result_row(tr, platform=platform, collection_index=index)
+            self._build_song_result_row(
+                tr,
+                platform=platform,
+                collection_index=index,
+                rank_number=(index + 1) if is_artist else None,
+            )
             for index, tr in enumerate(tracks)
         )
         if albums:
-            from core.library_models import PlaylistSummary
-            from ui.components.playlist_card import PlaylistCard
-
+            sorted_albs = self._sort_releases_newest_first(albums)
             rows.append(
                 ft.Container(
                     padding=ft.Padding.only(left=SPACE_2, right=SPACE_2, top=SPACE_3, bottom=SPACE_2),
                     ink=True,
-                    on_click=lambda _e, nm=title: self._search_artist_section(nm, "albums"),
+                    on_click=lambda _e: spawn_task(self._open_artist_section("albums")),
                     content=ft.Row(
                         controls=[
-                            kicker(f"{t('search.tab.albums')} ({len(albums)})"),
+                            kicker(f"{t('search.tab.albums')} ({len(sorted_albs)})"),
                             ft.Container(expand=True),
                             app_icon(PIcons.CARET_RIGHT, size=14, color=TEXT_MUTED),
                         ],
@@ -1309,30 +1873,15 @@ class SearchView(ft.Container):
                     ),
                 )
             )
-            album_cards: list[ft.Control] = []
-            for alb in albums:
-                aid = str(alb.get("id") or "")
-                aname = str(alb.get("name") or "")
-                asub = str(alb.get("year") or alb.get("subtitle") or "")
-                acov = str(alb.get("img_url") or "")
-                alb_summary = PlaylistSummary(
+            album_cards = [
+                self._build_album_card(
+                    alb,
                     platform=platform,
-                    id=aid,
-                    name=aname,
-                    cover_urls=[acov] if acov else [],
-                    track_count=None,
+                    card_width=142,
+                    compact_footer=False,
                 )
-                album_cards.append(
-                    PlaylistCard(
-                        alb_summary,
-                        on_tap=lambda _s, xid=aid, xname=aname, xcov=acov, xp=platform: spawn_task(
-                            self._open_album(xp, xid, xname, xcov)
-                        ),
-                        subtitle_line2=asub,
-                        card_width=142,
-                        compact_footer=False,
-                    )
-                )
+                for alb in sorted_albs
+            ]
             rows.append(
                 ft.Container(
                     padding=ft.Padding.only(bottom=SPACE_3),

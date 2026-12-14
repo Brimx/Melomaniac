@@ -93,11 +93,14 @@ class PlaylistCard(ft.Container):
         on_download: Optional[Callable[[PlaylistSummary], Any]] = None,
         on_open_external: Optional[Callable[[PlaylistSummary], Any]] = None,
         on_add_songs: Optional[Callable[[PlaylistSummary], Any]] = None,
+        on_load_in_gestion: Optional[Callable[[PlaylistSummary], Any]] = None,
         on_remove: Optional[Callable[[PlaylistSummary], Any]] = None,
         on_toggle_favorite: Optional[Callable[[PlaylistSummary], Any]] = None,
         is_favorite: bool = False,
         extra_actions: Optional[Sequence[ContextMenuAction]] = None,
         subtitle_line2: Optional[str] = None,
+        compact_subtitle: Optional[str] = None,
+        show_count: bool = True,
         card_width: int = 160,
         compact_footer: bool = False,
     ):
@@ -109,6 +112,7 @@ class PlaylistCard(ft.Container):
         self._on_download = on_download
         self._on_open_external = on_open_external
         self._on_add_songs = on_add_songs
+        self._on_load_in_gestion = on_load_in_gestion
         self._on_remove = on_remove
         self._on_toggle_favorite = on_toggle_favorite
         self._is_favorite = bool(is_favorite)
@@ -184,7 +188,9 @@ class PlaylistCard(ft.Container):
             overflow=ft.TextOverflow.ELLIPSIS,
         )
 
-        meta_controls: list[ft.Control] = [meta_line1]
+        meta_controls: list[ft.Control] = []
+        if show_count:
+            meta_controls.append(meta_line1)
         if line2_val:
             meta_controls.append(meta_line2)
 
@@ -200,15 +206,28 @@ class PlaylistCard(ft.Container):
         )
         if compact_footer:
             name.expand = True
+            compact_controls: list[ft.Control] = [
+                cover_stack,
+                ft.Row(
+                    controls=[name, self._menu_btn],
+                    spacing=SPACE_1,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+            ]
+            sub_compact = str(compact_subtitle or "").strip()
+            if sub_compact:
+                compact_controls.append(
+                    ft.Text(
+                        sub_compact,
+                        size=FS_META,
+                        color=TEXT_MUTED,
+                        font_family=mono_family("regular"),
+                        max_lines=1,
+                        overflow=ft.TextOverflow.ELLIPSIS,
+                    )
+                )
             col = ft.Column(
-                controls=[
-                    cover_stack,
-                    ft.Row(
-                        controls=[name, self._menu_btn],
-                        spacing=SPACE_1,
-                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                    ),
-                ],
+                controls=compact_controls,
                 spacing=SPACE_1,
                 tight=True,
             )
@@ -317,6 +336,14 @@ class PlaylistCard(ft.Container):
                     t("components.playlist_card.action_add_songs"),
                     icon=PIcons.PLUS,
                     on_click=lambda: self._on_add_songs(summary),
+                )
+            )
+        if self._on_load_in_gestion is not None:
+            actions.append(
+                ContextMenuAction(
+                    t("search.detail.load_in_gestion"),
+                    icon=PIcons.ARROWS_LEFT_RIGHT,
+                    on_click=lambda: self._on_load_in_gestion(summary),
                 )
             )
         if self._on_remove is not None:

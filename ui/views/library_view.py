@@ -723,6 +723,39 @@ class LibraryView(ft.Container):
             t("library.notify.fav_added", name=summary.name) if marked else t("library.notify.fav_removed", name=summary.name),
         )
 
+    def _on_send_card_to_gestion(self, summary) -> None:
+        """Carga cualquier playlist/carpeta de Biblioteca directamente en Gestión."""
+        if self._on_open_gestion is None:
+            return
+        local = summary.platform == LOCAL_LIBRARY_LABEL
+        is_manifest = bool(
+            hasattr(self.library_state, "is_imported_manifest")
+            and self.library_state.is_imported_manifest(summary)
+        )
+
+        async def _load_and_send() -> None:
+            tracks = []
+            try:
+                if is_manifest:
+                    tracks = await asyncio.to_thread(self.library_state.read_manifest_tracks, summary.id)
+                elif local:
+                    tracks = await asyncio.to_thread(self.library_state.read_local_folder_tracks, summary.id)
+                elif self.service is not None:
+                    _, tracks = await self.service.fetch_playlist(summary.platform, summary.id, use_cache=True)
+            except Exception as exc:  # noqa: BLE001
+                notify(self._page_ref, t("library.notify.import_error", error=exc), kind="error")
+                return
+            if not tracks:
+                notify(self._page_ref, t("playlist_detail.notify.no_tracks_for_playlist"), kind="warn")
+                return
+            plat = "" if (local or is_manifest) else str(summary.platform or "")
+            try:
+                self._on_open_gestion(summary.name, list(tracks), platform=plat)
+            except TypeError:
+                self._on_open_gestion(summary.name, list(tracks))
+
+        spawn_task(_load_and_send())
+
     def _card_width(self) -> int:
         """Ancho fluido a 3 columnas en móvil (4+ en tablet) y 160 px en PC compensando escala (B1)."""
         from ui.components.widgets import ui_scale_factor
@@ -782,6 +815,7 @@ class LibraryView(ft.Container):
             on_tap=self._on_open_playlist,
             on_toggle_favorite=self._on_toggle_favorite_playlist,
             on_add_songs=(self._open_add_songs_dialog if can_add else None),
+            on_load_in_gestion=(self._on_send_card_to_gestion if self._on_open_gestion is not None else None),
             on_remove=(self._confirm_delete_playlist if can_delete else None),
             is_favorite=is_fav,
             subtitle_line2=subtitle_line2,

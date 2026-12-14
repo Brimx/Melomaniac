@@ -27,10 +27,10 @@ def visible_library_sources(app_state=None, library_state=None) -> list[str]:
     final para que el usuario sin cuentas conectadas abra directo en ``Local``.
     """
     if app_state is None:
-        return [*PLATFORM_ORDER, LOCAL_LIBRARY_LABEL]
+        return [*sorted(PLATFORM_ORDER, key=str.casefold), LOCAL_LIBRARY_LABEL]
     auth_ok = getattr(app_state, "auth_session_ok", None) or {}
     visible: list[str] = []
-    for plat in PLATFORM_ORDER:
+    for plat in sorted(PLATFORM_ORDER, key=str.casefold):
         has_session = auth_ok.get(plat) is True
         has_cache = False
         if library_state is not None:

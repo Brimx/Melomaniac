@@ -627,8 +627,227 @@ class TestContextMenuLibraryAndSettingsCoercion(unittest.TestCase):
         )
         self.assertEqual(
             visible_library_sources(app_sp, cached_lib),
-            ["YouTube Music", "Spotify", LOCAL_LIBRARY_LABEL],
+            ["Spotify", "YouTube Music", LOCAL_LIBRARY_LABEL],
         )
+
+    def test_search_view_artist_sections_stay_in_detail_and_view_by_name_passes_kind_kwarg(self) -> None:
+        from ui.views.search_view import SearchView
+
+        calls: list[tuple] = []
+
+        async def _fake_search(platform: str, query: str, *, kind: str = "songs", limit: int = 20):
+            calls.append((platform, query, kind, limit))
+            if kind == "artists":
+                return [{"id": "art_1", "name": "Daft Punk", "img_url": ""}]
+            if kind == "albums":
+                return [
+                    {"id": "alb_1", "name": "Discovery", "artist": "Daft Punk", "year": "2001", "img_url": ""},
+                    {"id": "alb_2", "name": "Homework", "artist": "Daft Punk", "year": "1997", "img_url": ""},
+                ]
+            return [
+                {
+                    "id": "s2",
+                    "name": "Harder Better",
+                    "artist": "Daft Punk",
+                    "album": "Discovery",
+                    "duration": "3:44",
+                    "img_url": "",
+                }
+            ]
+
+        async def _fake_artist_overview(platform: str, artist_id: str):
+            return {
+                "artist": {"id": artist_id, "name": "Daft Punk", "subtitle": "Electronic", "img_url": ""},
+                "top_tracks": [
+                    Track(
+                        id="s1", name="One More Time", artist="Daft Punk", album="Discovery",
+                        duration="5:20", img_url="", platform=platform,
+                    )
+                ],
+                "albums": [
+                    {"id": "alb_1", "name": "Discovery", "year": "2001", "img_url": ""},
+                ],
+            }
+
+        async def _fake_album_tracks(platform: str, album_id: str):
+            meta = SimpleNamespace(name="Discovery")
+            tracks = [
+                Track(
+                    id="s1", name="One More Time", artist="Daft Punk", album="Discovery",
+                    duration="5:20", img_url="", platform=platform,
+                )
+            ]
+            return meta, tracks
+
+        service = SimpleNamespace(
+            search_catalog=_fake_search,
+            fetch_artist_overview=_fake_artist_overview,
+            fetch_album_tracks=_fake_album_tracks,
+        )
+        app_state = SimpleNamespace(service=service)
+        sv = SearchView(_mock_page(), app_state)
+
+        async def _run() -> None:
+            await sv._open_artist_by_name("YouTube Music", "Daft Punk")
+            self.assertTrue(sv._detail_box.visible)
+            self.assertTrue(sv._detail_is_artist)
+            self.assertEqual(calls[0], ("YouTube Music", "Daft Punk", "artists", 5))
+
+            # Subvista Canciones permanece dentro del detalle (sin volver al buscador)
+            await sv._open_artist_section("songs")
+            self.assertTrue(sv._detail_box.visible)
+            self.assertFalse(sv._results_stack.visible)
+            self.assertEqual(len(sv._detail_tracks), 2)
+            self.assertEqual(len(sv._detail_stack), 1)
+
+            # Atrás restaura el perfil del artista
+            sv._on_detail_back()
+            self.assertTrue(sv._detail_box.visible)
+            self.assertTrue(sv._detail_is_artist)
+            self.assertEqual(len(sv._detail_stack), 0)
+
+            # Subvista Álbumes también se queda en detalle con 2 álbumes
+            await sv._open_artist_section("albums")
+            self.assertTrue(sv._detail_box.visible)
+            self.assertEqual(len(sv._detail_albums), 2)
+            sv._on_detail_back()
+            self.assertTrue(sv._detail_is_artist)
+
+            # Ver álbum por nombre pasa kind="albums" como keyword y elige mejor coincidencia
+            await sv._open_album_by_name("Local", "Homework", "Daft Punk")
+            self.assertTrue(sv._detail_box.visible)
+            self.assertEqual(sv._detail_title_str, "Discovery")
+            self.assertEqual(calls[-1][2], "albums")
+            # Mejor coincidencia escoge Homework (alb_2) sobre Discovery (alb_1)
+            self.assertEqual(sv._detail_id, "alb_2")
+
+        asyncio.run(_run())
+
+    def test_entity_overlay_preserves_current_module_and_closes_cleanly(self) -> None:
+        from ui.shell.main_ui import PlaylistManagerUI
+
+        opened: list[tuple] = []
+        ev = SimpleNamespace(
+            visible=False,
+            open_artist_by_name=lambda a, p: opened.append(("overlay_artist", a, p)),
+            open_album_by_name=lambda alb, a, p: opened.append(("overlay_album", alb, a, p)),
+        )
+        buscar = SimpleNamespace(
+            open_artist_by_name=lambda a, p: opened.append(("buscar_artist", a, p)),
+        )
+        fake_ui = SimpleNamespace(
+            _current_module=1,  # Biblioteca
+            _entity_view=ev,
+            _panel_buscar=buscar,
+            _module_stack=ft.Stack(controls=[]),
+            player_bar=None,
+        )
+        fake_ui._close_entity_overlay = lambda: PlaylistManagerUI._close_entity_overlay(fake_ui)
+        fake_ui._open_entity_target = lambda: PlaylistManagerUI._open_entity_target(fake_ui)
+
+        PlaylistManagerUI._navigate_to_artist(fake_ui, "Daft Punk", "Spotify")
+        self.assertEqual(fake_ui._current_module, 1)  # no saltó el rail a Buscar
+        self.assertTrue(ev.visible)
+        self.assertEqual(opened, [("overlay_artist", "Daft Punk", "Spotify")])
+
+        PlaylistManagerUI._close_entity_overlay(fake_ui)
+        self.assertFalse(ev.visible)
+
+    def test_netease_credit_only_lyrics_rejected_and_artist_releases_sorted_newest_first(self) -> None:
+        from services.lyrics import _has_usable_lyrics_text, _is_credit_only_line
+        from ui.views.search_view import SearchView
+
+        self.assertTrue(_is_credit_only_line("[00:00.00-1] 作词 : Tommy Richman/Ryder Johnson"))
+        self.assertTrue(_is_credit_only_line("[00:00.00-1] 作曲 : Tommy Richman/Ryder Johnson"))
+        self.assertFalse(
+            _has_usable_lyrics_text(
+                [],
+                "[00:00.00-1] 作词 : Tommy Richman/Ryder Johnson\n[00:00.00-1] 作曲 : Tommy Richman/Ryder Johnson",
+            )
+        )
+        self.assertTrue(_has_usable_lyrics_text([], "Line one of real lyrics\nLine two of real lyrics"))
+
+        releases = [
+            {"id": "a1", "name": "ALLIGATOR", "year": "2022"},
+            {"id": "a2", "name": "COYOTE", "year": "2024"},
+            {"id": "s1", "name": "Narcissist", "release_date": "2026-02-14"},
+            {"id": "a3", "name": "WORLDS APART*", "year": "2025"},
+        ]
+        ordered = SearchView._sort_releases_newest_first(releases)
+        self.assertEqual([r["name"] for r in ordered], ["Narcissist", "WORLDS APART*", "COYOTE", "ALLIGATOR"])
+
+    def test_block_d_active_menu_and_autoplay_in_queue_header(self) -> None:
+        from core.i18n import t
+        from core.playback import PlayableTrack
+        from ui.player.player_bar import PlayerBar
+        from ui.player.player_queue import PlayerQueuePanel
+        from ui.views.playlist_detail_rows import build_track_context_actions
+
+        page = _mock_page()
+        page.services = []
+        bar = PlayerBar(page)
+        tr = Track(
+            id="t1", name="Aerodynamic", artist="Daft Punk", album="Discovery",
+            duration="3:27", img_url="", platform="YouTube Music",
+            source_url="https://music.youtube.com/watch?v=1",
+        )
+        bar.queue.set_tracks(
+            [PlayableTrack(path="", track=tr, duration_ms=207_000, container="m4a", codec="aac", is_stream=True)],
+            start_index=0,
+        )
+        viewed: list[tuple] = []
+        bar._on_view_artist = lambda a, p: viewed.append(("artist", a, p))
+        bar._on_view_album = lambda alb, a, p: viewed.append(("album", alb, a, p))
+
+        # D2: Autoplay no flota en la barra sino en la cabecera de Cola
+        self.assertIsNone(bar._autoplay_btn)
+        qp = PlayerQueuePanel(page, bar)
+        self.assertIsNotNone(qp._autoplay_btn)
+        self.assertFalse(bar.autoplay)
+        qp._autoplay_btn.on_click(None)
+        self.assertTrue(bar.autoplay)
+
+        # D1: menú activo sin play_next/enqueue y con Ver artista / Ver álbum
+        actions = bar.build_active_track_actions()
+        labels = [a.label for a in actions]
+        self.assertNotIn(t("playlist_detail.menu.play_next"), labels)
+        self.assertNotIn(t("playlist_detail.menu.enqueue"), labels)
+        self.assertIn(t("search.btn.view_artist"), labels)
+        self.assertIn(t("search.btn.view_album"), labels)
+        next(a for a in actions if a.label == t("search.btn.view_artist")).on_click()
+        next(a for a in actions if a.label == t("search.btn.view_album")).on_click()
+        self.assertEqual(viewed, [("artist", "Daft Punk", "YouTube Music"), ("album", "Discovery", "Daft Punk", "YouTube Music")])
+
+        # D1: menú de filas de PlaylistDetailView también ofrece Ver artista / Ver álbum
+        fake_view = SimpleNamespace(
+            _has_file_by_id={},
+            _selection_mode=False,
+            _selected_ids=set(),
+            app_state=None,
+            player_bar=bar,
+            _page_ref=page,
+            _launch=lambda _u: None,
+            _start_selection_with=lambda _t: None,
+        )
+        row_labels = [a.label for a in build_track_context_actions(fake_view, tr, 1)]
+        self.assertIn(t("search.btn.view_artist"), row_labels)
+        self.assertIn(t("search.btn.view_album"), row_labels)
+
+        # D1: tocar artista/álbum en NowPlayingScene abre show_context_menu sin TypeError (x/y)
+        from ui.player.now_playing_scene import NowPlayingScene
+
+        scene_stub = SimpleNamespace(player_bar=bar, _page_ref=page)
+        with patch("ui.components.context_menu.show_context_menu") as mock_menu:
+            NowPlayingScene._on_artist_line_click(
+                scene_stub,
+                SimpleNamespace(global_position=SimpleNamespace(x=120.0, y=340.0)),
+            )
+            mock_menu.assert_called_once()
+            _, kw = mock_menu.call_args
+            self.assertEqual(kw.get("x"), 120.0)
+            self.assertEqual(kw.get("y"), 340.0)
+            self.assertNotIn("position", kw)
+        bar.release()
 
 
 if __name__ == "__main__":

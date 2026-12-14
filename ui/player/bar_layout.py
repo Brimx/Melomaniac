@@ -1094,15 +1094,8 @@ def _build_volume_and_queue_section(bar) -> ft.Row:
         ink=True,
         on_click=bar._on_ab_repeat_click,
     )
-    bar._autoplay_btn = app_icon_button(
-        glyph="∞",
-        size=16,
-        icon_color=TEXT_MUTED,
-        tooltip=t("player.radio.off"),
-        on_click=bar.toggle_autoplay,
-        width=28,
-        height=28,
-    )
+    # Autoplay (∞) vive ahora en la cabecera del panel de Cola (D2), no flotando en la barra.
+    bar._autoplay_btn = None
 
     return ft.Row(
         controls=[bar._ab_btn, vol_row, bar._lyrics_btn, bar._queue_btn],
@@ -1127,12 +1120,6 @@ def _assemble_bar_row(
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
         tight=True,
     )
-    bar._autoplay_btn.left = -(bar._autoplay_btn.width + SPACE_1)
-    bar._autoplay_btn.top = SPACE_1
-    tools_stack = ft.Stack(
-        controls=[right_row, bar._autoplay_btn],
-        clip_behavior=ft.ClipBehavior.NONE,
-    )
     bar._ambient_wash = ft.Container(
         left=0,
         top=0,
@@ -1151,7 +1138,7 @@ def _assemble_bar_row(
             ),
             bar._center_host,
             ft.Container(
-                content=ft.Container(content=tools_stack, max_width=PLAYER_BAR_TOOLS_MAX_W),
+                content=ft.Container(content=right_row, max_width=PLAYER_BAR_TOOLS_MAX_W),
                 alignment=ft.Alignment.CENTER_RIGHT,
                 expand=2,
             ),

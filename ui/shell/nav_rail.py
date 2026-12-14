@@ -187,6 +187,9 @@ def build_nav_rail(ui) -> None:
     ui._rail_focus_idx: int | None = None
 
     def _select_module(idx: int) -> None:
+        close_overlay = getattr(ui, "_close_entity_overlay", None)
+        if callable(close_overlay):
+            close_overlay()
         if idx == ui._current_module:
             return
         prev_idx = ui._current_module
