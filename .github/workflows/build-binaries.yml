@@ -37,12 +37,16 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.14"
-          cache: "pip"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: "requirements.txt"
 
       - name: Install Python dependencies
         run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
+          uv pip install --system -r requirements.txt
 
       - name: Compile check
         run: python -m compileall -q app.py core engine services ui scripts
@@ -74,7 +78,12 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.14"
-          cache: "pip"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: "requirements.txt"
 
       - name: Install system dependencies
         run: |
@@ -89,9 +98,7 @@ jobs:
 
       - name: Install Python dependencies
         run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-          pip install pyinstaller
+          uv pip install --system -r requirements.txt pyinstaller
 
       - name: Build Linux standalone packages
         run: |
@@ -276,7 +283,12 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.14"
-          cache: "pip"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: "requirements.txt"
 
       - name: Install Inno Setup and zstd
         run: |
@@ -284,9 +296,7 @@ jobs:
 
       - name: Install Python dependencies
         run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-          pip install pyinstaller
+          uv pip install --system -r requirements.txt pyinstaller
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -373,13 +383,16 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.14"
-          cache: "pip"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: "requirements.txt"
 
       - name: Install Python dependencies
         run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-          pip install pyinstaller
+          uv pip install --system -r requirements.txt pyinstaller
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -481,6 +494,12 @@ jobs:
         with:
           python-version: "3.14"
 
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: "pyproject.toml"
+
       - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
@@ -502,17 +521,16 @@ jobs:
 
       - name: Install Flet CLI
         run: |
-          python -m pip install --upgrade pip
-          pip install flet==1.1.4 flet-cli==1.1.4 flet-audio==1.1.4
+          uv pip install --system flet==1.1.4 flet-cli==1.1.4 flet-audio==1.1.4
 
       - name: Test patched SpotAPI without curl
         run: |
           python scripts/build_android.py --wheel-dir "$RUNNER_TEMP/android-wheels"
-          python -m venv "$RUNNER_TEMP/android-tests"
+          uv venv "$RUNNER_TEMP/android-tests"
           PYTHON="$RUNNER_TEMP/android-tests/bin/python"
           python -c 'import tomllib; from pathlib import Path; print(*(d for d in tomllib.loads(Path("pyproject.toml").read_text())["project"]["dependencies"] if not d.startswith(("spotapi==", "flet-auth-webview", "flet-media-session"))), sep="\n")' > "$RUNNER_TEMP/android-tests/requirements.txt"
-          "$PYTHON" -m pip install -r "$RUNNER_TEMP/android-tests/requirements.txt" "$RUNNER_TEMP"/android-wheels/*.whl
-          "$PYTHON" -m pip check
+          uv pip install --python "$PYTHON" -r "$RUNNER_TEMP/android-tests/requirements.txt" "$RUNNER_TEMP"/android-wheels/*.whl
+          uv pip check --python "$PYTHON"
           ANDROID_ROOT=/system "$PYTHON" -c 'from importlib.metadata import version; from importlib.util import find_spec; assert find_spec("curl_cffi") is None; assert version("spotapi") == "1.2.8+android.1"; from services.platforms import spotify; assert spotify.HAS_SPOTIFY, spotify._SPOTIFY_IMPORT_ERROR; import yt_dlp'
           ANDROID_ROOT=/system "$PYTHON" -m unittest tests.test_spotify_android_transport tests.test_android_packaging
 
