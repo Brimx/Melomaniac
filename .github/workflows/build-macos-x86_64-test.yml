@@ -39,8 +39,7 @@ jobs:
 
       - name: Install Python dependencies
         run: |
-          uv pip install --system -r requirements.txt
-          uv pip install --system pyinstaller
+          uv pip install --system -r requirements.txt pyinstaller
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -95,6 +94,10 @@ jobs:
             cat /tmp/macos-smoke.log || true
             exit 1
           fi
+          # Captura de la ventana en el runner (GPU real) como evidencia visual;
+          # en la VM local no renderiza por falta de Metal (ver nota Herramientas/VM en Linux)
+          screencapture -x dist-release/macos-smoke.png || true
+          ls -lh dist-release/macos-smoke.png || true
           kill "$APP_PID" 2>/dev/null || true
           for _ in 1 2 3 4 5 6 7 8 9 10; do
             kill -0 "$APP_PID" 2>/dev/null || break
@@ -109,3 +112,11 @@ jobs:
           name: melomaniac-macos-x86_64-test
           path: dist-release/*-macos-x86_64-test.dmg
           retention-days: 14
+
+      - name: Upload smoke screenshot artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: melomaniac-macos-smoke-screenshot
+          path: dist-release/macos-smoke.png
+          retention-days: 14
+          if-no-files-found: warn
