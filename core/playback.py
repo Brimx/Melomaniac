@@ -551,6 +551,71 @@ def build_pending_stream_track(track: Track) -> PlayableTrack:
     )
 
 
+def serialize_playback_item(item: PlayableTrack) -> dict | None:
+    """Convierte una pista al formato guardado de la sesión de reproducción."""
+    if bool(getattr(item, "is_stream", False)):
+        t = item.track
+        if not str(getattr(t, "name", "") or "").strip():
+            return None
+        return {
+            "kind": "stream",
+            "id": str(getattr(t, "id", "") or ""),
+            "name": str(getattr(t, "name", "") or ""),
+            "artist": str(getattr(t, "artist", "") or ""),
+            "album": str(getattr(t, "album", "") or ""),
+            "duration": str(getattr(t, "duration", "") or ""),
+            "img_url": str(getattr(t, "img_url", "") or ""),
+            "platform": str(getattr(t, "platform", "") or ""),
+            "duration_ms": max(0, int(item.duration_ms or getattr(t, "duration_ms", 0) or 0)),
+            "is_explicit": bool(getattr(t, "is_explicit", False)),
+            "isrc": getattr(t, "isrc", None),
+            "source_url": str(getattr(t, "source_url", "") or ""),
+        }
+    if not item.path:
+        return None
+    return {
+        "kind": "local",
+        "path": os.path.abspath(item.path),
+        "is_explicit": bool(getattr(item.track, "is_explicit", False)),
+    }
+
+
+def deserialize_playback_item(raw: dict) -> PlayableTrack | None:
+    """Restaura una pista guardada, con resolución diferida para el streaming."""
+    if not isinstance(raw, dict):
+        return None
+    kind = str(raw.get("kind") or "").lower()
+    if kind == "stream":
+        name = str(raw.get("name") or "").strip()
+        if not name:
+            return None
+        try:
+            dur_ms = max(0, int(raw.get("duration_ms") or 0))
+        except (TypeError, ValueError):
+            dur_ms = 0
+        tr = Track(
+            id=str(raw.get("id") or ""),
+            name=name,
+            artist=str(raw.get("artist") or ""),
+            album=str(raw.get("album") or ""),
+            duration=str(raw.get("duration") or ""),
+            img_url=str(raw.get("img_url") or ""),
+            platform=str(raw.get("platform") or ""),
+            duration_ms=dur_ms,
+            is_explicit=bool(raw.get("is_explicit", False)),
+            isrc=raw.get("isrc"),
+            source_url=str(raw.get("source_url") or ""),
+        )
+        return build_pending_stream_track(tr)
+    path_val = str(raw.get("path") or "")
+    if not path_val or not os.path.isfile(path_val):
+        return None
+    playable = build_playable_track(path_val)
+    if playable is not None and bool(raw.get("is_explicit", False)):
+        playable.track.is_explicit = True
+    return playable
+
+
 def is_remote_track(track: Track) -> bool:
     """True si la pista pertenece a una plataforma de streaming (no a disco local)."""
     return str(getattr(track, "platform", "") or "").strip() not in (
