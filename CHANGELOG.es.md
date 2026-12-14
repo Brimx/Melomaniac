@@ -2,11 +2,22 @@
 
 [English](CHANGELOG.md) · **Español**
 
+## 5.7.0 — 2026-12-14
+
+- **APK de Android.** Esta versión incluye un APK ARM64 mayormente estable tras pruebas extensas (aún sujeto a cambios y ajustes según pruebas en dispositivo). Todos los `BottomSheet` móviles respetan la barra inferior de navegación mediante `SafeArea`, y `MediaSession` en Android expone controles de Aleatorio y Repetir además de Reproducir/Pausar, Siguiente, Anterior y búsqueda de posición.
+- **Biblioteca.** Nueva pestaña Inicio con hasta seis elementos fijados, recientes y accesos a playlists, canciones favoritas, descargas y archivos locales. Creación de playlists con portada local personalizada y detección automática del directorio de descargas en Local.
+- **Móvil y apariencia.** Biblioteca compacta de tres columnas, filtros y pestañas con iconos Phosphor renovados, detalles de álbum y playlist unificados y perfil de artista Neo-Ukiyo. Mejoras de navegación Atrás, menús, diálogos, acciones, espacios seguros, textura Seigaiha y escena Reproduciendo. La apariencia inicial puede seguir el tema del sistema.
+- **Buscar y Gestión.** Búsqueda y reproducción del catálogo público de YouTube Music (canciones, álbumes y artistas) sin sesión activa, con respaldo anónimo ante sesiones expiradas. Detalles y acciones contextuales de artistas y álbumes sin mover el rail de navegación; el catálogo sigue la plataforma de origen, confirma el reemplazo y conserva el destino. Los selectores sincronizan bibliotecas bajo demanda cuando no hay caché.
+- **Playlists y transferencias.** Al añadir a una playlist existente se muestra el progreso y se omiten canciones ya presentes, también al verificar el destino bajo bloqueo. Mejor manejo de escrituras parciales, errores y recuperación; se conserva el estado de los diálogos al fallar.
+- **Reproductor.** Cola de usuario y autoplay más claros, mejor comportamiento al volver a encolar una pista, ajustes en Letras y Cola, y correcciones de Aleatorio/Repetir en los controles multimedia de Windows (SMTC). Resolución de streams con Innertube y alternativas cuando sea necesario.
+- **Letras.** NetEase complementa a LRCLIB cuando no se encuentra una letra utilizable, filtrando respuestas que solo traen créditos.
+- **Coincidencias y descargas.** Cancelación directa de colas pausadas o restauradas sin tener que reanudarlas antes, limpiando pistas pendientes y el diario SQLite. Búsqueda de más candidatos, mejor tratamiento de créditos y ediciones, e instalación automática de FFmpeg al iniciar en plataformas compatibles cuando sea necesaria.
+- **Estabilidad y contribución.** Mejoras en cancelación de sincronización de Biblioteca, selección filtrada, exportación y edición de metadatos; créditos y licencias expandibles en Acerca de y nuevas guías de contribución en español e inglés.
+
 ## 5.6.0 — 2026-12-12
 
 - **Android Beta.** APK ARM64 independiente con SpotAPI sobre requests, certificados persistentes, recuperación de Apple dentro del WebView y descargas M4A sin FFmpeg. Se corrigen la carga de traducciones de YouTube Music, la navegación atrás y los diálogos móviles.
 - **Sesiones.** Escritura atómica de credenciales y restauración de la sesión anterior ante rechazos confirmados.
-- **Sincronización en Gestión y playlists existentes.** Los selectores de playlist de Gestión (origen, transferir a existente, añadir a playlist y exportar) sincronizan bajo demanda cuando una plataforma aún no tiene biblioteca cacheada, en vez de aparecer vacíos. Añadir a una playlist existente ahora muestra el progreso de resolución, inserta solo las canciones que faltan y una verificación fallida ya no bloquea los anexos posteriores de las canciones ausentes.
 - **Recuperación.** Diario SQLite para descargas y transferencias, publicación de archivos sin sobrescritura y verificación del destino antes de repetir operaciones dudosas. Servicio Android para trabajos activos mientras el sistema lo permita.
 - **Reproductor.** Controles SMTC en Windows y Ahora suena en macOS. Mejor continuidad de la sesión multimedia Android entre pistas. Linux conserva MPRIS.
 - **Búsqueda y letras.** Separación de ediciones en caché, revisión de más candidatos y protección ante errores transitorios de LRCLIB.

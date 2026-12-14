@@ -42,7 +42,7 @@ Aplicación de escritorio y Android (beta) para **transferir playlists entre You
 
 ---
 
-**5.6.0:** recuperación de descargas y transferencias, controles multimedia y mejoras de sesión en Android Beta. Consulta el [historial de cambios](CHANGELOG.es.md).
+**5.7.0:** APK ARM64 de Android mayormente estable, Inicio de Biblioteca con fijados y creación de playlists, búsqueda pública de YouTube Music sin sesión, controles Aleatorio/Repetir en MediaSession Android y letras con NetEase como respaldo. Consulta el [historial de cambios](CHANGELOG.es.md).
 
 ## Por qué existe Melomaniac
 
@@ -91,7 +91,7 @@ Después le añadí una biblioteca local y un reproductor integrado. Uso Linux y
 - **Sincronización entre playlists:** vincular una playlist de origen con otra de destino y reflejar los cambios del origen usando el mismo motor de coincidencia que en las transferencias. Primero al abrir la app; después, evaluar un servicio ligero y opcional en segundo plano.
 - **Descarga automática de nuevas pistas:** seguir una playlist descargada para encolar las canciones nuevas en la misma carpeta, sin volver a descargar las existentes.
 - **Flow (descubrimiento):** perfil local de recomendaciones basado en tu biblioteca, tus favoritos y el futuro historial de escucha. La meta es sugerir música más allá de lo último que escuchaste y explicar cada recomendación.
-- **Android:** la primera beta ya forma parte de 5.4.0. Queda por mejorar la descarga de audio, la reproducción con la pantalla apagada y los permisos en Android 13+.
+- **Android:** la beta permite descargas M4A nativas cuando hay un flujo compatible. Siguen pendientes mejoras y validaciones en dispositivos, incluida la reproducción con la pantalla apagada.
 
 [Ver el roadmap en el sitio oficial](https://melomaniac-music.vercel.app/?lang=es#roadmap).
 

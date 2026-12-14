@@ -2,11 +2,22 @@
 
 **English** · [Español](CHANGELOG.es.md)
 
+## 5.7.0 — 2026-12-14
+
+- **Android APK.** This release ships a mostly stable ARM64 Android APK after extensive testing (still subject to refinements and fixes as real-device feedback comes in). All mobile `BottomSheet`s now respect the bottom system navigation bar via `SafeArea`, and Android `MediaSession` exposes Shuffle and Repeat controls alongside Play/Pause, Next, Previous and Seek.
+- **Library.** New Library Home with up to six pinned items, recents and shortcuts to playlists, liked songs, downloads and local files. Create playlists with custom local artwork, and auto-detect the downloads directory in Local.
+- **Mobile and appearance.** Compact three-column Library, refreshed filters and Phosphor tabs, unified album and playlist details, and a Neo-Ukiyo artist profile. Improved Back navigation, menus, dialogs, actions, safe areas, Seigaiha texture and the Now Playing scene. Initial appearance can follow the system theme.
+- **Search and Manage.** Browse and play YouTube Music public catalog (songs, albums and artists) without an active account, with anonymous fallback on expired sessions. Artist and album details and contextual actions work without shifting the navigation rail; the catalog follows the source platform, confirms replacement and preserves the destination. Playlist pickers sync libraries on demand when no cache exists.
+- **Playlists and transfers.** Appending to an existing playlist shows progress and skips tracks already present, including when checking the destination under lock. Better partial-write reporting, error handling and recovery; dialog state is preserved on failure.
+- **Playback.** Clearer user queue and autoplay, improved behavior when re-queueing a track, Lyrics and Queue refinements, and Windows SMTC Shuffle/Repeat fixes. Stream resolution uses Innertube with alternatives when needed.
+- **Lyrics.** NetEase complements LRCLIB when no usable lyrics are found, filtering credit-only responses.
+- **Matching and downloads.** Cancel paused or restored download queues directly without resuming first, clearing pending tracks and the SQLite journal. More search candidates, improved credit and edition handling, and automatic FFmpeg installation at startup on supported platforms when needed.
+- **Stability and contributing.** Improvements to Library sync cancellation, filtered selection, export and metadata editing; expandable credits/licenses in About and new English and Spanish contributing guides.
+
 ## 5.6.0 — 2026-12-12
 
 - **Android Beta.** Separate ARM64 APK with SpotAPI over requests, persistent TLS certificates, in-app Apple account recovery and improved mobile dialogs.
 - **Sessions.** Save credentials atomically and distinguish confirmed rejection from temporary provider failures.
-- **Manage sync & existing playlists.** Playlist pickers in Manage (source, transfer to existing, add-to-playlist and export) sync on demand when a platform has no cached library yet, instead of showing empty. Appending to an existing playlist now shows resolution progress, only inserts tracks not already present, and a failed verification no longer blocks later appends of the missing tracks.
 - **Recovery.** Journal downloads and transfers in SQLite, publish files without overwriting existing music and check uncertain playlist writes before retrying. Android keeps active jobs in a foreground service when allowed.
 - **Playback.** Add Windows SMTC and macOS Now Playing controls and keep Android media sessions active between tracks. Linux retains MPRIS.
 - **Matching and lyrics.** Separate track editions in the cache, evaluate more YouTube candidates and avoid caching transient LRCLIB failures as missing lyrics.

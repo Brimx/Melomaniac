@@ -42,7 +42,7 @@ Desktop application to **transfer playlists between YouTube Music, Apple Music, 
 
 ---
 
-**5.6.0:** recover interrupted downloads and transfers, use system media controls and keep Android Beta sessions across restarts. See the [changelog](CHANGELOG.md).
+**5.7.0:** mostly stable Android ARM64 APK, Library Home with pinned items and playlist creation, anonymous YouTube Music catalog search, Android MediaSession shuffle/repeat controls, and NetEase lyrics fallback. See the [changelog](CHANGELOG.md).
 
 ## Why Melomaniac exists
 
@@ -91,7 +91,7 @@ I later added a local library and a built-in player. I use Linux and wanted to l
 - **Playlist sync:** link a source playlist to a destination and apply source changes using the same matching engine as transfers. Start with checks when the app opens, then evaluate an optional lightweight background service.
 - **Automatic downloads for new tracks:** follow a downloaded playlist to queue new tracks in the same folder without downloading existing files again.
 - **Flow (discovery):** a local recommendation profile based on your library, favorites, and planned listening history. The goal is to recommend music beyond your most recent plays and explain each suggestion.
-- **Android:** the first beta is part of 5.4.0. Audio downloads, playback with the screen off, and Android 13+ permissions still need work.
+- **Android:** the beta supports native M4A downloads when a compatible stream is available. Further improvements and device validation remain, including screen-off playback.
 
 [See the roadmap on the website](https://melomaniac-music.vercel.app/?lang=en#roadmap).
 
