@@ -342,6 +342,15 @@ class VinylDisc(ft.Stack):
         self._spinning = True
         self._advance_rotation(self._spin_gen, start_angle=current)
 
+    def ensure_spinning(self, active: bool) -> None:
+        """Vigilante idempotente (A3): garantiza giro si ``active`` y pausa si no."""
+        want = bool(active)
+        if want:
+            if not self._spinning or self._is_spin_stale() or not self._should_spin:
+                self.set_spinning(True)
+        elif self._spinning or self._should_spin:
+            self.set_spinning(False)
+
     def set_spinning(self, active: bool) -> None:
         self._should_spin = bool(active)
         if self._should_spin:

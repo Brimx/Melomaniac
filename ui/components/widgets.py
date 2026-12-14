@@ -847,9 +847,9 @@ def adapt_dialog_for_compact(
     page: ft.Page | None,
     dlg: ft.AlertDialog,
 ) -> ft.AlertDialog:
-    """Acota ancho a ``min(w, page.width - 32)`` y activa ``scrollable=True`` en modo compacto."""
+    """Acota ancho, paddings y botones de diálogo para compacto sin escala colosal (A1/F2)."""
     from ui.mobile import is_compact
-    from ui.theme.tokens import MOBILE_DIALOG_MARGIN
+    from ui.theme.tokens import ACTION_BTN_H, MOBILE_DIALOG_MARGIN
 
     if not is_compact(page):
         return dlg
@@ -864,7 +864,17 @@ def adapt_dialog_for_compact(
             )
         except (TypeError, ValueError):
             raw_w = 0.0
-    max_w = max(240.0, (raw_w if raw_w > 0 else 390.0) - float(MOBILE_DIALOG_MARGIN))
+
+    # Margen e inset compactos para aprovechar todo el ancho útil de 360-390 px.
+    try:
+        dlg.inset_padding = ft.Padding.symmetric(horizontal=14, vertical=18)
+        dlg.content_padding = ft.Padding.only(left=16, top=12, right=16, bottom=10)
+        dlg.actions_padding = ft.Padding.only(left=14, right=14, bottom=12)
+    except Exception:
+        pass
+
+    eff_screen = raw_w if raw_w > 0 else 390.0
+    max_w = max(240.0, eff_screen - max(float(MOBILE_DIALOG_MARGIN), 28.0) - 32.0)
 
     # Acota tanto el contenedor exterior de app_dialog como un posible contenedor interior.
     content = getattr(dlg, "content", None)
@@ -883,10 +893,7 @@ def adapt_dialog_for_compact(
         pass
     _sanitize_scrollable_tree(content, bounded_h=False)
 
-    # F2: unifica anchos de campos y alturas de botones de acción en compacto.
-    from ui.theme.tokens import MOBILE_TOUCH_TARGET
-
-    field_max_w = max(200.0, max_w - 24.0)
+    field_max_w = max(200.0, max_w - 8.0)
     stack = [content]
     while stack:
         cur = stack.pop()
@@ -906,10 +913,12 @@ def adapt_dialog_for_compact(
         if isinstance(ctrls, (list, tuple)):
             stack.extend(ctrls)
 
+    # Botones de diálogo proporcionados (ACTION_BTN_H = 36) fuera de _ui_scale_host:
+    # evita botones gigantes de 48 px que desproporcionan el diálogo en móvil.
     for act in list(getattr(dlg, "actions", None) or []):
         if isinstance(act, (ft.Button, ft.OutlinedButton, ft.TextButton)):
             try:
-                act.height = MOBILE_TOUCH_TARGET
+                act.height = ACTION_BTN_H
             except Exception:
                 pass
     return dlg
@@ -1483,25 +1492,35 @@ def sheet_drag_handle(
     on_vertical_drag_update=None,
     on_vertical_drag_end=None,
     tooltip: str | None = None,
+    subtle: bool = False,
 ) -> ft.Control:
-    """Tirador superior Neo-Ukiyo para BottomSheets y escenas móviles (sustituye el handle Material)."""
-    pill = ft.Container(
-        bgcolor=BG_SURFACE,
-        border=ft.Border.all(1, BORDER_MUTED),
-        border_radius=RADIUS_SHARP,
-        padding=ft.Padding.symmetric(horizontal=SPACE_3 + SPACE_1, vertical=7),
-        tooltip=tooltip,
-        content=ft.Row(
-            controls=[
-                ft.Container(width=12, height=2, bgcolor=BORDER_CONTROL),
-                ft.Container(width=38, height=3.5, bgcolor=ACCENT, border_radius=RADIUS_SHARP),
-                ft.Container(width=12, height=2, bgcolor=BORDER_CONTROL),
-            ],
-            spacing=SPACE_2,
-            tight=True,
-            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-        ),
-    )
+    """Tirador superior para BottomSheets y escenas móviles."""
+    if subtle:
+        pill = ft.Container(
+            width=36,
+            height=4,
+            bgcolor=BORDER_CONTROL,
+            border_radius=RADIUS_SHARP,
+            tooltip=tooltip,
+        )
+    else:
+        pill = ft.Container(
+            bgcolor=BG_SURFACE,
+            border=ft.Border.all(1, BORDER_MUTED),
+            border_radius=RADIUS_SHARP,
+            padding=ft.Padding.symmetric(horizontal=SPACE_3 + SPACE_1, vertical=7),
+            tooltip=tooltip,
+            content=ft.Row(
+                controls=[
+                    ft.Container(width=12, height=2, bgcolor=BORDER_CONTROL),
+                    ft.Container(width=38, height=3.5, bgcolor=ACCENT, border_radius=RADIUS_SHARP),
+                    ft.Container(width=12, height=2, bgcolor=BORDER_CONTROL),
+                ],
+                spacing=SPACE_2,
+                tight=True,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+        )
     bar = ft.Container(
         alignment=ft.Alignment.CENTER,
         padding=ft.Padding.symmetric(vertical=SPACE_2),

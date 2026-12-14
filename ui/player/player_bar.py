@@ -34,6 +34,8 @@ from core.playback import (
     build_playable_track,
     build_stream_playable_track,
     build_playable_for_track,
+    deserialize_playback_item,
+    serialize_playback_item,
 )
 from core.radio import select_radio_tracks
 from engine.download_search import invalidate_stream_cache, resolve_stream_info
@@ -75,6 +77,7 @@ from ui.components.widgets import (
     safe_update,
     sync_explicit_badge,
 )
+from ui.player import cover_art
 from ui.player.bar_layout import build_player_bar_layout
 from ui.player.player_media_session import MediaSessionController
 from ui.player.player_mpris import MprisController
@@ -1263,68 +1266,8 @@ class PlayerBar(ft.Container):
         self._radio_track_started(nxt)
         return True
 
-    @staticmethod
-    def _serialize_playback_item(item: PlayableTrack) -> dict | None:
-        if bool(getattr(item, "is_stream", False)):
-            t = item.track
-            if not str(getattr(t, "name", "") or "").strip():
-                return None
-            return {
-                "kind": "stream",
-                "id": str(getattr(t, "id", "") or ""),
-                "name": str(getattr(t, "name", "") or ""),
-                "artist": str(getattr(t, "artist", "") or ""),
-                "album": str(getattr(t, "album", "") or ""),
-                "duration": str(getattr(t, "duration", "") or ""),
-                "img_url": str(getattr(t, "img_url", "") or ""),
-                "platform": str(getattr(t, "platform", "") or ""),
-                "duration_ms": max(0, int(item.duration_ms or getattr(t, "duration_ms", 0) or 0)),
-                "is_explicit": bool(getattr(t, "is_explicit", False)),
-                "isrc": getattr(t, "isrc", None),
-                "source_url": str(getattr(t, "source_url", "") or ""),
-            }
-        if not item.path:
-            return None
-        return {
-            "kind": "local",
-            "path": os.path.abspath(item.path),
-            "is_explicit": bool(getattr(item.track, "is_explicit", False)),
-        }
-
-    @staticmethod
-    def _deserialize_playback_item(raw: dict) -> PlayableTrack | None:
-        if not isinstance(raw, dict):
-            return None
-        kind = str(raw.get("kind") or "").lower()
-        if kind == "stream":
-            name = str(raw.get("name") or "").strip()
-            if not name:
-                return None
-            try:
-                dur_ms = max(0, int(raw.get("duration_ms") or 0))
-            except (TypeError, ValueError):
-                dur_ms = 0
-            tr = Track(
-                id=str(raw.get("id") or ""),
-                name=name,
-                artist=str(raw.get("artist") or ""),
-                album=str(raw.get("album") or ""),
-                duration=str(raw.get("duration") or ""),
-                img_url=str(raw.get("img_url") or ""),
-                platform=str(raw.get("platform") or ""),
-                duration_ms=dur_ms,
-                is_explicit=bool(raw.get("is_explicit", False)),
-                isrc=raw.get("isrc"),
-                source_url=str(raw.get("source_url") or ""),
-            )
-            return build_pending_stream_track(tr)
-        path_val = str(raw.get("path") or "")
-        if not path_val or not os.path.isfile(path_val):
-            return None
-        playable = build_playable_track(path_val)
-        if playable is not None and bool(raw.get("is_explicit", False)):
-            playable.track.is_explicit = True
-        return playable
+    _serialize_playback_item = staticmethod(serialize_playback_item)
+    _deserialize_playback_item = staticmethod(deserialize_playback_item)
 
     def _persist_playback_state(self, *, sync: bool = False) -> None:
         if not bool(getattr(settings_store, "get_resume_on_open", lambda: True)()):
@@ -2478,6 +2421,10 @@ class PlayerBar(ft.Container):
         self._progress_fill.width = frac * self._track_width
         self._time_pos_txt.value = _fmt_ms(pos_ms)
         self._time_dur_txt.value = f"−{_fmt_ms(max(0, dur - pos_ms))}" if dur > 0 else "0:00"
+        disc = getattr(self, "_disc_peek", None)
+        if disc is not None and hasattr(disc, "ensure_spinning"):
+            reduce_motion = bool(getattr(settings_store, "get_reduce_motion", lambda: False)())
+            disc.ensure_spinning(self.is_playing and not self._disposed and not reduce_motion)
         try:
             self._progress_fill.update()
             self._time_pos_txt.update()
@@ -2591,12 +2538,10 @@ class PlayerBar(ft.Container):
 
         async def _load() -> None:
             def _worker() -> tuple[str, str] | None:
-                from ui.player.now_playing_scene import _resolve_local_cover, extract_ambient_pair
-
-                cover_src = _resolve_local_cover(img_url)
+                cover_src = cover_art.resolve_local_cover(img_url)
                 if cover_src is None:
                     return None
-                return extract_ambient_pair(cover_src, max_y=0.28)
+                return cover_art.extract_ambient_pair(cover_src, max_y=0.28)
 
             pair = await asyncio.to_thread(_worker)
             if gen != self._ambient_gen or self._disposed:

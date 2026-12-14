@@ -301,7 +301,8 @@ class TestGestionFlows(unittest.TestCase):
             controls = _walk_controls(dlg)
             checkboxes = [c for c in controls if isinstance(c, ft.Checkbox)]
             self.assertEqual(len(checkboxes), 3)
-            self.assertIn("duplicadas", checkboxes[-1].label.lower())
+            texts = [str(getattr(c, "value", "") or "") for c in controls if isinstance(c, ft.Text)]
+            self.assertTrue(any("duplicadas" in txt.lower() for txt in texts))
             self.assertTrue(checkboxes[-1].value)
             # Marca la segunda fuente (Lista 2)
             checkboxes[1].value = True

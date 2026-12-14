@@ -133,6 +133,33 @@ class TestVinylDiscSpin(unittest.TestCase):
             self.assertTrue(disc._spinning)
             self.assertAlmostEqual(disc._angle, _TURN_SPAN)
 
+    def test_ensure_spinning_is_idempotent_and_recovers_after_drop(self) -> None:
+        disc = VinylDisc(size=120)
+        now = [100.0]
+        with (
+            patch("ui.player.bar_layout.is_mounted", return_value=True),
+            patch("ui.player.bar_layout.safe_update", return_value=True) as mock_update,
+            patch("ui.player.bar_layout.time.monotonic", side_effect=lambda: now[0]),
+        ):
+            disc.ensure_spinning(True)
+            self.assertTrue(disc._spinning)
+            first_calls = mock_update.call_count
+            # Llamada repetida mientras gira normalmente es no-op (no acelera ni redibuja)
+            now[0] += 5.0
+            disc.ensure_spinning(True)
+            self.assertEqual(mock_update.call_count, first_calls)
+            # Si algo detuvo el giro silenciosamente, el vigilante lo reanuda
+            disc._spinning = False
+            disc.ensure_spinning(True)
+            self.assertTrue(disc._spinning)
+            self.assertGreater(mock_update.call_count, first_calls)
+            # Pausar detiene y repetir False es no-op
+            disc.ensure_spinning(False)
+            self.assertFalse(disc._spinning)
+            paused_calls = mock_update.call_count
+            disc.ensure_spinning(False)
+            self.assertEqual(mock_update.call_count, paused_calls)
+
 
 if __name__ == "__main__":
     unittest.main()

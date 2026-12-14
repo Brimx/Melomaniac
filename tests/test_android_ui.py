@@ -274,8 +274,9 @@ class TestMiniPlayerAndManageMobile(unittest.TestCase):
         mm.open_source_dest_sheet()
         self.assertTrue(mm.close_source_dest_sheet())
 
-        # F2: adapt_dialog_for_compact unifica alturas de botones y acota campos anchos
+        # A1/F2: adapt_dialog_for_compact acota campos anchos y mantiene botones a ACTION_BTN_H
         from ui.components.widgets import _ghost_btn, _primary_btn, adapt_dialog_for_compact, app_dialog
+        from ui.theme.tokens import ACTION_BTN_H
 
         wide_dd = ft.Dropdown(width=480, options=[])
         dlg = app_dialog(
@@ -287,7 +288,7 @@ class TestMiniPlayerAndManageMobile(unittest.TestCase):
         )
         adapt_dialog_for_compact(page, dlg)
         self.assertLessEqual(wide_dd.width, 390 - 32 - 24)
-        self.assertTrue(all(a.height == MOBILE_TOUCH_TARGET for a in dlg.actions))
+        self.assertTrue(all(a.height == ACTION_BTN_H for a in dlg.actions))
 
 
 class TestManageCatalogLayout(unittest.IsolatedAsyncioTestCase):
@@ -762,42 +763,36 @@ class TestMobileScrollCollapseB2(unittest.TestCase):
         reset()
         self.assertTrue(hdr.visible)
 
-    def test_search_view_collapses_filters_only_in_compact_keeping_search_fixed(self) -> None:
+    def test_search_view_embeds_filters_in_listview_in_compact_keeping_search_fixed(self) -> None:
         from ui.views.search_view import SearchView
 
         compact_page = _fake_page(width=390, height=844)
         compact_view = SearchView(compact_page, None, player_bar=MagicMock())
-        self.assertIsNotNone(compact_view._compact_filter_row)
-        self.assertIsNotNone(compact_view._results_lv.on_scroll)
-        compact_view._results_lv.on_scroll(
-            SimpleNamespace(pixels=64.0, scroll_delta=32.0, max_scroll_extent=500.0)
-        )
-        self.assertFalse(compact_view._compact_filter_row.visible)
+        self.assertIsNotNone(compact_view._compact_filter_wrap)
+        self.assertIs(compact_view._results_lv.controls[0], compact_view._compact_filter_wrap)
+        self.assertIsNone(compact_view._results_lv.on_scroll)
         self.assertTrue(compact_view._search_field.visible)
 
         desktop_page = _fake_page(width=1280, height=800)
         desktop_view = SearchView(desktop_page, None, player_bar=MagicMock())
-        self.assertIsNone(desktop_view._compact_filter_row)
+        self.assertIsNone(desktop_view._compact_filter_wrap)
         self.assertIsNone(desktop_view._results_lv.on_scroll)
 
-    def test_playlist_detail_keeps_item_extent_and_collapses_header_only_in_compact(self) -> None:
+    def test_playlist_detail_embeds_header_in_listview_for_natural_scroll_a2(self) -> None:
         from core.library_models import PlaylistSummary
-        from ui.components.song_row import ITEM_H
         from ui.views.playlist_detail_view import PlaylistDetailView
 
         summary = PlaylistSummary(platform="Spotify", id="p1", name="Mix", track_count=50)
         compact_page = _fake_page(width=390, height=844)
         detail = PlaylistDetailView(compact_page, summary, service=None, on_back=lambda: None, loader=lambda: [])
-        self.assertEqual(detail._list_view.item_extent, ITEM_H)
-        self.assertIsNotNone(detail._list_view.on_scroll)
-        detail._list_view.on_scroll(
-            SimpleNamespace(pixels=72.0, scroll_delta=30.0, max_scroll_extent=600.0)
-        )
-        self.assertFalse(detail._detail_header.visible)
-        self.assertFalse(detail._tracks_header.visible)
+        self.assertIsNone(detail._list_view.item_extent)
+        self.assertIsNone(detail._list_view.on_scroll)
+        self.assertIs(detail._list_view.controls[0], detail._detail_header)
+        self.assertIs(detail._list_view.controls[1], detail._tracks_header)
 
         desktop_page = _fake_page(width=1280, height=800)
         desktop_detail = PlaylistDetailView(desktop_page, summary, service=None, on_back=lambda: None, loader=lambda: [])
+        self.assertIs(desktop_detail._list_view.controls[0], desktop_detail._detail_header)
         self.assertIsNone(desktop_detail._list_view.on_scroll)
 
 

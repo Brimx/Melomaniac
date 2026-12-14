@@ -93,16 +93,37 @@ def open_merge_dialog(host) -> None:
         hint_text=t("dialogs.merge.filter_hint"),
         prefix_icon=PIcons.MAGNIFYING_GLASS,
         height=36,
+        expand=True,
     )
     limit_txt = ft.Text("", size=FS_META, color=TEXT_MUTED, font_family=mono_family("light"))
     lv = ft.ListView(spacing=SPACE_1, height=230)
     status = app_text("", size=FS_META, color=TEXT_MUTED, visible=False)
     dedup_chk = ft.Checkbox(
-        label=t("dialogs.merge.dedup_label"),
         value=True,
         fill_color={ft.ControlState.SELECTED: ACCENT},
         check_color=TEXT_PRIMARY,
-        label_style=ft.TextStyle(color=TEXT_PRIMARY, size=12, font_family=FONT_TEXT),
+    )
+    def _toggle_dedup(_e=None) -> None:
+        dedup_chk.value = not bool(dedup_chk.value)
+        safe_update(dedup_chk)
+
+    dedup_row = ft.Container(
+        ink=True,
+        on_click=_toggle_dedup,
+        content=ft.Row(
+            controls=[
+                dedup_chk,
+                app_text(
+                    t("dialogs.merge.dedup_label"),
+                    size=12,
+                    color=TEXT_PRIMARY,
+                    font_family=FONT_TEXT,
+                    expand=True,
+                ),
+            ],
+            spacing=SPACE_1,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
     )
     busy = False
     closed = False
@@ -311,7 +332,7 @@ def open_merge_dialog(host) -> None:
                     shadow=paper_shadow(),
                     padding=ft.Padding.all(SPACE_2),
                 ),
-                dedup_chk,
+                dedup_row,
                 status,
             ],
             spacing=SPACE_3,

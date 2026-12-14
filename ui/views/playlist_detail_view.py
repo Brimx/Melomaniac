@@ -359,6 +359,7 @@ class PlaylistDetailView(ft.Container):
             border=ft.Border.all(1, BORDER_MUTED),
             border_radius=RADIUS_SM,
             padding=ft.Padding.all(14),
+            margin=ft.Margin.only(bottom=SPACE_2),
             content=ft.Row(
                 controls=[
                     cover_box,
@@ -469,11 +470,10 @@ class PlaylistDetailView(ft.Container):
         )
         self._sync_skeleton_count()
         self._list_view = ft.ListView(
-            item_extent=ITEM_H,
             cache_extent=ITEM_H * 8,
             expand=True,
             spacing=SPACE_0,
-            visible=False,
+            visible=True,
         )
         self._error_box = ft.Container(visible=False, bgcolor=BG_SURFACE, border=ft.Border.all(0.8, BORDER_MUTED), border_radius=RADIUS_SM, padding=ft.Padding.all(12), content=ft.Column(controls=[
             app_text(t("playlist_detail.error.load_failed"), size=13, color=TEXT_PRIMARY, font_family=FONT_HEADLINE_BOLD),
@@ -573,22 +573,18 @@ class PlaylistDetailView(ft.Container):
 
         self._detail_header = header
         self._tracks_header = tracks_header
-        if _compact_view:
-            from ui.components.widgets import make_scroll_collapse_handler
-
-            _on_detail_scroll, self._reset_compact_header = make_scroll_collapse_handler(
-                [header, tracks_header]
-            )
-            self._list_view.on_scroll = _on_detail_scroll
-        else:
-            self._reset_compact_header = lambda: None
+        self._reset_compact_header = lambda: None
+        self._list_view.controls = [
+            self._detail_header,
+            self._tracks_header,
+            self._loading_banner,
+            *self._skeletons,
+        ]
 
         body = ft.Column(controls=[
             top_row,
-            header,
             self._batch_bar,
-            tracks_header,
-            ft.Stack(controls=[self._skeleton_wrap, self._list_view, self._filter_empty_box, self._error_box], expand=True),
+            self._list_view,
         ], spacing=SPACE_2, expand=True)
 
         self.content = ft.Container(content=body, padding=ft.Padding.all(12), expand=True)
@@ -834,12 +830,18 @@ class PlaylistDetailView(ft.Container):
                 self._stop_skeleton_pulse()
                 self._skeletons = [LibrarySkeletonRow(i, compact=self._compact_view) for i in range(new_cnt)]
                 self._skeleton_list.controls = self._skeletons
-                if self._skeleton_wrap.visible:
+                if self._skeleton_wrap.visible and hasattr(self, "_detail_header"):
+                    self._list_view.controls = [
+                        self._detail_header,
+                        self._tracks_header,
+                        self._loading_banner,
+                        *self._skeletons,
+                    ]
                     self._ensure_skeletons_pulsing()
-                try:
-                    self._skeleton_list.update()
-                except Exception:
-                    pass
+                    try:
+                        self._list_view.update()
+                    except Exception:
+                        pass
         except Exception:
             pass
 
@@ -902,9 +904,15 @@ class PlaylistDetailView(ft.Container):
         self._error = ""
         self._sync_skeleton_count()
         self._skeleton_wrap.visible = True
-        self._list_view.visible = False
         self._filter_empty_box.visible = False
         self._error_box.visible = False
+        self._list_view.visible = True
+        self._list_view.controls = [
+            self._detail_header,
+            self._tracks_header,
+            self._loading_banner,
+            *self._skeletons,
+        ]
         self._ensure_skeletons_pulsing()
         try:
             self.update()
@@ -968,6 +976,8 @@ class PlaylistDetailView(ft.Container):
             self._stop_skeleton_pulse()
             self._skeleton_wrap.visible = False
             self._error_box.visible = True
+            self._list_view.visible = True
+            self._list_view.controls = [self._detail_header, self._error_box]
             try:
                 self._error_box.content.controls[1].value = self._error  # type: ignore
             except Exception:
@@ -1619,9 +1629,9 @@ class PlaylistDetailView(ft.Container):
             else ""
         )
         if self._tracks and not visible and has_query:
-            self._list_view.controls.clear()
-            self._list_view.visible = False
             self._filter_empty_box.visible = True
+            self._list_view.visible = True
+            self._list_view.controls = [self._detail_header, self._filter_empty_box]
         else:
             self._filter_empty_box.visible = False
             self._list_view.visible = True
@@ -1629,8 +1639,12 @@ class PlaylistDetailView(ft.Container):
             initial_tracks = visible[:_INITIAL_ROW_BATCH]
             remaining_tracks = visible[_INITIAL_ROW_BATCH:]
             self._list_view.controls = [
-                self._build_track_row(tr, i, has_file=has_file_snapshot.get(id(tr), False))
-                for i, tr in enumerate(initial_tracks, 1)
+                self._detail_header,
+                self._tracks_header,
+                *[
+                    self._build_track_row(tr, i, has_file=has_file_snapshot.get(id(tr), False))
+                    for i, tr in enumerate(initial_tracks, 1)
+                ],
             ]
             if remaining_tracks and load_gen == self._load_gen and not self._unmounted:
                 try:

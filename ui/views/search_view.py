@@ -196,7 +196,7 @@ class SearchView(ft.Container):
             color=TEXT_MUTED,
             font_family=mono_family("light"),
         )
-        self._detail_lv = ft.ListView(item_extent=ITEM_H, cache_extent=ITEM_H * 8, expand=True, spacing=0)
+        self._detail_lv = ft.ListView(cache_extent=ITEM_H * 8, expand=True, spacing=0)
         detail_actions_row = ft.Row(
             controls=[
                 _primary_btn(
@@ -265,6 +265,18 @@ class SearchView(ft.Container):
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
         )
+        self._detail_header_block = ft.Container(
+            margin=ft.Margin.only(bottom=SPACE_2),
+            content=ft.Column(
+                controls=[
+                    detail_header_card,
+                    detail_actions_row,
+                    ft.Divider(height=1, color=BORDER_MUTED),
+                ],
+                spacing=SPACE_2,
+                tight=True,
+            ),
+        )
         self._detail_box = ft.Container(
             expand=True,
             visible=False,
@@ -291,9 +303,6 @@ class SearchView(ft.Container):
                         spacing=SPACE_2,
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
                     ),
-                    detail_header_card,
-                    detail_actions_row,
-                    ft.Divider(height=1, color=BORDER_MUTED),
                     self._detail_lv,
                 ],
                 spacing=SPACE_2,
@@ -353,18 +362,24 @@ class SearchView(ft.Container):
                 spacing=SPACE_2,
                 vertical_alignment=ft.CrossAxisAlignment.START,
             )
-            _on_search_scroll, self._reset_compact_header = make_scroll_collapse_handler(
-                [self._compact_filter_row]
+            self._compact_filter_wrap = ft.Container(
+                content=ft.Column(
+                    controls=[self._compact_filter_row, self._status_txt],
+                    spacing=SPACE_1,
+                    tight=True,
+                ),
+                margin=ft.Margin.only(bottom=SPACE_2),
             )
-            self._results_lv.on_scroll = _on_search_scroll
+            self._reset_compact_header = lambda: None
+            self._results_lv.item_extent = None
+            self._results_lv.controls = [self._compact_filter_wrap, self._empty_box]
+            self._results_stack.controls = [self._results_lv]
             controls_header: list[ft.Control] = [
                 ft.Row(
                     controls=[self._search_field],
                     spacing=SPACE_2,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
-                self._compact_filter_row,
-                self._status_txt,
             ]
         else:
             from ui.components.context_menu import ContextMenuAction, show_context_menu
@@ -431,6 +446,7 @@ class SearchView(ft.Container):
             _plat_btn_box.on_click = _open_desktop_plat_menu
             self._platform_btn = _plat_btn_box
             self._compact_filter_row = None
+            self._compact_filter_wrap = None
             self._reset_compact_header = lambda: None
             controls_header = [
                 ft.Column(
@@ -543,7 +559,10 @@ class SearchView(ft.Container):
             if not query:
                 if self._search_task and not self._search_task.done():
                     self._search_task.cancel()
-                self._results_lv.controls.clear()
+                if self._compact_filter_wrap is not None:
+                    self._results_lv.controls = [self._compact_filter_wrap, self._empty_box]
+                else:
+                    self._results_lv.controls.clear()
                 self._close_detail()
                 self._empty_box.visible = True
                 self._set_status("")
@@ -621,9 +640,13 @@ class SearchView(ft.Container):
     def _render_results(self, results: list[dict], *, kind: str, platform: str) -> None:
         lv = self._results_lv
         lv.controls.clear()
+        if self._compact_filter_wrap is not None:
+            lv.controls.append(self._compact_filter_wrap)
         if not results:
             self._set_status(t("search.status.no_results", platform=platform))
             self._empty_box.visible = True
+            if self._compact_filter_wrap is not None:
+                lv.controls.append(self._empty_box)
             safe_update(self)
             return
 
@@ -893,8 +916,11 @@ class SearchView(ft.Container):
         cov_src = cover or next((getattr(tr, "img_url", "") for tr in tracks if getattr(tr, "img_url", "")), "")
         self._detail_cover_box.content = _search_thumb(cov_src, box=self._detail_cover_size, icon_size=28)
         self._detail_lv.controls = [
-            self._build_song_result_row(tr, platform=platform, collection_index=index)
-            for index, tr in enumerate(tracks)
+            self._detail_header_block,
+            *[
+                self._build_song_result_row(tr, platform=platform, collection_index=index)
+                for index, tr in enumerate(tracks)
+            ],
         ]
         self._results_stack.visible = False
         self._detail_box.visible = True

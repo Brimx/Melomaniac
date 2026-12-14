@@ -396,20 +396,21 @@ class TestContextMenuLibraryAndSettingsCoercion(unittest.TestCase):
         async def _run() -> None:
             view = PlaylistDetailView(page, summary, service=None, on_back=lambda: None, loader=_loader)
             await view.reload()
-            self.assertEqual(len(view._list_view.controls), 3)
+            self.assertEqual(len(view._row_containers), 3)
+            self.assertIs(view._list_view.controls[0], view._detail_header)
 
             view._on_search_change(SimpleNamespace(control=SimpleNamespace(value="pink floyd")))
-            self.assertEqual(len(view._list_view.controls), 1)
+            self.assertEqual(len(view._row_containers), 1)
             self.assertEqual(view._search_count.value, "1 de 3")
             self.assertFalse(view._filter_empty_box.visible)
 
             view._on_search_change(SimpleNamespace(control=SimpleNamespace(value="inexistente")))
-            self.assertEqual(len(view._list_view.controls), 0)
-            self.assertFalse(view._list_view.visible)
+            self.assertEqual(len(view._row_containers), 0)
             self.assertTrue(view._filter_empty_box.visible)
+            self.assertIn(view._filter_empty_box, view._list_view.controls)
 
             view._clear_search()
-            self.assertEqual(len(view._list_view.controls), 3)
+            self.assertEqual(len(view._row_containers), 3)
             self.assertTrue(view._list_view.visible)
             self.assertFalse(view._filter_empty_box.visible)
             self.assertEqual(view._search_count.value, "")

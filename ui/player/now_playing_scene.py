@@ -17,13 +17,8 @@ miniatura de ``PlayerBar``:
 from __future__ import annotations
 
 import asyncio
-import base64
-import colorsys
-import io
 import os
-from pathlib import Path
 from typing import Any
-from urllib.parse import unquote, urlparse
 
 import flet as ft
 
@@ -31,7 +26,7 @@ from core.i18n import t, tn
 from core.playback import PlayableTrack, RepeatMode
 from engine.covers import upscale_cover_url
 from engine.parsers import local_cover_data_uri
-from services import cover_cache, settings_store
+from services import settings_store
 from ui.components.song_row import ITEM_H, _thumb_content_for
 from ui.components.widgets import (
     apply_paper_relief,
@@ -45,6 +40,14 @@ from ui.components.widgets import (
     sync_explicit_badge,
 )
 from ui.player.bar_layout import VinylDisc as _VinylDisc
+from ui.player.cover_art import (
+    _OLED_MAX_Y as _OLED_MAX_Y,
+    _rgb_luminance_y as _rgb_luminance_y,
+    cap_oled_luminance,
+    extract_ambient_pair,
+    extract_ascii_art,
+    resolve_local_cover as _resolve_local_cover,
+)
 from ui.player.player_queue import (
     LyricsPane,
     QUEUE_RENDER_WINDOW,
@@ -104,7 +107,6 @@ from ui.theme.tokens import (
     is_light_theme,
 )
 
-_OLED_MAX_Y = 0.0136
 _COVER_SIZE = 340
 _COVER_FRAME_PAD = SPACE_3
 _COVER_ART_SIZE = _COVER_SIZE - 2 * _COVER_FRAME_PAD
@@ -114,226 +116,7 @@ _LEFT_COL_W = 540
 _RIGHT_COL_W = 680
 _BODY_PAD_X = 56
 _MINI_COVER_SIZE = 40
-_ASCII_RAMP = " .:-=+*#%@"
-_ASCII_COLS = 96
-_ASCII_ROWS = 48
-
-
-def _rgb_luminance_y(rgb: tuple[int, int, int]) -> float:
-    """Luminancia relativa sRGB en [0, 1]."""
-    channels: list[float] = []
-    for v in rgb:
-        c = max(0.0, min(255.0, float(v))) / 255.0
-        channels.append(c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4)
-    return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
-
-
-def cap_oled_luminance(rgb: tuple[int, int, int], *, max_y: float = _OLED_MAX_Y) -> str:
-    """Aplica el tope OLED una sola vez al color y devuelve ``#FFRRGGBB``."""
-    r, g, b = rgb
-    if _rgb_luminance_y(rgb) <= max_y:
-        return f"#FF{r:02x}{g:02x}{b:02x}"
-    lo, hi = 0.0, 1.0
-    for _ in range(14):
-        mid = (lo + hi) * 0.5
-        cand = (int(round(r * mid)), int(round(g * mid)), int(round(b * mid)))
-        if _rgb_luminance_y(cand) <= max_y:
-            lo = mid
-        else:
-            hi = mid
-    cand = (int(round(r * lo)), int(round(g * lo)), int(round(b * lo)))
-    return f"#FF{cand[0]:02x}{cand[1]:02x}{cand[2]:02x}"
-
-
-def _open_cover(source: str | Path | bytes) -> Any:
-    """Abre una portada desde bytes (data URI decodificado) o una ruta local."""
-    try:
-        from PIL import Image
-    except ImportError:
-        return None
-    if isinstance(source, (bytes, bytearray)):
-        try:
-            return Image.open(io.BytesIO(bytes(source)))
-        except Exception:
-            return None
-    path = Path(source)
-    if not path.is_file():
-        return None
-    try:
-        return Image.open(path)
-    except Exception:
-        return None
-
-
-def _decode_data_uri(data_uri: str) -> bytes | None:
-    """Decodifica un ``data:image/...`` a bytes (``None`` si viene malformado)."""
-    try:
-        header, _, payload = data_uri.partition(",")
-        if not payload:
-            return None
-        if ";base64" in header:
-            return base64.b64decode(payload)
-        return unquote(payload).encode("latin-1")
-    except Exception:
-        return None
-
-
-def _normalize_chromatic_rgb(rgb: tuple[int, int, int]) -> tuple[int, int, int]:
-    """Lleva un color cromático a valor pleno antes de aplicar el tope OLED."""
-    h, s, _v = colorsys.rgb_to_hsv(rgb[0] / 255.0, rgb[1] / 255.0, rgb[2] / 255.0)
-    r, g, b = colorsys.hsv_to_rgb(h, max(s, 0.35), 1.0)
-    return (int(round(r * 255)), int(round(g * 255)), int(round(b * 255)))
-
-
-def extract_ambient_pair(
-    image: str | Path | bytes,
-    *,
-    max_y: float = _OLED_MAX_Y,
-) -> tuple[str, str] | None:
-    """Extrae 2 colores dominantes filtrando negros/grises en HSV antes de agrupar.
-
-    Acepta una ruta local o los bytes de una portada (el caso de las pistas
-    locales, cuyo ``img_url`` es un data URI). Devuelve ``None`` si la portada
-    no existe, falla o es prácticamente acromática (p. ej. blanco y negro),
-    caso en que el ambiente permanece apagado.
-    """
-    opened = _open_cover(image)
-    if opened is None:
-        return None
-    try:
-        from PIL import Image
-    except ImportError:
-        return None
-    try:
-        with opened as img:
-            raw = (
-                img.convert("RGB")
-                .resize((64, 64), Image.Resampling.BILINEAR)
-                .tobytes()
-            )
-    except Exception:
-        return None
-
-    bins = 36
-    bin_w = [0.0] * bins
-    bin_r = [0.0] * bins
-    bin_g = [0.0] * bins
-    bin_b = [0.0] * bins
-    chromatic_px = 0
-
-    for i in range(0, len(raw), 3):
-        r, g, b = raw[i], raw[i + 1], raw[i + 2]
-        h, s, v = colorsys.rgb_to_hsv(r / 255.0, g / 255.0, b / 255.0)
-        if s < 0.18 or v < 0.12:
-            continue
-        chromatic_px += 1
-        weight = s * (0.4 + 0.6 * v)
-        idx = int(h * bins) % bins
-        bin_w[idx] += weight
-        bin_r[idx] += r * weight
-        bin_g[idx] += g * weight
-        bin_b[idx] += b * weight
-
-    # Menos de ~1.5% de píxeles con color real -> portada acromática (B/N)
-    if chromatic_px < 60:
-        return None
-
-    smoothed = [
-        bin_w[(i - 1) % bins] + bin_w[i] + bin_w[(i + 1) % bins]
-        for i in range(bins)
-    ]
-
-    def _cluster_rgb(center: int) -> tuple[int, int, int]:
-        idxs = ((center - 1) % bins, center, (center + 1) % bins)
-        tw = sum(bin_w[k] for k in idxs)
-        if tw <= 0.0:
-            return (128, 128, 128)
-        return (
-            int(round(sum(bin_r[k] for k in idxs) / tw)),
-            int(round(sum(bin_g[k] for k in idxs) / tw)),
-            int(round(sum(bin_b[k] for k in idxs) / tw)),
-        )
-
-    peak1 = max(range(bins), key=lambda i: smoothed[i])
-    c1 = _normalize_chromatic_rgb(_cluster_rgb(peak1))
-
-    # Segundo pico separado >= 40° (4 bins) con peso relevante
-    best_peak2 = -1
-    best_score2 = 0.0
-    for i in range(bins):
-        dist = min((i - peak1) % bins, (peak1 - i) % bins)
-        if dist < 4:
-            continue
-        score = smoothed[i] * (1.0 + 0.25 * (dist / (bins / 2.0)))
-        if score > best_score2:
-            best_score2 = score
-            best_peak2 = i
-
-    if best_peak2 >= 0 and smoothed[best_peak2] >= 0.12 * smoothed[peak1]:
-        c2 = _normalize_chromatic_rgb(_cluster_rgb(best_peak2))
-    else:
-        # Portada con fondo oscuro + 1 solo color dominante -> deriva tono análogo
-        h1, s1, _ = colorsys.rgb_to_hsv(c1[0] / 255.0, c1[1] / 255.0, c1[2] / 255.0)
-        r2, g2, b2 = colorsys.hsv_to_rgb((h1 + 28.0 / 360.0) % 1.0, max(0.35, s1 * 0.85), 1.0)
-        c2 = (int(round(r2 * 255)), int(round(g2 * 255)), int(round(b2 * 255)))
-
-    return (
-        cap_oled_luminance(c1, max_y=max_y),
-        cap_oled_luminance(c2, max_y=max_y),
-    )
-
-
 _ASCII_OLED_COLOR = cap_oled_luminance((200, 200, 200))
-
-
-def extract_ascii_art(
-    image: str | Path | bytes,
-    *,
-    cols: int = _ASCII_COLS,
-    rows: int = _ASCII_ROWS,
-) -> str | None:
-    """Genera representación ASCII estática ``cols×rows`` desde una portada local."""
-    opened = _open_cover(image)
-    if opened is None:
-        return None
-    try:
-        from PIL import Image
-    except ImportError:
-        return None
-    try:
-        with opened as img:
-            gray = img.convert("L").resize((cols, rows), Image.Resampling.LANCZOS)
-            px = gray.load()
-    except Exception:
-        return None
-    if px is None:
-        return None
-    n_ramp = len(_ASCII_RAMP) - 1
-    return "\n".join(
-        "".join(_ASCII_RAMP[px[x, y] * n_ramp // 255] for x in range(cols))
-        for y in range(rows)
-    )
-
-
-def _resolve_local_cover(img_url: str) -> bytes | Path | None:
-    raw = upscale_cover_url((img_url or "").strip())
-    if not raw:
-        return None
-    if raw.startswith("data:"):
-        return _decode_data_uri(raw)
-    if raw.startswith("file://"):
-        parsed = urlparse(raw)
-        p = Path(unquote(parsed.path))
-        return p if p.is_file() else None
-    if not raw.startswith(("http://", "https://")):
-        p = Path(raw)
-        return p if p.is_file() else None
-    cached = cover_cache.cached_path_for_url(raw)
-    if cached is not None and cached.is_file():
-        return cached
-    if bool(getattr(settings_store, "get_covers_online", lambda: True)()):
-        return cover_cache.ensure_cached(raw)
-    return None
 
 
 def _display_cover_src(img_url: str, audio_path: str = "") -> str:
@@ -1080,6 +863,7 @@ class NowPlayingScene(ft.Container):
                 on_vertical_drag_update=_on_swipe_update,
                 on_vertical_drag_end=_on_swipe_end,
                 tooltip=t("player.scene.close_esc"),
+                subtle=True,
             ),
         )
 
@@ -1284,6 +1068,9 @@ class NowPlayingScene(ft.Container):
             )
         except Exception:
             pass
+        # A3: fijar el disco en su ángulo base al montar (visible=True) para que
+        # AnimatedRotation en Flutter tenga frame inicial antes de iniciar el giro.
+        self._disc.set_spinning(False)
         self._safe_page_update()
 
         if reduce:
@@ -1306,8 +1093,15 @@ class NowPlayingScene(ft.Container):
             return
         self.opacity = 1.0
         self._reset_body_motion()
-        self._sync_motion_state(force_disc=True)
+        self._sync_motion_state(force_disc=False)
         self._safe_update()
+        # Segundo frame real tras hacerse visible: relanza la animación desde base
+        # evitando que Flutter inicialice AnimatedRotation ya en el ángulo destino.
+        await asyncio.sleep(0.12)
+        if gen != self._open_gen or not self._is_open:
+            return
+        if self._should_spin_disc() and hasattr(self._disc, "refresh_spin"):
+            self._disc.refresh_spin()
 
     def _set_body_motion(self, duration_ms: int | None, *, opening: bool = True) -> None:
         """Ajusta las animaciones del contenido (misma curva/duración para todo el cuerpo)."""
@@ -1407,12 +1201,21 @@ class NowPlayingScene(ft.Container):
             and bool(getattr(self._left_col, "visible", True))
         )
 
+    def _ensure_disc_state(self) -> None:
+        """Vigilante único del disco (A3): garantiza giro siempre que suene con foco y disco visible."""
+        want = self._should_spin_disc()
+        ensure_fn = getattr(self._disc, "ensure_spinning", None)
+        if callable(ensure_fn):
+            ensure_fn(want)
+        else:
+            self._disc.set_spinning(want)
+
     def _sync_motion_state(self, *, force_disc: bool = False) -> None:
         self._reload_motion_settings()
         show_disc = self._show_disc_setting
         self._disc_holder.visible = show_disc
         want_spin = self._should_spin_disc()
-        self._disc.set_spinning(want_spin)
+        self._ensure_disc_state()
         if force_disc and want_spin and hasattr(self._disc, "refresh_spin"):
             self._disc.refresh_spin()
         if hasattr(self, "_sleeve_scale_wrap"):
@@ -1606,11 +1409,16 @@ class NowPlayingScene(ft.Container):
         # El handle superior centrado (swipe-down) es solo de móvil/Android;
         # en escritorio se mantiene siempre la × en la esquina superior
         # izquierda, también con la ventana estrecha (compact por ancho).
+        from ui.mobile import is_mobile_preview
+
         android = is_android(self._page_ref)
-        self._close_btn_wrap.visible = not android
-        self._drag_handle_wrap.visible = android
+        mobile_mode = android or is_mobile_preview()
+        # A4: sin «×» en móvil/Android (cierre por tirador discreto/swipe-down/Atrás)
+        # y sin padding inferior manual extra — SafeArea ubica Letra/Cola automáticamente.
+        self._close_btn_wrap.visible = not mobile_mode
+        self._drag_handle_wrap.visible = mobile_mode
         self._body.padding = (
-            ft.Padding.only(left=SPACE_4, right=SPACE_4, top=44, bottom=SPACE_4)
+            ft.Padding.only(left=SPACE_4, right=SPACE_4, top=36 if mobile_mode else 44, bottom=SPACE_4)
             if compact
             else ft.Padding.symmetric(horizontal=_BODY_PAD_X, vertical=SPACE_5)
         )
@@ -2347,7 +2155,7 @@ class NowPlayingScene(ft.Container):
 
         self._disc_holder.visible = self._show_disc_setting
         if self.visible and (self.opacity or 0.0) > 0.0:
-            self._disc.set_spinning(self._should_spin_disc())
+            self._ensure_disc_state()
         if hasattr(self, "_sleeve_scale_wrap"):
             target_scale = 1.0 if (playing or self._reduce_motion_setting) else 0.92
             cur_s = getattr(self._sleeve_scale_wrap.scale, "scale", 1.0)
@@ -2366,6 +2174,8 @@ class NowPlayingScene(ft.Container):
         if not self._is_open or self._scrubbing:
             return
         self._update_progress(pos_ms, dur_ms)
+        if self.visible and (self.opacity or 0.0) > 0.0:
+            self._ensure_disc_state()
 
     def _update_progress(self, pos_ms: int, dur_ms: int) -> None:
         frac = max(0.0, min(1.0, pos_ms / dur_ms)) if dur_ms > 0 else 0.0

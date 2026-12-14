@@ -95,14 +95,19 @@ async def open_export_dialog(
         if val in ("artist-title", "title-artist"):
             host.state.local_export_order = val
 
+    from ui.mobile import is_compact as _is_compact_exp
+
+    compact_exp = _is_compact_exp(host.page)
     fmt_dd = organize_dropdown(
         [(k, k.upper()) for k in EXPORT_FORMATS],
         fmt_val,
         t("dialogs.export.format_label"),
-        width=160,
+        width=None if compact_exp else 160,
         bgcolor=BG_INPUT,
         on_select=_on_fmt_change,
     )
+    if compact_exp:
+        fmt_dd.expand = True
     order_seg = host._make_order_segmented(order_val, on_change=_on_order_change_exp)
 
     default_path = str(default_export_path(host.state.playlist_name, fmt_val))
@@ -135,8 +140,22 @@ async def open_export_dialog(
         t("dialogs.export.choose_btn"),
         PIcons.FOLDER_OPEN,
         lambda e: host.page.run_task(_pick_save, e),
-        width=96,
-        height=46,
+        width=None if compact_exp else 110,
+        height=40 if compact_exp else 46,
+    )
+    fmt_and_order: list[ft.Control] = (
+        [
+            ft.Row([fmt_dd], spacing=SPACE_2),
+            order_seg,
+        ]
+        if compact_exp
+        else [
+            ft.Row(
+                [fmt_dd, ft.Container(expand=True), order_seg],
+                spacing=SPACE_2,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+        ]
     )
     file_box = ft.Column(
         [
@@ -146,11 +165,7 @@ async def open_export_dialog(
                 color=TEXT_MUTED,
                 font_family=FONT_TEXT,
             ),
-            ft.Row(
-                [fmt_dd, ft.Container(expand=True), order_seg],
-                spacing=SPACE_2,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            ),
+            *fmt_and_order,
             ft.Row(
                 [path_field, pick_btn],
                 spacing=SPACE_2,
