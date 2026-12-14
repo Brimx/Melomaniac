@@ -357,7 +357,8 @@ def build_reproduccion_section(view: Any) -> list[ft.Control]:
     )
     prov_seg = app_segmented_control(
         [
-            ("lrclib", "LRCLIB"),
+            ("lrclib", "LRCLIB + NetEase"),
+            ("lrclib_only", "LRCLIB"),
             ("local", t("config.playback.lyrics_provider.local")),
             ("off", t("config.playback.lyrics_provider.off")),
         ],
@@ -1220,6 +1221,11 @@ def build_acerca_section(view: Any, *, wide: bool = False) -> list[ft.Control]:
         "",
         [
             brand_header,
+            cfg_row(
+                t("config.about.author_label"),
+                "",
+                app_text("Brimx · © 2026", size=12, color=TEXT_PRIMARY, font_family=mono_family("light")),
+            ),
             cfg_row(t("config.about.version_label"), "", view._version_text),
             cfg_row(
                 t("config.about.updates.label"),
@@ -1282,9 +1288,36 @@ def build_acerca_section(view: Any, *, wide: bool = False) -> list[ft.Control]:
                     wrap=True,
                 ),
             ),
-            cfg_row(
-                t("config.about.credits_label"),
-                "Flet, ytmusicapi, spotapi, RapidFuzz, Mutagen, yt-dlp, Pillow, httpx, Phosphor, Stack Sans, IBM Plex.",
+            ft.ExpansionTile(
+                title=app_text(t("config.about.credits_label"), size=13, color=TEXT_PRIMARY, font_family=FONT_HEADLINE),
+                subtitle=app_text(t("config.about.credits_subtitle"), size=11, color=TEXT_MUTED, font_family=FONT_TEXT),
+                icon_color=ACCENT,
+                collapsed_icon_color=TEXT_MUTED,
+                expanded=False,
+                controls=[
+                    ft.Container(
+                        padding=ft.Padding.symmetric(horizontal=10, vertical=6),
+                        content=ft.Column(
+                            controls=[
+                                cfg_row(_name, _lic)
+                                for _name, _lic in [
+                                    ("Flet", "Apache-2.0"),
+                                    ("ytmusicapi", "MIT"),
+                                    ("spotapi", "GPL-3.0"),
+                                    ("RapidFuzz", "MIT"),
+                                    ("Mutagen", "GPL-2.0-or-later"),
+                                    ("yt-dlp", "Unlicense"),
+                                    ("Pillow", "MIT-CMU"),
+                                    ("httpx", "BSD-3-Clause"),
+                                    ("Phosphor", "MIT"),
+                                    ("Stack Sans", "OFL-1.1"),
+                                    ("IBM Plex", "OFL-1.1"),
+                                ]
+                            ],
+                            spacing=SPACE_1,
+                        ),
+                    )
+                ],
             ),
             cfg_row(
                 t("config.about.legal.label"),

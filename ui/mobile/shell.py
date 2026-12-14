@@ -337,6 +337,7 @@ class MobileShell(ft.SafeArea):
             )
         except Exception:
             logo_ctrl = app_icon(PIcons.DISC, size=22, color=ACCENT)
+        logo_ctrl.on_click = self._on_brand_tap
 
         self.header = ft.Container(
             height=MOBILE_HEADER_H,
@@ -415,6 +416,26 @@ class MobileShell(ft.SafeArea):
         except (TypeError, ValueError):
             idx = 0
         self._on_nav_idx(idx)
+
+    def _on_brand_tap(self, _e=None) -> None:
+        """Triple toque en el logo de cabecera → Configuración → Acerca de."""
+        import time
+
+        now = time.monotonic()
+        taps = getattr(self, "_brand_taps", None)
+        if taps is None:
+            taps = self._brand_taps = []
+        taps[:] = [t for t in taps if now - t < 1.2]
+        taps.append(now)
+        if len(taps) < 3:
+            return
+        taps.clear()
+        cur = getattr(self._ui, "_current_module", HOME_MODULE_IDX)
+        if cur != CONFIG_MODULE_IDX:
+            self._on_config_tap()
+        panel = getattr(self._ui, "_panel_config", None)
+        if panel is not None and hasattr(panel, "select_section"):
+            panel.select_section("acerca")
 
     def _on_config_tap(self, _e=None) -> None:
         cur = getattr(self._ui, "_current_module", HOME_MODULE_IDX)

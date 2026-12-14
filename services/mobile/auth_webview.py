@@ -70,8 +70,6 @@ class WebViewAuthSpec:
     login_url: str
     cookie_urls: tuple[str, ...]
     hint: str
-    recovery_url: str = ""
-    recovery_label: str = ""
 
 
 AUTH_SPECS: dict[str, WebViewAuthSpec] = {
@@ -109,11 +107,6 @@ AUTH_SPECS: dict[str, WebViewAuthSpec] = {
             "https://music.apple.com/",
         ),
         hint="mobile.auth.hint_apple",
-        # La raíz de iforgot es el flujo de restablecimiento («¿Olvidaste tu
-        # contraseña?»); la entrada de verificación es donde Apple detecta la
-        # cuenta bloqueada y ofrece desbloquearla.
-        recovery_url="https://iforgot.apple.com/password/verify/appleid",
-        recovery_label="mobile.auth.recovery_button",
     ),
 }
 

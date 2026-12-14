@@ -207,7 +207,9 @@ class ConfigViewTests(unittest.TestCase):
         self.assertFalse(view._is_compact)
         self.assertTrue(view._is_wide)
         controls_wide = _walk_controls(view._body_col)
-        self.assertFalse(any(isinstance(c, ft.ExpansionTile) for c in controls_wide))
+        # En wide las atajos van en columna lateral (sin desplegable), pero
+        # el desplegable de créditos/licencias sí permanece.
+        self.assertEqual(sum(isinstance(c, ft.ExpansionTile) for c in controls_wide), 1)
         self.assertIsInstance(view._body_col.controls[0], ft.Row)
 
         # Al encoger <= 1024 px la navegación pasa arriba como Column sin ancho fijo de cuerpo.

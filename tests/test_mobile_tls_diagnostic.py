@@ -129,16 +129,13 @@ print("SUBPROCESS_OK")
 
 
 class AppleWebViewRecoveryTests(unittest.TestCase):
-    def test_apple_spec_exposes_iforgot_recovery_url(self):
+    def test_apple_spec_has_no_recovery_entry_point(self):
+        # El botón «Desbloquear cuenta» (recuperación en el WebView) se retiró
+        # por decisión del autor (2026-12-13): ya no se necesita.
         apple = get_auth_spec("Apple Music")
         self.assertIsNotNone(apple)
-        self.assertEqual(
-            apple.recovery_url,
-            "https://iforgot.apple.com/password/verify/appleid",
-        )
-        self.assertTrue(apple.recovery_label)
-        self.assertEqual(get_auth_spec("Spotify").recovery_url, "")
-        self.assertEqual(get_auth_spec("YouTube Music").recovery_url, "")
+        self.assertFalse(hasattr(apple, "recovery_url"))
+        self.assertFalse(hasattr(apple, "recovery_label"))
 
     def test_format_nav_diagnostic_redacts_paths_and_queries(self):
         msg = format_nav_diagnostic({
@@ -218,20 +215,11 @@ class AppleWebViewRecoveryTests(unittest.TestCase):
                 return out
 
             buttons = _find_buttons(page.overlay[0])
-            recovery_btn = None
-            for b in buttons:
-                if "Desbloquear cuenta" in repr(b):
-                    recovery_btn = b
-                    break
-            self.assertIsNotNone(recovery_btn)
-            recovery_btn.on_click(None)
-            self.assertEqual(len(tasks), 1)
-            coro_fn, args = tasks[0]
-            asyncio.run(coro_fn(*args))
-            # La recuperación se carga dentro del mismo WebView (no sale al navegador).
-            self.assertEqual(created_webviews[0].loaded_urls, ["https://iforgot.apple.com/password/verify/appleid"])
-            # El overlay permanece abierto para volver e iniciar sesión tras desbloquear.
-            self.assertEqual(len(page.overlay), 1)
+            # Sin botón de recuperación: el diálogo ya no ofrece cargar
+            # iforgot en el WebView (retirado por decisión del autor).
+            self.assertFalse(any("Desbloquear cuenta" in repr(b) for b in buttons))
+            self.assertEqual(created_webviews[0].loaded_urls, [])
+            self.assertEqual(tasks, [])
 
             # Evento de diagnóstico sin URL completa no falla y registra el resumen seguro.
             on_diag = created_webviews[0].kwargs["on_nav_diagnostic"]

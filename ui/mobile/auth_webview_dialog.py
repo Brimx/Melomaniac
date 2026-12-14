@@ -214,30 +214,6 @@ def open_auth_webview_dialog(
         if not summary:
             return
         logger.info("[AuthWebView:%s] %s", platform, summary)
-        if spec.recovery_url and isinstance(data, dict):
-            kind = str(data.get("kind") or "").strip().lower()
-            if kind == "blocked_scheme":
-                status_txt.value = t("mobile.auth.recovery_blocked")
-                status_txt.color = WARNING
-                safe_update(status_txt)
-
-    def _on_recovery_click(_e) -> None:
-        if not spec.recovery_url:
-            return
-
-        async def _load_recovery() -> None:
-            # El desbloqueo debe completarse dentro de la app: cargar la
-            # recuperación en este mismo WebView en vez de salir al navegador.
-            try:
-                await webview.load_url(spec.recovery_url)
-                status_txt.value = t("mobile.auth.recovery_opened")
-                status_txt.color = TEXT_MUTED
-            except Exception:
-                status_txt.value = t("mobile.auth.recovery_fallback", url=spec.recovery_url)
-                status_txt.color = WARNING
-            safe_update(status_txt)
-
-        page.run_task(_load_recovery)
 
     def _on_save_click(_e) -> None:
         page.run_task(_collect_and_save, True)
@@ -313,23 +289,6 @@ def open_auth_webview_dialog(
             content=status_txt,
         ),
     ]
-    if spec.recovery_url:
-        top_bar_controls.append(
-            ft.Container(
-                padding=ft.Padding.only(left=SPACE_2, right=SPACE_2, bottom=SPACE_1),
-                content=ft.Row(
-                    controls=[
-                        _ghost_btn(
-                            t(spec.recovery_label),
-                            PIcons.ARROW_SQUARE_OUT,
-                            _on_recovery_click,
-                            height=34,
-                        ),
-                    ],
-                    spacing=SPACE_1,
-                ),
-            )
-        )
 
     top_bar = ft.Container(
         bgcolor=BG_PANEL,
