@@ -58,6 +58,7 @@ class CatalogController:
         self._ui = ui
         self._request_id = 0
         self._source = ""
+        self._debounce_task = None
 
     def build_catalog_panel(self) -> ft.Container:
         """Panel de búsqueda en catálogo con pestañas Canciones/Álbumes/Artistas (2.11)."""
@@ -70,16 +71,21 @@ class CatalogController:
             hint_text=t("manage.catalog.search_hint"),
             prefix_icon=PIcons.MAGNIFYING_GLASS,
             expand=True,
-            height=38,
+            height=40,
+            dense=True,
             clearable=True,
+            on_change=self._on_catalog_query_change,
             on_submit=self._on_catalog_search_submit,
         )
+        # Conservamos la referencia oculta para compatibilidad de callbacks/tests;
+        # la búsqueda se dispara al escribir (debounce) o con Enter, igual que en Buscar.
         ui._catalog_run_btn = _ghost_btn(
             t("manage.catalog.search_btn"),
             PIcons.MAGNIFYING_GLASS,
             self._on_catalog_search_submit,
-            height=38,
+            height=40,
         )
+        ui._catalog_run_btn.visible = False
         ui._catalog_close_btn = app_icon_button(
             glyph=PIcons.X,
             icon_color=TEXT_MUTED,
@@ -91,7 +97,9 @@ class CatalogController:
             height=32,
         )
         from ui.components.widgets import app_segmented_toggle
+        from ui.mobile import is_compact as _is_compact_cat
 
+        _compact_cat = _is_compact_cat(getattr(ui, "page", None))
         ui._catalog_tabs = app_segmented_toggle(
             [
                 ("songs", t("manage.catalog.tab_songs")),
@@ -100,7 +108,10 @@ class CatalogController:
             ],
             "songs",
             on_change=self._on_catalog_tab_change,
-            height=34,
+            height=38,
+            expand=True,
+            text_size=10 if _compact_cat else 11,
+            item_padding_h=8 if _compact_cat else SPACE_3,
         )
 
         ui._catalog_detail_title = ft.Text(
@@ -114,7 +125,7 @@ class CatalogController:
             t("manage.catalog.load_in_manage"),
             PIcons.PLAYLIST,
             lambda _: ui._on_catalog_detail_load(),
-            height=32,
+            height=36,
         )
         ui._catalog_detail_bar = ft.Container(
             visible=False,
@@ -126,7 +137,7 @@ class CatalogController:
                 [
                     ft.Row(
                         [
-                            _ghost_btn(t("manage.catalog.back"), PIcons.ARROW_LEFT, lambda _: self._on_catalog_back(), height=32),
+                            _ghost_btn(t("manage.catalog.back"), PIcons.ARROW_LEFT, lambda _: self._on_catalog_back(), height=36),
                             ui._catalog_detail_title,
                         ],
                         spacing=SPACE_2,
@@ -158,11 +169,11 @@ class CatalogController:
                 [
                     ft.Row([self._source_title, ui._catalog_close_btn], spacing=SPACE_2),
                     ft.Row(
-                        [ui._catalog_query_field, ui._catalog_run_btn],
+                        [ui._catalog_query_field],
                         spacing=SPACE_2,
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
                     ),
-                    ui._catalog_tabs,
+                    ft.Row([ui._catalog_tabs], spacing=0),
                     ui._catalog_status,
                     ui._catalog_detail_bar,
                     ui._catalog_results_lv,
@@ -256,6 +267,35 @@ class CatalogController:
         else:
             ui._catalog_status.value = t("manage.catalog.status_write_term")
             safe_update(ui._catalog_panel)
+
+    def _on_catalog_query_change(self, _e=None) -> None:
+        import asyncio
+        from ui.components.widgets import spawn_task
+
+        ui = self._ui
+        if self._debounce_task and not self._debounce_task.done():
+            self._debounce_task.cancel()
+        query = (ui._catalog_query_field.value or "").strip()
+        if len(query) < 2:
+            if not query:
+                self._request_id += 1
+                ui._catalog_results = []
+                ui._catalog_detail_stack.clear()
+                ui._catalog_detail_bar.visible = False
+                ui._catalog_results_lv.controls.clear()
+                ui._catalog_status.value = t("manage.catalog.status_initial")
+                safe_update(ui._catalog_panel)
+            return
+
+        async def _debounced() -> None:
+            try:
+                await asyncio.sleep(0.45)
+            except asyncio.CancelledError:
+                return
+            if (ui._catalog_query_field.value or "").strip() == query:
+                await self._on_catalog_search_submit()
+
+        self._debounce_task = spawn_task(_debounced())
 
     async def _on_catalog_search_submit(self, _=None) -> None:
         ui = self._ui

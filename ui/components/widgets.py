@@ -1207,8 +1207,8 @@ def _primary_btn(
         btn_content = lbl
         btn_icon = icon
 
-    pad_v = SPACE_0 if (height is not None and height <= 42) else SPACE_3
     eff_height = scaled_height(height) if height is not None else None
+    pad_v = SPACE_0 if (eff_height is not None and eff_height <= 42) else SPACE_3
     btn = ft.Button(
         content=btn_content,
         icon=btn_icon,
@@ -1292,8 +1292,8 @@ def _ghost_btn(text: str, icon: str | None, on_click, width=None, height=None, d
         btn_content = lbl
         btn_icon = icon
 
-    pad_v = SPACE_0 if (height is not None and height <= 42) else SPACE_3
     eff_height = scaled_height(height) if height is not None else None
+    pad_v = SPACE_0 if (eff_height is not None and eff_height <= 42) else SPACE_3
     btn = ft.OutlinedButton(
         content=btn_content,
         icon=btn_icon,

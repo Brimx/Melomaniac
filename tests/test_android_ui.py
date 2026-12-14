@@ -224,8 +224,12 @@ class TestMiniPlayerAndManageMobile(unittest.TestCase):
             img_url="",
             platform="YouTube Music",
         )
-        row = CompactTrackRow(track)
+        row = CompactTrackRow(track, draggable=True)
         self.assertTrue(getattr(row, "_isolated", False))
+        self.assertIs(row.track, track)
+        self.assertTrue(
+            any(isinstance(c, ft.ReorderableDragHandle) for c in row.content.controls)
+        )
 
         page = _fake_page(width=390, height=844)
         state = SimpleNamespace(
@@ -244,8 +248,8 @@ class TestMiniPlayerAndManageMobile(unittest.TestCase):
         )
         mm = MobileManageView(ui_stub)
         self.assertTrue(mm._action_bar.visible)
-        self.assertEqual(mm._btn_transfer.height, MOBILE_TOUCH_TARGET)
-        self.assertEqual(mm._btn_more_wrap.height, MOBILE_TOUCH_TARGET)
+        self.assertEqual(mm._btn_more_wrap.height, mm._btn_transfer.height)
+        self.assertEqual(mm._btn_more_wrap.width, mm._btn_more_wrap.height)
 
         mm.open_source_dest_sheet()
         page.show_dialog.assert_called_once()
@@ -253,17 +257,21 @@ class TestMiniPlayerAndManageMobile(unittest.TestCase):
         self.assertTrue(mm._sheet.draggable)
         self.assertTrue(mm._sheet.dismissible)
         self.assertTrue(mm._sheet.use_safe_area)
-        # B8: hoja dedicada Fuente/Destino con 2 dropdowns iguales y carga rápida en vacío
+        # C3: hoja Fuente -> Playlist -> Destino con selectores estilo PC (PopupMenuButton)
         sheet_col = mm._sheet.content.content
-        dds = [
+        pickers = [
             ctrl
             for block in sheet_col.controls
-            for row in (getattr(block, "controls", None) or [])
-            for ctrl in (getattr(row, "controls", None) or [])
-            if isinstance(ctrl, ft.Dropdown)
+            for row_c in (getattr(block, "controls", None) or [])
+            for ctrl in (getattr(row_c, "controls", None) or [])
+            if isinstance(ctrl, ft.PopupMenuButton)
         ]
-        self.assertEqual(len(dds), 2)
-        self.assertTrue(all(d.expand for d in dds))
+        self.assertEqual(len(pickers), 2)
+        self.assertTrue(all(p.expand for p in pickers))
+        # Orden PC: header(0), fuente(1), divider(2), playlist(3), divider(4), destino(5)
+        self.assertIsInstance(sheet_col.controls[1], ft.Column)
+        self.assertIsInstance(sheet_col.controls[3], ft.Column)
+        self.assertIsInstance(sheet_col.controls[5], ft.Column)
         # C4: swipe-down sobre la cabecera cierra la hoja conservando la «×» accesible
         header_gd = sheet_col.controls[0]
         self.assertIsInstance(header_gd, ft.GestureDetector)

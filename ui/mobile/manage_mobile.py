@@ -23,18 +23,21 @@ from ui.components.widgets import (
     _ghost_btn,
     _primary_btn,
     app_text,
+    kicker,
     safe_update,
 )
-from ui.theme.fonts import FONT_HEADLINE_BOLD, FONT_TEXT, font_family_for, mono_family
+from ui.theme.fonts import FONT_HEADLINE, FONT_HEADLINE_BOLD, FONT_TEXT, font_family_for, mono_family
 from ui.theme.icons import PIcons, app_icon, app_icon_button
 from ui.theme.tokens import (
     ACCENT,
+    BG_INSET,
     BG_LIST,
     BG_PANEL,
     BG_SURFACE,
     BORDER_CONTROL,
     BORDER_MUTED,
     BORDER_ROW,
+    DECOR_LINE,
     FS_META,
     FS_SM,
     MOBILE_ACTION_BAR_H,
@@ -64,8 +67,10 @@ class CompactTrackRow(ft.Container):
         on_tap: Callable[[Track], Any] | None = None,
         on_menu: Callable[[Track, Any], Any] | None = None,
         on_toggle: Callable[[Track], Any] | None = None,
+        draggable: bool = False,
     ) -> None:
         self._track = track
+        self.track = track
         def _on_cb_change(_e) -> None:
             from ui.components.widgets import control_page, haptic
 
@@ -123,6 +128,18 @@ class CompactTrackRow(ft.Container):
         )
 
         row_controls: list[ft.Control] = []
+        if draggable:
+            row_controls.append(
+                ft.ReorderableDragHandle(
+                    content=ft.Container(
+                        width=18,
+                        height=44,
+                        alignment=ft.Alignment.CENTER,
+                        content=app_icon(PIcons.DOTS_SIX_VERTICAL, size=14, color=DECOR_LINE),
+                    ),
+                    mouse_cursor=ft.MouseCursor.GRAB,
+                )
+            )
         if self._cb is not None:
             row_controls.append(self._cb)
         row_controls.extend([
@@ -165,6 +182,7 @@ class CompactTrackRow(ft.Container):
     def refresh(self, track: Track, *, notify: bool = True, **_kwargs) -> bool:
         """Actualiza selección de la fila compacta cuando cambia el estado."""
         self._track = track
+        self.track = track
         if self._cb is not None:
             sel = bool(getattr(track, "selected", True))
             if self._cb.value != sel:
@@ -265,18 +283,19 @@ class MobileManageView(ft.Column):
             height=MOBILE_TOUCH_TARGET,
         )
         self._btn_transfer.expand = True
+        bar_btn_h = int(getattr(self._btn_transfer, "height", None) or MOBILE_TOUCH_TARGET)
         self._btn_more = app_icon_button(
             PIcons.DOTS_THREE_VERTICAL,
             icon_color=TEXT_PRIMARY,
             size=20,
             tooltip=t("manage.mobile.more_actions"),
             on_click=lambda _e: self.open_actions_sheet(),
-            width=MOBILE_TOUCH_TARGET - 2,
-            height=MOBILE_TOUCH_TARGET - 2,
+            width=max(24, bar_btn_h - 2),
+            height=max(24, bar_btn_h - 2),
         )
         self._btn_more_wrap = ft.Container(
-            width=MOBILE_TOUCH_TARGET,
-            height=MOBILE_TOUCH_TARGET,
+            width=bar_btn_h,
+            height=bar_btn_h,
             alignment=ft.Alignment.CENTER,
             bgcolor=BG_SURFACE,
             border=ft.Border.all(1, BORDER_MUTED),
@@ -349,17 +368,21 @@ class MobileManageView(ft.Column):
         def _field_label(text: str) -> ft.Text:
             return app_text(text, size=FS_META, color=TEXT_MUTED, font_family=FONT_HEADLINE_BOLD)
 
-        cur_src = getattr(s, "source", "") or AppState.SOURCE_OPTIONS[0]
-        cur_dst = getattr(s, "destination", "") or AppState.PLATFORMS[0]
+        from ui.shell.sidebar import platform_icon
 
-        src_opts = [(p, _src_label(p)) for p in AppState.SOURCE_OPTIONS]
-        dst_opts = [(p, _dst_label(p)) for p in (*AppState.PLATFORMS, EXPORT_DEST_LABEL)]
+        cur_src = [getattr(s, "source", "") or AppState.SOURCE_OPTIONS[0]]
+        cur_dst = [getattr(s, "destination", "") or AppState.PLATFORMS[0]]
+
+        src_opts = [(p, _src_label(p), platform_icon(p)) for p in AppState.SOURCE_OPTIONS]
+        dst_opts = [(p, _dst_label(p), platform_icon(p)) for p in (*AppState.PLATFORMS, EXPORT_DEST_LABEL)]
 
         quick_load_box = ft.Column(controls=[], spacing=SPACE_2, tight=True)
         url_field = app_text_field(
             value=str(getattr(getattr(ui, "_id_field", None), "value", "") or ""),
             hint_text="pl.xxxx  /  PLxxxx  /  URL",
             prefix_icon=PIcons.LINK,
+            height=40,
+            dense=True,
             clearable=True,
             expand=True,
         )
@@ -406,6 +429,7 @@ class MobileManageView(ft.Column):
                 )
                 quick_load_box.controls.append(ft.Row([btn]))
             else:
+                quick_load_box.controls.append(kicker(t("manage.sidebar.playlist_kicker")))
                 lib = getattr(ui, "library_state", None)
                 synced = []
                 if lib is not None and hasattr(lib, "get_playlists"):
@@ -449,8 +473,70 @@ class MobileManageView(ft.Column):
                 quick_load_box.controls.append(ft.Row([load_btn]))
             safe_update(quick_load_box)
 
-        def _on_src_change(e) -> None:
-            val = str(getattr(e.control, "value", "") or cur_src)
+        def _build_route_picker(
+            options: list[tuple[str, str, str]],
+            current_key: str,
+            inner_kicker: str,
+            on_pick,
+            *,
+            surface_bg: str = BG_INSET,
+        ) -> ft.PopupMenuButton:
+            by_key = {k: (lbl, ico) for k, lbl, ico in options}
+            cur_lbl, cur_ico = by_key.get(current_key, (current_key, platform_icon(current_key)))
+            face = ft.Container(
+                bgcolor=surface_bg,
+                border=ft.Border.all(1, BORDER_CONTROL),
+                border_radius=RADIUS_SHARP,
+                padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_2),
+                content=ft.Row(
+                    controls=[
+                        app_icon(cur_ico, size=18, color=ACCENT),
+                        ft.Column(
+                            controls=[
+                                kicker(inner_kicker),
+                                app_text(
+                                    cur_lbl,
+                                    size=FS_SM,
+                                    color=TEXT_PRIMARY,
+                                    font_family=FONT_HEADLINE,
+                                    max_lines=1,
+                                    overflow=ft.TextOverflow.ELLIPSIS,
+                                ),
+                            ],
+                            spacing=SPACE_0,
+                            tight=True,
+                            expand=True,
+                        ),
+                        app_icon(PIcons.CARET_DOWN, size=14, color=TEXT_MUTED),
+                    ],
+                    spacing=SPACE_2,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+            )
+            return ft.PopupMenuButton(
+                content=face,
+                bgcolor=BG_PANEL,
+                expand=True,
+                items=[
+                    ft.PopupMenuItem(
+                        content=ft.Row(
+                            controls=[
+                                app_icon(ico, size=16, color=ACCENT if k == current_key else TEXT_MUTED),
+                                app_text(lbl, size=FS_SM, color=TEXT_PRIMARY, font_family=FONT_TEXT),
+                            ],
+                            spacing=SPACE_2,
+                        ),
+                        on_click=lambda _e, key=k: on_pick(key),
+                    )
+                    for k, lbl, ico in options
+                ],
+            )
+
+        src_holder = ft.Row(controls=[], spacing=0)
+        dst_holder = ft.Row(controls=[], spacing=0)
+
+        def _on_src_change(val: str) -> None:
+            cur_src[0] = val
             if hasattr(s, "set_source"):
                 s.set_source(val)
             else:
@@ -461,11 +547,21 @@ class MobileManageView(ft.Column):
                     set_disp(val)
                 except Exception:
                     pass
+            src_holder.controls = [
+                _build_route_picker(
+                    src_opts,
+                    cur_src[0],
+                    t("manage.sidebar.source_selector_kicker"),
+                    _on_src_change,
+                    surface_bg=BG_INSET,
+                )
+            ]
+            safe_update(src_holder)
             _rebuild_quick_load(val)
             self.sync_from_state()
 
-        def _on_dst_change(e) -> None:
-            val = str(getattr(e.control, "value", "") or cur_dst)
+        def _on_dst_change(val: str) -> None:
+            cur_dst[0] = val
             if hasattr(s, "set_destination"):
                 s.set_destination(val)
             else:
@@ -473,16 +569,42 @@ class MobileManageView(ft.Column):
             dst_dd_main = getattr(ui, "_dst_dd", None)
             if dst_dd_main is not None:
                 dst_dd_main.value = val
+            dst_holder.controls = [
+                _build_route_picker(
+                    dst_opts,
+                    cur_dst[0],
+                    t("manage.sidebar.dest_kicker"),
+                    _on_dst_change,
+                    surface_bg=BG_SURFACE,
+                )
+            ]
+            safe_update(dst_holder)
             self.sync_from_state()
 
-        src_dd = organize_dropdown(src_opts, cur_src, "", width=None, expand=True, on_select=_on_src_change)
-        dst_dd = organize_dropdown(dst_opts, cur_dst, "", width=None, expand=True, on_select=_on_dst_change)
-        _rebuild_quick_load(cur_src)
+        src_holder.controls = [
+            _build_route_picker(
+                src_opts,
+                cur_src[0],
+                t("manage.sidebar.source_selector_kicker"),
+                _on_src_change,
+                surface_bg=BG_INSET,
+            )
+        ]
+        dst_holder.controls = [
+            _build_route_picker(
+                dst_opts,
+                cur_dst[0],
+                t("manage.sidebar.dest_kicker"),
+                _on_dst_change,
+                surface_bg=BG_SURFACE,
+            )
+        ]
+        _rebuild_quick_load(cur_src[0])
 
         sheet_header = wrap_swipe_down_dismiss(
             ft.Column(
                 controls=[
-                    sheet_drag_handle(on_dismiss=self.close_source_dest_sheet),
+                    sheet_drag_handle(on_dismiss=self.close_source_dest_sheet, subtle=True),
                     ft.Row(
                         controls=[
                             app_text(
@@ -518,22 +640,23 @@ class MobileManageView(ft.Column):
                     sheet_header,
                     ft.Column(
                         controls=[
-                            _field_label(t("manage.sidebar.source_label")),
-                            ft.Row([src_dd]),
-                        ],
-                        spacing=SPACE_1,
-                        tight=True,
-                    ),
-                    ft.Column(
-                        controls=[
-                            _field_label(t("manage.sidebar.dest_label")),
-                            ft.Row([dst_dd]),
+                            kicker(t("manage.sidebar.source_kicker")),
+                            src_holder,
                         ],
                         spacing=SPACE_1,
                         tight=True,
                     ),
                     ft.Divider(height=1, color=BORDER_ROW),
                     quick_load_box,
+                    ft.Divider(height=1, color=BORDER_ROW),
+                    ft.Column(
+                        controls=[
+                            kicker(t("manage.sidebar.actions_kicker")),
+                            dst_holder,
+                        ],
+                        spacing=SPACE_1,
+                        tight=True,
+                    ),
                 ],
                 spacing=SPACE_3,
                 scroll=ft.ScrollMode.AUTO,

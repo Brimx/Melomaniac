@@ -1653,6 +1653,7 @@ class PlaylistManagerUI:
                             on_tap=lambda tr: self.state.toggle_track(tr.id),
                             on_toggle=lambda tr: self.state.toggle_track(tr.id),
                             on_menu=self._open_compact_track_menu,
+                            draggable=True,
                         )
                     )
                 else:
