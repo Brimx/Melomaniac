@@ -1566,9 +1566,17 @@ class LayoutController:
             from ui.mobile.shell import MobileShell, bind_android_back
 
             ui._title_bar = None
+            mobile_body = ft.Stack(
+                controls=[
+                    ui._bg_texture_layer,
+                    ui._module_stack,
+                ],
+                expand=True,
+                fit=ft.StackFit.EXPAND,
+            )
             ui._mobile_shell = MobileShell(
                 ui,
-                ui._module_stack,
+                mobile_body,
                 ui.player_bar,
                 on_select_module=ui._select_module,
             )

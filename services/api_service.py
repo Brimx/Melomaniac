@@ -620,12 +620,17 @@ class MusicApiService:
     async def create_playlist(self, platform: str, title: str, track_ids: list[str],
                               description: str = "", *,
                               on_created: Callable[[str], None] | None = None,
+                              privacy_status: str | None = None,
                               ) -> tuple[bool, str, int, list[str]]:
         client = await asyncio.to_thread(self._clients.get, platform)
         if client is None:
             return False, "Platform not supported", 0, []
         self._cb[platform].check_or_raise()
-        options = {"on_created": on_created} if on_created else {}
+        options: dict[str, Any] = {}
+        if on_created:
+            options["on_created"] = on_created
+        if privacy_status and platform == "YouTube Music":
+            options["privacy_status"] = privacy_status
         return await asyncio.to_thread(client.create_playlist, title, track_ids, description, **options)
 
     async def add_track(self, platform: str, playlist_id: str,

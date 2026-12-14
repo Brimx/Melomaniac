@@ -80,24 +80,55 @@ class LibraryState:
     def load_state(self, platform: str) -> LibraryLoadState:
         return self.get_snapshot(platform).state
 
-    # Fuente local: carpetas con audio agregadas por el usuario
+    # Fuente local: carpetas con audio agregadas por el usuario + carpeta de descargas si tiene audios
     @property
     def local_folders(self) -> list[str]:
         return settings_store.get_local_folders()
 
+    def _effective_local_folders(self) -> list[str]:
+        """Carpetas locales del usuario más el directorio de descargas si contiene audio/playlists."""
+        import os
+        from engine.download_paths import resolve_download_dir
+        from services.local_index import quick_count
+
+        folders: list[str] = []
+        seen: set[str] = set()
+        for raw in self.local_folders:
+            if not raw:
+                continue
+            norm = os.path.normcase(os.path.abspath(str(raw)))
+            if norm not in seen:
+                seen.add(norm)
+                folders.append(str(raw))
+        try:
+            dl_dir = resolve_download_dir(create=False)
+            dl_str = str(dl_dir) if dl_dir else ""
+            if dl_str and os.path.isdir(dl_str):
+                norm_dl = os.path.normcase(os.path.abspath(dl_str))
+                if norm_dl not in seen and (
+                    quick_count(dl_str, limit=1) > 0 or bool(self._playlist_subfolders(dl_str))
+                ):
+                    seen.add(norm_dl)
+                    folders.append(dl_str)
+        except Exception:
+            pass
+        return folders
+
     def local_folder_summaries(self) -> list[PlaylistSummary]:
-        """Tarjetas de las carpetas locales configuradas por el usuario."""
-        return [self._summary_for(folder) for folder in self.local_folders]
+        """Tarjetas de las carpetas locales configuradas y de descargas con audio."""
+        return [self._summary_for(folder) for folder in self._effective_local_folders()]
 
     def downloaded_playlist_summaries(self) -> list[PlaylistSummary]:
         """Tarjetas de subcarpetas descargadas con ``playlist.json``."""
         from services.local_index import quick_count
 
         out: list[PlaylistSummary] = []
-        for folder in self.local_folders:
+        seen_ids: set[str] = set()
+        for folder in self._effective_local_folders():
             for child in self._playlist_subfolders(folder):
-                if quick_count(child) <= 0:
+                if child in seen_ids or quick_count(child) <= 0:
                     continue
+                seen_ids.add(child)
                 out.append(self._summary_for(child, playlist_folder=True))
         return out
 

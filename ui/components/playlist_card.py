@@ -94,6 +94,8 @@ class PlaylistCard(ft.Container):
         on_open_external: Optional[Callable[[PlaylistSummary], Any]] = None,
         on_add_songs: Optional[Callable[[PlaylistSummary], Any]] = None,
         on_load_in_gestion: Optional[Callable[[PlaylistSummary], Any]] = None,
+        on_toggle_pin: Optional[Callable[[PlaylistSummary], Any]] = None,
+        is_pinned: bool = False,
         on_remove: Optional[Callable[[PlaylistSummary], Any]] = None,
         on_toggle_favorite: Optional[Callable[[PlaylistSummary], Any]] = None,
         is_favorite: bool = False,
@@ -113,6 +115,8 @@ class PlaylistCard(ft.Container):
         self._on_open_external = on_open_external
         self._on_add_songs = on_add_songs
         self._on_load_in_gestion = on_load_in_gestion
+        self._on_toggle_pin = on_toggle_pin
+        self._is_pinned = bool(is_pinned)
         self._on_remove = on_remove
         self._on_toggle_favorite = on_toggle_favorite
         self._is_favorite = bool(is_favorite)
@@ -120,7 +124,16 @@ class PlaylistCard(ft.Container):
 
         resolved_w = max(120, int(card_width or 160))
         cover_size = max(100, resolved_w - 20)
-        if len(summary.cover_urls) >= 2:
+        custom_cover = ""
+        try:
+            from services import settings_store as _ss
+
+            custom_cover = _ss.get_playlist_custom_cover(summary.platform, summary.id)
+        except Exception:
+            custom_cover = ""
+        if custom_cover:
+            self._cover_box = _cover_single(custom_cover, size=cover_size)
+        elif len(summary.cover_urls) >= 2:
             self._cover_box = _cover_grid(summary.cover_urls[:4], size=cover_size)
         else:
             self._cover_box = _cover_single(summary.cover_urls[0] if summary.cover_urls else "", size=cover_size)
@@ -304,6 +317,16 @@ class PlaylistCard(ft.Container):
                     t("components.playlist_card.action_download"),
                     icon=PIcons.DOWNLOAD_SIMPLE,
                     on_click=lambda: self._on_download(summary),
+                )
+            )
+        if self._on_toggle_pin is not None:
+            actions.append(
+                ContextMenuAction(
+                    t("components.playlist_card.action_unpin")
+                    if self._is_pinned
+                    else t("components.playlist_card.action_pin"),
+                    icon=PIcons.PUSH_PIN_SLASH if self._is_pinned else PIcons.PUSH_PIN,
+                    on_click=lambda: self._on_toggle_pin(summary),
                 )
             )
         if self._on_toggle_favorite is not None:

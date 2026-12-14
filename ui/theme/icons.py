@@ -42,12 +42,16 @@ class PIcons:
     MUSIC_NOTES = "\ue340"  # music-notes
 
     # Navegación y Rail
+    HOUSE = "\ue2c2"  # house (inicio)
     ARROWS_LEFT_RIGHT = "\ue0a0"  # arrows-left-right (transferencia)
     BOOKS = "\ue758"  # books (biblioteca)
     PLAYLIST = "\ue6aa"  # playlist
+    LIST_PLUS = "\ue2f6"  # list-plus (crear playlist)
     DOWNLOAD_SIMPLE = "\ue20c"  # download-simple (descargas)
     GEAR = "\ue270"  # gear (configuración)
     SIDEBAR_SIMPLE = "\uec24"  # sidebar-simple (toggle rail)
+    PUSH_PIN = "\ue3e2"  # push-pin (fijar)
+    PUSH_PIN_SLASH = "\ue3e4"  # push-pin-slash (desfijar)
 
     # Direcciones y Flechas
     ARROW_DOWN = "\ue03e"  # arrow-down

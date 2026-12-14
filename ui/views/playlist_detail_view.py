@@ -149,7 +149,12 @@ class PlaylistDetailView(ft.Container):
 
         # header (B2: portada +30 %, icono pequeño de plataforma, botones a igual altura)
         cover_size = 140 if self._compact_view else 180
-        cover_url = summary.cover_urls[0] if summary.cover_urls else ""
+        custom_cover = ""
+        try:
+            custom_cover = settings_store.get_playlist_custom_cover(summary.platform, summary.id)
+        except Exception:
+            custom_cover = ""
+        cover_url = custom_cover or (summary.cover_urls[0] if summary.cover_urls else "")
         cover_box = ft.Container(
             width=cover_size,
             height=cover_size,
@@ -706,6 +711,33 @@ class PlaylistDetailView(ft.Container):
                     t("search.detail.load_in_gestion"),
                     icon=PIcons.ARROWS_LEFT_RIGHT,
                     on_click=self._on_create_playlist,
+                )
+            )
+        if self.summary.id and self.summary.id not in ("__favorites__", "__downloads__"):
+            is_pinned = settings_store.is_library_item_pinned(self.summary.platform, self.summary.id)
+
+            def _toggle_pin() -> None:
+                cov = self.summary.cover_urls[0] if self.summary.cover_urls else ""
+                pinned_now = settings_store.toggle_pinned_library_item(
+                    self.summary.platform,
+                    self.summary.id,
+                    name=self.summary.name,
+                    cover_url=cov,
+                )
+                notify(
+                    self._page_ref,
+                    t("library.notify.pin_added", name=self.summary.name)
+                    if pinned_now
+                    else t("library.notify.pin_removed", name=self.summary.name),
+                )
+
+            actions.append(
+                ContextMenuAction(
+                    t("components.playlist_card.action_unpin")
+                    if is_pinned
+                    else t("components.playlist_card.action_pin"),
+                    icon=PIcons.PUSH_PIN_SLASH if is_pinned else PIcons.PUSH_PIN,
+                    on_click=_toggle_pin,
                 )
             )
         if self.summary.external_url:

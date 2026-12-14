@@ -905,3 +905,157 @@ def clear_profile_avatar() -> None:
         except OSError:
             pass
     set_profile_avatar("")
+
+
+_KEY_LIBRARY_PINNED = "library_pinned"
+_KEY_PLAYLIST_COVERS = "playlist_custom_covers"
+_MAX_LIBRARY_PINNED = 6
+
+
+def _pin_key(platform: str, item_id: str) -> tuple[str, str]:
+    return (str(platform or "").strip(), str(item_id or "").strip())
+
+
+def get_pinned_library_items() -> list[dict[str, str]]:
+    """Lista de playlists/álbumes fijados en Biblioteca → Inicio (máx. 6)."""
+    raw = load_settings().get(_KEY_LIBRARY_PINNED)
+    if not isinstance(raw, list):
+        return []
+    out: list[dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for entry in raw:
+        if not isinstance(entry, dict):
+            continue
+        plat, iid = _pin_key(entry.get("platform", ""), entry.get("id", ""))
+        if not plat or not iid or (plat, iid) in seen:
+            continue
+        seen.add((plat, iid))
+        out.append(
+            {
+                "platform": plat,
+                "id": iid,
+                "name": str(entry.get("name") or "").strip(),
+                "cover_url": str(entry.get("cover_url") or "").strip(),
+                "kind": str(entry.get("kind") or "playlist").strip() or "playlist",
+            }
+        )
+        if len(out) >= _MAX_LIBRARY_PINNED:
+            break
+    return out
+
+
+def is_library_item_pinned(platform: str, item_id: str) -> bool:
+    target = _pin_key(platform, item_id)
+    if not target[0] or not target[1]:
+        return False
+    return any(_pin_key(it["platform"], it["id"]) == target for it in get_pinned_library_items())
+
+
+def toggle_pinned_library_item(
+    platform: str,
+    item_id: str,
+    *,
+    name: str = "",
+    cover_url: str = "",
+    kind: str = "playlist",
+) -> bool:
+    """Fija o desfija un elemento en Biblioteca → Inicio. Devuelve True si quedó fijado."""
+    plat, iid = _pin_key(platform, item_id)
+    if not plat or not iid:
+        return False
+    with _LOCK:
+        items = get_pinned_library_items()
+        filtered = [it for it in items if _pin_key(it["platform"], it["id"]) != (plat, iid)]
+        if len(filtered) < len(items):
+            new_items = filtered
+            pinned = False
+        else:
+            new_entry = {
+                "platform": plat,
+                "id": iid,
+                "name": str(name or "").strip(),
+                "cover_url": str(cover_url or "").strip(),
+                "kind": str(kind or "playlist").strip() or "playlist",
+            }
+            new_items = [new_entry, *filtered][:_MAX_LIBRARY_PINNED]
+            pinned = True
+        data = load_settings()
+        if new_items:
+            data[_KEY_LIBRARY_PINNED] = new_items
+        else:
+            data.pop(_KEY_LIBRARY_PINNED, None)
+        save_settings(data)
+    return pinned
+
+
+def _cover_map_key(platform: str, playlist_id: str) -> str:
+    return f"{str(platform or '').strip()}|{str(playlist_id or '').strip()}"
+
+
+def get_playlist_custom_cover(platform: str, playlist_id: str) -> str:
+    """Devuelve la ruta local de portada personalizada para una playlist si existe en disco."""
+    key = _cover_map_key(platform, playlist_id)
+    if key == "|":
+        return ""
+    raw = load_settings().get(_KEY_PLAYLIST_COVERS)
+    if not isinstance(raw, dict):
+        return ""
+    path = str(raw.get(key) or "").strip()
+    if path and os.path.isfile(path):
+        return path
+    return ""
+
+
+def save_playlist_cover_from_file(platform: str, playlist_id: str, src_path: str) -> str:
+    """Copia una imagen elegida a ``CONFIG_DIR/playlist_covers/`` y la asocia a la playlist."""
+    import hashlib
+    import shutil
+
+    key = _cover_map_key(platform, playlist_id)
+    src = Path(str(src_path or "").strip())
+    if key == "|" or not src.is_file():
+        return ""
+    ext = src.suffix.lower()
+    if ext not in (".png", ".jpg", ".jpeg", ".webp"):
+        ext = ".png"
+    ensure_config_dir()
+    covers_dir = CONFIG_DIR / "playlist_covers"
+    covers_dir.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha1(key.encode("utf-8")).hexdigest()[:16]
+    dest = covers_dir / f"pl_{digest}_{int(time.time() * 1000)}{ext}"
+    if src.resolve() != dest.resolve():
+        shutil.copy2(src, dest)
+    for old in covers_dir.glob(f"pl_{digest}_*"):
+        if old != dest:
+            try:
+                old.unlink()
+            except OSError:
+                pass
+    with _LOCK:
+        data = load_settings()
+        mapping = dict(data.get(_KEY_PLAYLIST_COVERS) or {}) if isinstance(data.get(_KEY_PLAYLIST_COVERS), dict) else {}
+        mapping[key] = str(dest)
+        data[_KEY_PLAYLIST_COVERS] = mapping
+        save_settings(data)
+    return str(dest)
+
+
+def clear_playlist_custom_cover(platform: str, playlist_id: str) -> None:
+    """Elimina la portada local personalizada asociada a una playlist."""
+    key = _cover_map_key(platform, playlist_id)
+    if key == "|":
+        return
+    with _LOCK:
+        data = load_settings()
+        mapping = dict(data.get(_KEY_PLAYLIST_COVERS) or {}) if isinstance(data.get(_KEY_PLAYLIST_COVERS), dict) else {}
+        old_path = str(mapping.pop(key, "") or "").strip()
+        if mapping:
+            data[_KEY_PLAYLIST_COVERS] = mapping
+        else:
+            data.pop(_KEY_PLAYLIST_COVERS, None)
+        save_settings(data)
+    if old_path and os.path.isfile(old_path):
+        try:
+            os.unlink(old_path)
+        except OSError:
+            pass

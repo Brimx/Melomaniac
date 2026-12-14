@@ -599,6 +599,8 @@ class TestContextMenuLibraryAndSettingsCoercion(unittest.TestCase):
         )
         self.assertEqual(visible_library_sources(app_no_auth, empty_lib), [LOCAL_LIBRARY_LABEL])
         opened_wizard: list[str] = []
+        from ui.views.library_view import HOME_TAB_KEY
+
         lv = LibraryView(
             _mock_page(),
             empty_lib,
@@ -606,10 +608,10 @@ class TestContextMenuLibraryAndSettingsCoercion(unittest.TestCase):
             app_state=app_no_auth,
             on_open_wizard=lambda p: opened_wizard.append(p),
         )
-        self.assertEqual(lv._platform, LOCAL_LIBRARY_LABEL)
-        self.assertEqual(list(lv._platform_btns.keys()), [LOCAL_LIBRARY_LABEL])
+        self.assertEqual(lv._platform, HOME_TAB_KEY)
+        self.assertEqual(list(lv._platform_btns.keys()), [HOME_TAB_KEY, LOCAL_LIBRARY_LABEL])
         # Último control de _platform_row es "+ Conectar cuenta"
-        self.assertEqual(len(lv._platform_row.controls), 2)
+        self.assertEqual(len(lv._platform_row.controls), 3)
         lv._platform_row.controls[-1].on_click(None)
         self.assertEqual(opened_wizard, ["YouTube Music"])
 
@@ -775,6 +777,99 @@ class TestContextMenuLibraryAndSettingsCoercion(unittest.TestCase):
         ]
         ordered = SearchView._sort_releases_newest_first(releases)
         self.assertEqual([r["name"] for r in ordered], ["Narcissist", "WORLDS APART*", "COYOTE", "ALLIGATOR"])
+
+    def test_block_e_library_home_pins_custom_covers_and_favorite_songs(self) -> None:
+        from core.library_models import LibrarySnapshot, PlaylistSummary
+        from services import favorites_store
+        from services.library_state import LibraryState
+        from ui.views.library_view import HOME_TAB_KEY, LibraryView
+
+        # Pines en settings_store (toggles + cap en 6)
+        self.assertTrue(
+            settings_store.toggle_pinned_library_item("Spotify", "sp_pin", name="Pinned SP", cover_url="")
+        )
+        self.assertTrue(settings_store.is_library_item_pinned("Spotify", "sp_pin"))
+        self.assertEqual(len(settings_store.get_pinned_library_items()), 1)
+
+        # Portada personalizada guardada en disco
+        img_src = Path(self._tmp.name) / "cover.png"
+        img_src.write_bytes(b"\x89PNG\r\n\x1a\n")
+        saved = settings_store.save_playlist_cover_from_file("YouTube Music", "PL123", str(img_src))
+        self.assertTrue(saved and Path(saved).is_file())
+        self.assertEqual(settings_store.get_playlist_custom_cover("YouTube Music", "PL123"), saved)
+
+        # Vista Inicio de Biblioteca con Fijados + Accesos + Recientes globales + botón Crear playlist
+        lib_state = LibraryState(service=None)
+        lib_state._snapshots = {
+            "Spotify": LibrarySnapshot(
+                platform="Spotify",
+                items=[PlaylistSummary(id="sp_pin", name="Pinned SP", platform="Spotify", track_count=12)],
+            )
+        }
+        page = _mock_page()
+        page.services = []
+        lv = LibraryView(page, lib_state, service=None)
+        self.assertEqual(lv._platform, HOME_TAB_KEY)
+        self.assertFalse(lv._lib_bar.visible)
+        self.assertIsNotNone(lv._create_playlist_btn)
+        # Fijados (kicker + row) + Accesos (card) + Recientes (kicker + row)
+        self.assertGreaterEqual(len(lv._grid.controls), 3)
+
+        # Canciones favoritas abre PlaylistDetailView separado sin mezclar playlists y su loader no falla
+        with patch.object(
+            favorites_store,
+            "list_favorite_tracks",
+            return_value=[
+                {
+                    "key": "id:spotify:tr1",
+                    "id": "tr1",
+                    "name": "Fav Song",
+                    "artist": "Fav Artist",
+                    "album": "Fav Album",
+                    "platform": "Spotify",
+                    "duration_ms": 180_000,
+                }
+            ],
+        ):
+            lv._open_favorite_tracks()
+            self.assertIsNotNone(lv._detail)
+            self.assertEqual(lv._detail.summary.id, "__favorites__")
+            self.assertEqual(lv._detail.summary.track_count, 1)
+            meta, loaded_tracks = asyncio.run(lv._detail._loader())
+            self.assertEqual(len(loaded_tracks), 1)
+            self.assertEqual(meta.name, lv._detail.summary.name)
+
+        # Subvista unificada Playlists muestra playlists de todas las plataformas
+        from ui.views.library_view import ALL_PLAYLISTS_TAB_KEY
+
+        lib_state._snapshots["YouTube Music"] = LibrarySnapshot(
+            platform="YouTube Music",
+            items=[PlaylistSummary(id="yt_1", name="YT Mix", platform="YouTube Music", track_count=5)],
+        )
+        lv._detail = None
+        with patch.object(lib_state, "downloaded_playlist_summaries", return_value=[]), patch.object(
+            lib_state, "imported_manifest_summaries", return_value=[]
+        ):
+            lv._on_platform_select(ALL_PLAYLISTS_TAB_KEY)
+        self.assertEqual(len(lv._grid_row.controls), 2)
+
+        # Diálogo Crear playlist abre sin TypeError en dialog_action
+        from ui.dialogs.create_playlist_dialog import show_create_playlist_dialog
+
+        dlg = show_create_playlist_dialog(page, service=None, library_state=lib_state)
+        self.assertIsInstance(dlg, ft.AlertDialog)
+
+        # Desfijar limpia el pin
+        self.assertFalse(settings_store.toggle_pinned_library_item("Spotify", "sp_pin"))
+        self.assertFalse(settings_store.is_library_item_pinned("Spotify", "sp_pin"))
+
+        # Local detecta automáticamente el directorio de descargas cuando contiene audio
+        dl_dir = Path(self._tmp.name) / "auto_downloads"
+        dl_dir.mkdir(parents=True, exist_ok=True)
+        (dl_dir / "track1.mp3").write_bytes(b"ID3")
+        with patch("engine.download_paths.resolve_download_dir", return_value=dl_dir):
+            eff = lib_state._effective_local_folders()
+        self.assertIn(str(dl_dir), eff)
 
     def test_block_d_active_menu_and_autoplay_in_queue_header(self) -> None:
         from core.i18n import t

@@ -749,9 +749,22 @@ class YouTubeClient:
         return added
 
     def _yt_create(self, title: str, ids: list[str], description: str = "", *,
-                   on_created: Callable[[str], None] | None = None) -> tuple[bool, str, int, list[str]]:
+                   on_created: Callable[[str], None] | None = None,
+                   privacy_status: str = "PRIVATE") -> tuple[bool, str, int, list[str]]:
+        if not self._ytm:
+            self._sync_init_youtube()
+        if not self._ytm:
+            raise RuntimeError("YouTube Music no disponible. Comprueba tu sesión.")
+        priv = str(privacy_status or "PRIVATE").strip().upper()
+        if priv not in ("PRIVATE", "UNLISTED", "PUBLIC"):
+            priv = "PRIVATE"
         try:
-            pl_id = self._ytm.create_playlist(title, description or "", video_ids=ids)
+            pl_id = self._ytm.create_playlist(
+                title,
+                description or "",
+                privacy_status=priv,
+                video_ids=(ids or None),
+            )
         except Exception as exc:  # pylint: disable=broad-exception-caught
             self.auth_error = str(exc)
             if _is_ytm_unauthorized(exc):
@@ -761,6 +774,8 @@ class YouTubeClient:
             raise RuntimeError("YouTube Music no devolvió el ID de la playlist")
         if on_created:
             on_created(pl_id)
+        if not ids:
+            return True, pl_id, 0, []
         try:
             items = self._ytm.get_playlist(pl_id, limit=len(ids) + 10)
             observed = [t["videoId"] for t in items["tracks"]]
