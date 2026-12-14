@@ -62,6 +62,16 @@ def build(version: str, out_dir: str) -> str:
     folder = f"Melomaniac-v{version}"
     zip_path = os.path.join(out_dir, f"{folder}.zip")
 
+    # El APK local también incluye archivos nuevos. Evitar que el ZIP omita
+    # silenciosamente un módulo que sí estaba disponible durante las pruebas.
+    pending = subprocess.check_output(
+        ["git", "ls-files", "-z", "--others", "--exclude-standard", "--",
+         "core", "engine", "services", "ui"], cwd=root,
+    )
+    modules = [name for name in os.fsdecode(pending).split("\0") if name.endswith(".py")]
+    if modules:
+        raise RuntimeError("Módulos sin seguimiento fuera del bundle: " + ", ".join(modules))
+
     files = tracked_files(root)
     if not files:
         print("ERROR: sin archivos trackeados para el bundle.", file=sys.stderr)
