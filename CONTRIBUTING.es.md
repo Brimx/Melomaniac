@@ -2,6 +2,14 @@
 
 Melomaniac es una app gratuita y de código abierto (Flet/Python) para transferir, organizar, descargar y escuchar playlists entre YouTube Music, Apple Music, Spotify y archivos locales. Este documento es la guía pública para contribuir —personas y agentes de IA sin contexto previo—. Léelo antes de tocar código.
 
+## Reglas del proyecto (no negociables)
+
+Estas tres reglas van primero; todo lo demás en esta guía es cómo trabajamos dentro de ellas.
+
+- **Gratis es gratis. Sin monetización.** Nada de paywalls, suscripciones, claves de licencia, pruebas, muros de pago al iniciar sesión, anuncios o SDKs de publicidad, ni niveles «premium»/«pro». Solo se pueden enlazar donaciones opcionales si no desbloquean nada: donar nunca debe comprar una funcionalidad.
+- **Mantén el crédito del autor.** Melomaniac está hecho por Brimx (© 2026 Brimx, ver `LICENSE`). Nunca elimines ni ocultes un crédito existente —en el README, en la pantalla Acerca de de la app, en la LICENSE o en las descripciones de releases—. Un fork o renombre debe mantener un crédito claro al proyecto original con enlace a https://github.com/Brimx/Melomaniac, repartido en los sitios que la gente mira de verdad (README, Acerca de, texto de la release). El trabajo de terceros conserva también sus propios créditos.
+- **Explica en lenguaje llano y verifica antes de decir «listo».** Muchos cambios vienen de alguien que no sabe programar (persona o con ayuda de un agente). Di qué cambió, por qué y qué podría romperse, sin jerga sin una explicación corta. Mantén los cambios pequeños y limitados a lo pedido, corre las pruebas pertinentes antes de afirmar que algo funciona y busca antes de crear: no inventes APIs ni rutas de la nada, pero crear módulos nuevos está bien cuando la responsabilidad lo necesita de verdad, no por reflejo.
+
 ## Arranque rápido
 
 ```bash
@@ -53,5 +61,5 @@ El detalle completo de arquitectura y flujos vive en `README.md` y `ARCHITECTURE
 - Cambios pequeños y acotados a lo pedido. No refactorices ni reformatees lo que no se te pidió.
 - Explica en lenguaje llano qué cambiaste, por qué y qué podría romperse, sobre todo si la persona no programa.
 - Verifica antes de decir «listo»: corre los tests dirigidos al cambio (y la suite completa si tocas algo compartido) y muéstralo. Si algo no pudiste comprobar (p. ej. falta un teléfono), dilo tal cual.
-- No inventes APIs ni rutas: busca la función real en el árbol antes de usarla. Si no estás seguro de que algo existe, dilo.
+- Busca antes de crear: no inventes APIs ni rutas de la nada, pero crea módulos nuevos cuando tengan su lugar (una sola responsabilidad, sin duplicar un helper existente). Si no estás seguro de que algo existe, dilo.
 - En la UI, diseña primero para móvil (390×844, objetivos táctiles): en PC sobra espacio, en móvil no.

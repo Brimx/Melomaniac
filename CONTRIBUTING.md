@@ -2,6 +2,14 @@
 
 Melomaniac is a free, open-source app (Flet/Python) for transferring, organizing, downloading and listening to playlists across YouTube Music, Apple Music, Spotify and local files. This document is the public guide for contributing — people and AI agents without prior context. Read it before touching code.
 
+## Project rules (non-negotiable)
+
+These three rules come first; everything else in this guide is how we work within them.
+
+- **Free means free. No monetization.** No paywalls, subscriptions, license keys, trials, login walls for money, ads or ad SDKs, or "premium"/"pro" tiers. Optional donations may be linked only if they unlock nothing — donating must never buy a feature.
+- **Keep the author's credit.** Melomaniac is made by Brimx (© 2026 Brimx, see `LICENSE`). Never remove or hide an existing credit — in the README, the in-app About screen, the LICENSE, or release descriptions. A fork or rename must keep a clear credit to the original project with a link to https://github.com/Brimx/Melomaniac, spread across the places people actually look (README, About, release text). Other people's work keeps its own credits too.
+- **Explain plainly, verify before claiming done.** Many changes come from someone who cannot read code (human or agent-assisted). Say what changed, why, and what could break — no jargon without a short explanation. Keep changes small and scoped to what was asked, run the relevant tests before saying something works, and search before you create: do not invent APIs or paths out of thin air, but creating new modules is fine when the responsibility genuinely needs one — not as a reflex.
+
 ## Quick start
 
 ```bash
@@ -53,5 +61,5 @@ Full architecture and flow details live in `README.md` and `ARCHITECTURE.md`.
 - Small changes, scoped to what was asked. Do not refactor or reformat what nobody asked about.
 - Explain in plain words what you changed, why, and what could break — especially if the person does not code.
 - Verify before saying "done": run the tests targeted at your change (and the full suite if you touched something shared) and show it. If something could not be checked (e.g. no phone available), say so plainly.
-- Do not invent APIs or paths: search the tree for the real function before using it. If unsure something exists, say so.
+- Search before you create: do not invent APIs or paths out of thin air, but do create new modules when they earn their place (one responsibility, no duplicate of an existing helper). If unsure something exists, say so.
 - In the UI, design for mobile first (390×844, touch targets): desktop has space to spare, mobile does not.
