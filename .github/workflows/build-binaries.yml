@@ -459,6 +459,7 @@ jobs:
       group: android-apk
       cancel-in-progress: false
     outputs:
+      channel: ${{ steps.apk.outputs.channel }}
       stable: ${{ steps.apk.outputs.stable }}
     steps:
       - name: Checkout repository
@@ -555,9 +556,9 @@ jobs:
           else
             echo "::warning::Firma estable o piso de versionCode pendientes. El APK quedará como artefacto de pruebas."
           fi
-          SUFFIX="-test"
-          if [[ "$CHANNEL" == stable ]]; then
-            SUFFIX=""
+          SUFFIX=""
+          if [[ "${{ inputs.android_only }}" == "true" ]]; then
+            SUFFIX="-test"
           fi
           APK="dist-release/Melomaniac-v${VERSION}-android-arm64${SUFFIX}.apk"
           python scripts/build_android.py --version "$VERSION" --version-code "$CODE" --output "$APK" "${ARGS[@]}"
@@ -633,10 +634,10 @@ jobs:
           path: dist-release
 
       - name: Download Android artifacts
-        if: ${{ !inputs.exclude_android && env.TARGET_TAG != 'v5.5.1' && needs.build-android.outputs.stable == 'true' }}
+        if: ${{ !inputs.exclude_android && env.TARGET_TAG != 'v5.5.1' && needs.build-android.outputs.channel != '' }}
         uses: actions/download-artifact@v4
         with:
-          name: android-stable
+          name: android-${{ needs.build-android.outputs.channel }}
           path: dist-release
 
       - name: Install zstd and minisign
