@@ -885,7 +885,7 @@ class DownloadsView(ft.Container):
             self._pause_btn.content.controls[1].value = t("downloads.btn.resume") if paused else t("downloads.btn.pause")
         except Exception:
             pass
-        self._cancel_btn.disabled = not running or self._cancel_requested
+        self._cancel_btn.disabled = (not running and not paused) or self._cancel_requested
         self._pick_dir_btn.disabled = running
         self._reset_dir_btn.disabled = running
         self._reset_dir_btn.visible = bool(self._custom_dir)

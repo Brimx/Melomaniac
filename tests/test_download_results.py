@@ -795,6 +795,63 @@ class DownloadQueueLifecycleTest(unittest.TestCase):
 
         asyncio.run(_run())
 
+    def test_cancel_restored_paused_queue_clears_state_and_journal(self) -> None:
+        import tempfile
+        from core.jobs import JobJournal, track_snapshot
+        from ui.views.downloads_view import DownloadsView
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "jobs.db"
+            journal = JobJournal(db_path)
+            t1 = self._track("p1")
+            t2 = self._track("p2")
+            j1 = journal.create(
+                "download",
+                {
+                    "track": track_snapshot(t1),
+                    "context": {
+                        "format": "mp3",
+                        "destination_dir": tmp,
+                        "playlist_name": "Mix",
+                        "platform": "Spotify",
+                    },
+                },
+            )
+            j2 = journal.create(
+                "download",
+                {
+                    "track": track_snapshot(t2),
+                    "context": {
+                        "format": "mp3",
+                        "destination_dir": tmp,
+                        "playlist_name": "Mix",
+                        "platform": "Spotify",
+                    },
+                },
+            )
+            st = _state()
+            st.job_journal = journal
+            st._download_runner.restore(journal.recoverable("download"))
+            self.assertTrue(st.download_paused)
+            self.assertEqual(len(st._download_pending_tracks), 2)
+
+            page = mock.MagicMock(width=1200, height=760, overlay=[], services=[])
+            page.platform = "linux"
+            dv = DownloadsView(page, st, library_state=None)
+            dv._refresh()
+            self.assertFalse(dv._cancel_btn.disabled)
+
+            dv._on_cancel()
+            self.assertFalse(st.download_paused)
+            self.assertEqual(st._download_pending_tracks, [])
+            self.assertEqual(st.download_missing, [])
+            self.assertTrue(all(it["status"] == "cancelled" for it in st.download_items))
+            self.assertEqual(journal.recoverable("download"), [])
+            self.assertTrue(dv._cancel_btn.disabled)
+            self.assertTrue(dv._pause_btn.disabled)
+            self.assertIsNotNone(j1)
+            self.assertIsNotNone(j2)
+
     def test_resume_keeps_each_track_context_when_playlists_are_mixed(self) -> None:
         """Reanudar devuelve cada pista a su carpeta y a su playlist."""
         import asyncio

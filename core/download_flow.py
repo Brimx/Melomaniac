@@ -649,10 +649,48 @@ class DownloadRunner:
             platform=platform,
         )
 
+    def _cancel_journal_tracks(self, tracks: list[Track]) -> None:
+        journal = self._state.job_journal
+        if journal is None or not tracks:
+            return
+        for track in tracks:
+            ctx = self._track_ctx.get(id(track)) or {}
+            job_id = str(ctx.get("job_id") or "")
+            if not job_id:
+                continue
+            try:
+                with journal.claim(job_id) as claimed:
+                    if claimed:
+                        journal.update(job_id, "cancelled")
+                        dest = str(ctx.get("destination_dir") or "")
+                        if dest:
+                            shutil.rmtree(
+                                Path(dest) / ".melomaniac-jobs" / job_id,
+                                ignore_errors=True,
+                            )
+            except Exception:
+                pass
+
     def cancel_downloads(self) -> None:
-        """Marca la descarga en curso para que se detenga en la próxima pista."""
+        """Detiene la descarga en curso o cancela una cola pausada/restaurada."""
         if self._state._download_cancel is not None:
             self._state._download_cancel.set()
+            return
+        if not self._state.download_paused and not self._state._download_pending_tracks:
+            return
+        pending = list(self._state._download_pending_tracks)
+        self._cancel_journal_tracks(pending)
+        self._state._download_pending_tracks.clear()
+        self._state.download_paused = False
+        for item in self._state.download_items:
+            if item.get("status") in ("pending", "paused", "running"):
+                item["status"] = "cancelled"
+                item["error"] = ""
+        self._state.download_missing = []
+        self._state.download_current = ""
+        self._state.download_state = TransferState.DONE
+        self._state._log("[INFO] Descargas canceladas")
+        self._state.notify()
 
     def pause_downloads(self) -> None:
         """Pausa la cola, incluida la pista que se está descargando.
@@ -1047,9 +1085,17 @@ class DownloadRunner:
                     session["wake_event"].clear()
 
             cancelled = cancel.is_set()
-            if self._state.job_journal is not None and self._state._download_pending_tracks:
+            if cancelled:
+                self._cancel_journal_tracks(list(self._state._download_pending_tracks))
+                self._state._download_pending_tracks.clear()
+                self._state.download_paused = False
+                for item in self._state.download_items:
+                    if item.get("status") in ("pending", "paused"):
+                        item["status"] = "cancelled"
+                        item["error"] = ""
+            elif self._state.job_journal is not None and self._state._download_pending_tracks:
                 self._state.download_paused = True
-            if pause.is_set():
+            if pause.is_set() and not cancelled:
                 finished = {
                     str(e.get("id")) for e in (*self._state.download_done, *self._state.download_skipped)
                     if isinstance(e, dict)
