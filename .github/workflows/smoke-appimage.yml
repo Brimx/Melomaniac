@@ -9,7 +9,7 @@ on:
     inputs:
       tag:
         description: "Tag del release publicado a probar (ignorado si run_id tiene valor)"
-        default: "v5.5.0"
+        default: "v5.7.0"
       run_id:
         description: "Run de build cuyo artefacto linux-binaries probar (para releases en draft)"
         default: ""

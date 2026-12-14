@@ -2,9 +2,34 @@
 
 **English** · [Español](RELEASE_NOTES.es.md)
 
-The current documented stable version is `5.5.0`. See the [changelog](CHANGELOG.md) for technical details. Packages are available on GitHub Releases.
+The current documented stable version is `5.7.0`. See the [changelog](CHANGELOG.md) for technical details. Packages are available on GitHub Releases.
 
 ---
+
+## v5.7.0 — Library Home, Android APK & anonymous YouTube Music catalog (2026-12-14)
+
+[Download Melomaniac 5.7.0](https://github.com/Brimx/Melomaniac/releases/tag/v5.7.0)
+
+- **Android APK:** this release ships a mostly stable ARM64 Android APK after extensive testing (still subject to refinements and fixes as real-device feedback comes in). Every mobile `BottomSheet` respects the bottom system navigation bar via `SafeArea`, and Android `MediaSession` adds Shuffle and Repeat controls.
+- **Library:** new Library Home with up to six pinned items, recents and shortcuts to playlists, liked songs, downloads and local files. Create playlists with custom local artwork, and auto-detect the downloads directory in Local.
+- **Search and Manage:** browse and play the YouTube Music public catalog (songs, albums, artists) without an active account, with anonymous fallback on expired sessions. Artist and album details work without shifting the navigation rail, and appending to an existing playlist shows progress while skipping tracks already present.
+- **Playback and lyrics:** clearer queue and autoplay, refined Lyrics and Queue, and Windows SMTC Shuffle/Repeat fixes. NetEase complements LRCLIB when no usable lyrics are found, filtering credit-only responses.
+
+## v5.6.0 — Android stabilization, media controls & matching fixes (2026-12-12)
+
+[Download Melomaniac 5.6.0](https://github.com/Brimx/Melomaniac/releases/tag/v5.6.0)
+
+- **Android Beta:** separate ARM64 APK with SpotAPI over `requests`, persistent TLS certificates, in-app Apple account recovery and improved mobile dialogs.
+- **Sessions and recovery:** credentials are saved atomically, distinguishing confirmed rejection from temporary provider failures; downloads and transfers are journaled in SQLite and never overwrite existing music without checking.
+- **Media controls:** Windows SMTC and macOS Now Playing controls, and Android media sessions stay active between tracks. Linux retains MPRIS.
+- **Matching and lyrics:** explicit and clean editions are kept separate in the cache, more YouTube candidates are evaluated, and transient LRCLIB failures are no longer cached as missing lyrics.
+
+## v5.5.1 — Windows playback & desktop fixes (2026-12-12)
+
+[Download Melomaniac 5.5.1](https://github.com/Brimx/Melomaniac/releases/tag/v5.5.1)
+
+- **Windows playback:** fragmented DASH audio is remuxed to standard M4A so YouTube tracks no longer skip; when FFmpeg is required, the app now explains it in-app.
+- **Editions and sign-in:** explicit and clean editions are preserved in YouTube playback and downloads, and Chromium-based browser sign-in on Linux retries with the system keyring (Secret Service).
 
 ## v5.5.0 — Android Beta stabilization, Radio/Autoplay, and Linux AppImage runtime (2026-12-09)
 
@@ -19,9 +44,9 @@ The current documented stable version is `5.5.0`. See the [changelog](CHANGELOG.
 
 [Download Melomaniac 5.4.0](https://github.com/Brimx/Melomaniac/releases/tag/v5.4.0)
 
-> **AppImage repackaged (2026-12-08):** the Linux AppImage first published with this release could not start because its bundled media libraries were incomplete. It has been replaced. If you downloaded it recently and it did not open, download it again from this release or from the [downloads page](https://melomaniac.music). The filename is unchanged, so delete the old copy first.
+> **AppImage repackaged (2026-12-08):** the Linux AppImage first published with this release could not start because its bundled media libraries were incomplete. It has been replaced. If you downloaded it recently and it did not open, download it again from this release or from the [downloads page](https://melomaniac-music.vercel.app/). The filename is unchanged, so delete the old copy first.
 
-> **AppImage reempaquetado (2026-12-08):** el AppImage de Linux publicado inicialmente con esta versión no podía iniciarse porque le faltaban bibliotecas multimedia. Ya fue reemplazado. Si lo descargaste hace poco y no abrió, descárgalo de nuevo desde esta versión o desde la [página de descargas](https://melomaniac.music). El nombre del archivo no cambió: borra la copia anterior antes.
+> **AppImage reempaquetado (2026-12-08):** el AppImage de Linux publicado inicialmente con esta versión no podía iniciarse porque le faltaban bibliotecas multimedia. Ya fue reemplazado. Si lo descargaste hace poco y no abrió, descárgalo de nuevo desde esta versión o desde la [página de descargas](https://melomaniac-music.vercel.app/). El nombre del archivo no cambió: borra la copia anterior antes.
 
 - **Desktop (Linux, Windows, macOS — Stable):** stricter audio matching (title, artist, recording version, duration) with YouTube playback fallback, Linux streaming without opening a video window when FFmpeg is missing, in-player local metadata editor, windowed queue with background prefetching, smoother CAVA visualizer, continuous multi-turn vinyl rotation, centered transport, and auto-scrolling long titles.
 - **License:** Melomaniac moves from MIT to **GNU GPL v3.0** for compatibility with `spotapi` (GPL-3.0) and `mutagen` (GPL-2.0-or-later).

@@ -30,7 +30,7 @@
 
 <br />
 
-Aplicación de escritorio y Android (beta) para **transferir playlists entre YouTube Music, Apple Music y Spotify**, organizar tu biblioteca y reproducirla. También puedes guardar audio para uso personal.
+Aplicación de escritorio y Android para **transferir playlists entre YouTube Music, Apple Music y Spotify**, organizar tu biblioteca y reproducirla. También puedes guardar audio para uso personal.
 
 **Rendimiento en equipos modestos.** Entre versiones, se trabaja activamente para reducir el tiempo de arranque y el consumo de memoria, y agilizar la carga de bibliotecas, para que Melomaniac funcione bien incluso en equipos con recursos limitados.
 
@@ -91,7 +91,7 @@ Después le añadí una biblioteca local y un reproductor integrado. Uso Linux y
 - **Sincronización entre playlists:** vincular una playlist de origen con otra de destino y reflejar los cambios del origen usando el mismo motor de coincidencia que en las transferencias. Primero al abrir la app; después, evaluar un servicio ligero y opcional en segundo plano.
 - **Descarga automática de nuevas pistas:** seguir una playlist descargada para encolar las canciones nuevas en la misma carpeta, sin volver a descargar las existentes.
 - **Flow (descubrimiento):** perfil local de recomendaciones basado en tu biblioteca, tus favoritos y el futuro historial de escucha. La meta es sugerir música más allá de lo último que escuchaste y explicar cada recomendación.
-- **Android:** la beta permite descargas M4A nativas cuando hay un flujo compatible. Siguen pendientes mejoras y validaciones en dispositivos, incluida la reproducción con la pantalla apagada.
+- **Android:** desde 5.7.0 el APK ARM64 es mayormente estable (descargas M4A nativas cuando hay un flujo compatible), aún sujeto a refinamientos y a validación en dispositivos, incluida la reproducción con la pantalla apagada.
 
 [Ver el roadmap en el sitio oficial](https://melomaniac-music.vercel.app/?lang=es#roadmap).
 

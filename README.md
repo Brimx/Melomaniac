@@ -91,7 +91,7 @@ I later added a local library and a built-in player. I use Linux and wanted to l
 - **Playlist sync:** link a source playlist to a destination and apply source changes using the same matching engine as transfers. Start with checks when the app opens, then evaluate an optional lightweight background service.
 - **Automatic downloads for new tracks:** follow a downloaded playlist to queue new tracks in the same folder without downloading existing files again.
 - **Flow (discovery):** a local recommendation profile based on your library, favorites, and planned listening history. The goal is to recommend music beyond your most recent plays and explain each suggestion.
-- **Android:** the beta supports native M4A downloads when a compatible stream is available. Further improvements and device validation remain, including screen-off playback.
+- **Android:** since 5.7.0 the ARM64 APK is mostly stable (native M4A downloads when a compatible stream is available), still subject to refinements and device validation, including screen-off playback.
 
 [See the roadmap on the website](https://melomaniac-music.vercel.app/?lang=en#roadmap).
 
