@@ -107,6 +107,7 @@ jobs:
           echo "Smoke test macOS DMG OK"
 
       - name: Upload macOS x86_64 test artifact
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: melomaniac-macos-x86_64-test
@@ -114,6 +115,7 @@ jobs:
           retention-days: 14
 
       - name: Upload smoke screenshot artifact
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: melomaniac-macos-smoke-screenshot
