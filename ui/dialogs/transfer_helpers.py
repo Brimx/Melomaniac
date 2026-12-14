@@ -318,10 +318,11 @@ async def add_tracks_to_existing_destination(
         reader = getattr(service, "read_playlist_ids", None)
         if callable(reader):
             try:
-                present = {str(i) for i in (await reader(dest, playlist_id) or [])}
+                present = {str(i) for i in await reader(dest, playlist_id)}
             except Exception as exc:  # pylint: disable=broad-exception-caught
                 state.log(f"[WARN] No se pudo leer «{playlist_name}» ({dest}): {exc}")
-                present = set()
+                host._snack(t("dialogs.transfer_helpers.read_failed"), error=True)
+                return 0
             if present:
                 to_add = [tr for tr in resolved if str(tr.id) not in present]
                 if not to_add:
@@ -330,7 +331,8 @@ async def add_tracks_to_existing_destination(
                     )
                     return 0
 
-        state.transfer_total = len(to_add)
+        expected = len(to_add)
+        state.transfer_total = expected
         state.transfer_progress = 0
         _notify_state()
 
@@ -338,14 +340,21 @@ async def add_tracks_to_existing_destination(
         batch_fn = getattr(service, "add_tracks_to_playlist", None)
         if callable(batch_fn):
             try:
-                if getattr(state, "job_journal", None) is not None:
+                journaled = getattr(state, "job_journal", None) is not None
+                if journaled:
                     batch_fn = state.append_remote_tracks
                 added = int(await batch_fn(dest, playlist_id, to_add))
+                if journaled:
+                    # El diario descarta altas concurrentes y lanza si la escritura es parcial.
+                    if added == 0:
+                        host._snack(t("dialogs.add_to_playlist.already_in_playlist", playlist=playlist_name))
+                        return 0
+                    expected = state.transfer_total = added
             except Exception as exc:  # pylint: disable=broad-exception-caught
                 state.log(f"[ERROR] add_tracks_to_playlist({dest}): {exc}")
                 host._snack(t("dialogs.transfer_helpers.add_error", error=exc), error=True)
                 return 0
-            state.transfer_progress = len(to_add)
+            state.transfer_progress = expected
         elif callable(getattr(service, "add_track", None)):
             for tr in to_add:
                 try:
@@ -360,13 +369,13 @@ async def add_tracks_to_existing_destination(
             host._snack(t("dialogs.transfer_helpers.add_not_supported"), error=True)
             return 0
 
-        if added < len(to_add):
-            state.log(f"[WARN] {added}/{len(to_add)} pistas añadidas a «{playlist_name}» ({dest})")
+        if added < expected:
+            state.log(f"[WARN] {added}/{expected} pistas añadidas a «{playlist_name}» ({dest})")
             host._snack(
                 t(
                     "dialogs.transfer_helpers.add_incomplete",
                     added=added,
-                    total=len(to_add),
+                    total=expected,
                     playlist=playlist_name,
                     dest=dest,
                 ),
@@ -375,7 +384,7 @@ async def add_tracks_to_existing_destination(
             return added
 
         state.log(
-            f"[SUCCESS] {added}/{len(to_add)} pistas añadidas a «{playlist_name}» ({dest})"
+            f"[SUCCESS] {added}/{expected} pistas añadidas a «{playlist_name}» ({dest})"
         )
         host._snack(
             tn(

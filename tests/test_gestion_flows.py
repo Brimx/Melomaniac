@@ -46,9 +46,9 @@ class _DummyPage:
         self.dialogs.append(dlg)
 
     def run_task(self, coro_or_fn, *args, **kwargs):
-        coro = coro_or_fn(*args, **kwargs) if callable(coro_or_fn) else coro_or_fn
         try:
             loop = asyncio.get_running_loop()
+            coro = coro_or_fn(*args, **kwargs) if callable(coro_or_fn) else coro_or_fn
             return loop.create_task(coro)
         except RuntimeError:
             return None
@@ -196,6 +196,7 @@ class TestGestionFlows(unittest.TestCase):
         async def _run():
             service = MagicMock()
             service.init_spotify = AsyncMock(return_value=True)
+            service.read_playlist_ids = AsyncMock(return_value=[])
             service.add_tracks_to_playlist = AsyncMock(return_value=1)
             page, state, ui = self._build_ui(service=service)
 
@@ -253,6 +254,7 @@ class TestGestionFlows(unittest.TestCase):
             service = MagicMock()
             # Sin add_tracks_to_playlist -> fallback a add_track
             del service.add_tracks_to_playlist
+            service.read_playlist_ids = AsyncMock(return_value=[])
             service.init_youtube = AsyncMock(return_value=True)
             service.search_with_fallback = AsyncMock(
                 return_value=SearchResult(track_id="yt_resolved_1")
@@ -388,7 +390,7 @@ class TestGestionFlows(unittest.TestCase):
             state.playlist_name = "Mi Origen"
             state.load_state = LoadState.READY
 
-            state.transfer_playlist = MagicMock()
+            state.transfer_playlist = AsyncMock()
             ui.library_state = MagicMock()
             ui.library_state.get_playlists.return_value = []
 
@@ -424,7 +426,7 @@ class TestGestionFlows(unittest.TestCase):
             self.assertFalse(confirm_ok.disabled)
             confirm_ok.on_click(None)
             await asyncio.sleep(0.02)
-            state.transfer_playlist.assert_called_once()
+            state.transfer_playlist.assert_awaited_once()
             self.assertEqual(state.destination, "Spotify")
 
         asyncio.run(_run())
@@ -436,6 +438,7 @@ class TestGestionFlows(unittest.TestCase):
 
             service = MagicMock()
             service.init_spotify = AsyncMock(return_value=True)
+            service.read_playlist_ids = AsyncMock(return_value=[])
             service.add_tracks_to_playlist = AsyncMock(return_value=1)
 
             page, state, ui = self._build_ui(service=service)
@@ -491,7 +494,8 @@ class TestGestionFlows(unittest.TestCase):
                 self.assertEqual(len(pick_btns), 1)
                 pick_btns[0].on_click(None)
                 await asyncio.sleep(0.02)
-                self.assertEqual(len(seen_handlers), 1)
+                ui._save_picker.save_file.assert_awaited_once()
+                self.assertTrue(seen_handlers)
                 self.assertEqual(tfs[0].value, str(picked_path))
                 # Cambiar formato tras elegir carpeta/nombre conserva ambos y actualiza el sufijo (G1)
                 dds = [c for c in _walk_controls(dlg_file) if isinstance(c, ft.Dropdown)]

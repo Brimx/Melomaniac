@@ -818,6 +818,13 @@ class TransferRunner:
                 raise RuntimeError("Comprueba el destino antes de repetir la operación anterior")
 
             before = await service.read_playlist_ids(platform, playlist_id) if playlist_id else []
+            if playlist_id:
+                # El destino puede cambiar entre la prelectura de UI y el bloqueo.
+                present = set(before)
+                tracks = [tr for tr in tracks if tr.id not in present]
+                ids = [tr.id for tr in tracks]
+                if not ids:
+                    return True, playlist_id, 0, []
             job = await asyncio.to_thread(journal.create, "mutation", {
                 "target": target, "remote": playlist_id, "request": digest(ids),
                 "expected": digest(before + ids),

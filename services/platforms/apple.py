@@ -927,15 +927,14 @@ class AppleClient:
 
     def _am_create(self, title: str, ids: list[str], description: str = "", *,
                    on_created: Callable[[str], None] | None = None) -> tuple[bool, str, int, list[str]]:
-        if not ids:
-            return False, "No hay canciones para insertar", 0, []
         chunks = [ids[start:start + APPLE_TRANSFER_BATCH]
                   for start in range(0, len(ids), APPLE_TRANSFER_BATCH)]
-        first = chunks[0]
-        payload = {
-            "attributes": {"name": title, "description": description or ""},
-            "relationships": {"tracks": {"data": [{"id": i, "type": "songs"} for i in first]}},
-        }
+        first = chunks[0] if chunks else []
+        payload = {"attributes": {"name": title, "description": description or ""}}
+        if first:
+            payload["relationships"] = {
+                "tracks": {"data": [{"id": i, "type": "songs"} for i in first]}
+            }
         response = self._am_request(
             "post", f"{APPLE_API_BASE}/me/library/playlists",
             json=payload, timeout=15,
@@ -947,6 +946,9 @@ class AppleClient:
             raise RuntimeError("Apple Music no devolvió el ID de la playlist")
         if on_created:
             on_created(playlist_id)
+
+        if not ids:
+            return True, playlist_id, 0, []
 
         added = list(first)
         try:

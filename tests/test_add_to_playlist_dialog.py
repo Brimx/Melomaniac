@@ -137,3 +137,42 @@ class TestAddToPlaylistDialog(unittest.IsolatedAsyncioTestCase):
 
         self.on_saved.assert_not_called()
         self.refresh_library.assert_not_called()
+
+
+class TestCreatePlaylistDialog(unittest.IsolatedAsyncioTestCase):
+    async def test_cover_error_after_creation_does_not_enable_another_post(self):
+        from ui.dialogs import create_playlist_dialog as create
+
+        page = MagicMock(width=1280, height=720)
+        tasks = []
+        page.run_task.side_effect = lambda callback: tasks.append(callback)
+        service = SimpleNamespace(create_playlist=AsyncMock(return_value=(True, "pid", 0, [])))
+        picker = SimpleNamespace(pick_files=AsyncMock(return_value=[SimpleNamespace(path="image.png")]))
+        created = MagicMock()
+        with (
+            patch.object(create, "show_dialog"),
+            patch.object(create, "close_dialog") as close,
+            patch.object(create, "notify") as notice,
+            patch.object(create.settings_store, "save_playlist_cover_from_file", side_effect=OSError()),
+        ):
+            dlg = create.show_create_playlist_dialog(
+                page, service=service, library_state=None, default_platform="Spotify",
+                on_created=created, picker=picker,
+            )
+            body = dlg.content.content
+            body.controls[3].value = "Jazz"
+            pick = body.controls[0].controls[1].controls[0].controls[0]
+            pick.on_click(None)
+            await tasks.pop()()
+            cancel, submit = dlg.actions
+            submit.on_click(None)
+            self.assertTrue(cancel.disabled)
+            dlg._on_request_close()
+            close.assert_not_called()
+            await tasks.pop()()
+            submit.on_click(None)
+            self.assertFalse(tasks)
+            service.create_playlist.assert_awaited_once()
+            created.assert_called_once_with("Spotify", "pid")
+            close.assert_called_once()
+            self.assertEqual(notice.call_args.kwargs["kind"], "warn")
