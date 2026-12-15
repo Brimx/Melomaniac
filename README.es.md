@@ -84,6 +84,16 @@ Después le añadí una biblioteca local y un reproductor integrado. Uso Linux y
 |---|---|
 | ![Diálogo Organizar con orden por artista](assets/screenshots/organizar-dialog.webp) | ![Reporte de transferencia con pistas confirmadas en Spotify](assets/screenshots/transfer-report.webp) |
 
+### Android
+
+| Inicio | Biblioteca | Gestión |
+|---|---|---|
+| ![Inicio de Melomaniac en Android](assets/screenshots/android-inicio.webp) | ![Biblioteca de Melomaniac en Android](assets/screenshots/android-biblioteca.webp) | ![Vista Gestión de Melomaniac en Android](assets/screenshots/android-gestion.webp) |
+
+| Reproduciendo | Letras | Descargas |
+|---|---|---|
+| ![Reproduciendo en Android](assets/screenshots/android-reproduciendo.webp) | ![Letras sincronizadas en Android](assets/screenshots/android-letras.webp) | ![Descargas en Android](assets/screenshots/android-descargas.webp) |
+
 [Ver el recorrido de funciones y los siete temas en el sitio oficial](https://melomaniac.dev/?lang=es#funciones).
 
 ## Roadmap

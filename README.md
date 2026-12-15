@@ -30,7 +30,7 @@
 
 <br />
 
-Desktop application to **transfer playlists between YouTube Music, Apple Music, and Spotify**, organize your library, and play it. You can also save audio for personal use.
+Desktop and Android application to **transfer playlists between YouTube Music, Apple Music, and Spotify**, organize your library, and play it. You can also save audio for personal use.
 
 **Performance on low-spec computers.** Between releases, Melomaniac is actively optimized to start faster, use less memory, and load libraries more quickly, so it can run well even on hardware with limited resources.
 
@@ -83,6 +83,16 @@ I later added a local library and a built-in player. I use Linux and wanted to l
 | Organize tracks | Transfer report |
 |---|---|
 | ![Organize dialog sorting tracks by artist](assets/screenshots/organizar-dialog.webp) | ![Transfer report showing tracks confirmed on Spotify](assets/screenshots/transfer-report.webp) |
+
+### Android
+
+| Home | Library | Manage |
+|---|---|---|
+| ![Melomaniac Home on Android](assets/screenshots/android-inicio.webp) | ![Melomaniac Library on Android](assets/screenshots/android-biblioteca.webp) | ![Melomaniac Manage view on Android](assets/screenshots/android-gestion.webp) |
+
+| Now Playing | Lyrics | Downloads |
+|---|---|---|
+| ![Now Playing on Android](assets/screenshots/android-reproduciendo.webp) | ![Synced lyrics on Android](assets/screenshots/android-letras.webp) | ![Downloads on Android](assets/screenshots/android-descargas.webp) |
 
 [See the full feature tour and seven themes on the website](https://melomaniac.dev/?lang=en#funciones).
 
