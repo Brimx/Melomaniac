@@ -90,6 +90,47 @@ class TestPlayQueue(unittest.TestCase):
         self.assertIs(q.current, self.items[0])
         self.assertIs(q.ordered_tracks()[1], extra)
 
+    def test_normal_shuffle_reactivation_excludes_played_tracks(self) -> None:
+        items = [_make_item(i) for i in range(20)]
+        queue = PlayQueue(items, rng=random.Random(35))
+        queue.set_shuffle(True, smart=False)
+        played = [queue.current, queue.next(), queue.next()]
+        current = queue.current
+        manual = _make_item(21)
+        queue.enqueue(manual)
+
+        queue.set_shuffle(False)
+        queue.set_shuffle(True, smart=False)
+
+        self.assertIs(queue.current, current)
+        self.assertIs(queue.next(), manual)
+        upcoming = queue.ordered_tracks()[queue.pos + 1:]
+        self.assertCountEqual(upcoming, [item for item in items if item not in played])
+
+    def test_normal_shuffle_permutates_the_whole_context(self) -> None:
+        items = [_make_item(i) for i in range(12)]
+        for seed in range(8):
+            expected = list(items)
+            random.Random(seed).shuffle(expected)
+            queue = PlayQueue(rng=random.Random(seed))
+
+            self.assertIs(queue.shuffle_from_context(items, smart=False), expected[0])
+            self.assertEqual(queue.ordered_tracks(), expected)
+
+    def test_smart_shuffle_varies_early_artists_in_unbalanced_playlist(self) -> None:
+        artists = ["A"] * 16 + ["B"] * 12 + ["C"] * 10 + [f"Artist {i}" for i in range(42)]
+        items = [_make_item(i) for i in range(len(artists))]
+        for item, artist in zip(items, artists):
+            item.track.artist = artist
+        for seed in range(8):
+            queue = PlayQueue(rng=random.Random(seed))
+            queue.shuffle_from_context(items, smart=True)
+            ordered_artists = [item.track.artist for item in queue.ordered_tracks()]
+
+            self.assertCountEqual(queue.ordered_tracks(), items)
+            self.assertGreaterEqual(len(set(ordered_artists[:12])), 7)
+            self.assertTrue(all(a != b for a, b in zip(ordered_artists, ordered_artists[1:])))
+
     def test_consumed_queue_items_lose_priority(self) -> None:
         q = PlayQueue(self.items)
         first, second = _make_item(10), _make_item(11)
@@ -147,7 +188,7 @@ class TestPlayQueue(unittest.TestCase):
 
         # Primera pasada: activar y desactivar aleatorio
         q.set_shuffle(True)
-        self.assertEqual(q.pos, 0)
+        self.assertEqual(q.ordered_tracks()[:q.pos], [items[0]])
         self.assertIs(q.current, dup_b)
         q.set_shuffle(False)
         self.assertIs(q.current, dup_b)
@@ -157,7 +198,7 @@ class TestPlayQueue(unittest.TestCase):
 
         # Segunda pasada: activar y desactivar aleatorio de nuevo
         q.set_shuffle(True)
-        self.assertEqual(q.pos, 0)
+        self.assertEqual(q.ordered_tracks()[:q.pos], [items[0]])
         self.assertIs(q.current, dup_b)
         q.set_shuffle(False)
         self.assertIs(q.current, dup_b)
@@ -894,6 +935,31 @@ class TestPlayerBarLifecycleAndEdgeCases(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(bar.audio.src, "https://cdn.example/r1.webm")
         self.assertEqual(len(bar.queue.order), 3)
 
+    def test_play_tracks_shuffles_an_entire_album_with_either_mode(self) -> None:
+        from unittest.mock import patch
+
+        bar, _calls = self._make_bar()
+        tracks = [Track(str(i), f"Song {i}", "One artist", "Album", "3:00", "", "Spotify") for i in range(8)]
+
+        for smart in (False, True):
+            starts = set()
+            for seed in range(8):
+                bar.queue._rng.seed(seed)
+                with (
+                    patch.object(bar, "_load_and_play_current") as load,
+                    patch("ui.player.player_bar.settings_store.get_smart_shuffle", return_value=smart),
+                    patch("ui.player.player_bar.settings_store.set_shuffle") as persist,
+                ):
+                    self.assertEqual(bar.play_tracks(tracks, include_remote=True, shuffle=True), len(tracks))
+
+                load.assert_called_once_with()
+                persist.assert_called_once_with(True)
+                self.assertTrue(bar.queue.shuffle)
+                self.assertEqual(bar.queue.smart_shuffle, smart)
+                self.assertCountEqual([item.track.id for item in bar.queue.ordered_tracks()], [t.id for t in tracks])
+                starts.add(bar.queue.current.track.id)
+            self.assertGreater(len(starts), 3)
+
     async def test_unresolvable_remote_is_skipped_to_next_track(self) -> None:
         from unittest.mock import patch
 
@@ -1576,6 +1642,66 @@ class TestPlayerBarLifecycleAndEdgeCases(unittest.IsolatedAsyncioTestCase):
         self.assertIs(ordered[0], tracks[0])
         for a, b in zip(ordered, ordered[1:]):
             self.assertNotEqual(a.track.artist, b.track.artist)
+
+    def test_smart_shuffle_groups_variants_of_same_primary_artist(self) -> None:
+        # «Kendrick Lamar», «Kendrick Lamar, SZA» y «… feat. …» son el mismo
+        # artista principal: sin agruparlos, el inteligente los repetía seguidos.
+        from core.playback import PlayQueue, PlayableTrack
+
+        artists = [
+            "Kendrick Lamar", "Kendrick Lamar, SZA", "Kendrick Lamar feat. AZ Chike",
+            "Arctic Monkeys", "Arctic Monkeys", "The Weeknd", "Michael Jackson",
+        ]
+        tracks = []
+        for i, artist in enumerate(artists):
+            tr = Track(
+                id=f"pa_{i}", name=f"Song {i}", artist=artist, album="",
+                duration="3:00", img_url="", platform="Spotify",
+            )
+            tracks.append(PlayableTrack(track=tr, path="", container="stream", codec="", is_stream=True))
+
+        def primary(artist: str) -> str:
+            return artist.split(",")[0].split(" feat")[0].strip()
+
+        q = PlayQueue(tracks, rng=random.Random(42))
+        q.set_shuffle(True)
+        ordered = q.ordered_tracks()
+        self.assertEqual(len(ordered), len(tracks))
+        for a, b in zip(ordered, ordered[1:]):
+            self.assertNotEqual(primary(a.track.artist), primary(b.track.artist))
+
+    def test_repeat_all_reshuffles_on_wrap_when_shuffle_on(self) -> None:
+        from core.playback import PlayQueue, RepeatMode
+
+        items = [_make_item(i) for i in range(6)]
+        q = PlayQueue(
+            items, smart_shuffle=False, repeat=RepeatMode.ALL, rng=random.Random(7)
+        )
+        q.set_shuffle(True)
+        first_order = list(q.order)
+        for _ in range(len(items) - 1):
+            q.next()
+        finished = q.current
+        upcoming = q.peek_next()
+        self.assertIs(upcoming, q.peek_next())
+        self.assertIs(q.current, finished)
+        self.assertEqual(q.order, first_order)
+        wrapped = q.next()
+        self.assertIsNotNone(wrapped)
+        self.assertIs(wrapped, upcoming)
+        self.assertIsNot(wrapped, finished)
+        self.assertEqual(sorted(q.order), list(range(len(items))))
+        self.assertNotEqual(q.order, first_order)
+        self.assertEqual(q.pos, 0)
+
+    def test_shuffle_from_context_applies_smart_setting(self) -> None:
+        from core.playback import PlayQueue
+
+        q = PlayQueue(rng=random.Random(3))
+        picked = q.shuffle_from_context([_make_item(i) for i in range(4)], smart=False)
+        self.assertTrue(q.shuffle)
+        self.assertFalse(q.smart_shuffle)
+        self.assertIsNotNone(picked)
 
     def test_ab_repeat_cycle_and_clear_on_track_change(self) -> None:
         bar, _calls = self._make_bar()

@@ -13,9 +13,10 @@ from pathlib import Path
 
 def _run_in_subprocess(code: str) -> None:
     proc = subprocess.run(
-        [sys.executable, "-c", code],
+        [sys.executable, "-X", "utf8", "-"],
+        input=code,
         capture_output=True,
-        text=True,
+        encoding="utf-8",
         check=False,
     )
     if proc.returncode != 0:
@@ -42,6 +43,7 @@ from ui.theme import tokens
 from ui.theme.icons import PIcons
 from ui.components.playlist_card import PlaylistCard
 from ui.views.playlist_detail_view import PlaylistDetailView
+from ui.views.search_view import SearchView
 from ui.components.song_row import SongRow
 from ui.components.context_menu import (
     ContextMenuAction,
@@ -355,7 +357,7 @@ class TestPlaylistDetailViewFeatures(unittest.TestCase):
         )
         return view, page, player_bar, queue, app_state
 
-    def test_shuffle_button_enables_shuffle_and_plays_random_track(self) -> None:
+    def test_local_shuffle_button_uses_player_context(self) -> None:
         async def _run() -> None:
             with tempfile.TemporaryDirectory() as tmp:
                 tracks = []
@@ -364,53 +366,34 @@ class TestPlaylistDetailViewFeatures(unittest.TestCase):
                     p.write_bytes(b"ID3")
                     tracks.append(_make_track(i, source_path=str(p)))
 
-                view, _page, player_bar, queue, _app_state = self._build_detail_with_tracks(tracks)
+                view, _page, player_bar, _queue, _app_state = self._build_detail_with_tracks(tracks)
                 try:
                     await view.reload()
                     self.assertFalse(view._shuffle_btn.disabled)
                     self.assertTrue(view._shuffle_btn.visible)
 
-                    with patch.object(queue._rng, "randrange", return_value=2), \\
-                         patch("ui.views.playlist_detail_view.settings_store.set_shuffle") as set_shuf:
-                        view._on_shuffle_play()
+                    view._on_shuffle_play()
 
-                    self.assertTrue(queue.shuffle)
-                    set_shuf.assert_called_once_with(True)
-                    player_bar.play_files.assert_called_once()
-                    _items, kwargs = player_bar.play_files.call_args
-                    self.assertEqual(kwargs["start_index"], 2)
-                    self.assertEqual(queue.current.track, tracks[2])
+                    player_bar.play_tracks.assert_called_once_with(tracks, include_remote=False, shuffle=True)
                 finally:
                     view.will_unmount()
 
         asyncio.run(_run())
 
-    def test_shuffle_button_falls_back_when_queue_is_mock(self) -> None:
-        async def _run() -> None:
-            with tempfile.TemporaryDirectory() as tmp:
-                tracks = []
-                for i in range(3):
-                    p = Path(tmp) / f"mock_song_{i}.mp3"
-                    p.write_bytes(b"ID3")
-                    tracks.append(_make_track(i, source_path=str(p)))
+    def test_remote_playlist_and_catalog_shuffle_use_same_player_context(self) -> None:
+        tracks = [_make_track(i) for i in range(4)]
+        view, page, player_bar, _queue, _app_state = self._build_detail_with_tracks(tracks, local=False)
+        view._playable_context = lambda: (tracks, True)
+        catalog = SimpleNamespace(player_bar=player_bar, _detail_tracks=tracks, _page_ref=page)
+        player_bar.play_tracks.return_value = len(tracks)
 
-                view, _page, player_bar, _queue, _app_state = self._build_detail_with_tracks(tracks)
-                player_bar.queue = MagicMock()
-                try:
-                    await view.reload()
-                    with patch("ui.views.playlist_detail_view.random.randrange", return_value=1), \\
-                         patch("ui.views.playlist_detail_view.settings_store.set_shuffle") as set_shuf:
-                        view._on_shuffle_play()
+        with patch.object(view, "_record_recent"):
+            view._on_shuffle_play()
+        player_bar.play_tracks.assert_called_once_with(tracks, include_remote=True, shuffle=True)
 
-                    player_bar.queue.set_shuffle.assert_called_once_with(True)
-                    set_shuf.assert_called_once_with(True)
-                    player_bar.play_files.assert_called_once()
-                    _items, kwargs = player_bar.play_files.call_args
-                    self.assertEqual(kwargs["start_index"], 1)
-                finally:
-                    view.will_unmount()
-
-        asyncio.run(_run())
+        player_bar.play_tracks.reset_mock()
+        SearchView._play_detail_shuffle(catalog)
+        player_bar.play_tracks.assert_called_once_with(tracks, include_remote=True, shuffle=True)
 
     def test_multi_selection_and_batch_actions(self) -> None:
         async def _run() -> None:

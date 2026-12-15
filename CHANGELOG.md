@@ -2,6 +2,13 @@
 
 **English** · [Español](CHANGELOG.es.md)
 
+## 5.8.0 — 2026-12-14
+
+- **Bottom sheets.** Restore the content of sheets that displayed a blank panel while keeping the bottom safe area.
+- **Mobile feedback.** Match the app's interface and text scale, wrap the diagnostics consent label, and keep the form scrollable with consistent action sizes.
+- **Shuffle.** Use the same shuffle for playlists, albums, local folders and catalog results. Re-enabling shuffle mixes the pending tracks, and Smart Shuffle spreads artists throughout the queue.
+- **Packaging and documentation.** Build workflows install dependencies with `uv`, Android ARM64 builds can attach a test-signed APK when stable signing is unavailable, and project links point to `melomaniac.dev`.
+
 ## 5.7.0 — 2026-12-14
 
 - **Android APK.** This release ships a mostly stable ARM64 Android APK after extensive testing (still subject to refinements and fixes as real-device feedback comes in). All mobile `BottomSheet`s now respect the bottom system navigation bar via `SafeArea`, and Android `MediaSession` exposes Shuffle and Repeat controls alongside Play/Pause, Next, Previous and Seek.

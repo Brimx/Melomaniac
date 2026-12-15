@@ -2,6 +2,13 @@
 
 [English](CHANGELOG.md) · **Español**
 
+## 5.8.0 — 2026-12-14
+
+- **Hojas modales.** Se recupera el contenido de las hojas que aparecían en blanco y se conserva la zona segura inferior.
+- **Feedback en móvil.** El diálogo respeta la escala de interfaz y de texto, muestra completa la etiqueta de consentimiento y mantiene el formulario desplazable con acciones de tamaño uniforme.
+- **Aleatorio.** Las playlists, álbumes, carpetas locales y resultados del catálogo comparten el mismo barajado. Reactivar Aleatorio mezcla las pistas pendientes y Aleatorio inteligente reparte los artistas a lo largo de la cola.
+- **Empaquetado y documentación.** Los flujos de compilación instalan dependencias con `uv`, las compilaciones ARM64 de Android pueden adjuntar un APK de prueba cuando no hay firma estable y los enlaces del proyecto apuntan a `melomaniac.dev`.
+
 ## 5.7.0 — 2026-12-14
 
 - **APK de Android.** Esta versión incluye un APK ARM64 mayormente estable tras pruebas extensas (aún sujeto a cambios y ajustes según pruebas en dispositivo). Todos los `BottomSheet` móviles respetan la barra inferior de navegación mediante `SafeArea`, y `MediaSession` en Android expone controles de Aleatorio y Repetir además de Reproducir/Pausar, Siguiente, Anterior y búsqueda de posición.

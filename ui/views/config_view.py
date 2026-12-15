@@ -473,7 +473,7 @@ class ConfigView(ft.Container):
             use_safe_area=True,
             on_dismiss=lambda _e: _cleanup_sheet(),
             content=ft.SafeArea(
-                top=False,
+                avoid_intrusions_top=False,
                 content=ft.Container(
                     bgcolor=BG_PANEL,
                     padding=ft.Padding.only(left=SPACE_2, right=SPACE_2, top=SPACE_1, bottom=SPACE_4),

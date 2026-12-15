@@ -260,11 +260,16 @@ def ui_scale_factor(ui_scale: int | None = None, *, page: ft.Page | None = None)
     return raw
 
 
-def scaled_height(base_height: int | float | None, *, ui_scale: int | None = None) -> int | float | None:
+def scaled_height(
+    base_height: int | float | None,
+    *,
+    ui_scale: int | None = None,
+    page: ft.Page | None = None,
+) -> int | float | None:
     """Escala una altura base de control según ``ui_scale`` (80–150 %)."""
     if base_height is None:
         return None
-    factor = ui_scale_factor(ui_scale)
+    factor = ui_scale_factor(ui_scale, page=page)
     if factor == 1.0:
         return base_height
     return max(24, int(round(float(base_height) * factor)))

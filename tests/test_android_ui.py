@@ -258,7 +258,9 @@ class TestMiniPlayerAndManageMobile(unittest.TestCase):
         self.assertTrue(mm._sheet.dismissible)
         self.assertTrue(mm._sheet.use_safe_area)
         self.assertIsInstance(mm._sheet.content, ft.SafeArea)
-        self.assertFalse(mm._sheet.content.top)
+        self.assertIsNone(mm._sheet.content.top)
+        self.assertFalse(mm._sheet.content.avoid_intrusions_top)
+        self.assertTrue(mm._sheet.content.avoid_intrusions_bottom)
         # C3: hoja Fuente -> Playlist -> Destino con selectores estilo PC (PopupMenuButton)
         sheet_col = mm._sheet.content.content.content
         pickers = [

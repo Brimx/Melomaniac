@@ -42,7 +42,7 @@ Aplicación de escritorio y Android para **transferir playlists entre YouTube Mu
 
 ---
 
-**5.7.0:** APK ARM64 de Android mayormente estable, Inicio de Biblioteca con fijados y creación de playlists, búsqueda pública de YouTube Music sin sesión, controles Aleatorio/Repetir en MediaSession Android y letras con NetEase como respaldo. Consulta el [historial de cambios](CHANGELOG.es.md).
+**5.8.0** mejora el diálogo de feedback en móvil, recupera el contenido de las hojas modales y unifica el modo aleatorio en playlists, álbumes, carpetas locales y resultados del catálogo. Consulta el [historial de cambios](CHANGELOG.es.md).
 
 ## Por qué existe Melomaniac
 

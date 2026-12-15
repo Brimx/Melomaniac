@@ -2,9 +2,17 @@
 
 **English** · [Español](RELEASE_NOTES.es.md)
 
-The current documented stable version is `5.7.0`. See the [changelog](CHANGELOG.md) for technical details. Packages are available on GitHub Releases.
+The current documented stable version is `5.8.0`. See the [changelog](CHANGELOG.md) for technical details. Packages are available on GitHub Releases.
 
 ---
+
+## v5.8.0 — Mobile feedback, bottom sheets & shuffle (2026-12-14)
+
+[Download Melomaniac 5.8.0](https://github.com/Brimx/Melomaniac/releases/tag/v5.8.0)
+
+- **Mobile feedback.** The form follows the app's interface and text scale. The diagnostics consent label wraps, and the actions remain accessible on narrow screens.
+- **Bottom sheets.** Restore the content of menus that appeared blank while keeping actions clear of the system navigation bar.
+- **Playback.** Shuffle uses the same queue logic for playlists, albums, local folders and catalog results. Re-enabling it mixes pending tracks, and Smart Shuffle varies the artists at the start of the queue.
 
 ## v5.7.0 — Library Home, Android APK & anonymous YouTube Music catalog (2026-12-14)
 

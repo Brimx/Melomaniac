@@ -1307,17 +1307,12 @@ class SearchView(ft.Container):
         ]
 
     def _play_detail_shuffle(self) -> None:
-        import random
-
         pb = self.player_bar
-        if pb is None or not self._detail_tracks:
+        if pb is None or not self._detail_tracks or not hasattr(pb, "play_tracks"):
             return
-        tracks = list(self._detail_tracks)
-        random.shuffle(tracks)
-        if hasattr(pb, "play_tracks"):
-            n = pb.play_tracks(tracks, start_index=0, include_remote=True)
-            if n:
-                notify(self._page_ref, tn("search.notify.playing_one", "search.notify.playing_other", n))
+        n = pb.play_tracks(list(self._detail_tracks), include_remote=True, shuffle=True)
+        if n:
+            notify(self._page_ref, tn("search.notify.playing_one", "search.notify.playing_other", n))
 
     def _on_detail_artist_click(self, _e=None) -> None:
         """Al tocar el nombre del artista en un álbum, abre su perfil (B2)."""

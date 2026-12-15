@@ -392,6 +392,52 @@ class FeedbackDialogSmokeTests(unittest.TestCase):
         self.assertEqual(len(checkboxes), 1)
         self.assertFalse(checkboxes[0].value)
 
+    def test_mobile_feedback_scales_actions_and_wraps_diagnostic_label(self) -> None:
+        from unittest.mock import patch
+
+        from core.i18n import t
+        from ui.dialogs.feedback_dialog import open_feedback_dialog
+
+        for scale in (100, 130):
+            page = types.SimpleNamespace(width=360, height=740, show_dialog=lambda d: setattr(d, "open", True))
+            with (
+                patch("ui.dialogs.feedback_dialog.is_compact", return_value=True),
+                patch("ui.mobile.is_compact", return_value=True),
+                patch("ui.components.widgets._is_mobile_scale_active", return_value=True),
+                patch("services.settings_store.get_ui_scale", return_value=scale),
+            ):
+                dialog = open_feedback_dialog(page)
+            self.assertTrue(dialog.scrollable)
+            heights = [action.height for action in dialog.actions]
+            controls = self._walk_controls(dialog)
+            field = next(control for control in controls if isinstance(control, ft.TextField))
+            submit_label = dialog.actions[-1].content.controls[-1]
+            self.assertEqual(heights[0], heights[1])
+            if scale == 100:
+                compact_height = heights[0]
+                compact_field_size = field.text_size
+                compact_action_size = submit_label.size
+            else:
+                self.assertGreater(heights[0], compact_height)
+                self.assertGreater(field.text_size, compact_field_size)
+                self.assertGreater(submit_label.size, compact_action_size)
+
+            label = t("dialogs.feedback.include_diag_label")
+            checkbox = next(control for control in controls if isinstance(control, ft.Checkbox))
+            label_button = next(
+                control for control in controls
+                if isinstance(control, ft.Container) and getattr(control.content, "value", None) == label
+            )
+            preview_button = next(control for control in controls if isinstance(control, ft.TextButton) and control.disabled)
+            self.assertEqual(checkbox.semantics_label, label)
+            self.assertTrue(label_button.expand)
+            label_button.on_click(None)
+            self.assertTrue(checkbox.value)
+            self.assertFalse(preview_button.disabled)
+            label_button.on_click(None)
+            self.assertFalse(checkbox.value)
+            self.assertTrue(preview_button.disabled)
+
     def test_feedback_dialog_does_not_open_over_other_modal(self) -> None:
         from ui.dialogs.feedback_dialog import open_feedback_dialog
 

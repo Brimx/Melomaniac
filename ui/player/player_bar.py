@@ -1063,11 +1063,13 @@ class PlayerBar(ft.Container):
         *,
         start_index: int = 0,
         include_remote: bool | None = None,
+        shuffle: bool = False,
     ) -> int:
         """Encola la playlist completa: archivos locales y pistas remotas por streaming.
 
         Las pistas sin archivo entran como pendientes y se resuelven con yt-dlp
-        cuando les toca sonar. ``start_index`` se interpreta sobre ``tracks``.
+        cuando les toca sonar. ``start_index`` se interpreta sobre ``tracks``
+        cuando no se solicita barajar el contexto completo.
         """
         if include_remote is None:
             include_remote = bool(getattr(settings_store, "get_stream_without_download", lambda: True)())
@@ -1077,7 +1079,7 @@ class PlayerBar(ft.Container):
             pt = build_playable_for_track(
                 tr,
                 include_remote=include_remote,
-                probe_file=(idx == start_index),
+                probe_file=(not shuffle and idx == start_index),
             )
             if pt is None:
                 continue
@@ -1088,7 +1090,18 @@ class PlayerBar(ft.Container):
             notify(self._page_ref, t("player.bar.no_playable_tracks"), kind="error")
             return 0
         self._reset_radio_context()
-        self.queue.set_tracks(playables, start_index=start_pos)
+        if shuffle:
+            current = self.queue.shuffle_from_context(playables, smart=settings_store.get_smart_shuffle())
+            if current is not None and not current.is_stream:
+                probed = build_playable_track(current.path, current.track)
+                if probed is not None:
+                    self.queue.tracks[self.queue.order[self.queue.pos]] = probed
+            try:
+                settings_store.set_shuffle(True)
+            except OSError as exc:
+                self._log(f"[AUDIO] No se pudo guardar el ajuste de Aleatorio: {exc}")
+        else:
+            self.queue.set_tracks(playables, start_index=start_pos)
         self._load_and_play_current()
         return len(playables)
 
@@ -1568,16 +1581,20 @@ class PlayerBar(ft.Container):
         seen: set[int] = {id(cur)} if cur is not None else set()
         for step in range(1, min(limit, total) + 1):
             nxt_pos = q.pos + step
-            if nxt_pos >= total:
-                if q.repeat == RepeatMode.ALL:
-                    nxt_pos %= total
-                else:
+            if nxt_pos >= total and q.shuffle:
+                if step != 1:
                     break
-            track_idx = q.order[nxt_pos]
-            if not (0 <= track_idx < len(q.tracks)):
-                continue
-            item = q.tracks[track_idx]
-            if id(item) in seen:
+                item = q.peek_next()
+            else:
+                if nxt_pos >= total:
+                    if q.repeat != RepeatMode.ALL:
+                        break
+                    nxt_pos %= total
+                track_idx = q.order[nxt_pos]
+                if not (0 <= track_idx < len(q.tracks)):
+                    continue
+                item = q.tracks[track_idx]
+            if item is None or id(item) in seen:
                 continue
             seen.add(id(item))
             if item.is_stream and item.is_stream_expired():

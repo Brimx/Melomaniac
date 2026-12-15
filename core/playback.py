@@ -11,6 +11,7 @@ from __future__ import annotations
 import heapq
 import os
 import random
+import re
 import time
 from dataclasses import dataclass
 from enum import Enum, auto
@@ -102,6 +103,7 @@ class PlayQueue:
         self.smart_shuffle: bool = bool(smart_shuffle)
         self.repeat: RepeatMode = repeat
         self.history: list[PlayableTrack] = []
+        self._played_indices: set[int] = set()
         if shuffle:
             self.set_shuffle(True)
 
@@ -131,20 +133,23 @@ class PlayQueue:
     def set_tracks(
         self,
         tracks: Iterable[PlayableTrack],
-        start_index: int = 0,
+        start_index: int | None = 0,
     ) -> PlayableTrack | None:
+        """Carga el contexto; con aleatorio activo, ``None`` baraja también la pista inicial."""
         self.tracks = list(tracks)
         for item in self.tracks:
             object.__setattr__(item, "queued_by_user", False)
         self.history.clear()
+        self._played_indices.clear()
         if not self.tracks:
             self.order = []
             self.pos = -1
             return None
-        clamped = max(0, min(start_index, len(self.tracks) - 1))
         self.order = list(range(len(self.tracks)))
-        self.pos = clamped
-        if self.shuffle:
+        self.pos = max(0, min(start_index or 0, len(self.tracks) - 1))
+        if self.shuffle and start_index is None:
+            self.order = self._shuffled_order(self.order)
+        elif self.shuffle:
             self.set_shuffle(True)
         return self.current
 
@@ -153,6 +158,7 @@ class PlayQueue:
         tracks: Iterable[PlayableTrack | Track],
         *,
         include_remote: bool = False,
+        smart: bool | None = None,
     ) -> PlayableTrack | None:
         """Encola pistas de un contexto (playlist/carpeta), activa shuffle y elige inicio aleatorio.
 
@@ -169,12 +175,13 @@ class PlayQueue:
                     playables.append(built)
 
         self.shuffle = True
+        if smart is not None:
+            self.smart_shuffle = bool(smart)
         if not playables:
             self.clear()
             return None
 
-        start_index = self._rng.randrange(len(playables))
-        return self.set_tracks(playables, start_index=start_index)
+        return self.set_tracks(playables, start_index=None)
 
     @staticmethod
     def _same_playable(existing: PlayableTrack, item: PlayableTrack) -> bool:
@@ -265,6 +272,7 @@ class PlayQueue:
         cur = self.current
         if cur is not None and queue_pos != self.pos:
             self.history.append(cur)
+            self._played_indices.add(self.order[self.pos])
         self.pos = queue_pos
         return self._consume_current()
 
@@ -278,11 +286,20 @@ class PlayQueue:
         self.tracks.clear()
         self.order.clear()
         self.history.clear()
+        self._played_indices.clear()
         self.pos = -1
 
     def _artist_key_for_index(self, idx: int) -> str:
-        raw = str(getattr(self.tracks[idx].track, "artist", "") or "").strip().lower()
-        return raw if raw else f"__anon_{idx}"
+        raw = " ".join(str(getattr(self.tracks[idx].track, "artist", "") or "").casefold().split())
+        if not raw:
+            return f"__anon_{idx}"
+        # Artista principal: «Kendrick Lamar», «Kendrick Lamar, SZA» y
+        # «Kendrick Lamar feat. AZ Chike» son el mismo artista para no repetirlo
+        # en canciones consecutivas; el campo exacto los separaba en cubos distintos.
+        primary = re.split(r",|&|\bfeat\.?\b|\bft\.?\b", raw, maxsplit=1)[0].strip()
+        if primary.endswith(" - topic"):
+            primary = primary[: -len(" - topic")].strip()
+        return primary or raw
 
     def _smart_shuffle_indices(self, indices: list[int], *, prev_artist: str = "") -> list[int]:
         """Baraja evitando artistas consecutivos siempre que la distribución lo permita."""
@@ -296,26 +313,45 @@ class PlayQueue:
         for bucket in buckets.values():
             self._rng.shuffle(bucket)
 
-        heap: list[tuple[int, float, str]] = [
-            (-len(bucket), self._rng.random(), key)
-            for key, bucket in buckets.items()
-        ]
-        heapq.heapify(heap)
-
+        active = list(buckets)
+        positions = {key: position for position, key in enumerate(active)}
+        counts = [(-len(bucket), key) for key, bucket in buckets.items()]
+        heapq.heapify(counts)
         result: list[int] = []
         last_artist = prev_artist
-        while heap:
-            neg_cnt, _tie, key = heapq.heappop(heap)
-            if key == last_artist and heap:
-                neg_cnt2, _tie2, key2 = heapq.heappop(heap)
-                heapq.heappush(heap, (neg_cnt, self._rng.random(), key))
-                key, neg_cnt = key2, neg_cnt2
+        for remaining in range(len(indices), 0, -1):
+            while -counts[0][0] != len(buckets[counts[0][1]]):
+                heapq.heappop(counts)
+            count, largest = counts[0]
+            # Un grupo mayoritario necesita este turno para poder intercalar el resto.
+            if -count > remaining // 2 and largest != last_artist:
+                key = largest
+            else:
+                excluded = positions.get(last_artist) if len(active) > 1 else None
+                if excluded is None:
+                    key = self._rng.choice(active)
+                else:
+                    pick = self._rng.randrange(len(active) - 1)
+                    key = active[pick if pick < excluded else pick + 1]
             bucket = buckets[key]
             result.append(bucket.pop())
             last_artist = key
             if bucket:
-                heapq.heappush(heap, (-len(bucket), self._rng.random(), key))
+                heapq.heappush(counts, (-len(bucket), key))
+            else:
+                position = positions.pop(key)
+                last = active.pop()
+                if position < len(active):
+                    active[position] = last
+                    positions[last] = position
         return result
+
+    def _shuffled_order(self, indices: list[int], *, previous: int | None = None) -> list[int]:
+        if self.smart_shuffle:
+            artist = self._artist_key_for_index(previous) if previous is not None else ""
+            return self._smart_shuffle_indices(indices, prev_artist=artist)
+        self._rng.shuffle(indices)
+        return indices
 
     def set_shuffle(self, enabled: bool, *, smart: bool | None = None) -> None:
         self.shuffle = bool(enabled)
@@ -326,40 +362,26 @@ class PlayQueue:
             self.pos = -1
             return
 
-        cur = self.current
+        cur_idx = self.order[self.pos] if 0 <= self.pos < len(self.order) else None
         queued = self._queued_block_after_current()
         queued_set = set(queued)
         if self.shuffle:
-            if cur is not None:
-                cur_idx = self._find_track_index(cur)
-                rest = [
-                    i for i in range(len(self.tracks))
-                    if i != cur_idx and i not in queued_set
-                ]
-                if self.smart_shuffle:
-                    prev_artist = self._artist_key_for_index(cur_idx)
-                    shuffled = self._smart_shuffle_indices(rest, prev_artist=prev_artist)
-                else:
-                    self._rng.shuffle(rest)
-                    shuffled = rest
-                self.order = [cur_idx] + queued + shuffled
-                self.pos = 0
-            else:
-                rest = [i for i in range(len(self.tracks)) if i not in queued_set]
-                if self.smart_shuffle:
-                    shuffled = self._smart_shuffle_indices(rest)
-                else:
-                    self._rng.shuffle(rest)
-                    shuffled = rest
-                self.order = queued + shuffled
+            current = [cur_idx] if cur_idx is not None else []
+            played = [
+                i for i in self.order
+                if i in self._played_indices and i != cur_idx and i not in queued_set
+            ]
+            prefix = played + current + queued
+            excluded = set(prefix)
+            pending = [i for i in range(len(self.tracks)) if i not in excluded]
+            previous = queued[-1] if queued else cur_idx
+            self.order = prefix + self._shuffled_order(pending, previous=previous)
+            self.pos = len(played) if current else -1
         else:
             self.order = [i for i in range(len(self.tracks)) if i not in queued_set]
-            if cur is not None:
-                cur_idx = self._find_track_index(cur)
-                self.pos = self.order.index(cur_idx) if cur_idx in self.order else -1
-                if self.pos >= 0:
-                    for offset, track_idx in enumerate(queued, start=1):
-                        self.order.insert(self.pos + offset, track_idx)
+            if cur_idx is not None:
+                self.pos = self.order.index(cur_idx)
+                self.order[self.pos + 1 : self.pos + 1] = queued
             elif self.pos >= len(self.order):
                 self.pos = -1
 
@@ -389,8 +411,22 @@ class PlayQueue:
         if self.pos + 1 < len(self.order):
             return self.tracks[self.order[self.pos + 1]]
         if self.repeat == RepeatMode.ALL:
+            if self.shuffle and len(self.order) > 1:
+                rng_state = self._rng.getstate()
+                try:
+                    return self.tracks[self._next_shuffle_round()[0]]
+                finally:
+                    self._rng.setstate(rng_state)
             return self.tracks[self.order[0]]
         return None
+
+    def _next_shuffle_round(self) -> list[int]:
+        previous = self.order[self.pos]
+        order = self._shuffled_order(list(range(len(self.tracks))), previous=previous)
+        if order[0] == previous:
+            swap_at = self._rng.randrange(1, len(order))
+            order[0], order[swap_at] = order[swap_at], order[0]
+        return order
 
     def next(self) -> PlayableTrack | None:
         if not self.order or self.pos < 0:
@@ -401,14 +437,18 @@ class PlayQueue:
         cur = self.current
         if cur is not None:
             self.history.append(cur)
+            self._played_indices.add(self.order[self.pos])
 
         if self.pos + 1 < len(self.order):
             self.pos += 1
             return self._consume_current()
 
         if self.repeat == RepeatMode.ALL:
+            self._played_indices.clear()
+            if self.shuffle and len(self.order) > 1:
+                self.order = self._next_shuffle_round()
             self.pos = 0
-            return self.current
+            return self._consume_current()
 
         self.pos = -1
         return None
@@ -421,6 +461,8 @@ class PlayQueue:
         if self.repeat == RepeatMode.ONE and self.pos >= 0:
             return self.current
 
+        if self.pos >= 0:
+            self._played_indices.add(self.order[self.pos])
         while self.history:
             prev_track = self.history.pop()
             prev_pos = self._find_order_pos(prev_track)
@@ -455,6 +497,11 @@ class PlayQueue:
             for idx in self.order
         ]
         self.history = [h for h in self.history if h is not removed_track]
+        self._played_indices = {
+            idx - 1 if idx > removed_track_idx else idx
+            for idx in self._played_indices
+            if idx != removed_track_idx
+        }
 
         if not self.order:
             self.pos = -1
@@ -465,6 +512,7 @@ class PlayQueue:
                 self.pos = queue_pos
                 return self._consume_current()
             if self.repeat == RepeatMode.ALL:
+                self._played_indices.clear()
                 self.pos = 0
                 return self.current
             self.pos = -1

@@ -42,7 +42,7 @@ Desktop application to **transfer playlists between YouTube Music, Apple Music, 
 
 ---
 
-**5.7.0:** mostly stable Android ARM64 APK, Library Home with pinned items and playlist creation, anonymous YouTube Music catalog search, Android MediaSession shuffle/repeat controls, and NetEase lyrics fallback. See the [changelog](CHANGELOG.md).
+**5.8.0** improves the mobile feedback form, restores the content of bottom sheets and makes shuffle consistent across playlists, albums, local folders and catalog results. See the [changelog](CHANGELOG.md).
 
 ## Why Melomaniac exists
 

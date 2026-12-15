@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-import random
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -1561,65 +1560,19 @@ class PlaylistDetailView(ft.Container):
             self._record_recent()
 
     def _on_shuffle_play(self, _e=None) -> None:
-        """Activa el modo aleatorio y reproduce desde una pista al azar."""
+        """Carga la playlist o carpeta en modo aleatorio."""
         playable_tracks, with_remote = self._playable_context()
         if not playable_tracks:
             notify(self._page_ref, t("playlist_detail.notify.no_files_on_disk"), kind="error")
             return
         pb = self.player_bar
-        if pb is None:
+        if pb is None or not hasattr(pb, "play_tracks"):
             return
-        q = getattr(pb, "queue", None)
-        if with_remote and hasattr(pb, "play_tracks"):
-            if q is not None and hasattr(q, "set_shuffle") and getattr(q, "shuffle", False) is not True:
-                q.set_shuffle(True)
-            setter = getattr(settings_store, "set_shuffle", None)
-            if callable(setter):
-                try:
-                    setter(True)
-                except Exception:
-                    pass
-            n = pb.play_tracks(
-                playable_tracks,
-                start_index=random.randrange(len(playable_tracks)),
-                include_remote=True,
-            )
-            if n:
+        n = pb.play_tracks(playable_tracks, include_remote=with_remote, shuffle=True)
+        if n:
+            if with_remote:
                 self._record_recent()
-                notify(self._page_ref, tn("playlist_detail.notify.playing_shuffle_one", "playlist_detail.notify.playing_shuffle_other", n))
-            return
-        start_idx: int | None = None
-        used_context_shuffle = False
-        if q is not None and hasattr(q, "shuffle_from_context"):
-            picked = q.shuffle_from_context(playable_tracks)
-            picked_track = getattr(picked, "track", None)
-            if isinstance(picked_track, Track):
-                for idx, track in enumerate(playable_tracks):
-                    if track is picked_track or track == picked_track:
-                        start_idx = idx
-                        used_context_shuffle = True
-                        break
-        if not used_context_shuffle and q is not None and hasattr(q, "set_shuffle"):
-            if getattr(q, "shuffle", False) is not True:
-                q.set_shuffle(True)
-        setter = getattr(settings_store, "set_shuffle", None)
-        if callable(setter):
-            try:
-                setter(True)
-            except Exception:
-                pass
-        items = [(t.source_path, t) for t in playable_tracks]
-        if start_idx is None:
-            start_idx = random.randrange(len(items))
-        if hasattr(pb, "play_files"):
-            pb.play_files(items, start_index=start_idx)
-            notify(self._page_ref, tn("playlist_detail.notify.playing_shuffle_one", "playlist_detail.notify.playing_shuffle_other", len(items)))
-        elif hasattr(pb, "play_file"):
-            pb.play_file(items[start_idx][0], track=items[start_idx][1])
-            notify(self._page_ref, tn("playlist_detail.notify.playing_shuffle_one", "playlist_detail.notify.playing_shuffle_other", len(items)))
-        elif used_context_shuffle and hasattr(pb, "_load_and_play_current"):
-            pb._load_and_play_current()
-            notify(self._page_ref, tn("playlist_detail.notify.playing_shuffle_one", "playlist_detail.notify.playing_shuffle_other", len(items)))
+            notify(self._page_ref, tn("playlist_detail.notify.playing_shuffle_one", "playlist_detail.notify.playing_shuffle_other", n))
 
     # ── Selección múltiple y acciones por lote ─────────────────────────
 

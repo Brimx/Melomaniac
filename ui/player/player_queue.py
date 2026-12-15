@@ -1457,7 +1457,7 @@ class PlayerQueuePanel(ft.Container):
 
         sheet = ft.BottomSheet(
             content=ft.SafeArea(
-                top=False,
+                avoid_intrusions_top=False,
                 content=ft.Container(
                     content=self._body_box,
                     height=sheet_h,

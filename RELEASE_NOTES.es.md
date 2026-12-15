@@ -2,9 +2,17 @@
 
 [English](RELEASE_NOTES.md) · **Español**
 
-La versión estable documentada es `5.7.0`. El detalle técnico está en [`CHANGELOG.es.md`](CHANGELOG.es.md). Los paquetes se publican en GitHub Releases.
+La versión estable documentada es `5.8.0`. El detalle técnico está en [`CHANGELOG.es.md`](CHANGELOG.es.md). Los paquetes se publican en GitHub Releases.
 
 ---
+
+## v5.8.0 — Feedback móvil, hojas modales y aleatorio (2026-12-14)
+
+[Descargar Melomaniac 5.8.0](https://github.com/Brimx/Melomaniac/releases/tag/v5.8.0)
+
+- **Feedback en móvil.** El formulario respeta la escala de interfaz y de texto. La etiqueta de consentimiento se ajusta al ancho y las acciones siguen accesibles en pantallas estrechas.
+- **Hojas modales.** Se recupera el contenido de los menús que aparecían en blanco y se conserva el espacio para la barra de navegación del sistema.
+- **Reproducción.** El modo aleatorio comparte la misma cola en playlists, álbumes, carpetas locales y catálogo. Reactivarlo mezcla las pistas pendientes y el aleatorio inteligente varía los artistas al inicio de la cola.
 
 ## v5.7.0 — Inicio de Biblioteca, APK de Android y catálogo anónimo de YouTube Music (2026-12-14)
 
