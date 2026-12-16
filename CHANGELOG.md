@@ -2,6 +2,11 @@
 
 **English** · [Español](CHANGELOG.es.md)
 
+## 5.8.1 — 2026-12-16
+
+- **Windows streaming playback.** Remux direct Innertube YouTube DASH (`ftypdash`) M4A streams to standard `+faststart` M4A via FFmpeg on Windows instead of passing raw DASH URLs to Media Foundation (which caused tracks to immediately end with `COMPLETED` and skip to the next song), and never fall back to raw DASH URLs when FFmpeg is unavailable or remux fails. Linux, macOS and Android continue using direct streaming unchanged.
+- **Startup FFmpeg discovery.** Register the managed `CONFIG_DIR/bin` directory before mounting the UI on desktop so immediate playback after launch finds managed FFmpeg without waiting for background library sync.
+
 ## 5.8.0 — 2026-12-14
 
 - **Bottom sheets.** Restore the content of sheets that displayed a blank panel while keeping the bottom safe area.

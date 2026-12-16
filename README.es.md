@@ -42,7 +42,7 @@ Aplicación de escritorio y Android para **transferir playlists entre YouTube Mu
 
 ---
 
-**5.8.0** mejora el diálogo de feedback en móvil, recupera el contenido de las hojas modales y unifica el modo aleatorio en playlists, álbumes, carpetas locales y resultados del catálogo. Consulta el [historial de cambios](CHANGELOG.es.md).
+**5.8.1** corrige la reproducción por streaming en Windows remuxeando los streams DASH (`ftypdash`) de Innertube directo a M4A estándar con FFmpeg y registrando el directorio gestionado `bin/` antes de montar la interfaz. Consulta el [historial de cambios](CHANGELOG.es.md).
 
 ## Por qué existe Melomaniac
 

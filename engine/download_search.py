@@ -278,6 +278,12 @@ def _ensure_android_tls() -> str | bool:
     return android_tls_verify()
 
 
+def _is_youtube_media_url(url: str) -> bool:
+    """True si ``url`` apunta a un host de medios de YouTube (``googlevideo.com``/``youtube.com``)."""
+    host = (urlparse(url).netloc or "").lower()
+    return "googlevideo.com" in host or "youtube.com" in host
+
+
 def _cache_audio_stream(
     watch_url: str,
     stream_url: str,
@@ -294,8 +300,7 @@ def _cache_audio_stream(
     Evita el throttling de ~30 KB/s (y TimeoutException de 30 s en GStreamer/audioplayers)
     que ocurre cuando el reproductor abre la URL de ``googlevideo.com`` con GET plano sin Range.
     """
-    host = (urlparse(stream_url).netloc or "").lower()
-    if "googlevideo.com" not in host and "youtube.com" not in host:
+    if not _is_youtube_media_url(stream_url):
         return ""
     safe_ext = re.sub(r"[^a-z0-9]", "", (ext or "m4a").lower()) or "m4a"
     tmp_dir = _stream_temp_dir()
@@ -911,17 +916,42 @@ def _resolve_watch_url(
                     is_ytmusic_song=False,
                 ) and not _reject_live({"duration": direct["duration_s"]})
             if direct_ok:
-                return {
-                    "url": direct["url"],
-                    "ext": direct["ext"],
-                    "acodec": direct["acodec"],
-                    "abr": direct["abr"],
-                    "asr": None,
-                    "duration_ms": direct["duration_s"] * 1000
-                    or int(getattr(track, "duration_ms", 0) or 0),
-                    "webpage_url": watch_url,
-                    "error": "",
-                }, "", False
+                direct_url = str(direct["url"])
+                direct_ext = str(direct["ext"] or "m4a").lower()
+                if _needs_dash_remux() and _is_youtube_media_url(direct_url) and direct_ext in ("m4a", "mp4"):
+                    if not has_ffmpeg:
+                        logger.warning(
+                            "Stream DASH (%s) descartado para %s: FFmpeg no está disponible en Windows",
+                            direct_ext,
+                            watch_url,
+                        )
+                        ffmpeg_error = "player.bar.stream_ffmpeg_windows"
+                        last_error = ffmpeg_error
+                        direct_ok = False
+                    else:
+                        cached_local = _cache_audio_stream(
+                            watch_url,
+                            direct_url,
+                            direct_ext,
+                            timeout_s=timeout_s,
+                        )
+                        if cached_local:
+                            direct_url = cached_local
+                            direct_ext = Path(cached_local).suffix.lstrip(".").lower() or direct_ext
+                        else:
+                            direct_ok = False
+                if direct_ok:
+                    return {
+                        "url": direct_url,
+                        "ext": direct_ext,
+                        "acodec": direct["acodec"],
+                        "abr": direct["abr"],
+                        "asr": None,
+                        "duration_ms": direct["duration_s"] * 1000
+                        or int(getattr(track, "duration_ms", 0) or 0),
+                        "webpage_url": watch_url,
+                        "error": "",
+                    }, "", False
 
     for strategy_idx, clients, cookie_jar in _ordered_stream_strategies(jar):
         opts: dict[str, Any] = {
@@ -984,14 +1014,23 @@ def _resolve_watch_url(
         vcodec = str(chosen.get("vcodec") or info.get("vcodec") or "none").strip().lower()
         final_url = stream_url
         final_ext = str(chosen.get("ext") or info.get("ext") or "mp4").lower()
-        stream_host = (urlparse(stream_url).netloc or "").lower()
-        is_yt_media = "googlevideo.com" in stream_host or "youtube.com" in stream_host
+        is_yt_media = _is_youtube_media_url(stream_url)
 
         if not is_yt_media:
             if not _verify_stream_url(stream_url):
                 last_error = "URL de streaming rechazada o inaccesible"
                 continue
         elif vcodec in ("none", ""):
+            win_dash_m4a = _needs_dash_remux() and final_ext in ("m4a", "mp4")
+            if win_dash_m4a and not has_ffmpeg:
+                logger.warning(
+                    "Stream DASH (%s) descartado para %s: FFmpeg no está disponible en Windows",
+                    final_ext,
+                    watch_url,
+                )
+                ffmpeg_error = "player.bar.stream_ffmpeg_windows"
+                last_error = ffmpeg_error
+                continue
             cached_local = _cache_audio_stream(
                 watch_url,
                 stream_url,
@@ -1005,14 +1044,8 @@ def _resolve_watch_url(
             if cached_local:
                 final_url = cached_local
                 final_ext = Path(cached_local).suffix.lstrip(".").lower() or final_ext
-            elif _needs_dash_remux() and not has_ffmpeg and final_ext in ("m4a", "mp4"):
-                logger.warning(
-                    "Stream DASH (%s) descartado para %s: FFmpeg no está disponible en Windows",
-                    final_ext,
-                    watch_url,
-                )
-                ffmpeg_error = "player.bar.stream_ffmpeg_windows"
-                last_error = ffmpeg_error
+            elif win_dash_m4a:
+                last_error = "No se pudo preparar el audio de YouTube en Windows"
                 continue
             elif not _verify_stream_url(stream_url):
                 last_error = "URL de streaming rechazada o inaccesible"

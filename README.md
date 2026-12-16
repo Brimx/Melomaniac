@@ -42,7 +42,7 @@ Desktop and Android application to **transfer playlists between YouTube Music, A
 
 ---
 
-**5.8.0** improves the mobile feedback form, restores the content of bottom sheets and makes shuffle consistent across playlists, albums, local folders and catalog results. See the [changelog](CHANGELOG.md).
+**5.8.1** fixes streaming playback on Windows by remuxing direct Innertube DASH (`ftypdash`) audio streams to standard M4A via FFmpeg and registering the managed `bin/` directory before mounting the UI. See the [changelog](CHANGELOG.md).
 
 ## Why Melomaniac exists
 

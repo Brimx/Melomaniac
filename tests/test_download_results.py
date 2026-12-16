@@ -1362,6 +1362,118 @@ class DirectInnertubeTest(unittest.TestCase):
         self.assertEqual(payload["url"], "https://cdn.example/direct.m4a")
         self.assertFalse(hard)
 
+    def test_windows_caches_and_remuxes_direct_innertube_youtube_m4a(self) -> None:
+        class _ExplodingYDL:
+            def __init__(self, opts):
+                raise AssertionError("yt-dlp no debía invocarse cuando Innertube + caché remuxean bien")
+
+        track = Track(id="t", name="Tempest", artist="Deftones", album="", duration="",
+                      img_url="", platform="Apple Music", duration_ms=365000)
+        direct = {
+            "url": "https://rr1---sn-abc.googlevideo.com/videoplayback?itag=140",
+            "ext": "m4a",
+            "acodec": "mp4a.40.2",
+            "abr": 128,
+            "title": "Tempest",
+            "author": "Deftones",
+            "duration_s": 365,
+        }
+        with (
+            mock.patch.object(download_search, "_direct_innertube_audio_url", return_value=direct),
+            mock.patch.object(download_search, "_needs_dash_remux", return_value=True),
+            mock.patch.object(download_search, "resolve_ffmpeg_path", return_value="C:/bin/ffmpeg.exe"),
+            mock.patch.object(download_search, "_cache_audio_stream", return_value="C:/tmp/remuxed.m4a") as cache_mock,
+            mock.patch("engine.download_search.yt_dlp.YoutubeDL", _ExplodingYDL),
+        ):
+            payload, err, hard = download_search._resolve_watch_url(
+                "https://www.youtube.com/watch?v=_wwVwldpXkk", track,
+                is_direct=True, timeout_s=10, jar=None,
+            )
+        self.assertIsNotNone(payload)
+        self.assertEqual(payload["url"], "C:/tmp/remuxed.m4a")
+        self.assertEqual(payload["ext"], "m4a")
+        self.assertEqual(err, "")
+        self.assertFalse(hard)
+        cache_mock.assert_called_once()
+
+    def test_windows_rejects_raw_direct_innertube_m4a_when_ffmpeg_missing_or_cache_fails(self) -> None:
+        track = Track(id="t", name="Tempest", artist="Deftones", album="", duration="",
+                      img_url="", platform="Apple Music", duration_ms=365000)
+        direct = {
+            "url": "https://rr1---sn-abc.googlevideo.com/videoplayback?itag=140",
+            "ext": "m4a",
+            "acodec": "mp4a.40.2",
+            "abr": 128,
+            "title": "Tempest",
+            "author": "Deftones",
+            "duration_s": 365,
+        }
+        # Sin FFmpeg en Windows: no devuelve la URL DASH cruda ni intenta descargarla en vano.
+        with (
+            mock.patch.object(download_search, "_direct_innertube_audio_url", return_value=direct),
+            mock.patch.object(download_search, "_needs_dash_remux", return_value=True),
+            mock.patch.object(download_search, "resolve_ffmpeg_path", return_value=None),
+            mock.patch("engine.download_search.shutil.which", return_value=None),
+            mock.patch.object(download_search, "_cache_audio_stream") as cache_mock,
+            mock.patch("engine.download_search.yt_dlp.YoutubeDL", side_effect=RuntimeError("yt-dlp fail")),
+        ):
+            payload, err, hard = download_search._resolve_watch_url(
+                "https://www.youtube.com/watch?v=_wwVwldpXkk", track,
+                is_direct=True, timeout_s=10, jar=None,
+            )
+        self.assertIsNone(payload)
+        self.assertEqual(err, "player.bar.stream_ffmpeg_windows")
+        self.assertFalse(hard)
+        cache_mock.assert_not_called()
+
+        # Con FFmpeg pero fallo al cachear/remuxear: tampoco entrega la URL DASH cruda.
+        with (
+            mock.patch.object(download_search, "_direct_innertube_audio_url", return_value=direct),
+            mock.patch.object(download_search, "_needs_dash_remux", return_value=True),
+            mock.patch.object(download_search, "resolve_ffmpeg_path", return_value="C:/bin/ffmpeg.exe"),
+            mock.patch.object(download_search, "_cache_audio_stream", return_value="") as cache_mock,
+            mock.patch("engine.download_search.yt_dlp.YoutubeDL", side_effect=RuntimeError("yt-dlp fail")),
+        ):
+            payload, err, hard = download_search._resolve_watch_url(
+                "https://www.youtube.com/watch?v=_wwVwldpXkk", track,
+                is_direct=True, timeout_s=10, jar=None,
+            )
+        self.assertIsNone(payload)
+        self.assertFalse(hard)
+        cache_mock.assert_called_once()
+
+    def test_non_windows_keeps_direct_innertube_youtube_m4a_url(self) -> None:
+        class _ExplodingYDL:
+            def __init__(self, opts):
+                raise AssertionError("yt-dlp no debía invocarse")
+
+        track = Track(id="t", name="Tempest", artist="Deftones", album="", duration="",
+                      img_url="", platform="Apple Music", duration_ms=365000)
+        direct = {
+            "url": "https://rr1---sn-abc.googlevideo.com/videoplayback?itag=140",
+            "ext": "m4a",
+            "acodec": "mp4a.40.2",
+            "abr": 128,
+            "title": "Tempest",
+            "author": "Deftones",
+            "duration_s": 365,
+        }
+        with (
+            mock.patch.object(download_search, "_direct_innertube_audio_url", return_value=direct),
+            mock.patch.object(download_search, "_needs_dash_remux", return_value=False),
+            mock.patch.object(download_search, "_cache_audio_stream") as cache_mock,
+            mock.patch("engine.download_search.yt_dlp.YoutubeDL", _ExplodingYDL),
+        ):
+            payload, err, hard = download_search._resolve_watch_url(
+                "https://www.youtube.com/watch?v=_wwVwldpXkk", track,
+                is_direct=True, timeout_s=10, jar=None,
+            )
+        self.assertIsNotNone(payload)
+        self.assertEqual(payload["url"], direct["url"])
+        self.assertEqual(err, "")
+        self.assertFalse(hard)
+        cache_mock.assert_not_called()
+
 
 class StreamStrategyOrderTest(unittest.TestCase):
     def tearDown(self) -> None:

@@ -1,6 +1,6 @@
 """
 ╔══════════════════════════════════════════════════════════════════════╗
-║                         Melomaniac v5.8.0                            ║
+║                         Melomaniac v5.8.1                            ║
 ║                 Transferencia Universal de Playlists                 ║
 ╚══════════════════════════════════════════════════════════════════════╝
 
@@ -159,6 +159,10 @@ async def main(page: ft.Page) -> None:
             from services.mobile.ytmusic_locales import enable_packaged_ytmusic_locales
 
             enable_packaged_ytmusic_locales()
+        else:
+            from engine.download_paths import register_bin_dir
+
+            register_bin_dir(Path(config_dir) / "bin")
         compact_mode = is_compact(page) or mobile_size is not None
 
         page.title             = "Melomaniac"

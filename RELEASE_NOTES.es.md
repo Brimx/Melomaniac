@@ -2,9 +2,16 @@
 
 [English](RELEASE_NOTES.md) · **Español**
 
-La versión estable documentada es `5.8.0`. El detalle técnico está en [`CHANGELOG.es.md`](CHANGELOG.es.md). Los paquetes se publican en GitHub Releases.
+La versión estable documentada es `5.8.1`. El detalle técnico está en [`CHANGELOG.es.md`](CHANGELOG.es.md). Los paquetes se publican en GitHub Releases.
 
 ---
+
+## v5.8.1 — Corrección de reproducción en streaming en Windows (2026-12-16)
+
+[Descargar Melomaniac 5.8.1](https://github.com/Brimx/Melomaniac/releases/tag/v5.8.1)
+
+- **Streaming en Windows.** Los streams de audio DASH (`ftypdash`) devueltos por Innertube se remuxean a M4A estándar con FFmpeg en Windows para que las pistas suenen con normalidad en lugar de saltar de inmediato a la siguiente canción.
+- **FFmpeg gestionado al arrancar.** El directorio gestionado `bin/` se registra antes de montar la interfaz de escritorio para que reproducir al instante tras abrir la app encuentre FFmpeg de inmediato.
 
 ## v5.8.0 — Feedback móvil, hojas modales y aleatorio (2026-12-14)
 

@@ -2,6 +2,11 @@
 
 [English](CHANGELOG.md) · **Español**
 
+## 5.8.1 — 2026-12-16
+
+- **Reproducción por streaming en Windows.** Los streams M4A DASH (`ftypdash`) obtenidos por la ruta directa de Innertube se cachean y remuxean a M4A estándar (`+faststart`) con FFmpeg en Windows en lugar de pasar la URL DASH cruda a Media Foundation (que emitía `COMPLETED` de inmediato y saltaba a la siguiente pista), sin entregar URLs DASH crudas si falta FFmpeg o falla el remux. Linux, macOS y Android mantienen el streaming directo sin cambios.
+- **Detección de FFmpeg al arrancar.** Se registra el directorio gestionado `CONFIG_DIR/bin` antes de montar la interfaz en escritorio para que reproducir al instante tras abrir la app encuentre el FFmpeg gestionado sin esperar la sincronización inicial.
+
 ## 5.8.0 — 2026-12-14
 
 - **Hojas modales.** Se recupera el contenido de las hojas que aparecían en blanco y se conserva la zona segura inferior.

@@ -2,9 +2,16 @@
 
 **English** · [Español](RELEASE_NOTES.es.md)
 
-The current documented stable version is `5.8.0`. See the [changelog](CHANGELOG.md) for technical details. Packages are available on GitHub Releases.
+The current documented stable version is `5.8.1`. See the [changelog](CHANGELOG.md) for technical details. Packages are available on GitHub Releases.
 
 ---
+
+## v5.8.1 — Windows streaming playback fix (2026-12-16)
+
+[Download Melomaniac 5.8.1](https://github.com/Brimx/Melomaniac/releases/tag/v5.8.1)
+
+- **Windows streaming playback.** Remux direct Innertube YouTube DASH (`ftypdash`) audio streams to standard M4A via FFmpeg on Windows so tracks play normally instead of immediately skipping to the next song.
+- **Managed FFmpeg at startup.** Register the managed `bin/` directory before mounting the desktop UI so playback right after launch finds FFmpeg immediately.
 
 ## v5.8.0 — Mobile feedback, bottom sheets & shuffle (2026-12-14)
 
