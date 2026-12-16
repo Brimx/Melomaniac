@@ -81,6 +81,16 @@ class MediaSessionController:
         if getattr(page, "web", False):
             return
         self._android = is_android(page)
+        if self._android:
+            # Evita publicar dos MediaSession compitiendo por foco/Bluetooth cuando
+            # AndroidX Media3 (MelomaniacMediaService) ya gestiona la sesión nativa.
+            try:
+                from services.media3_audio_backend import media3_backend_requested
+
+                if media3_backend_requested(page):
+                    return
+            except Exception:
+                pass
         try:
             if self._android:
                 from flet_media_session import MediaSession

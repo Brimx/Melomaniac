@@ -76,6 +76,7 @@ adaptive_icon_background = "#161922"
 spotapi = "../android-wheels/spotapi-1.2.8+android.1-py3-none-any.whl"
 flet-auth-webview = "extensions/flet_auth_webview"
 flet-media-session = "extensions/flet_media_session"
+flet-media3-audio = "extensions/flet_media3_audio"
 
 [tool.flet.android.permission]
 "android.permission.INTERNET" = true

@@ -1,0 +1,20 @@
+name: flet_media3_audio
+description: AndroidX Media3/ExoPlayer audio engine bridge with MediaSessionService, EQ, output routing and live PCM spectrum for Melomaniac.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: '>=3.2.3 <4.0.0'
+  flutter: '>=3.16.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flet: ^1.1.2
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: com.brimx.media3
+        pluginClass: Media3AudioPlugin

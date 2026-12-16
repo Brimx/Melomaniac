@@ -276,7 +276,33 @@ class PlayerBar(ft.Container):
     def _create_audio_instance(self) -> Any:
         from ui.mobile import is_android
 
-        if not is_android(self._page_ref):
+        if is_android(self._page_ref):
+            try:
+                from services.media3_audio_backend import (
+                    Media3AudioBackend,
+                    media3_backend_requested,
+                )
+
+                if media3_backend_requested(self._page_ref):
+                    backend = Media3AudioBackend(
+                        self._page_ref,
+                        volume=0.0 if self._muted else self._volume,
+                        release_mode=fta.ReleaseMode.STOP,
+                        on_loaded=self._on_audio_loaded,
+                        on_duration_change=self._on_duration_change,
+                        on_state_change=self._on_state_change,
+                        on_position_change=self._on_position_change,
+                        on_seek_complete=self._on_seek_complete,
+                        on_pcm_bands=self._live_spectrum.feed_bands,
+                    )
+                    try:
+                        backend.apply_effects(self.get_audio_effects())
+                    except Exception:
+                        pass
+                    return backend
+            except Exception as exc:  # noqa: BLE001
+                self._log(f"[AUDIO] Fallback a flet-audio (Media3 no disponible): {exc}")
+        else:
             try:
                 from services.mpv_audio_backend import (
                     MpvAudioBackend,
@@ -2608,6 +2634,9 @@ class PlayerBar(ft.Container):
         if want == getattr(self, "_ui_suspended", False):
             return
         self._ui_suspended = want
+        pcm_fn = getattr(getattr(self, "audio", None), "set_pcm_enabled", None)
+        if callable(pcm_fn):
+            pcm_fn(not want)
         self._sync_bar_motion(refresh_progress=not want)
         if not want and not self._scrubbing and self._is_scene_covering_bar():
             self._last_notified_pos = (-1, -1)
