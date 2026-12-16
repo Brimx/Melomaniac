@@ -109,6 +109,8 @@ def run_flet_pack(root: Path, native_artifact: Path | None = None) -> None:
         "secretstorage",
         "--hidden-import",
         "jeepney",
+        "--hidden-import",
+        "mpv",
     ]
     if native_artifact is not None and native_artifact.is_file():
         relative = native_artifact.relative_to(root).as_posix()
@@ -120,8 +122,8 @@ def run_flet_pack(root: Path, native_artifact: Path | None = None) -> None:
         "ytmusicapi",
     ]
     env = os.environ.copy()
-    env["FLET_DESKTOP_FLAVOR"] = "full"
-    print(f"[*] Ejecutando (FLET_DESKTOP_FLAVOR=full): {' '.join(cmd)}")
+    env["FLET_DESKTOP_FLAVOR"] = "light"
+    print(f"[*] Ejecutando (FLET_DESKTOP_FLAVOR=light): {' '.join(cmd)}")
     res = subprocess.run(cmd, env=env, cwd=root)
     if res.returncode != 0:
         print(f"[ERROR] flet pack falló con código {res.returncode}", file=sys.stderr)

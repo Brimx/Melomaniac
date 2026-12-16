@@ -147,6 +147,10 @@ TITLE_BAR_BTN_W         = 42
 PLAYER_THUMB_SIZE       = 44
 PLAYER_PROGRESS_H       = 4
 PLAYER_PROGRESS_ANIM_MS = RAIL_ITEM_ANIM_MS
+FADER_KNOB_W            = 4
+FADER_KNOB_H            = 12
+FADER_TRACK_H           = 4
+FADER_HIT_H             = 24
 PLAYER_CENTER_MAX_W     = 560
 PLAYER_BAR_TOOLS_MAX_W  = 268
 # Marquee del título: recorre el nombre largo y vuelve a su inicio.

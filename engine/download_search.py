@@ -195,11 +195,18 @@ def _remux_audio_only(stream_url: str, cache_key: str, *, timeout_s: int = 20) -
 
 
 def _needs_dash_remux() -> bool:
-    """True en Windows con Media Foundation (``libmpv`` reproduce DASH M4A nativamente)."""
+    """True en Windows cuando se usa Media Foundation (``libmpv`` reproduce DASH M4A nativamente)."""
     if sys.platform != "win32":
         return False
     backend = (os.environ.get("MELOMANIAC_AUDIO_BACKEND") or "").strip().lower()
-    return backend not in ("mpv", "libmpv")
+    if backend in ("mpv", "libmpv"):
+        return False
+    if backend in ("flet", "flet-audio", "flet_audio"):
+        return True
+    # Si libmpv-2.dll está disponible en el sistema o en config/bin, mpv es el motor activo.
+    if shutil.which("libmpv-2.dll") or (Path("config") / "bin" / "libmpv-2.dll").is_file():
+        return False
+    return True
 
 
 def _is_dash_mp4_file(path: Path) -> bool:

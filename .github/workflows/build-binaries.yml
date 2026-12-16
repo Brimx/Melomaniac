@@ -307,9 +307,20 @@ jobs:
 
       - name: Build Windows folder with Flet pack
         env:
-          FLET_DESKTOP_FLAVOR: full
+          FLET_DESKTOP_FLAVOR: light
         run: |
-          python -m flet_cli.cli pack app.py --onedir --name Melomaniac -i resources\icon.ico --add-data "resources;resources" --add-data "LICENSE;." --add-binary "native\melomaniac_native.pyd;." --hidden-import "mutagen" -y --pyinstaller-build-args="--collect-data=ytmusicapi"
+          python -m flet_cli.cli pack app.py --onedir --name Melomaniac -i resources\icon.ico --add-data "resources;resources" --add-data "LICENSE;." --add-binary "native\melomaniac_native.pyd;." --hidden-import "mutagen" --hidden-import "mpv" -y --pyinstaller-build-args="--collect-data=ytmusicapi"
+
+      - name: Bundle libmpv-2.dll for desktop audio
+        run: |
+          $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/zhongfly/mpv-winbuild/releases/latest" -Headers @{ "User-Agent" = "Melomaniac-CI" }
+          $asset = $rel.assets | Where-Object { $_.name -like "mpv-dev-x86_64-*.7z" -and $_.name -notlike "*v3*" } | Select-Object -First 1
+          if (-not $asset) { Write-Error "No se encontró mpv-dev-x86_64 en zhongfly/mpv-winbuild"; exit 1 }
+          $tmp = Join-Path $env:TEMP "mpv-dev.7z"
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $tmp
+          7z e $tmp "libmpv-2.dll" -o"dist\Melomaniac" -y
+          Remove-Item $tmp -Force
+          if (-not (Test-Path "dist\Melomaniac\libmpv-2.dll")) { Write-Error "libmpv-2.dll no se extrajo"; exit 1 }
 
       - name: Bundle zstd.exe for delta updates
         run: |
@@ -401,17 +412,24 @@ jobs:
         run: |
           python scripts/build_native.py --check
 
+      - name: Install libmpv (Homebrew)
+        run: |
+          brew install mpv
+
       - name: Build macOS .app with Flet pack
         env:
-          FLET_DESKTOP_FLAVOR: full
+          FLET_DESKTOP_FLAVOR: light
         run: |
+          LIBMPV_DYLIB="$(brew --prefix mpv)/lib/libmpv.2.dylib"
           python -m flet_cli.cli pack app.py \
             --name Melomaniac \
             --icon resources/icon.png \
             --add-data "resources:resources" \
             --add-data "LICENSE:." \
             --add-binary "native/melomaniac_native.so:." \
+            --add-binary "${LIBMPV_DYLIB}:." \
             --hidden-import "mutagen" \
+            --hidden-import "mpv" \
             -y \
             --pyinstaller-build-args="--collect-data=ytmusicapi"
 

@@ -491,13 +491,22 @@ class NowPlayingScene(ft.Container):
             spacing=SPACE_1,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         )
+        self._eq_btn = app_icon_button(
+            PIcons.EQUALIZER,
+            size=18,
+            icon_color=TEXT_MUTED,
+            tooltip="Audio y efectos (EQ)",
+            on_click=lambda _e: self.player_bar.open_audio_effects_dialog(),
+            width=34,
+            height=34,
+        )
         volume_row = ft.Container(
             padding=ft.Padding.symmetric(horizontal=SPACE_2),
             content=ft.Row(
                 controls=[
                     self._mute_btn,
                     self._vol_slider,
-                    ft.Container(width=34),
+                    self._eq_btn,
                 ],
                 spacing=SPACE_2,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
