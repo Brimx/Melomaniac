@@ -565,6 +565,7 @@ class PlaylistManagerUI:
                         pass
 
             self.player_bar._on_add_to_playlist = _add_to_playlist
+            self.player_bar._on_open_playlist = self._open_playlist_from_home
             self.player_bar._app_state = self.state
             if hasattr(self.player_bar, "restore_last_playback"):
                 try:

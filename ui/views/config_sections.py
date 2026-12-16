@@ -446,14 +446,13 @@ def build_reproduccion_section(view: Any) -> list[ft.Control]:
                 ),
             ),
             cfg_row(
-                t("config.playback.audio.fade_label"),
-                t("config.playback.audio.fade_desc"),
-                organize_dropdown(
-                    [("0", t("config.playback.fade.off")), ("1", "1 s"), ("2", "2 s"), ("3", "3 s")],
-                    str(settings_store.get_fade_seconds()),
-                    t("config.playback.audio.fade_dropdown_label"),
-                    width=160,
-                    on_select=view._on_fade_change,
+                t("player.audio.panel_label"),
+                t("player.audio.panel_desc"),
+                _ghost_btn(
+                    t("player.audio.open_panel"),
+                    PIcons.EQUALIZER,
+                    lambda _e: view._open_audio_effects(),
+                    height=32,
                 ),
             ),
         ],

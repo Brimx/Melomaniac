@@ -163,6 +163,8 @@ class PlayerBar(ft.Container):
         self._on_add_to_playlist: Callable[[Any], Any] | None = None
         self._on_view_artist: Callable[[str, str], Any] | None = None
         self._on_view_album: Callable[[str, str, str], Any] | None = None
+        self._on_open_playlist: Callable[[Any], Any] | None = None
+        self._source_playlist: Any = None
         self._app_state: Any = None
         self._last_thumb_url: str | None = None
         self._title_marquee_task: asyncio.Task | None = None
@@ -807,6 +809,22 @@ class PlayerBar(ft.Container):
         from ui.dialogs.audio_effects_dialog import open_audio_effects_dialog
 
         open_audio_effects_dialog(self._page_ref, self)
+
+    def open_audio_output_menu(self, event=None) -> None:
+        from ui.dialogs.audio_effects_dialog import open_audio_output_menu
+
+        open_audio_output_menu(self._page_ref, self, event=event)
+
+    def _sync_output_device_icon(self) -> None:
+        from ui.dialogs.audio_effects_dialog import audio_device_icon
+
+        cfg = self.get_audio_effects()
+        glyph = audio_device_icon(cfg.audio_device)
+        ico = getattr(self, "_output_device_icon", None)
+        if ico is not None:
+            ico.value = glyph
+            safe_update(ico)
+        self._notify_listeners()
 
     def open_now_playing_scene(self) -> None:
         """Abre la escena Reproduciendo sobre ``page.overlay``."""
@@ -1513,6 +1531,14 @@ class PlayerBar(ft.Container):
                     return
                 if seq < self._persist_seq:
                     return
+                src_pl = getattr(self, "_source_playlist", None)
+                pl_payload = None
+                if src_pl is not None:
+                    pl_id = str(getattr(src_pl, "id", "") or "").strip()
+                    pl_plat = str(getattr(src_pl, "platform", "") or "").strip()
+                    pl_name = str(getattr(src_pl, "name", "") or "").strip()
+                    if pl_id and pl_plat:
+                        pl_payload = {"platform": pl_plat, "id": pl_id, "name": pl_name}
                 try:
                     setter({
                         "path": abs_path,
@@ -1521,6 +1547,7 @@ class PlayerBar(ft.Container):
                         "current": cur_item,
                         "queue_items": valid_items,
                         "current_index": cur_index,
+                        "source_playlist": pl_payload,
                     })
                 except Exception:
                     pass
@@ -1619,6 +1646,24 @@ class PlayerBar(ft.Container):
 
         if not playables:
             return False
+        raw_pl = saved.get("source_playlist")
+        if isinstance(raw_pl, dict) and raw_pl.get("id") and raw_pl.get("platform"):
+            try:
+                from core.library_models import PlaylistSummary
+
+                self._source_playlist = PlaylistSummary(
+                    platform=str(raw_pl["platform"]),
+                    id=str(raw_pl["id"]),
+                    name=str(raw_pl.get("name") or ""),
+                )
+            except Exception:
+                from types import SimpleNamespace
+
+                self._source_playlist = SimpleNamespace(
+                    platform=str(raw_pl["platform"]),
+                    id=str(raw_pl["id"]),
+                    name=str(raw_pl.get("name") or ""),
+                )
         self.queue.set_tracks(playables, start_index=start_idx)
         cur = self.queue.current
         if cur is None:

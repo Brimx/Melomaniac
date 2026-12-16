@@ -1545,6 +1545,8 @@ class PlaylistDetailView(ft.Container):
             settings_store.record_recent_playlist(self.summary.platform, self.summary.id)
         except Exception:
             pass
+        if self.player_bar is not None:
+            self.player_bar._source_playlist = self.summary
 
     def _on_play_all(self, _e=None) -> None:
         """Reproduce la playlist: locales en disco y, con streaming activo, también las remotas."""

@@ -1347,16 +1347,29 @@ def _build_volume_and_queue_section(bar) -> ft.Row:
         glyph=PIcons.EQUALIZER,
         size=16,
         icon_color=TEXT_MUTED,
-        tooltip="Audio y efectos (EQ)",
+        tooltip=t("player.audio.panel_label"),
         on_click=lambda _e: bar.open_audio_effects_dialog(),
         width=28,
         height=28,
+    )
+    bar._output_device_icon = app_icon(PIcons.SPEAKER_HIGH, size=16, color=TEXT_MUTED)
+    bar._output_device_btn = ft.GestureDetector(
+        mouse_cursor=ft.MouseCursor.CLICK,
+        on_tap_down=lambda e: bar.open_audio_output_menu(e),
+        content=ft.Container(
+            content=bar._output_device_icon,
+            width=28,
+            height=28,
+            alignment=ft.Alignment.CENTER,
+            border_radius=RADIUS_NONE,
+            tooltip=t("player.audio.output_device"),
+        ),
     )
     # Autoplay (∞) vive ahora en la cabecera del panel de Cola (D2), no flotando en la barra.
     bar._autoplay_btn = None
 
     return ft.Row(
-        controls=[bar._ab_btn, bar._eq_btn, vol_row, bar._lyrics_btn, bar._queue_btn],
+        controls=[bar._ab_btn, bar._eq_btn, bar._output_device_btn, vol_row, bar._lyrics_btn, bar._queue_btn],
         spacing=SPACE_1,
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
         tight=True,

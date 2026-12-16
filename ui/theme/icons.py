@@ -33,6 +33,8 @@ class PIcons:
     SPEAKER_LOW = "\ue44c"  # speaker-low
     SPEAKER_SLASH = "\ue45a"  # speaker-slash
     SPEAKER_NONE = "\ue44e"  # speaker-none
+    HEADPHONES = "\ue2aa"  # headphones
+    BLUETOOTH = "\ue0de"  # bluetooth
     EQUALIZER = "\uebbc"  # equalizer
     WAVEFORM = "\ue802"  # waveform
     QUEUE = "\ue6ac"  # queue
