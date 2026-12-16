@@ -526,9 +526,12 @@ class PlaylistDetailView(ft.Container):
             expand=True,
             spacing=SPACE_0,
         )
+        self._loading_progress = ft.ProgressBar(
+            height=2, value=0, visible=False, color=ACCENT, bgcolor=BG_SURFACE
+        )
         self._loading_banner = ft.Column(
             controls=[
-                ft.ProgressBar(height=2, color=ACCENT, bgcolor=BG_SURFACE),
+                self._loading_progress,
                 ft.Container(
                     padding=ft.Padding.symmetric(horizontal=SPACE_2, vertical=SPACE_1),
                     content=app_text(
@@ -1026,6 +1029,8 @@ class PlaylistDetailView(ft.Container):
         self._loading = True
         self._error = ""
         self._sync_skeleton_count()
+        self._loading_progress.value = None
+        self._loading_progress.visible = True
         self._skeleton_wrap.visible = True
         self._filter_empty_box.visible = False
         self._error_box.visible = False
@@ -1086,6 +1091,8 @@ class PlaylistDetailView(ft.Container):
             except Exception:
                 pass
             self._stop_skeleton_pulse()
+            self._loading_progress.value = 0
+            self._loading_progress.visible = False
             self._skeleton_wrap.visible = False
             self._render_visible_tracks(gen=gen, update_ui=False)
         except Exception as exc:
@@ -1097,6 +1104,8 @@ class PlaylistDetailView(ft.Container):
             self._loading = False
             self._error = str(exc)[:400]
             self._stop_skeleton_pulse()
+            self._loading_progress.value = 0
+            self._loading_progress.visible = False
             self._skeleton_wrap.visible = False
             self._error_box.visible = True
             self._list_view.visible = True

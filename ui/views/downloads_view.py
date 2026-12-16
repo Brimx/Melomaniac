@@ -282,7 +282,7 @@ class DownloadsView(ft.Container):
             visible=False,
         )
 
-        self._queue_list = ft.ListView(expand=True, spacing=SPACE_0, padding=SPACE_0)
+        self._queue_list = ft.ListView(expand=True, spacing=SPACE_0, padding=SPACE_0, cache_extent=384)
         self._queue_count_text = app_text("0", size=FS_META, color=TEXT_MUTED, font_family=mono_family("regular"))
         self._queue_caret = app_icon(PIcons.CARET_DOWN, size=14, color=TEXT_PRIMARY)
         self._queue_header = ft.Container(
@@ -345,7 +345,7 @@ class DownloadsView(ft.Container):
             t("downloads.btn.index_to_library"), PIcons.PLUS, self._on_index, height=36,
         )
         self._index_btn.visible = self.library_state is not None
-        self._history_list = ft.ListView(expand=True, spacing=SPACE_0, padding=SPACE_0)
+        self._history_list = ft.ListView(expand=True, spacing=SPACE_0, padding=SPACE_0, cache_extent=384)
         self._history_empty = ft.Container(
             expand=True,
             alignment=ft.Alignment.TOP_LEFT,
@@ -855,8 +855,16 @@ class DownloadsView(ft.Container):
         self._format_dd.value = settings_store.get_download_format()
         self._refresh(update=update)
 
+    def set_ui_suspended(self, suspended: bool) -> None:
+        want = bool(suspended)
+        if want == getattr(self, "_ui_suspended", False):
+            return
+        self._ui_suspended = want
+        if not want and getattr(self, "_downloads_dirty", False) and getattr(self, "visible", True):
+            self._refresh()
+
     def _refresh(self, *, update: bool = True) -> None:
-        if not getattr(self, "visible", True):
+        if not getattr(self, "visible", True) or getattr(self, "_ui_suspended", False):
             self._downloads_dirty = True
             return
         self._downloads_dirty = False

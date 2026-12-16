@@ -83,11 +83,14 @@ from ui.player.player_media_session import MediaSessionController
 from ui.player.player_mpris import MprisController
 
 _TICKER_INTERVAL_S = 0.25
+_TICKER_IDLE_INTERVAL_S = 1.0
+_PROGRESS_MIN_DELTA_PX = 0.75
 _CAVA_INTERVAL_S = 1.0 / 12.0
 _POSITION_BACKSTEP_MS = 1500
 _DEFAULT_TRACK_WIDTH = 240.0
 _MAX_PERSISTED_QUEUE = 2000
 _SPECTRUM_CACHE_MAX = 12
+_AMBIENT_CACHE_MAX = 64
 _STREAM_PREFETCH_AHEAD = 2
 _STREAM_PREFETCH_DELAY_S = 0.35
 _POS_LOG_ENV = "MELOMANIAC_AUDIO_POS_LOG"
@@ -178,6 +181,11 @@ class PlayerBar(ft.Container):
         self._last_notified_pos: tuple[int, int] = (-1, -1)
         self._lyrics_cache: dict[tuple, object] = {}
         self._now_playing_scene = None
+        self._window_focused: bool = True
+        self._ui_suspended: bool = False
+        self._last_rendered_pos_txt: str = ""
+        self._last_rendered_dur_txt: str = ""
+        self._last_rendered_fill_w: float = -1.0
         self._dbus_mpris = dbus_mpris
         self._mpris = MprisController(self)
         self._media_session = MediaSessionController(self)
@@ -587,29 +595,50 @@ class PlayerBar(ft.Container):
             self._sync_ui()
             self._notify_listeners()
 
+    def _title_marquee_can_run(self) -> bool:
+        if (
+            self._disposed
+            or not getattr(self, "_window_focused", True)
+            or self._is_scene_covering_bar()
+            or getattr(getattr(self, "queue", None), "current", None) is None
+        ):
+            return False
+        if bool(getattr(settings_store, "get_reduce_motion", lambda: False)()):
+            return False
+        return True
+
+    def _stop_title_marquee(self) -> None:
+        self._title_marquee_seq = getattr(self, "_title_marquee_seq", 0) + 1
+        task = getattr(self, "_title_marquee_task", None)
+        if task is not None and not task.done():
+            task.cancel()
+        self._title_marquee_task = None
+
+    def _sync_title_marquee(self) -> None:
+        if self._title_marquee_can_run():
+            if self._title_marquee_task is None or self._title_marquee_task.done():
+                self._restart_title_marquee()
+        else:
+            self._stop_title_marquee()
+
     def _restart_title_marquee(self) -> None:
         """Recorre el título cuando no cabe, sin exigir scroll manual.
 
         ``scroll_to(offset=-1)`` no hace nada si el texto cabe, así que el
         recorrido solo se ve en nombres largos.
         """
-        self._title_marquee_seq += 1
-        task = self._title_marquee_task
-        if task is not None and not task.done():
-            task.cancel()
-        self._title_marquee_task = None
-        if self._disposed:
-            return
-        from services import settings_store
-
-        if bool(getattr(settings_store, "get_reduce_motion", lambda: False)()):
+        self._stop_title_marquee()
+        if not self._title_marquee_can_run():
             return
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
             schedule = getattr(self._page_ref, "run_task", None)
             if callable(schedule):
-                schedule(self._run_title_marquee, self._title_marquee_seq)
+                try:
+                    self._title_marquee_task = schedule(self._run_title_marquee, self._title_marquee_seq)
+                except Exception:
+                    self._title_marquee_task = None
         else:
             self._title_marquee_task = self._track_task(
                 loop.create_task(self._run_title_marquee(self._title_marquee_seq))
@@ -621,7 +650,11 @@ class PlayerBar(ft.Container):
             return
         try:
             await asyncio.sleep(PLAYER_TITLE_MARQUEE_PARK_MS / 1000.0)
-            while not self._disposed and seq == self._title_marquee_seq:
+            while (
+                not self._disposed
+                and seq == self._title_marquee_seq
+                and self._title_marquee_can_run()
+            ):
                 await row.scroll_to(
                     offset=-1,
                     duration=PLAYER_TITLE_MARQUEE_SLIDE_MS,
@@ -630,7 +663,11 @@ class PlayerBar(ft.Container):
                 await asyncio.sleep(
                     (PLAYER_TITLE_MARQUEE_SLIDE_MS + PLAYER_TITLE_MARQUEE_HOLD_MS) / 1000.0
                 )
-                if self._disposed or seq != self._title_marquee_seq:
+                if (
+                    self._disposed
+                    or seq != self._title_marquee_seq
+                    or not self._title_marquee_can_run()
+                ):
                     return
                 await row.scroll_to(
                     offset=0,
@@ -2489,12 +2526,57 @@ class PlayerBar(ft.Container):
         self._ticker_task = None
         self._stop_cava()
 
+    def _is_scene_covering_bar(self) -> bool:
+        scene = self._now_playing_scene
+        return bool(scene is not None and getattr(scene, "is_open", False))
+
+    def set_window_focused(self, focused: bool) -> None:
+        want = bool(focused)
+        if want == self._window_focused:
+            return
+        self._window_focused = want
+        self._sync_bar_motion(refresh_progress=want)
+
+    def set_ui_suspended(self, suspended: bool) -> None:
+        want = bool(suspended)
+        if want == getattr(self, "_ui_suspended", False):
+            return
+        self._ui_suspended = want
+        self._sync_bar_motion(refresh_progress=not want)
+        if not want and not self._scrubbing and self._is_scene_covering_bar():
+            self._last_notified_pos = (-1, -1)
+            self._notify_position_listeners(self._position_ms, self._duration_ms)
+
+    def _sync_bar_motion(self, *, refresh_progress: bool = False) -> None:
+        disc = getattr(self, "_disc_peek", None)
+        if disc is not None:
+            reduce_motion = bool(getattr(settings_store, "get_reduce_motion", lambda: False)())
+            want_disc = (
+                self.is_playing
+                and not self._disposed
+                and self._window_focused
+                and not self._is_scene_covering_bar()
+                and not reduce_motion
+            )
+            ensure_fn = getattr(disc, "ensure_spinning", None)
+            if callable(ensure_fn):
+                ensure_fn(want_disc)
+            else:
+                disc.set_spinning(want_disc)
+        self._sync_cava_state()
+        self._sync_title_marquee()
+        if refresh_progress and not self._scrubbing and not self._is_scene_covering_bar():
+            self._last_rendered_fill_w = -1.0
+            self._update_progress_visual(self._position_ms)
+
     def _cava_can_animate(self) -> bool:
         from ui.mobile import is_android, is_compact
 
         if is_android(self._page_ref) or is_compact(self._page_ref):
             return False
         if self._disposed or self._audio_state != fta.AudioState.PLAYING:
+            return False
+        if not self._window_focused or self._is_scene_covering_bar():
             return False
         if bool(getattr(settings_store, "get_reduce_motion", lambda: False)()):
             return False
@@ -2586,7 +2668,10 @@ class PlayerBar(ft.Container):
                         )
                         viz.step(self._cava_phase, playing=True, targets=targets)
                         try:
-                            viz.update()
+                            if hasattr(viz, "update_canvas"):
+                                viz.update_canvas()
+                            else:
+                                viz.update()
                         except Exception:
                             pass
                 frame_at = max(frame_at + _CAVA_INTERVAL_S, loop.time())
@@ -2596,10 +2681,35 @@ class PlayerBar(ft.Container):
         finally:
             self._cava_task = None
 
+    def _needs_fast_ticker(self) -> bool:
+        """Usa 250 ms solo cuando hace falta precisión sub-segundo; si no, 1 s."""
+        if self._ab_a_ms is not None and self._ab_b_ms is not None:
+            return True
+        if not getattr(self, "_ui_suspended", False):
+            if self._cava_can_animate():
+                return True
+            for cb in list(self._pos_listeners):
+                owner = getattr(cb, "__self__", None)
+                if getattr(owner, "actively_visible", False) and getattr(owner, "_synced", False):
+                    return True
+        fade_s = int(getattr(settings_store, "get_fade_seconds", lambda: 0)() or 0)
+        if (
+            fade_s > 0
+            and not self._crossfade_triggered
+            and (
+                self._position_ms == 0
+                or self._duration_ms <= 0
+                or self._position_ms >= self._duration_ms - (fade_s * 1000 + 2500)
+            )
+        ):
+            return True
+        return False
+
     async def _ticker_loop(self) -> None:
         try:
             while not self._disposed and self._audio_state == fta.AudioState.PLAYING:
-                await asyncio.sleep(_TICKER_INTERVAL_S)
+                interval = _TICKER_INTERVAL_S if self._needs_fast_ticker() else _TICKER_IDLE_INTERVAL_S
+                await asyncio.sleep(interval)
                 if self._disposed or self._audio_state != fta.AudioState.PLAYING:
                     break
                 audio = self.audio
@@ -2670,19 +2780,49 @@ class PlayerBar(ft.Container):
     # ── sincronización visual ──────────────────────────────────────────
 
     def _update_progress_visual(self, pos_ms: int) -> None:
+        if getattr(self, "_ui_suspended", False):
+            return
         dur = self._duration_ms
+        if self._is_scene_covering_bar():
+            self._notify_position_listeners(pos_ms, dur)
+            return
         frac = max(0.0, min(1.0, pos_ms / dur)) if dur > 0 else 0.0
-        self._progress_fill.width = frac * self._track_width
-        self._time_pos_txt.value = _fmt_ms(pos_ms)
-        self._time_dur_txt.value = f"−{_fmt_ms(max(0, dur - pos_ms))}" if dur > 0 else "0:00"
+        new_w = frac * self._track_width
+        pos_s = _fmt_ms(pos_ms)
+        dur_s = f"−{_fmt_ms(max(0, dur - pos_ms))}" if dur > 0 else "0:00"
+        fill_changed = (
+            self._scrubbing
+            or pos_ms == 0
+            or self._last_rendered_fill_w < 0.0
+            or abs(new_w - self._last_rendered_fill_w) >= _PROGRESS_MIN_DELTA_PX
+        )
+        pos_changed = pos_s != self._last_rendered_pos_txt
+        dur_changed = dur_s != self._last_rendered_dur_txt
+        if fill_changed:
+            self._progress_fill.width = new_w
+            self._last_rendered_fill_w = new_w
+        if pos_changed:
+            self._time_pos_txt.value = pos_s
+            self._last_rendered_pos_txt = pos_s
+        if dur_changed:
+            self._time_dur_txt.value = dur_s
+            self._last_rendered_dur_txt = dur_s
         disc = getattr(self, "_disc_peek", None)
         if disc is not None and hasattr(disc, "ensure_spinning"):
             reduce_motion = bool(getattr(settings_store, "get_reduce_motion", lambda: False)())
-            disc.ensure_spinning(self.is_playing and not self._disposed and not reduce_motion)
+            disc.ensure_spinning(
+                self.is_playing
+                and not self._disposed
+                and self._window_focused
+                and not reduce_motion
+            )
         try:
-            self._progress_fill.update()
-            self._time_pos_txt.update()
-            self._time_dur_txt.update()
+            if fill_changed:
+                self._progress_fill.update()
+            if pos_changed:
+                self._time_pos_txt.update()
+            if dur_changed:
+                self._time_dur_txt.update()
         except Exception:
             pass
         self._notify_position_listeners(pos_ms, dur)
@@ -2800,6 +2940,8 @@ class PlayerBar(ft.Container):
             pair = await asyncio.to_thread(_worker)
             if gen != self._ambient_gen or self._disposed:
                 return
+            if len(self._ambient_cache) >= _AMBIENT_CACHE_MAX:
+                self._ambient_cache.pop(next(iter(self._ambient_cache)), None)
             self._ambient_cache[img_url] = pair
             self._ambient_loaded_url = img_url
             self._apply_bar_ambient(
@@ -2836,6 +2978,8 @@ class PlayerBar(ft.Container):
             if title != self._marquee_title:
                 self._marquee_title = title
                 self._restart_title_marquee()
+            else:
+                self._sync_title_marquee()
             self._artist_txt.value = artist
             self._artist_txt.font_family = font_family_for(artist)
             sync_explicit_badge(self._explicit_badge)
@@ -2985,7 +3129,13 @@ class PlayerBar(ft.Container):
         disc = getattr(self, "_disc_peek", None)
         if disc is not None:
             reduce_motion = bool(getattr(settings_store, "get_reduce_motion", lambda: False)())
-            disc.set_spinning(playing and not self._disposed and not reduce_motion)
+            disc.set_spinning(
+                playing
+                and not self._disposed
+                and self._window_focused
+                and not self._is_scene_covering_bar()
+                and not reduce_motion
+            )
         if not self._scrubbing:
             self._update_progress_visual(self._position_ms)
 

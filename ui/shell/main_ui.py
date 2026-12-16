@@ -764,12 +764,11 @@ class PlaylistManagerUI:
         self._panel_inicio = home
         if len(panels) > HOME_MODULE_IDX:
             panels[HOME_MODULE_IDX] = home
-            if len(stack.controls) > HOME_MODULE_IDX:
-                stack.controls[HOME_MODULE_IDX] = home
         else:
             panels.append(home)
-            if home not in stack.controls:
-                stack.controls.append(home)
+        if getattr(self, "_current_module", 0) == HOME_MODULE_IDX:
+            home.visible = True
+            stack.controls = [home]
         self._mount_search_view()
         if (
             self.on_show_welcome is not None
@@ -824,21 +823,25 @@ class PlaylistManagerUI:
             pb._on_view_album = self._navigate_to_album
         if len(panels) > SEARCH_MODULE_IDX:
             panels[SEARCH_MODULE_IDX] = search
-            if len(stack.controls) > SEARCH_MODULE_IDX:
-                stack.controls[SEARCH_MODULE_IDX] = search
         else:
             panels.append(search)
-            if search not in stack.controls:
-                stack.controls.append(search)
-        if entity_view not in stack.controls:
-            stack.controls.append(entity_view)
+        if getattr(self, "_current_module", 0) == SEARCH_MODULE_IDX:
+            search.visible = True
+            stack.controls = [search]
 
     def _close_entity_overlay(self) -> None:
         ev = getattr(self, "_entity_view", None)
+        stack = getattr(self, "_module_stack", None)
+        changed = False
         if ev is not None and ev.visible:
             ev.visible = False
-            if not safe_update(ev):
-                safe_update(getattr(self, "_module_stack", None) or ev)
+            changed = True
+        if stack is not None and ev is not None and ev in stack.controls:
+            stack.controls.remove(ev)
+            changed = True
+        if changed:
+            if not safe_update(stack):
+                safe_update(ev)
 
     def _open_entity_target(self) -> Any:
         """Devuelve la vista destino sin mover el rail: Buscar si ya estás ahí, o el overlay contextual."""
@@ -847,10 +850,15 @@ class PlaylistManagerUI:
             return getattr(self, "_panel_buscar", None)
         ev = getattr(self, "_entity_view", None)
         if ev is not None:
-            if not ev.visible:
+            stack = getattr(self, "_module_stack", None)
+            mounted_now = False
+            if stack is not None and ev not in stack.controls:
+                stack.controls.append(ev)
+                mounted_now = True
+            if not ev.visible or mounted_now:
                 ev.visible = True
-                if not safe_update(ev):
-                    safe_update(getattr(self, "_module_stack", None) or ev)
+                if not safe_update(stack):
+                    safe_update(ev)
             return ev
         return getattr(self, "_panel_buscar", None)
 
@@ -1257,11 +1265,23 @@ class PlaylistManagerUI:
         self._render_scheduled = False
         self._on_state_changed()
 
+    def set_ui_suspended(self, suspended: bool) -> None:
+        """Pausa el dibujado UI al minimizar/ocultar sin detener audio, transferencias ni descargas."""
+        want = bool(suspended)
+        if want == getattr(self, "_ui_suspended", False):
+            return
+        self._ui_suspended = want
+        pb = getattr(self, "player_bar", None)
+        if pb is not None and hasattr(pb, "set_ui_suspended"):
+            pb.set_ui_suspended(want)
+        dl = getattr(self, "_panel_descargas", None)
+        if dl is not None and hasattr(dl, "set_ui_suspended"):
+            dl.set_ui_suspended(want)
+        if not want and getattr(self, "_gestion_dirty", False) and getattr(self, "_current_module", 0) == 0:
+            self._on_state_changed()
+
     def _on_state_changed(self) -> None:
         s = self.state
-        refresh_badge = getattr(self, "_refresh_rail_downloads_badge", None)
-        if callable(refresh_badge):
-            refresh_badge(update=True)
         cur_dl_state = getattr(s, "download_state", TransferState.IDLE)
         prev_dl_state = getattr(self, "_last_download_state", TransferState.IDLE)
         if cur_dl_state != prev_dl_state:
@@ -1273,6 +1293,12 @@ class PlaylistManagerUI:
                 lib_state = getattr(self, "library_state", None)
                 if lib_state is not None and hasattr(lib_state, "notify"):
                     lib_state.notify()
+        if getattr(self, "_ui_suspended", False):
+            self._gestion_dirty = True
+            return
+        refresh_badge = getattr(self, "_refresh_rail_downloads_badge", None)
+        if callable(refresh_badge):
+            refresh_badge(update=True)
         if getattr(self, "_mobile_manage", None) is not None:
             try:
                 self._mobile_manage.sync_from_state()

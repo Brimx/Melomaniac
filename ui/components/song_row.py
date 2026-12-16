@@ -91,11 +91,12 @@ def _thumb_content_for(
         # Subir resolución solo donde se nota: en filas de 40–55 px el bitmap
         # original alcanza y pedir 1000 px multiplicaría el tráfico de la lista.
         if not box or box >= _DISK_CACHE_MIN_BOX:
-            src = upscale_cover_url(img_url)
+            target_px = 360 if (box and box <= 200) else 1000
+            src: str | bytes = upscale_cover_url(img_url, px=target_px)
         else:
             src = img_url
-        if box and box >= _DISK_CACHE_MIN_BOX and src.startswith(("http://", "https://")):
-            cached = cover_cache.cached_data_uri(src)
+        if box and box >= _DISK_CACHE_MIN_BOX and isinstance(src, str) and src.startswith(("http://", "https://")):
+            cached = cover_cache.cached_bytes(src)
             if cached:
                 src = cached
             else:

@@ -21,15 +21,40 @@ from typing import Optional
 from services import cover_cache
 
 _MAX_CONCURRENCY = 4
+_DONE_MAX = 512
 
 _queue: Optional["asyncio.Queue[str]"] = None
 _loop: Optional[asyncio.AbstractEventLoop] = None
 _pending: set[str] = set()
-_done: set[str] = set()
+_done: dict[str, None] = {}
 _drain_task: Optional[asyncio.Task] = None
 _in_flight_tasks: set[asyncio.Task] = set()
 _started = False
 _lock = threading.Lock()
+
+
+def _mark_done(url: str) -> None:
+    if len(_done) >= _DONE_MAX:
+        _done.pop(next(iter(_done)), None)
+    _done[url] = None
+
+
+def stop() -> None:
+    """Detiene el worker y cancela descargas en vuelo (llamado en ``hard_cleanup``)."""
+    global _queue, _loop, _drain_task, _started
+    with _lock:
+        drain = _drain_task
+        _drain_task = None
+        _started = False
+        _queue = None
+        _loop = None
+    if drain is not None and not drain.done():
+        drain.cancel()
+    for t in list(_in_flight_tasks):
+        if not t.done():
+            t.cancel()
+    _in_flight_tasks.clear()
+    _pending.clear()
 
 
 def _ensure_worker() -> None:
@@ -57,7 +82,7 @@ def request(url: str) -> None:
     if url in _done or url in _pending:
         return
     if cover_cache.cached_path_for_url(url) is not None:
-        _done.add(url)
+        _mark_done(url)
         return
     _ensure_worker()
     q, loop = _queue, _loop
@@ -85,10 +110,13 @@ async def _drain() -> None:
             finally:
                 _pending.discard(url)
                 if ok:
-                    _done.add(url)
+                    _mark_done(url)
 
-    while True:
-        url = await _queue.get()
-        t = asyncio.create_task(_one(url))
-        _in_flight_tasks.add(t)
-        t.add_done_callback(_in_flight_tasks.discard)
+    try:
+        while True:
+            url = await _queue.get()
+            t = asyncio.create_task(_one(url))
+            _in_flight_tasks.add(t)
+            t.add_done_callback(_in_flight_tasks.discard)
+    except asyncio.CancelledError:
+        return

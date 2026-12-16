@@ -410,6 +410,7 @@ class LyricsPane(ft.Container):
             self._ui_loop = None
         if hasattr(settings_store, "subscribe"):
             settings_store.subscribe(self._on_lyrics_settings_changed)
+        self._isolated = True
         self._render_state("empty")
 
     @property
@@ -465,6 +466,20 @@ class LyricsPane(ft.Container):
                 self._defer_publish = False
         else:
             self._scroll_request = None
+
+    def release_controls(self) -> None:
+        """Libera los controles de versos de Flutter al cerrar el panel (conserva ``_lyrics_cache``)."""
+        self._scroll_request = None
+        if not self._scroll_col.controls and not self._line_controls:
+            return
+        self._scroll_col.controls = []
+        self._scroll_col.visible = False
+        self._line_controls = []
+        self._line_times = []
+        self._active_idx = -1
+        self._loaded_key = None
+        self._status = "empty"
+        safe_update(self._scroll_col)
 
     @staticmethod
     def _track_key(cur: PlayableTrack | None) -> tuple | None:
@@ -605,6 +620,8 @@ class LyricsPane(ft.Container):
             if gen != self._fetch_gen:
                 return
             if res is not None and not getattr(res, "error", ""):
+                if len(self._cache) >= 64:
+                    self._cache.pop(next(iter(self._cache)), None)
                 self._cache[key] = res
             if not self._actively_visible:
                 self._loaded_key = None
@@ -916,32 +933,30 @@ class LyricsPane(ft.Container):
                 font_family=font_family_for(text),
             )
             tr_str = translations[idx] if translations and idx < len(translations) else ""
+            tr_txt: ft.Text | None = None
             if tr_str:
+                tr_txt = app_text(
+                    tr_str,
+                    size=tr_size,
+                    color=ft.Colors.with_opacity(0.35 * 0.82, TEXT_MUTED),
+                    font_family=font_family_for(tr_str),
+                )
                 row_body: ft.Control = ft.Column(
-                    controls=[
-                        txt,
-                        app_text(
-                            tr_str,
-                            size=tr_size,
-                            color=TEXT_MUTED,
-                            font_family=font_family_for(tr_str),
-                            opacity=0.82,
-                        ),
-                    ],
+                    controls=[txt, tr_txt],
                     spacing=2,
                     tight=True,
                 )
             else:
                 row_body = txt
+            # Atenuación directa en color (0 saveLayer en Flutter; evita 40-80 AnimatedOpacity)
             row = ft.Container(
                 key=ft.ScrollKey(f"{self._row_key_prefix}_{idx}"),
-                opacity=0.35,
-                animate_opacity=None if reduce else ft.Animation(MOTION_PANEL_MS, ft.AnimationCurve.EASE_OUT),
                 padding=ft.Padding.symmetric(horizontal=6, vertical=4 if self._large else 2),
                 border_radius=RADIUS_SHARP,
                 ink=callable(seek_fn),
                 on_click=(lambda _e, ms=time_ms: seek_fn(ms)) if callable(seek_fn) else None,
                 content=row_body,
+                data=tr_txt,
             )
             self._line_times.append(time_ms)
             self._line_controls.append((row, txt, text, time_ms))
@@ -1001,10 +1016,13 @@ class LyricsPane(ft.Container):
                     opacity, color = 0.38, TEXT_MUTED
                 else:
                     opacity, color = 0.24, TEXT_MUTED
-                if row.opacity == opacity and txt.color == color and not new_rows:
+                styled_color = color if opacity >= 1.0 else ft.Colors.with_opacity(opacity, color)
+                if txt.color == styled_color and not new_rows:
                     continue
-                row.opacity = opacity
-                txt.color = color
+                txt.color = styled_color
+                tr_txt = row.data if isinstance(row.data, ft.Text) else None
+                if tr_txt is not None:
+                    tr_txt.color = ft.Colors.with_opacity(round(opacity * 0.82, 3), TEXT_MUTED)
                 # Solo cambia el peso tipográfico al entrar/salir de la activa.
                 if new_rows or i in (idx, previous):
                     txt.font_family = font_family_for(raw_text, "bold") if i == idx else font_family_for(raw_text)
@@ -1415,6 +1433,7 @@ class PlayerQueuePanel(ft.Container):
                 self._page_ref.run_task(self._hide_after_close, gen)
             except Exception:
                 self.visible = False
+                self._release_hidden_controls()
                 try:
                     self.update()
                 except Exception:
@@ -1541,11 +1560,21 @@ class PlayerQueuePanel(ft.Container):
             return
         self._apply_open_state()
 
+    def _release_hidden_controls(self) -> None:
+        """Vacía filas de cola y letra cuando el sidebar queda cerrado para liberar RAM en Flutter."""
+        self._letra_view.release_controls()
+        if self._list_view.controls:
+            self._list_view.controls = []
+        if self._history_list.controls:
+            self._history_list.controls = []
+        self._queue_dirty = True
+
     async def _hide_after_close(self, gen: int) -> None:
         await asyncio.sleep(MOTION_PANEL_MS / 1000)
         if gen != self._open_gen or self._is_open:
             return
         self.visible = False
+        self._release_hidden_controls()
         try:
             self.update()
         except Exception:
@@ -1681,11 +1710,9 @@ class PlayerQueuePanel(ft.Container):
     def refresh(self) -> None:
         if not self._is_open:
             self._queue_dirty = True
-            self._letra_view.refresh_track()
             return
         if self._active_tab != _TAB_COLA:
             self._queue_dirty = True
             self._letra_view.refresh_track()
             return
         self._refresh_queue_view(update=True)
-        self._letra_view.refresh_track()

@@ -176,6 +176,29 @@ class HomeView(ft.Container):
             favorites_store.unsubscribe(self._on_external_change)
         except Exception:
             pass
+        if self.app_state is not None and hasattr(self.app_state, "unsubscribe"):
+            try:
+                self.app_state.unsubscribe(self._on_external_change)
+            except Exception:
+                pass
+        if self._subscribed_lib is not None and hasattr(self._subscribed_lib, "unsubscribe"):
+            try:
+                self._subscribed_lib.unsubscribe(self._on_external_change)
+            except Exception:
+                pass
+            self._subscribed_lib = None
+        if self._subscribed_player is not None:
+            if hasattr(self._subscribed_player, "unsubscribe"):
+                try:
+                    self._subscribed_player.unsubscribe(self._on_player_change)
+                except Exception:
+                    pass
+            if hasattr(self._subscribed_player, "unsubscribe_position"):
+                try:
+                    self._subscribed_player.unsubscribe_position(self._on_player_position)
+                except Exception:
+                    pass
+            self._subscribed_player = None
 
     def set_library_state(self, library_state: Any) -> None:
         if library_state is self._subscribed_lib:

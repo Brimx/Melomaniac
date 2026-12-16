@@ -491,6 +491,11 @@ async def main(page: ft.Page) -> None:
                 cover_breaker.cancel()
             except Exception:  # pylint: disable=broad-exception-caught
                 pass
+            try:
+                from services import cover_warmer
+                cover_warmer.stop()
+            except Exception:  # pylint: disable=broad-exception-caught
+                pass
 
             # Liberar reproductor de audio nativo (flet-audio) y cerrar ventana antes de cancelar el socket Flet
             try:
@@ -607,11 +612,30 @@ async def main(page: ft.Page) -> None:
             tb = getattr(ui, "_title_bar", None)
             if tb is not None and ev_name in ("maximize", "unmaximize", "restore"):
                 tb.sync_maximized(ev_name == "maximize")
+            if ev_name in ("hide", "minimize") and hasattr(ui, "set_ui_suspended"):
+                ui.set_ui_suspended(True)
+            elif ev_name in ("focus", "show", "restore") and hasattr(ui, "set_ui_suspended"):
+                ui.set_ui_suspended(False)
+            player = getattr(ui, "player_bar", None)
+            if player is not None and hasattr(player, "set_window_focused"):
+                if ev_name in ("blur", "hide", "minimize"):
+                    player.set_window_focused(False)
+                elif ev_name in ("focus", "show", "restore"):
+                    player.set_window_focused(True)
 
         async def _on_lifecycle(event: ft.AppLifecycleStateChangeEvent) -> None:
             if background_jobs is not None:
                 background_jobs.changed()
-            if event.state in (ft.AppLifecycleState.RESUME, ft.AppLifecycleState.SHOW):
+            if event.state in (
+                ft.AppLifecycleState.PAUSE,
+                ft.AppLifecycleState.HIDE,
+                ft.AppLifecycleState.INACTIVE,
+            ):
+                if hasattr(ui, "set_ui_suspended"):
+                    ui.set_ui_suspended(True)
+            elif event.state in (ft.AppLifecycleState.RESUME, ft.AppLifecycleState.SHOW):
+                if hasattr(ui, "set_ui_suspended"):
+                    ui.set_ui_suspended(False)
                 player = getattr(ui, "player_bar", None)
                 if player is not None:
                     player.reconcile_media_session()

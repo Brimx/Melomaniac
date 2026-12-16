@@ -164,7 +164,7 @@ class SearchView(ft.Container):
             visible=False,
         )
 
-        self._results_lv = ft.ListView(expand=True, spacing=0)
+        self._results_lv = ft.ListView(expand=True, spacing=0, cache_extent=384)
         self._empty_box = ft.Container(
             expand=True,
             alignment=ft.Alignment.CENTER_LEFT,

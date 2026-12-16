@@ -73,7 +73,7 @@ _HOUSE_GLYPH = getattr(PIcons, "HOUSE", "\ue2c2")
 def _seigaiha_image() -> ft.DecorationImage | None:
     from ui.components.widgets import seigaiha_decoration
 
-    return seigaiha_decoration(opacity=1.0)
+    return seigaiha_decoration(opacity=0.14)
 
 
 @lru_cache(maxsize=2)
@@ -208,12 +208,15 @@ def build_nav_rail(ui) -> None:
             )
             for i, panel in enumerate(ui._module_panels):
                 panel.visible = (i == idx)
+            stack = getattr(ui, "_module_stack", None)
+            if stack is not None and curr_panel is not None:
+                stack.controls = [curr_panel]
             ui._refresh_rail_selection()
             mobile_shell = getattr(ui, "_mobile_shell", None)
             if mobile_shell is not None and hasattr(mobile_shell, "sync_module"):
                 mobile_shell.sync_module(idx)
             # Publica el cambio visual de pestaña antes de refrescar contenido diferido.
-            safe_update(prev_panel)
+            safe_update(stack if stack is not None else prev_panel)
             safe_update(ui._nav_rail)
             if curr_panel is not None and hasattr(curr_panel, "refresh"):
                 try:

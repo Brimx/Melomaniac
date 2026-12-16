@@ -134,6 +134,7 @@ class VinylDisc(ft.Stack):
             bottom=bottom,
             controls=[static_canvas, self._rotator],
         )
+        self._isolated = True
 
     @staticmethod
     def _build_static_shapes(center: float, size: int, compact: bool) -> list[cv.Shape]:
@@ -552,7 +553,7 @@ _VIZ_MAX_BARS = 40
 
 
 class BarCavaVisualizer(ft.Container):
-    """Visualizador ligero tipo CAVA sobre un único ``ft.canvas.Canvas``."""
+    """Visualizador ligero tipo CAVA sobre un único ``ft.canvas.Canvas`` con 2 ``Path`` en GPU."""
 
     def __init__(self, *, mirror: bool = False) -> None:
         self._mirror = mirror
@@ -561,6 +562,24 @@ class BarCavaVisualizer(ft.Container):
         self._levels: list[float] = []
         self._colors: tuple[str, str] = (ACCENT, ACCENT_DIM)
         self._active: bool = False
+        self._last_paint_sig: tuple[bool, str, str] | None = None
+        self._bar_tops: list[cv.Path.LineTo] = []
+        self._primary_path = cv.Path(
+            elements=[],
+            paint=ft.Paint(
+                stroke_width=_VIZ_BAR_W,
+                style=ft.PaintingStyle.STROKE,
+                stroke_cap=ft.StrokeCap.BUTT,
+            ),
+        )
+        self._secondary_path = cv.Path(
+            elements=[],
+            paint=ft.Paint(
+                stroke_width=_VIZ_BAR_W,
+                style=ft.PaintingStyle.STROKE,
+                stroke_cap=ft.StrokeCap.BUTT,
+            ),
+        )
         self._canvas = cv.Canvas(
             shapes=[],
             height=_VIZ_HEIGHT,
@@ -575,6 +594,10 @@ class BarCavaVisualizer(ft.Container):
             ignore_interactions=True,
         )
 
+    def update_canvas(self) -> None:
+        """Actualiza solo el ``Canvas`` interno sin recorrer el contenedor padre."""
+        safe_update(self._canvas)
+
     def set_width(self, width: float) -> bool:
         """Actualiza visibilidad y número de barras según ancho disponible."""
         w = max(0.0, float(width))
@@ -585,6 +608,9 @@ class BarCavaVisualizer(ft.Container):
         if not show:
             self._bar_count = 0
             self._levels = []
+            self._bar_tops = []
+            self._primary_path.elements = []
+            self._secondary_path.elements = []
             self._canvas.shapes = []
             return changed
         step = _VIZ_BAR_W + _VIZ_GAP
@@ -593,7 +619,9 @@ class BarCavaVisualizer(ft.Container):
             self._bar_count = count
             self._levels = [0.08] * count
         if changed:
-            self._rebuild_shapes()
+            self._rebuild_geometry()
+            self._sync_paints()
+            self._update_heights()
         return changed
 
     def set_palette(self, pair: tuple[str, str] | None) -> None:
@@ -602,7 +630,7 @@ class BarCavaVisualizer(ft.Container):
         else:
             self._colors = (ACCENT, ACCENT_DIM)
         if self.visible and self._bar_count > 0:
-            self._rebuild_shapes()
+            self._sync_paints()
 
     def set_resting(self, *, active: bool = False) -> None:
         """Coloca las barras en reposo (0 fps) al pausar o detener."""
@@ -610,7 +638,8 @@ class BarCavaVisualizer(ft.Container):
         if not self.visible or self._bar_count <= 0:
             return
         self._levels = [0.10 if active else 0.06] * self._bar_count
-        self._rebuild_shapes()
+        self._sync_paints()
+        self._update_heights()
 
     def step(
         self,
@@ -646,38 +675,62 @@ class BarCavaVisualizer(ft.Container):
             # Ataque rápido, gravedad más lenta al caer (sensación CAVA)
             alpha = 0.58 if target > prev else 0.26
             self._levels[i] = prev + (target - prev) * alpha
-        self._rebuild_shapes()
+        self._sync_paints()
+        self._update_heights()
 
-    def _rebuild_shapes(self) -> None:
+    def _sync_paints(self) -> None:
+        c1, c2 = self._colors
+        sig = (self._active, c1, c2)
+        if sig == self._last_paint_sig:
+            return
+        self._last_paint_sig = sig
+        base_alpha = 0.62 if self._active else 0.24
+        self._primary_path.paint.color = ft.Colors.with_opacity(base_alpha, c1)
+        self._secondary_path.paint.color = ft.Colors.with_opacity(base_alpha, c2)
+
+    def _rebuild_geometry(self) -> None:
         n = self._bar_count
         if n <= 0 or self._avail_w <= 0:
+            self._bar_tops = []
+            self._primary_path.elements = []
+            self._secondary_path.elements = []
             self._canvas.shapes = []
             return
         step = _VIZ_BAR_W + _VIZ_GAP
         total_w = n * _VIZ_BAR_W + (n - 1) * _VIZ_GAP
-        x0 = max(0.0, (self._avail_w - total_w) / 2.0)
-        c1, c2 = self._colors
-        base_alpha = 0.62 if self._active else 0.24
-        shapes = self._canvas.shapes
-        if len(shapes) != n:
-            shapes = [
-                cv.Rect(
-                    x=0,
-                    y=0,
-                    width=_VIZ_BAR_W,
-                    border_radius=RADIUS_NONE,
-                    paint=ft.Paint(style=ft.PaintingStyle.FILL),
-                )
-                for _ in range(n)
-            ]
-            self._canvas.shapes = shapes
-        for i, (shape, lvl) in enumerate(zip(shapes, self._levels)):
-            h = max(3.0, lvl * (_VIZ_HEIGHT - 4.0))
+        x0 = max(0.0, (self._avail_w - total_w) / 2.0) + (_VIZ_BAR_W / 2.0)
+        prim_elems: list[cv.Path.PathElement] = []
+        sec_elems: list[cv.Path.PathElement] = []
+        tops: list[cv.Path.LineTo] = []
+        for i in range(n):
+            cx = round(x0 + i * step, 1)
+            move = cv.Path.MoveTo(cx, _VIZ_HEIGHT)
+            line = cv.Path.LineTo(cx, _VIZ_HEIGHT - 3.0)
+            tops.append(line)
             use_primary = (i % 2 == 0) if not self._mirror else (i % 2 == 1)
-            shape.x = x0 + i * step
-            shape.y = _VIZ_HEIGHT - h
-            shape.height = h
-            shape.paint.color = ft.Colors.with_opacity(base_alpha, c1 if use_primary else c2)
+            if use_primary:
+                prim_elems.append(move)
+                prim_elems.append(line)
+            else:
+                sec_elems.append(move)
+                sec_elems.append(line)
+        self._bar_tops = tops
+        self._primary_path.elements = prim_elems
+        self._secondary_path.elements = sec_elems
+        self._canvas.shapes = [self._primary_path, self._secondary_path]
+
+    def _update_heights(self) -> None:
+        if len(self._bar_tops) != self._bar_count:
+            self._rebuild_geometry()
+        max_h = _VIZ_HEIGHT - 4.0
+        for top_el, lvl in zip(self._bar_tops, self._levels):
+            h = max(3.0, lvl * max_h)
+            top_el.y = round(_VIZ_HEIGHT - h, 1)
+
+    def _rebuild_shapes(self) -> None:
+        self._rebuild_geometry()
+        self._sync_paints()
+        self._update_heights()
 
 
 def _build_transport_and_progress_section(bar, *, default_track_width: float = 240.0) -> None:

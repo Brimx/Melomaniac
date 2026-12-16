@@ -30,9 +30,11 @@ _LOCK = threading.RLock()
 # cada miniatura y releer el JSON completo en cada fila es O(n) por fila.
 _INDEX_MEMO: tuple[Path, int, int, dict] | None = None
 
-# Data URIs ya construidos, por archivo+mtime: evita releer y recodificar en
-# cada repintado de una miniatura grande.
+# Data URIs / bytes ya cargados, por archivo+mtime: acotados con FIFO (64) para
+# evitar picos de RAM en Python y recodificación repetida.
+_MEMO_MAX = 64
 _DATA_URI_MEMO: dict[tuple[str, int, int], str] = {}
+_BYTES_MEMO: dict[tuple[str, int, int], bytes] = {}
 
 # Ext por MIME
 MIME_EXT = {
@@ -100,13 +102,39 @@ def _hash_url(url: str) -> str:
     return hashlib.sha1(url.encode("utf-8")).hexdigest()[:20]
 
 
+def cached_bytes(url: str) -> Optional[bytes]:
+    """Bytes crudos de la portada cacheada en disco, o ``None`` si no existe.
+
+    En Flet 1.x ``ft.Image.src`` acepta ``bytes`` por MessagePack binario,
+    evitando el +33 % de tamaño y el coste de codificar/decodificar base64.
+    """
+    path = cached_path_for_url(url)
+    if path is None or not path.is_file():
+        return None
+    try:
+        st = path.stat()
+        key = (str(path), st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+    hit = _BYTES_MEMO.get(key)
+    if hit is not None:
+        return hit
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return None
+    if len(_BYTES_MEMO) >= _MEMO_MAX:
+        _BYTES_MEMO.pop(next(iter(_BYTES_MEMO)), None)
+    _BYTES_MEMO[key] = raw
+    return raw
+
+
 def cached_data_uri(url: str) -> Optional[str]:
     """Data URI de la portada ya cacheada, o ``None`` si no está en disco.
 
     ``ft.Image`` acepta URL, asset, base64 o bytes, pero no rutas absolutas
-    (``flet/controls/core/image.py``), así que la portada en disco solo llega a
-    la UI como data URI. Se usa en miniaturas grandes y en la escena
-    Reproduciendo: leer de disco evita volver a pedir la imagen a la red.
+    (``flet/controls/core/image.py``). Mantenida para consumidores que exigen
+    string ``data:``; las miniaturas UI prefieren ``cached_bytes``.
     """
     path = cached_path_for_url(url)
     if path is None or not path.is_file():
@@ -125,8 +153,8 @@ def cached_data_uri(url: str) -> Optional[str]:
         return None
     mime = mimetypes.guess_type(path.name)[0] or "image/jpeg"
     uri = f"data:{mime};base64," + base64.b64encode(raw).decode("ascii")
-    if len(_DATA_URI_MEMO) >= 256:
-        _DATA_URI_MEMO.clear()
+    if len(_DATA_URI_MEMO) >= _MEMO_MAX:
+        _DATA_URI_MEMO.pop(next(iter(_DATA_URI_MEMO)), None)
     _DATA_URI_MEMO[key] = uri
     return uri
 

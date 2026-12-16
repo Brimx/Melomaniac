@@ -1548,7 +1548,7 @@ class LayoutController:
         for i, p in enumerate(ui._module_panels):
             p.visible = (i == 0)
         ui._module_stack = ft.Stack(
-            controls=list(ui._module_panels),
+            controls=[ui._module_panels[0]],
             expand=True,
             fit=ft.StackFit.EXPAND,
         )
@@ -1557,7 +1557,6 @@ class LayoutController:
 
         ui._bg_texture_layer = ft.Container(
             expand=True,
-            opacity=0.14,
             ignore_interactions=True,
         )
         apply_bg_texture(ui._bg_texture_layer)

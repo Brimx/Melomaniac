@@ -918,7 +918,15 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
 
     def _avatar_preview_content() -> ft.Control:
         if avatar_path:
-            return ft.Image(src=avatar_path, width=40, height=40, fit=ft.BoxFit.COVER)
+            return ft.Image(
+                src=avatar_path,
+                width=40,
+                height=40,
+                cache_width=80,
+                cache_height=80,
+                gapless_playback=True,
+                fit=ft.BoxFit.COVER,
+            )
         initial = (nick_val[:1] or "M").upper()
         return app_text(initial, size=16, color=ACCENT, font_family=FONT_HEADLINE_BOLD)
 

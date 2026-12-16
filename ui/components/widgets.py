@@ -1069,6 +1069,10 @@ def notify(
             return snack
         except Exception:
             pass
+    page.overlay[:] = [
+        c for c in page.overlay
+        if not (isinstance(c, ft.SnackBar) and not getattr(c, "open", False))
+    ]
     page.overlay.append(snack)
     snack.open = True
     page.update()

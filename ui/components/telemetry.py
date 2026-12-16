@@ -341,6 +341,11 @@ class TelemetryDrawer:
         self._overlay_panel.min_width = 0
         self._overlay_panel.width     = 0
         self._arrow.value             = PIcons.ARROW_RIGHT
+        if self._overlay_panel in self.page.overlay:
+            try:
+                self.page.overlay.remove(self._overlay_panel)
+            except ValueError:
+                pass
         self.page.update()
 
     def update_counters(self, detected: int, candidates: int, processed: int,

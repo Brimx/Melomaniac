@@ -147,6 +147,17 @@ class LibraryView(ft.Container):
             favorites_store.unsubscribe(self._on_fav_changed)
         except Exception:
             pass
+        unsub_lib = getattr(self.library_state, "unsubscribe", None)
+        if callable(unsub_lib):
+            try:
+                unsub_lib(self._invalidate_local)
+            except Exception:
+                pass
+        if self.app_state is not None and hasattr(self.app_state, "unsubscribe"):
+            try:
+                self.app_state.unsubscribe(self._on_app_state_changed)
+            except Exception:
+                pass
 
     def _build(self) -> None:
         from ui.mobile import is_compact
@@ -337,7 +348,7 @@ class LibraryView(ft.Container):
                 on_action=lambda _e: self._clear_filters(),
             ),
         )
-        self._loading_bar = ft.ProgressBar(visible=False, color=ACCENT, bgcolor=BG_SURFACE)
+        self._loading_bar = ft.ProgressBar(value=0, visible=False, color=ACCENT, bgcolor=BG_SURFACE)
 
         self._list_stack = ft.Column(
             controls=[self._grid, self._empty, self._filter_empty],
@@ -362,7 +373,8 @@ class LibraryView(ft.Container):
             expand=True,
         )
 
-        self.content = ft.Container(content=body, padding=ft.Padding.all(14 if compact else 16), expand=True)
+        self._root_body = ft.Container(content=body, padding=ft.Padding.all(14 if compact else 16), expand=True)
+        self.content = self._root_body
 
     def _platform_count(self, plat: str) -> int:
         if plat == HOME_TAB_KEY:
@@ -708,8 +720,23 @@ class LibraryView(ft.Container):
         safe_update(self)
 
     def _on_back_from_detail(self) -> None:
+        detail = self._detail
         self._detail = None
-        self._build()  # rebuild to restore grid state (simple)
+        if detail is not None:
+            detail._unmounted = True
+            stop_sk = getattr(detail, "_stop_skeleton_pulse", None)
+            if callable(stop_sk):
+                try:
+                    stop_sk()
+                except Exception:
+                    pass
+            batch = getattr(detail, "_batch_task", None)
+            if batch is not None and not batch.done():
+                batch.cancel()
+        if getattr(self, "_root_body", None) is not None:
+            self.content = self._root_body
+        else:
+            self._build()
         self._refresh()
 
     def _on_toggle_pin_playlist(self, summary) -> None:
@@ -1524,6 +1551,10 @@ class LibraryView(ft.Container):
         return self._local_kinds.get(summary.id, "")
 
     def _refresh(self, *, update: bool = True) -> None:
+        if self.visible is False:
+            self._lib_dirty = True
+            return
+        self._lib_dirty = False
         self._request_local_sections()
         if self._detail is not None:
             return
@@ -1561,9 +1592,11 @@ class LibraryView(ft.Container):
         state = snap.state
         # status
         if state == LibraryLoadState.LOADING:
+            self._loading_bar.value = None
             self._loading_bar.visible = True
             self._status_text.value = t("library.status.syncing")
         elif state == LibraryLoadState.STALE:
+            self._loading_bar.value = 0
             self._loading_bar.visible = False
             self._status_text.value = (
                 t("library.status.stale_error", error=snap.error[:80])
@@ -1571,13 +1604,16 @@ class LibraryView(ft.Container):
                 else t("library.status.stale")
             )
         elif state == LibraryLoadState.ERROR:
+            self._loading_bar.value = 0
             self._loading_bar.visible = False
             self._status_text.value = snap.error[:120] if snap.error else t("library.status.error")
         elif state == LibraryLoadState.READY:
+            self._loading_bar.value = 0
             self._loading_bar.visible = False
             count_txt = tn("library.status.playlists_one", "library.status.playlists_other", len(snap.items))
             self._status_text.value = f"{count_txt} · {snap.synced_at[:10] if snap.synced_at else ''}"
         else:
+            self._loading_bar.value = 0
             self._loading_bar.visible = False
             self._status_text.value = ""
         if getattr(self, "_status_row", None) is not None:
@@ -1667,6 +1703,7 @@ class LibraryView(ft.Container):
         self._rebuild_platform_selector()
         self._lib_bar.visible = False
         self._local_legend.visible = False
+        self._loading_bar.value = 0
         self._loading_bar.visible = False
         self._empty.visible = False
         self._filter_empty.visible = False
@@ -1834,6 +1871,7 @@ class LibraryView(ft.Container):
         self._import_manifest_btn.visible = False
         self._local_seg.visible = False
         self._local_legend.visible = False
+        self._loading_bar.value = 0
         self._loading_bar.visible = False
         if "today" in self._filter_chip_btns:
             self._filter_chip_btns["today"].visible = True
@@ -1926,6 +1964,7 @@ class LibraryView(ft.Container):
         self._local_legend.visible = self._local_tab == "playlists"
         if "today" in self._filter_chip_btns:
             self._filter_chip_btns["today"].visible = False
+        self._loading_bar.value = 0
         self._loading_bar.visible = False
 
         for k, btn in self._local_tab_btns.items():

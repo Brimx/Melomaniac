@@ -117,6 +117,9 @@ _RIGHT_COL_W = 680
 _BODY_PAD_X = 56
 _MINI_COVER_SIZE = 40
 _ASCII_OLED_COLOR = cap_oled_luminance((200, 200, 200))
+_SCENE_CACHE_MAX = 64
+_SCENE_PROGRESS_MIN_DELTA_PX = 0.75
+_SCENE_CAVA_INTERVAL_S = 1.0 / 10.0
 
 
 def _display_cover_src(img_url: str, audio_path: str = "") -> str:
@@ -181,6 +184,9 @@ class NowPlayingScene(ft.Container):
         )
         self._scrubbing = False
         self._scrub_ms = 0
+        self._last_rendered_pos_txt = ""
+        self._last_rendered_rem_txt = ""
+        self._last_rendered_fill_w = -1.0
         self._prev_win_handler: Any = None
         self._prev_key_handler: Any = None
         self._handlers_installed = False
@@ -188,7 +194,7 @@ class NowPlayingScene(ft.Container):
         _, init_tab = _load_queue_prefs()
         self._active_tab = init_tab if init_tab in _VALID_TABS else _TAB_LETRA
 
-        # ── Ambiente OLED Tier B (2 capas Stack estáticas + fade de opacidad) ──
+        # ── Ambiente OLED estático (0 saveLayer, 0 CPU/frame en Flutter) ──
         self._amb_a1 = ft.Container(expand=True)
         self._amb_a2 = ft.Container(expand=True)
         self._amb_b1 = ft.Container(expand=True)
@@ -196,14 +202,14 @@ class NowPlayingScene(ft.Container):
         self._amb_a = ft.Stack(
             expand=True,
             opacity=1.0,
-            animate_opacity=ft.Animation(MOTION_AMBIENT_MS, ft.AnimationCurve.EASE_IN_OUT),
-            on_animation_end=self._on_ambient_cycle_end,
+            animate_opacity=None,
             controls=[self._amb_a1, self._amb_a2],
         )
         self._amb_b = ft.Stack(
             expand=True,
+            visible=False,
             opacity=0.0,
-            animate_opacity=ft.Animation(MOTION_AMBIENT_MS, ft.AnimationCurve.EASE_IN_OUT),
+            animate_opacity=None,
             controls=[self._amb_b1, self._amb_b2],
         )
         self._amb_host = ft.Stack(
@@ -913,7 +919,6 @@ class NowPlayingScene(ft.Container):
             # el contenido entra con escala + desplazamiento corto (Tier A).
             offset=ft.Offset(0, 0),
             scale=ft.Scale(scale_x=1.0, scale_y=1.0),
-            animate_opacity=ft.Animation(MOTION_ENTER_MS, ft.AnimationCurve.EASE_OUT),
             animate_offset=ft.Animation(MOTION_PANEL_MS, ft.AnimationCurve.EASE_OUT),
             animate_scale=ft.Animation(MOTION_PANEL_MS, ft.AnimationCurve.EASE_OUT),
         )
@@ -1060,6 +1065,9 @@ class NowPlayingScene(ft.Container):
         gen = self._open_gen
         self._is_open = True
         self._window_focused = True
+        sync_bar = getattr(self.player_bar, "_sync_bar_motion", None)
+        if callable(sync_bar):
+            sync_bar()
         self._install_page_hooks()
         self._reload_motion_settings()
 
@@ -1075,7 +1083,6 @@ class NowPlayingScene(ft.Container):
         if reduce:
             self._reset_body_motion()
         else:
-            self._body.opacity = 0.0
             self._body.offset = ft.Offset(0, 0.05)
             self._body.scale = ft.Scale(scale_x=0.96, scale_y=0.96)
         self.refresh()
@@ -1130,20 +1137,18 @@ class NowPlayingScene(ft.Container):
             self._disc.refresh_spin()
 
     def _set_body_motion(self, duration_ms: int | None, *, opening: bool = True) -> None:
-        """Ajusta las animaciones del contenido (misma curva/duración para todo el cuerpo)."""
+        """Ajusta offset/scale del cuerpo (el fade único vive en ``self`` para evitar saveLayer anidados)."""
+        self._body.animate_opacity = None
         if duration_ms is None:
-            self._body.animate_opacity = None
             self._body.animate_offset = None
             self._body.animate_scale = None
             return
         curve = ft.AnimationCurve.EASE_OUT if opening else ft.AnimationCurve.EASE_IN_OUT
         anim = ft.Animation(duration_ms, curve)
-        self._body.animate_opacity = anim
         self._body.animate_offset = anim
         self._body.animate_scale = anim
 
     def _reset_body_motion(self) -> None:
-        self._body.opacity = 1.0
         self._body.offset = ft.Offset(0, 0)
         self._body.scale = ft.Scale(scale_x=1.0, scale_y=1.0)
 
@@ -1156,6 +1161,9 @@ class NowPlayingScene(ft.Container):
         self._stop_title_marquee()
         self._letra_view.set_active_visibility(False)
         self._sync_motion_state()
+        sync_bar = getattr(self.player_bar, "_sync_bar_motion", None)
+        if callable(sync_bar):
+            sync_bar(refresh_progress=True)
 
         reduce = bool(_read_setting("get_reduce_motion", "reduce_motion", False))
         self.animate_opacity = None if reduce else ft.Animation(
@@ -1164,13 +1172,11 @@ class NowPlayingScene(ft.Container):
         self._set_body_motion(None if reduce else MOTION_EXIT_MS, opening=False)
         self.opacity = 0.0
         if not reduce:
-            self._body.opacity = 0.0
             self._body.offset = ft.Offset(0, 0.03)
             self._body.scale = ft.Scale(scale_x=0.97, scale_y=0.97)
         self._safe_update()
         if reduce:
-            self.visible = False
-            self._safe_update()
+            self._detach_from_overlay()
             return
         run_task = getattr(self._page_ref, "run_task", None)
         if callable(run_task):
@@ -1179,15 +1185,25 @@ class NowPlayingScene(ft.Container):
                 return
             except Exception:
                 pass
+        self._detach_from_overlay()
+
+    def _detach_from_overlay(self) -> None:
         self.visible = False
+        overlay = getattr(self._page_ref, "overlay", None)
+        if isinstance(overlay, list) and self in overlay:
+            try:
+                overlay.remove(self)
+            except ValueError:
+                pass
+            self._safe_page_update()
+            return
         self._safe_update()
 
     async def _hide_after_close(self, gen: int, delay_ms: int = MOTION_PANEL_MS) -> None:
         await asyncio.sleep(delay_ms / 1000)
         if gen != self._open_gen or self._is_open:
             return
-        self.visible = False
-        self._safe_update()
+        self._detach_from_overlay()
 
     def dispose(self) -> None:
         self._disposed = True
@@ -1208,14 +1224,10 @@ class NowPlayingScene(ft.Container):
     # ── Ambiente OLED Tier B y estado de movimiento ────────────────────
 
     def _should_animate_ambient(self) -> bool:
-        return (
-            self._is_open
-            and self._window_focused
-            and self._amb_active_pair is not None
-            and self._show_amb_setting
-            and not self._reduce_motion_setting
-            and not is_light_theme()
-        )
+        # El cross-fade continuo de AnimatedOpacity full-screen dispara saveLayer()
+        # a 120 Hz y dispara la VRAM en Windows (flutter#198550); el gradiente
+        # radial OLED se mantiene estático a opacity=1.0 (0 saveLayer).
+        return False
 
     def _should_spin_disc(self) -> bool:
         return (
@@ -1261,21 +1273,12 @@ class NowPlayingScene(ft.Container):
             self._amb_cycling = False
         else:
             self._amb_host.visible = True
-            if reduce:
-                self._amb_cycling = False
-                self._amb_a.animate_opacity = None
-                self._amb_b.animate_opacity = None
-                self._amb_a.opacity = 0.5
-                self._amb_b.opacity = 0.5
-            else:
-                anim = ft.Animation(MOTION_AMBIENT_MS, ft.AnimationCurve.EASE_IN_OUT)
-                self._amb_a.animate_opacity = anim
-                self._amb_b.animate_opacity = anim
-                if self._should_animate_ambient():
-                    if not self._amb_cycling:
-                        self._trigger_ambient_step()
-                else:
-                    self._amb_cycling = False
+            self._amb_cycling = False
+            self._amb_a.animate_opacity = None
+            self._amb_b.animate_opacity = None
+            self._amb_a.opacity = 1.0
+            self._amb_b.opacity = 0.0
+            self._amb_b.visible = False
         self._safe_update()
 
     # ── Dock estilo Apple Music (dos botones toggle: Letra / Cola) ─────
@@ -1654,6 +1657,7 @@ class NowPlayingScene(ft.Container):
         self._amb_b.animate_opacity = None
         self._amb_a.opacity = 1.0
         self._amb_b.opacity = 0.0
+        self._amb_b.visible = False
         self._amb_phase = False
         self._amb_cycling = False
         if getattr(self, "_scene_cava", None) is not None:
@@ -1714,8 +1718,12 @@ class NowPlayingScene(ft.Container):
             if gen != self._amb_gen or self._disposed:
                 return
             if pair is not None:
+                if len(self._amb_cache) >= _SCENE_CACHE_MAX:
+                    self._amb_cache.pop(next(iter(self._amb_cache)), None)
                 self._amb_cache[img_url] = pair
             if ascii_art is not None:
+                if len(self._ascii_cache) >= _SCENE_CACHE_MAX:
+                    self._ascii_cache.pop(next(iter(self._ascii_cache)), None)
                 self._ascii_cache[img_url] = ascii_art
             self._apply_ascii_art(ascii_art)
             self._apply_ambient_pair(pair)
@@ -2215,13 +2223,30 @@ class NowPlayingScene(ft.Container):
 
     def _update_progress(self, pos_ms: int, dur_ms: int) -> None:
         frac = max(0.0, min(1.0, pos_ms / dur_ms)) if dur_ms > 0 else 0.0
-        self._progress_fill.width = frac * self._track_width
-        self._pos_txt.value = _fmt_ms(pos_ms)
+        new_w = frac * self._track_width
+        pos_s = _fmt_ms(pos_ms)
         rem = max(0, dur_ms - pos_ms)
-        self._rem_txt.value = f"-{_fmt_ms(rem)}" if dur_ms > 0 else "-0:00"
-        safe_update(self._progress_fill)
-        safe_update(self._pos_txt)
-        safe_update(self._rem_txt)
+        rem_s = f"-{_fmt_ms(rem)}" if dur_ms > 0 else "-0:00"
+        fill_changed = (
+            self._scrubbing
+            or pos_ms == 0
+            or self._last_rendered_fill_w < 0.0
+            or abs(new_w - self._last_rendered_fill_w) >= _SCENE_PROGRESS_MIN_DELTA_PX
+        )
+        pos_changed = pos_s != self._last_rendered_pos_txt
+        rem_changed = rem_s != self._last_rendered_rem_txt
+        if fill_changed:
+            self._progress_fill.width = new_w
+            self._last_rendered_fill_w = new_w
+            safe_update(self._progress_fill)
+        if pos_changed:
+            self._pos_txt.value = pos_s
+            self._last_rendered_pos_txt = pos_s
+            safe_update(self._pos_txt)
+        if rem_changed:
+            self._rem_txt.value = rem_s
+            self._last_rendered_rem_txt = rem_s
+            safe_update(self._rem_txt)
 
     def _on_track_size_change(self, e: ft.LayoutSizeChangeEvent) -> None:
         try:
@@ -2230,6 +2255,7 @@ class NowPlayingScene(ft.Container):
             w = 0.0
         if w > 0:
             self._track_width = w
+            self._last_rendered_fill_w = -1.0
             pos = self._scrub_ms if self._scrubbing else int(getattr(self.player_bar, "position_ms", 0) or 0)
             dur = int(getattr(self.player_bar, "duration_ms", 0) or 0)
             self._update_progress(pos, dur)
@@ -2597,10 +2623,21 @@ class NowPlayingScene(ft.Container):
                     and self._window_focused
                     and bool(getattr(self.player_bar, "is_playing", False))
                 ):
-                    cava.step(phase, playing=True)
-                    safe_update(cava)
+                    spec = getattr(self.player_bar, "_current_spectrum", None)
+                    pos_ms = int(getattr(self.player_bar, "position_ms", 0) or 0)
+                    bar_count = getattr(cava, "_bar_count", 0)
+                    targets = (
+                        spec.sample_at(pos_ms, bar_count)
+                        if spec is not None and bar_count > 0
+                        else None
+                    )
+                    cava.step(phase, playing=True, targets=targets)
+                    if hasattr(cava, "update_canvas"):
+                        cava.update_canvas()
+                    else:
+                        safe_update(cava)
                     phase += 0.28
-                    await asyncio.sleep(1.0 / 12.0)
+                    await asyncio.sleep(_SCENE_CAVA_INTERVAL_S)
             except asyncio.CancelledError:
                 return
             except Exception:

@@ -118,10 +118,15 @@ def show_create_playlist_dialog(
 
     async def _pick_cover() -> None:
         fp = picker
+        owned_fp = False
+        services = getattr(page, "services", None)
+        if fp is None and isinstance(services, list):
+            fp = next((s for s in services if isinstance(s, ft.FilePicker)), None)
         if fp is None:
             fp = ft.FilePicker()
-            if hasattr(page, "services") and isinstance(page.services, list):
-                page.services.append(fp)
+            if isinstance(services, list):
+                services.append(fp)
+                owned_fp = True
         try:
             files = await fp.pick_files(
                 dialog_title=t("library.create_dialog.pick_cover"),
@@ -130,6 +135,12 @@ def show_create_playlist_dialog(
             )
         except Exception:
             files = None
+        finally:
+            if owned_fp and isinstance(services, list) and fp in services:
+                try:
+                    services.remove(fp)
+                except ValueError:
+                    pass
         if files and getattr(files[0], "path", ""):
             _set_cover(str(files[0].path))
 

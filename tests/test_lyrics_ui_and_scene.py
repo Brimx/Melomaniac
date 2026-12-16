@@ -332,14 +332,17 @@ class TestLyricsPaneAndSync(unittest.TestCase):
         self.assertEqual(pane._status, "synced")
         self.assertEqual(len(pane._line_controls), 4)
 
-        # Posición 5200 ms -> línea índice 1 activa (1.0), pasada con fade out (0.28),
-        # próximas legibles (0.58, 0.38).
+        from ui.theme.tokens import TEXT_MUTED, TEXT_PRIMARY
+
+        # Posición 5200 ms -> línea índice 1 activa (TEXT_PRIMARY), pasada con fade out (0.28),
+        # próximas legibles (0.58, 0.38), sin Container.opacity/saveLayer.
         pane.sync_position(5200, force=True)
         self.assertEqual(pane._active_idx, 1)
-        self.assertAlmostEqual(pane._line_controls[1][0].opacity, 1.0)
-        self.assertAlmostEqual(pane._line_controls[0][0].opacity, 0.28)
-        self.assertAlmostEqual(pane._line_controls[2][0].opacity, 0.58)
-        self.assertAlmostEqual(pane._line_controls[3][0].opacity, 0.38)
+        self.assertEqual(pane._line_controls[1][1].color, TEXT_PRIMARY)
+        self.assertEqual(pane._line_controls[0][1].color, ft.Colors.with_opacity(0.28, TEXT_MUTED))
+        self.assertEqual(pane._line_controls[2][1].color, ft.Colors.with_opacity(0.58, TEXT_PRIMARY))
+        self.assertEqual(pane._line_controls[3][1].color, ft.Colors.with_opacity(0.38, TEXT_MUTED))
+        self.assertTrue(all(row.opacity == 1.0 and row.animate_opacity is None for row, *_ in pane._line_controls))
 
         # Clic en la tercera línea busca al timestamp exacto
         pane._line_controls[2][0].on_click(None)
@@ -367,15 +370,20 @@ class TestLyricsPaneAndSync(unittest.TestCase):
             pane.sync_position(300000)
             whole.assert_called_once()
             self.assertEqual(page.update.call_count, 1)
-            self.assertAlmostEqual(pane._line_controls[200][0].opacity, 0.06)
-            self.assertAlmostEqual(pane._line_controls[300][0].opacity, 1.0)
-            self.assertAlmostEqual(pane._line_controls[302][0].opacity, 0.38)
+            from ui.theme.tokens import TEXT_MUTED, TEXT_PRIMARY
+
+            self.assertEqual(pane._line_controls[200][1].color, ft.Colors.with_opacity(0.06, TEXT_MUTED))
+            self.assertEqual(pane._line_controls[300][1].color, TEXT_PRIMARY)
+            self.assertEqual(pane._line_controls[302][1].color, ft.Colors.with_opacity(0.38, TEXT_MUTED))
+            self.assertEqual(pane._line_controls[200][0].opacity, 1.0)
+            self.assertIsNone(pane._line_controls[200][0].animate_opacity)
             pane.sync_position(2000)
-            self.assertAlmostEqual(pane._line_controls[2][0].opacity, 1.0)
-            self.assertAlmostEqual(pane._line_controls[300][0].opacity, 0.24)
-            self.assertAlmostEqual(pane._line_controls[0][0].opacity, 0.14)
+            self.assertEqual(pane._line_controls[2][1].color, TEXT_PRIMARY)
+            self.assertEqual(pane._line_controls[300][1].color, ft.Colors.with_opacity(0.24, TEXT_MUTED))
+            self.assertEqual(pane._line_controls[0][1].color, ft.Colors.with_opacity(0.14, TEXT_MUTED))
             pane.sync_position(-1)
-            self.assertTrue(all(row.opacity == 0.45 for row, *_ in pane._line_controls))
+            expected_pre = ft.Colors.with_opacity(0.45, TEXT_MUTED)
+            self.assertTrue(all(txt.color == expected_pre for _row, txt, *_ in pane._line_controls))
         pane.dispose()
 
     def test_hidden_lyrics_defer_cached_render_and_reopen_at_current_position(self) -> None:
@@ -627,24 +635,27 @@ class TestAmbientExtractionAndNowPlayingScene(unittest.TestCase):
                 bar._audio_state = AudioState.PLAYING
                 scene._apply_ambient_pair(("#FF100404", "#FF040814"))
                 self.assertTrue(scene._should_spin_disc())
-                self.assertTrue(scene._should_animate_ambient())
+                self.assertFalse(scene._should_animate_ambient())
+                self.assertAlmostEqual(scene._amb_a.opacity, 1.0)
+                self.assertIsNone(scene._amb_a.animate_opacity)
+                self.assertFalse(scene._amb_b.visible)
 
-                # Ventana sin foco pausa disco y ambiente
+                # Ventana sin foco pausa disco
                 scene._on_window_event(SimpleNamespace(type="blur"))
                 self.assertFalse(scene._should_spin_disc())
                 self.assertFalse(scene._should_animate_ambient())
 
                 scene._on_window_event(SimpleNamespace(type="focus"))
                 self.assertTrue(scene._should_spin_disc())
-                self.assertTrue(scene._should_animate_ambient())
+                self.assertFalse(scene._should_animate_ambient())
 
-                # reduce_motion congela ambiente a 0.5/0.5 y frena el disco
+                # reduce_motion frena el disco y mantiene ambiente estático sin saveLayer
                 settings_store.save_settings({"reduce_motion": True})
                 scene._sync_motion_state()
                 self.assertFalse(scene._should_spin_disc())
                 self.assertFalse(scene._should_animate_ambient())
-                self.assertAlmostEqual(scene._amb_a.opacity, 0.5)
-                self.assertAlmostEqual(scene._amb_b.opacity, 0.5)
+                self.assertAlmostEqual(scene._amb_a.opacity, 1.0)
+                self.assertFalse(scene._amb_b.visible)
                 self.assertIsNone(scene._amb_a.animate_opacity)
 
                 # scene_show_disc=False oculta el disco; scene_ambient_bg=False apaga ambiente
