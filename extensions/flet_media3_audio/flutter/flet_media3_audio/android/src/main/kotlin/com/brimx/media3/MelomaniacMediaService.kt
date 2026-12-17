@@ -1,5 +1,6 @@
 package com.brimx.media3
 
+import android.app.Notification
 import android.content.ComponentName
 import android.content.Context
 import android.media.AudioDeviceInfo
@@ -23,10 +24,14 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.TeeAudioProcessor
+import androidx.media3.session.CommandButton
+import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaController
+import androidx.media3.session.MediaNotification
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionToken
+import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.ListenableFuture
 import java.io.File
 import kotlin.math.roundToInt
@@ -392,12 +397,43 @@ object Media3AudioEngine {
     }
 }
 
+/** Conserva MediaStyle, el token de sesión y las acciones de Media3, incluso al llegar la portada. */
+@UnstableApi
+internal class PlaybackNotificationProvider(
+    private val delegate: MediaNotification.Provider,
+) : MediaNotification.Provider by delegate {
+    override fun createNotification(
+        mediaSession: MediaSession,
+        mediaButtonPreferences: ImmutableList<CommandButton>,
+        actionFactory: MediaNotification.ActionFactory,
+        onNotificationChangedCallback: MediaNotification.Provider.Callback,
+    ): MediaNotification {
+        fun updateFlags(media: MediaNotification): MediaNotification {
+            val player = mediaSession.player
+            val active = player.playWhenReady &&
+                (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING)
+            val flags = media.notification.flags
+            media.notification.flags = if (active) {
+                flags or Notification.FLAG_ONGOING_EVENT
+            } else {
+                flags and Notification.FLAG_ONGOING_EVENT.inv()
+            }
+            return media
+        }
+        val initial = delegate.createNotification(mediaSession, mediaButtonPreferences, actionFactory) {
+            onNotificationChangedCallback.onNotificationChanged(updateFlags(it))
+        }
+        return updateFlags(initial)
+    }
+}
+
 @UnstableApi
 class MelomaniacMediaService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
 
     override fun onCreate() {
         super.onCreate()
+        setMediaNotificationProvider(PlaybackNotificationProvider(DefaultMediaNotificationProvider(this)))
         val exo = Media3AudioEngine.ensurePlayer(this)
         // Envuelve ExoPlayer en ForwardingPlayer para exponer Siguiente/Anterior en la
         // notificación y botones Bluetooth aunque ExoPlayer tenga 1 solo MediaItem activo.

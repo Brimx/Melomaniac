@@ -769,6 +769,78 @@ class TestPlayerBarLifecycleAndEdgeCases(unittest.IsolatedAsyncioTestCase):
             )
         return items
 
+    def test_media3_transport_controls_use_the_active_queue(self) -> None:
+        from unittest.mock import Mock, patch
+
+        import flet_audio as fta
+        from services.media3_audio_backend import Media3AudioBackend
+
+        bar, _ = self._make_bar()
+        first, second, third = self._make_files(3)
+        bar.queue.set_tracks([first, second, third])
+        bar._audio_state = fta.AudioState.PLAYING
+        bar.audio = Media3AudioBackend(
+            bar._page_ref, control=Mock(), on_media_action=bar._on_media3_action,
+        )
+        send = bar.audio._handle_media_action_event
+        with patch.object(bar, "_load_and_play_current") as load, patch.object(
+            bar, "_call_audio",
+        ) as call_audio, patch("services.settings_store.get_fade_seconds", return_value=0):
+            send(SimpleNamespace(action="next"))
+            self.assertIs(bar.queue.current, second)
+            load.assert_called_once_with()
+            bar._position_ms = PlayQueue.RESTART_THRESHOLD_MS + 1
+            send(SimpleNamespace(action="previous"))
+            self.assertIs(bar.queue.current, second)
+            call_audio.assert_called_once_with("seek", 0)
+            send(SimpleNamespace(action="previous"))
+            self.assertIs(bar.queue.current, first)
+            self.assertEqual(load.call_count, 2)
+
+        with patch.object(bar, "_on_play_pause_click") as toggle:
+            send(SimpleNamespace(action="play"))
+            toggle.assert_not_called()
+            send(SimpleNamespace(action="pause"))
+            toggle.assert_called_once_with()
+            bar._audio_state = fta.AudioState.PAUSED
+            send(SimpleNamespace(action="pause"))
+            send(SimpleNamespace(action="play"))
+            self.assertEqual(toggle.call_count, 2)
+            bar._disposed = True
+            send(SimpleNamespace(action="next"))
+            self.assertIs(bar.queue.current, first)
+
+    async def test_media3_next_with_fade_keeps_one_native_player(self) -> None:
+        from unittest.mock import AsyncMock, patch
+
+        import flet_audio as fta
+        from services.media3_audio_backend import Media3AudioBackend
+
+        bar, calls = self._make_bar()
+        first, second = self._make_files()
+        bar.queue.set_tracks([first, second])
+        bar._audio_state = fta.AudioState.PLAYING
+        control = AsyncMock()
+        backend = Media3AudioBackend(
+            bar._page_ref, control=control, on_media_action=bar._on_media3_action,
+        )
+        bar.audio = backend
+        with patch("services.settings_store.get_fade_seconds", return_value=3), patch.object(
+            bar, "_spawn_ui_task", side_effect=lambda coro: coro.close(),
+        ), patch.object(bar, "_ensure_ticker"), patch.object(
+            bar, "_persist_playback_state",
+        ), patch.object(bar, "_notify_mpris_playing"):
+            backend._handle_media_action_event(SimpleNamespace(action="next"))
+        self.assertIs(bar.queue.current, second)
+        self.assertIs(bar.audio, backend)
+        self.assertIsNone(bar._xfade_audio)
+        self.assertEqual(calls, [(backend.play, (0,))])
+        await backend.play(0)
+        control.play.assert_awaited_once_with(
+            second.path, position_ms=0, title=second.track.name, artist=second.track.artist,
+            album=second.track.album, artwork_url=second.track.img_url,
+        )
+
     def test_autoplay_preserves_collection_and_respects_repeat(self) -> None:
         from types import SimpleNamespace
         from unittest.mock import patch

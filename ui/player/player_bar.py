@@ -807,18 +807,18 @@ class PlayerBar(ft.Container):
             safe_update(eq_btn)
 
     def _on_media3_action(self, data: dict) -> None:
-        """Atiende acciones Siguiente/Anterior enviadas desde la notificación Media3."""
+        """Usa los mismos controles de transporte que la barra del reproductor."""
+        if self._disposed:
+            return
         act = str((data or {}).get("action") or "").strip().lower()
         if act == "next":
-            self.next_track()
+            self._on_next_click()
         elif act == "previous":
-            self.prev_track()
-        elif act == "play":
-            if self._audio_state != fta.AudioState.PLAYING:
-                self.toggle_play_pause()
-        elif act == "pause":
-            if self._audio_state == fta.AudioState.PLAYING:
-                self.toggle_play_pause()
+            self._on_prev_click()
+        elif (act == "play" and self._audio_state != fta.AudioState.PLAYING) or (
+            act == "pause" and self._audio_state == fta.AudioState.PLAYING
+        ):
+            self._on_play_pause_click()
 
     def open_audio_effects_dialog(self) -> None:
         from ui.dialogs.audio_effects_dialog import open_audio_effects_dialog
@@ -1417,6 +1417,8 @@ class PlayerBar(ft.Container):
     def _begin_crossfade_to_next(self, fade_s: int) -> bool:
         """Crossfade real entre el deck activo y el siguiente tema en la cola."""
         if self._disposed or fade_s <= 0 or self.audio is None or not self.queue.has_next():
+            return False
+        if not getattr(self.audio, "supports_crossfade", True):
             return False
         nxt_peek = self.queue.peek_next()
         if nxt_peek is None or (nxt_peek.is_stream and nxt_peek.is_stream_expired()):

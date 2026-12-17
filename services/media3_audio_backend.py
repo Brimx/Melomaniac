@@ -45,6 +45,8 @@ class Media3AudioBackend:
     """Adaptador Python de ``flet_media3_audio.Media3Audio`` para ``PlayerBar``."""
 
     supports_live_pcm: bool = True
+    # Los controles Android comparten un único ExoPlayer y un solo canal de eventos.
+    supports_crossfade: bool = False
     manages_own_startup: bool = True
 
     def __init__(
