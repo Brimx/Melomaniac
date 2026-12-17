@@ -1,0 +1,146 @@
+"""Entrada de Flow para composición, con preferencias locales reversibles."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import replace
+from datetime import datetime
+import json
+import os
+from pathlib import Path
+import tempfile
+from threading import RLock
+
+from core.flow import FlowCatalog, FlowFeedback, FlowRecommendation, FlowResult
+from core.models import Track
+from core.music_identity import recording_ref
+from engine.flow import AcousticFeatures, artist_key
+from services.authentication import FLOW_FEEDBACK_JSON
+
+_FEEDBACK_LOCK = RLock()
+
+
+class FlowService:
+    def __init__(self, feedback_path: str | Path = FLOW_FEEDBACK_JSON) -> None:
+        self.feedback_path = Path(feedback_path)
+
+    def feedback(self) -> FlowFeedback:
+        with _FEEDBACK_LOCK:
+            try:
+                data = json.loads(self.feedback_path.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                return FlowFeedback()
+            if not isinstance(data, dict) or data.get("version") != 1:
+                raise ValueError("Versión de preferencias de Flow desconocida")
+            if any(
+                not isinstance(data.get(field, []), list)
+                or not all(isinstance(item, str) for item in data.get(field, []))
+                for field in ("hidden", "rejected", "artist_seeds")
+            ):
+                raise ValueError("Preferencias de Flow dañadas")
+            return FlowFeedback(
+                frozenset(data.get("hidden", ())), frozenset(data.get("rejected", ())),
+                frozenset(data.get("artist_seeds", ())),
+            )
+
+    def set_feedback(self, kind: str, track: Track, *, active: bool = True) -> bool:
+        """Marca u oculta una grabación. active=False deshace solo esta elección."""
+        if kind not in {"hidden", "rejected"}:
+            raise ValueError("Tipo de preferencia de Flow desconocido")
+        ref = recording_ref(track)
+        if not ref:
+            return False
+        with _FEEDBACK_LOCK:
+            feedback = self.feedback()
+            previous = getattr(feedback, kind)
+            updated = previous | {ref} if active else previous - {ref}
+            if updated == previous:
+                return False
+            next_feedback = replace(feedback, **{kind: updated})
+            self._write_feedback(next_feedback)
+            return True
+
+    def set_artist_seed(self, artist: str, *, active: bool = True) -> bool:
+        """Conserva una elección explícita de artista sin registrar reproducciones."""
+        artist = " ".join(artist.strip().split())
+        key = artist_key(artist)
+        if not key:
+            return False
+        with _FEEDBACK_LOCK:
+            feedback = self.feedback()
+            previous = feedback.artist_seeds
+            updated = frozenset(name for name in previous if artist_key(name) != key)
+            if active:
+                updated |= {artist}
+            if updated == previous:
+                return False
+            self._write_feedback(replace(feedback, artist_seeds=updated))
+            return True
+
+    def _write_feedback(self, feedback: FlowFeedback) -> None:
+        path = self.feedback_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        handle = tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", prefix=f".{path.name}.", suffix=".tmp",
+            dir=path.parent, delete=False,
+        )
+        temporary = Path(handle.name)
+        try:
+            with handle:
+                json.dump({
+                    "version": 1, "hidden": sorted(feedback.hidden), "rejected": sorted(feedback.rejected),
+                    "artist_seeds": sorted(feedback.artist_seeds),
+                }, handle, ensure_ascii=False)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temporary, path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+    def catalog(
+        self, candidates: Iterable[Track], *, favorites: Iterable[Track] = (),
+        listens: Iterable[Mapping[str, object]] = (), seeds: Iterable[Track] = (),
+        now: datetime | None = None, acoustics: Mapping[str, AcousticFeatures] | None = None,
+        artist_refs: Mapping[str, str] | None = None,
+        recording_aliases: Mapping[str, str] | None = None,
+    ) -> FlowCatalog:
+        """Proyecta un snapshot. El llamante entrega únicamente fuentes autorizadas."""
+        return FlowCatalog(
+            candidates, favorites=favorites, listens=listens, seeds=seeds, now=now,
+            feedback=self.feedback(), acoustics=acoustics, artist_refs=artist_refs,
+            recording_aliases=recording_aliases,
+        )
+
+    def build(self, candidates: Iterable[Track], *, limit: int = 25, **inputs) -> FlowResult:
+        return self.catalog(candidates, **inputs).build(limit)
+
+    def station(
+        self, mode: str, candidates: Iterable[Track], *, limit: int = 25, **inputs,
+    ) -> tuple[FlowRecommendation, ...]:
+        return self.catalog(candidates, **inputs).station(mode, limit)
+
+    def artist_station(
+        self, artist: str, candidates: Iterable[Track], *, limit: int = 25, artist_ref: str = "", **inputs,
+    ) -> tuple[FlowRecommendation, ...]:
+        return self.catalog(candidates, **inputs).artist_station(artist, limit, artist_ref=artist_ref)
+
+    def smart_shuffle(
+        self, tracks: Iterable[Track], *, current: Track | None = None, manual_count: int = 0, **inputs,
+    ) -> tuple[Track, ...]:
+        upcoming = tuple(tracks)
+        return self.catalog(upcoming, **inputs).smart_shuffle(upcoming, current=current, manual_count=manual_count)
+
+    def online_candidates(
+        self, seed: Track, *, webpage_url: str = "",
+        still_current: Callable[[], bool] | None = None,
+    ) -> tuple[Track, ...]:
+        """Expansión explícita fuera de UI. El resultado solo alimenta el catálogo."""
+        from services.radio import get_radio_candidates
+
+        before = self.feedback()
+        if still_current is not None and not still_current():
+            return ()
+        candidates = get_radio_candidates(seed, webpage_url=webpage_url)
+        if self.feedback() != before or (still_current is not None and not still_current()):
+            return ()
+        return tuple(candidates)

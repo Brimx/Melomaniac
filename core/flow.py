@@ -1,0 +1,491 @@
+"""Perfil y recomendaciones reproducibles a partir de evidencia personal."""
+
+from __future__ import annotations
+
+from collections import Counter, defaultdict, deque
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
+from itertools import islice
+from math import log1p
+from typing import Iterable, Mapping
+import re
+
+from core.models import Track
+from core.music_identity import recording_ref
+from engine.flow import (
+    AcousticFeatures, MusicalContent, artist_key, listening_weight, shuffle_indices, similarity, style_keys,
+)
+
+_REISSUE = re.compile(r"remaster|reissue|reedici[oó]n|anniversary|deluxe|expanded|re.recording", re.I)
+_CATALOG_DATES = frozenset({"apple music", "spotify"})
+
+
+@dataclass(frozen=True)
+class FlowReason:
+    code: str
+    evidence: str
+    reference: Track
+    sources: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class FlowRecommendation:
+    track: Track
+    score: float
+    reason: FlowReason
+
+
+@dataclass(frozen=True)
+class FlowGroup:
+    key: tuple[str, ...]
+    label: str
+    representative: FlowRecommendation
+
+
+@dataclass(frozen=True)
+class FlowAffinity:
+    recording_ref: str
+    track: Track
+    weight: float
+    sources: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class FlowProfile:
+    affinities: tuple[FlowAffinity, ...]
+    known_recordings: frozenset[str]
+    listening_days: int
+    source_counts: tuple[tuple[str, int], ...]
+    updated_at: datetime
+    version: int = 1
+
+
+@dataclass(frozen=True)
+class FlowResult:
+    profile: FlowProfile
+    songs: tuple[FlowRecommendation, ...]
+    artists: tuple[FlowGroup, ...]
+    albums: tuple[FlowGroup, ...]
+    rotation: tuple[FlowRecommendation, ...]
+    new_releases: tuple[FlowGroup, ...]
+
+
+@dataclass(frozen=True)
+class FlowFeedback:
+    hidden: frozenset[str] = frozenset()
+    rejected: frozenset[str] = frozenset()
+    artist_seeds: frozenset[str] = frozenset()
+
+
+@dataclass(frozen=True)
+class _Listen:
+    ref: str
+    source: str
+    at: datetime
+    day: date
+    track: Track
+    counted: bool
+    bonus: bool
+    skip: bool
+
+
+def _aware(value: datetime) -> datetime:
+    return (value if value.tzinfo else value.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)
+
+
+def _date(value: object) -> datetime | None:
+    if not isinstance(value, (str, datetime)):
+        return None
+    try:
+        return _aware(datetime.fromisoformat(value.replace("Z", "+00:00")) if isinstance(value, str) else value)
+    except (ValueError, OverflowError):
+        return None
+
+
+def _number(value: object) -> int:
+    if isinstance(value, bool):
+        return 0
+    try:
+        return max(0, int(value or 0))
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def _text(row: Mapping[str, object], key: str) -> str:
+    value = row.get(key)
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _track_from_listen(row: Mapping[str, object]) -> Track:
+    return Track(
+        id="", name=_text(row, "title"), artist=_text(row, "artist"), album=_text(row, "album"),
+        duration="", img_url="", platform="", genre=_text(row, "genre"),
+        duration_ms=_number(row.get("duration_ms")), isrc=_text(row, "isrc") or None,
+        release_date=_text(row, "release_date"),
+    )
+
+
+def _read_listens(
+    rows: Iterable[Mapping[str, object]], catalog: dict[str, Track], now: datetime,
+    aliases: Mapping[str, str],
+) -> list[_Listen]:
+    records = []
+    seen = set()
+    for row in rows:
+        at = _date(row.get("started_at_utc") or row.get("happened_at_utc"))
+        if at is None or at > now or row.get("anchor") == "observed":
+            continue
+        track = _track_from_listen(row)
+        ref = _text(row, "recording_ref") or (recording_ref(track) if track.name and track.artist else "")
+        ref = aliases.get(ref, ref)
+        source = _text(row, "source") or _text(row, "source_id") or "local"
+        account = _text(row, "account_ref")
+        event = _text(row, "event_id") or _text(row, "attempt_id") or _text(row, "source_event_id")
+        stamp = (source, account, event) if event else (source, account, ref, at)
+        if not ref or stamp in seen:
+            continue
+        played = _number(row.get("played_ms"))
+        covered = _number(row.get("covered_ms"))
+        duration = track.duration_ms
+        ended = row.get("ended_naturally") is True
+        local = source == "local"
+        if "counted" in row:
+            counted = row["counted"] is True
+        elif local:
+            counted = played >= 30_000 or (ended and 0 < duration < 60_000 and covered * 2 >= duration)
+        else:
+            counted = played >= 30_000 or row.get("evidence") == "declared"
+        coverage_high = duration > 0 and covered * 5 > duration * 4
+        measured = row.get("quality") == "measured"
+        skip = (local and measured and row.get("end_reason") == "next"
+                and not ended and 0 < played < 30_000 and not coverage_high
+                and (duration == 0 or duration >= 60_000))
+        if not (counted or played or skip):
+            continue
+        seen.add(stamp)
+        offset = row.get("offset_min")
+        day = (at + timedelta(minutes=offset)).date() if type(offset) is int and abs(offset) < 1440 else at.date()
+        records.append(_Listen(
+            ref, source, at, day, catalog.get(ref, track), counted,
+            bool(local and measured and coverage_high), bool(skip),
+        ))
+    return sorted(records, key=lambda item: (item.at, item.source, item.ref))
+
+
+def _track_order(track: Track) -> tuple:
+    # Los metadatos y la disponibilidad local resuelven copias, nunca el orden externo.
+    return (
+        not bool(track.source_path), -sum(bool(value) for value in (
+            track.artist, track.album, track.genre, track.release_date, track.isrc, track.duration_ms,
+        )),
+        track.platform.casefold(), track.id, track.name, track.artist, track.album,
+        track.genre, track.album_artist, track.release_date, track.source_path, track.source_url,
+        track.duration_ms, track.duration, track.track_number, track.img_url,
+    )
+
+
+def _catalog(tracks: Iterable[Track]) -> dict[str, Track]:
+    result: dict[str, Track] = {}
+    for track in tracks:
+        ref = recording_ref(track)
+        if ref and track.name and track.artist and (
+            ref not in result or _track_order(track) < _track_order(result[ref])
+        ):
+            result[ref] = track
+    return result
+
+
+def _build_profile(
+    catalog: dict[str, Track], favorites: dict[str, Track], seeds: dict[str, Track],
+    records: list[_Listen], feedback: FlowFeedback, now: datetime,
+) -> FlowProfile:
+    contribution: dict[tuple[str, str, object], Counter[str]] = defaultdict(Counter)
+    skip_days: dict[tuple[str, object], float] = defaultdict(float)
+    skips: Counter[str] = Counter()
+    sources: dict[str, Counter[str]] = defaultdict(Counter)
+    details = {item.ref: item.track for item in records}
+    counts = Counter()
+    for item in records:
+        if item.counted:
+            counts[item.source] += 1
+        if item.ref in feedback.rejected:
+            continue
+        day = item.day
+        artist = artist_key(item.track.artist) or item.ref
+        if item.counted:
+            contribution[item.source, artist, day][item.ref] += 1.0 + (0.5 if item.bonus else 0.0)
+        elif item.skip:
+            skips[item.ref] += 1
+            if skips[item.ref] >= 2:
+                penalty = min(0.25, 0.5 - skip_days[artist, day])
+                skip_days[artist, day] += penalty
+                sources[item.source][item.ref] -= penalty * listening_weight((now - item.at).total_seconds() / 86400)
+    for (source, _, day), tracks in contribution.items():
+        total = tracks.total()
+        days = max(0, (now.date() - day).days)
+        factor = min(3.0, log1p(total)) * listening_weight(days) / total
+        for ref, weight in tracks.items():
+            sources[source][ref] += weight * factor
+    external_total = sum(
+        min(4.0, sum(max(0.0, value) for value in signal.values()))
+        for source, signal in sources.items() if source != "local"
+    )
+    weights: Counter[str] = Counter()
+    provenance: dict[str, set[str]] = defaultdict(set)
+    for source, signal in sources.items():
+        positive = sum(max(0.0, value) for value in signal.values())
+        factor = min(1.0, (12.0 if source == "local" else 4.0) / max(1.0, positive))
+        if source != "local":
+            factor *= min(1.0, 6.0 / max(1.0, external_total))
+        for ref, weight in signal.items():
+            weights[ref] += weight * factor
+            if weight > 0:
+                provenance[ref].add(source)
+    for source, entries, weight in (("favorite", favorites, 3.0), ("seed", seeds, 4.0)):
+        for ref in entries:
+            if ref not in feedback.rejected:
+                weights[ref] += weight
+                provenance[ref].add(source)
+    details.update(catalog)
+    details.update(favorites)
+    details.update(seeds)
+    affinities = tuple(
+        FlowAffinity(ref, details[ref], value, tuple(sorted(provenance[ref])))
+        for ref, value in sorted(weights.items(), key=lambda item: (-item[1], item[0]))
+        if value > 0 and ref in details and details[ref].artist
+    )
+    return FlowProfile(
+        affinities, frozenset(item.ref for item in records) | frozenset(favorites),
+        len({item.day for item in records if item.counted}), tuple(sorted(counts.items())), now,
+    )
+
+
+def _content(track: Track, acoustic: AcousticFeatures | None = None, artist_ref: str = "") -> MusicalContent:
+    return MusicalContent(
+        artist_key(track.artist), artist_key(track.album), artist_key(track.album_artist),
+        style_keys(track.genre or ""), acoustic, artist_ref,
+    )
+
+
+def _references(affinities: tuple[FlowAffinity, ...]) -> list[FlowAffinity]:
+    """Reparte el presupuesto de referencias entre gustos antes de comparar."""
+    artists: dict[str, deque[FlowAffinity]] = defaultdict(deque)
+    for entry in affinities:
+        artists[artist_key(entry.track.artist)].append(entry)
+    entries = []
+    for _ in range(3):
+        for queue in artists.values():
+            if queue:
+                entries.append(queue.popleft())
+                if len(entries) == 72:
+                    return entries
+    return entries
+
+
+def _rank(
+    candidates: dict[str, Track], profile: FlowProfile, feedback: FlowFeedback,
+    acoustics: Mapping[str, AcousticFeatures], artist_refs: Mapping[str, str],
+) -> list[FlowRecommendation]:
+    def describe(ref: str, track: Track) -> MusicalContent:
+        return _content(track, acoustics.get(ref), artist_refs.get(ref, ""))
+
+    references = [
+        (entry, describe(entry.recording_ref, entry.track)) for entry in _references(profile.affinities)
+    ]
+    ranked = []
+    for ref, track in candidates.items():
+        if ref in feedback.hidden or ref in feedback.rejected:
+            continue
+        candidate = describe(ref, track)
+        best: FlowRecommendation | None = None
+        for entry, content in references:
+            musical, code, evidence = similarity(candidate, content)
+            if ref == entry.recording_ref:
+                musical, code, evidence = 1.0, "same_recording", entry.track.name
+            score = musical * entry.weight
+            if score > 0 and (best is None or score > best.score):
+                best = FlowRecommendation(
+                    track, score, FlowReason(code, evidence, entry.track, entry.sources),
+                )
+        if best is not None:
+            ranked.append(best)
+    return sorted(ranked, key=lambda item: (-item.score, recording_ref(item.track)))
+
+
+def _alternate(recommendations: Iterable[FlowRecommendation], limit: int) -> tuple[FlowRecommendation, ...]:
+    def pair(item: FlowRecommendation) -> tuple[str, str]:
+        return artist_key(item.track.artist), artist_key(item.reason.reference.artist)
+
+    pool = list(recommendations)
+    result = []
+    previous = ("", "")
+    for _ in range(min(max(0, limit), len(pool))):
+        index = next(
+            (i for i, item in enumerate(pool) if all(a != b for a, b in zip(pair(item), previous))),
+            None,
+        )
+        if index is None:
+            index = next((i for i, item in enumerate(pool) if pair(item)[0] != previous[0]), 0)
+        result.append(pool.pop(index))
+        previous = pair(result[-1])
+    return tuple(result)
+
+
+def _groups(
+    ranked: Iterable[FlowRecommendation], *, album: bool, limit: int, artist_refs: Mapping[str, str],
+) -> tuple[FlowGroup, ...]:
+    groups: dict[tuple[str, ...], FlowGroup] = {}
+    for item in ranked:
+        track = item.track
+        content = _content(track, artist_ref=artist_refs.get(recording_ref(track), ""))
+        if album:
+            if not content.album_key:
+                continue
+            key = (*content.album_key, track.release_date[:4])
+            label = track.album
+        else:
+            key, label = (content.artist_ref or content.artist,), track.artist
+        groups.setdefault(key, FlowGroup(key, label, item))
+        if len(groups) >= limit:
+            break
+    return tuple(islice(groups.values(), limit))
+
+
+def _rotation(
+    records: list[_Listen], candidates: dict[str, Track], feedback: FlowFeedback, now: datetime,
+) -> list[FlowRecommendation]:
+    dates: dict[str, set] = defaultdict(set)
+    sources: dict[str, set[str]] = defaultdict(set)
+    counts: Counter[str] = Counter()
+    since = now - timedelta(days=30)
+    for event in records:
+        if event.counted and event.at >= since:
+            dates[event.ref].add(event.day)
+            sources[event.ref].add(event.source)
+            counts[event.ref] += 1
+    result = []
+    for ref, count in counts.items():
+        track = candidates.get(ref)
+        if track and len(dates[ref]) >= 2 and ref not in feedback.hidden and ref not in feedback.rejected:
+            reason = FlowReason("rotation", str(len(dates[ref])), track, tuple(sorted(sources[ref])))
+            result.append(FlowRecommendation(track, float(count), reason))
+    return sorted(result, key=lambda item: (-item.score, recording_ref(item.track)))
+
+
+def _release_candidates(
+    candidates: Iterable[Track], known: frozenset[str], now: datetime,
+) -> list[Track]:
+    result = []
+    for track in candidates:
+        date = _date(track.release_date)
+        if (track.platform.casefold() in _CATALOG_DATES and date and len(track.release_date) == 10
+                and now.date() - timedelta(days=45) <= date.date() <= now.date()
+                and recording_ref(track) not in known and not _REISSUE.search(f"{track.album} {track.name}")):
+            result.append(track)
+    return result
+
+
+class FlowCatalog:
+    """Proyección local de un conjunto de candidatos y las fuentes autorizadas."""
+
+    def __init__(
+        self, candidates: Iterable[Track], *, favorites: Iterable[Track] = (),
+        listens: Iterable[Mapping[str, object]] = (), seeds: Iterable[Track] = (),
+        feedback: FlowFeedback = FlowFeedback(), now: datetime | None = None,
+        acoustics: Mapping[str, AcousticFeatures] | None = None,
+        artist_refs: Mapping[str, str] | None = None,
+        recording_aliases: Mapping[str, str] | None = None,
+    ) -> None:
+        self._now = _aware(now) if now else datetime.now(timezone.utc)
+        self._feedback = feedback
+        self._artist_refs = dict(artist_refs or {})
+        self._acoustics = dict(acoustics or {})
+        candidates = list(candidates)
+        self._favorites = _catalog(favorites)
+        self._candidates = _catalog([*candidates, *self._favorites.values()])
+        self._seeds = _catalog(seeds)
+        for name in sorted(feedback.artist_seeds):
+            seed = Track(id="", name=name, artist=name, album="", duration="", img_url="", platform="flow_seed")
+            matches = {
+                self._artist_refs[ref] for ref, track in self._candidates.items()
+                if self._artist_refs.get(ref) and artist_key(track.artist) == artist_key(name)
+            }
+            if len(matches) > 1:
+                continue
+            ref = recording_ref(seed)
+            if matches:
+                self._artist_refs[ref] = next(iter(matches))
+            self._seeds[ref] = seed
+        self._records = _read_listens(
+            listens, {**self._favorites, **self._seeds, **self._candidates}, self._now,
+            recording_aliases or {},
+        )
+        self.profile = _build_profile(
+            self._candidates, self._favorites, self._seeds, self._records, feedback, self._now,
+        )
+        self._ranked = _rank(self._candidates, self.profile, feedback, self._acoustics, self._artist_refs)
+        self._release_pool = _catalog(_release_candidates(candidates, self.profile.known_recordings, self._now))
+
+    def _discovery(self) -> list[FlowRecommendation]:
+        return [
+            item for item in self._ranked if recording_ref(item.track) not in self.profile.known_recordings
+        ]
+
+    def build(self, limit: int = 25) -> FlowResult:
+        fresh = self._discovery()
+        limit = max(0, limit)
+        releases = _rank(self._release_pool, self.profile, self._feedback, self._acoustics, self._artist_refs)
+        return FlowResult(
+            self.profile, _alternate(fresh, limit),
+            _groups(fresh, album=False, limit=limit, artist_refs=self._artist_refs),
+            _groups(fresh, album=True, limit=limit, artist_refs=self._artist_refs),
+            _alternate(_rotation(self._records, self._candidates, self._feedback, self._now), limit),
+            _groups(releases, album=True, limit=limit, artist_refs=self._artist_refs),
+        )
+
+    def station(self, mode: str, limit: int = 25) -> tuple[FlowRecommendation, ...]:
+        fresh = self._discovery()
+        if mode == "discovery":
+            return _alternate(fresh, limit)
+        if mode != "personal":
+            raise ValueError("Modo de estación desconocido")
+        familiar = [item for item in self._ranked if recording_ref(item.track) in self.profile.known_recordings]
+        limit = max(0, limit)
+        if familiar and fresh and limit > 1:
+            fresh_slots = min(len(fresh), max(1, limit // 3))
+            known_slots = min(len(familiar), limit - fresh_slots)
+            return _alternate([*familiar[:known_slots], *fresh[:limit - known_slots]], limit)
+        return _alternate(familiar or fresh, limit)
+
+    def artist_station(
+        self, artist: str, limit: int = 25, *, artist_ref: str = "",
+    ) -> tuple[FlowRecommendation, ...]:
+        key = artist_key(artist)
+        if not key:
+            return ()
+        matches = {ref: track for ref, track in self._candidates.items() if artist_key(track.artist) == key}
+        verified = {self._artist_refs[ref] for ref in matches if self._artist_refs.get(ref)}
+        if not artist_ref and len(verified) > 1:
+            return ()
+        selected = artist_ref or next(iter(verified), "")
+        rows = (
+            FlowRecommendation(track, 1.0, FlowReason("artist_station", artist, track, ("seed",)))
+            for ref, track in sorted(matches.items()) if self._artist_refs.get(ref, "") == selected
+            and ref not in self._feedback.hidden and ref not in self._feedback.rejected
+        )
+        return tuple(islice(rows, max(0, limit)))
+
+    def smart_shuffle(
+        self, tracks: Iterable[Track], *, current: Track | None = None, manual_count: int = 0,
+    ) -> tuple[Track, ...]:
+        upcoming = list(tracks)
+        fixed = upcoming[:max(0, manual_count)]
+        pool = upcoming[len(fixed):]
+        scores = {recording_ref(item.track): item.score for item in self._ranked}
+        previous = fixed[-1] if fixed else current
+        last_artist = artist_key(previous.artist) if previous else None
+        order = shuffle_indices(
+            [artist_key(track.artist) for track in pool], [scores.get(recording_ref(track), 0.0) for track in pool],
+            last_artist,
+        )
+        return (*fixed, *(pool[index] for index in order))

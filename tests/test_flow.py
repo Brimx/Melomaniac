@@ -1,0 +1,212 @@
+"""Contratos de Flow con catálogo, ejecuciones y radio simulados."""
+
+from __future__ import annotations
+
+from collections import Counter
+from datetime import datetime, timedelta, timezone
+from itertools import product
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase, mock
+
+from core.listening import EndReason, ExternalListen, ListenEvent
+from core.models import Track
+from core.music_identity import recording_ref, source_ref
+from engine.flow import AcousticFeatures, listening_weight, shuffle_indices
+from services.flow import FlowService
+
+NOW = datetime(2026, 12, 17, 12, tzinfo=timezone.utc)
+
+
+def track(id_, artist="Origen", *, album="Disco", genre="synthwave", **kw):
+    return Track(
+        id_, kw.pop("name", id_), artist, album, "", "", kw.pop("platform", "Spotify"),
+        duration_ms=kw.pop("duration_ms", 100_000), genre=genre, **kw,
+    )
+
+
+def listen(item, event_id="ev", *, at=NOW, played=40_000, covered=40_000,
+           reason=EndReason.NATURAL, quality="measured", source="local", **fields):
+    event = ListenEvent(
+        event_id=event_id, attempt_id=event_id, recording_ref=recording_ref(item),
+        source_ref=source_ref(item), started_at_utc=at, ended_at_utc=at + timedelta(seconds=90),
+        offset_min=fields.pop("offset_min", 0), title=item.name, artist=item.artist,
+        album=item.album, genre=item.genre, isrc=item.isrc or "", played_ms=played,
+        covered_ms=covered, duration_ms=item.duration_ms, end_reason=reason, quality=quality,
+    )
+    return {**event.to_dict(), "source": source, "counted": event.counted, **fields}
+
+
+class TestFlow(TestCase):
+    def setUp(self):
+        folder = self.enterContext(TemporaryDirectory())
+        self.service = FlowService(Path(folder) / "feedback.json")
+
+    def test_personal_and_discovery_require_content_and_affinity(self):
+        seed = track("favorito", isrc="GBABC2612345")
+        copy = track("same", isrc=seed.isrc, platform="Apple Music")
+        new_album = track("nuevo", album="Nuevo")
+        fresh = track("afín", "Otro", album="Distinto")
+        broad = track("genérico", "Sin vínculo", genre="rock")
+        candidates = [copy, new_album, broad, fresh, broad]
+        self.assertFalse(self.service.build(candidates, now=NOW).songs)
+        catalog = self.service.catalog(candidates, favorites=[seed], now=NOW)
+        flow = catalog.build()
+        self.assertEqual([row.track for row in flow.songs], [new_album, fresh])
+        self.assertEqual([row.reason.code for row in flow.songs], ["artist", "style"])
+        self.assertEqual(flow.songs[1].reason.reference, seed)
+        self.assertEqual(flow.songs, catalog.station("discovery"))
+        self.assertIn(recording_ref(seed), [recording_ref(row.track) for row in catalog.station("personal")])
+        self.assertEqual({row.label for row in flow.artists}, {"Origen", "Otro"})
+        self.assertEqual({row.label for row in flow.albums}, {"Nuevo", "Distinto"})
+        self.assertEqual(flow, self.service.build(reversed(candidates), favorites=[seed], now=NOW))
+        empty = self.service.station("discovery", [copy], favorites=[seed], now=NOW)
+        self.assertEqual(empty, ())
+
+    def test_feedback_persists_and_can_be_reversed(self):
+        seed, candidate = track("favorito"), track("nuevo")
+        baseline = self.service.build([candidate], favorites=[seed], now=NOW)
+        self.assertTrue(self.service.set_feedback("hidden", candidate))
+        self.assertFalse(self.service.set_feedback("hidden", candidate))
+        hidden = FlowService(self.service.feedback_path).build([candidate], favorites=[seed], now=NOW)
+        self.assertEqual(hidden.profile, baseline.profile)
+        self.assertFalse(hidden.songs)
+        self.service.set_feedback("hidden", candidate, active=False)
+        self.service.set_feedback("rejected", seed)
+        rejected = self.service.build([candidate], favorites=[seed], now=NOW)
+        self.assertFalse(rejected.profile.affinities)
+        self.service.set_feedback("rejected", seed, active=False)
+        self.assertEqual(baseline, self.service.build([candidate], favorites=[seed], now=NOW))
+        self.assertTrue(self.service.set_artist_seed(candidate.artist))
+        self.assertEqual(self.service.build([candidate], now=NOW).songs[0].track, candidate)
+        self.assertTrue(self.service.set_artist_seed(candidate.artist, active=False))
+        self.assertFalse(self.service.build([candidate], now=NOW).songs)
+
+    def test_listening_weights_require_independent_eligible_skips(self):
+        item = track("referencia")
+        favorite_weight = lambda events: self.service.build(
+            [item], favorites=[item], listens=events, now=NOW,
+        ).profile.affinities[0].weight
+        skip = lambda ident, played=29_999, **kw: listen(
+            item, ident, played=played, covered=played, reason=EndReason.NEXT, **kw,
+        )
+        self.assertEqual(favorite_weight([skip("one"), skip("one")]), 3.0)
+        self.assertEqual(favorite_weight([skip("one"), skip("two")]), 2.75)
+        self.assertEqual(favorite_weight([skip("one"), skip("two", quality="partial")]), 3.0)
+        self.assertGreater(favorite_weight([skip("one"), skip("two", 30_000)]), 3.0)
+        self.assertEqual(favorite_weight([
+            skip("one"), skip("two"), skip("three"), skip("four"),
+        ]), 2.5)
+        self.assertGreater(
+            favorite_weight([listen(item, covered=80_001)]),
+            favorite_weight([listen(item, covered=80_000)]),
+        )
+        self.assertEqual(
+            favorite_weight([listen(item, covered=80_000)]),
+            favorite_weight([listen(item, covered=60_000)]),
+        )
+        short = track("corta", duration_ms=25_000)
+        self.assertTrue(listen(short, played=15_000, covered=15_000)["counted"])
+        self.assertEqual(listening_weight(0), 1.0)
+        self.assertAlmostEqual(listening_weight(180), 0.75 / 2 + 0.25 * 2 ** (-180 / 14))
+
+    def test_imported_listens_and_aliases_preserve_source(self):
+        seed, candidate = track("origen"), track("candidato")
+        external = ExternalListen(
+            "listenbrainz", "account", "other-ref", NOW, source_event_id="row",
+            title=seed.name, artist=seed.artist, album=seed.album,
+        ).to_dict()
+        flow = self.service.build(
+            [seed, candidate], listens=[external, external], now=NOW,
+            recording_aliases={"other-ref": recording_ref(seed)},
+        )
+        self.assertEqual(flow.profile.source_counts, (("listenbrainz", 1),))
+        self.assertEqual(flow.profile.known_recordings, frozenset({recording_ref(seed)}))
+        self.assertEqual([row.track for row in flow.songs], [candidate])
+        self.assertEqual(flow.songs[0].reason.sources, ("listenbrainz",))
+        before = self.service.build([seed, candidate], now=NOW)
+        self.assertEqual(before.songs, ())
+
+    def test_many_repeats_in_one_day_do_not_dominate_consistent_plays(self):
+        daily = track("habitual", "A")
+        burst = track("racha", "B")
+        burst_events = [
+            listen(burst, f"burst-{i}", at=NOW - timedelta(minutes=i))
+            for i in range(100)
+        ]
+        daily_events = [
+            listen(daily, f"daily-{i}", at=NOW - timedelta(days=i))
+            for i in range(10)
+        ]
+        rows = [*burst_events, *daily_events]
+        forward = self.service.build([daily, burst], listens=rows, now=NOW)
+        self.assertEqual(forward, self.service.build([burst, daily], listens=reversed(rows), now=NOW))
+        self.assertEqual(forward.profile.affinities[0].track, daily)
+        self.assertLess(forward.profile.affinities[1].weight, 3.01)
+
+    def test_rotation_uses_listening_days_and_releases_use_verified_catalog_dates(self):
+        old, new = track("anterior"), track("nuevo", album="Nuevo", release_date="2026-12-01")
+        reissue = track("otra", album="Reissue", release_date=new.release_date)
+        unverified = track("sin fecha acreditada", album="Archivo", platform="local", release_date=new.release_date)
+        first = NOW.replace(hour=4, minute=0)
+        second = NOW.replace(hour=6, minute=0)
+        history = [listen(old, "one", at=first, offset_min=-300), listen(old, "two", at=second, offset_min=-300)]
+        result = self.service.build([old, new, reissue, unverified], listens=history, now=NOW)
+        self.assertEqual(result.profile.listening_days, 2)
+        self.assertEqual([row.track for row in result.rotation], [old])
+        self.assertEqual([row.label for row in result.new_releases], ["Nuevo"])
+        self.assertEqual(self.service.build([old], listens=history[:1], now=NOW).rotation, ())
+
+    def test_content_requires_compatible_acoustic_descriptors_or_music_metadata(self):
+        seed, candidate = track("seed", "A", genre="rock"), track("cand", "B", genre="rock")
+        features = AcousticFeatures("v1", (0.2, 0.3, 0.4))
+        refs = {recording_ref(seed): features, recording_ref(candidate): AcousticFeatures("v2", features.values)}
+        result = self.service.build([candidate], seeds=[seed], acoustics=refs, now=NOW)
+        self.assertFalse(result.songs)
+        refs[recording_ref(candidate)] = features
+        solution = self.service.build([candidate], seeds=[seed], acoustics=refs, now=NOW)
+        self.assertEqual(solution.songs[0].reason.code, "acoustic")
+
+    def test_artist_station_requires_resolved_homonym_if_ids_conflict(self):
+        first, second = track("uno"), track("dos")
+        ids = {recording_ref(first): "ID-1", recording_ref(second): "ID-2"}
+        catalog = self.service.catalog([first, second], artist_refs=ids, now=NOW)
+        self.assertEqual(catalog.artist_station(first.artist), ())
+        self.assertEqual([row.track for row in catalog.artist_station(first.artist, artist_ref="ID-2")], [second])
+
+    def test_radio_expands_catalog_once_and_stale_results_are_discarded(self):
+        seed, valid = track("origen"), track("afín", "Otro")
+        suggestion = track("sin peso colectivo", "Artista nuevo", genre="")
+        with mock.patch("services.radio.get_radio_candidates", return_value=[suggestion, valid, suggestion]) as fetch:
+            candidates = self.service.online_candidates(seed)
+            catalog = self.service.catalog(candidates, favorites=[seed], now=NOW)
+            for _ in range(10):
+                self.assertEqual(catalog.build().songs[0].track, valid)
+                self.assertEqual(catalog.station("discovery"), catalog.build().songs)
+            fetch.assert_called_once_with(seed, webpage_url="")
+        with mock.patch("services.radio.get_radio_candidates", return_value=[valid]):
+            gate = mock.Mock(side_effect=[True, False])
+            self.assertEqual(self.service.online_candidates(seed, still_current=gate), ())
+        def change_feedback(*args, **kwargs):
+            self.service.set_feedback("hidden", valid)
+            return [valid]
+        with mock.patch("services.radio.get_radio_candidates", side_effect=change_feedback):
+            self.assertEqual(self.service.online_candidates(seed), ())
+
+    def test_smart_shuffle_preserves_manual_prefix_and_occurrences(self):
+        current = track("actual")
+        first, second, third = track("uno"), track("dos", "Otro"), track("tres", "Tercero")
+        initial = [first, third, first, second, third, second]
+        result = self.service.smart_shuffle(initial, current=current, manual_count=1, now=NOW)
+        self.assertIs(result[0], first)
+        self.assertEqual(Counter(id(item) for item in result), Counter(id(item) for item in initial))
+        self.assertFalse(any(a.artist == b.artist for a, b in zip(result, result[1:])))
+        for count in range(1, 7):
+            for artists in product("ABC", repeat=count):
+                counts = Counter(artists)
+                for previous in (None, "A"):
+                    order = shuffle_indices(list(artists), list(range(count)), previous)
+                    self.assertEqual(sorted(order), list(range(count)))
+                    if max(counts.values()) <= (count + 1) // 2 and counts[previous] <= count // 2:
+                        played = [previous, *(artists[index] for index in order)]
+                        self.assertFalse(any(a == b for a, b in zip(played, played[1:])))
