@@ -14,9 +14,9 @@ import io.flutter.plugin.common.MethodChannel
 @UnstableApi
 class Media3AudioPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandler, EventChannel.StreamHandler {
     companion object {
-        // Evita que la escala de fuente "Enorme" de Android (>1.12x) rompa
-        // contenedores de altura fija (ITEM_H, PLAYER_BAR_H) manteniendo legibilidad.
-        private const val MAX_FONT_SCALE = 1.12f
+        // Fija la escala máxima en 1.0x para que la fuente "Enorme" de Android no
+        // recorte ni desplace contenedores de altura fija (ITEM_H, PLAYER_BAR_H).
+        private const val MAX_FONT_SCALE = 1.0f
     }
 
     private lateinit var appContext: Context

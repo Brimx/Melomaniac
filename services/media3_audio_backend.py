@@ -12,6 +12,7 @@ bajo el mismo contrato ``AudioBackend`` que ``MpvAudioBackend``:
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 from types import SimpleNamespace
 from typing import Any, Callable
@@ -114,10 +115,22 @@ class Media3AudioBackend:
         except RuntimeError:
             coro.close()
 
+    @staticmethod
+    def _parse_event_data(e: Any) -> Any:
+        data = getattr(e, "data", None)
+        if isinstance(data, str):
+            txt = data.strip()
+            if txt.startswith("{") or txt.startswith("["):
+                try:
+                    return json.loads(txt)
+                except Exception:
+                    return data
+        return data
+
     def _handle_state_event(self, e: Any) -> None:
         if self._disposed:
             return
-        data = getattr(e, "data", None)
+        data = self._parse_event_data(e)
         raw = data.get("state") if isinstance(data, dict) else data
         st = normalize_playback_state(raw)
         self._state = st
@@ -127,7 +140,7 @@ class Media3AudioBackend:
     def _handle_duration_event(self, e: Any) -> None:
         if self._disposed:
             return
-        data = getattr(e, "data", None)
+        data = self._parse_event_data(e)
         dur = data.get("duration_ms", 0) if isinstance(data, dict) else 0
         if callable(self._on_duration_change):
             self._on_duration_change(SimpleNamespace(control=self, duration=int(dur or 0)))
@@ -139,7 +152,7 @@ class Media3AudioBackend:
     def _handle_pcm_event(self, e: Any) -> None:
         if self._disposed or not callable(self._on_pcm_bands):
             return
-        data = getattr(e, "data", None)
+        data = self._parse_event_data(e)
         bands = data.get("bands") if isinstance(data, dict) else None
         if isinstance(bands, (list, tuple)) and bands:
             self._on_pcm_bands([float(v) for v in bands])
@@ -147,7 +160,7 @@ class Media3AudioBackend:
     def _handle_media_action_event(self, e: Any) -> None:
         if self._disposed or not callable(self._on_media_action):
             return
-        data = getattr(e, "data", None)
+        data = self._parse_event_data(e)
         if isinstance(data, dict):
             self._on_media_action(data)
 
@@ -173,31 +186,29 @@ class Media3AudioBackend:
         if not self._disposed:
             self._spawn(self._ctrl.set_volume(self._volume))
 
-    def play(self, position_ms: int = 0) -> None:
+    async def play(self, position_ms: int = 0) -> None:
         if self._disposed or not self.src:
             return
-        self._spawn(
-            self._ctrl.play(
-                self.src,
-                position_ms=max(0, int(position_ms or 0)),
-                title=self._meta["title"],
-                artist=self._meta["artist"],
-                album=self._meta["album"],
-                artwork_url=self._meta["artwork_url"],
-            )
+        await self._ctrl.play(
+            self.src,
+            position_ms=max(0, int(position_ms or 0)),
+            title=self._meta["title"],
+            artist=self._meta["artist"],
+            album=self._meta["album"],
+            artwork_url=self._meta["artwork_url"],
         )
 
-    def pause(self) -> None:
+    async def pause(self) -> None:
         if not self._disposed:
-            self._spawn(self._ctrl.pause())
+            await self._ctrl.pause()
 
-    def resume(self) -> None:
+    async def resume(self) -> None:
         if not self._disposed:
-            self._spawn(self._ctrl.resume())
+            await self._ctrl.resume()
 
-    def seek(self, position_ms: int) -> None:
+    async def seek(self, position_ms: int) -> None:
         if not self._disposed:
-            self._spawn(self._ctrl.seek(max(0, int(position_ms or 0))))
+            await self._ctrl.seek(max(0, int(position_ms or 0)))
 
     async def get_current_position(self) -> int:
         if self._disposed:

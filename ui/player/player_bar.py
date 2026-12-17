@@ -296,6 +296,7 @@ class PlayerBar(ft.Container):
                         on_position_change=self._on_position_change,
                         on_seek_complete=self._on_seek_complete,
                         on_pcm_bands=self._live_spectrum.feed_bands,
+                        on_media_action=self._on_media3_action,
                     )
                     try:
                         backend.apply_effects(self.get_audio_effects())
@@ -804,6 +805,20 @@ class PlayerBar(ft.Container):
         if eq_btn is not None:
             set_icon_button_state(eq_btn, color=ACCENT if clean.is_active else TEXT_MUTED)
             safe_update(eq_btn)
+
+    def _on_media3_action(self, data: dict) -> None:
+        """Atiende acciones Siguiente/Anterior enviadas desde la notificación Media3."""
+        act = str((data or {}).get("action") or "").strip().lower()
+        if act == "next":
+            self.next_track()
+        elif act == "previous":
+            self.prev_track()
+        elif act == "play":
+            if self._audio_state != fta.AudioState.PLAYING:
+                self.toggle_play_pause()
+        elif act == "pause":
+            if self._audio_state == fta.AudioState.PLAYING:
+                self.toggle_play_pause()
 
     def open_audio_effects_dialog(self) -> None:
         from ui.dialogs.audio_effects_dialog import open_audio_effects_dialog
@@ -1916,6 +1931,19 @@ class PlayerBar(ft.Container):
         fade_s = int(getattr(settings_store, "get_fade_seconds", lambda: 0)() or 0)
         use_fade = fade_s > 0 and not self._muted and self._volume > 0.0
         audio = self._ensure_audio(src, initial_volume=0.0 if use_fade else None)
+        set_meta = getattr(audio, "set_metadata", None)
+        if callable(set_meta) and cur is not None:
+            tr = cur.track
+            art_url = str(getattr(tr, "img_url", "") or "").strip()
+            try:
+                set_meta(
+                    title=str(getattr(tr, "name", "") or ""),
+                    artist=str(getattr(tr, "artist", "") or ""),
+                    album=str(getattr(tr, "album", "") or ""),
+                    artwork_url=art_url,
+                )
+            except Exception:
+                pass
         self._audio_state = fta.AudioState.PLAYING
 
         async def _retry_or_revert_play(_exc: Exception) -> None:

@@ -89,7 +89,7 @@ class TestMedia3AudioBackend(unittest.IsolatedAsyncioTestCase):
 
         backend.set_metadata(title="Tempest", artist="Deftones", album="Koi No Yokan")
         backend.src = "https://example.invalid/audio.m4a"
-        backend.play(1500)
+        await backend.play(1500)
         backend.apply_effects(
             AudioEffectsConfig(
                 eq_enabled=True,
@@ -105,10 +105,10 @@ class TestMedia3AudioBackend(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await backend.get_current_position(), 12345)
         self.assertEqual(await backend.get_duration(), 180000)
 
-        # Simula eventos nativos de estado, duración y bandas PCM
-        backend._handle_duration_event(SimpleNamespace(data={"duration_ms": 180000}))
-        backend._handle_state_event(SimpleNamespace(data={"state": "playing"}))
-        backend._handle_pcm_event(SimpleNamespace(data={"bands": [0.2, 0.9, 0.5, 0.7]}))
+        # Simula eventos nativos tanto como dict como como JSON string
+        backend._handle_duration_event(SimpleNamespace(data='{"duration_ms": 180000}'))
+        backend._handle_state_event(SimpleNamespace(data='{"state": "playing"}'))
+        backend._handle_pcm_event(SimpleNamespace(data='{"bands": [0.2, 0.9, 0.5, 0.7]}'))
 
         self.assertEqual(durs, [180000])
         self.assertEqual(states, [PlaybackState.PLAYING.value])

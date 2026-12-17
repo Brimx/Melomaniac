@@ -11,6 +11,7 @@ import android.os.Handler
 import android.os.Looper
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackParameters
@@ -26,6 +27,7 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
+import java.io.File
 import kotlin.math.roundToInt
 
 /**
@@ -45,7 +47,16 @@ object Media3AudioEngine {
     private var eqEnabled: Boolean = false
     private var eqBandsDb: List<Double> = List(10) { 0.0 }
     private var lastReportedDurationMs: Long = 0L
+    private var lastEmittedState: String? = null
     private var controllerFuture: ListenableFuture<MediaController>? = null
+
+    fun emitMediaAction(action: String, positionMs: Long? = null) {
+        val payload = mutableMapOf<String, Any?>("type" to "media_action", "action" to action)
+        if (positionMs != null) {
+            payload["position_ms"] = positionMs
+        }
+        emit(payload)
+    }
 
     private fun ensureMediaServiceBound(context: Context) {
         if (controllerFuture != null) return
@@ -114,7 +125,8 @@ object Media3AudioEngine {
                             emit(mapOf("type" to "duration", "duration_ms" to dur))
                         }
                         attachEqualizer(exo.audioSessionId)
-                        emitState(if (exo.isPlaying) "playing" else "paused")
+                        // Evita emitir "paused" transitorio mientras playWhenReady=true está arrancando
+                        emitState(if (exo.isPlaying || exo.playWhenReady) "playing" else "paused")
                     }
                     Player.STATE_ENDED -> emitState("completed")
                     Player.STATE_IDLE -> emitState("stopped")
@@ -125,6 +137,12 @@ object Media3AudioEngine {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (exo.playbackState == Player.STATE_READY) {
                     emitState(if (isPlaying) "playing" else "paused")
+                }
+            }
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (exo.playbackState == Player.STATE_READY) {
+                    emitState(if (playWhenReady) "playing" else "paused")
                 }
             }
 
@@ -148,6 +166,8 @@ object Media3AudioEngine {
     }
 
     private fun emitState(state: String) {
+        if (state == lastEmittedState) return
+        lastEmittedState = state
         emit(mapOf("type" to "state", "state" to state))
     }
 
@@ -201,15 +221,29 @@ object Media3AudioEngine {
         val exo = ensurePlayer(context)
         ensureMediaServiceBound(context)
         lastReportedDurationMs = 0L
+        lastEmittedState = null
         val metaBuilder = MediaMetadata.Builder()
             .setTitle(title)
             .setArtist(artist)
             .setAlbumTitle(album)
-        if (artworkUrl.startsWith("http://") || artworkUrl.startsWith("https://") || artworkUrl.startsWith("file://")) {
-            metaBuilder.setArtworkUri(Uri.parse(artworkUrl))
+            .setDisplayTitle(title)
+            .setSubtitle(artist)
+        val trimmedArt = artworkUrl.trim()
+        if (trimmedArt.startsWith("http://") || trimmedArt.startsWith("https://") || trimmedArt.startsWith("file://")) {
+            metaBuilder.setArtworkUri(Uri.parse(trimmedArt))
+        } else if (trimmedArt.isNotEmpty()) {
+            val f = File(trimmedArt)
+            if (f.isFile) {
+                metaBuilder.setArtworkUri(Uri.fromFile(f))
+            }
+        }
+        val mediaUri = if (src.startsWith("http://") || src.startsWith("https://") || src.startsWith("file://") || src.startsWith("content://")) {
+            Uri.parse(src)
+        } else {
+            Uri.fromFile(File(src))
         }
         val item = MediaItem.Builder()
-            .setUri(Uri.parse(src))
+            .setUri(mediaUri)
             .setMediaMetadata(metaBuilder.build())
             .build()
         exo.setMediaItem(item, positionMs.coerceAtLeast(0L))
@@ -312,7 +346,45 @@ class MelomaniacMediaService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         val exo = Media3AudioEngine.ensurePlayer(this)
-        mediaSession = MediaSession.Builder(this, exo).build()
+        // Envuelve ExoPlayer en ForwardingPlayer para exponer Siguiente/Anterior en la
+        // notificación y botones Bluetooth aunque ExoPlayer tenga 1 solo MediaItem activo.
+        val sessionPlayer = object : ForwardingPlayer(exo) {
+            override fun getAvailableCommands(): Player.Commands {
+                return super.getAvailableCommands().buildUpon()
+                    .add(Player.COMMAND_SEEK_TO_NEXT)
+                    .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                    .add(Player.COMMAND_SEEK_TO_PREVIOUS)
+                    .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                    .build()
+            }
+
+            override fun isCommandAvailable(command: Int): Boolean {
+                return when (command) {
+                    Player.COMMAND_SEEK_TO_NEXT,
+                    Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+                    Player.COMMAND_SEEK_TO_PREVIOUS,
+                    Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> true
+                    else -> super.isCommandAvailable(command)
+                }
+            }
+
+            override fun seekToNext() {
+                Media3AudioEngine.emitMediaAction("next")
+            }
+
+            override fun seekToNextMediaItem() {
+                Media3AudioEngine.emitMediaAction("next")
+            }
+
+            override fun seekToPrevious() {
+                Media3AudioEngine.emitMediaAction("previous")
+            }
+
+            override fun seekToPreviousMediaItem() {
+                Media3AudioEngine.emitMediaAction("previous")
+            }
+        }
+        mediaSession = MediaSession.Builder(this, sessionPlayer).build()
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
