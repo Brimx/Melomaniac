@@ -1,5 +1,6 @@
 package com.brimx.media3
 
+import android.content.ComponentName
 import android.content.Context
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -20,8 +21,11 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.TeeAudioProcessor
+import androidx.media3.session.MediaController
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
 import kotlin.math.roundToInt
 
 /**
@@ -41,6 +45,17 @@ object Media3AudioEngine {
     private var eqEnabled: Boolean = false
     private var eqBandsDb: List<Double> = List(10) { 0.0 }
     private var lastReportedDurationMs: Long = 0L
+    private var controllerFuture: ListenableFuture<MediaController>? = null
+
+    private fun ensureMediaServiceBound(context: Context) {
+        if (controllerFuture != null) return
+        try {
+            val ctx = context.applicationContext
+            val token = SessionToken(ctx, ComponentName(ctx, MelomaniacMediaService::class.java))
+            controllerFuture = MediaController.Builder(ctx, token).buildAsync()
+        } catch (_: Throwable) {
+        }
+    }
 
     fun setEventEmitter(emitter: ((Map<String, Any?>) -> Unit)?) {
         eventEmitter = emitter
@@ -184,6 +199,7 @@ object Media3AudioEngine {
         artworkUrl: String,
     ) {
         val exo = ensurePlayer(context)
+        ensureMediaServiceBound(context)
         lastReportedDurationMs = 0L
         val metaBuilder = MediaMetadata.Builder()
             .setTitle(title)
@@ -277,6 +293,10 @@ object Media3AudioEngine {
 
     @Synchronized
     fun release() {
+        try {
+            controllerFuture?.let { MediaController.releaseFuture(it) }
+        } catch (_: Throwable) {}
+        controllerFuture = null
         try { equalizer?.release() } catch (_: Throwable) {}
         equalizer = null
         try { player?.release() } catch (_: Throwable) {}

@@ -132,13 +132,24 @@ def open_audio_output_menu(page: ft.Page, player_bar: Any, event: Any = None) ->
     pos = getattr(event, "global_position", None) if event is not None else None
     gx = getattr(pos, "x", None) if pos is not None else getattr(event, "global_x", None)
     gy = getattr(pos, "y", None) if pos is not None else getattr(event, "global_y", None)
+    menu_w = 260.0
+    try:
+        from ui.mobile import is_compact
+        compact = bool(is_compact(page))
+    except Exception:
+        compact = False
+    page_w = float(getattr(page, "width", None) or 1024)
+    if compact or page_w < 520:
+        gx = max(8.0, (page_w - menu_w) / 2.0)
+    elif gx is not None:
+        gx = max(8.0, float(gx) - menu_w / 2.0)
     return show_context_menu(
         page,
         actions,
         x=gx,
         y=gy,
         title=t("player.audio.output_device"),
-        width=260,
+        width=menu_w,
     )
 
 
