@@ -311,11 +311,13 @@ class NowPlayingScene(ft.Container):
             max_lines=1,
             overflow=ft.TextOverflow.ELLIPSIS,
         )
-        self._artist_tap = ft.Container(
-            content=self._artist_txt,
-            ink=True,
-            border_radius=RADIUS_SHARP,
-            on_click=self._on_artist_line_click,
+        self._artist_tap = ft.GestureDetector(
+            mouse_cursor=ft.MouseCursor.CLICK,
+            on_tap_down=self._on_artist_line_click,
+            content=ft.Container(
+                content=self._artist_txt,
+                border_radius=RADIUS_SHARP,
+            ),
         )
         self._tech_info_txt = app_text(
             "",
@@ -491,13 +493,22 @@ class NowPlayingScene(ft.Container):
             spacing=SPACE_1,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         )
+        self._eq_btn = app_icon_button(
+            PIcons.EQUALIZER,
+            size=18,
+            icon_color=TEXT_MUTED,
+            tooltip="Audio y efectos (EQ)",
+            on_click=lambda _e: self.player_bar.open_audio_effects_dialog(),
+            width=34,
+            height=34,
+        )
         volume_row = ft.Container(
             padding=ft.Padding.symmetric(horizontal=SPACE_2),
             content=ft.Row(
                 controls=[
                     self._mute_btn,
                     self._vol_slider,
-                    ft.Container(width=34),
+                    self._eq_btn,
                 ],
                 spacing=SPACE_2,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -768,14 +779,33 @@ class NowPlayingScene(ft.Container):
                 self._scene_cava = cava
             except Exception:
                 self._scene_cava = None
-        if _scene_compact:
-            def _on_cava_slot_resize(e: ft.LayoutSizeChangeEvent) -> None:
-                if self._scene_cava is not None:
-                    w = float(getattr(e, "width", 0) or 0)
-                    if w > 30:
-                        self._scene_cava.set_width(w)
-                        safe_update(self._scene_cava)
+        from ui.dialogs.audio_effects_dialog import audio_device_icon
 
+        _dev_id = (
+            self.player_bar.get_audio_effects().audio_device
+            if callable(getattr(self.player_bar, "get_audio_effects", None))
+            else "auto"
+        )
+        self._output_device_icon = app_icon(
+            audio_device_icon(_dev_id),
+            size=16,
+            color=TEXT_MUTED,
+        )
+        self._output_device_btn = ft.GestureDetector(
+            mouse_cursor=ft.MouseCursor.CLICK,
+            on_tap_down=lambda e: self.player_bar.open_audio_output_menu(e),
+            content=ft.Container(
+                content=self._output_device_icon,
+                width=36,
+                height=34,
+                alignment=ft.Alignment.CENTER,
+                border=ft.Border.all(0.8, BORDER_MUTED),
+                border_radius=RADIUS_SHARP,
+                bgcolor=BG_SURFACE,
+                tooltip=t("player.audio.output_device"),
+            ),
+        )
+        if _scene_compact:
             self._mode_dock = ft.Container(
                 alignment=ft.Alignment.CENTER,
                 padding=ft.Padding.only(top=SPACE_3, left=SPACE_1, right=SPACE_1, bottom=SPACE_2),
@@ -784,10 +814,8 @@ class NowPlayingScene(ft.Container):
                         self._lyrics_mode_btn,
                         ft.Container(
                             expand=True,
-                            height=28,
                             alignment=ft.Alignment.CENTER,
-                            on_size_change=_on_cava_slot_resize,
-                            content=self._scene_cava,
+                            content=self._output_device_btn,
                         ),
                         self._queue_mode_btn,
                     ],
@@ -801,7 +829,7 @@ class NowPlayingScene(ft.Container):
                 alignment=ft.Alignment.CENTER,
                 padding=ft.Padding.only(top=SPACE_3),
                 content=ft.Row(
-                    controls=[self._lyrics_mode_btn, self._queue_mode_btn],
+                    controls=[self._lyrics_mode_btn, self._output_device_btn, self._queue_mode_btn],
                     spacing=SPACE_3,
                     alignment=ft.MainAxisAlignment.CENTER,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -2438,17 +2466,32 @@ class NowPlayingScene(ft.Container):
                     on_click=lambda alb=album_name, a=artist_name, p=plat, fn=on_alb: fn(alb, a, p),
                 )
             )
+        src_pl = getattr(self.player_bar, "_source_playlist", None)
+        on_open_pl = getattr(self.player_bar, "_on_open_playlist", None)
+        if src_pl is not None and callable(on_open_pl):
+            pl_name = str(getattr(src_pl, "name", "") or "").strip()
+            pl_label = t("player.scene.go_to_playlist_named", name=pl_name) if pl_name else t("player.scene.go_to_playlist")
+            actions.append(
+                ContextMenuAction(
+                    pl_label,
+                    icon=PIcons.PLAYLIST,
+                    on_click=lambda s=src_pl, fn=on_open_pl: (self.close(), fn(s)),
+                    divider_before=bool(actions),
+                )
+            )
         if not actions:
             return
         if len(actions) == 1 and actions[0].on_click is not None:
             actions[0].on_click()
             return
         pos = getattr(e, "global_position", None) if e is not None else None
+        gx = getattr(pos, "x", None) if pos is not None else getattr(e, "global_x", None)
+        gy = getattr(pos, "y", None) if pos is not None else getattr(e, "global_y", None)
         show_context_menu(
             self._page_ref,
             actions,
-            x=getattr(pos, "x", None),
-            y=getattr(pos, "y", None),
+            x=gx,
+            y=gy,
             title=artist_name or album_name,
         )
 
@@ -2488,11 +2531,19 @@ class NowPlayingScene(ft.Container):
 
         opts: list[ft.Control] = [
             _opt(PIcons.HEART, "Añadir o quitar de Favoritos", self._on_fav_click),
-            _opt(PIcons.QUEUE, "Ver cola de reproducción", lambda: self.toggle_panel(_TAB_COLA)),
-            _opt(PIcons.QUOTES, "Ver letra", lambda: self.toggle_panel(_TAB_LETRA)),
+            _opt(PIcons.EQUALIZER, t("player.audio.panel_label"), self.player_bar.open_audio_effects_dialog),
             _opt(PIcons.BROADCAST, t("player.radio.start"), lambda: self.player_bar.start_radio(tr)),
             _opt(PIcons.SPARKLE, t("player.radio.similar"), lambda: self._show_similar_tracks(cur)),
         ]
+        src_pl = getattr(self.player_bar, "_source_playlist", None)
+        on_open_pl = getattr(self.player_bar, "_on_open_playlist", None)
+        if src_pl is not None and callable(on_open_pl):
+            pl_name = str(getattr(src_pl, "name", "") or "").strip()
+            opts.append(_opt(
+                PIcons.PLAYLIST,
+                t("player.scene.go_to_playlist_named", name=pl_name) if pl_name else t("player.scene.go_to_playlist"),
+                lambda s=src_pl, fn=on_open_pl: (self.close(), fn(s)),
+            ))
         tr_artist = str(getattr(tr, "artist", "") or "").strip()
         tr_album = str(getattr(tr, "album", "") or "").strip()
         tr_plat = str(getattr(tr, "platform", "") or "")
@@ -2557,6 +2608,7 @@ class NowPlayingScene(ft.Container):
             bgcolor=BG_PANEL,
             dismissible=True,
             draggable=True,
+            scrollable=True,
             show_drag_handle=False,
             use_safe_area=True,
             on_dismiss=lambda _e: _cleanup_sheet(),
@@ -2564,7 +2616,7 @@ class NowPlayingScene(ft.Container):
                 avoid_intrusions_top=False,
                 content=ft.Container(
                     bgcolor=BG_PANEL,
-                    padding=ft.Padding.only(left=SPACE_2, right=SPACE_2, top=SPACE_1, bottom=SPACE_4),
+                    padding=ft.Padding.only(left=SPACE_2, right=SPACE_2, top=SPACE_1, bottom=SPACE_3),
                     content=ft.Column(
                         controls=[sheet_drag_handle(on_dismiss=_close_sheet), *opts],
                         spacing=SPACE_1,

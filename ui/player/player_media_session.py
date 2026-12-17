@@ -81,6 +81,16 @@ class MediaSessionController:
         if getattr(page, "web", False):
             return
         self._android = is_android(page)
+        if self._android:
+            # Evita publicar dos MediaSession compitiendo por foco/Bluetooth cuando
+            # AndroidX Media3 (MelomaniacMediaService) ya gestiona la sesión nativa.
+            try:
+                from services.media3_audio_backend import media3_backend_requested
+
+                if media3_backend_requested(page):
+                    return
+            except Exception:
+                pass
         try:
             if self._android:
                 from flet_media_session import MediaSession
@@ -264,7 +274,7 @@ class MediaSessionController:
                     if (
                         not self._closed
                         and generation == self._generation
-                        and p._audio_state is audio_state
+                        and normalize_playback_state(p._audio_state) is audio_state
                     ):
                         if not await self._control.set_playback_state(
                             status=status, position_ms=int(p._position_ms or 0),
@@ -314,6 +324,14 @@ class MediaSessionController:
                             )
 
     def _on_action(self, event) -> None:
+        action = getattr(event, "action", None)
+        if action is not None:
+            self._dispatch_action(
+                action,
+                getattr(event, "position_ms", None),
+                getattr(event, "value", None),
+            )
+            return
         data = getattr(event, "data", None)
         if isinstance(data, dict):
             self._dispatch_action(data.get("action"), data.get("position_ms"), data.get("value"))

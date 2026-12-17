@@ -23,6 +23,7 @@ msgpack==1.2.4
 mutagen==1.48.1
 oauthlib==3.3.1
 pillow==12.3.0
+python-mpv==1.0.8
 pyobjc-framework-MediaPlayer==12.1; sys_platform == "darwin"
 pycparser==3.0
 Pygments==2.20.0

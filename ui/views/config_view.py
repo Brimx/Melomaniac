@@ -1065,6 +1065,11 @@ class ConfigView(ft.Container):
         settings_store.set_fade_seconds(sec)
         self._changed()
 
+    def _open_audio_effects(self) -> None:
+        pb = self._find_player_bar()
+        if pb is not None and callable(getattr(pb, "open_audio_effects_dialog", None)):
+            pb.open_audio_effects_dialog()
+
     async def _on_pick_dir(self, e=None) -> None:
         try:
             current = self._download_dir

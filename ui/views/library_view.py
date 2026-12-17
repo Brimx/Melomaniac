@@ -924,6 +924,44 @@ class LibraryView(ft.Container):
             t("library.notify.fav_added", name=summary.name) if marked else t("library.notify.fav_removed", name=summary.name),
         )
 
+    def _on_import_card_to_library(self, summary) -> None:
+        """Importa una playlist remota directamente a la Biblioteca local de Melomaniac."""
+        if self.service is None:
+            return
+
+        async def _import() -> None:
+            from core.library_manifests import save_local_manifest
+
+            try:
+                meta, tracks = await self.service.fetch_playlist(summary.platform, summary.id, use_cache=True)
+            except Exception as exc:  # noqa: BLE001
+                notify(self._page_ref, t("library.notify.import_error", error=exc), kind="error")
+                return
+            if not tracks:
+                notify(self._page_ref, t("playlist_detail.notify.no_tracks_for_playlist"), kind="warn")
+                return
+            title = getattr(meta, "name", "") or summary.name
+            cover = getattr(meta, "img_url", "") or (summary.cover_urls[0] if getattr(summary, "cover_urls", None) else "")
+            await asyncio.to_thread(
+                save_local_manifest,
+                platform=LOCAL_LIBRARY_LABEL,
+                playlist_id=summary.id,
+                name=title,
+                img_url=cover,
+                tracks=list(tracks),
+            )
+            if self.library_state is not None and hasattr(self.library_state, "notify"):
+                try:
+                    self.library_state.notify()
+                except Exception:
+                    pass
+            notify(self._page_ref, t("search.notify.saved_to_library", name=title))
+
+        try:
+            self._page_ref.run_task(_import)
+        except Exception:
+            spawn_task(_import())
+
     def _on_send_card_to_gestion(self, summary) -> None:
         """Carga cualquier playlist/carpeta de Biblioteca directamente en Gestión."""
         if self._on_open_gestion is None:
@@ -1005,6 +1043,17 @@ class LibraryView(ft.Container):
         from ui.mobile import is_compact as _is_compact_card
 
         is_pinned = settings_store.is_library_item_pinned(summary.platform, summary.id)
+        extra_card_actions = None
+        if not is_local_item and self.service is not None:
+            from ui.components.context_menu import ContextMenuAction
+
+            extra_card_actions = [
+                ContextMenuAction(
+                    t("search.detail.save_to_library"),
+                    icon=PIcons.BOOKS,
+                    on_click=lambda s=summary: self._on_import_card_to_library(s),
+                )
+            ]
         card = PlaylistCard(
             summary,
             state=state,
@@ -1017,6 +1066,7 @@ class LibraryView(ft.Container):
             on_remove=(self._confirm_delete_playlist if can_delete else None),
             is_favorite=is_fav,
             subtitle_line2=subtitle_line2,
+            extra_actions=extra_card_actions,
             card_width=resolved_w,
             compact_footer=_is_compact_card(self._page_ref),
         )

@@ -17,6 +17,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable
 
+from core.audio_effects import AudioEffectsConfig, build_mpv_af_chain
 from core.playback import PlaybackState
 from services.authentication import CONFIG_DIR
 
@@ -65,9 +66,11 @@ def mpv_available() -> bool:
 
 
 def mpv_backend_requested() -> bool:
-    """``True`` cuando se solicita el backend ``libmpv`` por entorno."""
+    """``True`` por defecto en escritorio; solo se desactiva con ``MELOMANIAC_AUDIO_BACKEND=flet``."""
     raw = (os.environ.get("MELOMANIAC_AUDIO_BACKEND") or "").strip().lower()
-    return raw in ("mpv", "libmpv")
+    if raw in ("flet", "flet-audio", "flet_audio", "off", "0", "false"):
+        return False
+    return True
 
 
 class MpvAudioBackend:
@@ -114,6 +117,12 @@ class MpvAudioBackend:
         self._paused: bool = False
         self._last_duration_ms: int = 0
         self._pending_start_ms: int = 0
+        self._applied_af: str | None = None
+        self._applied_rg: str | None = None
+        self._applied_speed: float | None = None
+        self._applied_pitch: bool | None = None
+        self._applied_channels: str | None = None
+        self._applied_device: str | None = None
         self._mpv = mpv.MPV(
             video=False,
             ytdl=False,
@@ -297,6 +306,75 @@ class MpvAudioBackend:
                     self._mpv.audio_device = device or "auto"
                 except Exception:
                     pass
+
+    def apply_effects(self, cfg: AudioEffectsConfig) -> None:
+        """Aplica solo las propiedades cambiadas para evitar reinicios/chirridos del AO."""
+        with self._lock:
+            if self._disposed or self._mpv is None:
+                return
+            af_chain = build_mpv_af_chain(cfg)
+            if af_chain != self._applied_af:
+                try:
+                    self._mpv.af = af_chain
+                    self._applied_af = af_chain
+                except Exception:
+                    pass
+            rg = cfg.normalize_mode if cfg.normalize_mode in ("track", "album") else "no"
+            if rg != self._applied_rg:
+                try:
+                    self._mpv.replaygain = rg
+                    self._applied_rg = rg
+                except Exception:
+                    pass
+            spd = float(cfg.speed)
+            if spd != self._applied_speed:
+                try:
+                    self._mpv.speed = spd
+                    self._applied_speed = spd
+                except Exception:
+                    pass
+            pitch = bool(cfg.pitch_correction)
+            if pitch != self._applied_pitch:
+                try:
+                    self._mpv.audio_pitch_correction = pitch
+                    self._applied_pitch = pitch
+                except Exception:
+                    pass
+            channels = "mono" if cfg.mono else "auto-safe"
+            if channels != self._applied_channels:
+                try:
+                    self._mpv.audio_channels = channels
+                    self._applied_channels = channels
+                except Exception:
+                    pass
+            device = cfg.audio_device or "auto"
+            if device != self._applied_device:
+                try:
+                    self._mpv.audio_device = device
+                    self._applied_device = device
+                except Exception:
+                    pass
+
+    def list_audio_devices(self) -> list[tuple[str, str]]:
+        """Lista los dispositivos de salida detectados por ``libmpv`` como ``(id, etiqueta)``."""
+        devices: list[tuple[str, str]] = [("auto", "Automático (sistema)")]
+        seen = {"auto"}
+        with self._lock:
+            if self._disposed or self._mpv is None:
+                return devices
+            try:
+                raw_list = self._mpv.audio_device_list or []
+            except Exception:
+                raw_list = []
+        for entry in raw_list:
+            if not isinstance(entry, dict):
+                continue
+            name = str(entry.get("name") or "").strip()
+            desc = str(entry.get("description") or name).strip()
+            if name and name not in seen:
+                seen.add(name)
+                devices.append((name, desc))
+        return devices
 
     def release(self) -> None:
         with self._lock:

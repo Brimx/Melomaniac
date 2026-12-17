@@ -353,6 +353,20 @@ def get_last_playback() -> dict[str, Any]:
     return dict(raw) if isinstance(raw, dict) else {}
 
 
+def get_audio_effects() -> dict[str, Any]:
+    """Devuelve la configuración persistida de ecualizador, efectos y salida."""
+    raw = load_settings().get("audio_effects")
+    return dict(raw) if isinstance(raw, dict) else {}
+
+
+def set_audio_effects(payload: dict[str, Any]) -> None:
+    """Persiste la configuración de ecualizador, efectos y salida de audio."""
+    with _LOCK:
+        data = load_settings()
+        data["audio_effects"] = dict(payload or {})
+        save_settings(data)
+
+
 def set_last_playback(payload: dict[str, Any] | None) -> None:
     """Guarda o limpia la última pista, cola local y posición en milisegundos."""
     with _LOCK:

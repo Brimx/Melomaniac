@@ -22,6 +22,93 @@ class TestPlaybackStateContract(unittest.TestCase):
         self.assertEqual(normalize_playback_state("completed"), PlaybackState.COMPLETED)
         self.assertEqual(normalize_playback_state("unknown"), PlaybackState.STOPPED)
 
+    def test_audio_effects_chain_and_coercion(self) -> None:
+        from core.audio_effects import (
+            AudioEffectsConfig,
+            build_mpv_af_chain,
+            coerce_audio_effects,
+            serialize_audio_effects,
+        )
+
+        flat = AudioEffectsConfig()
+        self.assertEqual(build_mpv_af_chain(flat), "")
+        self.assertFalse(flat.is_active)
+
+        bass = flat.with_preset("bass_boost")
+        bass_on = coerce_audio_effects({**serialize_audio_effects(bass), "eq_enabled": True, "normalize_mode": "dynamic", "balance": 0.5})
+        chain = build_mpv_af_chain(bass_on)
+        self.assertTrue(chain.startswith("lavfi=["))
+        self.assertIn("volume=-4.5dB", chain)
+        self.assertIn("equalizer=f=32:t=o:w=1.0:g=6.0", chain)
+        self.assertIn("dynaudnorm=f=150:g=15", chain)
+        self.assertIn("pan=stereo|c0=0.500*c0|c1=1.000*c1", chain)
+        self.assertIn("alimiter=limit=0.98:level=disabled:attack=5:release=50", chain)
+        self.assertTrue(bass_on.is_active)
+
+        # Clamping de entradas inválidas
+        clamped = coerce_audio_effects({"speed": 99.0, "balance": -5.0, "eq_bands": [50.0] * 10})
+        self.assertEqual(clamped.speed, 2.0)
+        self.assertEqual(clamped.balance, -1.0)
+        self.assertEqual(clamped.eq_bands[0], 12.0)
+
+    def test_open_audio_effects_dialog_builds_dropdowns_without_error(self) -> None:
+        from types import SimpleNamespace
+        from core.audio_effects import AudioEffectsConfig
+        from ui.dialogs.audio_effects_dialog import open_audio_effects_dialog
+
+        shown: list[object] = []
+        fake_page = SimpleNamespace(
+            width=1280,
+            height=800,
+            overlay=[],
+            show_dialog=lambda d: shown.append(d),
+            update=lambda: None,
+        )
+        applied: list[AudioEffectsConfig] = []
+        fake_audio = SimpleNamespace(
+            apply_effects=lambda _c: None,
+            list_audio_devices=lambda: [("auto", "Automático"), ("wasapi/out", "Altavoces")],
+        )
+        fake_bar = SimpleNamespace(
+            audio=fake_audio,
+            get_audio_effects=lambda: AudioEffectsConfig(),
+            apply_audio_effects=lambda cfg, persist=True: applied.append(cfg),
+        )
+        popover = open_audio_effects_dialog(fake_page, fake_bar)
+        self.assertIsNotNone(popover)
+        self.assertEqual(len(fake_page.overlay), 1)
+        self.assertIs(fake_page.overlay[0], popover)
+        # Segunda llamada alterna y retira el popover de overlay (0 controles en RAM)
+        closed = open_audio_effects_dialog(fake_page, fake_bar)
+        self.assertIsNone(closed)
+        self.assertEqual(len(fake_page.overlay), 0)
+
+    def test_live_spectrum_analyzer_pcm_and_bands(self) -> None:
+        import math
+        import struct
+        from engine.audio_spectrum import LiveSpectrumAnalyzer
+
+        analyzer = LiveSpectrumAnalyzer(bands=16, sample_rate=8000)
+        self.assertIsNone(analyzer.sample(12))
+
+        # Alimentación PCM s16le real (tono 440 Hz)
+        pcm = b"".join(
+            struct.pack("<h", int(18000 * math.sin(2.0 * math.pi * 440.0 * i / 8000.0)))
+            for i in range(256)
+        )
+        analyzer.feed_pcm_s16le(pcm, sample_rate=8000, channels=1)
+        out = analyzer.sample(12)
+        self.assertIsNotNone(out)
+        self.assertEqual(len(out or []), 12)
+        self.assertTrue(all(0.05 <= v <= 1.0 for v in (out or [])))
+
+        # Alimentación directa de bandas (contrato Android Media3 TeeAudioProcessor)
+        analyzer.feed_bands([0.2, 0.8, 0.4, 0.9])
+        out2 = analyzer.sample(8)
+        self.assertEqual(len(out2 or []), 8)
+        analyzer.clear()
+        self.assertIsNone(analyzer.sample(8))
+
 
 @unittest.skipUnless(mpv_available(), "libmpv no disponible en este entorno")
 class TestMpvAudioBackendIntegration(unittest.IsolatedAsyncioTestCase):
@@ -75,7 +162,20 @@ class TestMpvAudioBackendIntegration(unittest.IsolatedAsyncioTestCase):
                 pos = await backend.get_current_position()
                 self.assertGreaterEqual(pos, 3800)
 
-                backend.set_equalizer("equalizer=f=1000:t=q:w=1:g=-6")
+                from core.audio_effects import AudioEffectsConfig
+
+                devices = backend.list_audio_devices()
+                self.assertGreaterEqual(len(devices), 1)
+                self.assertEqual(devices[0][0], "auto")
+                cfg = AudioEffectsConfig(
+                    eq_enabled=True,
+                    eq_preset="bass_boost",
+                    eq_bands=(6.0, 4.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+                    normalize_mode="dynamic",
+                    speed=1.1,
+                    pitch_correction=True,
+                )
+                backend.apply_effects(cfg)
                 backend.pause()
                 await asyncio.sleep(0.1)
                 self.assertIn(PlaybackState.PAUSED, states)

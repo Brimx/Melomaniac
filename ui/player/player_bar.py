@@ -163,6 +163,8 @@ class PlayerBar(ft.Container):
         self._on_add_to_playlist: Callable[[Any], Any] | None = None
         self._on_view_artist: Callable[[str, str], Any] | None = None
         self._on_view_album: Callable[[str, str, str], Any] | None = None
+        self._on_open_playlist: Callable[[Any], Any] | None = None
+        self._source_playlist: Any = None
         self._app_state: Any = None
         self._last_thumb_url: str | None = None
         self._title_marquee_task: asyncio.Task | None = None
@@ -172,6 +174,9 @@ class PlayerBar(ft.Container):
         self._spectrum_gen: int = 0
         self._spectrum_path: str = ""
         self._current_spectrum: Any = None
+        self._spectrum_cancel: threading.Event | None = None
+        from engine.audio_spectrum import LiveSpectrumAnalyzer
+        self._live_spectrum = LiveSpectrumAnalyzer()
         self._ambient_cache: dict[str, tuple[str, str] | None] = {}
         self._ambient_gen: int = 0
         self._ambient_loaded_url: str | None = None
@@ -273,7 +278,34 @@ class PlayerBar(ft.Container):
     def _create_audio_instance(self) -> Any:
         from ui.mobile import is_android
 
-        if not is_android(self._page_ref):
+        if is_android(self._page_ref):
+            try:
+                from services.media3_audio_backend import (
+                    Media3AudioBackend,
+                    media3_backend_requested,
+                )
+
+                if media3_backend_requested(self._page_ref):
+                    backend = Media3AudioBackend(
+                        self._page_ref,
+                        volume=0.0 if self._muted else self._volume,
+                        release_mode=fta.ReleaseMode.STOP,
+                        on_loaded=self._on_audio_loaded,
+                        on_duration_change=self._on_duration_change,
+                        on_state_change=self._on_state_change,
+                        on_position_change=self._on_position_change,
+                        on_seek_complete=self._on_seek_complete,
+                        on_pcm_bands=self._live_spectrum.feed_bands,
+                        on_media_action=self._on_media3_action,
+                    )
+                    try:
+                        backend.apply_effects(self.get_audio_effects())
+                    except Exception:
+                        pass
+                    return backend
+            except Exception as exc:  # noqa: BLE001
+                self._log(f"[AUDIO] Fallback a flet-audio (Media3 no disponible): {exc}")
+        else:
             try:
                 from services.mpv_audio_backend import (
                     MpvAudioBackend,
@@ -282,7 +314,7 @@ class PlayerBar(ft.Container):
                 )
 
                 if mpv_backend_requested() and mpv_available():
-                    return MpvAudioBackend(
+                    backend = MpvAudioBackend(
                         volume=0.0 if self._muted else self._volume,
                         release_mode=fta.ReleaseMode.STOP,
                         on_loaded=self._on_audio_loaded,
@@ -291,6 +323,11 @@ class PlayerBar(ft.Container):
                         on_position_change=self._on_position_change,
                         on_seek_complete=self._on_seek_complete,
                     )
+                    try:
+                        backend.apply_effects(self.get_audio_effects())
+                    except Exception:
+                        pass
+                    return backend
             except Exception as exc:  # noqa: BLE001
                 self._log(f"[AUDIO] Fallback a flet-audio (libmpv no disponible): {exc}")
         audio = fta.Audio(
@@ -740,6 +777,68 @@ class PlayerBar(ft.Container):
             set_mute = getattr(settings_store, "set_mute", None)
             if callable(set_mute):
                 set_mute(self._muted)
+        self._notify_listeners()
+
+    def get_audio_effects(self):
+        from core.audio_effects import coerce_audio_effects
+
+        raw = getattr(settings_store, "get_audio_effects", lambda: {})()
+        return coerce_audio_effects(raw)
+
+    def apply_audio_effects(self, cfg, *, persist: bool = True) -> None:
+        from core.audio_effects import coerce_audio_effects, serialize_audio_effects
+
+        clean = coerce_audio_effects(cfg)
+        if persist and hasattr(settings_store, "set_audio_effects"):
+            try:
+                settings_store.set_audio_effects(serialize_audio_effects(clean))
+            except Exception:
+                pass
+        for deck in (self.audio, self._xfade_audio):
+            apply_fn = getattr(deck, "apply_effects", None)
+            if callable(apply_fn):
+                try:
+                    apply_fn(clean)
+                except Exception:
+                    pass
+        eq_btn = getattr(self, "_eq_btn", None)
+        if eq_btn is not None:
+            set_icon_button_state(eq_btn, color=ACCENT if clean.is_active else TEXT_MUTED)
+            safe_update(eq_btn)
+
+    def _on_media3_action(self, data: dict) -> None:
+        """Usa los mismos controles de transporte que la barra del reproductor."""
+        if self._disposed:
+            return
+        act = str((data or {}).get("action") or "").strip().lower()
+        if act == "next":
+            self._on_next_click()
+        elif act == "previous":
+            self._on_prev_click()
+        elif (act == "play" and self._audio_state != fta.AudioState.PLAYING) or (
+            act == "pause" and self._audio_state == fta.AudioState.PLAYING
+        ):
+            self._on_play_pause_click()
+
+    def open_audio_effects_dialog(self) -> None:
+        from ui.dialogs.audio_effects_dialog import open_audio_effects_dialog
+
+        open_audio_effects_dialog(self._page_ref, self)
+
+    def open_audio_output_menu(self, event=None) -> None:
+        from ui.dialogs.audio_effects_dialog import open_audio_output_menu
+
+        open_audio_output_menu(self._page_ref, self, event=event)
+
+    def _sync_output_device_icon(self) -> None:
+        from ui.dialogs.audio_effects_dialog import audio_device_icon
+
+        cfg = self.get_audio_effects()
+        glyph = audio_device_icon(cfg.audio_device)
+        ico = getattr(self, "_output_device_icon", None)
+        if ico is not None:
+            ico.value = glyph
+            safe_update(ico)
         self._notify_listeners()
 
     def open_now_playing_scene(self) -> None:
@@ -1319,6 +1418,8 @@ class PlayerBar(ft.Container):
         """Crossfade real entre el deck activo y el siguiente tema en la cola."""
         if self._disposed or fade_s <= 0 or self.audio is None or not self.queue.has_next():
             return False
+        if not getattr(self.audio, "supports_crossfade", True):
+            return False
         nxt_peek = self.queue.peek_next()
         if nxt_peek is None or (nxt_peek.is_stream and nxt_peek.is_stream_expired()):
             return False
@@ -1447,6 +1548,14 @@ class PlayerBar(ft.Container):
                     return
                 if seq < self._persist_seq:
                     return
+                src_pl = getattr(self, "_source_playlist", None)
+                pl_payload = None
+                if src_pl is not None:
+                    pl_id = str(getattr(src_pl, "id", "") or "").strip()
+                    pl_plat = str(getattr(src_pl, "platform", "") or "").strip()
+                    pl_name = str(getattr(src_pl, "name", "") or "").strip()
+                    if pl_id and pl_plat:
+                        pl_payload = {"platform": pl_plat, "id": pl_id, "name": pl_name}
                 try:
                     setter({
                         "path": abs_path,
@@ -1455,6 +1564,7 @@ class PlayerBar(ft.Container):
                         "current": cur_item,
                         "queue_items": valid_items,
                         "current_index": cur_index,
+                        "source_playlist": pl_payload,
                     })
                 except Exception:
                     pass
@@ -1553,6 +1663,24 @@ class PlayerBar(ft.Container):
 
         if not playables:
             return False
+        raw_pl = saved.get("source_playlist")
+        if isinstance(raw_pl, dict) and raw_pl.get("id") and raw_pl.get("platform"):
+            try:
+                from core.library_models import PlaylistSummary
+
+                self._source_playlist = PlaylistSummary(
+                    platform=str(raw_pl["platform"]),
+                    id=str(raw_pl["id"]),
+                    name=str(raw_pl.get("name") or ""),
+                )
+            except Exception:
+                from types import SimpleNamespace
+
+                self._source_playlist = SimpleNamespace(
+                    platform=str(raw_pl["platform"]),
+                    id=str(raw_pl["id"]),
+                    name=str(raw_pl.get("name") or ""),
+                )
         self.queue.set_tracks(playables, start_index=start_idx)
         cur = self.queue.current
         if cur is None:
@@ -1805,6 +1933,19 @@ class PlayerBar(ft.Container):
         fade_s = int(getattr(settings_store, "get_fade_seconds", lambda: 0)() or 0)
         use_fade = fade_s > 0 and not self._muted and self._volume > 0.0
         audio = self._ensure_audio(src, initial_volume=0.0 if use_fade else None)
+        set_meta = getattr(audio, "set_metadata", None)
+        if callable(set_meta) and cur is not None:
+            tr = cur.track
+            art_url = str(getattr(tr, "img_url", "") or "").strip()
+            try:
+                set_meta(
+                    title=str(getattr(tr, "name", "") or ""),
+                    artist=str(getattr(tr, "artist", "") or ""),
+                    album=str(getattr(tr, "album", "") or ""),
+                    artwork_url=art_url,
+                )
+            except Exception:
+                pass
         self._audio_state = fta.AudioState.PLAYING
 
         async def _retry_or_revert_play(_exc: Exception) -> None:
@@ -1914,6 +2055,10 @@ class PlayerBar(ft.Container):
         if self._dbus_mpris is not None:
             self._dbus_mpris.stop()
         self._disposed = True
+        if self._spectrum_cancel is not None:
+            self._spectrum_cancel.set()
+            self._spectrum_cancel = None
+        self._live_spectrum.clear()
         disc = getattr(self, "_disc_peek", None)
         if disc is not None:
             disc.set_spinning(False)
@@ -2265,6 +2410,8 @@ class PlayerBar(ft.Container):
         is_stream: bool = False,
     ) -> None:
         """Verifica que el backend nativo arrancó realmente; destraba GStreamer/Android si quedó pausado."""
+        if getattr(audio, "manages_own_startup", False):
+            return
         def _still_waiting() -> bool:
             return (
                 not self._disposed
@@ -2528,6 +2675,8 @@ class PlayerBar(ft.Container):
                 self._expected_playing_stream = None
             self._stop_ticker()
         self._sync_ui()
+        if state != prev_state:
+            self._notify_listeners()
 
     # ── ticker de 250 ms independiente del plugin ──────────────────────
 
@@ -2564,6 +2713,9 @@ class PlayerBar(ft.Container):
         if want == getattr(self, "_ui_suspended", False):
             return
         self._ui_suspended = want
+        pcm_fn = getattr(getattr(self, "audio", None), "set_pcm_enabled", None)
+        if callable(pcm_fn):
+            pcm_fn(not want)
         self._sync_bar_motion(refresh_progress=not want)
         if not want and not self._scrubbing and self._is_scene_covering_bar():
             self._last_notified_pos = (-1, -1)
@@ -2637,26 +2789,36 @@ class PlayerBar(ft.Container):
                     pass
 
     def _refresh_track_spectrum(self, path: str) -> None:
-        """Extrae en segundo plano el espectro real (Opción A) de una pista local."""
+        """Extrae en segundo plano el espectro real (local o stream HTTP)."""
         norm = (path or "").strip()
         if norm == self._spectrum_path:
             return
+        if self._spectrum_cancel is not None:
+            self._spectrum_cancel.set()
+            self._spectrum_cancel = None
         self._spectrum_path = norm
         self._spectrum_gen += 1
         gen = self._spectrum_gen
         if not norm:
             self._current_spectrum = None
             return
+        # Si el backend entrega bandas PCM en vivo (p. ej. Android Media3 TeeAudioProcessor),
+        # no hace falta lanzar FFmpeg secundario.
+        if getattr(self.audio, "supports_live_pcm", False):
+            self._current_spectrum = None
+            return
         if norm in self._spectrum_cache:
             self._current_spectrum = self._spectrum_cache[norm]
             return
         self._current_spectrum = None
+        cancel_ev = threading.Event()
+        self._spectrum_cancel = cancel_ev
 
         async def _load() -> None:
             from engine.audio_spectrum import extract_track_spectrum
 
-            spec = await asyncio.to_thread(extract_track_spectrum, norm)
-            if gen != self._spectrum_gen or self._disposed:
+            spec = await asyncio.to_thread(extract_track_spectrum, norm, cancel_event=cancel_ev)
+            if gen != self._spectrum_gen or self._disposed or cancel_ev.is_set():
                 return
             if len(self._spectrum_cache) >= _SPECTRUM_CACHE_MAX:
                 oldest = next(iter(self._spectrum_cache))
@@ -2683,11 +2845,9 @@ class PlayerBar(ft.Container):
                 pos_ms = anchor_ms + round(min(now - anchor_at, _TICKER_INTERVAL_S) * 1000)
                 for viz in (getattr(self, "_viz_left", None), getattr(self, "_viz_right", None)):
                     if viz is not None and viz.visible:
-                        targets = (
-                            spec.sample_at(pos_ms, viz._bar_count)
-                            if spec is not None and viz._bar_count > 0
-                            else None
-                        )
+                        targets = self._live_spectrum.sample(viz._bar_count)
+                        if targets is None and spec is not None and viz._bar_count > 0:
+                            targets = spec.sample_at(pos_ms, viz._bar_count)
                         viz.step(self._cava_phase, playing=True, targets=targets)
                         try:
                             if hasattr(viz, "update_canvas"):
@@ -3016,7 +3176,8 @@ class PlayerBar(ft.Container):
                 self._refresh_bar_ambient(img_url, has_track=True, playing=playing)
             if is_stream:
                 self._badge_box.visible = False
-                self._refresh_track_spectrum("")
+                stream_src = str(getattr(cur, "path", "") or "")
+                self._refresh_track_spectrum(stream_src if stream_src.startswith(("http://", "https://")) else "")
             else:
                 self._badge_txt.value = f"· {(cur.container or cur.codec or 'audio').upper()}"
                 self._badge_box.tooltip = cur.stream_tooltip
@@ -3070,6 +3231,7 @@ class PlayerBar(ft.Container):
         if hasattr(self, "_ab_btn") and hasattr(self, "_ab_txt"):
             ab_active = self._ab_a_ms is not None and self._ab_b_ms is not None
             ab_pending = self._ab_a_ms is not None and self._ab_b_ms is None
+            self._ab_btn.visible = ab_active or ab_pending
             self._ab_btn.opacity = 0.4 if not has_queue else 1.0
             if ab_active:
                 self._ab_txt.value = "A–B"

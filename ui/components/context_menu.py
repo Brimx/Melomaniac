@@ -434,10 +434,17 @@ def show_context_menu(
             except Exception:
                 pass
         else:
+            needs_z_bump = bool(overlay) and overlay[-1] is not host
+            if needs_z_bump:
+                try:
+                    overlay.remove(host)
+                    overlay.append(host)
+                except ValueError:
+                    pass
             host.content = overlay_ctrl
             host.visible = True
             try:
-                host.update()
+                (page if needs_z_bump else host).update()
             except Exception:
                 try:
                     page.update()

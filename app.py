@@ -20,11 +20,10 @@ from pathlib import Path
 # MELOMANIAC_STARTUP_LOG=1. No altera el comportamiento normal.
 _PROCESS_T0 = time.perf_counter()
 
-# El flavor "light" del cliente de escritorio no incluye el plugin de audio de
-# flet_audio, así que el reproductor queda mudo sin ningún error visible.
-# Debe fijarse antes de que flet_desktop resuelva el flavor (al arrancar el
-# cliente), tanto al ejecutar desde fuente como en los binarios de escritorio.
-os.environ["FLET_DESKTOP_FLAVOR"] = "full"
+# Escritorio usa libmpv (MpvAudioBackend) en lugar de flet_audio, así que el
+# cliente ligero ("light") es suficiente y evita cargar plugins innecesarios.
+# Debe fijarse antes de que flet_desktop resuelva el flavor al arrancar.
+os.environ.setdefault("FLET_DESKTOP_FLAVOR", "light")
 if sys.platform.startswith("linux"):
     # Evita que el embedder GTK de Flet active ATK/AT-SPI sobre un socket sin
     # plug_id (`atk_socket_embed: assertion 'plug_id != NULL' failed`), que en

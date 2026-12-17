@@ -43,6 +43,10 @@ from ui.theme.tokens import (
     PLAYER_PROGRESS_ANIM_MS,
     PLAYER_PROGRESS_H,
     PLAYER_THUMB_SIZE,
+    FADER_HIT_H,
+    FADER_KNOB_H,
+    FADER_KNOB_W,
+    FADER_TRACK_H,
     RADIUS_NONE,
     RADIUS_PILL,
     SIDEBAR_BG,
@@ -1102,10 +1106,10 @@ def _build_transport_and_progress_section(bar, *, default_track_width: float = 2
     )
 
 
-_FADER_KNOB_W = 4
-_FADER_KNOB_H = 12
-_FADER_TRACK_H = 4
-_FADER_HIT_H = 24
+_FADER_KNOB_W = FADER_KNOB_W
+_FADER_KNOB_H = FADER_KNOB_H
+_FADER_TRACK_H = FADER_TRACK_H
+_FADER_HIT_H = FADER_HIT_H
 
 
 class NeoVolumeFader(ft.Container):
@@ -1336,13 +1340,36 @@ def _build_volume_and_queue_section(bar) -> ft.Row:
         border_radius=RADIUS_NONE,
         alignment=ft.Alignment.CENTER,
         ink=True,
+        visible=False,
         on_click=bar._on_ab_repeat_click,
+    )
+    bar._eq_btn = app_icon_button(
+        glyph=PIcons.EQUALIZER,
+        size=16,
+        icon_color=TEXT_MUTED,
+        tooltip=t("player.audio.panel_label"),
+        on_click=lambda _e: bar.open_audio_effects_dialog(),
+        width=28,
+        height=28,
+    )
+    bar._output_device_icon = app_icon(PIcons.SPEAKER_HIGH, size=16, color=TEXT_MUTED)
+    bar._output_device_btn = ft.GestureDetector(
+        mouse_cursor=ft.MouseCursor.CLICK,
+        on_tap_down=lambda e: bar.open_audio_output_menu(e),
+        content=ft.Container(
+            content=bar._output_device_icon,
+            width=28,
+            height=28,
+            alignment=ft.Alignment.CENTER,
+            border_radius=RADIUS_NONE,
+            tooltip=t("player.audio.output_device"),
+        ),
     )
     # Autoplay (∞) vive ahora en la cabecera del panel de Cola (D2), no flotando en la barra.
     bar._autoplay_btn = None
 
     return ft.Row(
-        controls=[bar._ab_btn, vol_row, bar._lyrics_btn, bar._queue_btn],
+        controls=[bar._ab_btn, bar._eq_btn, bar._output_device_btn, vol_row, bar._lyrics_btn, bar._queue_btn],
         spacing=SPACE_1,
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
         tight=True,

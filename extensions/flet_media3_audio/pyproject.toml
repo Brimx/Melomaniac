@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "flet-media3-audio"
+version = "0.1.0"
+description = "AndroidX Media3/ExoPlayer audio engine with MediaSessionService, hardware Equalizer, output device routing, and real-time TeeAudioProcessor PCM bands for Melomaniac."
+requires-python = ">=3.10"
+dependencies = [
+    "flet>=1.1.0",
+]
+
+[tool.setuptools]
+include-package-data = true
+
+[tool.setuptools.packages.find]
+include = ["flet_media3_audio*", "flutter*"]
+
+[tool.setuptools.package-data]
+"*" = ["**/*"]

@@ -383,12 +383,15 @@ def _step_appearance(view: "OnboardingView") -> list[ft.Control]:
     def _swatch_dots(tid: str) -> ft.Row:
         eff = resolve_effective_theme(tid, page=page)
         bg_d, bg_s, acc = get_theme_swatches(eff)
+        dots = [
+            ft.Container(width=12, height=12, bgcolor=bg_d, border=ft.Border.all(0.8, BORDER_CONTROL), border_radius=RADIUS_SM),
+            ft.Container(width=12, height=12, bgcolor=bg_s, border=ft.Border.all(0.8, BORDER_CONTROL), border_radius=RADIUS_SM),
+            ft.Container(width=12, height=12, bgcolor=acc, border_radius=RADIUS_SM),
+        ]
+        for dot in dots:
+            dot._skip_theme_recolor = True  # type: ignore[attr-defined]
         return ft.Row(
-            controls=[
-                ft.Container(width=12, height=12, bgcolor=bg_d, border=ft.Border.all(0.8, BORDER_CONTROL), border_radius=RADIUS_SM),
-                ft.Container(width=12, height=12, bgcolor=bg_s, border=ft.Border.all(0.8, BORDER_CONTROL), border_radius=RADIUS_SM),
-                ft.Container(width=12, height=12, bgcolor=acc, border_radius=RADIUS_SM),
-            ],
+            controls=dots,
             spacing=SPACE_1,
             tight=True,
         )
