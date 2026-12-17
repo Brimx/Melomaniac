@@ -48,6 +48,11 @@ from core.platform import is_android as _is_android_startup
 if _is_android_startup():
     _ensure_android_ca_bundle()
 
+if __name__ == "__main__" and "--sync-once" in sys.argv[1:]:
+    from core.sync_runtime import main as run_sync_cli
+
+    raise SystemExit(run_sync_cli())
+
 import flet as ft
 
 from core import i18n
@@ -241,7 +246,23 @@ async def main(page: ft.Page) -> None:
         )
         service = MusicApiService(state.cb)
         state.service = service
+        from core.insights import MusicInsights
+        from core.sync_runtime import make_runner, run_scheduled
+
+        state.insights = MusicInsights(state.job_journal)
+        state.playlist_sync = make_runner(service, state.job_journal)
         ui           = PlaylistManagerUI(page, state)
+        if getattr(ui, "player_bar", None) is not None:
+            ui.player_bar.listening = state.insights.recorder
+            ui.player_bar.listening.rate = ui.player_bar.get_audio_effects().speed
+            await asyncio.to_thread(state.insights.start)
+        sync_task = None
+
+        async def _check_follows() -> None:
+            try:
+                await run_scheduled(state.playlist_sync, service)
+            except Exception as exc:
+                state.log(f"[WARN] Seguimientos aplazados ({type(exc).__name__}).")
 
         async def _bg_prune_cover_cache() -> None:
             try:
@@ -343,7 +364,10 @@ async def main(page: ft.Page) -> None:
 
         async def _startup() -> None:
             """Verifica todas las sesiones después de montar la interfaz."""
+            nonlocal sync_task
             await auth_manager.run_startup_check()
+            if not _shutdown_once[0]:
+                sync_task = asyncio.create_task(_check_follows())
             library_state = getattr(ui, "library_state", None)
             if not on_android:
                 from services import desktop_integration
@@ -472,6 +496,10 @@ async def main(page: ft.Page) -> None:
                 shutdown_event.set()
                 return
             _shutdown_once[0] = True
+            if sync_task is not None:
+                sync_task.cancel()
+                await asyncio.gather(sync_task, return_exceptions=True)
+            await asyncio.to_thread(state_inst.insights.recorder.close)
             if background_jobs is not None:
                 await background_jobs.close()
             
@@ -630,6 +658,7 @@ async def main(page: ft.Page) -> None:
                 ft.AppLifecycleState.HIDE,
                 ft.AppLifecycleState.INACTIVE,
             ):
+                state.insights.recorder.checkpoint()
                 if hasattr(ui, "set_ui_suspended"):
                     ui.set_ui_suspended(True)
             elif event.state in (ft.AppLifecycleState.RESUME, ft.AppLifecycleState.SHOW):

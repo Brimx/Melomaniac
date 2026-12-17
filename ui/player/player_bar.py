@@ -744,11 +744,16 @@ class PlayerBar(ft.Container):
             if self._title_marquee_task is asyncio.current_task():
                 self._title_marquee_task = None
 
+    # El ensamblado de la app inyecta el observador. La barra no abre archivos.
+    listening = None
+
     def seek_to(self, target_ms: int) -> None:
         """Salta a ``target_ms`` si hay pista cargada con duración conocida."""
         if self.queue.current is None or self._duration_ms <= 0:
             return
         clamped = max(0, min(int(target_ms), self._duration_ms))
+        if self.listening:
+            self.listening.boundary()
         has_src = bool(self.audio is not None and getattr(self.audio, "src", None))
         if not has_src or (self._audio_state == fta.AudioState.PAUSED and self._pending_seek_ms is not None):
             self._pending_seek_ms = clamped
@@ -789,6 +794,8 @@ class PlayerBar(ft.Container):
         from core.audio_effects import coerce_audio_effects, serialize_audio_effects
 
         clean = coerce_audio_effects(cfg)
+        if self.listening:
+            self.listening.rate = clean.speed
         if persist and hasattr(settings_store, "set_audio_effects"):
             try:
                 settings_store.set_audio_effects(serialize_audio_effects(clean))
@@ -924,6 +931,8 @@ class PlayerBar(ft.Container):
         audio = self.audio
         if audio is None:
             return
+        if method == "seek" and self.listening:
+            self.listening.boundary()
         self._schedule_audio(getattr(audio, method), *args)
 
     # ── API pública de reproducción y cola ─────────────────────────────
@@ -1442,6 +1451,9 @@ class PlayerBar(ft.Container):
         incoming = self._ensure_xfade_audio()
         self.audio = incoming
         self._xfade_audio = outgoing
+        if self.listening:
+            self.listening.finish("replaced")
+            self.listening.begin(nxt.track)
 
         self._pending_seek_ms = None
         self._position_ms = 0
@@ -1840,6 +1852,11 @@ class PlayerBar(ft.Container):
         self._prefetch_task = self._spawn_ui_task(_prefetch())
 
     def _load_and_play_current(self, *, seek_ms: int = 0, _is_retry: bool = False) -> None:
+        if self.listening:
+            if _is_retry:
+                self.listening.boundary()
+            else:
+                self.listening.finish("replaced")
         self._crossfade_triggered = False
         self.clear_ab_repeat()
         self._cancel_stream_prefetch()
@@ -1933,6 +1950,8 @@ class PlayerBar(ft.Container):
         fade_s = int(getattr(settings_store, "get_fade_seconds", lambda: 0)() or 0)
         use_fade = fade_s > 0 and not self._muted and self._volume > 0.0
         audio = self._ensure_audio(src, initial_volume=0.0 if use_fade else None)
+        if self.listening:
+            self.listening.begin(cur.track, retry=_is_retry)
         set_meta = getattr(audio, "set_metadata", None)
         if callable(set_meta) and cur is not None:
             tr = cur.track
@@ -2006,6 +2025,8 @@ class PlayerBar(ft.Container):
         self._radio_track_started(cur)
 
     def _stop_playback(self) -> None:
+        if self.listening:
+            self.listening.finish("stop")
         self._media_session.end_transition()
         self._reset_radio_context()
         self._radio_listen_pause()
@@ -2039,6 +2060,8 @@ class PlayerBar(ft.Container):
 
     def release(self) -> None:
         """Libera el decodificador nativo y detiene el ticker (hard_cleanup)."""
+        if self.listening:
+            self.listening.finish("closed")
         self._persist_playback_state(sync=True)
         self._cancel_fade()
         self._cancel_stream_prefetch()
@@ -2092,6 +2115,8 @@ class PlayerBar(ft.Container):
             return
         fade_s = int(getattr(settings_store, "get_fade_seconds", lambda: 0)() or 0)
         if self._audio_state == fta.AudioState.PLAYING:
+            if self.listening:
+                self.listening.boundary(save=True)
             self._radio_listen_pause()
             self._cancel_fade()
             self._audio_state = fta.AudioState.PAUSED
@@ -2110,7 +2135,7 @@ class PlayerBar(ft.Container):
                     else max(0, int(self._position_ms))
                 )
                 self._pending_seek_ms = None
-                self._load_and_play_current(seek_ms=resume_pos)
+                self._load_and_play_current(seek_ms=resume_pos, _is_retry=True)
                 return
             self._cancel_fade()
             self._audio_state = fta.AudioState.PLAYING
@@ -2165,6 +2190,8 @@ class PlayerBar(ft.Container):
             return
         self._stream_req_seq += 1
         if self._position_ms > PlayQueue.RESTART_THRESHOLD_MS and self.queue.current is not None:
+            if self.listening:
+                self.listening.boundary()
             self._crossfade_triggered = False
             self._position_ms = 0
             was_paused = self._audio_state == fta.AudioState.PAUSED
@@ -2191,6 +2218,11 @@ class PlayerBar(ft.Container):
         prev_cur = self.queue.current
         target = self.queue.prev(elapsed_ms=self._position_ms)
         if target is not None:
+            if self.listening:
+                if target is prev_cur:
+                    self.listening.boundary()
+                else:
+                    self.listening.finish("previous")
             if target is prev_cur:
                 self._crossfade_triggered = False
                 self._position_ms = 0
@@ -2206,6 +2238,8 @@ class PlayerBar(ft.Container):
     def _on_next_click(self, _e=None) -> None:
         if not self.queue.order:
             return
+        if self.listening:
+            self.listening.finish("next")
         cur = self.queue.current
         self._radio_listen_pause()
         if cur is not None and self._radio_listened_s >= 30:
@@ -2362,6 +2396,8 @@ class PlayerBar(ft.Container):
         self._persist_playback_state()
 
     def _on_scrub_start(self, _e) -> None:
+        if self.listening:
+            self.listening.boundary()
         if self.queue.current is None or self._duration_ms <= 0:
             return
         self._scrubbing = True
@@ -2567,6 +2603,8 @@ class PlayerBar(ft.Container):
 
     def _on_seek_complete(self, _e) -> None:
         if self._is_active_audio_event(_e) and not self._scrubbing:
+            if self.listening:
+                self.listening.boundary()
             self._update_progress_visual(self._position_ms)
             self._media_session.notify()
 
@@ -2582,6 +2620,8 @@ class PlayerBar(ft.Container):
         if state is None:
             return
         prev_state = self._audio_state
+        if self.listening and state != fta.AudioState.PLAYING:
+            self.listening.boundary(save=state == fta.AudioState.PAUSED)
         if (
             state == fta.AudioState.STOPPED
             and prev_state == fta.AudioState.PLAYING
@@ -2608,6 +2648,10 @@ class PlayerBar(ft.Container):
                 )
                 return
         self._audio_state = state
+        if self.listening and state == fta.AudioState.COMPLETED:
+            self.listening.finish("natural")
+        elif self.listening and state == fta.AudioState.STOPPED:
+            self.listening.finish("error")
         if state == fta.AudioState.PLAYING:
             self._playback_confirmed_playing = True
             pending_post_seek = self._post_play_seek_ms
@@ -2898,10 +2942,13 @@ class PlayerBar(ft.Container):
                 if audio is None:
                     break
                 cur_before = self.queue.current
+                load_before = self._playback_load_id
+                generation = self.listening.generation if self.listening else None
                 try:
                     pos = await audio.get_current_position()
                     if (
                         self._disposed
+                        or load_before != self._playback_load_id
                         or self.audio is not audio
                         or self.queue.current is not cur_before
                         or self._audio_state != fta.AudioState.PLAYING
@@ -2912,6 +2959,9 @@ class PlayerBar(ft.Container):
                         self._playback_confirmed_playing = True
                     if ms >= 0 and self._accept_polled_position(ms):
                         self._position_ms = ms
+                        if (self.listening and generation == self.listening.generation
+                                and cur_before is not None and not self._scrubbing):
+                            self.listening.observe(cur_before.track, ms, self._duration_ms, load_before)
                     if self._duration_ms <= 0:
                         dur = await audio.get_duration()
                         if (
