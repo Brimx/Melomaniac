@@ -94,6 +94,9 @@ SEARCH_CACHE_JSON = CONFIG_DIR / "search_cache.json"
 SETTINGS_JSON = CONFIG_DIR / "settings.json"
 # Historial append-only de transferencias y resoluciones manuales (JSONL).
 TRANSFER_HISTORY_JSONL = CONFIG_DIR / "transfer_history.jsonl"
+PLAY_HISTORY_JSONL = CONFIG_DIR / "play_history.jsonl"
+LISTENING_DB = CONFIG_DIR / "listening.sqlite3"
+FLOW_FEEDBACK_JSON = CONFIG_DIR / "flow_feedback.json"
 TRANSFER_REPORTS_DIR = CONFIG_DIR / "transfer_reports"
 
 BROWSER_JSON_FIXED: dict[str, str] = {
@@ -435,6 +438,9 @@ __all__ = [
     "SEARCH_CACHE_JSON",
     "SETTINGS_JSON",
     "TRANSFER_HISTORY_JSONL",
+    "PLAY_HISTORY_JSONL",
+    "LISTENING_DB",
+    "FLOW_FEEDBACK_JSON",
     "TRANSFER_REPORTS_DIR",
     "BROWSER_JSON_FIXED",
     "ENV_KEYS_APPLE",

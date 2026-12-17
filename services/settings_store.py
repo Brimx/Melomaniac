@@ -59,6 +59,7 @@ _KEY_PREFERRED_BROWSERS = "preferred_browsers"
 _KEY_FADE_SECONDS = "fade_seconds"
 _KEY_RESUME_ON_OPEN = "resume_on_open"
 _KEY_SMART_SHUFFLE = "smart_shuffle"
+_KEY_LISTENING = "record_listening"
 _KEY_STREAM_WITHOUT_DOWNLOAD = "stream_without_download"
 _KEY_LAST_PLAYBACK = "last_playback"
 _KEY_RECENT_PLAYLISTS = "recent_playlists"
@@ -325,6 +326,15 @@ def get_resume_on_open() -> bool:
 def set_resume_on_open(enabled: bool) -> None:
     """Persiste si se debe reanudar la última pista al abrir."""
     _set_bool(_KEY_RESUME_ON_OPEN, enabled)
+
+
+def get_record_listening() -> bool:
+    """Solo una elección booleana explícita habilita el registro local."""
+    return load_settings().get(_KEY_LISTENING) is True
+
+
+def set_record_listening(enabled: bool) -> None:
+    _set_bool(_KEY_LISTENING, enabled is True)
 
 
 def get_smart_shuffle() -> bool:

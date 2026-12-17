@@ -188,6 +188,7 @@ class TransferRunner:
             issues=issues,
             verification_pending=phase in ("submitted", "review"),
             recovery_id=job_id, recovery_phase="" if phase == "confirmed" else phase,
+            operation_id=job_id,
         )
         self._state.transfer_state = TransferState.DONE if phase == "confirmed" else TransferState.ERROR
 
@@ -215,6 +216,7 @@ class TransferRunner:
             self._state.transfer_state = TransferState.ERROR
             self._finalize_transfer_report(
                 detected=len(selected),
+                operation_id=job_id,
                 destination=dest,
                 tracks=selected,
                 title=eff_title,
@@ -618,6 +620,7 @@ class TransferRunner:
             self._state.service.save_search_cache()
             self._finalize_transfer_report(
                 destination=dest,
+                operation_id=job_id,
                 tracks=selected,
                 title=eff_title,
                 description=eff_description,
@@ -672,6 +675,7 @@ class TransferRunner:
         self,
         detected: Optional[int] = None,
         *,
+        operation_id: str = "",
         destination: Optional[str] = None,
         tracks: Optional[list[Track]] = None,
         title: Optional[str] = None,
@@ -742,6 +746,7 @@ class TransferRunner:
             verification_pending=verification_pending,
             by_occurrence=tracks is not None,
         )
+        report.operation_id = operation_id
         self._state.last_report = report
         try:
             append_transfer_log(report, TRANSFER_HISTORY_JSONL)
