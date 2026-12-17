@@ -546,7 +546,7 @@ jobs:
           python scripts/build_android.py --wheel-dir "$RUNNER_TEMP/android-wheels"
           uv venv "$RUNNER_TEMP/android-tests"
           PYTHON="$RUNNER_TEMP/android-tests/bin/python"
-          python -c 'import tomllib; from pathlib import Path; print(*(d for d in tomllib.loads(Path("pyproject.toml").read_text())["project"]["dependencies"] if not d.startswith(("spotapi==", "flet-auth-webview", "flet-media-session"))), sep="\n")' > "$RUNNER_TEMP/android-tests/requirements.txt"
+          python -c 'import tomllib; from pathlib import Path; print(*(d for d in tomllib.loads(Path("pyproject.toml").read_text())["project"]["dependencies"] if not d.startswith(("spotapi==", "flet-auth-webview", "flet-media-session", "flet-media3-audio"))), sep="\n")' > "$RUNNER_TEMP/android-tests/requirements.txt"
           uv pip install --python "$PYTHON" -r "$RUNNER_TEMP/android-tests/requirements.txt" "$RUNNER_TEMP"/android-wheels/*.whl
           uv pip check --python "$PYTHON"
           ANDROID_ROOT=/system "$PYTHON" -c 'from importlib.metadata import version; from importlib.util import find_spec; assert find_spec("curl_cffi") is None; assert version("spotapi") == "1.2.8+android.1"; from services.platforms import spotify; assert spotify.HAS_SPOTIFY, spotify._SPOTIFY_IMPORT_ERROR; import yt_dlp'
