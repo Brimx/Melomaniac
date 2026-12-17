@@ -171,7 +171,7 @@ def audit_contents(apk: Path, readelf: str | None = None) -> None:
             continue
         if re.search(r"curl[-_]?cffi|libcurl", path, re.IGNORECASE):
             raise ValueError(f"El APK contiene curl: {path}")
-    required = ("flet_auth_webview", "flet_media_session", "spotapi", "yt_dlp", "certifi")
+    required = ("flet_auth_webview", "flet_media_session", "flet_media3_audio", "spotapi", "yt_dlp", "certifi")
     for package in required:
         if not any(re.search(rf"(?:^|[/!]){package}/", path) for path in paths):
             raise ValueError(f"No se encontró {package} en el APK")

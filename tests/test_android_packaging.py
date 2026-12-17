@@ -14,7 +14,7 @@ class AndroidPackagingTest(TestCase):
     def _apk(self, path: Path, extra: str | None = None) -> Path:
         site_packages = BytesIO()
         with ZipFile(site_packages, "w") as nested:
-            for name in ("flet_auth_webview", "flet_media_session", "spotapi", "yt_dlp", "certifi"):
+            for name in ("flet_auth_webview", "flet_media_session", "flet_media3_audio", "spotapi", "yt_dlp", "certifi"):
                 nested.writestr(f"{name}/__init__.pyc", "")
             nested.writestr(f"spotapi-{build_android.WHEEL_VERSION}.dist-info/METADATA", "")
             if extra:

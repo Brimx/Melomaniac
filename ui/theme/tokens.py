@@ -439,6 +439,8 @@ def _recolor_control_tree(roots: list, color_map: dict[str, str]) -> int:
         if nid in seen:
             continue
         seen.add(nid)
+        if getattr(node, "_skip_theme_recolor", False):
+            continue
         for attr in (
             "bgcolor",
             "color",

@@ -8,6 +8,7 @@ dependencies = [
     "flet-audio==1.1.4",
     "flet-auth-webview",
     "flet-media-session",
+    "flet-media3-audio",
     "httpx==0.29.0",
     "requests==2.34.2",
     "ytmusicapi==1.12.4",
