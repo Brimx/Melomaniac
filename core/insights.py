@@ -64,7 +64,8 @@ def library_collections(*, snapshots=None, verified_details=None):
 
 
 class MusicInsights:
-    def __init__(self, journal: JobJournal):
+    def __init__(self, journal: JobJournal, *, session_details=dict):
+        self._session_details = session_details
         self.journal = journal
         self.history = PlayHistory(authentication.PLAY_HISTORY_JSONL)
         self.recorder = ListeningRecorder(self.history)
@@ -117,6 +118,8 @@ class MusicInsights:
                              kind=kind, limit=limit, offset=offset)
 
     def library(self, **sources):
+        if "verified_details" not in sources:
+            sources["verified_details"] = self._session_details()
         groups, files = library_collections(**sources)
         return inventory(groups, physical_files=files)
 
@@ -141,7 +144,7 @@ class MusicInsights:
         """Un único historial externo elegido para cubrir el período previo al registro local."""
         favorites = [track_from_manifest_dict(item) for item in favorites_store.list_favorite_tracks()]
         if candidates is None:
-            groups, _ = library_collections()
+            groups, _ = library_collections(verified_details=self._session_details())
             candidates = [track for group in groups for track in (group.tracks or ())]
             candidates.extend(favorites)
         rows = []

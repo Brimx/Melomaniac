@@ -87,6 +87,7 @@ class AppleClient:
     def __init__(self, http_session: Optional[httpx.Client] = None) -> None:
         self._http_session = http_session
         self._am_headers: dict = {}
+        self.library_session = object()
         self._am_public_headers: dict = {}
         self._am_storefront: str = "us"
         self._am_rate_limiter = AppleRequestLimiter()
@@ -97,6 +98,7 @@ class AppleClient:
     def cleanup(self) -> None:
         """Limpia credenciales HTTP en memoria de Apple Music."""
         self._am_headers = {}
+        self.library_session = object()
         self._am_public_headers = {}
 
     def ensure_ready(self) -> None:
@@ -162,6 +164,7 @@ class AppleClient:
                 )
                 if resp.status_code == 200:
                     self._am_headers    = am_headers
+                    self.library_session = object()
                     self._http_session.headers.update(am_headers)
                     self._am_storefront = resp.json().get("data", [{}])[0].get("id", "us")
                     self.auth_error = ""
@@ -191,6 +194,7 @@ class AppleClient:
                         continue
                     print("[Apple Music] init offline (storefront no resuelto) — fallback us")
                     self._am_headers    = am_headers
+                    self.library_session = object()
                     self._http_session.headers.update(am_headers)
                     self._am_storefront = "us"
                     self.auth_error = ""

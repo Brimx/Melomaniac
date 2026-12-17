@@ -177,6 +177,8 @@ class MusicApiService:
         # Claves (platform, cache_id) cuyo caché se está refrescando en
         # segundo plano; evita lanzar dos refrescos de la misma playlist.
         self._playlist_refreshing: set[tuple[str, str]] = set()
+        self._details_lock = Lock()
+        self._details = {}
         self._playlist_refresh_tasks: set[asyncio.Task] = set()
         self.auth_manager = None
 
@@ -211,6 +213,8 @@ class MusicApiService:
                 task.cancel()
         self._playlist_refresh_tasks.clear()
         self._clients.cleanup()
+        with self._details_lock:
+            self._details.clear()
 
     def cleanup_sessions(self) -> None:
         self._cleanup_sessions()
@@ -329,6 +333,28 @@ class MusicApiService:
 
     # ── Playlist Fetching ──────────────────────────────────────────────
 
+    def session_details(self):
+        """Solo lecturas completas de red. El caché de disco no identifica al propietario."""
+        with self._details_lock:
+            return {
+                key: tracks for key, (marker, tracks) in self._details.items()
+                if marker is getattr(self._clients.get(key[0]), "library_session", None)
+            }
+
+    def _remember_detail(self, key, marker, meta, tracks):
+        if marker is None:
+            return
+        with self._details_lock:
+            if marker is not getattr(self._clients.get(key[0]), "library_session", None):
+                return
+            self._details.pop(key, None)
+            if meta.read_complete is not True or meta.from_stale_cache or meta.source_total != len(tracks):
+                return
+            # Conservar referencias acotadas en RAM, sin copiar audio o credenciales.
+            self._details[key] = (marker, tuple(tracks))
+            while sum(len(rows) for _, rows in self._details.values()) > 20_000 or len(self._details) > 100:
+                self._details.pop(next(iter(self._details)))
+
     async def fetch_playlist(
         self,
         platform: str,
@@ -365,7 +391,9 @@ class MusicApiService:
         # El breaker protege llamadas de red: una copia en disco se sirve
         # aunque la plataforma esté en cooldown.
         self._cb[platform].check_or_raise()
+        marker = getattr(client, "library_session", None)
         meta, tracks = await asyncio.to_thread(fetch, progress_cb)
+        self._remember_detail((platform, cache_id), marker, meta, tracks)
         await asyncio.to_thread(playlist_cache.save, platform, cache_id, meta, tracks)
         return meta, tracks
 
@@ -390,7 +418,9 @@ class MusicApiService:
         """Descarga y guarda la playlist sin propagar errores al llamador."""
         try:
             self._cb[platform].check_or_raise()
+            marker = getattr(self._clients.get(platform), "library_session", None)
             meta, tracks = await asyncio.to_thread(fetch, None)
+            self._remember_detail((platform, cache_id), marker, meta, tracks)
             await asyncio.to_thread(
                 playlist_cache.save, platform, cache_id, meta, tracks
             )

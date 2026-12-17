@@ -212,6 +212,25 @@ class TestRecorder(unittest.TestCase):
 
 
 class TestHeadless(unittest.IsolatedAsyncioTestCase):
+    async def test_library_details_expire_with_session_and_ignore_partial_results(self):
+        from services.api_service import MusicApiService
+        from core.models import PlaylistMeta
+
+        service = MusicApiService({})
+        self.addCleanup(service.cleanup_sessions)
+        client = service._spotify
+        key = ("Spotify", "source")
+        marker = client.library_session
+        meta = PlaylistMeta("Lista", source_total=1, read_complete=True)
+        service._remember_detail(key, marker, meta, [song()])
+        self.assertEqual(service.session_details()[key][0].id, "a")
+        service._remember_detail(key, marker, replace(meta, read_complete=False), [song()])
+        self.assertFalse(service.session_details())
+        service._remember_detail(key, marker, meta, [song()])
+        client.cleanup()
+        service._remember_detail(key, marker, meta, [song()])
+        self.assertFalse(service.session_details())
+
     async def test_credentials_and_storefront_are_not_account_ids(self):
         login = SimpleNamespace(logged_in=True)
         yt = SimpleNamespace(_ytm=object(), current_account_id=AsyncMock(return_value="UCverified"))

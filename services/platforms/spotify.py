@@ -249,6 +249,7 @@ class SpotifyClient:
     def __init__(self, http_session=None) -> None:
         self._http_session = http_session
         self._sp_login = None
+        self.library_session = object()
         self._sp_cfg = None
         # Instancia Song reutilizable: SpotAPI re-fetchea sesión, client token
         # y hashes JS (~5-8 requests) cada vez que se construye un BaseClient.
@@ -264,6 +265,7 @@ class SpotifyClient:
     def cleanup(self) -> None:
         """Limpia credenciales y clientes SpotAPI en memoria."""
         self._sp_login = None
+        self.library_session = object()
         self._sp_cfg = None
         self._sp_song = None
         self._sp_artist = None
@@ -300,6 +302,7 @@ class SpotifyClient:
             self.auth_error = missing_session_error(eff, "config/spotify_cookies.json", diag)
             self.session_source = ""
             self._sp_login = None
+            self.library_session = object()
             self._sp_song = None
             return False
 
@@ -323,6 +326,7 @@ class SpotifyClient:
                     last_err = t("services.auth.spotify_invalid_cookies")
                     continue
                 self._sp_login = login
+                self.library_session = object()
                 self._sp_cfg   = cfg
                 self._sp_cfg.client.timeout = CFG_SPOTIFY_HTTP_TIMEOUT
                 # Sonda real a libraryV3: Login.from_cookies fija logged_in=True sin verificar.
@@ -338,6 +342,7 @@ class SpotifyClient:
                 last_err = RejectedCredentialsMessage(formatted) if isinstance(exc, SessionRejectedError) else formatted
                 print(f"[Spotify] init failed ({source}): {formatted}")
                 self._sp_login = None
+                self.library_session = object()
                 self._sp_cfg   = None
                 self._sp_song  = None
         self.auth_error = last_err or t("services.auth.spotify_cookies_rejected")

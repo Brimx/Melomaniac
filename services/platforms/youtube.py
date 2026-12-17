@@ -141,6 +141,7 @@ class YouTubeClient:
 
     def __init__(self, timeout: float = CFG_YOUTUBE_HTTP_TIMEOUT) -> None:
         self._ytm = None
+        self.library_session = object()
         self._ytm_anon = None
         self._ytm_lock = threading.RLock()
         self.auth_error: str = ""
@@ -166,6 +167,7 @@ class YouTubeClient:
         except OSError:
             pass
         self._ytm = None
+        self.library_session = object()
         self._ytm_anon = None
 
     def _ytm_anon_client(self):
@@ -243,12 +245,14 @@ class YouTubeClient:
             self.auth_error = missing_session_error(eff, "config/browser.json", diag)
             self.session_source = ""
             self._ytm = None
+            self.library_session = object()
             return False
 
         last_err = ""
         for source, headers in candidates:
             try:
                 self._ytm = YTMusic(auth=headers, requests_session=self._yt_http_session)
+                self.library_session = object()
                 self._ytm_library_playlists(limit=1)
                 self.auth_error = ""
                 self.session_source = source
@@ -266,6 +270,7 @@ class YouTubeClient:
                 else:
                     print(f"[YouTube Music] init failed ({source}): {exc}")
                 self._ytm = None
+                self.library_session = object()
         self.auth_error = last_err or t("services.auth.check_failed", platform="YouTube Music")
         self.session_source = ""
         return False

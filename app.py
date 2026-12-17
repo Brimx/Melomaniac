@@ -249,7 +249,7 @@ async def main(page: ft.Page) -> None:
         from core.insights import MusicInsights
         from core.sync_runtime import make_runner, run_scheduled
 
-        state.insights = MusicInsights(state.job_journal)
+        state.insights = MusicInsights(state.job_journal, session_details=service.session_details)
         state.playlist_sync = make_runner(service, state.job_journal)
         ui           = PlaylistManagerUI(page, state)
         if getattr(ui, "player_bar", None) is not None:
