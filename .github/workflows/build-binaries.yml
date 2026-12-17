@@ -560,6 +560,10 @@ jobs:
         run: |
           python -c "import sys; sys.path.insert(0, 'extensions/flet_media_session'); from flet_media_session import MediaSession; from flet.controls.control_event import get_event_field_type; w = MediaSession(); get_event_field_type(w, 'on_action')"
 
+      - name: Verify Media3Audio event handlers
+        run: |
+          python -c "import sys; sys.path.insert(0, 'extensions/flet_media3_audio'); from flet_media3_audio import Media3Audio; from flet.controls.control_event import get_event_field_type; w = Media3Audio(); [get_event_field_type(w, f) for f in ('on_state_change', 'on_duration_change', 'on_seek_complete', 'on_pcm_bands', 'on_media_action')]"
+
       - name: Build Android APK (arm64-v8a)
         id: apk
         env:

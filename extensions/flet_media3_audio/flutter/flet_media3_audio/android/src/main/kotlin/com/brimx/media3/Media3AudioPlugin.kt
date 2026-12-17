@@ -1,18 +1,53 @@
 package com.brimx.media3
 
+import android.app.Activity
 import android.content.Context
+import android.content.res.Configuration
 import androidx.media3.common.util.UnstableApi
 import io.flutter.embedding.engine.plugins.FlutterPlugin
+import io.flutter.embedding.engine.plugins.activity.ActivityAware
+import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 
 @UnstableApi
-class Media3AudioPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel.StreamHandler {
+class Media3AudioPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandler, EventChannel.StreamHandler {
+    companion object {
+        // Evita que la escala de fuente "Enorme" de Android (>1.12x) rompa
+        // contenedores de altura fija (ITEM_H, PLAYER_BAR_H) manteniendo legibilidad.
+        private const val MAX_FONT_SCALE = 1.12f
+    }
+
     private lateinit var appContext: Context
     private lateinit var methodChannel: MethodChannel
     private lateinit var eventChannel: EventChannel
     private var eventSink: EventChannel.EventSink? = null
+
+    private fun clampFontScale(activity: Activity) {
+        try {
+            val res = activity.resources
+            val cfg = Configuration(res.configuration)
+            if (cfg.fontScale > MAX_FONT_SCALE) {
+                cfg.fontScale = MAX_FONT_SCALE
+                @Suppress("DEPRECATION")
+                res.updateConfiguration(cfg, res.displayMetrics)
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    override fun onAttachedToActivity(binding: ActivityPluginBinding) {
+        clampFontScale(binding.activity)
+    }
+
+    override fun onDetachedFromActivityForConfigChanges() {}
+
+    override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) {
+        clampFontScale(binding.activity)
+    }
+
+    override fun onDetachedFromActivity() {}
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         appContext = binding.applicationContext

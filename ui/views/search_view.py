@@ -776,6 +776,37 @@ class SearchView(ft.Container):
 
         return [alb for _, alb in sorted(enumerate(albums), key=_key, reverse=True)]
 
+    async def _import_album_to_library(self, platform: str, album_id: str, album_name: str, cover: str) -> None:
+        service = getattr(self.app_state, "service", None)
+        fn = getattr(service, "fetch_album_tracks", None) if service is not None else None
+        if not callable(fn) or not album_id:
+            notify(self._page_ref, t("search.notify.album_unavailable"), kind="error")
+            return
+        try:
+            meta, tracks = await fn(platform, album_id)
+        except Exception as exc:  # noqa: BLE001
+            notify(self._page_ref, t("search.notify.album_load_error", error=exc), kind="error")
+            return
+        if not tracks:
+            notify(self._page_ref, t("playlist_detail.notify.no_tracks_for_playlist"), kind="warn")
+            return
+        title = getattr(meta, "name", "") or album_name
+        img = getattr(meta, "img_url", "") or cover
+        await asyncio.to_thread(
+            save_local_manifest,
+            platform=LOCAL_LIBRARY_LABEL,
+            playlist_id=album_id,
+            name=title,
+            img_url=img,
+            tracks=list(tracks),
+        )
+        if self.library_state is not None and hasattr(self.library_state, "notify"):
+            try:
+                self.library_state.notify()
+            except Exception:
+                pass
+        notify(self._page_ref, t("search.notify.saved_to_library", name=title))
+
     async def _send_album_to_gestion(self, platform: str, album_id: str, album_name: str) -> None:
         service = getattr(self.app_state, "service", None)
         fn = getattr(service, "fetch_album_tracks", None) if service is not None else None
@@ -815,15 +846,27 @@ class SearchView(ft.Container):
             track_count=None,
             external_url=str(alb.get("external_url") or ""),
         )
-        extra = [
-            ContextMenuAction(
-                t("search.detail.load_in_gestion"),
-                icon=PIcons.ARROWS_LEFT_RIGHT,
-                on_click=lambda xid=aid, xname=aname, xp=platform: spawn_task(
-                    self._send_album_to_gestion(xp, xid, xname)
-                ),
+        extra: list[ContextMenuAction] = []
+        if aid:
+            extra.append(
+                ContextMenuAction(
+                    t("search.detail.save_to_library"),
+                    icon=PIcons.BOOKS,
+                    on_click=lambda xid=aid, xname=aname, xcov=acov, xp=platform: spawn_task(
+                        self._import_album_to_library(xp, xid, xname, xcov)
+                    ),
+                )
             )
-        ] if aid and callable(self._on_load_in_gestion) else []
+        if aid and callable(self._on_load_in_gestion):
+            extra.append(
+                ContextMenuAction(
+                    t("search.detail.load_in_gestion"),
+                    icon=PIcons.ARROWS_LEFT_RIGHT,
+                    on_click=lambda xid=aid, xname=aname, xp=platform: spawn_task(
+                        self._send_album_to_gestion(xp, xid, xname)
+                    ),
+                )
+            )
         return PlaylistCard(
             alb_summary,
             on_tap=lambda _s, xid=aid, xname=aname, xcov=acov, xp=platform: spawn_task(

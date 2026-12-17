@@ -10,8 +10,6 @@ Unifica en un único servicio nativo Android (`MediaSessionService`):
   en Kotlin enviado a ≤10 fps por el evento `on_pcm_bands`.
 """
 
-from __future__ import annotations
-
 from typing import Optional
 
 import flet as ft
