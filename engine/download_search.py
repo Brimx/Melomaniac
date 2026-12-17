@@ -195,8 +195,11 @@ def _remux_audio_only(stream_url: str, cache_key: str, *, timeout_s: int = 20) -
 
 
 def _needs_dash_remux() -> bool:
-    """True en Windows, donde Media Foundation no reproduce .m4a locales con marca ``dash``."""
-    return sys.platform == "win32"
+    """True en Windows con Media Foundation (``libmpv`` reproduce DASH M4A nativamente)."""
+    if sys.platform != "win32":
+        return False
+    backend = (os.environ.get("MELOMANIAC_AUDIO_BACKEND") or "").strip().lower()
+    return backend not in ("mpv", "libmpv")
 
 
 def _is_dash_mp4_file(path: Path) -> bool:

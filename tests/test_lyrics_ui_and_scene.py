@@ -823,10 +823,13 @@ class TestAmbientExtractionAndNowPlayingScene(unittest.TestCase):
                 bar = PlayerBar(page)
                 self.assertIsInstance(bar._disc_peek, VinylDisc)
                 self.assertTrue(bar._disc_peek._compact)
-                self.assertIsInstance(bar._disc_peek._rotator.content, cv.Canvas)
-                self.assertTrue(
-                    any(isinstance(s, cv.Arc) for s in bar._disc_peek._rotator.content.shapes)
-                )
+                rot_mini = bar._disc_peek._rotator.content
+                self.assertIsInstance(rot_mini, (ft.Image, cv.Canvas))
+                if isinstance(rot_mini, ft.Image):
+                    self.assertIsInstance(rot_mini.src, bytes)
+                    self.assertTrue(rot_mini.src.startswith(b"\x89PNG"))
+                else:
+                    self.assertTrue(any(isinstance(s, cv.Arc) for s in rot_mini.shapes))
                 self.assertFalse(bar._disc_peek._should_spin)
 
                 # Al reproducir en vista normal, el mini disco gira; al pausar o con reduce_motion, frena
@@ -851,10 +854,13 @@ class TestAmbientExtractionAndNowPlayingScene(unittest.TestCase):
                 scene = bar._now_playing_scene
                 self.assertIsInstance(scene._disc, VinylDisc)
                 self.assertFalse(scene._disc._compact)
-                self.assertIsInstance(scene._disc._rotator.content, cv.Canvas)
-                self.assertTrue(
-                    any(isinstance(s, cv.Arc) for s in scene._disc._rotator.content.shapes)
-                )
+                rot_big = scene._disc._rotator.content
+                self.assertIsInstance(rot_big, (ft.Image, cv.Canvas))
+                if isinstance(rot_big, ft.Image):
+                    self.assertIsInstance(rot_big.src, bytes)
+                    self.assertTrue(rot_big.src.startswith(b"\x89PNG"))
+                else:
+                    self.assertTrue(any(isinstance(s, cv.Arc) for s in rot_big.shapes))
 
                 bar.release()
                 self.assertFalse(bar._disc_peek._should_spin)

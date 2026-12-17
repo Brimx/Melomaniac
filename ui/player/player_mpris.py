@@ -4,10 +4,8 @@ from __future__ import annotations
 
 import os
 
-import flet_audio as fta
-
 from core.models import Track
-from core.playback import PlayableTrack, RepeatMode
+from core.playback import PlayableTrack, PlaybackState, RepeatMode, normalize_playback_state
 from services import settings_store
 from services.mpris_service import LoopStatus, MPRISService, PlaybackStatus
 
@@ -72,11 +70,11 @@ class MprisController:
             pass
 
     def _play(self) -> None:
-        if self._player._audio_state != fta.AudioState.PLAYING:
+        if normalize_playback_state(self._player._audio_state) != PlaybackState.PLAYING:
             self._player._on_play_pause_click()
 
     def _pause(self) -> None:
-        if self._player._audio_state == fta.AudioState.PLAYING:
+        if normalize_playback_state(self._player._audio_state) == PlaybackState.PLAYING:
             self._player._on_play_pause_click()
 
     def _seek_to(self, target_ms: int) -> None:
@@ -127,9 +125,10 @@ class MprisController:
             return
         if p.queue.current is None:
             svc.clear_track()
-        if p._audio_state == fta.AudioState.PLAYING:
+        st = normalize_playback_state(p._audio_state)
+        if st == PlaybackState.PLAYING:
             svc.set_playback_status(PlaybackStatus.PLAYING)
-        elif p._audio_state == fta.AudioState.PAUSED:
+        elif st == PlaybackState.PAUSED:
             svc.set_playback_status(PlaybackStatus.PAUSED)
         else:
             svc.set_playback_status(PlaybackStatus.STOPPED)

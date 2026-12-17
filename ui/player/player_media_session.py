@@ -9,12 +9,10 @@ import sys
 from pathlib import Path
 from urllib.request import url2pathname
 
-import flet_audio as fta
-
 from core.config import COVER_HTTP_TIMEOUT, COVER_MAX_BYTES
 from core.models import Track
 from core.platform import is_android
-from core.playback import PlayableTrack
+from core.playback import PlayableTrack, PlaybackState, normalize_playback_state
 
 _TRANSITION_TIMEOUT_S = 20.0
 
@@ -144,7 +142,7 @@ class MediaSessionController:
             if (
                 self._active
                 and self._transition_task is None
-                and self._player._audio_state is not fta.AudioState.PLAYING
+                and normalize_playback_state(self._player._audio_state) != PlaybackState.PLAYING
             ):
                 await self._deactivate()
 
@@ -203,10 +201,10 @@ class MediaSessionController:
                 if self._closed or self._failures >= 2:
                     return
                 p = self._player
-                audio_state = p._audio_state
+                audio_state = normalize_playback_state(p._audio_state)
                 status = {
-                    fta.AudioState.PLAYING: "playing",
-                    fta.AudioState.PAUSED: "paused",
+                    PlaybackState.PLAYING: "playing",
+                    PlaybackState.PAUSED: "paused",
                 }.get(audio_state, "stopped")
                 if status != "playing" and self._transition_task is not None:
                     if self._active:
@@ -324,7 +322,7 @@ class MediaSessionController:
         if self._closed or not self._active:
             return
         p = self._player
-        playing = p._audio_state is fta.AudioState.PLAYING
+        playing = normalize_playback_state(p._audio_state) == PlaybackState.PLAYING
         if action == "play_pause" or (action == "play" and not playing) or (action == "pause" and playing):
             p._on_play_pause_click()
         elif action == "stop":

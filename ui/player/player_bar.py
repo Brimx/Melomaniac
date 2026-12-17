@@ -270,7 +270,29 @@ class PlayerBar(ft.Container):
             except Exception:
                 pass
 
-    def _create_audio_instance(self) -> fta.Audio:
+    def _create_audio_instance(self) -> Any:
+        from ui.mobile import is_android
+
+        if not is_android(self._page_ref):
+            try:
+                from services.mpv_audio_backend import (
+                    MpvAudioBackend,
+                    mpv_available,
+                    mpv_backend_requested,
+                )
+
+                if mpv_backend_requested() and mpv_available():
+                    return MpvAudioBackend(
+                        volume=0.0 if self._muted else self._volume,
+                        release_mode=fta.ReleaseMode.STOP,
+                        on_loaded=self._on_audio_loaded,
+                        on_duration_change=self._on_duration_change,
+                        on_state_change=self._on_state_change,
+                        on_position_change=self._on_position_change,
+                        on_seek_complete=self._on_seek_complete,
+                    )
+            except Exception as exc:  # noqa: BLE001
+                self._log(f"[AUDIO] Fallback a flet-audio (libmpv no disponible): {exc}")
         audio = fta.Audio(
             volume=0.0 if self._muted else self._volume,
             release_mode=fta.ReleaseMode.STOP,

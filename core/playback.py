@@ -15,11 +15,51 @@ import re
 import time
 from dataclasses import dataclass
 from enum import Enum, auto
-from typing import Iterable
+from typing import Any, Callable, Iterable, Protocol, runtime_checkable
 from urllib.parse import parse_qs, urlparse
 
 from core.config import LOCAL_LIBRARY_LABEL
 from core.models import Track
+
+
+class PlaybackState(str, Enum):
+    """Estado de reproducción agnóstico al motor (flet-audio, libmpv, Media3)."""
+
+    STOPPED = "stopped"
+    PLAYING = "playing"
+    PAUSED = "paused"
+    COMPLETED = "completed"
+    DISPOSED = "disposed"
+
+
+def normalize_playback_state(value: Any) -> PlaybackState:
+    """Convierte ``PlaybackState``, ``flet_audio.AudioState`` o string a ``PlaybackState``."""
+    if isinstance(value, PlaybackState):
+        return value
+    raw = str(getattr(value, "value", value) or "").strip().lower()
+    if "." in raw:
+        raw = raw.rsplit(".", 1)[-1]
+    try:
+        return PlaybackState(raw)
+    except ValueError:
+        return PlaybackState.STOPPED
+
+
+@runtime_checkable
+class AudioBackend(Protocol):
+    """Interfaz mínima de motor de audio desacoplada de la UI."""
+
+    src: str | None
+    volume: float
+
+    def play(self, position_ms: int = 0) -> Any: ...
+    def pause(self) -> Any: ...
+    def resume(self) -> Any: ...
+    def seek(self, position_ms: int) -> Any: ...
+    def release(self) -> Any: ...
+    def get_current_position(self) -> Any: ...
+    def get_duration(self) -> Any: ...
+    def update(self) -> Any: ...
 
 
 @dataclass(frozen=True, eq=False)

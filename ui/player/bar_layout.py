@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import math
 import time
+from functools import lru_cache
 from types import SimpleNamespace
 from typing import Callable
 
@@ -80,6 +82,165 @@ def _arc_shape(
     )
 
 
+def _hex_to_rgba(color: str, alpha: float = 1.0) -> tuple[int, int, int, int]:
+    """Convierte ``#RRGGBB`` / ``#AARRGGBB`` a tupla ``(r, g, b, a)`` para Pillow."""
+    raw = str(color or "").strip().lstrip("#")
+    a_base = 255
+    if len(raw) == 8:
+        a_base = int(raw[0:2], 16)
+        raw = raw[2:]
+    if len(raw) != 6:
+        return (255, 255, 255, int(255 * alpha))
+    r, g, b = int(raw[0:2], 16), int(raw[2:4], 16), int(raw[4:6], 16)
+    return (r, g, b, max(0, min(255, int(a_base * alpha))))
+
+
+@lru_cache(maxsize=16)
+def _render_vinyl_pngs(
+    size: int,
+    compact: bool,
+    palette: tuple[str, ...],
+) -> tuple[bytes, bytes] | None:
+    """Pre-renderiza las 2 capas de ``VinylDisc`` a PNG HiDPI (2×) en memoria.
+
+    Rotar un ``ft.Image`` en Flutter usa un único quad texturizado en GPU
+    (120 fps fluidos sin re-teselar arcos vectoriales en cada frame).
+    """
+    try:
+        from PIL import Image, ImageDraw
+    except ImportError:
+        return None
+    (
+        bg_deep, bg_panel, bg_input, sidebar_bg,
+        border_light, border_muted,
+        accent, accent_dim, accent_halo, accent_hover, text_primary,
+    ) = palette
+    scale = 2
+    px = max(2, int(size) * scale)
+    c = px / 2.0
+
+    # 1. Capa estática (cuerpo + surcos + etiqueta central)
+    im_s = Image.new("RGBA", (px, px), (0, 0, 0, 0))
+    ds = ImageDraw.Draw(im_s)
+    body_col = bg_deep if compact else bg_panel
+    rim_col = border_light if compact else border_muted
+    r_outer = c - 0.8 * scale
+    ds.ellipse((c - r_outer, c - r_outer, c + r_outer, c + r_outer), fill=_hex_to_rgba(body_col))
+    ds.ellipse(
+        (c - r_outer, c - r_outer, c + r_outer, c + r_outer),
+        outline=_hex_to_rgba(rim_col),
+        width=max(1, round((1.0 if compact else 1.2) * scale)),
+    )
+    if compact:
+        for frac, alpha in ((0.84, 0.45), (0.68, 0.35), (0.52, 0.28)):
+            rr = c * frac
+            ds.ellipse(
+                (c - rr, c - rr, c + rr, c + rr),
+                outline=_hex_to_rgba(border_muted, alpha),
+                width=max(1, round(0.8 * scale)),
+            )
+        label_r = max(4.5, size * 0.16) * scale
+        hole_r = max(1.8, size * 0.055) * scale
+        ds.ellipse((c - label_r, c - label_r, c + label_r, c + label_r), fill=_hex_to_rgba(accent_dim))
+        ds.ellipse((c - hole_r, c - hole_r, c + hole_r, c + hole_r), fill=_hex_to_rgba(bg_deep))
+    else:
+        r = c - 7.0 * scale
+        ring_idx = 0
+        min_r = px * 0.21
+        while r > min_r:
+            col = sidebar_bg if ring_idx % 2 == 0 else bg_input
+            ds.ellipse(
+                (c - r, c - r, c + r, c + r),
+                outline=_hex_to_rgba(col),
+                width=max(1, round(1.0 * scale)),
+            )
+            r -= 3.2 * scale
+            ring_idx += 1
+        label_r = px * 0.165
+        halo_r = label_r + 2.0 * scale
+        hole_r = max(4.0, size * 0.025) * scale
+        ds.ellipse((c - halo_r, c - halo_r, c + halo_r, c + halo_r), fill=_hex_to_rgba(accent_halo))
+        ds.ellipse((c - label_r, c - label_r, c + label_r, c + label_r), fill=_hex_to_rgba(accent_dim))
+        ds.ellipse((c - hole_r, c - hole_r, c + hole_r, c + hole_r), fill=_hex_to_rgba(bg_deep))
+
+    # 2. Capa giratoria transparente (arcos + marcas radiales + puntos)
+    im_r = Image.new("RGBA", (px, px), (0, 0, 0, 0))
+    dr = ImageDraw.Draw(im_r)
+    if compact:
+        arc_specs = (
+            (0.86, 12.0, 54.0, _hex_to_rgba(accent, 0.75), 1.4),
+            (0.72, 118.0, 48.0, _hex_to_rgba(text_primary, 0.50), 1.3),
+            (0.84, 210.0, 52.0, _hex_to_rgba(accent_hover, 0.62), 1.4),
+            (0.60, 300.0, 44.0, _hex_to_rgba(text_primary, 0.42), 1.2),
+        )
+        for frac, start_deg, sweep_deg, col, sw in arc_specs:
+            rr = c * frac
+            dr.arc(
+                (c - rr, c - rr, c + rr, c + rr),
+                start=start_deg,
+                end=start_deg + sweep_deg,
+                fill=col,
+                width=max(1, round(sw * scale)),
+            )
+        for frac, deg, dot_r, col in (
+            (0.78, 78.0, 1.5, _hex_to_rgba(accent, 0.88)),
+            (0.66, 265.0, 1.2, _hex_to_rgba(text_primary, 0.62)),
+        ):
+            rad = math.radians(deg)
+            dx, dy, dr_px = c + math.cos(rad) * (c * frac), c + math.sin(rad) * (c * frac), dot_r * scale
+            dr.ellipse((dx - dr_px, dy - dr_px, dx + dr_px, dy + dr_px), fill=col)
+    else:
+        outer_arcs = (
+            (0.93, 8.0, 34.0, _hex_to_rgba(text_primary, 0.42), 1.6),
+            (0.85, 68.0, 44.0, _hex_to_rgba(accent_hover, 0.48), 1.6),
+            (0.76, 134.0, 36.0, _hex_to_rgba(text_primary, 0.36), 1.5),
+            (0.90, 196.0, 40.0, _hex_to_rgba(accent, 0.44), 1.6),
+            (0.66, 258.0, 38.0, _hex_to_rgba(border_light, 0.34), 1.4),
+            (0.81, 314.0, 32.0, _hex_to_rgba(text_primary, 0.38), 1.5),
+        )
+        for frac, start_deg, sweep_deg, col, sw in outer_arcs:
+            rr = c * frac
+            dr.arc(
+                (c - rr, c - rr, c + rr, c + rr),
+                start=start_deg,
+                end=start_deg + sweep_deg,
+                fill=col,
+                width=max(1, round(sw * scale)),
+            )
+        for deg, r0_frac, r1_frac, col in (
+            (46.0, 0.80, 0.88, _hex_to_rgba(accent, 0.55)),
+            (172.0, 0.68, 0.76, _hex_to_rgba(text_primary, 0.36)),
+            (292.0, 0.84, 0.91, _hex_to_rgba(accent_hover, 0.46)),
+        ):
+            rad = math.radians(deg)
+            dr.line(
+                (
+                    c + math.cos(rad) * (c * r0_frac),
+                    c + math.sin(rad) * (c * r0_frac),
+                    c + math.cos(rad) * (c * r1_frac),
+                    c + math.sin(rad) * (c * r1_frac),
+                ),
+                fill=col,
+                width=max(1, round(1.6 * scale)),
+            )
+        for frac, deg, dot_r, col in (
+            (0.88, 112.0, 2.4, _hex_to_rgba(accent, 0.72)),
+            (0.72, 236.0, 2.0, _hex_to_rgba(text_primary, 0.48)),
+        ):
+            rad = math.radians(deg)
+            dx, dy, dr_px = c + math.cos(rad) * (c * frac), c + math.sin(rad) * (c * frac), dot_r * scale
+            dr.ellipse((dx - dr_px, dy - dr_px, dx + dr_px, dy + dr_px), fill=col)
+        label_r = px * 0.165
+        mark_r = max(3.5, size * 0.018) * scale
+        mx, my = c - label_r * 0.52, c - label_r * 0.52
+        dr.ellipse((mx - mark_r, my - mark_r, mx + mark_r, my + mark_r), fill=_hex_to_rgba(text_primary, 0.45))
+
+    buf_s, buf_r = io.BytesIO(), io.BytesIO()
+    im_s.save(buf_s, format="PNG", optimize=True)
+    im_r.save(buf_r, format="PNG", optimize=True)
+    return buf_s.getvalue(), buf_r.getvalue()
+
+
 class VinylDisc(ft.Stack):
     """Vinilo en 2 capas (Tier A, 0 CPU/frame): surcos estáticos + marcas giratorias GPU.
 
@@ -110,16 +271,46 @@ class VinylDisc(ft.Stack):
         self._spin_gen = 0
         self._retry_scheduled = False
 
-        center = size / 2.0
-        static_shapes = self._build_static_shapes(center, size, compact)
-        rotating_shapes = self._build_rotating_shapes(center, size, compact)
-
-        static_canvas = cv.Canvas(shapes=static_shapes, width=size, height=size)
-        rot_canvas = cv.Canvas(shapes=rotating_shapes, width=size, height=size)
+        palette = (
+            BG_DEEP, BG_PANEL, BG_INPUT, SIDEBAR_BG,
+            BORDER_LIGHT, BORDER_MUTED,
+            ACCENT, ACCENT_DIM, ACCENT_HALO, ACCENT_HOVER, TEXT_PRIMARY,
+        )
+        pngs = _render_vinyl_pngs(size, compact, palette)
+        if pngs is not None:
+            static_bytes, rot_bytes = pngs
+            static_layer: ft.Control = ft.Image(
+                src=static_bytes,
+                width=size,
+                height=size,
+                cache_width=size * 2,
+                cache_height=size * 2,
+                fit=ft.BoxFit.CONTAIN,
+                gapless_playback=True,
+                filter_quality=ft.FilterQuality.MEDIUM,
+            )
+            rot_layer: ft.Control = ft.Image(
+                src=rot_bytes,
+                width=size,
+                height=size,
+                cache_width=size * 2,
+                cache_height=size * 2,
+                fit=ft.BoxFit.CONTAIN,
+                gapless_playback=True,
+                filter_quality=ft.FilterQuality.MEDIUM,
+            )
+        else:
+            center = size / 2.0
+            static_layer = cv.Canvas(
+                shapes=self._build_static_shapes(center, size, compact), width=size, height=size
+            )
+            rot_layer = cv.Canvas(
+                shapes=self._build_rotating_shapes(center, size, compact), width=size, height=size
+            )
         self._rotator = ft.Container(
             width=size,
             height=size,
-            content=rot_canvas,
+            content=rot_layer,
             rotate=ft.Rotate(0.0, alignment=ft.Alignment.CENTER),
             animate_rotation=ft.Animation(MOTION_DISC_SPAN_MS, ft.AnimationCurve.LINEAR),
             on_animation_end=self._on_spin_end,
@@ -132,7 +323,7 @@ class VinylDisc(ft.Stack):
             right=right,
             top=top,
             bottom=bottom,
-            controls=[static_canvas, self._rotator],
+            controls=[static_layer, self._rotator],
         )
         self._isolated = True
 

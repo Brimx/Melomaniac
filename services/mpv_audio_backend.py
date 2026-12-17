@@ -1,0 +1,313 @@
+"""
+services/mpv_audio_backend.py — Backend de audio de escritorio sobre libmpv
+═══════════════════════════════════════════════════════════════════════════
+Implementa el contrato ``AudioBackend`` (``core/playback.py``) compatible con
+``PlayerBar`` sin depender de ``flet-audio`` ni de Media Foundation/GStreamer.
+
+Activación opt-in mediante ``MELOMANIAC_AUDIO_BACKEND=mpv``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import sys
+import threading
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, Callable
+
+from core.playback import PlaybackState
+from services.authentication import CONFIG_DIR
+
+_DLL_DIR_REGISTERED = False
+_DLL_LOCK = threading.Lock()
+
+
+def _register_mpv_dll_dirs() -> None:
+    """Registra ``CONFIG_DIR/bin`` en Windows para encontrar ``libmpv-2.dll``."""
+    global _DLL_DIR_REGISTERED
+    if _DLL_DIR_REGISTERED or sys.platform != "win32":
+        return
+    with _DLL_LOCK:
+        if _DLL_DIR_REGISTERED:
+            return
+        candidates = [
+            CONFIG_DIR / "bin",
+            Path(sys.executable).resolve().parent,
+        ]
+        if getattr(sys, "frozen", False):
+            meipass = getattr(sys, "_MEIPASS", None)
+            if meipass:
+                candidates.insert(0, Path(meipass))
+        for directory in candidates:
+            if directory.is_dir():
+                dir_str = str(directory)
+                cur_path = os.environ.get("PATH", "")
+                if dir_str not in cur_path.split(os.pathsep):
+                    os.environ["PATH"] = dir_str + os.pathsep + cur_path
+                if hasattr(os, "add_dll_directory"):
+                    try:
+                        os.add_dll_directory(dir_str)
+                    except OSError:
+                        pass
+        _DLL_DIR_REGISTERED = True
+
+
+def mpv_available() -> bool:
+    """Devuelve ``True`` si ``python-mpv`` y ``libmpv`` se pueden cargar."""
+    _register_mpv_dll_dirs()
+    try:
+        import mpv  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+def mpv_backend_requested() -> bool:
+    """``True`` cuando se solicita el backend ``libmpv`` por entorno."""
+    raw = (os.environ.get("MELOMANIAC_AUDIO_BACKEND") or "").strip().lower()
+    return raw in ("mpv", "libmpv")
+
+
+class MpvAudioBackend:
+    """Motor de audio sobre ``libmpv`` con API compatible con ``flet_audio.Audio``.
+
+    Los eventos de ``libmpv`` llegan desde su hilo nativo; este adaptador los
+    despacha de forma segura al loop asyncio de UI mediante
+    ``call_soon_threadsafe``.
+    """
+
+    def __init__(
+        self,
+        *,
+        volume: float = 1.0,
+        release_mode: Any = None,
+        on_loaded: Callable[[Any], None] | None = None,
+        on_duration_change: Callable[[Any], None] | None = None,
+        on_state_change: Callable[[Any], None] | None = None,
+        on_position_change: Callable[[Any], None] | None = None,
+        on_seek_complete: Callable[[Any], None] | None = None,
+        loop: asyncio.AbstractEventLoop | None = None,
+    ) -> None:
+        _register_mpv_dll_dirs()
+        import mpv
+
+        self.src: str | None = None
+        self._volume: float = max(0.0, min(1.0, float(volume)))
+        self.release_mode = release_mode
+        self._on_loaded = on_loaded
+        self._on_duration_change = on_duration_change
+        self._on_state_change = on_state_change
+        self._on_position_change = on_position_change
+        self._on_seek_complete = on_seek_complete
+        self._loop = loop
+        if self._loop is None:
+            try:
+                self._loop = asyncio.get_running_loop()
+            except RuntimeError:
+                self._loop = None
+
+        self._lock = threading.RLock()
+        self._disposed = False
+        self._state: PlaybackState = PlaybackState.STOPPED
+        self._paused: bool = False
+        self._last_duration_ms: int = 0
+        self._pending_start_ms: int = 0
+        self._mpv = mpv.MPV(
+            video=False,
+            ytdl=False,
+            terminal=False,
+            input_default_bindings=False,
+            input_vo_keyboard=False,
+            audio_client_name="Melomaniac",
+            keep_open="no",
+            idle="yes",
+        )
+        self._mpv.volume = round(self._volume * 100.0, 2)
+        self._bind_events()
+
+    @property
+    def volume(self) -> float:
+        return self._volume
+
+    @volume.setter
+    def volume(self, value: float) -> None:
+        self._volume = max(0.0, min(1.0, float(value)))
+        with self._lock:
+            if not self._disposed and self._mpv is not None:
+                try:
+                    self._mpv.volume = round(self._volume * 100.0, 2)
+                except Exception:
+                    pass
+
+    def _dispatch(self, cb: Callable[[Any], None] | None, event: Any) -> None:
+        if cb is None or self._disposed:
+            return
+        loop = self._loop
+        if loop is not None and not loop.is_closed():
+            try:
+                loop.call_soon_threadsafe(cb, event)
+                return
+            except RuntimeError:
+                pass
+        try:
+            cb(event)
+        except Exception:
+            pass
+
+    def _emit_state(self, state: PlaybackState) -> None:
+        if state == self._state:
+            return
+        self._state = state
+        self._dispatch(self._on_state_change, SimpleNamespace(control=self, state=state.value))
+
+    def _bind_events(self) -> None:
+        @self._mpv.property_observer("duration")
+        def _on_dur(_name: str, value: float | None) -> None:
+            if self._disposed or value is None or value <= 0:
+                return
+            ms = int(value * 1000)
+            if ms != self._last_duration_ms:
+                self._last_duration_ms = ms
+                self._dispatch(self._on_duration_change, SimpleNamespace(control=self, duration=ms))
+
+        @self._mpv.property_observer("pause")
+        def _on_pause(_name: str, paused: bool | None) -> None:
+            if self._disposed or paused is None:
+                return
+            self._paused = bool(paused)
+            if self._state in (PlaybackState.PLAYING, PlaybackState.PAUSED):
+                self._emit_state(PlaybackState.PAUSED if self._paused else PlaybackState.PLAYING)
+
+        @self._mpv.event_callback("file-loaded")
+        def _on_file_loaded(_event: Any) -> None:
+            if self._disposed:
+                return
+            start_ms = self._pending_start_ms
+            self._pending_start_ms = 0
+            if start_ms > 0:
+                try:
+                    self._mpv.seek(start_ms / 1000.0, reference="absolute", precision="exact")
+                except Exception:
+                    pass
+            self._dispatch(self._on_loaded, SimpleNamespace(control=self))
+            self._emit_state(PlaybackState.PAUSED if self._paused else PlaybackState.PLAYING)
+
+        @self._mpv.event_callback("playback-restart")
+        def _on_seek_done(_event: Any) -> None:
+            if self._disposed:
+                return
+            self._dispatch(self._on_seek_complete, SimpleNamespace(control=self))
+
+        @self._mpv.event_callback("end-file")
+        def _on_end_file(event: Any) -> None:
+            if self._disposed:
+                return
+            ev_data = getattr(event, "event", None)
+            reason = getattr(ev_data, "reason", None)
+            # En libmpv: 0 = EOF natural, 2 = STOP manual, 3 = QUIT, 4 = ERROR
+            if reason == 0 or str(reason).lower() in ("eof", "0"):
+                self._emit_state(PlaybackState.COMPLETED)
+            elif reason in (2, 3, 4) or str(reason).lower() in ("stop", "quit", "error"):
+                self._emit_state(PlaybackState.STOPPED)
+
+    def update(self) -> None:
+        """Sincroniza volumen con ``libmpv`` sin generar tráfico hacia Flutter."""
+        with self._lock:
+            if not self._disposed and self._mpv is not None:
+                try:
+                    self._mpv.volume = round(self._volume * 100.0, 2)
+                except Exception:
+                    pass
+
+    def play(self, position_ms: int = 0) -> None:
+        with self._lock:
+            if self._disposed or self._mpv is None or not self.src:
+                return
+            self._last_duration_ms = 0
+            self._pending_start_ms = max(0, int(position_ms or 0))
+            self._paused = False
+            self._mpv.pause = False
+            self._mpv.volume = round(self._volume * 100.0, 2)
+            self._mpv.play(self.src)
+
+    def pause(self) -> None:
+        with self._lock:
+            if self._disposed or self._mpv is None:
+                return
+            self._paused = True
+            self._mpv.pause = True
+            self._emit_state(PlaybackState.PAUSED)
+
+    def resume(self) -> None:
+        with self._lock:
+            if self._disposed or self._mpv is None:
+                return
+            self._paused = False
+            self._mpv.pause = False
+            self._emit_state(PlaybackState.PLAYING)
+
+    def seek(self, position_ms: int) -> None:
+        with self._lock:
+            if self._disposed or self._mpv is None:
+                return
+            sec = max(0.0, int(position_ms or 0) / 1000.0)
+            try:
+                self._mpv.seek(sec, reference="absolute", precision="exact")
+            except Exception:
+                pass
+
+    async def get_current_position(self) -> int:
+        with self._lock:
+            if self._disposed or self._mpv is None:
+                return 0
+            try:
+                pos = self._mpv.time_pos
+                return max(0, int(float(pos) * 1000)) if pos is not None else 0
+            except Exception:
+                return 0
+
+    async def get_duration(self) -> int:
+        with self._lock:
+            if self._disposed or self._mpv is None:
+                return 0
+            try:
+                dur = self._mpv.duration
+                if dur is not None and dur > 0:
+                    return int(float(dur) * 1000)
+                return self._last_duration_ms
+            except Exception:
+                return self._last_duration_ms
+
+    def set_equalizer(self, af_spec: str) -> None:
+        """Aplica filtro de ecualización nativo (p. ej. ``equalizer=...`` o vacío para apagar)."""
+        with self._lock:
+            if not self._disposed and self._mpv is not None:
+                try:
+                    self._mpv.af = af_spec or ""
+                except Exception:
+                    pass
+
+    def set_audio_device(self, device: str) -> None:
+        """Cambia el dispositivo de salida de audio (``auto`` o identificador nativo)."""
+        with self._lock:
+            if not self._disposed and self._mpv is not None:
+                try:
+                    self._mpv.audio_device = device or "auto"
+                except Exception:
+                    pass
+
+    def release(self) -> None:
+        with self._lock:
+            if self._disposed:
+                return
+            self._disposed = True
+            self._state = PlaybackState.DISPOSED
+            player = self._mpv
+            self._mpv = None
+        if player is not None:
+            try:
+                player.terminate()
+            except Exception:
+                pass
