@@ -96,7 +96,7 @@ def _sort_mode_from_settings() -> int:
 
 class LibraryView(ft.Container):
     def __init__(self, page: ft.Page, library_state: LibraryState, service,
-                 app_state=None, on_open_downloads=None, on_open_gestion=None,
+                 app_state=None, on_open_downloads=None, on_open_gestion=None, on_follow=None,
                  player_bar=None, on_open_wizard=None):
         super().__init__(expand=True, bgcolor=ft.Colors.TRANSPARENT)
         self._on_open_gestion = on_open_gestion
@@ -106,6 +106,7 @@ class LibraryView(ft.Container):
         self.service = service
         self.app_state = app_state
         self._on_open_downloads = on_open_downloads
+        self._on_follow = on_follow
         self.player_bar = player_bar
         self._picker = ft.FilePicker()
         page.services.append(self._picker)
@@ -1048,6 +1049,10 @@ class LibraryView(ft.Container):
             from ui.components.context_menu import ContextMenuAction
 
             extra_card_actions = [
+                ContextMenuAction(
+                    t("nav.follow_playlist"), icon=PIcons.ARROWS_CLOCKWISE,
+                    on_click=lambda s=summary: self._on_follow(s), visible=self._on_follow is not None,
+                ),
                 ContextMenuAction(
                     t("search.detail.save_to_library"),
                     icon=PIcons.BOOKS,

@@ -31,7 +31,7 @@ from ui.mobile.shell import (
 )
 from ui.shell.catalog_panel import CatalogController
 from ui.shell.main_layout import LayoutController
-from ui.shell.nav_rail import HOME_MODULE_IDX, SEARCH_MODULE_IDX
+from ui.shell.nav_rail import FLOW_MODULE_IDX, HOME_MODULE_IDX, SEARCH_MODULE_IDX, SYNC_MODULE_IDX
 from ui.theme.tokens import MOBILE_TOUCH_TARGET
 
 
@@ -126,7 +126,7 @@ class TestMobileShellAndBackPriority(unittest.TestCase):
         self.assertEqual(len(shell.nav_bar.destinations), 5)
         self.assertEqual(
             [m for m, _, _ in MOBILE_NAV_DESTS],
-            [HOME_MODULE_IDX, SEARCH_MODULE_IDX, 0, 1, 2],
+            [HOME_MODULE_IDX, SEARCH_MODULE_IDX, 0, 1, FLOW_MODULE_IDX],
         )
         self.assertIsInstance(shell.mini_player, MobileMiniPlayer)
         self.assertTrue(hasattr(shell.mini_player, "_disc"))
@@ -140,6 +140,29 @@ class TestMobileShellAndBackPriority(unittest.TestCase):
         shell.sync_module(CONFIG_MODULE_IDX)
         shell._on_config_tap()
         self.assertEqual(ui._current_module, HOME_MODULE_IDX)
+
+    def test_secondary_navigation_restores_origin_and_download_indicator(self):
+        ui = self._make_ui_stub(current_module=1)
+        shell = MobileShell(ui, ft.Stack(), ui.player_bar, on_select_module=ui._select_module)
+        ui._mobile_shell = shell
+        actions = shell._secondary_actions()
+        actions[1].on_click()
+        self.assertEqual(ui._current_module, SYNC_MODULE_IDX)
+        shell.sync_module(ui._current_module)
+        self.assertEqual(shell.nav_bar.selected_index, -1)
+        actions[0].on_click()
+        shell.sync_module(ui._current_module)
+        self.assertEqual(handle_mobile_back(ui), "module")
+        self.assertEqual(ui._current_module, SYNC_MODULE_IDX)
+        shell.sync_module(ui._current_module)
+        self.assertTrue(shell.back_to_origin())
+        self.assertEqual(ui._current_module, 1)
+        shell.sync_module(1)
+        self.assertEqual(shell.nav_bar.selected_index, 3)
+        shell.sync_downloads(1)
+        self.assertTrue(shell._download_btn.visible)
+        shell.sync_downloads(0)
+        self.assertFalse(shell._download_btn.visible)
 
     def test_back_button_strict_priority(self) -> None:
         ui = self._make_ui_stub(current_module=1)

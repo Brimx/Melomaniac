@@ -210,6 +210,7 @@ class PlayerBar(ft.Container):
         self._muted: bool = init_mute
         self.queue = PlayQueue(shuffle=init_shuf, smart_shuffle=init_smart_shuf, repeat=init_rep)
         self.autoplay = settings_store.get_autoplay()
+        self._context_autoplay = None
         self._radio_request: _RadioRequest | None = None
         self._radio_seed: Track | None = None
         self._last_radio_seed: PlayableTrack | None = None
@@ -961,6 +962,7 @@ class PlayerBar(ft.Container):
         self._load_and_play_current()
 
     def _reset_radio_context(self) -> None:
+        self._context_autoplay = None
         self._radio_request = None
         self._radio_seed = None
         self._last_radio_seed = None
@@ -996,7 +998,7 @@ class PlayerBar(ft.Container):
 
     def _can_autoplay(self) -> bool:
         return (
-            self.autoplay
+            (self.autoplay if self._context_autoplay is None else self._context_autoplay)
             and self.queue.repeat is RepeatMode.OFF
             and self.queue.current is not None
             and not self.queue.has_next()
@@ -1124,6 +1126,7 @@ class PlayerBar(ft.Container):
 
     def toggle_autoplay(self, _e=None) -> None:
         self.autoplay = not self.autoplay
+        self._context_autoplay = None
         settings_store.set_autoplay(self.autoplay)
         request = self._radio_request
         if not self.autoplay and request is not None and not request.explicit:
@@ -1231,6 +1234,7 @@ class PlayerBar(ft.Container):
         start_index: int = 0,
         include_remote: bool | None = None,
         shuffle: bool = False,
+        autoplay: bool | None = None,
     ) -> int:
         """Encola la playlist completa: archivos locales y pistas remotas por streaming.
 
@@ -1257,6 +1261,7 @@ class PlayerBar(ft.Container):
             notify(self._page_ref, t("player.bar.no_playable_tracks"), kind="error")
             return 0
         self._reset_radio_context()
+        self._context_autoplay = autoplay
         if shuffle:
             current = self.queue.shuffle_from_context(playables, smart=settings_store.get_smart_shuffle())
             if current is not None and not current.is_stream:

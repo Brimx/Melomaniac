@@ -100,7 +100,10 @@ from ui.shell.keymap import (
 )
 from ui.shell.main_actions import ActionsController
 from ui.shell.main_layout import LayoutController, compute_contextual_actions_state
-from ui.shell.nav_rail import HOME_MODULE_IDX, SEARCH_MODULE_IDX
+from ui.shell.nav_rail import (
+    ACTIVITY_MODULE_IDX, FLOW_MODULE_IDX, HOME_MODULE_IDX, LISTENING_MODULE_IDX,
+    MODULES, MODULE_SHORTCUTS, SEARCH_MODULE_IDX, STATISTICS_MODULE_IDX, SYNC_MODULE_IDX,
+)
 from ui.views.home_view import HomeView
 
 # Por encima de este número conviene un único update del ListView en vez de
@@ -647,6 +650,8 @@ class PlaylistManagerUI:
                 if eff_w > 0 and hasattr(self, "_sync_rail_breakpoint"):
                     self._sync_rail_breakpoint(eff_w)
                 _sync_queue_compact_layout(eff_w)
+                if self._current_module == FLOW_MODULE_IDX:
+                    self._panel_flow.sync_layout()
                 self._sync_skeleton_count()
                 self._sync_dual_view(self.state)
             except Exception:
@@ -771,6 +776,7 @@ class PlaylistManagerUI:
             home.visible = True
             stack.controls = [home]
         self._mount_search_view()
+        self._mount_music_views()
         if (
             self.on_show_welcome is not None
             and getattr(self, "_current_module", 0) == 0
@@ -779,6 +785,48 @@ class PlaylistManagerUI:
             and hasattr(self, "_select_module")
         ):
             self._select_module(HOME_MODULE_IDX)
+
+    def _mount_music_views(self) -> None:
+        from ui.views.flow_view import FlowView
+        from ui.views.insights_view import InsightsView
+        from ui.views.sync_view import SyncView
+
+        def listening():
+            self._select_module(LISTENING_MODULE_IDX)
+
+        def statistics():
+            self._module_panels[STATISTICS_MODULE_IDX].select_statistics("listening")
+            self._select_module(STATISTICS_MODULE_IDX)
+
+        def insights(mode):
+            return InsightsView(
+                self.page, self.state, mode=mode, player_bar=self.player_bar,
+                on_listening=listening, on_statistics=statistics,
+            )
+
+        self._panel_flow = FlowView(
+            self.page, self.state, player_bar=self.player_bar,
+            on_artist=self._navigate_to_artist, on_album=self._navigate_to_album,
+            on_listening=listening, on_statistics=statistics,
+        )
+        self._panel_sync = SyncView(
+            self.page, self.state, library_state=getattr(self, "library_state", None),
+            on_activity=lambda: self._select_module(ACTIVITY_MODULE_IDX),
+            on_downloads=lambda: self._select_module(2),
+        )
+        for idx, panel in (
+            (FLOW_MODULE_IDX, self._panel_flow),
+            (LISTENING_MODULE_IDX, insights("listening")),
+            (STATISTICS_MODULE_IDX, insights("statistics")),
+            (SYNC_MODULE_IDX, self._panel_sync),
+            (ACTIVITY_MODULE_IDX, insights("activity")),
+        ):
+            panel.visible = self._current_module == idx
+            self._module_panels[idx:idx + 1] = [panel]
+
+    def _follow_playlist(self, summary) -> None:
+        self._select_module(SYNC_MODULE_IDX)
+        self._panel_sync.open_new(summary)
 
     def _mount_search_view(self) -> None:
         """Construye SearchView (Buscar 3.11) y lo registra en ``SEARCH_MODULE_IDX``."""
@@ -901,7 +949,7 @@ class PlaylistManagerUI:
     def _setup_keyboard_and_regions(self) -> None:
         """Configura foco por regiones (2+2 px a 0 ms) y atajos globales."""
         self._focus_regions = RegionFocusController()
-        rail_order = (HOME_MODULE_IDX, SEARCH_MODULE_IDX, 0, 1, 2, 3)
+        rail_order = tuple(MODULES)
 
         def _rail_default_idx() -> int:
             cur = getattr(self, "_current_module", 0)
@@ -1130,7 +1178,7 @@ class PlaylistManagerUI:
                 and key_norm in {"1", "2", "3", "4", "5", "6"}
                 and hasattr(self, "_select_module")
             ):
-                target_idx = rail_order[int(key_norm) - 1]
+                target_idx = MODULE_SHORTCUTS[int(key_norm) - 1]
                 self._select_module(target_idx)
                 return
             if self._focus_regions.handle_event(e, in_text_input=in_input):

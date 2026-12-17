@@ -65,9 +65,31 @@ from ui.theme.tokens import (
 
 HOME_MODULE_IDX = 4
 SEARCH_MODULE_IDX = 5
+FLOW_MODULE_IDX = 6
+LISTENING_MODULE_IDX = 7
+STATISTICS_MODULE_IDX = 8
+SYNC_MODULE_IDX = 9
+ACTIVITY_MODULE_IDX = 10
+# Los atajos históricos conservan el destino aunque cambie el orden visual.
+MODULE_SHORTCUTS = (HOME_MODULE_IDX, SEARCH_MODULE_IDX, 0, 1, 2, 3)
 _RAIL_COLLAPSED_KEY = "rail_collapsed"
 _RAIL_AUTO_COLLAPSE_BP = 1100.0
 _HOUSE_GLYPH = getattr(PIcons, "HOUSE", "\ue2c2")
+
+
+MODULES = {
+    HOME_MODULE_IDX: ("nav.home", _HOUSE_GLYPH),
+    SEARCH_MODULE_IDX: ("nav.search", PIcons.MAGNIFYING_GLASS),
+    1: ("nav.library", PIcons.BOOKS),
+    FLOW_MODULE_IDX: ("nav.flow", PIcons.WAVEFORM),
+    LISTENING_MODULE_IDX: ("nav.listening", PIcons.HEADPHONES),
+    STATISTICS_MODULE_IDX: ("nav.statistics", PIcons.EQUALIZER),
+    0: ("nav.manage", PIcons.ARROWS_LEFT_RIGHT),
+    2: ("nav.downloads", PIcons.DOWNLOAD_SIMPLE),
+    SYNC_MODULE_IDX: ("nav.following", PIcons.ARROWS_CLOCKWISE),
+    ACTIVITY_MODULE_IDX: ("nav.activity", PIcons.CLOCK),
+    3: ("nav.config", PIcons.GEAR),
+}
 
 
 def _seigaiha_image() -> ft.DecorationImage | None:
@@ -167,21 +189,13 @@ def _active_downloads_count(state) -> int:
 
 
 def build_nav_rail(ui) -> None:
-    """Construye el rail lateral colapsable (5 destinos) y sus handlers en ``ui``."""
+    """Construye el rail lateral colapsable y sus handlers en ``ui``."""
     ui._current_module = 0  # 0=Gestión, 1=Biblioteca, 2=Descargas, 3=Config, 4=Inicio
     ui._rail_collapsed = _read_rail_collapsed(getattr(ui, "page", None))
     ui._rail_user_pref_collapsed = ui._rail_collapsed
     ui._rail_w_collapsed = RAIL_W_COLLAPSED
     ui._rail_w_expanded = RAIL_W_EXPANDED
-    # Orden visual en el rail: Inicio -> Buscar -> Gestión -> Biblioteca -> Descargas -> Config.
-    ui._rail_dests = [
-        (HOME_MODULE_IDX, t("nav.home"), _HOUSE_GLYPH, _HOUSE_GLYPH),
-        (SEARCH_MODULE_IDX, t("nav.search"), PIcons.MAGNIFYING_GLASS, PIcons.MAGNIFYING_GLASS),
-        (0, t("nav.manage"), PIcons.ARROWS_LEFT_RIGHT, PIcons.ARROWS_LEFT_RIGHT),
-        (1, t("nav.library"), PIcons.BOOKS, PIcons.BOOKS),
-        (2, t("nav.downloads"), PIcons.DOWNLOAD_SIMPLE, PIcons.DOWNLOAD_SIMPLE),
-        (3, t("nav.config"), PIcons.GEAR, PIcons.GEAR),
-    ]
+    ui._rail_dests = [(idx, t(key), icon, icon) for idx, (key, icon) in MODULES.items()]
     ui._rail_label_boxes = []
     ui._rail_item_refs = []
     ui._rail_focus_idx: int | None = None
@@ -190,7 +204,7 @@ def build_nav_rail(ui) -> None:
         close_overlay = getattr(ui, "_close_entity_overlay", None)
         if callable(close_overlay):
             close_overlay()
-        if idx == ui._current_module:
+        if idx == ui._current_module or not 0 <= idx < len(ui._module_panels):
             return
         prev_idx = ui._current_module
         ui._current_module = idx
@@ -233,6 +247,7 @@ def build_nav_rail(ui) -> None:
                 if not safe_update(curr_panel):
                     safe_update(ui._module_stack)
         except Exception:
+            log.exception("No se pudo abrir el módulo %s", idx)
             ui._current_module = prev_idx
 
     ui._select_module = _select_module
@@ -547,6 +562,7 @@ def build_nav_rail(ui) -> None:
         _rail_item(v_idx, mod_idx, lbl, ico, sel)
         for v_idx, (mod_idx, lbl, ico, sel) in enumerate(ui._rail_dests[:-1])
     ]
+    rail_items.insert(tuple(MODULES).index(0), ft.Divider(height=SPACE_3, color=BORDER_MUTED))
     config_item = _rail_item(len(ui._rail_dests) - 1, *ui._rail_dests[-1])
 
     def _refresh_rail_selection() -> None:
@@ -594,6 +610,9 @@ def build_nav_rail(ui) -> None:
 
     def _refresh_rail_downloads_badge(*, update: bool = True) -> None:
         count = _active_downloads_count(getattr(ui, "state", None))
+        shell = getattr(ui, "_mobile_shell", None)
+        if shell is not None and hasattr(shell, "sync_downloads"):
+            shell.sync_downloads(count, update=update)
         has_active = count > 0
         txt = getattr(ui, "_rail_dl_badge_text", None)
         pill = getattr(ui, "_rail_dl_badge_expanded", None)
@@ -706,10 +725,11 @@ def build_nav_rail(ui) -> None:
                 ft.Divider(height=1, color=BORDER_MUTED, thickness=1),
                 ft.Column(
                     controls=rail_items,
+                    expand=True,
+                    scroll=ft.ScrollMode.AUTO,
                     spacing=RAIL_ITEM_SPACING,
                     horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
                 ),
-                ft.Container(expand=True),
                 ft.Divider(height=1, color=BORDER_MUTED, thickness=1),
                 rail_bottom,
             ],

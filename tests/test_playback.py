@@ -841,6 +841,20 @@ class TestPlayerBarLifecycleAndEdgeCases(unittest.IsolatedAsyncioTestCase):
             album=second.track.album, artwork_url=second.track.img_url,
         )
 
+    def test_flow_station_suppresses_radio_only_for_its_queue(self):
+        from unittest.mock import patch
+
+        bar, _ = self._make_bar()
+        item, = self._make_files(1)
+        bar.autoplay = True
+        bar.queue.repeat = RepeatMode.OFF
+        with patch.object(bar, "_load_and_play_current"):
+            bar.play_tracks([item.track], autoplay=False)
+            self.assertFalse(bar._can_autoplay())
+            self.assertTrue(bar.autoplay)
+            bar.play_tracks([item.track])
+            self.assertTrue(bar._can_autoplay())
+
     def test_autoplay_preserves_collection_and_respects_repeat(self) -> None:
         from types import SimpleNamespace
         from unittest.mock import patch

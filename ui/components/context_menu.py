@@ -8,11 +8,10 @@ from typing import Any, Callable, Sequence
 import flet as ft
 
 from core.i18n import t
-from ui.components.widgets import _as_icon, control_page, safe_update
+from ui.components.widgets import _as_icon, control_page, popover_shadow, safe_update
 from ui.theme.fonts import FONT_HEADLINE, FONT_TEXT
 from ui.theme.icons import PIcons, app_icon
 from ui.theme.tokens import (
-    BG_DEEP,
     BG_HOVER,
     BG_SURFACE,
     BORDER_LIGHT,
@@ -373,11 +372,7 @@ def show_context_menu(
         border=ft.Border.all(0.8, BORDER_LIGHT),
         border_radius=RADIUS_SHARP,
         padding=ft.Padding.symmetric(vertical=6),
-        shadow=ft.BoxShadow(
-            blur_radius=18,
-            spread_radius=1,
-            color=ft.Colors.with_opacity(0.65, BG_DEEP),
-        ),
+        shadow=popover_shadow(),
         on_click=lambda _e: None,
         content=ft.Column(controls=card_controls, spacing=SPACE_0, tight=True),
     )

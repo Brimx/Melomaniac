@@ -1,0 +1,405 @@
+"""Vista editorial de Flow y entradas a las fuentes de escucha."""
+from __future__ import annotations
+
+import asyncio
+import logging
+
+import flet as ft
+
+from core.flow import FlowRecommendation
+from core.i18n import t, tn
+from core.music_identity import recording_ref
+from services import settings_store
+from ui.mobile import is_compact
+from ui.components.context_menu import ContextMenuAction, build_context_menu_button
+from ui.components.song_row import _thumb_content_for
+from ui.components.widgets import (
+    _ghost_btn, _primary_btn, app_text, apply_paper_relief, empty_state, notify, safe_update,
+)
+from ui.theme import tokens as T
+from ui.theme.fonts import FONT_HEADLINE_BOLD, FONT_HEADLINE_MEDIUM, font_family_for, headline_family_for, mono_family
+from ui.theme.icons import PIcons, app_icon_button
+
+_LOGGER = logging.getLogger(__name__)
+_SOURCE_LABELS = {
+    "local": "flow.source.local",
+    "favorite": "home.section.favorites",
+    "seed": "flow.source.seed",
+}
+_REASON_LABELS = {
+    "album": "flow.reason.album",
+    "artist": "flow.reason.artist",
+    "style": "flow.reason.style",
+    "acoustic": "flow.reason.acoustic",
+}
+
+
+def _text(value: str, size: int = T.FS_BODY, *, muted: bool = False, lines: int | None = None) -> ft.Text:
+    family = headline_family_for(value, "bold") if size == T.FS_DISPLAY else font_family_for(value)
+    return app_text(
+        value, size, T.TEXT_MUTED if muted else T.TEXT_PRIMARY,
+        font_family=family, max_lines=lines,
+        overflow=ft.TextOverflow.ELLIPSIS if lines else None,
+    )
+
+
+def _actions(*controls: ft.Control) -> ft.Row:
+    return ft.Row(list(controls), wrap=True, spacing=T.SPACE_2, run_spacing=T.SPACE_2)
+
+
+def _cover(url: str, box: int, *, selected: bool = False) -> ft.Container:
+    return ft.Container(
+        _thumb_content_for(url, box=box, icon_size=box // 4),
+        width=box, height=box, bgcolor=T.BG_SURFACE,
+        border=ft.Border.all(T.FOCUS_RING_WIDTH if selected else 1, T.ACCENT if selected else T.BORDER_MUTED),
+        border_radius=T.RADIUS_SHARP, clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+    )
+
+
+def _source_name(source: str) -> str:
+    return t(_SOURCE_LABELS[source]) if source in _SOURCE_LABELS else source
+
+
+def _reason(item: FlowRecommendation) -> str:
+    reason = item.reason
+    key = _REASON_LABELS.get(reason.code, "flow.reason.affinity")
+    return t(key, song=reason.reference.name)
+
+
+class FlowView(ft.Container):
+    def __init__(self, page, state, *, player_bar, on_artist, on_album, on_listening, on_statistics):
+        super().__init__(expand=True)
+        self._page_ref = page
+        self._state = state
+        self._player = player_bar
+        self._on_artist = on_artist
+        self._on_album = on_album
+        self._on_listening = on_listening
+        self._on_statistics = on_statistics
+        self._result = None
+        self._stations = {}
+        self._catalog = None
+        self._drag_x = 0.0
+        self._selected = 0
+        self._busy = False
+        self._undo = []
+        self._status = ft.Container()
+        self._feedback = ft.Container(visible=False)
+        self._previous = app_icon_button(
+            PIcons.CARET_LEFT, lambda _: self._select(self._selected - 1),
+            tooltip=t("flow.previous"), width=T.MOBILE_TOUCH_TARGET, height=T.MOBILE_TOUCH_TARGET,
+            bgcolor=T.BG_SURFACE, hover_bgcolor=T.BG_HOVER,
+        )
+        self._next = app_icon_button(
+            PIcons.CARET_RIGHT, lambda _: self._select(self._selected + 1),
+            tooltip=t("flow.next"), width=T.MOBILE_TOUCH_TARGET, height=T.MOBILE_TOUCH_TARGET,
+            bgcolor=T.BG_SURFACE, hover_bgcolor=T.BG_HOVER,
+        )
+        self._count = app_text("", T.FS_SM, T.TEXT_MUTED, font_family=mono_family("regular"))
+        self._alternatives = ft.Row(spacing=T.SPACE_2, scroll=ft.ScrollMode.AUTO)
+        self._switcher = ft.AnimatedSwitcher(
+            ft.Container(), duration=T.MOTION_ENTER_MS, reverse_duration=T.MOTION_EXIT_MS,
+            switch_in_curve=ft.AnimationCurve.EASE_IN_OUT,
+            switch_out_curve=ft.AnimationCurve.EASE_IN_OUT,
+        )
+        compact_shell = is_compact(page)
+        self._pager = ft.Row([self._previous, self._count, self._next], spacing=T.SPACE_1,
+                             alignment=ft.MainAxisAlignment.CENTER, visible=False)
+        self._feature = ft.Column([
+            self._switcher,
+            *([] if compact_shell else [self._pager]),
+            self._alternatives,
+        ], spacing=T.SPACE_3, visible=False)
+        self._compact_shell = compact_shell
+        self._supplement = ft.Column([], spacing=T.SPACE_5)
+        self.content = ft.Column([
+            ft.Row([
+                app_text(t("flow.for_you" if compact_shell else "flow.title"),
+                         T.FS_SEC if compact_shell else T.FS_PAGE,
+                         font_family=FONT_HEADLINE_BOLD, expand=True, max_lines=1,
+                         overflow=ft.TextOverflow.ELLIPSIS),
+                *([self._pager] if compact_shell else []),
+                app_icon_button(PIcons.ARROWS_CLOCKWISE, lambda _: self.refresh(),
+                                tooltip=t("library.btn.refresh"), width=T.MOBILE_TOUCH_TARGET,
+                                height=T.MOBILE_TOUCH_TARGET),
+            ], spacing=T.SPACE_1),
+            app_text(t("flow.for_you"), T.FS_SEC, font_family=FONT_HEADLINE_MEDIUM, visible=not compact_shell),
+            self._status, self._feature, self._feedback, self._supplement,
+        ], spacing=T.SPACE_4, expand=True, scroll=ft.ScrollMode.AUTO)
+        self.padding = T.SPACE_4
+
+    def refresh(self) -> None:
+        """Carga las fuentes autorizadas al entrar sin bloquear la vista."""
+        if not self._busy:
+            self._busy = True
+            if self._result is None:
+                self._status.content = _text(t("flow.loading"), muted=True)
+                self._status.visible = True
+                safe_update(self._status)
+            self._page_ref.run_task(self._reload)
+
+    def _load(self):
+        catalog = self._state.insights.catalog()
+        stations = {mode: catalog.station(mode) for mode in ("personal", "discovery")}
+        return catalog, catalog.build(), stations, settings_store.get_reduce_motion()
+
+    async def _reload(self, change=None) -> None:
+        try:
+            if change:
+                kind, track, active = change
+                changed = await asyncio.to_thread(
+                    self._state.insights.flow.set_feedback, kind, track, active=active,
+                )
+                if changed:
+                    if active:
+                        self._undo.append((kind, track, False))
+                    else:
+                        self._undo.pop()
+            catalog, result, stations, reduced_motion = await asyncio.to_thread(self._load)
+        except Exception:
+            _LOGGER.exception("Flow")
+            self._status.content = empty_state(
+                PIcons.WARNING_CIRCLE, t("flow.error"),
+                action_label=t("dialogs.feedback.retry_btn"), on_action=lambda _: self.refresh(),
+            )
+            self._status.visible = True
+            self._feature.visible = self._supplement.visible = self._feedback.visible = False
+            safe_update(self)
+        else:
+            previous = self._current()
+            self._catalog = catalog
+            self._result, self._stations = result, stations
+            self._selected = min(self._selected, max(0, len(result.songs) - 1))
+            if previous:
+                previous_ref = recording_ref(previous.track)
+                self._selected = next((
+                    index for index, item in enumerate(result.songs)
+                    if recording_ref(item.track) == previous_ref
+                ), self._selected)
+            if result.songs:
+                if reduced_motion and self._feature.controls[0] is self._switcher:
+                    self._feature.controls[0] = ft.Container()
+                elif not reduced_motion:
+                    self._feature.controls[0] = self._switcher
+                self._show_song()
+            self._feature.visible = bool(result.songs)
+            self._pager.visible = len(result.songs) > 1
+            self._supplement.visible = True
+            self._status.visible = not result.songs
+            if not result.songs:
+                key = "flow.empty.catalog" if result.profile.affinities else "flow.empty.profile"
+                self._status.content = empty_state(PIcons.MUSIC_NOTES, t("flow.empty.title"), t(key))
+            self._supplement.controls = [self._station_actions()]
+            if result.rotation:
+                self._supplement.controls.append(self._rotation(result.rotation))
+            if result.new_releases:
+                self._supplement.controls.append(self._group_section(result.new_releases, album=True, releases=True))
+            for groups, album in ((result.artists, False), (result.albums, True)):
+                if groups:
+                    self._supplement.controls.append(self._group_section(groups, album=album))
+            self._supplement.controls.append(self._profile(result.profile))
+            self._feedback.visible = bool(self._undo)
+            if self._undo:
+                kind, track, _ = self._undo[-1]
+                message = "flow.feedback.hidden" if kind == "hidden" else "flow.feedback.rejected"
+                self._feedback.content = _actions(
+                    _text(t(message, song=track.name), muted=True),
+                    _ghost_btn(t("flow.undo"), PIcons.ARROWS_COUNTER_CLOCKWISE, lambda _: self._undo_last()),
+                )
+            safe_update(self)
+        finally:
+            self._busy = False
+
+    def _current(self) -> FlowRecommendation | None:
+        return self._result.songs[self._selected] if self._result and self._result.songs else None
+
+    def _select(self, index: int) -> None:
+        if not self._result or not self._result.songs:
+            return
+        self._selected = index % len(self._result.songs)
+        self._show_song()
+        safe_update(self if self._compact_shell else self._feature)
+
+    def _swipe_end(self, event):
+        speed = float(event.primary_velocity or 0)
+        distance, self._drag_x = self._drag_x, 0.0
+        if abs(distance) >= T.SWIPE_MIN_DISTANCE or abs(speed) >= T.SWIPE_MIN_VELOCITY:
+            direction = speed if abs(speed) >= T.SWIPE_MIN_VELOCITY else distance
+            self._select(self._selected + (1 if direction < 0 else -1))
+
+    def _swipe_update(self, event):
+        delta = getattr(event, "primary_delta", None)
+        self._drag_x += delta if delta is not None else getattr(getattr(event, "local_delta", None), "x", 0.0)
+
+    def _artist_station(self, artist):
+        async def play(catalog):
+            items = await asyncio.to_thread(catalog.artist_station, artist)
+            if items:
+                self._player.play_tracks([item.track for item in items], autoplay=False)
+            else:
+                notify(self._page_ref, t("flow.no_station"))
+        self._page_ref.run_task(play, self._catalog)
+
+    def sync_layout(self):
+        if self._current() and self._compact != is_compact(self._page_ref):
+            self._show_song()
+
+    def _show_song(self) -> None:
+        item = self._current()
+        track = item.track
+        self._compact = compact = is_compact(self._page_ref)
+        artwork = ft.GestureDetector(
+            content=_cover(track.img_url, T.FLOW_ART_SIZE),
+            on_horizontal_drag_start=lambda _: setattr(self, "_drag_x", 0.0),
+            on_horizontal_drag_update=self._swipe_update,
+            on_horizontal_drag_end=self._swipe_end,
+        )
+        details = [
+            _text(track.name, T.FS_DISPLAY, lines=2),
+            _text(" · ".join(part for part in (track.artist, track.album) if part), T.FS_ROW, muted=True, lines=2),
+            _text(_reason(item)),
+        ]
+        sources = " · ".join(_source_name(source) for source in item.reason.sources)
+        if sources:
+            details.append(_text(t("flow.reason.sources", sources=sources), T.FS_SM, muted=True))
+        details.append(_actions(
+            _primary_btn(t("components.song_row.action_play"), PIcons.PLAY,
+                         lambda _: self._player.play_tracks([track]), height=T.ACTION_BTN_H),
+            build_context_menu_button([
+                ContextMenuAction(t("flow.artist_station", artist=track.artist), PIcons.BROADCAST,
+                                  lambda: self._artist_station(track.artist), visible=bool(track.artist)),
+                ContextMenuAction(t("flow.hide"), PIcons.EYE_SLASH, lambda: self._correct("hidden", track)),
+                ContextMenuAction(t("flow.reject"), PIcons.MINUS, lambda: self._correct("rejected", track)),
+            ], get_page=lambda: self._page_ref, width=T.MOBILE_TOUCH_TARGET, height=T.MOBILE_TOUCH_TARGET),
+        ))
+        cover = ft.Container(artwork, alignment=ft.Alignment.CENTER)
+        info = ft.Column(details, spacing=T.SPACE_2 if compact else T.SPACE_3, tight=True)
+        if compact:
+            layout = ft.Column([cover, info], spacing=T.SPACE_3, tight=True)
+        else:
+            info.expand = True
+            cover.width = T.FLOW_ART_SIZE
+            layout = ft.Row([cover, info], spacing=T.SPACE_5, vertical_alignment=ft.CrossAxisAlignment.CENTER)
+        panel = ft.Container(
+            layout,
+            key=recording_ref(track), padding=T.SPACE_4, bgcolor=T.BG_PANEL, border_radius=T.RADIUS_SHARP,
+        )
+        apply_paper_relief(panel, border_color=T.BORDER_MUTED)
+        self._feature.controls[0].content = panel
+        songs = self._result.songs
+        self._count.value = t("flow.position", current=self._selected + 1, total=len(songs))
+        self._pager.visible = len(songs) > 1
+        self._alternatives.visible = len(songs) > 1
+        if len(songs) > 1:
+            # Conserva las portadas cercanas en el área visible también con una ventana estrecha.
+            first = max(0, min(self._selected - 2, len(songs) - 5))
+            self._alternatives.controls = [
+                ft.Column([
+                    self._cover_button(
+                        song.track.img_url, song.track.name, T.PLAYER_BAR_H,
+                        lambda _, index=index: self._select(index), selected=index == self._selected,
+                    ),
+                    _text(song.track.name, T.FS_SM, lines=1, muted=index != self._selected),
+                ], width=T.PLAYER_BAR_H + T.SPACE_2, spacing=T.SPACE_1, tight=True)
+                for index, song in enumerate(songs[first:first + 5], first)
+            ]
+
+    @staticmethod
+    def _cover_button(url, name, box, callback, *, selected=False):
+        button = _ghost_btn(name, None, callback)
+        button.content = _cover(url, box, selected=selected)
+        button.tooltip = name
+        button.style.padding = ft.Padding.all(T.SPACE_1)
+        return ft.Semantics(content=button, label=name, selected=selected)
+
+    def _station_actions(self) -> ft.Column:
+        return ft.Column([
+            app_text(t("flow.stations"), T.FS_SEC, font_family=FONT_HEADLINE_MEDIUM),
+            _actions(
+                _ghost_btn(t("flow.station.personal"), PIcons.BROADCAST,
+                           lambda _: self._play_station("personal"), disabled=not self._stations["personal"]),
+                _ghost_btn(t("flow.station.discovery"), PIcons.SPARKLE,
+                           lambda _: self._play_station("discovery"), disabled=not self._stations["discovery"]),
+            ),
+            _text(t("flow.station.desc"), T.FS_SM, muted=True),
+        ], spacing=T.SPACE_2)
+
+    def _play_station(self, mode: str) -> None:
+        items = self._stations.get(mode)
+        if items:
+            self._player.play_tracks([item.track for item in items], autoplay=False)
+
+    def _rotation(self, items):
+        tracks = [item.track for item in items]
+
+        def shuffle(_):
+            self._player.play_tracks(list(self._catalog.smart_shuffle(tracks)), autoplay=False)
+
+        cards = [
+            ft.Column([
+                self._cover_button(track.img_url, track.name, T.HOME_CONTINUAR_ART,
+                                   lambda _, i=i: self._player.play_tracks(tracks, start_index=i, autoplay=False)),
+                _text(track.name, T.FS_SM, lines=2),
+                _text(track.artist, T.FS_SM, muted=True, lines=1),
+            ], width=T.HOME_CONTINUAR_ART + T.SPACE_3, spacing=T.SPACE_1, tight=True)
+            for i, track in enumerate(tracks)
+        ]
+        return ft.Column([
+            _actions(app_text(t("flow.rotation"), T.FS_SEC, font_family=FONT_HEADLINE_MEDIUM),
+                     _ghost_btn(t("flow.shuffle"), PIcons.SHUFFLE, shuffle, disabled=len(tracks) < 2)),
+            ft.Row(cards, scroll=ft.ScrollMode.AUTO, spacing=T.SPACE_3, vertical_alignment=ft.CrossAxisAlignment.START),
+        ], spacing=T.SPACE_2)
+
+    def _group_section(self, groups, *, album: bool, releases=False) -> ft.Column:
+        cards = []
+        for group in groups[:8]:
+            track = group.representative.track
+            callback = (
+                lambda _, track=track: self._on_album(track.album, track.album_artist or track.artist, track.platform)
+            ) if album else (
+                lambda _, track=track: self._on_artist(track.artist, track.platform)
+            )
+            cards.append(ft.Column([
+                self._cover_button(track.img_url, group.label, T.HOME_CONTINUAR_ART, callback),
+                _text(group.label, T.FS_SM, lines=2),
+            ], width=T.HOME_CONTINUAR_ART + T.SPACE_3, spacing=T.SPACE_2, tight=True))
+        return ft.Column([
+            app_text(t("flow.releases" if releases else "flow.albums" if album else "flow.artists"), T.FS_SEC, font_family=FONT_HEADLINE_MEDIUM),
+            ft.Row(cards, scroll=ft.ScrollMode.AUTO, spacing=T.SPACE_3, vertical_alignment=ft.CrossAxisAlignment.START),
+        ], spacing=T.SPACE_2)
+
+    def _profile(self, profile) -> ft.Column:
+        rows = [app_text(t("flow.profile"), T.FS_SEC, font_family=FONT_HEADLINE_MEDIUM)]
+        if profile.affinities:
+            artists = list(dict.fromkeys(entry.track.artist for entry in profile.affinities))[:5]
+            rows.append(_text(t("flow.profile.artists", artists=" · ".join(artists))))
+            days = tn("flow.profile.days.one", "flow.profile.days.other", profile.listening_days)
+            rows.append(_text(days, T.FS_SM, muted=True))
+            labels = {source: f"{_source_name(source)} ({count})" for source, count in profile.source_counts}
+            for affinity in profile.affinities:
+                for source in affinity.sources:
+                    labels.setdefault(source, _source_name(source))
+            sources = " · ".join(labels.values())
+            rows.append(_text(t("flow.profile.sources", sources=sources), T.FS_SM, muted=True))
+            updated = profile.updated_at.astimezone().strftime("%x %H:%M")
+            rows.append(_text(t("flow.profile.updated", date=updated), T.FS_SM, muted=True))
+        else:
+            rows.append(_text(t("flow.profile.no_signal"), muted=True))
+        actions = [
+            _ghost_btn(t("flow.history"), PIcons.CLOCK, lambda _: self._on_listening()),
+            _ghost_btn(t("flow.statistics"), PIcons.EQUALIZER, lambda _: self._on_statistics()),
+        ]
+        rows.append(_actions(*actions))
+        return ft.Column(rows, spacing=T.SPACE_2)
+
+    def _correct(self, kind, track) -> None:
+        self._change_feedback((kind, track, True))
+
+    def _undo_last(self) -> None:
+        if self._undo:
+            self._change_feedback(self._undo[-1])
+
+    def _change_feedback(self, change) -> None:
+        if not self._busy:
+            self._busy = True
+            self._page_ref.run_task(self._reload, change)

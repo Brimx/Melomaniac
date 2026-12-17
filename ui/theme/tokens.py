@@ -9,6 +9,16 @@ import sys
 
 _LOG = logging.getLogger(__name__)
 
+FLOW_ART_SIZE = 224
+SWIPE_MIN_VELOCITY = 240.0
+SWIPE_MIN_DISTANCE = 36.0
+
+# Elevación de menús flotantes sobre el contenido.
+POPOVER_BLUR = 20
+POPOVER_SPREAD = 1
+POPOVER_OFFSET_Y = 6
+POPOVER_OPACITY = 0.65
+
 # Fondos
 BG_DEEP      = "#FF000000"  # Negro absoluto
 BG_PANEL     = "#FF080808"  # Paneles

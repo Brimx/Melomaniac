@@ -20,7 +20,12 @@ import flet as ft
 from core.i18n import t
 from ui.components.widgets import app_text, close_dialog, safe_update
 from ui.mobile.mini_player import MobileMiniPlayer
-from ui.shell.nav_rail import HOME_MODULE_IDX, SEARCH_MODULE_IDX, brand_logo_bytes
+from ui.shell.nav_rail import (
+    ACTIVITY_MODULE_IDX, FLOW_MODULE_IDX, HOME_MODULE_IDX, LISTENING_MODULE_IDX,
+    MODULES, SEARCH_MODULE_IDX, STATISTICS_MODULE_IDX, SYNC_MODULE_IDX,
+    _active_downloads_count, brand_logo_bytes,
+)
+from ui.components.context_menu import ContextMenuAction, build_context_menu_button
 from ui.theme.fonts import FONT_HEADLINE_BOLD
 from ui.theme.icons import PIcons, app_icon, app_icon_button
 from ui.theme.tokens import (
@@ -47,30 +52,15 @@ from ui.theme.tokens import (
     TEXT_PRIMARY,
 )
 
-_HOUSE_GLYPH = getattr(PIcons, "HOUSE", "\ue2c2")
-
-# Orden de la barra inferior: (module_idx, i18n_key, glyph)
-MOBILE_NAV_DESTS: tuple[tuple[int, str, str], ...] = (
-    (HOME_MODULE_IDX, "nav.home", _HOUSE_GLYPH),
-    (SEARCH_MODULE_IDX, "nav.search", PIcons.MAGNIFYING_GLASS),
-    (0, "nav.manage", PIcons.ARROWS_LEFT_RIGHT),
-    (1, "nav.library", PIcons.BOOKS),
-    (2, "nav.downloads", PIcons.DOWNLOAD_SIMPLE),
+MOBILE_NAV_DESTS = tuple(
+    (idx, *MODULES[idx]) for idx in (HOME_MODULE_IDX, SEARCH_MODULE_IDX, 0, 1, FLOW_MODULE_IDX)
 )
-
 CONFIG_MODULE_IDX = 3
+_SECONDARY = (2, SYNC_MODULE_IDX, ACTIVITY_MODULE_IDX, LISTENING_MODULE_IDX, STATISTICS_MODULE_IDX)
 
 
 def _module_title_for(idx: int) -> str:
-    mapping = {
-        HOME_MODULE_IDX: t("nav.home"),
-        SEARCH_MODULE_IDX: t("nav.search"),
-        0: t("nav.manage"),
-        1: t("nav.library"),
-        2: t("nav.downloads"),
-        CONFIG_MODULE_IDX: t("nav.config"),
-    }
-    return mapping.get(idx, "Melomaniac")
+    return t(MODULES[idx][0]) if idx in MODULES else "Melomaniac"
 
 
 def bind_android_back(view: ft.View, on_back: Callable[[], str]) -> None:
@@ -108,6 +98,11 @@ def handle_mobile_back(ui: Any) -> str:
                 except Exception:
                     pass
             return "dialog"
+
+    menu = getattr(page, "_active_context_menu", None)
+    if isinstance(menu, ft.Control) and callable(getattr(menu, "dismiss", None)):
+        menu.dismiss()
+        return "dialog"
 
     dismiss_onboarding = getattr(ui, "_dismiss_onboarding", None)
     if callable(dismiss_onboarding):
@@ -161,6 +156,10 @@ def handle_mobile_back(ui: Any) -> str:
     if entity is not None and bool(getattr(entity, "visible", False)):
         entity._on_detail_back()
         return "detail"
+
+    shell = getattr(ui, "_mobile_shell", None)
+    if shell is not None and shell.back_to_origin():
+        return "module"
 
     search = getattr(ui, "_panel_buscar", None)
     if getattr(ui, "_current_module", None) == SEARCH_MODULE_IDX and search is not None:
@@ -307,6 +306,7 @@ class MobileShell(ft.SafeArea):
         self._on_select_module = on_select_module
         self._prev_non_config_module: int = HOME_MODULE_IDX
 
+        self._route = [getattr(ui, "_current_module", HOME_MODULE_IDX)]
         self._header_title = app_text(
             _module_title_for(getattr(ui, "_current_module", HOME_MODULE_IDX)),
             size=FS_BODY,
@@ -354,6 +354,24 @@ class MobileShell(ft.SafeArea):
             alignment=ft.Alignment.CENTER,
         )
 
+        self._logo = logo_ctrl
+        self._back_btn = app_icon_button(
+            PIcons.ARROW_LEFT, icon_color=TEXT_PRIMARY, size=22,
+            width=MOBILE_TOUCH_TARGET, height=MOBILE_TOUCH_TARGET,
+            tooltip=t("nav.back"), on_click=lambda _: self.back_to_origin(),
+        )
+        self._back_btn.visible = False
+        self._download_btn = app_icon_button(
+            PIcons.DOWNLOAD_SIMPLE, icon_color=ACCENT, size=22,
+            width=MOBILE_TOUCH_TARGET, height=MOBILE_TOUCH_TARGET,
+            tooltip=t("nav.downloads"), on_click=lambda _: self._on_select_module(2),
+        )
+        self._download_btn.visible = False
+        self._more_btn = build_context_menu_button(
+            self._secondary_actions, get_page=lambda: self._page_ref,
+            width=MOBILE_TOUCH_TARGET, height=MOBILE_TOUCH_TARGET, icon_size=22,
+            tooltip=t("nav.sections"),
+        )
         self.header = ft.Container(
             height=MOBILE_HEADER_H,
             bgcolor=BG_PANEL,
@@ -362,11 +380,14 @@ class MobileShell(ft.SafeArea):
             content=ft.Row(
                 controls=[
                     logo_ctrl,
+                    self._back_btn,
                     self._header_title,
+                    self._download_btn,
                     self._avatar_slot,
+                    self._more_btn,
                     self._config_btn,
                 ],
-                spacing=SPACE_2,
+                spacing=SPACE_0,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
         )
@@ -397,6 +418,35 @@ class MobileShell(ft.SafeArea):
             content=body,
             expand=True,
         )
+
+        self.sync_module(self._route[0])
+
+    def _secondary_actions(self):
+        return [
+            ContextMenuAction(
+                _module_title_for(idx), icon=MODULES[idx][1],
+                on_click=lambda target=idx: self._on_select_module(target),
+                divider_before=idx == LISTENING_MODULE_IDX,
+            )
+            for idx in _SECONDARY
+        ]
+
+    def sync_downloads(self, count: int, *, update=True):
+        show = count > 0 and self._route[-1] != 2
+        if self._download_btn.visible != show:
+            self._download_btn.visible = show
+            if show:
+                self._avatar_slot.visible = False
+            else:
+                self.refresh_profile_avatar()
+            if update:
+                safe_update(self.header)
+
+    def back_to_origin(self):
+        if len(self._route) < 2:
+            return False
+        self._on_select_module(self._route[-2])
+        return True
 
     def refresh_profile_avatar(self) -> None:
         """Actualiza el avatar local junto al engranaje de Config."""
@@ -462,7 +512,19 @@ class MobileShell(ft.SafeArea):
 
     def sync_module(self, module_idx: int) -> None:
         """Sincroniza el título de cabecera, icono de Config y destino activo."""
+        if module_idx in (*_SECONDARY, CONFIG_MODULE_IDX):
+            if module_idx in self._route:
+                self._route = self._route[:self._route.index(module_idx) + 1]
+            else:
+                self._route.append(module_idx)
+        else:
+            self._route = [module_idx]
+        self._back_btn.visible = len(self._route) > 1
+        self._logo.visible = not self._back_btn.visible
         self.refresh_profile_avatar()
+        self.sync_downloads(_active_downloads_count(getattr(self._ui, "state", None)), update=False)
+        if self._download_btn.visible:
+            self._avatar_slot.visible = False
         self._header_title.value = _module_title_for(module_idx)
         is_cfg = module_idx == CONFIG_MODULE_IDX
         self._config_btn.content = app_icon(
@@ -470,7 +532,7 @@ class MobileShell(ft.SafeArea):
             size=22,
             color=ACCENT if is_cfg else TEXT_MUTED,
         )
-        if is_cfg:
+        if is_cfg or module_idx in _SECONDARY:
             self.nav_bar.selected_index = -1
         else:
             for nav_pos, (mod_idx, _key, _glyph) in enumerate(MOBILE_NAV_DESTS):

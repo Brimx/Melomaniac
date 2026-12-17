@@ -48,6 +48,8 @@ from ui.theme.tokens import (
     BG_INPUT, BG_PANEL, WARN_BG, WARN_BORDER,
     ON_ACCENT, PAPER_BG, SHADOW_INK, SHADOW_INK_2,
     PAPER_LIFT, PAPER_LIFT_SM, PAPER_CANTO_PX,
+    POPOVER_BLUR, POPOVER_SPREAD, POPOVER_OFFSET_Y, POPOVER_OPACITY,
+    SWIPE_MIN_VELOCITY, SWIPE_MIN_DISTANCE,
     FOCUS_RING_WIDTH, FOCUS_RING_OFFSET, SELECTION_BAR_W,
     FS_META, RADIUS_NONE, RADIUS_SHARP, RADIUS_SM, HANKO, SEAL_COLOR, BG_INSET,
     SPACE_0, SPACE_1, SPACE_2, SPACE_3, SPACE_5,
@@ -1463,8 +1465,8 @@ def wrap_swipe_down_dismiss(
     on_dismiss,
     *,
     on_tap=None,
-    threshold: float = 36.0,
-    velocity: float = 240.0,
+    threshold: float = SWIPE_MIN_DISTANCE,
+    velocity: float = SWIPE_MIN_VELOCITY,
 ) -> ft.GestureDetector:
     """Envuelve un tirador o cabecera de hoja para cerrar por swipe-down."""
     drag = {"dy": 0.0}
@@ -1669,6 +1671,16 @@ def open_in_preferred_browser(
 
 
 # ── Relieve de papel, selección, chips y foco ─────────────────────
+
+
+def popover_shadow() -> ft.BoxShadow:
+    """Sombra ambiental de menús superpuestos al lienzo."""
+    return ft.BoxShadow(
+        blur_radius=POPOVER_BLUR,
+        spread_radius=POPOVER_SPREAD,
+        color=ft.Colors.with_opacity(POPOVER_OPACITY, BG_DEEP),
+        offset=ft.Offset(0, POPOVER_OFFSET_Y),
+    )
 
 
 def paper_shadow(

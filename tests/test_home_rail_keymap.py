@@ -172,10 +172,10 @@ class TestCollapsibleNavRail(unittest.TestCase):
             self.assertEqual(target.opacity, 1.0)
             extra.assert_not_called()
 
-    def test_five_destinations_brand_slot_and_persisted_collapse(self) -> None:
+    def test_music_destinations_brand_slot_and_persisted_collapse(self) -> None:
         ui = self._build_rail_harness(width=1280.0)
-        self.assertEqual(len(ui._rail_dests), 6)
-        self.assertEqual(len(ui._rail_item_refs), 6)
+        self.assertEqual(len(ui._rail_dests), 11)
+        self.assertEqual(len(ui._rail_item_refs), 11)
         self.assertEqual(ui._rail_dests[0][0], HOME_MODULE_IDX)
         self.assertEqual(ui._rail_dests[1][0], SEARCH_MODULE_IDX)
         self.assertEqual(ui._rail_dests[-1][0], 3)
@@ -317,7 +317,7 @@ class TestHomeViewAndMainUIIntegration(unittest.TestCase):
         self.assertEqual(ui._current_module, 0)
         self.assertIsNotNone(getattr(ui, "_panel_inicio", None))
         self.assertIsNotNone(getattr(ui, "_panel_buscar", None))
-        self.assertEqual(len(ui._module_panels), 6)
+        self.assertEqual(len(ui._module_panels), 11)
         self.assertEqual(ui._module_stack.controls, [ui._module_panels[0]])
         self.assertIsNot(ui._module_stack.controls, ui._module_panels)
         self.assertNotIn(ui._entity_view, ui._module_stack.controls)
