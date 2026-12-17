@@ -369,8 +369,16 @@ class SpotifyClient:
         d = fetch_page(0)
         name = d["name"]
         description = _as_text(d.get("description"))
-        total = d.get("content", {}).get("totalCount", 0)
+        owner_data = (d.get("ownerV2") or {}).get("data") or {}
+        owner_id = str(owner_data.get("username") or "").strip()
+        if not owner_id:
+            owner_uri = str(owner_data.get("uri") or "")
+            if owner_uri.startswith("spotify:user:"):
+                owner_id = owner_uri.removeprefix("spotify:user:")
+        raw_total = d.get("content", {}).get("totalCount")
+        total = raw_total if isinstance(raw_total, int) and raw_total >= 0 else 0
         tracks: list[Track] = []
+        entry_ids: list[str] = []
         offset = 0
         while True:
             items = d.get("content", {}).get("items", [])
@@ -423,6 +431,7 @@ class SpotifyClient:
                     source_url=f"https://open.spotify.com/track/{tid}" if tid else "",
                     genre=genre_sp,
                 ))
+                entry_ids.append(str(it.get("uid") or ""))
             offset += len(items)
             if offset >= total:
                 break
@@ -433,7 +442,11 @@ class SpotifyClient:
                 raise RuntimeError("La playlist de Spotify cambió durante la lectura")
             if cb:
                 cb(len(tracks), total, name)
-        return PlaylistMeta(name=name, description=description), tracks
+        known_total = isinstance(raw_total, int) and raw_total >= 0
+        return PlaylistMeta(name=name, description=description,
+                            source_total=total if known_total else None,
+                            read_complete=known_total and len(tracks) == offset == total,
+                            entry_ids=tuple(entry_ids), owner_id=owner_id), tracks
 
     @staticmethod
     def _spotify_cover_best(sources) -> str:
@@ -1074,6 +1087,14 @@ class SpotifyClient:
         if added <= 0:
             return False, "Spotify rechazó la inserción"
         return True, playlist_id
+
+    def add_verified_tracks(self, playlist_id, ids, session):
+        with self._sp_insert_lock:
+            if session is None or session is not self._sp_login:
+                raise PermissionError("Cambió la sesión de Spotify")
+            # Song compartido puede pertenecer a una sesión renovada.
+            rejected = self._sp_add_tracks(PrivatePlaylist(session, playlist_id), ids)
+            return len(ids) - len(rejected)
 
     def _sp_add_tracks_to_playlist(self, playlist_id: str, track_ids: list[str]) -> int:
         if not track_ids:

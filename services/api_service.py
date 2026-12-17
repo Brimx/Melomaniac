@@ -655,6 +655,26 @@ class MusicApiService:
         _, tracks = await self.fetch_playlist(platform, playlist_id, use_cache=False)
         return [track.id for track in tracks]
 
+    def sync_session(self, platform: str):
+        client = self._require_client(platform)
+        if platform == "Spotify":
+            return client._sp_login
+        if platform == "YouTube Music":
+            return client._ytm
+        return None
+
+    async def add_verified_tracks(self, platform, playlist_id, ids, session):
+        """Vincula el POST a la sesión comprobada antes de esperar el semáforo."""
+        client = self._require_client(platform)
+        self._cb[platform].check_or_raise()
+        playlist_id = normalize_playlist_id(platform, playlist_id)
+        if not playlist_id or not ids:
+            raise ValueError("Destino o lote vacío")
+        async with GLOBAL_API_SEMAPHORE:
+            if session is None or self.sync_session(platform) is not session:
+                raise PermissionError("Cambió la sesión de sincronización")
+            return await asyncio.to_thread(client.add_verified_tracks, playlist_id, ids, session)
+
     async def add_tracks_to_playlist(
         self,
         platform: str,

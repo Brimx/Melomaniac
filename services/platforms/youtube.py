@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 from functools import partial
+import re
 import threading
 import time
 from typing import Callable, Optional
+from urllib.parse import quote
 
 import requests
 
@@ -107,6 +109,23 @@ def _ytm_sign_in_required(response: dict) -> bool:
         elif isinstance(node, list):
             pending.extend(node)
     return False
+
+
+def _active_youtube_handle(response: dict) -> str | None:
+    """El menú de cuenta autenticada acredita el handle del canal activo."""
+    handles: set[str] = set()
+    for action in response.get("actions") or ():
+        try:
+            header = action["openPopupAction"]["popup"]["multiPageMenuRenderer"]["header"][
+                "activeAccountHeaderRenderer"
+            ]
+            value = header["channelHandle"]["runs"][0]["text"]
+            name = header["accountName"]["runs"][0]["text"]
+        except (KeyError, IndexError, TypeError):
+            continue
+        if name and isinstance(value, str) and re.fullmatch(r"@[\w.\-·]{1,40}", value):
+            handles.add(value)
+    return next(iter(handles)) if len(handles) == 1 else None
 
 
 try:
@@ -251,6 +270,33 @@ class YouTubeClient:
         self.session_source = ""
         return False
 
+    async def current_account_id(self) -> str | None:
+        """Obtiene el ID de canal de la sesión activa sin iniciar otro login."""
+        async with GLOBAL_API_SEMAPHORE:
+            return await asyncio.to_thread(self._current_account_id)
+
+    def _current_account_id(self) -> str | None:
+        client = self._ytm
+        if client is None or self.auth_error:
+            return None
+        try:
+            # API interna usada también por get_account_info en ytmusicapi reciente.
+            client._check_auth()
+            handle = _active_youtube_handle(client._send_request("account/account_menu", {}))
+            if not handle:
+                return None
+            resolved = client._send_request(
+                "navigation/resolve_url",
+                {"url": "https://www.youtube.com/@" + quote(handle[1:], safe="")},
+            )
+            channel = resolved["endpoint"]["browseEndpoint"]["browseId"]
+            if client is self._ytm and isinstance(channel, str) and re.fullmatch(r"UC[A-Za-z0-9_-]{22}", channel):
+                return channel
+        except Exception:
+            # El proveedor puede cambiar su API interna. No se deduce identidad de cookies.
+            return None
+        return None
+
     def _read_youtube_playlist(self, pid: str) -> dict:
         if not HAS_YTMUSIC:
             raise RuntimeError("ytmusicapi no instalado.")
@@ -306,7 +352,14 @@ class YouTubeClient:
             ))
             if cb and i % 50 == 0:
                 cb(i, total, name)
-        return PlaylistMeta(name=name, description=description), tracks
+        expected = pl.get("trackCount")
+        known_total = isinstance(expected, int) and expected >= 0
+        owned = pl.get("owned")
+        return PlaylistMeta(name=name, description=description,
+                            source_total=expected if known_total else None,
+                            read_complete=known_total and expected == len(tracks),
+                            entry_ids=tuple(str(item.get("setVideoId") or "") for item in raw),
+                            can_edit=owned if isinstance(owned, bool) else None), tracks
 
     @staticmethod
     def _ytm_cover_best(thumbnails) -> str:
@@ -757,6 +810,12 @@ class YouTubeClient:
             if _is_ytm_unauthorized(exc):
                 raise RuntimeError("Sesion YouTube Music expirada (401).") from exc
             raise
+
+    def add_verified_tracks(self, playlist_id, ids, session):
+        if session is None or session is not self._ytm:
+            raise PermissionError("Cambió la sesión de YouTube Music")
+        status = session.add_playlist_items(playlist_id, ids, duplicates=True)
+        return len(ids) if self._yt_add_succeeded(status) else 0
 
     def _yt_add_tracks(self, playlist_id: str, track_ids: list[str]) -> int:
         if not track_ids:

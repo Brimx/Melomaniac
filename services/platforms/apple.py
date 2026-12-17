@@ -242,6 +242,8 @@ class AppleClient:
         name = "Apple Music Playlist"
         description = ""
         total = 0
+        known_total: int | None = None
+        can_edit: bool | None = False if not is_lib else None
         first_page: list[dict] = []
         has_next_page = False
         try:
@@ -253,6 +255,8 @@ class AppleClient:
             if r.is_success:
                 item = (r.json().get("data") or [{}])[0]
                 attrs = item.get("attributes") or {}
+                if is_lib and isinstance(attrs.get("canEdit"), bool):
+                    can_edit = attrs["canEdit"]
                 name = attrs.get("name", name)
                 description = _as_text(attrs.get("description"))
                 total = self._apple_track_count(item, infer_from_page=False)
@@ -260,6 +264,13 @@ class AppleClient:
                 tracks_rel = rel.get("tracks") or {}
                 first_page = tracks_rel.get("data") or []
                 has_next_page = bool(tracks_rel.get("next"))
+                declared = (tracks_rel.get("meta") or {}).get("total", attrs.get("trackCount"))
+                if isinstance(declared, int) and declared >= 0:
+                    known_total = declared
+                elif total:
+                    known_total = total
+                elif tracks_rel.get("data") == [] and not has_next_page:
+                    known_total = 0
         except RateLimitError:
             raise
         except Exception:  # pylint: disable=broad-exception-caught
@@ -286,7 +297,10 @@ class AppleClient:
             # Cualquier rareza del paginado por offset vuelve al camino
             # secuencial por `next`, que es el comportamiento histórico.
             tracks = self._apple_collect_sequential(tracks_url, name, cb)
-        return PlaylistMeta(name=name, description=description), tracks
+        return PlaylistMeta(name=name, description=description,
+                            source_total=known_total,
+                            read_complete=known_total is not None and len(tracks) == known_total,
+                            can_edit=can_edit), tracks
 
     @staticmethod
     def _apple_track_from_item(item: dict) -> Track:

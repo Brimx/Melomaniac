@@ -13,10 +13,12 @@ import hashlib
 import json
 import os
 import re
+import tempfile
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable, Optional
+from typing import Any, Callable, Iterable, Optional
 
 from core.models import Track
 from engine.normalizer import normalize_playlist_id, playlist_url
@@ -25,6 +27,10 @@ LOCAL_PLAYLISTS_DIR: Path | None = None
 MANIFEST_VERSION = 1
 
 _SAFE_KEY_RE = re.compile(r"[^a-zA-Z0-9_-]+")
+
+
+class ManifestConflictError(OSError):
+    """El contenido cambió después de abrir su revisión original."""
 
 
 def _default_manifests_dir() -> Path:
@@ -189,6 +195,7 @@ class LocalPlaylistManifest:
     created_at: str = ""
     manifest_id: str = ""
     path: str = ""
+    _revision: str | None = field(default=None, init=False, repr=False, compare=False)
 
     def resolved_cover_sources(self, manifests_dir: Path | str | None = None) -> list[str]:
         """Resuelve portadas locales en disco y cae a URLs remotas si faltan."""
@@ -321,18 +328,49 @@ def _resolve_target_path(
     return base / f"{safe_stem}.json"
 
 
-def _write_manifest_json(target: Path, payload: dict[str, Any]) -> None:
-    tmp = target.with_suffix(".json.tmp")
+@contextmanager
+def _manifest_write_lock(target: Path):
+    """Serializa los cambios cooperativos, incluso entre la app y el proceso CLI."""
+    with target.with_suffix(".json.lock").open("a+b") as handle:
+        handle.seek(0)
+        if os.name == "nt":
+            import msvcrt
+
+            msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle, fcntl.LOCK_EX)
+        yield
+        # El cierre suelta el bloqueo. El archivo permanece para fijar su identidad.
+
+
+def _write_manifest_json(target: Path, payload: dict[str, Any]) -> str:
+    raw = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
+    fd, name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.stem}.", suffix=".tmp")
+    tmp = Path(name)
     try:
-        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(raw)
+            handle.flush()
+            os.fsync(handle.fileno())
         os.replace(tmp, target)
-    except Exception:
-        try:
-            if tmp.exists():
-                tmp.unlink()
-        except OSError:
-            pass
-        raise
+    finally:
+        tmp.unlink(missing_ok=True)
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _read_manifest(target: Path) -> tuple[LocalPlaylistManifest | None, dict]:
+    try:
+        raw = target.read_bytes()
+        data = json.loads(raw.decode("utf-8"))
+    except (OSError, UnicodeError, ValueError):
+        return None, {}
+    if not isinstance(data, dict) or not isinstance(data.get("tracks"), list):
+        return None, {}
+    manifest = LocalPlaylistManifest.from_dict(data, path=str(target))
+    manifest._revision = hashlib.sha256(raw).hexdigest()
+    return manifest, data
 
 
 def save_local_manifest(
@@ -411,8 +449,12 @@ def save_local_manifest(
         manifest.manifest_id = safe_id
         target = base / f"{safe_id}.json"
 
-    manifest.path = str(target)
-    _write_manifest_json(target, manifest.to_dict())
+    with _manifest_write_lock(target):
+        current, raw = _read_manifest(target)
+        if manifest._revision is not None and (current is None or current._revision != manifest._revision):
+            raise ManifestConflictError("El manifiesto cambió. Vuelve a abrirlo para editar.")
+        manifest.path = str(target)
+        manifest._revision = _write_manifest_json(target, {**raw, **manifest.to_dict()})
     return manifest
 
 
@@ -425,13 +467,33 @@ def load_local_manifest(
     target = _resolve_target_path(identifier, manifests_dir=manifests_dir)
     if target is None or not target.is_file():
         return None
-    try:
-        data = json.loads(target.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    if not isinstance(data, dict) or not isinstance(data.get("tracks"), list):
-        return None
-    return LocalPlaylistManifest.from_dict(data, path=str(target))
+    return _read_manifest(target)[0]
+
+
+def mutate_local_manifest(
+    identifier: str | Path,
+    mutation: Callable[[LocalPlaylistManifest], bool],
+    *,
+    manifests_dir: Path | str | None = None,
+) -> tuple[LocalPlaylistManifest | None, bool]:
+    """Aplica un cambio breve sobre la revisión actual sin recrear un manifiesto eliminado."""
+    target = _resolve_target_path(identifier, manifests_dir=manifests_dir)
+    if target is None or not target.parent.is_dir():
+        return None, False
+    with _manifest_write_lock(target):
+        manifest, raw = _read_manifest(target)
+        if manifest is None:
+            return None, False
+        # Cambios que solo añaden pistas preservan exactamente las entradas previas.
+        previous_tracks = manifest.to_dict()["tracks"]
+        if not mutation(manifest):
+            return manifest, False
+        payload = manifest.to_dict()
+        prefix = len(previous_tracks)
+        if prefix == len(raw["tracks"]) and payload["tracks"][:prefix] == previous_tracks:
+            payload["tracks"][:prefix] = raw["tracks"]
+        manifest._revision = _write_manifest_json(target, {**raw, **payload})
+        return manifest, True
 
 
 def list_local_manifests(
@@ -503,14 +565,12 @@ def remove_local_manifest(
     if target is None or not target.is_file():
         return False
     try:
-        data = json.loads(target.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        data = None
-    try:
-        target.unlink()
+        with _manifest_write_lock(target):
+            _, data = _read_manifest(target)
+            target.unlink()
+            _cleanup_manifest_covers(target, data)
     except OSError:
         return False
-    _cleanup_manifest_covers(target, data)
     return True
 
 
@@ -523,13 +583,6 @@ def update_manifest_track_paths(
     """Asocia rutas locales descargadas a las pistas correspondientes del manifiesto."""
     target = _resolve_target_path(identifier, manifests_dir=manifests_dir)
     if target is None or not target.is_file():
-        return False
-    try:
-        data = json.loads(target.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return False
-    entries = data.get("tracks") if isinstance(data, dict) else None
-    if not isinstance(entries, list):
         return False
 
     by_id: dict[str, str] = {}
@@ -551,22 +604,26 @@ def update_manifest_track_paths(
     if not by_id and not by_pair:
         return False
 
-    changed = False
-    for entry in entries:
-        if not isinstance(entry, dict):
-            continue
-        eid = str(entry.get("id") or "").strip()
-        epair = (
-            str(entry.get("title") or entry.get("name") or "").strip().lower(),
-            str(entry.get("artist") or "").strip().lower(),
-        )
-        new_sp = by_id.get(eid) or by_pair.get(epair)
-        if new_sp and entry.get("source_path") != new_sp:
-            entry["source_path"] = new_sp
-            changed = True
+    with _manifest_write_lock(target):
+        manifest, data = _read_manifest(target)
+        if manifest is None:
+            return False
+        changed = False
+        for entry in data["tracks"]:
+            if not isinstance(entry, dict):
+                continue
+            eid = str(entry.get("id") or "").strip()
+            epair = (
+                str(entry.get("title") or entry.get("name") or "").strip().lower(),
+                str(entry.get("artist") or "").strip().lower(),
+            )
+            new_sp = by_id.get(eid) or by_pair.get(epair)
+            if new_sp and entry.get("source_path") != new_sp:
+                entry["source_path"] = new_sp
+                changed = True
 
-    if changed:
-        _write_manifest_json(target, data)
+        if changed:
+            _write_manifest_json(target, data)
     return changed
 
 
@@ -581,10 +638,6 @@ def append_tracks_to_manifest(
     Devuelve ``(manifest_actualizado, cantidad_añadida)``. Si no existe el
     manifiesto, devuelve ``(None, 0)``.
     """
-    manifest = load_local_manifest(identifier, manifests_dir=manifests_dir)
-    if manifest is None:
-        return None, 0
-
     def _track_key(tr: Track) -> tuple[str, str]:
         tid = str(getattr(tr, "id", "") or "").strip()
         plat = str(getattr(tr, "platform", "") or "").strip().lower()
@@ -594,20 +647,24 @@ def append_tracks_to_manifest(
         artist = str(getattr(tr, "artist", "") or "").strip().lower()
         return ("pair", f"{name}::{artist}")
 
-    seen = {_track_key(t) for t in manifest.tracks}
     added = 0
-    for tr in tracks:
-        key = _track_key(tr)
-        if key in seen:
-            continue
-        seen.add(key)
-        manifest.tracks.append(tr)
-        if tr.img_url and tr.img_url not in manifest.cover_urls and len(manifest.cover_urls) < 4:
-            manifest.cover_urls.append(tr.img_url)
-        added += 1
+    entries = tuple(tracks)
 
-    if added > 0:
+    def append(manifest: LocalPlaylistManifest) -> bool:
+        nonlocal added
+        seen = {_track_key(t) for t in manifest.tracks}
+        for tr in entries:
+            key = _track_key(tr)
+            if key in seen:
+                continue
+            seen.add(key)
+            manifest.tracks.append(tr)
+            if tr.img_url and tr.img_url not in manifest.cover_urls and len(manifest.cover_urls) < 4:
+                manifest.cover_urls.append(tr.img_url)
+            added += 1
         if not manifest.img_url and manifest.cover_urls:
             manifest.img_url = manifest.cover_urls[0]
-        save_local_manifest(manifest, manifests_dir=manifests_dir)
+        return added > 0
+
+    manifest, _ = mutate_local_manifest(identifier, append, manifests_dir=manifests_dir)
     return manifest, added

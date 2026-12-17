@@ -87,6 +87,11 @@ class PlaylistMeta:
     name: str
     description: str = ""
     from_stale_cache: bool = False
+    source_total: int | None = None
+    read_complete: bool | None = None
+    entry_ids: tuple[str, ...] = ()
+    can_edit: bool | None = None
+    owner_id: str = ""
 
 
 @dataclass
