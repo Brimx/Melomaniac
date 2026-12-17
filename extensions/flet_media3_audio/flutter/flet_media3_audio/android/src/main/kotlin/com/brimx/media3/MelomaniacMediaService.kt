@@ -14,6 +14,7 @@ import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -48,6 +49,7 @@ object Media3AudioEngine {
     private var eqBandsDb: List<Double> = List(10) { 0.0 }
     private var lastReportedDurationMs: Long = 0L
     private var lastEmittedState: String? = null
+    private var preparingNewItem: Boolean = false
     private var controllerFuture: ListenableFuture<MediaController>? = null
 
     fun emitMediaAction(action: String, positionMs: Long? = null) {
@@ -125,25 +127,52 @@ object Media3AudioEngine {
                             emit(mapOf("type" to "duration", "duration_ms" to dur))
                         }
                         attachEqualizer(exo.audioSessionId)
-                        // Evita emitir "paused" transitorio mientras playWhenReady=true está arrancando
-                        emitState(if (exo.isPlaying || exo.playWhenReady) "playing" else "paused")
+                        val active = exo.playWhenReady &&
+                            exo.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE
+                        emitState(if (active) "playing" else "paused")
                     }
                     Player.STATE_ENDED -> emitState("completed")
-                    Player.STATE_IDLE -> emitState("stopped")
-                    Player.STATE_BUFFERING -> {}
+                    Player.STATE_IDLE -> {
+                        if (!preparingNewItem) {
+                            emitState("stopped")
+                        }
+                    }
+                    Player.STATE_BUFFERING -> {
+                        if (!exo.playWhenReady) {
+                            emitState("paused")
+                        }
+                    }
                 }
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (exo.playbackState == Player.STATE_READY) {
-                    emitState(if (isPlaying) "playing" else "paused")
+                if (isPlaying) {
+                    emitState("playing")
+                } else if (
+                    exo.playbackState == Player.STATE_READY &&
+                    (!exo.playWhenReady ||
+                        exo.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE)
+                ) {
+                    emitState("paused")
                 }
             }
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-                if (exo.playbackState == Player.STATE_READY) {
-                    emitState(if (playWhenReady) "playing" else "paused")
+                if (!playWhenReady &&
+                    (exo.playbackState == Player.STATE_READY || exo.playbackState == Player.STATE_BUFFERING)
+                ) {
+                    emitState("paused")
+                } else if (
+                    playWhenReady &&
+                    exo.playbackState == Player.STATE_READY &&
+                    exo.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE
+                ) {
+                    emitState("playing")
                 }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                emitState("stopped")
             }
 
             override fun onPositionDiscontinuity(
@@ -167,6 +196,25 @@ object Media3AudioEngine {
 
     private fun emitState(state: String) {
         if (state == lastEmittedState) return
+        lastEmittedState = state
+        emit(mapOf("type" to "state", "state" to state))
+    }
+
+    fun emitCurrentSnapshot() {
+        val exo = player ?: return
+        val dur = exo.duration
+        if (dur > 0) {
+            emit(mapOf("type" to "duration", "duration_ms" to dur))
+        }
+        val state = when (exo.playbackState) {
+            Player.STATE_READY -> if (
+                exo.playWhenReady &&
+                exo.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE
+            ) "playing" else "paused"
+            Player.STATE_BUFFERING -> if (exo.playWhenReady) "playing" else "paused"
+            Player.STATE_ENDED -> "completed"
+            else -> "stopped"
+        }
         lastEmittedState = state
         emit(mapOf("type" to "state", "state" to state))
     }
@@ -246,9 +294,14 @@ object Media3AudioEngine {
             .setUri(mediaUri)
             .setMediaMetadata(metaBuilder.build())
             .build()
-        exo.setMediaItem(item, positionMs.coerceAtLeast(0L))
-        exo.prepare()
-        exo.play()
+        preparingNewItem = true
+        try {
+            exo.setMediaItem(item, positionMs.coerceAtLeast(0L))
+            exo.prepare()
+            exo.play()
+        } finally {
+            preparingNewItem = false
+        }
     }
 
     fun pause() {

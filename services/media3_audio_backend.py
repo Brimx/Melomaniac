@@ -45,6 +45,7 @@ class Media3AudioBackend:
     """Adaptador Python de ``flet_media3_audio.Media3Audio`` para ``PlayerBar``."""
 
     supports_live_pcm: bool = True
+    manages_own_startup: bool = True
 
     def __init__(
         self,
@@ -76,6 +77,8 @@ class Media3AudioBackend:
         self._state = PlaybackState.STOPPED
         self._cached_devices: list[tuple[str, str]] = [("auto", "Automático (sistema)")]
         self._meta: dict[str, str] = {"title": "", "artist": "", "album": "", "artwork_url": ""}
+        self._last_effects: AudioEffectsConfig | None = None
+        self._effects_synced: bool = False
 
         if control is not None:
             self._ctrl = control
@@ -130,8 +133,12 @@ class Media3AudioBackend:
     def _handle_state_event(self, e: Any) -> None:
         if self._disposed:
             return
-        data = self._parse_event_data(e)
-        raw = data.get("state") if isinstance(data, dict) else data
+        raw = getattr(e, "state", None)
+        if raw is None:
+            data = self._parse_event_data(e)
+            raw = data.get("state") if isinstance(data, dict) else data
+        if raw is None or (isinstance(raw, str) and not raw.strip()):
+            return
         st = normalize_playback_state(raw)
         self._state = st
         if callable(self._on_state_change):
@@ -140,8 +147,10 @@ class Media3AudioBackend:
     def _handle_duration_event(self, e: Any) -> None:
         if self._disposed:
             return
-        data = self._parse_event_data(e)
-        dur = data.get("duration_ms", 0) if isinstance(data, dict) else 0
+        dur = getattr(e, "duration_ms", None)
+        if dur is None:
+            data = self._parse_event_data(e)
+            dur = data.get("duration_ms", 0) if isinstance(data, dict) else 0
         if callable(self._on_duration_change):
             self._on_duration_change(SimpleNamespace(control=self, duration=int(dur or 0)))
 
@@ -152,13 +161,21 @@ class Media3AudioBackend:
     def _handle_pcm_event(self, e: Any) -> None:
         if self._disposed or not callable(self._on_pcm_bands):
             return
-        data = self._parse_event_data(e)
-        bands = data.get("bands") if isinstance(data, dict) else None
+        bands = getattr(e, "bands", None)
+        if bands is None:
+            data = self._parse_event_data(e)
+            bands = data.get("bands") if isinstance(data, dict) else None
         if isinstance(bands, (list, tuple)) and bands:
             self._on_pcm_bands([float(v) for v in bands])
 
     def _handle_media_action_event(self, e: Any) -> None:
         if self._disposed or not callable(self._on_media_action):
+            return
+        action = getattr(e, "action", None)
+        if action is not None:
+            self._on_media_action(
+                {"action": action, "position_ms": getattr(e, "position_ms", None)}
+            )
             return
         data = self._parse_event_data(e)
         if isinstance(data, dict):
@@ -197,6 +214,8 @@ class Media3AudioBackend:
             album=self._meta["album"],
             artwork_url=self._meta["artwork_url"],
         )
+        if not self._effects_synced and self._last_effects is not None:
+            self.apply_effects(self._last_effects)
 
     async def pause(self) -> None:
         if not self._disposed:
@@ -229,9 +248,18 @@ class Media3AudioBackend:
     def apply_effects(self, cfg: AudioEffectsConfig) -> None:
         if self._disposed:
             return
-        self._spawn(self._ctrl.set_eq(enabled=cfg.eq_enabled, bands_db=list(cfg.eq_bands)))
-        self._spawn(self._ctrl.set_speed(cfg.speed, pitch_correction=cfg.pitch_correction))
-        self._spawn(self._ctrl.set_audio_device(cfg.audio_device or "auto"))
+        self._last_effects = cfg
+
+        async def _apply() -> None:
+            try:
+                await self._ctrl.set_eq(enabled=cfg.eq_enabled, bands_db=list(cfg.eq_bands))
+                await self._ctrl.set_speed(cfg.speed, pitch_correction=cfg.pitch_correction)
+                await self._ctrl.set_audio_device(cfg.audio_device or "auto")
+                self._effects_synced = True
+            except Exception:
+                self._effects_synced = False
+
+        self._spawn(_apply())
 
     def set_pcm_enabled(self, enabled: bool) -> None:
         if not self._disposed:

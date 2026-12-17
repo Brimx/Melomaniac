@@ -134,6 +134,112 @@ class TestMedia3AudioBackend(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(controller._control)
         self.assertEqual(len(fake_page.overlay), 0)
 
+    def test_flet_event_deserialization_preserves_payload_fields(self) -> None:
+        """Regresión: Flet 1.1.4 descarta claves de dict si el handler usa ControlEventHandler[Self]."""
+        import sys
+        from pathlib import Path
+
+        from flet.controls.base_control import get_event_field_type
+        from flet.utils.from_dict import from_dict
+
+        root = Path(__file__).resolve().parents[1]
+        added_paths: list[str] = []
+        added_mods: list[str] = []
+        for ext in ("extensions/flet_media3_audio", "extensions/flet_media_session"):
+            p = str(root / ext)
+            if p not in sys.path:
+                sys.path.insert(0, p)
+                added_paths.append(p)
+        for mod_prefix in ("flet_media3_audio", "flet_media_session"):
+            if mod_prefix not in sys.modules:
+                added_mods.append(mod_prefix)
+
+        try:
+            from flet_media3_audio import Media3Audio
+            from flet_media_session import MediaSession
+
+            ctrl = Media3Audio()
+            states: list[str] = []
+            durs: list[int] = []
+            actions: list[dict] = []
+            pcm: list[list[float]] = []
+            fake_page = SimpleNamespace(overlay=[], update=lambda: None)
+            backend = Media3AudioBackend(
+                fake_page,
+                on_state_change=lambda e: states.append(e.state),
+                on_duration_change=lambda e: durs.append(e.duration),
+                on_pcm_bands=lambda b: pcm.append(b),
+                on_media_action=lambda d: actions.append(d),
+                control=ctrl,
+            )
+
+            def _make(control, field_name: str, payload: dict):
+                et = get_event_field_type(control, field_name)
+                return from_dict(et, {"control": control, "name": field_name.removeprefix("on_"), **payload})
+
+            backend._handle_state_event(_make(ctrl, "on_state_change", {"state": "playing"}))
+            backend._handle_state_event(_make(ctrl, "on_state_change", {"state": "paused"}))
+            # Un evento vacío/malformado nunca debe traducirse a STOPPED
+            backend._handle_state_event(SimpleNamespace(data=None))
+            backend._handle_duration_event(_make(ctrl, "on_duration_change", {"duration_ms": 245000}))
+            backend._handle_pcm_event(_make(ctrl, "on_pcm_bands", {"bands": [0.1, 0.8]}))
+            backend._handle_media_action_event(
+                _make(ctrl, "on_media_action", {"action": "next", "position_ms": 5000})
+            )
+
+            self.assertEqual(states, [PlaybackState.PLAYING.value, PlaybackState.PAUSED.value])
+            self.assertEqual(durs, [245000])
+            self.assertEqual(pcm, [[0.1, 0.8]])
+            self.assertEqual(actions, [{"action": "next", "position_ms": 5000}])
+
+            ms = MediaSession()
+            ms_ev = _make(ms, "on_action", {"action": "skip_to_next", "position_ms": 1200})
+            self.assertEqual(ms_ev.action, "skip_to_next")
+            self.assertEqual(ms_ev.position_ms, 1200)
+        finally:
+            for p in added_paths:
+                if p in sys.path:
+                    sys.path.remove(p)
+            for mod_prefix in added_mods:
+                for key in [k for k in list(sys.modules) if k == mod_prefix or k.startswith(f"{mod_prefix}.")]:
+                    sys.modules.pop(key, None)
+
+    def test_player_bar_notifies_scene_listeners_on_external_state_change(self) -> None:
+        """Pausar/reanudar desde la notificación Media3 debe refrescar NowPlayingScene."""
+        import flet_audio as fta
+        from ui.player.player_bar import PlayerBar
+
+        bar = object.__new__(PlayerBar)
+        bar._disposed = False
+        bar._audio_state = fta.AudioState.PLAYING
+        bar._expected_playing_stream = None
+        bar._stream_retry_count = 0
+        bar._stream_req_seq = 0
+        bar._duration_ms = 200_000
+        bar._position_ms = 15_000
+        bar._playback_confirmed_playing = True
+        bar._post_play_seek_ms = None
+        bar._radio_started_at = 1.0
+        bar._radio_listened_s = 0.0
+        bar.queue = SimpleNamespace(current=None, repeat=None)
+        bar.audio = _FakeMedia3Control()
+        bar._media_session = SimpleNamespace(begin_transition=lambda: None)
+        bar._notify_mpris = lambda: None
+        bar._ensure_ticker = mock.Mock()
+        bar._stop_ticker = mock.Mock()
+        bar._sync_ui = mock.Mock()
+        bar._notify_listeners = mock.Mock()
+
+        bar._on_state_change(SimpleNamespace(control=bar.audio, state="paused"))
+        self.assertEqual(bar._audio_state, fta.AudioState.PAUSED)
+        bar._stop_ticker.assert_called_once()
+        bar._notify_listeners.assert_called_once()
+
+        bar._on_state_change(SimpleNamespace(control=bar.audio, state="playing"))
+        self.assertEqual(bar._audio_state, fta.AudioState.PLAYING)
+        bar._ensure_ticker.assert_called_once()
+        self.assertEqual(bar._notify_listeners.call_count, 2)
+
 
 if __name__ == "__main__":
     unittest.main()

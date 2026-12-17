@@ -2408,6 +2408,8 @@ class PlayerBar(ft.Container):
         is_stream: bool = False,
     ) -> None:
         """Verifica que el backend nativo arrancó realmente; destraba GStreamer/Android si quedó pausado."""
+        if getattr(audio, "manages_own_startup", False):
+            return
         def _still_waiting() -> bool:
             return (
                 not self._disposed
@@ -2671,6 +2673,8 @@ class PlayerBar(ft.Container):
                 self._expected_playing_stream = None
             self._stop_ticker()
         self._sync_ui()
+        if state != prev_state:
+            self._notify_listeners()
 
     # ── ticker de 250 ms independiente del plugin ──────────────────────
 

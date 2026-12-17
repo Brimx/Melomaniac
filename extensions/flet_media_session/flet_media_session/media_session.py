@@ -7,18 +7,26 @@ evento ``on_action`` con ``e.data`` = ``{"action": ..., "position_ms": ...}``.
 El motor de audio sigue siendo el de la app; aquí solo se sincroniza estado.
 """
 
-from typing import Optional
+from dataclasses import dataclass
+from typing import Any, Optional
 
 import flet as ft
 
 _METHOD_TIMEOUT = 4.0
 
 
+@dataclass
+class MediaSessionActionEvent(ft.Event["MediaSession"]):
+    action: Optional[str] = None
+    position_ms: Optional[int] = None
+    value: Optional[Any] = None
+
+
 @ft.control("MediaSession")
 class MediaSession(ft.LayoutControl):
     """Control invisible que habla con la sesión multimedia del sistema."""
 
-    on_action: Optional[ft.ControlEventHandler["MediaSession"]] = None
+    on_action: Optional[ft.EventHandler[MediaSessionActionEvent]] = None
 
     async def jobs(self, command: str) -> bool:
         return bool(await self._invoke_method("jobs", {"command": command}, timeout=_METHOD_TIMEOUT))

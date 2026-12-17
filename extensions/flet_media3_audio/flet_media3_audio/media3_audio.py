@@ -10,6 +10,7 @@ Unifica en un único servicio nativo Android (`MediaSessionService`):
   en Kotlin enviado a ≤10 fps por el evento `on_pcm_bands`.
 """
 
+from dataclasses import dataclass
 from typing import Optional
 
 import flet as ft
@@ -17,15 +18,36 @@ import flet as ft
 _METHOD_TIMEOUT = 5.0
 
 
+@dataclass
+class Media3StateEvent(ft.Event["Media3Audio"]):
+    state: Optional[str] = None
+
+
+@dataclass
+class Media3DurationEvent(ft.Event["Media3Audio"]):
+    duration_ms: int = 0
+
+
+@dataclass
+class Media3PcmEvent(ft.Event["Media3Audio"]):
+    bands: Optional[list[float]] = None
+
+
+@dataclass
+class Media3ActionEvent(ft.Event["Media3Audio"]):
+    action: Optional[str] = None
+    position_ms: Optional[int] = None
+
+
 @ft.control("Media3Audio")
 class Media3Audio(ft.LayoutControl):
     """Control invisible que opera ExoPlayer / Media3 en Android."""
 
-    on_state_change: Optional[ft.ControlEventHandler["Media3Audio"]] = None
-    on_duration_change: Optional[ft.ControlEventHandler["Media3Audio"]] = None
+    on_state_change: Optional[ft.EventHandler[Media3StateEvent]] = None
+    on_duration_change: Optional[ft.EventHandler[Media3DurationEvent]] = None
     on_seek_complete: Optional[ft.ControlEventHandler["Media3Audio"]] = None
-    on_pcm_bands: Optional[ft.ControlEventHandler["Media3Audio"]] = None
-    on_media_action: Optional[ft.ControlEventHandler["Media3Audio"]] = None
+    on_pcm_bands: Optional[ft.EventHandler[Media3PcmEvent]] = None
+    on_media_action: Optional[ft.EventHandler[Media3ActionEvent]] = None
 
     async def play(
         self,

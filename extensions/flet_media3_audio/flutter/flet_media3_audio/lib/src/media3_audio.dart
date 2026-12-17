@@ -17,6 +17,7 @@ class _Media3AudioControlState extends State<Media3AudioControl> {
   static const _methodChannel = MethodChannel('com.brimx.media3/audio');
   static const _eventChannel = EventChannel('com.brimx.media3/events');
   StreamSubscription? _eventSub;
+  bool _disposed = false;
 
   @override
   void initState() {
@@ -30,13 +31,15 @@ class _Media3AudioControlState extends State<Media3AudioControl> {
 
   @override
   void dispose() {
+    _disposed = true;
     _eventSub?.cancel();
+    _eventSub = null;
     widget.control.removeInvokeMethodListener(_invokeMethod);
     super.dispose();
   }
 
   void _onNativeEvent(dynamic raw) {
-    if (raw is! Map) return;
+    if (_disposed || raw is! Map) return;
     final type = raw['type']?.toString() ?? '';
     switch (type) {
       case 'state':
@@ -61,6 +64,7 @@ class _Media3AudioControlState extends State<Media3AudioControl> {
   }
 
   Future<dynamic> _invokeMethod(String name, dynamic args) async {
+    if (_disposed) return false;
     final Map<String, dynamic> params =
         args is Map ? Map<String, dynamic>.from(args) : <String, dynamic>{};
     return await _methodChannel.invokeMethod(name, params);
@@ -68,6 +72,6 @@ class _Media3AudioControlState extends State<Media3AudioControl> {
 
   @override
   Widget build(BuildContext context) {
-    return const SizedBox.shrink();
+    return LayoutControl(control: widget.control, child: const SizedBox.shrink());
   }
 }

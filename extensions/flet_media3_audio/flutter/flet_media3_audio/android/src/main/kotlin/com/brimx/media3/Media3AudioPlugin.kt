@@ -68,6 +68,7 @@ class Media3AudioPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCall
         Media3AudioEngine.setEventEmitter { payload ->
             eventSink?.success(payload)
         }
+        Media3AudioEngine.emitCurrentSnapshot()
     }
 
     override fun onCancel(arguments: Any?) {

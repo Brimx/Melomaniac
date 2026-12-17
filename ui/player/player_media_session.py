@@ -324,6 +324,14 @@ class MediaSessionController:
                             )
 
     def _on_action(self, event) -> None:
+        action = getattr(event, "action", None)
+        if action is not None:
+            self._dispatch_action(
+                action,
+                getattr(event, "position_ms", None),
+                getattr(event, "value", None),
+            )
+            return
         data = getattr(event, "data", None)
         if isinstance(data, dict):
             self._dispatch_action(data.get("action"), data.get("position_ms"), data.get("value"))
