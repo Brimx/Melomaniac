@@ -41,8 +41,8 @@ HOST_LIBRARIES = (
     "libasound.so.2",
     "libstdc++.so.6",
 )
-# JPEG .8 was on the Jammy GTK stack but is not provided by every newer stack.
-BUNDLED_MEDIA_ABIS = {"libgstapp-1.0.so.0", "libjpeg.so.8", "libmpv.so.1"}
+# JPEG .8 was on the Jammy GTK stack; libmpv powers desktop audio in light flavor.
+BUNDLED_MEDIA_ABIS = {"libjpeg.so.8", "libmpv.so.1"}
 
 # ABIs estables que el cliente necesita y que una distro mínima puede no
 # traer: en Ubuntu llegan transitivas con GTK, pero el cliente las enlaza
@@ -108,42 +108,58 @@ def copy_package_notices(files: list[Path], destination: Path) -> None:
         shutil.copyfile(Path("/usr/share/doc") / package / "copyright", destination / f"{package}.txt")
 
 
+def _find_flet_linux_archive(appdir: Path) -> tuple[Path, Path]:
+    internal = appdir / "usr/bin/_internal"
+    for pkg in ("flet_desktop_light", "flet_desktop"):
+        archives = internal / pkg / "app"
+        if not archives.is_dir():
+            continue
+        preferred = archives / "flet-linux-ubuntu22.04-amd64.tar.gz"
+        if preferred.is_file():
+            return archives, preferred
+        matches = sorted(archives.glob("flet-linux-*.tar.gz"))
+        if matches:
+            return archives, matches[0]
+    raise FileNotFoundError(f"No se encontró el archivo cliente Flet Linux en {internal}")
+
+
 def bundle_desktop_runtime(appdir: Path) -> None:
-    archives = appdir / "usr/bin/_internal/flet_desktop/app"
-    archive = archives / "flet-linux-ubuntu22.04-amd64.tar.gz"
+    archives, archive = _find_flet_linux_archive(appdir)
     with tarfile.open(archive) as bundled:
         bundled.extractall(appdir / "usr/libexec", filter="data")
     client = appdir / "usr/libexec/flet"
     library_dir = client / "lib"
     runtime = appdir / "usr/lib/melomaniac-desktop"
-    plugins_dir = runtime / "gstreamer-1.0"
-    plugins_dir.mkdir(parents=True)
+    runtime.mkdir(parents=True, exist_ok=True)
 
-    package_files = subprocess.check_output(
-        ["dpkg-query", "-L", *GSTREAMER_PACKAGES], text=True,
-    ).splitlines()
-    plugins = sorted({
-        Path(path) for path in package_files
-        if Path(path).parent.name == "gstreamer-1.0" and path.endswith(".so")
-    })
-    scanner, = {Path(path) for path in package_files if Path(path).name == "gst-plugin-scanner"}
+    # Incluye libmpv del sistema directamente para que el cliente light también
+    # empaquete libmpv y sus dependencias transitivas dentro del AppImage.
+    mpv_candidates = [
+        SYSTEM_LIB_DIR / name
+        for name in ("libmpv.so.2", "libmpv.so.1")
+        if (SYSTEM_LIB_DIR / name).exists()
+    ]
+    extra_roots = list(mpv_candidates)
+    jpeg_lib = SYSTEM_LIB_DIR / "libjpeg.so.8"
+    if jpeg_lib.exists():
+        extra_roots.append(jpeg_lib)
 
     host_libraries = linked_libraries([SYSTEM_LIB_DIR / name for name in HOST_LIBRARIES], library_dir)
-    dependencies = linked_libraries([client / "flet", scanner, *plugins], library_dir)
+    dependencies = linked_libraries([client / "flet", *extra_roots], library_dir)
+    for root_lib in extra_roots:
+        dependencies.setdefault(root_lib.name, root_lib.resolve())
     host_sonames = (host_libraries.keys() | set(HOST_LIBRARIES)) - BUNDLED_ALWAYS
     host_sonames.update(APPIMAGE_EXCLUDED_LIBRARIES)
     bundled_libraries = {
         name: path for name, path in dependencies.items()
         if name not in host_sonames and not path.is_relative_to(library_dir)
     }
-    if missing := BUNDLED_ALWAYS - bundled_libraries.keys():
-        raise RuntimeError(f"El AppImage quedaría sin bibliotecas multimedia: {', '.join(sorted(missing))}")
+    required_mpv = {"libmpv.so.2", "libmpv.so.1"}
+    if not (required_mpv & bundled_libraries.keys()):
+        raise RuntimeError("El AppImage quedaría sin libmpv")
     for name, path in bundled_libraries.items():
         shutil.copyfile(path, runtime / name)
-    for plugin in plugins:
-        shutil.copy2(plugin, plugins_dir)
-    shutil.copy2(scanner, runtime)
-    copy_package_notices([scanner, *plugins, *bundled_libraries.values()], runtime / "notices")
+    copy_package_notices(list(bundled_libraries.values()), runtime / "notices")
 
     executable = client / "flet"
     executable.rename(client / "flet-bin")

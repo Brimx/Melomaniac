@@ -22,7 +22,7 @@ class AppImageLaunchTests(unittest.TestCase):
 
                 def check_environment(main):
                     self.assertEqual(os.environ.get("LD_LIBRARY_PATH"), expected)
-                    self.assertEqual(os.environ["FLET_DESKTOP_FLAVOR"], "full")
+                    self.assertEqual(os.environ["FLET_DESKTOP_FLAVOR"], "light")
 
                 with patch("flet.run", side_effect=check_environment) as start:
                     runpy.run_path(str(entrypoint), run_name="__main__")

@@ -43,7 +43,7 @@ from ui.components.widgets import (
     organize_dropdown,
 )
 
-assert os.environ.get("FLET_DESKTOP_FLAVOR") == "full"
+assert os.environ.get("FLET_DESKTOP_FLAVOR") == "light"
 theme = app.build_oled_theme()
 assert theme.material_tap_target_size == ft.MaterialTapTargetSize.SHRINK_WRAP
 idt = theme.input_decoration_theme

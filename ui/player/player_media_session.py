@@ -274,7 +274,7 @@ class MediaSessionController:
                     if (
                         not self._closed
                         and generation == self._generation
-                        and p._audio_state is audio_state
+                        and normalize_playback_state(p._audio_state) is audio_state
                     ):
                         if not await self._control.set_playback_state(
                             status=status, position_ms=int(p._position_ms or 0),
