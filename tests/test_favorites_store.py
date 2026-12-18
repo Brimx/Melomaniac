@@ -153,6 +153,27 @@ class FavoritesStoreTests(unittest.TestCase):
         self.assertEqual(result.added, len(tracks))
         self.assertEqual(len(favorites_store.list_favorite_tracks()), len(tracks))
 
+    def test_catalog_match_is_reversible_and_ambiguous_editions_stay_separate(self):
+        apple = replace(self._track(), platform="Apple Music")
+        spotify = replace(apple, id="sp", platform="Spotify", duration_ms=182000, isrc=None)
+        for order in ((apple, spotify), (spotify, apple)):
+            for song in order:
+                favorites_store.apply_favorite_import(song.platform.lower().replace(" ", "-"), "account", [song])
+            self.assertEqual(favorites_store.favorite_track_count(), 1)
+            row, = favorites_store.list_favorite_tracks()
+            self.assertEqual({p["id"] for p in row["provenance"]}, {"video", "sp"})
+            favorites_store.revoke_favorite_import("spotify", "account")
+            self.assertEqual(favorites_store.list_favorite_tracks()[0]["id"], "video")
+            favorites_store.revoke_favorite_import("apple-music", "account")
+
+        favorites_store.apply_favorite_import("apple-music", "account", [apple])
+        for change in (dict(album="Other"), dict(duration_ms=182001), dict(is_explicit=True),
+                       dict(isrc="USAAA1200001"), dict(duration_ms=0, duration="")):
+            favorites_store.apply_favorite_import("spotify", "account", [replace(spotify, **change)])
+            self.assertEqual(favorites_store.favorite_track_count(), 2)
+        favorites_store.apply_favorite_import("spotify", "account", [spotify, replace(spotify, id="sp2")])
+        self.assertEqual(favorites_store.favorite_track_count(), 3)
+
     def test_invalid_batch_and_failed_commit_preserve_snapshot(self) -> None:
         track = self._track()
         favorites_store.apply_favorite_import("youtube-music", "first", [track])

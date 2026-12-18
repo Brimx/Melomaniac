@@ -31,7 +31,7 @@ class TestYouTubeSyncIdentity(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await client.current_account_id(), ucid)
         active._check_auth.assert_called_once()
         self.assertEqual(active._send_request.call_args.args, (
-            "navigation/resolve_url", {"url": "https://www.youtube.com/@CanalM%C3%BAsica"},
+            "navigation/resolve_url", {"url": "https://music.youtube.com/@CanalM%C3%BAsica"},
         ))
 
     async def test_unknown_or_ambiguous_account_never_resolves_a_channel(self):

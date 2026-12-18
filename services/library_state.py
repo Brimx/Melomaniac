@@ -12,10 +12,11 @@ from typing import Callable, Dict, Optional
 
 from core.config import LOCAL_LIBRARY_LABEL, PLATFORM_ORDER
 from core.library_models import LibraryLoadState, LibrarySnapshot, PlaylistSummary
-from core.library_store import load_library, save_library
+from core.library_store import load_library, load_library_account, save_library
 from engine.parsers import _folder_cover, _sidecar_data_uri
-from services import settings_store
+from services import playlist_cache, settings_store
 from services.circuit_breaker import RateLimitError
+from services.sync_identity import account_id_for
 
 
 def visible_library_sources(app_state=None, library_state=None) -> list[str]:
@@ -54,6 +55,8 @@ class LibraryState:
         self._listeners: list[Callable[[], None]] = []
         self._selected_platform: Optional[str] = None
         self._sync_inflight: Dict[str, asyncio.Task] = {}
+        self._detail_inflight: dict[tuple, asyncio.Task] = {}
+        self._hydrating: set[tuple] = set()
 
     # Observer
     def subscribe(self, cb: Callable[[], None]) -> None:
@@ -457,9 +460,19 @@ class LibraryState:
         """
         if platform not in PLATFORM_ORDER:
             return self.get_snapshot(platform)
-        if self.get_playlists(platform):
-            return self.get_snapshot(platform)
+        snapshot = self.get_snapshot(platform)
+        if snapshot.items:
+            if getattr(self.service, "has_library_session", lambda _: False)(platform) is not True:
+                return snapshot
+            if snapshot.account_ref and snapshot.account_ref == self.service.known_library_account(platform):
+                return snapshot
         return await self.sync_source(platform)
+
+    async def cancel_pending(self) -> None:
+        pending = list(self._sync_inflight.values()) + list(self._detail_inflight.values())
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
 
     async def sync_source(self, platform: str) -> LibrarySnapshot:
         inflight = self._sync_inflight.get(platform)
@@ -491,13 +504,42 @@ class LibraryState:
             self.notify()
             return snap
         try:
+            account_for = getattr(type(self.service), "library_account", None)
+            marker_for = getattr(self.service, "library_session_marker", None)
+            marker = marker_for(platform) if marker_for is not None else None
+            account = await account_for(self.service, platform) if account_for is not None else ""
+            if marker_for and marker is not marker_for(platform):
+                raise RuntimeError("La sesión cambió al identificar la cuenta")
+            if account and account != snap.account_ref:
+                snap = await asyncio.to_thread(load_library_account, platform, account)
+                if marker is not marker_for(platform):
+                    raise RuntimeError("La sesión cambió al cargar la cuenta")
+                self._snapshots[platform] = snap
+                snap.state = LibraryLoadState.LOADING
+                self.notify()
+                await asyncio.to_thread(save_library, {platform: snap})
             items = await self.service.list_library_playlists(platform)
+            if account_for is not None:
+                confirmed = await account_for(self.service, platform)
+                if marker is not marker_for(platform) or (account and account != confirmed):
+                    raise RuntimeError("La sesión cambió durante la sincronización")
+                account = confirmed
+            if snap.account_ref and not account:
+                raise RuntimeError("No se pudo identificar la cuenta de Biblioteca")
+            if account and snap.account_ref != account:
+                snap = await asyncio.to_thread(load_library_account, platform, account)
+            previous = {item.id: item.is_owned for item in snap.items} if account else {}
+            for item in items:
+                item.account_ref = account
+                if item.is_owned is None and platform != "Apple Music":
+                    item.is_owned = previous.get(item.id)
             snap.items = items
+            snap.account_ref = account
             snap.synced_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
             snap.state = LibraryLoadState.READY
             snap.error = ""
             self._snapshots[platform] = snap
-            save_library(self._snapshots)
+            await asyncio.to_thread(save_library, {platform: snap})
             try:
                 from services import favorites_store
 
@@ -539,3 +581,117 @@ class LibraryState:
     def open_playlist_detail(self, summary: PlaylistSummary) -> PlaylistSummary:
         # tracks se cargan bajo demanda vía service.fetch_playlist en detail view
         return summary
+
+    async def fetch_playlist_detail(self, summary: PlaylistSummary, *, refresh: bool = False):
+        """Abre la copia de Biblioteca y comparte las cargas de red concurrentes."""
+        platform = summary.platform
+        snap = self.get_snapshot(platform)
+        account = snap.account_ref
+        marker_for = getattr(self.service, "library_session_marker", lambda _: None)
+        marker = marker_for(platform)
+        known = getattr(self.service, "known_library_account", lambda _: "")(platform)
+        if not known and getattr(self.service, "has_library_session", lambda _: False)(platform) is True:
+            known = await self.service.library_account(platform)
+            if not known or marker is not marker_for(platform):
+                raise ValueError("No se pudo verificar la cuenta de Biblioteca")
+        if ((summary.account_ref and summary.account_ref != account)
+                or (known and account and known != account)):
+            raise ValueError("La playlist pertenece a otra cuenta de Biblioteca")
+        cached = (await asyncio.to_thread(playlist_cache.load, platform, summary.id, account_ref=account)
+                  if account else None)
+        if marker is not marker_for(platform) or self.get_snapshot(platform).account_ref != account:
+            raise ValueError("La sesión cambió durante la lectura de Biblioteca")
+        if cached is not None and not refresh and (not known or cached.is_fresh()):
+            cached.meta.from_stale_cache = not known
+            return cached.meta, cached.tracks
+        if self.service is None:
+            raise RuntimeError("Servicio de Biblioteca no disponible")
+        key = platform, account, summary.id, marker
+        task = self._detail_inflight.get(key)
+        if task is None:
+            task = asyncio.create_task(self._fetch_playlist_detail(summary, account, marker, refresh))
+            self._detail_inflight[key] = task
+
+            def finished(done):
+                self._detail_inflight.pop(key, None)
+                if not done.cancelled():
+                    done.exception()
+
+            task.add_done_callback(finished)
+        try:
+            meta, tracks = await asyncio.shield(task)
+            if marker is not marker_for(platform):
+                raise ValueError("La sesión cambió durante la lectura de Biblioteca")
+            if cached is not None and (not meta.read_complete or meta.source_total != len(tracks)):
+                cached.meta.from_stale_cache = True
+                return cached.meta, cached.tracks
+            return meta, tracks
+        except Exception:
+            if cached is None or marker is not marker_for(platform):
+                raise
+            cached.meta.from_stale_cache = True
+            return cached.meta, cached.tracks
+
+    async def _fetch_playlist_detail(self, summary, account, marker, refresh):
+        platform = summary.platform
+        account_for = getattr(self.service, "library_account", None)
+        marker_for = getattr(self.service, "library_session_marker", lambda _: None)
+        if account and await account_for(platform) != account:
+            raise ValueError("No se pudo confirmar la cuenta de Biblioteca")
+        if not account:
+            return await self.service.fetch_playlist(platform, summary.id, use_cache=not refresh)
+        meta, tracks = await self.service.fetch_playlist(
+            platform, summary.id, use_cache=False, persist_cache=False,
+        )
+        if marker is not marker_for(platform) or await account_for(platform) != account:
+            raise ValueError("La sesión cambió durante la lectura de Biblioteca")
+        if meta.read_complete is not True or meta.source_total != len(tracks) or meta.from_stale_cache:
+            return meta, tracks  # Mostrar lo disponible sin sustituir la copia completa.
+        await asyncio.to_thread(playlist_cache.save, platform, summary.id, meta, tracks, account_ref=account)
+        snap = self.get_snapshot(platform)
+        if snap.account_ref == account:
+            # En Apple poder editar una lista compartida no demuestra autoría.
+            owned = summary.is_owned if platform == "Apple Music" else meta.can_edit
+            if platform == "Spotify" and meta.owner_id:
+                owned = account_id_for(platform, meta.owner_id) == account
+            for item in snap.items:
+                if item.id == summary.id:
+                    if item.is_owned != owned:
+                        item.is_owned = owned
+                        await asyncio.to_thread(save_library, {platform: snap}, activate=False)
+                    break
+        return meta, tracks
+
+    async def hydrate_source(self, platform: str, *, refresh: bool = False) -> None:
+        """Completa en serie las playlists de la cuenta sincronizada."""
+        snap = self.get_snapshot(platform)
+        if self.service is None or not snap.account_ref or snap.state is not LibraryLoadState.READY:
+            return
+        marker = self.service.library_session_marker(platform)
+        key = platform, snap.account_ref, marker
+        if key in self._hydrating:
+            return
+        self._hydrating.add(key)
+        try:
+            for summary in list(snap.items):
+                if (self.service.library_session_marker(platform) is not marker
+                        or self.get_snapshot(platform).account_ref != snap.account_ref):
+                    return
+                cached = await asyncio.to_thread(playlist_cache.load, platform, summary.id,
+                                                 account_ref=snap.account_ref)
+                if self.service.library_session_marker(platform) is not marker:
+                    return
+                if not refresh and cached is not None and cached.is_fresh() and (
+                    summary.track_count is None or summary.track_count == len(cached.tracks)
+                ):
+                    continue
+                try:
+                    meta, _ = await self.fetch_playlist_detail(summary, refresh=True)
+                    if meta.from_stale_cache:
+                        return
+                except RateLimitError:
+                    return
+                except Exception:
+                    continue
+        finally:
+            self._hydrating.remove(key)

@@ -5,10 +5,12 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import flet as ft
+
 from core.library_models import PlaylistSummary
 from core.models import Track
 from core.playlist_sync import DownloadTarget, PlaylistRef, SyncBlocked, SyncLink, SyncResult, SyncStatus
-from ui.dialogs.sync_link import _register, open_link_dialog
+from ui.dialogs.sync_link import _register, open_download_link_dialog, open_link_dialog
 from ui.views.sync_view import SyncView
 
 
@@ -53,6 +55,53 @@ class SyncViewTest(unittest.IsolatedAsyncioTestCase):
         self.runner.store.add.assert_not_called()
         self.runner.remote.append.assert_not_awaited()
         show.assert_called_once()
+
+    async def test_previous_accounts_playlist_cannot_start_a_sync(self):
+        self.source.account_ref = "previous-account"
+        with self.assertRaises(SyncBlocked):
+            await _register(self.runner, self.source, self.destination, False)
+        self.runner.source.snapshot.assert_not_awaited()
+
+    async def test_download_dialog_only_registers_follow_when_selected(self):
+        self.runner.schedule_changed = MagicMock()
+        observed = [SimpleNamespace(track=Track("new", "Nueva", "", "", "", "", "Spotify"))]
+        self.runner.capture_baseline = AsyncMock(return_value=observed)
+        context = {"destination_dir": str(Path.cwd())}
+        with (patch("ui.dialogs.sync_link.show_dialog") as show,
+              patch("ui.dialogs.sync_link.close_dialog"),
+              patch("ui.dialogs.sync_link.notify"),
+              patch("ui.dialogs.sync_link._register", new_callable=AsyncMock) as register,
+              patch("ui.dialogs.sync_link.is_android", return_value=True)):
+            download = MagicMock()
+            open_download_link_dialog(self.page, self.runner, self.source, context, download)
+            dialog = show.call_args.args[1]
+            dialog.actions[-1].on_click(None)
+            await self.page.run_task.call_args.args[0]()
+            download.assert_called_once_with()
+            register.assert_not_awaited()
+
+            download.reset_mock()
+            open_download_link_dialog(self.page, self.runner, self.source, context, download)
+            dialog = show.call_args.args[1]
+            body = dialog.content
+            while isinstance(body, ft.Container):
+                body = body.content
+            follow, _, schedule, _ = body.controls
+            self.assertFalse(follow.value)
+            self.assertFalse(schedule.visible)
+            follow.value = True
+            follow.on_change(None)
+            schedule.value = "day"
+            dialog.actions[-1].on_click(None)
+            await self.page.run_task.call_args.args[0]()
+            _, source, target, include_existing = register.await_args.args
+            self.assertEqual(source, self.source)
+            self.assertEqual(target.directory, str(Path.cwd().resolve()))
+            self.assertFalse(include_existing)
+            self.assertEqual(register.await_args.kwargs["baseline"], (self.link.source, observed))
+            self.assertEqual(register.await_args.kwargs["schedule"], "day")
+            download.assert_called_once_with(audio_format=target.audio_format, context=context,
+                                             tracks=[observed[0].track])
 
     async def test_manual_execution_requires_confirming_dialog(self):
         with patch("ui.views.sync_view.show_dialog") as show, patch("ui.views.sync_view.close_dialog"):

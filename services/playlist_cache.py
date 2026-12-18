@@ -22,9 +22,10 @@ from engine.local_manifests import (
     track_from_manifest_dict,
     track_to_manifest_dict,
 )
-from services.authentication import CONFIG_DIR, ensure_config_dir
+from services.authentication import CONFIG_DIR, ensure_config_dir, write_credential_bytes
 
 CACHE_DIR = CONFIG_DIR / "playlist_cache"
+LIBRARY_DETAIL_DIR = CONFIG_DIR / "library_details"
 CACHE_VERSION = 1
 
 
@@ -48,10 +49,16 @@ def _cache_path(platform: str, playlist_id: str) -> Path:
     return CACHE_DIR / f"{manifest_key(platform, playlist_id)}.json"
 
 
-def load(platform: str, playlist_id: str) -> CachedPlaylist | None:
+def _library_detail_path(platform: str, playlist_id: str, account_ref: str) -> Path:
+    return LIBRARY_DETAIL_DIR / f"{manifest_key(platform, account_ref)}-{manifest_key(platform, playlist_id)}.json"
+
+
+def load(platform: str, playlist_id: str, *, account_ref: str = "") -> CachedPlaylist | None:
     """Lee la entrada de disco; ``None`` si falta, está corrupta o cambió de versión."""
     try:
-        raw = json.loads(_cache_path(platform, playlist_id).read_text(encoding="utf-8"))
+        path = (_library_detail_path(platform, playlist_id, account_ref)
+                if account_ref else _cache_path(platform, playlist_id))
+        raw = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     if not isinstance(raw, dict) or raw.get("version") != CACHE_VERSION:
@@ -69,17 +76,26 @@ def load(platform: str, playlist_id: str) -> CachedPlaylist | None:
         fetched_at = float(raw.get("fetched_at") or 0.0)
     except (TypeError, ValueError):
         fetched_at = 0.0
+    source_total = meta_raw.get("source_total")
+    if account_ref and (source_total != len(tracks) or meta_raw.get("read_complete") is not True):
+        return None
+    entry_ids = meta_raw.get("entry_ids")
     return CachedPlaylist(
         meta=PlaylistMeta(
             name=str(meta_raw.get("name") or ""),
             description=str(meta_raw.get("description") or ""),
+            source_total=source_total if type(source_total) is int else None,
+            read_complete=meta_raw.get("read_complete"),
+            entry_ids=tuple(entry_ids) if isinstance(entry_ids, list) else (),
+            can_edit=meta_raw.get("can_edit"),
+            owner_id=str(meta_raw.get("owner_id") or ""),
         ),
         tracks=tracks,
         fetched_at=fetched_at,
     )
 
 
-def save(platform: str, playlist_id: str, meta, tracks) -> None:
+def save(platform: str, playlist_id: str, meta, tracks, *, account_ref: str = "") -> None:
     """Escribe la entrada de forma atómica y poda el caché si supera el tope."""
     if meta is None:
         return
@@ -94,6 +110,19 @@ def save(platform: str, playlist_id: str, meta, tracks) -> None:
         },
         "tracks": [track_to_manifest_dict(t, platform) for t in (tracks or [])],
     }
+    if account_ref:
+        if meta.read_complete is not True or meta.from_stale_cache or meta.source_total != len(tracks):
+            return
+        payload["meta"].update(source_total=meta.source_total, read_complete=True,
+                               entry_ids=list(meta.entry_ids), can_edit=meta.can_edit,
+                               owner_id=meta.owner_id)
+        path = _library_detail_path(platform, playlist_id, account_ref)
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            write_credential_bytes(path, json.dumps(payload, ensure_ascii=False).encode())
+        except OSError:
+            pass
+        return
     path = _cache_path(platform, playlist_id)
     tmp = path.with_suffix(".tmp")
     try:

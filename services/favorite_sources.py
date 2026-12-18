@@ -14,11 +14,14 @@ from core.models import Track
 from engine.normalizer import normalize_isrc
 from services.listening_import import account_reference
 from services.platforms._common import GLOBAL_API_SEMAPHORE
-from services.sync_identity import AccountVerifier
+from services.sync_identity import AccountVerifier, account_id_for
 
 SPOTIFY_EXPORT = "spotify-export"
 APPLE_CSV = "apple-csv"
+SPOTIFY = "spotify"
+APPLE_MUSIC = "apple-music"
 YOUTUBE_MUSIC = "youtube-music"
+DIRECT_SOURCES = frozenset({SPOTIFY, APPLE_MUSIC, YOUTUBE_MUSIC})
 _YOUTUBE_PLATFORM = "YouTube Music"
 _MAX_BYTES = 32 * 1024 * 1024
 _SPOTIFY_URI = re.compile(r"spotify:track:([A-Za-z0-9]{22})")
@@ -33,6 +36,10 @@ class FavoriteSourceBatch:
     tracks: tuple[Track, ...]
     skipped: int
     session_marker: object | None = None
+
+
+class FavoritePlaylistUnavailable(ValueError):
+    """La sesión de Apple Music no muestra una lista automática inequívoca."""
 
 
 def _text(value: object) -> str:
@@ -153,3 +160,66 @@ async def verify_youtube_favorite_account(service, batch: FavoriteSourceBatch) -
     account = await AccountVerifier(service).account_for(_YOUTUBE_PLATFORM)
     if account != batch.account_ref or service._youtube.library_session is not batch.session_marker:
         raise PermissionError("La sesión de YouTube Music cambió")
+
+
+async def _apple_favorite_account(client, headers) -> tuple[str, str]:
+    async with GLOBAL_API_SEMAPHORE:
+        playlist = await asyncio.to_thread(client._apple_favorite_playlist, headers)
+    if not playlist:
+        raise FavoritePlaylistUnavailable("Apple Music no devolvió su lista automática de favoritos")
+    # El identificador privado de la lista acredita esta fuente, no otras operaciones de la cuenta.
+    return account_id_for("Apple Music", playlist), playlist
+
+
+async def load_direct_favorites(service, source: str) -> FavoriteSourceBatch:
+    if service is None:
+        raise PermissionError("Se requiere una sesión verificada")
+    if source == YOUTUBE_MUSIC:
+        return await load_youtube_favorites(service)
+    if source == SPOTIFY:
+        client = service._spotify
+        login, marker = client._sp_login, client.library_session
+        account = await AccountVerifier(service).account_for("Spotify")
+        if not account or client.library_session is not marker or client._sp_login is not login:
+            raise PermissionError("Se requiere una sesión de Spotify")
+        async with GLOBAL_API_SEMAPHORE:
+            tracks, skipped = await asyncio.to_thread(client._spotify_favorite_tracks, login, marker)
+    elif source == APPLE_MUSIC:
+        client = service._apple
+        headers, marker = client._am_headers, client.library_session
+        if not headers or service.apple_auth_error:
+            raise PermissionError("Se requiere una sesión de Apple Music")
+        account, playlist = await _apple_favorite_account(client, headers)
+        async with GLOBAL_API_SEMAPHORE:
+            if client.library_session is not marker or client._am_headers is not headers:
+                raise PermissionError("La sesión de Apple Music cambió")
+            tracks, skipped = await asyncio.to_thread(client._apple_favorite_tracks, playlist, headers)
+    else:
+        raise ValueError("Fuente directa desconocida")
+    batch = FavoriteSourceBatch(source, account, tuple(tracks), skipped, marker)
+    await verify_direct_favorite_account(service, batch)
+    return batch
+
+
+async def verify_direct_favorite_account(service, batch: FavoriteSourceBatch) -> None:
+    if batch.source == YOUTUBE_MUSIC:
+        await verify_youtube_favorite_account(service, batch)
+        return
+    if batch.source == SPOTIFY:
+        client = service._spotify
+        account = await AccountVerifier(service).account_for("Spotify")
+    elif batch.source == APPLE_MUSIC:
+        client = service._apple
+        headers = client._am_headers
+        if not headers or service.apple_auth_error or client.library_session is not batch.session_marker:
+            raise PermissionError("La sesión de Apple Music cambió")
+        try:
+            account, _ = await _apple_favorite_account(client, headers)
+        except FavoritePlaylistUnavailable:
+            raise PermissionError("No se pudo confirmar la sesión de Apple Music") from None
+        if client._am_headers is not headers or service.apple_auth_error:
+            raise PermissionError("La sesión de Apple Music cambió")
+    else:
+        raise ValueError("Fuente directa desconocida")
+    if account != batch.account_ref or client.library_session is not batch.session_marker:
+        raise PermissionError("La cuenta de favoritos cambió")

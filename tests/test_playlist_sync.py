@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, Mock, patch
 from core.config import DOWNLOAD_MIN_BYTES
 from core.jobs import JobJournal
 from core.models import PlaylistMeta, SearchResult, Track
-from core.playlist_sync import DownloadTarget, PlaylistRef, PlaylistSync, SyncLink, SyncStatus
+from core.playlist_sync import DownloadTarget, PlaylistRef, PlaylistSync, SyncBlocked, SyncLink, SyncStatus
 from core.sync_adapters import LocalDownloadSyncAdapter, MusicSyncAdapter
 from core.sync_store import SyncStore
 from engine.downloader import DownloadResult
@@ -75,6 +75,21 @@ class TestPlaylistSync(unittest.IsolatedAsyncioTestCase):
         self.source = PlaylistRef("Spotify", "source", "spotify-acct")
         self.target = PlaylistRef("YouTube Music", "target", "ytm-acct")
         self.runner = PlaylistSync(self.store, self.adapter, remote=self.adapter)
+
+    async def test_download_follow_stores_activation_baseline_and_rejects_duplicate(self):
+        baseline = await self.runner.capture_baseline(self.source)
+        link = SyncLink(self.source, DownloadTarget("copy", str(self.root)))
+        self.store.add(link, baseline=baseline)
+
+        self.provider.source.append(song("new"))
+        current = await self.runner.capture_baseline(self.source)
+        self.assertEqual(self.store.counts(link.link_id), {"baseline": 3})
+        self.assertEqual([item.track.id for item in self.store.preview(link, current)], ["new"])
+
+        duplicate = SyncLink(self.source, DownloadTarget("other", str(self.root), "mp3"))
+        with self.assertRaisesRegex(SyncBlocked, "download_follow_exists"):
+            self.store.add(duplicate, baseline=current)
+        self.assertEqual(self.store.links(), [link])
 
     async def test_timed_checks_skip_legacy_links_and_respect_deadlines(self):
         from time import time

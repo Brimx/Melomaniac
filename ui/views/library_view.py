@@ -550,8 +550,8 @@ class LibraryView(ft.Container):
         self._platform = plat
         if plat not in (HOME_TAB_KEY, ALL_PLAYLISTS_TAB_KEY, LOCAL_LIBRARY_LABEL):
             self.library_state.select_platform(plat)
-            # auto sync
-            spawn_task(self.library_state.sync_source(plat))
+            if getattr(self.app_state, "auth_session_ok", {}).get(plat) is not False:
+                spawn_task(self.library_state.ensure_synced(plat))
         self._refresh()
 
     def _on_platform_click(self, e) -> None:
@@ -572,7 +572,12 @@ class LibraryView(ft.Container):
             return
         if not self._platform:
             return
-        spawn_task(self.library_state.refresh_source(self._platform))
+        async def refresh(platform):
+            snapshot = await self.library_state.refresh_source(platform)
+            if snapshot.state == LibraryLoadState.READY:
+                await self.library_state.hydrate_source(platform, refresh=True)
+
+        spawn_task(refresh(self._platform))
 
     def _set_local_tab(self, tab_key: str) -> None:
         if tab_key not in ("carpetas", "playlists") or self._local_tab == tab_key:
@@ -665,6 +670,14 @@ class LibraryView(ft.Container):
             out.sort(key=lambda s: str(getattr(s, "name", "") or "").casefold(), reverse=True)
         return out
 
+    def _can_edit_remote(self, summary) -> bool:
+        if summary.platform == LOCAL_LIBRARY_LABEL or summary.id == "collection:tracks":
+            return False
+        if getattr(self.app_state, "auth_session_ok", {}).get(summary.platform) is False:
+            return False
+        account = getattr(summary, "account_ref", "")
+        return not account or getattr(self.service, "known_library_account", lambda _: "")(summary.platform) == account
+
     def _on_open_playlist(self, summary) -> None:
         # registrar en Recientes (persistido + máx 6 en carrusel)
         key = (summary.platform, summary.id)
@@ -694,14 +707,14 @@ class LibraryView(ft.Container):
             return None, tracks
 
         loader = _load_manifest if is_manifest else (_load_local if local else None)
-        can_remove_remote = (not local) and self.app_state is not None
+        can_remove_remote = self.app_state is not None and self._can_edit_remote(summary)
         on_remove = (
             (lambda: self._confirm_delete_playlist(summary, from_detail=True))
             if (self._can_remove_local_item(summary) or can_remove_remote)
             else None
         )
 
-        can_add = (not local) or is_manifest
+        can_add = is_manifest or self._can_edit_remote(summary)
         self._detail = PlaylistDetailView(
             self._page_ref, summary, self.service, on_back=self._on_back_from_detail,
             app_state=self.app_state,
@@ -786,7 +799,6 @@ class LibraryView(ft.Container):
     def _open_favorite_tracks(self) -> None:
         """Abre vista de detalle dedicada exclusivamente a las canciones favoritas."""
         from core.library_models import PlaylistSummary
-        from core.models import Track
         from services import favorites_store
 
         raw_favs = favorites_store.list_favorite_tracks()
@@ -803,28 +815,21 @@ class LibraryView(ft.Container):
             ],
         )
 
+        def _favorite_tracks():
+            from services.favorite_import import entry_to_track
+
+            tracks = []
+            for entry in raw_favs:
+                track = entry_to_track(entry)
+                track.id = track.id or entry.get("key") or ""
+                if not track.duration and track.duration_ms:
+                    mins, secs = divmod(track.duration_ms // 1000, 60)
+                    track.duration = f"{mins}:{secs:02d}"
+                tracks.append(track)
+            return tracks
+
         async def _load_favorites():
-            items = favorites_store.list_favorite_tracks()
-            tracks: list[Track] = []
-            for entry in items:
-                dur_ms = max(0, int(entry.get("duration_ms") or 0))
-                mins, secs = divmod(dur_ms // 1000, 60)
-                dur_str = f"{mins}:{secs:02d}" if dur_ms > 0 else ""
-                tracks.append(
-                    Track(
-                        id=str(entry.get("id") or entry.get("key") or ""),
-                        name=str(entry.get("name") or ""),
-                        artist=str(entry.get("artist") or ""),
-                        album=str(entry.get("album") or ""),
-                        duration=dur_str,
-                        img_url=str(entry.get("img_url") or ""),
-                        platform=str(entry.get("platform") or LOCAL_LIBRARY_LABEL),
-                        duration_ms=dur_ms,
-                        isrc=entry.get("isrc"),
-                        source_path=str(entry.get("source_path") or ""),
-                        source_url=str(entry.get("source_url") or ""),
-                    )
-                )
+            tracks = await asyncio.to_thread(_favorite_tracks)
             return PlaylistMeta(name=summary.name, description=summary.description), tracks
 
         self._detail = PlaylistDetailView(
@@ -939,7 +944,7 @@ class LibraryView(ft.Container):
             from core.library_manifests import save_local_manifest
 
             try:
-                meta, tracks = await self.service.fetch_playlist(summary.platform, summary.id, use_cache=True)
+                meta, tracks = await self.library_state.fetch_playlist_detail(summary)
             except Exception as exc:  # noqa: BLE001
                 notify(self._page_ref, t("library.notify.import_error", error=exc), kind="error")
                 return
@@ -983,7 +988,7 @@ class LibraryView(ft.Container):
                 elif local:
                     tracks = await asyncio.to_thread(self.library_state.read_local_folder_tracks, summary.id)
                 elif self.service is not None:
-                    _, tracks = await self.service.fetch_playlist(summary.platform, summary.id, use_cache=True)
+                    _, tracks = await self.library_state.fetch_playlist_detail(summary)
             except Exception as exc:  # noqa: BLE001
                 notify(self._page_ref, t("library.notify.import_error", error=exc), kind="error")
                 return
@@ -1044,8 +1049,8 @@ class LibraryView(ft.Container):
             is_fav = favorites_store.is_favorite_playlist(summary.platform, summary.id)
         is_local_item = summary.platform == LOCAL_LIBRARY_LABEL
         is_manifest_item = self._local_item_kind(summary) == "manifest"
-        can_add = (not is_local_item) or is_manifest_item
-        can_delete = self._can_remove_local_item(summary) if is_local_item else self.app_state is not None
+        can_add = is_manifest_item or self._can_edit_remote(summary)
+        can_delete = self._can_remove_local_item(summary) if is_local_item else can_add and self.app_state is not None
         from ui.mobile import is_compact as _is_compact_card
 
         is_pinned = settings_store.is_library_item_pinned(summary.platform, summary.id)
@@ -1198,6 +1203,9 @@ class LibraryView(ft.Container):
             async def _delete_remote() -> None:
                 if self.app_state is None or not hasattr(self.app_state, "delete_remote_playlist"):
                     return
+                if not self._can_edit_remote(summary):
+                    notify(self._page_ref, t("library.notify.verify_account"), kind="warn")
+                    return
                 ok, msg = await self.app_state.delete_remote_playlist(summary.platform, summary.id)
                 if ok:
                     snap = self.library_state.get_snapshot(summary.platform)
@@ -1271,6 +1279,9 @@ class LibraryView(ft.Container):
                 else:
                     notify(self._page_ref, t("dialogs.add_to_playlist.already_in_playlist", playlist=summary.name))
                 return
+            if not self._can_edit_remote(summary):
+                notify(self._page_ref, t("library.notify.verify_account"), kind="warn")
+                return
             host = SimpleNamespace(
                 state=self.app_state,
                 page=self._page_ref,
@@ -1280,6 +1291,13 @@ class LibraryView(ft.Container):
                 host, summary.platform, summary.id, summary.name, [cand.track]
             )
             if added > 0 and hasattr(self.library_state, "notify"):
+                try:
+                    meta, _ = await self.library_state.fetch_playlist_detail(summary, refresh=True)
+                    if meta.from_stale_cache:
+                        notify(self._page_ref, t("library.notify.saved_stale"), kind="warn")
+                except Exception:
+                    # La escritura ya se confirmó. No ofrecer repetirla si falla la lectura.
+                    notify(self._page_ref, t("library.notify.saved_stale"), kind="warn")
                 self.library_state.notify()
 
         panel = AlternativeSearchPanel(
@@ -1771,7 +1789,7 @@ class LibraryView(ft.Container):
 
         all_by_key = self._all_known_summaries_by_key()
         fav_keys = favorites_store.favorite_playlist_keys()
-        fav_tracks_count = len(favorites_store.list_favorite_tracks())
+        fav_tracks_count = favorites_store.favorite_track_count()
         sources = self._visible_sources()
         first_playlists_tab = next((p for p in sources if p != LOCAL_LIBRARY_LABEL), LOCAL_LIBRARY_LABEL)
         total_playlists = sum(self._platform_count(p) for p in sources if p != LOCAL_LIBRARY_LABEL)

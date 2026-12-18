@@ -16,7 +16,7 @@ from engine.local_manifests import remove_local_manifest, save_local_manifest
 from services import settings_store
 from ui.components.widgets import (
     _ghost_btn, app_dialog, app_text, app_text_field, close_dialog, dialog_action, notify,
-    organize_dropdown, safe_update, show_dialog,
+    organize_dropdown, safe_update, set_button_text, show_dialog,
 )
 from ui.theme.icons import PIcons
 from ui.theme.tokens import ERROR_COL, MOBILE_TOUCH_TARGET, SPACE_3, TEXT_MUTED
@@ -24,7 +24,7 @@ from ui.theme.tokens import ERROR_COL, MOBILE_TOUCH_TARGET, SPACE_3, TEXT_MUTED
 
 async def _verified_ref(runner, summary) -> PlaylistRef:
     account = await runner.source.account_for(summary.platform)
-    if not account:
+    if not account or (summary.account_ref and summary.account_ref != account):
         raise SyncBlocked(SyncStatus.PERMISSION, "account_changed_or_unverified")
     return PlaylistRef(summary.platform, summary.id, account)
 
@@ -36,13 +36,15 @@ def schedule_picker(value):
     )
 
 
-async def _register(runner, source, destination, include_existing, *, new_name=None, schedule="startup"):
-    verified_source = await _verified_ref(runner, source)
+async def _register(runner, source, destination, include_existing, *, new_name=None, schedule="startup",
+                    baseline=None):
+    verified_source, observed = baseline if baseline is not None else (await _verified_ref(runner, source), None)
     target = destination if isinstance(destination, DownloadTarget) else await _verified_ref(runner, destination)
     link = SyncLink(verified_source, target, include_existing=include_existing,
                     interval_seconds=SYNC_INTERVALS["hour" if schedule == "startup" else schedule],
                     while_open=schedule != "startup")
-    await runner.source.snapshot(verified_source)
+    if observed is None:
+        await runner.source.snapshot(verified_source)
     if not isinstance(target, DownloadTarget):
         await runner.remote.validate(target)
         return await asyncio.to_thread(runner.store.add, link)
@@ -53,7 +55,7 @@ async def _register(runner, source, destination, include_existing, *, new_name=N
             await asyncio.to_thread(save_local_manifest, name=new_name, manifest_id=target.manifest_id)
             created = True
         await runner.downloads.validate(target)
-        return await asyncio.to_thread(runner.store.add, link)
+        return await asyncio.to_thread(runner.store.add, link, baseline=observed)
     except Exception:
         if created:
             await asyncio.to_thread(remove_local_manifest, target.manifest_id)
@@ -63,6 +65,69 @@ async def _register(runner, source, destination, include_existing, *, new_name=N
 def _download_settings(library):
     return (library.list_local_manifests(), settings_store.get_download_dir() or str(resolve_download_dir(create=False)),
             settings_store.get_download_format())
+
+
+def open_download_link_dialog(page, runner, summary, context, download):
+    follow = ft.Checkbox(label=t("sync.download_follow"), value=False)
+    schedule = schedule_picker("hour")
+    schedule.visible = False
+    problem = app_text("", color=ERROR_COL, visible=False)
+
+    def update(_=None):
+        schedule.visible = bool(follow.value)
+        set_button_text(save, t("sync.download_title" if follow.value else "sync.download_once"))
+        problem.visible = False
+        safe_update(dlg)
+
+    async def submit():
+        if save.disabled:
+            return
+        if not follow.value:
+            close_dialog(page, dlg)
+            download()
+            return
+        form.disabled = save.disabled = cancel.disabled = True
+        problem.visible = False
+        safe_update(dlg)
+        try:
+            fmt = ANDROID_AUDIO_FORMAT if is_android(page) else await asyncio.to_thread(
+                settings_store.get_download_format
+            )
+            if fmt == "wav":
+                raise SyncBlocked(SyncStatus.ERROR, "download_follow_format")
+            root = await asyncio.to_thread(resolve_download_dir, context["destination_dir"])
+            target = await asyncio.to_thread(DownloadTarget, uuid4().hex, str(root.absolute()), fmt)
+            verified_source = await _verified_ref(runner, summary)
+            observed = await runner.capture_baseline(verified_source)
+            await _register(runner, summary, target, False, new_name=summary.name,
+                            schedule=schedule.value, baseline=(verified_source, observed))
+        except SyncBlocked as exc:
+            if exc.reason in ("download_follow_exists", "download_follow_format"):
+                problem.value = t(f"sync.{exc.reason}")
+            else:
+                key = f"sync.reason.{exc.reason}"
+                message = t(key)
+                problem.value = message if message != key else t("sync.save_error")
+        except Exception:
+            problem.value = t("sync.save_error")
+        else:
+            runner.schedule_changed.set()
+            close_dialog(page, dlg)
+            notify(page, t("sync.download_follow_started"))
+            download(audio_format=fmt, context=context, tracks=[item.track for item in observed])
+            return
+        problem.visible = True
+        form.disabled = save.disabled = cancel.disabled = False
+        safe_update(dlg)
+
+    follow.on_change = update
+    form = ft.Column([follow, app_text(t("sync.download_follow_hint"), color=TEXT_MUTED), schedule, problem],
+                     tight=True, spacing=SPACE_3, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
+    cancel = dialog_action(t("dialogs.common.cancel"), lambda _: close_dialog(page, dlg), "muted")
+    save = dialog_action(t("sync.download_once"), lambda _: page.run_task(submit), icon=PIcons.DOWNLOAD_SIMPLE)
+    dlg = app_dialog(t("sync.download_title"), form, [cancel, save],
+                     icon=PIcons.DOWNLOAD_SIMPLE, scrollable=True, page=page)
+    show_dialog(page, dlg)
 
 
 async def open_link_dialog(page, runner, library, refresh, summary=None, picker=None):

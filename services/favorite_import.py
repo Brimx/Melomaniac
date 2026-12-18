@@ -150,6 +150,39 @@ class FavoriteIndex:
                 return matches[0]
         return None
 
+    def library_recordings(self) -> list[_Recording]:
+        """Agrupa solo para mostrar. Cada origen sigue siendo revocable por separado."""
+        groups = defaultdict(list)
+        for row in self.recordings:
+            fields = tuple(canonical(row.entry.get(field) or "") for field in ("name", "artist", "album"))
+            if all(fields):
+                groups[(*fields, bool(row.entry.get("is_explicit")))].append(row)
+        combined = {}
+        hidden = set()
+        for rows in groups.values():
+            if len(rows) < 2 or any(not r.min_duration for r in rows):
+                continue
+            if max(r.max_duration for r in rows) - min(r.min_duration for r in rows) > 2000:
+                continue
+            codes = {r.entry["isrc"] for r in rows if r.entry.get("isrc")}
+            if len(codes) > 1:
+                continue
+            # Una segunda edición del mismo proveedor hace ambigua toda la agrupación.
+            platforms = [
+                {canonical(ref.get("platform") or "") for ref in (r.provenance + r.manual_entries)}
+                for r in rows
+            ]
+            sources = set.union(*platforms)
+            if not sources <= {"spotify", "apple music", "youtube music"} or len(sources) != sum(map(len, platforms)):
+                continue
+            combined[rows[0]] = _Recording(
+                entry=rows[0].entry,
+                provenance=[ref for row in rows for ref in row.provenance],
+                manual_entries=[entry for row in rows for entry in row.manual_entries],
+            )
+            hidden.update(rows[1:])
+        return [combined.get(row, row) for row in self.recordings if row not in hidden]
+
     def find(self, track: Track, scope: tuple[str, str] = ("", "")) -> _Recording | None:
         return self._find(track, exact_ref(track, scope), self._strong_ref(track))
 

@@ -8,10 +8,13 @@ import flet as ft
 
 from core.i18n import t
 from services import favorites_store
+from services.authentication import SessionRejectedError
 from services.favorite_sources import (
-    APPLE_CSV, SPOTIFY_EXPORT, YOUTUBE_MUSIC, FavoriteSourceBatch,
-    load_favorite_file, load_youtube_favorites, verify_youtube_favorite_account,
+    APPLE_CSV, APPLE_MUSIC, DIRECT_SOURCES, SPOTIFY, SPOTIFY_EXPORT, YOUTUBE_MUSIC,
+    FavoritePlaylistUnavailable, FavoriteSourceBatch, load_direct_favorites,
+    load_favorite_file, verify_direct_favorite_account,
 )
+from services.platforms.apple import AppleAuthError
 from ui.components.widgets import (
     _ghost_btn, app_dialog, app_text, app_text_field, close_dialog, dialog_action,
     notify, organize_dropdown, safe_update, show_dialog,
@@ -25,18 +28,23 @@ _KEY = "library.favorite_import."
 
 def show_favorite_import(page: ft.Page, picker: ft.FilePicker, service) -> None:
     labels = {
-        SPOTIFY_EXPORT: "Spotify",
-        APPLE_CSV: "Apple Music",
+        SPOTIFY: t(_KEY + "spotify_direct_label"),
+        APPLE_MUSIC: t(_KEY + "apple_direct_label"),
         YOUTUBE_MUSIC: "YouTube Music",
+        SPOTIFY_EXPORT: t(_KEY + "spotify_file_label"),
+        APPLE_CSV: t(_KEY + "apple_file_label"),
     }
     help_keys = {
         SPOTIFY_EXPORT: "spotify_help",
         APPLE_CSV: "apple_help",
         YOUTUBE_MUSIC: "youtube_help",
+        SPOTIFY: "spotify_direct_help",
+        APPLE_MUSIC: "apple_direct_help",
     }
-    source = organize_dropdown(list(labels.items()), SPOTIFY_EXPORT, t(_KEY + "source"), width=None)
-    alias = app_text_field(label=t(_KEY + "alias"), hint_text=t(_KEY + "alias_hint"), max_length=80)
-    help_text = app_text(t(_KEY + "spotify_help"), size=FS_META, color=TEXT_MUTED)
+    source = organize_dropdown(list(labels.items()), SPOTIFY, t(_KEY + "source"), width=None)
+    alias = app_text_field(label=t(_KEY + "alias"), hint_text=t(_KEY + "alias_hint"), max_length=80,
+                           visible=False)
+    help_text = app_text(t(_KEY + "spotify_direct_help"), size=FS_META, color=TEXT_MUTED)
     status = app_text("", size=FS_META, color=TEXT_MUTED, visible=False)
     progress = ft.ProgressBar(color=ACCENT, visible=False)
     preview = ft.Column(spacing=SPACE_2, tight=True, visible=False)
@@ -59,7 +67,7 @@ def show_favorite_import(page: ft.Page, picker: ft.FilePicker, service) -> None:
         manager.visible = managing
         progress.visible = busy
         source.disabled = alias.disabled = busy
-        alias.visible = source.value != YOUTUBE_MUSIC
+        alias.visible = source.value not in DIRECT_SOURCES
         help_text.value = t(_KEY + help_keys[source.value])
         preview.visible = not managing and batch is not None
         preview_action.visible = not managing and batch is None
@@ -76,8 +84,9 @@ def show_favorite_import(page: ft.Page, picker: ft.FilePicker, service) -> None:
         if busy:
             return
         selected = source.value
+        direct = selected in DIRECT_SOURCES
         account_alias = (alias.value or "").strip()
-        if selected != YOUTUBE_MUSIC and not account_alias:
+        if not direct and not account_alias:
             set_status("missing_alias", error=True)
             render()
             await alias.focus()
@@ -86,8 +95,8 @@ def show_favorite_import(page: ft.Page, picker: ft.FilePicker, service) -> None:
         set_status("reading")
         render()
         try:
-            if selected == YOUTUBE_MUSIC:
-                result = await load_youtube_favorites(service)
+            if direct:
+                result = await load_direct_favorites(service, selected)
             else:
                 files = await picker.pick_files(
                     dialog_title=t(_KEY + "pick_file"), file_type=ft.FilePickerFileType.CUSTOM,
@@ -117,10 +126,12 @@ def show_favorite_import(page: ft.Page, picker: ft.FilePicker, service) -> None:
                 preview.controls.append(app_text(label, size=FS_META, font_family=font_family_for(label)))
             batch = result
             set_status("" if batch.tracks else "empty")
-        except PermissionError:
-            set_status("session_error" if selected == YOUTUBE_MUSIC else "file_error", error=True)
+        except FavoritePlaylistUnavailable:
+            set_status("apple_unavailable", error=True)
+        except (PermissionError, AppleAuthError, SessionRejectedError):
+            set_status("session_error" if direct else "file_error", error=True)
         except Exception:
-            set_status("network_error" if selected == YOUTUBE_MUSIC else "file_error", error=True)
+            set_status("network_error" if direct else "file_error", error=True)
         finally:
             busy = False
             render()
@@ -133,10 +144,10 @@ def show_favorite_import(page: ft.Page, picker: ft.FilePicker, service) -> None:
         set_status("saving")
         render()
         try:
-            if batch.source == YOUTUBE_MUSIC:
+            if batch.source in DIRECT_SOURCES:
                 try:
-                    await verify_youtube_favorite_account(service, batch)
-                except PermissionError:
+                    await verify_direct_favorite_account(service, batch)
+                except (PermissionError, AppleAuthError, SessionRejectedError):
                     batch = None
                     set_status("session_error", error=True)
                     return

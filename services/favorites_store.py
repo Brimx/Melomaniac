@@ -425,6 +425,15 @@ def list_manual_favorite_tracks() -> list[dict[str, Any]]:
     return [dict(entry) for entry in _manual_tracks(_load_raw())]
 
 
+def favorite_track_count() -> int:
+    """Evita copiar todas las procedencias al actualizar el contador de Biblioteca."""
+    with _LOCK:
+        data = _load_raw()
+        if _TRACK_VIEW is None or _TRACK_VIEW[0] is not _CACHE:
+            _remember_track_view(data)
+        return len(_TRACK_VIEW[1])
+
+
 def list_favorite_tracks() -> list[dict[str, Any]]:
     """Proyecta las grabaciones favoritas con todas sus procedencias importadas."""
     with _LOCK:
@@ -445,7 +454,7 @@ def _remember_track_view(data: dict[str, Any]) -> list[dict[str, Any]]:
             recording.entry, manual=bool(recording.manual_entries),
             isrc=normalize_isrc(recording.entry.get("isrc")), provenance=recording.provenance,
         )
-        for recording in _favorite_index(data).recordings
+        for recording in _favorite_index(data).library_recordings()
     ]
     _TRACK_VIEW = (_CACHE, view)
     return view

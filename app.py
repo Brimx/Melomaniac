@@ -257,6 +257,25 @@ async def main(page: ft.Page) -> None:
             ui.player_bar.listening.rate = ui.player_bar.get_audio_effects().speed
             await asyncio.to_thread(state.insights.start)
         sync_task = None
+        library_task = None
+
+        async def _load_library(library_state) -> None:
+            # Primero los catálogos pequeños de todas las sesiones verificadas.
+            ready = []
+            from core.library_models import LibraryLoadState
+            for platform in state.PLATFORMS:
+                if state.auth_session_ok.get(platform) is not True:
+                    continue
+                snapshot = await library_state.sync_source(platform)
+                if snapshot.state == LibraryLoadState.READY:
+                    ready.append(platform)
+            for platform in ready:
+                if state.auth_session_ok.get(platform) is True:
+                    try:
+                        await library_state.hydrate_source(platform)
+                    except Exception as exc:
+                        state.log(f"[WARN] Biblioteca {platform} ({type(exc).__name__})")
+
 
         async def _check_follows() -> None:
             def refresh_sync():
@@ -369,7 +388,7 @@ async def main(page: ft.Page) -> None:
 
         async def _startup() -> None:
             """Verifica todas las sesiones después de montar la interfaz."""
-            nonlocal sync_task
+            nonlocal sync_task, library_task
             await auth_manager.run_startup_check()
             if not _shutdown_once[0]:
                 sync_task = asyncio.create_task(_check_follows())
@@ -377,8 +396,8 @@ async def main(page: ft.Page) -> None:
             if not on_android:
                 from services import desktop_integration
                 desktop_integration.auto_sync_if_installed()
-            if library_state is not None and library_state.selected_platform:
-                await library_state.sync_source(library_state.selected_platform)
+            if library_state is not None and not _shutdown_once[0]:
+                library_task = asyncio.create_task(_load_library(library_state))
             state.notify()
             asyncio.create_task(run_startup_update_check(page))
             if not on_android:
@@ -501,9 +520,12 @@ async def main(page: ft.Page) -> None:
                 shutdown_event.set()
                 return
             _shutdown_once[0] = True
-            if sync_task is not None:
-                sync_task.cancel()
-                await asyncio.gather(sync_task, return_exceptions=True)
+            pending = [task for task in (sync_task, library_task) if task is not None]
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+            if hasattr(getattr(app_inst, "library_state", None), "cancel_pending"):
+                await app_inst.library_state.cancel_pending()
             await asyncio.to_thread(state_inst.insights.recorder.close)
             if background_jobs is not None:
                 await background_jobs.close()

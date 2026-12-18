@@ -292,7 +292,7 @@ class YouTubeClient:
                 return None
             resolved = client._send_request(
                 "navigation/resolve_url",
-                {"url": "https://www.youtube.com/@" + quote(handle[1:], safe="")},
+                {"url": "https://music.youtube.com/@" + quote(handle[1:], safe="")},
             )
             channel = resolved["endpoint"]["browseEndpoint"]["browseId"]
             if client is self._ytm and isinstance(channel, str) and re.fullmatch(r"UC[A-Za-z0-9_-]{22}", channel):

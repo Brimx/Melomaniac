@@ -883,14 +883,33 @@ class PlaylistDetailView(ft.Container):
         }
 
     def _on_download(self, _e=None) -> None:
+        from core.config import PLATFORM_ORDER
+        from core.jobs import opaque_id
+        from ui.dialogs.sync_link import open_download_link_dialog
+
+        runner = getattr(self.app_state, "playlist_sync", None)
+        if (runner is not None and not self._is_manifest and not self._is_local
+                and self.summary.platform in PLATFORM_ORDER and opaque_id(self.summary.id)
+                and not self.summary.id.startswith("__")):
+            open_download_link_dialog(self._page_ref, runner, self.summary,
+                                      self._download_context(), self._download_once)
+            return
+        self._download_once()
+
+    def _download_once(self, *, audio_format="", context=None, tracks=None) -> None:
         """Encola las pistas faltantes de la playlist en la cola de Descargas."""
         st = self.app_state
-        if st is None or not self._tracks:
+        if st is None or not (tracks if tracks is not None else self._tracks):
             return
         was_running = getattr(st, "download_state", None) == TransferState.RUNNING
         self._match_local_files()
+        if tracks is None:
+            tracks = self._tracks
+        else:
+            displayed = {(track.platform, track.id): track for track in self._tracks if track.id}
+            tracks = [displayed.get((track.platform, track.id), track) for track in tracks]
         missing = [
-            t for t in self._tracks
+            t for t in tracks
             if not (t.source_path and os.path.isfile(t.source_path))
         ]
         if not missing:
@@ -903,7 +922,8 @@ class PlaylistDetailView(ft.Container):
         try:
             task = st.download_tracks(
                 missing,
-                **self._download_context(),
+                audio_format=audio_format,
+                **(context if context is not None else self._download_context()),
             )
         except Exception as exc:  # noqa: BLE001
             for tr in missing:
@@ -1053,6 +1073,8 @@ class PlaylistDetailView(ft.Container):
                     _meta, tracks = res
                 else:
                     _meta, tracks = None, res
+            elif not self._is_local and hasattr(self.library_state, "fetch_playlist_detail"):
+                _meta, tracks = await self.library_state.fetch_playlist_detail(self.summary)
             else:
                 _meta, tracks = await self.service.fetch_playlist(self.summary.platform, self.summary.id, None)
             if gen != self._load_gen or self._unmounted:

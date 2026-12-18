@@ -6,6 +6,7 @@ import asyncio
 import importlib.util
 import os
 import random
+import re
 import sys
 import threading
 import time
@@ -352,6 +353,14 @@ class SpotifyClient:
     def _sync_fetch_spotify(self, pid: str, cb) -> tuple[PlaylistMeta, list[Track]]:
         if not HAS_SPOTIFY:
             raise RuntimeError("SpotAPI no disponible. Instala spotapi.")
+        if pid == "collection:tracks":
+            login, marker = self._sp_login, self.library_session
+            if not login or not login.logged_in or self.auth_error:
+                raise PermissionError("Se requiere una sesión de Spotify")
+            tracks, skipped = self._spotify_favorite_tracks(login, marker, cb)
+            return PlaylistMeta(name=t("services.spotify.liked_songs"),
+                                source_total=len(tracks) + skipped,
+                                read_complete=not skipped, can_edit=False), tracks
         if not self._sp_cfg:
             self._sync_init_spotify()
         if not self._sp_cfg:
@@ -464,53 +473,89 @@ class SpotifyClient:
 
     def _spotify_library_page(self, limit: int, offset: int) -> dict:
         """Una página libraryV3 con offset (get_library fija offset=0)."""
+        return self._spotify_library_query(self._sp_login, "libraryV3", {
+            "filters": [],
+            "order": None,
+            "textFilter": "",
+            "features": ["LIKED_SONGS", "YOUR_EPISODES", "PRERELEASES"],
+            "limit": limit,
+            "offset": offset,
+            "flatten": False,
+            "expandedFolders": [],
+            "folderUri": None,
+            "includeFoldersWhenFlattening": True,
+        })
+
+    def _spotify_library_query(self, login, operation: str, variables: dict) -> dict:
         import json as _json
-        base = PrivatePlaylist(self._sp_login).base
+        base = PrivatePlaylist(login).base
         url = "https://api-partner.spotify.com/pathfinder/v1/query"
         params = {
-            "operationName": "libraryV3",
-            "variables": _json.dumps(
-                {
-                    "filters": [],
-                    "order": None,
-                    "textFilter": "",
-                    "features": ["LIKED_SONGS", "YOUR_EPISODES", "PRERELEASES"],
-                    "limit": limit,
-                    "offset": offset,
-                    "flatten": False,
-                    "expandedFolders": [],
-                    "folderUri": None,
-                    "includeFoldersWhenFlattening": True,
-                }
-            ),
+            "operationName": operation,
+            "variables": _json.dumps(variables),
             "extensions": _json.dumps(
                 {
                     "persistedQuery": {
                         "version": 1,
-                        "sha256Hash": base.part_hash("libraryV3"),
+                        "sha256Hash": base.part_hash(operation),
                     }
                 }
             ),
         }
-        resp = self._sp_login.client.post(
+        resp = login.client.post(
             url, params=params, authenticate=True, timeout=CFG_SPOTIFY_HTTP_TIMEOUT
         )
         if resp.fail:
             if resp.status_code == 401:
-                raise SessionRejectedError("Spotify libraryV3 HTTP 401")
-            raise RuntimeError(f"Spotify libraryV3 offset={offset} falló: {resp.error}")
+                raise SessionRejectedError(f"Spotify {operation} HTTP 401")
+            raise RuntimeError(f"Spotify {operation} HTTP {resp.status_code}")
         body = resp.response if isinstance(resp.response, dict) else {}
         errors = body.get("errors")
         if isinstance(errors, list) and errors:
             first = errors[0] if isinstance(errors[0], dict) else {}
             extensions = first.get("extensions") or {}
-            message = str(first.get("message") or "Spotify libraryV3 returned an error")
             if isinstance(extensions, dict) and extensions.get("code") == "UNAUTHENTICATED":
-                raise SessionRejectedError("Spotify libraryV3: UNAUTHENTICATED")
-            raise RuntimeError(message)
+                raise SessionRejectedError(f"Spotify {operation}: UNAUTHENTICATED")
+            raise RuntimeError(f"Spotify {operation} devolvió un error")
         if (body.get("data") or {}).get("me") is None:
-            raise RuntimeError("Spotify libraryV3 returned no user")
+            raise RuntimeError(f"Spotify {operation} no devolvió una cuenta")
         return body
+
+    def _spotify_favorite_page(self, login, offset: int) -> dict:
+        body = self._spotify_library_query(login, "fetchLibraryTracks", {
+            "offset": offset, "limit": 100, "order": None, "filter": "",
+        })
+        return body["data"]["me"]["library"]["tracks"]
+
+    def _spotify_favorite_tracks(self, login, marker, cb=None) -> tuple[list[Track], int]:
+        offset, total, skipped = 0, None, 0
+        tracks = []
+        while total is None or offset < total:
+            if self._sp_login is not login or self.library_session is not marker:
+                raise PermissionError("La sesión de Spotify cambió")
+            page = self._spotify_favorite_page(login, offset)
+            count, rows = page.get("totalCount"), page.get("items")
+            if (type(count) is not int or count < 0 or not isinstance(rows, list)
+                    or total not in (None, count) or offset + len(rows) > count
+                    or (not rows and offset < count)):
+                raise ValueError("Paginación de favoritos de Spotify incompleta")
+            total = count
+            for row in rows:
+                wrapper = row.get("track") if isinstance(row, dict) else None
+                data = wrapper.get("data") if isinstance(wrapper, dict) else None
+                uri = (data.get("uri") or wrapper.get("_uri")) if isinstance(data, dict) else None
+                if (not isinstance(uri, str) or not re.fullmatch(r"spotify:track:[A-Za-z0-9]{22}", uri)
+                        or not isinstance(data.get("name"), str) or not data["name"].strip()
+                        or not self._sp_artists_str(data)):
+                    skipped += 1
+                    continue
+                tracks.append(self._sp_track_from_item({**data, "id": uri.rsplit(":", 1)[1]}))
+            offset += len(rows)
+            if cb:
+                cb(offset, total, t("services.spotify.liked_songs"))
+        if self._sp_login is not login or self.library_session is not marker:
+            raise PermissionError("La sesión de Spotify cambió")
+        return tracks, skipped
 
     @staticmethod
     def _spotify_image_best(data: dict) -> str:
@@ -576,7 +621,7 @@ class SpotifyClient:
                 uri = str(data.get("uri") or inner.get("_uri") or "")
                 if "collection:tracks" not in uri and "Liked" not in str(data.get("name") or ""):
                     continue
-                name = str(data.get("name") or "Liked Songs").strip()
+                name = str(data.get("name") or t("services.spotify.liked_songs")).strip()
                 try:
                     count = int(data.get("count") or 0)
                 except Exception:
@@ -1094,6 +1139,8 @@ class SpotifyClient:
         return True, playlist_id
 
     def add_verified_tracks(self, playlist_id, ids, session):
+        if playlist_id == "collection:tracks":
+            raise PermissionError("La colección de favoritos es de solo lectura")
         with self._sp_insert_lock:
             if session is None or session is not self._sp_login:
                 raise PermissionError("Cambió la sesión de Spotify")
@@ -1107,6 +1154,8 @@ class SpotifyClient:
         playlist_id = normalize_playlist_id("Spotify", playlist_id)
         if not playlist_id:
             raise ValueError("Playlist de Spotify sin identificador")
+        if playlist_id == "collection:tracks":
+            raise PermissionError("La colección de favoritos es de solo lectura")
         if not HAS_SPOTIFY:
             raise RuntimeError("SpotAPI no disponible")
         if not self._sp_login:
@@ -1204,6 +1253,8 @@ class SpotifyClient:
         pid = normalize_playlist_id("Spotify", pid)
         if not pid:
             return False, "Playlist de Spotify sin identificador"
+        if pid == "collection:tracks":
+            return False, "La colección de favoritos es de solo lectura"
         try:
             if not self._sp_login:
                 self._sync_init_spotify()

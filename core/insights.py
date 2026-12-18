@@ -20,9 +20,10 @@ from services.play_history import PlayHistory
 from services.scrobbling import ScrobbleOutbox
 
 
-def library_collections(*, snapshots=None, verified_details=None):
-    """Solo listas vigentes. El caché legado sin identidad de dueño no acredita canciones."""
+def library_collections(*, snapshots=None, verified_details=None, for_flow=False):
+    """Consulta el índice y las copias completas correspondientes a cada cuenta."""
     from core.library_store import load_library
+    from services import playlist_cache
     from services.library_state import LibraryState
     from services.local_index import shared_index
 
@@ -35,7 +36,13 @@ def library_collections(*, snapshots=None, verified_details=None):
         if platform == "Spotify":
             continue
         for summary in snapshot.items:
-            rows = details.get((platform, summary.id))
+            if for_flow and (not snapshot.account_ref or summary.is_owned is not True):
+                continue
+            cached = (playlist_cache.load(platform, summary.id, account_ref=snapshot.account_ref)
+                      if snapshot.account_ref else None)
+            rows = cached.tracks if cached is not None else None
+            if rows is None and not for_flow and not snapshot.account_ref:
+                rows = details.get((platform, summary.id))
             groups.append(Collection(platform, summary.id, summary.track_count,
                                      None if rows is None else tuple(rows)))
     for item in list_local_manifests():
@@ -169,7 +176,7 @@ class MusicInsights:
         """Un único historial externo elegido para cubrir el período previo al registro local."""
         favorites = favorites_store.favorite_tracks_for_flow()
         if candidates is None:
-            groups, _ = library_collections(verified_details=self._session_details())
+            groups, _ = library_collections(for_flow=True)
             candidates = [track for group in groups for track in (group.tracks or ())]
             candidates.extend(favorites)
         rows = []

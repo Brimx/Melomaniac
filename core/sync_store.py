@@ -7,6 +7,7 @@ import time
 from collections import Counter
 from contextlib import contextmanager
 from dataclasses import asdict, replace
+from pathlib import Path
 from uuid import uuid4
 
 from core.jobs import JobJournal, opaque_id, track_snapshot
@@ -64,7 +65,7 @@ class SyncStore:
         data["target"] = DownloadTarget(**target) if "manifest_id" in target else PlaylistRef(**target)
         return SyncLink(**data)
 
-    def add(self, link: SyncLink) -> SyncLink:
+    def add(self, link: SyncLink, *, baseline: list[SyncItem] | None = None) -> SyncLink:
         """Propiedad única del destino y detección de ciclos en la misma transacción."""
         with self._connect(write=True) as db:
             links = [self._decode(row[0]) for row in db.execute("SELECT payload FROM sync_links")]
@@ -75,6 +76,11 @@ class SyncStore:
             edge: dict[tuple, list[tuple]] = {}
             target = endpoint(link.target)
             for other in links:
+                if (baseline is not None and link.source == other.source
+                        and isinstance(link.target, DownloadTarget)
+                        and isinstance(other.target, DownloadTarget)
+                        and Path(link.target.directory) == Path(other.target.directory)):
+                    raise SyncBlocked(SyncStatus.ERROR, "download_follow_exists")
                 if endpoint(other.target) == target:
                     raise ValueError("El destino ya tiene un vínculo")
                 edge.setdefault(endpoint(other.source), []).append(endpoint(other.target))
@@ -89,6 +95,8 @@ class SyncStore:
                     todo.extend(edge.get(node, ()))
             db.execute("INSERT INTO sync_links(id, payload) VALUES (?, ?)",
                        (link.link_id, self._encode(link)))
+            if baseline is not None:
+                self._observe(db, link, baseline)
         return link
 
     def links(self) -> list[SyncLink]:
@@ -202,24 +210,27 @@ class SyncStore:
 
     def observe(self, link: SyncLink, current: list[SyncItem]) -> None:
         with self._connect(write=True) as db:
-            observed = self._require(db, link)
-            previous = self._items(db, link.link_id)
-            plan = list(self._plan(link, observed, previous, current))
-            db.executemany("""
-                INSERT INTO sync_items(link_id, key, position, track, recording_key, state, match_id, reason)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(link_id, key) DO UPDATE SET
-                    track = excluded.track, state = excluded.state,
-                    match_id = excluded.match_id, reason = excluded.reason
-            """, [(link.link_id, i.key, i.position, _dump(track_snapshot(i.track)), i.recording_key,
-                   i.state, i.match_id, i.reason) for i in plan])
-            active = {item.key for item in current}
-            db.executemany("""
-                UPDATE sync_items SET state = 'absent', reason = 'removed_from_source'
-                WHERE link_id = ? AND key = ?
-            """, [(link.link_id, item.key) for item in previous
-                  if item.key not in active and item.state in ("baseline", "pending", "retry", "review")])
-            db.execute("UPDATE sync_links SET observed = 1 WHERE id = ?", (link.link_id,))
+            self._observe(db, link, current)
+
+    def _observe(self, db, link: SyncLink, current: list[SyncItem]) -> None:
+        observed = self._require(db, link)
+        previous = self._items(db, link.link_id)
+        plan = list(self._plan(link, observed, previous, current))
+        db.executemany("""
+            INSERT INTO sync_items(link_id, key, position, track, recording_key, state, match_id, reason)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(link_id, key) DO UPDATE SET
+                track = excluded.track, state = excluded.state,
+                match_id = excluded.match_id, reason = excluded.reason
+        """, [(link.link_id, i.key, i.position, _dump(track_snapshot(i.track)), i.recording_key,
+               i.state, i.match_id, i.reason) for i in plan])
+        active = {item.key for item in current}
+        db.executemany("""
+            UPDATE sync_items SET state = 'absent', reason = 'removed_from_source'
+            WHERE link_id = ? AND key = ?
+        """, [(link.link_id, item.key) for item in previous
+              if item.key not in active and item.state in ("baseline", "pending", "retry", "review")])
+        db.execute("UPDATE sync_links SET observed = 1 WHERE id = ?", (link.link_id,))
 
     def set_item(self, link: SyncLink, item: SyncItem, state: str, *,
                  match_id: str = "", reason: str = "", job_id: str = "") -> None:

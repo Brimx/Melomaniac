@@ -209,6 +209,9 @@ class PlaylistSync:
             raise SyncBlocked(SyncStatus.DEFERRED, "unstable_source")
         return second
 
+    async def capture_baseline(self, ref: PlaylistRef) -> list[SyncItem]:
+        return occurrences(await self._snapshot(ref))
+
     async def run_due(self, *, dry_run: bool = False, while_open: bool = False) -> list[SyncResult]:
         links = await asyncio.to_thread(self.store.links)
         now = time.time()

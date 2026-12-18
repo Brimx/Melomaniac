@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import random
+import re
 import threading
 import time
 from typing import Callable, Optional
@@ -517,6 +518,9 @@ class AppleClient:
                 out.append(PlaylistSummary(
                     platform="Apple Music",
                     id=pid,
+                    is_owned=(attrs["canEdit"] and not attrs["hasCollaboration"]
+                              if isinstance(attrs.get("canEdit"), bool)
+                              and isinstance(attrs.get("hasCollaboration"), bool) else None),
                     name=name,
                     description=desc,
                     track_count=count,
@@ -525,6 +529,62 @@ class AppleClient:
                 ))
             next_url = data.get("next")
         return out
+
+    def _apple_favorite_pages(self, path: str, headers: dict, **params):
+        base = httpx.URL(APPLE_API_BASE)
+        endpoint = base.copy_with(path=path)
+        page = endpoint.copy_merge_params({"limit": APPLE_PAGE_SIZE, **params})
+        visited = set()
+        while page is not None:
+            if (page.scheme, page.netloc, page.path) != (base.scheme, base.netloc, path) or page in visited:
+                raise ValueError("Paginación de favoritos de Apple Music inválida")
+            visited.add(page)
+            response = self._am_request("get", str(page), headers=headers,
+                                        follow_redirects=False, timeout=10)
+            response.raise_for_status()
+            body = response.json()
+            if not isinstance(body.get("data"), list):
+                raise ValueError("Respuesta de favoritos de Apple Music inválida")
+            yield body["data"]
+            cursor = body.get("next")
+            page = endpoint.join(cursor).copy_merge_params(params) if cursor else None
+
+    def _apple_favorite_playlist(self, headers: dict) -> str:
+        path = httpx.URL(APPLE_API_BASE).path + "/me/library/playlists"
+        matches = set()
+        for page in self._apple_favorite_pages(path, headers):
+            for item in page:
+                if not isinstance(item, dict):
+                    continue
+                attrs = item.get("attributes") or {}
+                name, pid = attrs.get("name"), item.get("id")
+                if (item.get("type") == "library-playlists" and attrs.get("canEdit") is False
+                        and isinstance(name, str) and name.strip().casefold() in {"favoritos", "canciones favoritas", "favorite songs", "favourite songs"}
+                        and isinstance(pid, str) and re.fullmatch(r"p\.[\w-]+", pid)):
+                    matches.add(pid)
+        return next(iter(matches)) if len(matches) == 1 else ""
+
+    def _apple_favorite_tracks(self, playlist: str, headers: dict) -> tuple[list[Track], int]:
+        path = httpx.URL(APPLE_API_BASE).path + f"/me/library/playlists/{playlist}/tracks"
+        tracks, skipped = [], 0
+        for page in self._apple_favorite_pages(path, headers, include="catalog"):
+            for item in page:
+                if not isinstance(item, dict) or item.get("type") not in {"songs", "library-songs"}:
+                    skipped += 1
+                    continue
+                attrs = item.get("attributes") or {}
+                catalog = ((item.get("relationships") or {}).get("catalog") or {}).get("data") or []
+                if catalog and catalog[0].get("type") == "songs":
+                    song = catalog[0]
+                    attrs = {**attrs, **(song.get("attributes") or {})}
+                    item = song
+                if not all(isinstance(value, str) and value.strip() for value in (
+                    item.get("id"), attrs.get("name"), attrs.get("artistName"),
+                )):
+                    skipped += 1
+                    continue
+                tracks.append(self._apple_track_from_item({**item, "attributes": attrs}))
+        return tracks, skipped
 
     @staticmethod
     def _am_check_status(r) -> None:
