@@ -10,6 +10,7 @@ Activación opt-in mediante ``MELOMANIAC_AUDIO_BACKEND=mpv``.
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import sys
 import threading
@@ -21,6 +22,7 @@ from core.audio_effects import AudioEffectsConfig, build_mpv_af_chain
 from core.playback import PlaybackState
 from services.authentication import CONFIG_DIR
 
+_LOG = logging.getLogger(__name__)
 _DLL_DIR_REGISTERED = False
 _DLL_LOCK = threading.Lock()
 
@@ -165,8 +167,8 @@ class MpvAudioBackend:
         except Exception:
             pass
 
-    def _emit_state(self, state: PlaybackState) -> None:
-        if state == self._state:
+    def _emit_state(self, state: PlaybackState, *, force: bool = False) -> None:
+        if not force and state == self._state:
             return
         self._state = state
         self._dispatch(self._on_state_change, SimpleNamespace(control=self, state=state.value))
@@ -213,13 +215,18 @@ class MpvAudioBackend:
         def _on_end_file(event: Any) -> None:
             if self._disposed:
                 return
-            ev_data = getattr(event, "event", None)
-            reason = getattr(ev_data, "reason", None)
-            # En libmpv: 0 = EOF natural, 2 = STOP manual, 3 = QUIT, 4 = ERROR
-            if reason == 0 or str(reason).lower() in ("eof", "0"):
+            data = getattr(event, "data", None)
+            reason = getattr(data, "reason", None)
+            if reason == 0:
                 self._emit_state(PlaybackState.COMPLETED)
-            elif reason in (2, 3, 4) or str(reason).lower() in ("stop", "quit", "error"):
+            elif reason == 4:
+                # El fallo puede preceder a file-loaded. No exponer la URL en logs.
+                _LOG.warning("libmpv end-file error=%s", getattr(data, "error", None))
+                self._emit_state(PlaybackState.STOPPED, force=True)
+            elif reason == 3:
                 self._emit_state(PlaybackState.STOPPED)
+            # ABORTED (2) se recibe al reemplazar la pista y no debe detener
+            # la nueva ni disparar su reintento. REDIRECT (5) sigue cargando.
 
     def update(self) -> None:
         """Sincroniza volumen con ``libmpv`` sin generar tráfico hacia Flutter."""
