@@ -48,6 +48,11 @@ from core.platform import is_android as _is_android_startup
 if _is_android_startup():
     _ensure_android_ca_bundle()
 
+if __name__ == "__main__" and sys.argv[1:2] == ["--tray"]:
+    from services.desktop_tray import main as run_tray
+
+    raise SystemExit(run_tray(sys.argv[2] if len(sys.argv) > 2 else "auto"))
+
 if __name__ == "__main__" and "--sync-once" in sys.argv[1:]:
     from core.sync_runtime import main as run_sync_cli
 
@@ -483,7 +488,7 @@ async def main(page: ft.Page) -> None:
             auto_close = float(os.environ.get("MELOMANIAC_AUTO_CLOSE_S") or 0)
             if auto_close > 0:
                 await asyncio.sleep(auto_close)
-                _on_close(None)
+                await _on_close(None)
 
         asyncio.create_task(_startup())
 
@@ -651,6 +656,50 @@ async def main(page: ft.Page) -> None:
                 _t = _threading.Thread(target=_force_exit, daemon=True, name="force-exit")
                 _t.start()
 
+        closing_to_tray = False
+
+        async def _close_desktop() -> None:
+            nonlocal closing_to_tray
+            if _shutdown_once[0] or closing_to_tray:
+                return
+            if mobile_size is not None or not settings_store.get_close_to_tray():
+                await _on_close(None)
+                return
+            from services import desktop_tray
+            from ui.components.widgets import notify
+
+            closing_to_tray = True
+            process = None
+            try:
+                process = await desktop_tray.launch(config_dir)
+                page.window.visible = False
+                page.update()
+                action = await desktop_tray.wait_for_handoff(process, state)
+                if action in ("open", "downloads"):
+                    page.window.visible = True
+                    page.window.minimized = False
+                    if action == "downloads":
+                        ui._select_module(2)
+                    page.update()
+                    return
+                if action == "detach":
+                    # Evitar que la bandeja y la ventana disparen el mismo vencimiento.
+                    if sync_task is not None:
+                        sync_task.cancel()
+                        await asyncio.gather(sync_task, return_exceptions=True)
+                    process.stdin.write(b"detach\n")
+                    await process.stdin.drain()
+                await _on_close(None)
+            except Exception as exc:
+                state.log(f"[WARN] tray ({type(exc).__name__})")
+                page.window.visible = True
+                page.update()
+                notify(page, t("config.tray.unavailable"), kind="warn")
+            finally:
+                closing_to_tray = False
+                if process is not None:
+                    process.stdin.close()
+
         async def _on_close(_) -> None:
             """
             Callback ejecutado al cerrar la ventana.
@@ -663,6 +712,9 @@ async def main(page: ft.Page) -> None:
         def _on_window_state(e) -> None:
             ev_type = getattr(e, "type", None) or getattr(e, "data", None)
             ev_name = str(getattr(ev_type, "value", ev_type) or "").lower()
+            if ev_name == "close":
+                page.run_task(_close_desktop)
+                return
             tb = getattr(ui, "_title_bar", None)
             if tb is not None and ev_name in ("maximize", "unmaximize", "restore"):
                 tb.sync_maximized(ev_name == "maximize")
@@ -698,10 +750,14 @@ async def main(page: ft.Page) -> None:
         if on_android:
             page.on_app_lifecycle_state_change = _on_lifecycle
         else:
+            page.window.prevent_close = True
             page.window.on_event = _on_window_state
             tb = getattr(ui, "_title_bar", None)
             if tb is not None:
-                tb._on_close_cb = lambda: page.run_task(_on_close, None)
+                tb._on_close_cb = lambda: page.run_task(_close_desktop)
+            if "--show-downloads" in sys.argv[1:]:
+                ui._select_module(2)
+            page.update()
         page.on_close = _on_close
         await shutdown_event.wait()
 
@@ -744,6 +800,12 @@ if __name__ == "__main__":
                 os.environ["LD_LIBRARY_PATH"] = os.pathsep.join(entries)
             else:
                 os.environ.pop("LD_LIBRARY_PATH", None)
+    if not _is_android_startup() and _MOBILE_PREVIEW_SIZE is None:
+        from services.authentication import CONFIG_DIR
+        from services.tray_runtime import stop_running_tray
+
+        if not stop_running_tray(CONFIG_DIR, downloads="--show-downloads" in sys.argv[1:]):
+            raise SystemExit(0)
     try:
         ft.run(main)
     except (KeyboardInterrupt, asyncio.CancelledError):

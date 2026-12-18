@@ -130,6 +130,36 @@ def open_download_link_dialog(page, runner, summary, context, download):
     show_dialog(page, dlg)
 
 
+def _pick_playlist(page, title, options, on_select):
+    search = app_text_field(t("sync.search_playlists"), prefix_icon=PIcons.MAGNIFYING_GLASS)
+    results = ft.ListView(height=5 * MOBILE_TOUCH_TARGET, spacing=SPACE_3)
+
+    def select(key):
+        close_dialog(page, picker_dialog)
+        on_select(key)
+
+    def filter_playlists(_=None):
+        query = (search.value or "").strip().casefold()
+        results.controls = [
+            ft.TextButton(
+                content=app_text(item.name or item.id, text_align=ft.TextAlign.LEFT),
+                on_click=lambda _, key=key: select(key),
+                min_height=MOBILE_TOUCH_TARGET,
+            )
+            for key, item in options.items()
+            if query in (item.name or item.id).casefold()
+        ] or [app_text(t("sync.no_matching_playlists"), color=TEXT_MUTED)]
+        safe_update(results)
+
+    search.on_change = filter_playlists
+    filter_playlists()
+    content = ft.Column([search, results], tight=True, spacing=SPACE_3,
+                        horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
+    cancel = dialog_action(t("dialogs.common.cancel"), lambda _: close_dialog(page, picker_dialog), "muted")
+    picker_dialog = app_dialog(title, content, [cancel], icon=PIcons.PLAYLIST, scrollable=True, page=page)
+    show_dialog(page, picker_dialog)
+
+
 async def open_link_dialog(page, runner, library, refresh, summary=None, picker=None):
     try:
         manifests, default_directory, preferred_format = await asyncio.to_thread(_download_settings, library)
@@ -137,25 +167,57 @@ async def open_link_dialog(page, runner, library, refresh, summary=None, picker=
         notify(page, t("sync.load_error"), error=True)
         return
 
-    remote_options = {f"{platform}/{item.id}": item for platform in PLATFORM_ORDER
+    source_options = {(platform, item.id): item for platform in PLATFORM_ORDER
                       for item in library.get_playlists(platform) if opaque_id(item.id)}
-    source_options = dict(remote_options)
-    selected = None
+    remote_options = {key: item for key, item in source_options.items() if key[1] != "collection:tracks"}
+    source_key = target_key = None
     if summary is not None and summary.platform in PLATFORM_ORDER and opaque_id(summary.id):
-        selected = f"{summary.platform}/{summary.id}"
-        source_options[selected] = summary
+        source_key = (summary.platform, summary.id)
+        source_options[source_key] = summary
 
-    def labels(options):
-        return [(key, t("sync.playlist_label", name=item.name, platform=item.platform)) for key, item in options.items()]
+    def providers(options):
+        available = {platform for platform, _ in options}
+        return [(platform, platform) for platform in PLATFORM_ORDER if platform in available]
 
-    source_field = organize_dropdown(labels(source_options), selected, t("sync.source"), width=None)
+    source_providers = providers(source_options)
+    default_source_provider = source_providers[0][0] if source_providers else None
+    source_provider = organize_dropdown(
+        source_providers, source_key[0] if source_key else default_source_provider,
+        t("sync.source_provider"), width=None,
+    )
+    target_provider = organize_dropdown(providers(remote_options), None, t("sync.target_provider"), width=None)
     mode = organize_dropdown([("remote", t("sync.remote")), ("local", t("sync.local"))],
                              "remote" if remote_options else "local", t("sync.type"), width=None)
-    remote = organize_dropdown([], None, t("sync.target"), width=None)
+    source_name = app_text("", color=TEXT_MUTED)
+    target_name = app_text("", color=TEXT_MUTED)
+
+    def select_source(key):
+        nonlocal source_key
+        source_key = key
+        update_form()
+
+    def select_target(key):
+        nonlocal target_key
+        target_key = key
+        update_form()
+
+    def sources():
+        return {key: item for key, item in source_options.items() if key[0] == source_provider.value}
+
+    def targets():
+        return {key: item for key, item in remote_options.items()
+                if key[0] == target_provider.value and key != source_key}
+
+    choose_source = _ghost_btn(t("sync.source"), PIcons.PLAYLIST, lambda _: _pick_playlist(
+        page, t("sync.source"), sources(), select_source), height=MOBILE_TOUCH_TARGET)
+    choose_target = _ghost_btn(t("sync.target"), PIcons.PLAYLIST, lambda _: _pick_playlist(
+        page, t("sync.target"), targets(), select_target), height=MOBILE_TOUCH_TARGET)
+    remote_fields = ft.Column([target_provider, choose_target, target_name], tight=True, spacing=SPACE_3,
+                              horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
     schedule = schedule_picker("startup")
     manifest = organize_dropdown([("new", t("sync.new_manifest")), *[(m.manifest_id, m.name) for m in manifests]],
                                  "new", t("sync.manifest"), width=None)
-    name = app_text_field(t("sync.manifest_name"), value=summary.name if selected else "")
+    name = app_text_field(t("sync.manifest_name"), value=summary.name if source_key else "")
     directory = app_text_field(t("sync.folder"), value=default_directory)
     formats = (ANDROID_AUDIO_FORMAT,) if is_android(page) else tuple(fmt for fmt in AUDIO_FORMATS if fmt != "wav")
     audio = organize_dropdown([(fmt, fmt.upper()) for fmt in formats],
@@ -185,20 +247,29 @@ async def open_link_dialog(page, runner, library, refresh, summary=None, picker=
     catalog_hint = app_text(t("sync.catalog_hint"), color=TEXT_MUTED)
 
     def update_form(_=None):
+        nonlocal source_key, target_key
         local_fields.visible = mode.value == "local"
-        remote.visible = not local_fields.visible
-        options = [(key, label) for key, label in labels(remote_options) if key != source_field.value]
-        remote.options = [ft.dropdown.Option(key=key, text=label) for key, label in options]
-        if remote.value not in {key for key, _ in options}:
-            remote.value = None
+        remote_fields.visible = not local_fields.visible
+        source_choices = sources()
+        if source_key not in source_choices:
+            source_key = None
+        target_choices = targets()
+        if target_key not in target_choices:
+            target_key = None
+        choose_source.disabled = not source_choices
+        choose_target.disabled = not target_choices
+        for label, item in ((source_name, source_choices.get(source_key)),
+                            (target_name, target_choices.get(target_key))):
+            label.visible = item is not None
+            label.value = (item.name or item.id) if item else ""
         name.visible = manifest.value == "new"
-        catalog_hint.visible = not source_options or (remote.visible and not options)
-        save.disabled = submitting or not bool(source_field.value)
+        catalog_hint.visible = not source_options or (remote_fields.visible and not remote_options)
+        save.disabled = submitting or source_key is None or (remote_fields.visible and target_key is None)
         safe_update(dlg)
 
     async def submit():
         nonlocal submitting
-        if submitting:
+        if save.disabled:
             return
         submitting = True
         form.disabled = True
@@ -208,14 +279,14 @@ async def open_link_dialog(page, runner, library, refresh, summary=None, picker=
         safe_update(dlg)
         new_name = None
         try:
-            source = source_options[source_field.value]
+            source = sources()[source_key]
             if mode.value == "local":
                 if manifest.value == "new":
                     new_name = name.value.strip() or source.name
                 manifest_id = uuid4().hex if new_name is not None else manifest.value
                 target = await asyncio.to_thread(DownloadTarget, manifest_id, directory.value.strip(), audio.value)
             else:
-                target = remote_options[remote.value]
+                target = targets()[target_key]
             await _register(runner, source, target, bool(include.value), new_name=new_name,
                             schedule=schedule.value)
         except SyncBlocked as exc:
@@ -241,10 +312,10 @@ async def open_link_dialog(page, runner, library, refresh, summary=None, picker=
     cancel = dialog_action(t("dialogs.common.cancel"), lambda _: close_dialog(page, dlg), "muted")
     save = dialog_action(t("sync.activate"), lambda _: page.run_task(submit))
     form = ft.Column([
-        source_field, mode, remote, local_fields, catalog_hint, schedule, include,
+        source_provider, choose_source, source_name, mode, remote_fields, local_fields, catalog_hint, schedule, include,
         app_text(t("sync.activate_hint"), color=TEXT_MUTED), problem,
     ], tight=True, spacing=SPACE_3, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
     dlg = app_dialog(t("sync.new"), form, [cancel, save], icon=PIcons.LINK, scrollable=True, page=page)
-    source_field.on_select = mode.on_select = manifest.on_select = update_form
+    source_provider.on_select = target_provider.on_select = mode.on_select = manifest.on_select = update_form
     update_form()
     show_dialog(page, dlg)

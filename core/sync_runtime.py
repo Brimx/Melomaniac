@@ -32,11 +32,10 @@ def make_runner(api, journal: JobJournal) -> PlaylistSync:
     return PlaylistSync(store, music, remote=music, downloads=downloads)
 
 
-async def run_scheduled(runner: PlaylistSync, api, *, dry_run=False, initialize=False):
+async def run_scheduled(runner: PlaylistSync, api, *, dry_run=False, initialize=False,
+                        while_open=False, force=False):
     """Solo el proceso sin interfaz inicia sus propias sesiones, una vez por plataforma."""
-    links = await asyncio.to_thread(runner.store.links)
-    now = time.time()
-    due = [link for link in links if link.enabled and link.next_due <= now]
+    due = await runner.scheduled_links(while_open=while_open, force=force)
     if not due:
         return []
     if initialize:
@@ -51,7 +50,7 @@ async def run_scheduled(runner: PlaylistSync, api, *, dry_run=False, initialize=
                 except Exception:
                     # Cada vínculo comprueba su cuenta. Un proveedor caído no detiene a los demás.
                     continue
-    return await runner.run_due(dry_run=dry_run)
+    return await runner.run_due(dry_run=dry_run, while_open=while_open, force=force)
 
 
 async def watch_schedule(runner: PlaylistSync, api, *, on_error=None, on_run=None):
@@ -84,7 +83,7 @@ async def watch_schedule(runner: PlaylistSync, api, *, on_error=None, on_run=Non
             pass
 
 
-async def sync_once(config_dir: Path, *, dry_run=False) -> list[SyncResult]:
+async def sync_once(config_dir: Path, *, dry_run=False, while_open=False, force=False) -> list[SyncResult]:
     from core.state import AppState
     from services.api_service import MusicApiService
 
@@ -95,7 +94,8 @@ async def sync_once(config_dir: Path, *, dry_run=False) -> list[SyncResult]:
     try:
         state.service = MusicApiService(state.cb)
         runner = make_runner(state.service, journal)
-        return await run_scheduled(runner, state.service, dry_run=dry_run, initialize=True)
+        return await run_scheduled(runner, state.service, dry_run=dry_run, initialize=True,
+                                   while_open=while_open, force=force)
     finally:
         for breaker in state.cb.values():
             breaker.cancel()
@@ -107,7 +107,11 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Ejecutar sincronizaciones vencidas una sola vez.")
     parser.add_argument("--sync-once", action="store_true", required=True)
     parser.add_argument("--dry-run", action="store_true", help="Simular sin publicar cambios")
+    parser.add_argument("--while-open", action="store_true", help="Ejecutar solo vínculos periódicos")
+    parser.add_argument("--force", action="store_true", help="Ejecutar vínculos periódicos sin esperar su vencimiento")
     args = parser.parse_args(argv)
+    if args.force and not args.while_open:
+        parser.error("--force requiere --while-open")
     # Algunos clientes imprimen diagnósticos por stdout durante el inicio de sesión.
     try:
         with open(os.devnull, "w") as null, contextlib.redirect_stdout(null), contextlib.redirect_stderr(null):
@@ -116,7 +120,8 @@ def main(argv=None) -> int:
 
             load_runtime_env()
             register_managed_bin_dir()
-            runs = asyncio.run(sync_once(CONFIG_DIR, dry_run=args.dry_run))
+            runs = asyncio.run(sync_once(CONFIG_DIR, dry_run=args.dry_run,
+                                         while_open=args.while_open, force=args.force))
         summary = [{"status": r.status.value, "counts": r.counts} for r in runs]
         code = max((EXIT[r.status] for r in runs), default=0)
     except Exception:

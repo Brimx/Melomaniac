@@ -6,7 +6,7 @@ import logging
 
 import flet as ft
 
-from core.flow import FlowRecommendation
+from core.flow import FLOW_MIXES, FlowRecommendation
 from core.i18n import t, tn
 from core.music_identity import recording_ref
 from services import settings_store
@@ -79,6 +79,8 @@ class FlowView(ft.Container):
         self._result = None
         self._stations = {}
         self._catalog = None
+        self._mix = settings_store.get_flow_mix()
+        self._rendered_mix = self._mix
         self._drag_x = 0.0
         self._selected = 0
         self._busy = False
@@ -123,6 +125,7 @@ class FlowView(ft.Container):
                                 tooltip=t("library.btn.refresh"), width=T.MOBILE_TOUCH_TARGET,
                                 height=T.MOBILE_TOUCH_TARGET),
             ], spacing=T.SPACE_1),
+            self._mix_control(),
             app_text(t("flow.for_you"), T.FS_SEC, font_family=FONT_HEADLINE_MEDIUM, visible=not compact_shell),
             self._status, self._feature, self._feedback, self._supplement,
         ], spacing=T.SPACE_4, expand=True, scroll=ft.ScrollMode.AUTO)
@@ -138,12 +141,71 @@ class FlowView(ft.Container):
                 safe_update(self._status)
             self._page_ref.run_task(self._reload)
 
-    def _load(self):
-        catalog = self._state.insights.catalog()
-        stations = {mode: catalog.station(mode) for mode in ("personal", "discovery")}
-        return catalog, catalog.build(), stations, settings_store.get_reduce_motion()
+    def _mix_control(self) -> ft.Container:
+        title = t("flow.mix.label")
+        labels = [t(f"flow.mix.{mix}") for mix in FLOW_MIXES]
+        index = FLOW_MIXES.index(self._mix)
+        self._mix_slider = ft.Slider(
+            min=0, max=len(labels) - 1, divisions=len(labels) - 1, value=index,
+            label=labels[index], height=T.MOBILE_TOUCH_TARGET, year_2023=False,
+            on_change=self._on_mix_slider,
+        )
+        self._mix_labels = [
+            ft.Semantics(
+                content=_ghost_btn(
+                    label, None, self._on_mix_label, height=T.MOBILE_TOUCH_TARGET,
+                ),
+                selected=i == index,
+            )
+            for i, label in enumerate(labels)
+        ]
+        for i, control in enumerate(self._mix_labels):
+            control.content.data = i
+            if control.selected:
+                control.content.content.color = T.TEXT_PRIMARY
+        return ft.Container(
+            ft.Column([
+                _text(title, T.FS_SM),
+                ft.Semantics(label=title, content=self._mix_slider),
+                ft.Row(self._mix_labels, wrap=True, spacing=T.SPACE_1,
+                       alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
+            ], spacing=T.SPACE_1),
+            theme=ft.Theme(slider_theme=ft.SliderTheme(
+                active_track_color=T.ACCENT, inactive_track_color=T.BORDER_MUTED,
+                thumb_color=T.TEXT_PRIMARY, track_height=T.FADER_TRACK_H,
+            )),
+        )
 
-    async def _reload(self, change=None) -> None:
+    async def _on_mix_slider(self, event) -> None:
+        self._select_mix(int(event.control.value))
+
+    async def _on_mix_label(self, event) -> None:
+        self._select_mix(event.control.data)
+
+    def _select_mix(self, index: int) -> None:
+        mix = FLOW_MIXES[index]
+        if mix == self._mix:
+            return
+        settings_store.set_flow_mix(mix)
+        self._mix = mix
+        self._mix_slider.value = index
+        self._mix_slider.label = t(f"flow.mix.{mix}")
+        for i, control in enumerate(self._mix_labels):
+            control.selected = i == index
+            control.content.content.color = T.TEXT_PRIMARY if control.selected else T.TEXT_MUTED
+        safe_update(self)
+        if not self._busy:
+            self._busy = True
+            self._page_ref.run_task(self._reload, None, self._catalog)
+
+    def _load(self, catalog, mix):
+        if catalog is None:
+            catalog = self._state.insights.catalog()
+        result = catalog.build(mix=mix)
+        stations = {"personal": catalog.station("personal", mix=mix), "discovery": result.songs}
+        return catalog, result, stations, settings_store.get_reduce_motion()
+
+    async def _reload(self, change=None, catalog=None) -> None:
         try:
             if change:
                 kind, track, active = change
@@ -155,7 +217,11 @@ class FlowView(ft.Container):
                         self._undo.append((kind, track, False))
                     else:
                         self._undo.pop()
-            catalog, result, stations, reduced_motion = await asyncio.to_thread(self._load)
+            while True:
+                mix = self._mix
+                catalog, result, stations, reduced_motion = await asyncio.to_thread(self._load, catalog, mix)
+                if mix == self._mix:
+                    break
         except Exception:
             _LOGGER.exception("Flow")
             self._status.content = empty_state(
@@ -166,7 +232,10 @@ class FlowView(ft.Container):
             self._feature.visible = self._supplement.visible = self._feedback.visible = False
             safe_update(self)
         else:
-            previous = self._current()
+            previous = self._current() if mix == self._rendered_mix else None
+            if previous is None:
+                self._selected = 0
+            self._rendered_mix = mix
             self._catalog = catalog
             self._result, self._stations = result, stations
             self._selected = min(self._selected, max(0, len(result.songs) - 1))
@@ -326,7 +395,7 @@ class FlowView(ft.Container):
 
     def _play_station(self, mode: str) -> None:
         items = self._stations.get(mode)
-        if items:
+        if items and self._rendered_mix == self._mix:
             self._player.play_tracks([item.track for item in items], autoplay=False)
 
     def _rotation(self, items):

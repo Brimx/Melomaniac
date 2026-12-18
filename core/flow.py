@@ -18,6 +18,15 @@ from engine.flow import (
 
 _REISSUE = re.compile(r"remaster|reissue|reedici[oó]n|anniversary|deluxe|expanded|re.recording", re.I)
 _CATALOG_DATES = frozenset({"apple music", "spotify"})
+FLOW_MIXES = ("familiar", "balanced", "exploratory")
+DEFAULT_FLOW_MIX = "balanced"
+
+# Grabación conocida, novedad de artista familiar, novedad de artista nuevo.
+_MIX_PATTERNS = {
+    "familiar": (0, 1, 0, 1, 0, 2),
+    "balanced": (0, 1, 2),
+    "exploratory": (2, 2, 1, 2, 2, 0),
+}
 
 
 @dataclass(frozen=True)
@@ -424,6 +433,22 @@ class FlowCatalog:
             self._candidates, self._favorites, self._seeds, self._records, feedback, self._now,
         )
         self._ranked = _rank(self._candidates, self.profile, feedback, self._acoustics, self._artist_refs)
+
+        def artist_identity(track: Track, ref: str) -> str:
+            return self._artist_refs.get(ref) or artist_key(track.artist)
+
+        familiar_artists = {
+            artist_identity(item.track, item.recording_ref) for item in self.profile.affinities
+        }
+        self._buckets: tuple[list[FlowRecommendation], ...] = ([], [], [])
+        for item in self._ranked:
+            ref = recording_ref(item.track)
+            if ref in self.profile.known_recordings:
+                self._buckets[0].append(item)
+            elif artist_identity(item.track, ref) in familiar_artists:
+                self._buckets[1].append(item)
+            else:
+                self._buckets[2].append(item)
         self._release_pool = _catalog(_release_candidates(candidates, self.profile.known_recordings, self._now))
 
     def _discovery(self) -> list[FlowRecommendation]:
@@ -431,31 +456,39 @@ class FlowCatalog:
             item for item in self._ranked if recording_ref(item.track) not in self.profile.known_recordings
         ]
 
-    def build(self, limit: int = 25) -> FlowResult:
+    def build(self, limit: int = 25, *, mix: str = DEFAULT_FLOW_MIX) -> FlowResult:
         fresh = self._discovery()
         limit = max(0, limit)
+        songs = self.station("discovery", limit, mix=mix)
+        featured = {recording_ref(item.track) for item in songs}
+        grouped = [*songs, *(item for item in fresh if recording_ref(item.track) not in featured)]
         releases = _rank(self._release_pool, self.profile, self._feedback, self._acoustics, self._artist_refs)
         return FlowResult(
-            self.profile, _alternate(fresh, limit),
-            _groups(fresh, album=False, limit=limit, artist_refs=self._artist_refs),
-            _groups(fresh, album=True, limit=limit, artist_refs=self._artist_refs),
+            self.profile, songs,
+            _groups(grouped, album=False, limit=limit, artist_refs=self._artist_refs),
+            _groups(grouped, album=True, limit=limit, artist_refs=self._artist_refs),
             _alternate(_rotation(self._records, self._candidates, self._feedback, self._now), limit),
             _groups(releases, album=True, limit=limit, artist_refs=self._artist_refs),
         )
 
-    def station(self, mode: str, limit: int = 25) -> tuple[FlowRecommendation, ...]:
-        fresh = self._discovery()
-        if mode == "discovery":
-            return _alternate(fresh, limit)
-        if mode != "personal":
+    def station(
+        self, mode: str, limit: int = 25, *, mix: str = DEFAULT_FLOW_MIX,
+    ) -> tuple[FlowRecommendation, ...]:
+        if mode not in ("personal", "discovery"):
             raise ValueError("Modo de estación desconocido")
-        familiar = [item for item in self._ranked if recording_ref(item.track) in self.profile.known_recordings]
-        limit = max(0, limit)
-        if familiar and fresh and limit > 1:
-            fresh_slots = min(len(fresh), max(1, limit // 3))
-            known_slots = min(len(familiar), limit - fresh_slots)
-            return _alternate([*familiar[:known_slots], *fresh[:limit - known_slots]], limit)
-        return _alternate(familiar or fresh, limit)
+        pattern = _MIX_PATTERNS.get(mix, _MIX_PATTERNS[DEFAULT_FLOW_MIX])
+        queues = {
+            index: deque(_alternate(self._buckets[index], limit))
+            for index in dict.fromkeys(pattern) if mode == "personal" or index != 0
+        }
+        result = []
+        while len(result) < limit and any(queues.values()):
+            for index in pattern:
+                if queues.get(index):
+                    result.append(queues[index].popleft())
+                    if len(result) == limit:
+                        break
+        return tuple(result)
 
     def artist_station(
         self, artist: str, limit: int = 25, *, artist_ref: str = "",

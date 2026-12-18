@@ -999,10 +999,27 @@ class SpotifyClient:
                 ),
                 "description": bio,
             }
+            related_artists: list[dict] = []
+            related_content = union.get("relatedContent") or {}
+            related = related_content.get("relatedArtists") if isinstance(related_content, dict) else None
+            seen_artist_ids = {artist_id, artist_dict["id"]}
+            if isinstance(related, dict) and isinstance(related.get("items"), list):
+                for raw_artist in related["items"]:
+                    node = self._sp_unwrap_node(raw_artist)
+                    related_profile = node.get("profile") or {}
+                    if not isinstance(related_profile, dict) or not str(
+                        related_profile.get("name") or node.get("name") or ""
+                    ).strip():
+                        continue
+                    entry = self._sp_artist_item_from_raw(node)
+                    if entry is not None and entry["id"] not in seen_artist_ids:
+                        seen_artist_ids.add(entry["id"])
+                        related_artists.append(entry)
             return {
                 "artist": artist_dict,
                 "top_tracks": top_tracks,
                 "albums": albums,
+                "related_artists": related_artists,
             }
         except RateLimitError:
             raise

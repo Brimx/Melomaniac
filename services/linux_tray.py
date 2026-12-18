@@ -1,0 +1,102 @@
+"""Bandeja nativa de Linux mediante StatusNotifierItem y DBusMenu."""
+import asyncio
+
+from dbus_next import Message, MessageType, Variant
+from dbus_next.aio import MessageBus
+from dbus_next.constants import PropertyAccess
+from dbus_next.service import ServiceInterface, dbus_property, method, signal
+
+_READ = PropertyAccess.READ
+_WATCHER = "org.kde.StatusNotifierWatcher"
+_MENU = "/Menu"
+
+
+class Item(ServiceInterface):
+    def __init__(self, tray):
+        super().__init__("org.kde.StatusNotifierItem")
+        self.tray = tray
+
+    @dbus_property(access=_READ)
+    def Category(self) -> "s":
+        return "ApplicationStatus"
+
+    @dbus_property(access=_READ)
+    def Id(self) -> "s":
+        return "melomaniac"
+
+    @dbus_property(access=_READ)
+    def Title(self) -> "s":
+        return "Melomaniac"
+
+    @dbus_property(access=_READ)
+    def Status(self) -> "s":
+        return "Active"
+
+    @dbus_property(access=_READ)
+    def Menu(self) -> "o":
+        return _MENU
+
+    @dbus_property(access=_READ)
+    def IconName(self) -> "s":
+        return str(self.tray.icon_path)
+
+    @method()
+    def Activate(self, x: "i", y: "i"):
+        self.tray.select("open")
+
+
+class Menu(ServiceInterface):
+    def __init__(self, tray):
+        super().__init__("com.canonical.dbusmenu")
+        self.tray = tray
+        self.revision = 1
+        self.ids = ("root", "open", "downloads", "sync", "pause", "quit")
+
+    @dbus_property(access=_READ)
+    def Version(self) -> "u":
+        return 3
+
+    @signal()
+    def LayoutUpdated(self, revision, parent) -> "ui":
+        return [revision, parent]
+
+    def refresh(self):
+        self.revision += 1
+        self.LayoutUpdated(self.revision, 0)
+
+    @method()
+    def GetLayout(self, parent: "i", depth: "i", properties: "as") -> "u(ia{sv}av)":
+        children = [Variant("(ia{sv}av)", [self.ids.index(action), {"label": Variant("s", label)}, []])
+                    for action, label in self.tray.actions()]
+        return [self.revision, [parent, {"children-display": Variant("s", "submenu")}, children]]
+
+    @method()
+    def AboutToShow(self, item: "i") -> "b":
+        return False
+
+    @method()
+    def Event(self, item: "i", event: "s", data: "v", timestamp: "u"):
+        if event == "clicked" and 0 < item < len(self.ids):
+            self.tray.select(self.ids[item])
+
+
+async def run(tray):
+    loop = asyncio.get_running_loop()
+    stopped = asyncio.Event()
+    bus = await MessageBus().connect()
+    try:
+        menu = Menu(tray)
+        tray.stop = lambda: loop.call_soon_threadsafe(stopped.set)
+        tray.refresh = lambda: loop.call_soon_threadsafe(menu.refresh)
+        bus.export("/StatusNotifierItem", Item(tray))
+        bus.export(_MENU, menu)
+        response = await bus.call(Message(
+            destination=_WATCHER, path="/StatusNotifierWatcher", interface=_WATCHER,
+            member="RegisterStatusNotifierItem", signature="s", body=[bus.unique_name],
+        ))
+        if response.message_type == MessageType.ERROR:
+            raise RuntimeError("StatusNotifierWatcher unavailable")
+        tray.ready()
+        await stopped.wait()
+    finally:
+        bus.disconnect()

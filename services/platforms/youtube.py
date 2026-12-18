@@ -577,21 +577,25 @@ class YouTubeClient:
                 if entry is not None:
                     out.append(entry)
             elif kind == "artists":
-                artist_id = str(item.get("browseId") or "").strip()
-                if not artist_id:
-                    continue
-                name = str(item.get("artist") or item.get("title") or item.get("name") or "Unknown").strip()
-                channel_id = artist_id[4:] if artist_id.startswith("MPLA") else artist_id
-                subtitle = str(item.get("subscribers") or "").strip()
-                out.append(catalog_artist_item(
-                    artist_id=artist_id,
-                    name=name,
-                    img_url=self._ytm_cover_best(item.get("thumbnails") or []),
-                    external_url=f"https://music.youtube.com/channel/{channel_id}",
-                    platform="YouTube Music",
-                    subtitle=subtitle,
-                ))
+                entry = self._yt_artist_item_from_raw(item)
+                if entry is not None:
+                    out.append(entry)
         return out[:capped]
+
+    def _yt_artist_item_from_raw(self, item: dict) -> Optional[dict]:
+        artist_id = str(item.get("browseId") or "").strip()
+        if not artist_id:
+            return None
+        name = str(item.get("artist") or item.get("title") or item.get("name") or "Unknown").strip()
+        channel_id = artist_id.removeprefix("MPLA")
+        return catalog_artist_item(
+            artist_id=artist_id,
+            name=name,
+            img_url=self._ytm_cover_best(item.get("thumbnails") or []),
+            external_url=f"https://music.youtube.com/channel/{channel_id}",
+            platform="YouTube Music",
+            subtitle=str(item.get("subscribers") or "").strip(),
+        )
 
     def _yt_fetch_album_sync(self, album_id: str) -> tuple[PlaylistMeta, list[Track]]:
         if not HAS_YTMUSIC:
@@ -679,6 +683,20 @@ class YouTubeClient:
                     seen_album_ids.add(entry["id"])
                     albums.append(entry)
 
+        related_artists: list[dict] = []
+        related = art.get("related") or {}
+        seen_artist_ids = {channel_id, artist_id.removeprefix("MPLA")}
+        if isinstance(related, dict):
+            for raw_artist in related.get("results") or []:
+                if not isinstance(raw_artist, dict):
+                    continue
+                entry = self._yt_artist_item_from_raw(raw_artist)
+                if entry is not None:
+                    related_id = entry["id"].removeprefix("MPLA")
+                    if related_id and related_id not in seen_artist_ids:
+                        seen_artist_ids.add(related_id)
+                        related_artists.append(entry)
+
         return {
             "artist": {
                 **catalog_artist_item(
@@ -693,6 +711,7 @@ class YouTubeClient:
             },
             "top_tracks": top_tracks,
             "albums": albums,
+            "related_artists": related_artists,
         }
 
     async def _yt_hunter_async(self, ct, ca, orig_name, orig_artist, local_duration_s) -> SearchResult:

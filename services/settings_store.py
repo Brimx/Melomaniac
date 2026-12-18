@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
+from core.flow import DEFAULT_FLOW_MIX, FLOW_MIXES
 from core.i18n import SUPPORTED_LANGUAGES, normalize_language
 from services.authentication import CONFIG_DIR, SETTINGS_JSON, ensure_config_dir
 
@@ -59,6 +60,7 @@ _KEY_PREFERRED_BROWSERS = "preferred_browsers"
 _KEY_FADE_SECONDS = "fade_seconds"
 _KEY_RESUME_ON_OPEN = "resume_on_open"
 _KEY_SMART_SHUFFLE = "smart_shuffle"
+_KEY_FLOW_MIX = "flow_mix"
 _KEY_LISTENING = "record_listening"
 _KEY_STREAM_WITHOUT_DOWNLOAD = "stream_without_download"
 _KEY_LAST_PLAYBACK = "last_playback"
@@ -345,6 +347,14 @@ def get_smart_shuffle() -> bool:
 def set_smart_shuffle(enabled: bool) -> None:
     """Persiste la preferencia de aleatorio inteligente."""
     _set_bool(_KEY_SMART_SHUFFLE, enabled)
+
+
+def get_flow_mix() -> str:
+    return _get_choice(_KEY_FLOW_MIX, DEFAULT_FLOW_MIX, FLOW_MIXES)
+
+
+def set_flow_mix(mix: str) -> None:
+    _set_choice(_KEY_FLOW_MIX, mix, DEFAULT_FLOW_MIX, FLOW_MIXES)
 
 
 def get_stream_without_download() -> bool:
@@ -833,6 +843,17 @@ def get_library_sort_order() -> str:
 def set_library_sort_order(order: str) -> None:
     """Persiste el orden por defecto de estantes en Biblioteca."""
     _set_choice(_KEY_LIBRARY_SORT_ORDER, order, "recent", _VALID_LIBRARY_SORT_ORDERS)
+
+
+_KEY_CLOSE_TO_TRAY = "close_to_tray"
+
+
+def get_close_to_tray() -> bool:
+    return _get_bool(_KEY_CLOSE_TO_TRAY, False)
+
+
+def set_close_to_tray(enabled: bool) -> None:
+    _set_bool(_KEY_CLOSE_TO_TRAY, enabled)
 
 
 def get_check_updates_on_start() -> bool:

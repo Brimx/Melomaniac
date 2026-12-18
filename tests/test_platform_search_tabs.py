@@ -215,6 +215,19 @@ class YouTubeSearchAndOverviewTest(unittest.TestCase):
                     }
                 ]
             },
+            "related": {
+                "results": [
+                    None,
+                    {"title": "Unlinked"},
+                    {"browseId": "MPLAUC_queen", "title": "Queen"},
+                    {
+                        "browseId": "UC_bowie",
+                        "title": "David Bowie",
+                        "thumbnails": [{"url": "https://img/bowie.jpg", "width": 120}],
+                    },
+                    {"browseId": "MPLAUC_bowie", "title": "David Bowie"},
+                ],
+            },
             "singles": {
                 "results": [
                     {
@@ -250,6 +263,12 @@ class YouTubeSearchAndOverviewTest(unittest.TestCase):
         self.assertEqual(overview["artist"]["name"], "Queen")
         self.assertEqual(len(overview["top_tracks"]), 1)
         self.assertEqual([a["id"] for a in overview["albums"]], ["MPREb_1", "MPREb_2"])
+        related, = overview["related_artists"]
+        self.assertEqual(related["id"], "UC_bowie")
+        self.assertEqual(related["name"], "David Bowie")
+        self.assertEqual(related["img_url"], "https://img/bowie.jpg")
+        self.assertEqual(related["external_url"], "https://music.youtube.com/channel/UC_bowie")
+
 
     def test_youtube_add_tracks_to_playlist_batch(self) -> None:
         svc = _make_service()
@@ -524,6 +543,35 @@ class AppleSearchAndOverviewTest(unittest.TestCase):
 
 
 class SpotifySearchAndOverviewTest(unittest.TestCase):
+    def test_fetch_related_artists_from_overview(self) -> None:
+        svc = _make_service()
+        related = {
+            "uri": "spotify:artist:art2", "profile": {"name": "Artista afín"},
+            "visuals": {"avatarImage": {"sources": [{"url": "https://sp/art2.jpg", "width": 160}]}},
+            "stats": {"monthlyListeners": 123456},
+        }
+        union = {
+            "uri": "spotify:artist:art1", "profile": {"name": "Artista"},
+            "relatedContent": {"relatedArtists": {"items": [
+                {"data": related}, {"item": {"data": related}},
+                {"id": "art1", "name": "Artista"}, {"id": "nameless"}, None,
+            ]}},
+        }
+        svc._spotify._sp_cfg = mock.Mock()
+        svc._spotify._sp_artist = mock.Mock()
+        svc._spotify._sp_artist.get_artist.return_value = {"data": {"artistUnion": union}}
+        overview = asyncio.run(svc.fetch_artist_overview("Spotify", "spotify:artist:art1"))
+        svc._spotify._sp_artist.get_artist.assert_called_once_with("art1")
+        row, = overview["related_artists"]
+        self.assertEqual(row["id"], "art2")
+        self.assertEqual(row["name"], "Artista afín")
+        self.assertEqual(row["img_url"], "https://sp/art2.jpg")
+        self.assertEqual(row["platform"], "Spotify")
+        self.assertEqual(row["subtitle"], "Artista")
+        union.pop("relatedContent")
+        overview = asyncio.run(svc.fetch_artist_overview("Spotify", "spotify:artist:art1"))
+        self.assertEqual(overview["related_artists"], [])
+
     def test_search_catalog_songs_albums_and_artists(self) -> None:
         svc = _make_service()
         fake_song = mock.MagicMock()

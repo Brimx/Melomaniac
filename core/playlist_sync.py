@@ -193,6 +193,7 @@ class PlaylistSync:
         self.remote = remote
         self.downloads = downloads
         self.schedule_changed = asyncio.Event()
+        self.active_runs: set[asyncio.Future] = set()
 
     async def _snapshot(self, ref: PlaylistRef) -> PlaylistSnapshot:
         first = await self.source.snapshot(ref)
@@ -212,18 +213,32 @@ class PlaylistSync:
     async def capture_baseline(self, ref: PlaylistRef) -> list[SyncItem]:
         return occurrences(await self._snapshot(ref))
 
-    async def run_due(self, *, dry_run: bool = False, while_open: bool = False) -> list[SyncResult]:
+    async def scheduled_links(self, *, while_open: bool = False, force: bool = False) -> list[SyncLink]:
         links = await asyncio.to_thread(self.store.links)
         now = time.time()
+        return [link for link in links if link.enabled and (force or link.next_due <= now)
+                and (not while_open or link.while_open)]
+
+    async def run_due(self, *, dry_run: bool = False, while_open: bool = False,
+                      force: bool = False) -> list[SyncResult]:
+        links = await self.scheduled_links(while_open=while_open, force=force)
         observations: dict[PlaylistRef, PlaylistSnapshot] = {}
         results = []
         for link in links:
-            if link.enabled and link.next_due <= now and (not while_open or link.while_open):
-                results.append(await self.run_once(link.link_id, dry_run=dry_run, _observations=observations))
+            results.append(await self.run_once(link.link_id, dry_run=dry_run, _observations=observations))
         return results
 
     async def run_once(self, link_id: str, *, dry_run: bool = False,
                        _observations: dict[PlaylistRef, PlaylistSnapshot] | None = None) -> SyncResult:
+        finished = asyncio.get_running_loop().create_future()
+        self.active_runs.add(finished)
+        try:
+            return await self._run_once(link_id, dry_run, _observations)
+        finally:
+            self.active_runs.discard(finished)
+            finished.set_result(None)
+
+    async def _run_once(self, link_id, dry_run, _observations):
         started = time.time()
         link = None
         result = SyncResult(SyncStatus.DEFERRED, link_id, {}, reason="sync_busy")

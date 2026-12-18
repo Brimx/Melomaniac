@@ -11,7 +11,7 @@ from pathlib import Path
 import tempfile
 from threading import RLock
 
-from core.flow import FlowCatalog, FlowFeedback, FlowRecommendation, FlowResult
+from core.flow import DEFAULT_FLOW_MIX, FlowCatalog, FlowFeedback, FlowRecommendation, FlowResult
 from core.models import Track
 from core.music_identity import recording_ref
 from engine.flow import AcousticFeatures, artist_key
@@ -111,13 +111,15 @@ class FlowService:
             recording_aliases=recording_aliases,
         )
 
-    def build(self, candidates: Iterable[Track], *, limit: int = 25, **inputs) -> FlowResult:
-        return self.catalog(candidates, **inputs).build(limit)
+    def build(
+        self, candidates: Iterable[Track], *, limit: int = 25, mix: str = DEFAULT_FLOW_MIX, **inputs,
+    ) -> FlowResult:
+        return self.catalog(candidates, **inputs).build(limit, mix=mix)
 
     def station(
-        self, mode: str, candidates: Iterable[Track], *, limit: int = 25, **inputs,
+        self, mode: str, candidates: Iterable[Track], *, limit: int = 25, mix: str = DEFAULT_FLOW_MIX, **inputs,
     ) -> tuple[FlowRecommendation, ...]:
-        return self.catalog(candidates, **inputs).station(mode, limit)
+        return self.catalog(candidates, **inputs).station(mode, limit, mix=mix)
 
     def artist_station(
         self, artist: str, candidates: Iterable[Track], *, limit: int = 25, artist_ref: str = "", **inputs,

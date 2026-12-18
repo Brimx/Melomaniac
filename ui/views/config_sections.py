@@ -581,6 +581,19 @@ def build_descargas_section(view: Any) -> list[ft.Control]:
         ],
     )
 
+    from ui.mobile import is_android, is_mobile_preview
+
+    tray_rows = []
+    if not is_android(getattr(view, "_page_ref", None)) and not is_mobile_preview():
+        tray_rows.append(cfg_row(
+            t("config.downloads.queue.tray_label"),
+            t("config.downloads.queue.tray_desc"),
+            app_switch(
+                value=settings_store.get_close_to_tray(),
+                on_change=lambda e: view._persist_bool(settings_store.set_close_to_tray, e.control.value),
+            ),
+        ))
+
     cola_card = cfg_card(
         t("config.downloads.queue.card_title"),
         "",
@@ -595,6 +608,7 @@ def build_descargas_section(view: Any) -> list[ft.Control]:
                     ),
                 ),
             ),
+            *tray_rows,
         ],
     )
     return [archivo_card, destino_card, cola_card]

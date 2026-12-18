@@ -267,11 +267,12 @@ class TestHeadless(unittest.IsolatedAsyncioTestCase):
     async def test_only_due_platforms_are_initialized(self):
         link = SyncLink(PlaylistRef("Spotify", "a", "acc"), PlaylistRef("Spotify", "b", "acc"))
         runner = SimpleNamespace(store=SimpleNamespace(links=lambda: [link]),
+                                 scheduled_links=AsyncMock(return_value=[link]),
                                  run_due=AsyncMock(return_value=[]))
         api = SimpleNamespace(init_spotify=AsyncMock())
         await run_scheduled(runner, api, dry_run=True, initialize=True)
         api.init_spotify.assert_awaited_once()
-        runner.run_due.assert_awaited_once_with(dry_run=True)
+        runner.run_due.assert_awaited_once_with(dry_run=True, while_open=False, force=False)
         self.assertEqual(max(EXIT.values()), 40)
 
     def test_cli_no_jobs_does_not_start_flet(self):

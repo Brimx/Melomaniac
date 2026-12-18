@@ -31,6 +31,8 @@ class FlowViewTest(IsolatedAsyncioTestCase):
         self.album = Mock()
         self.listening = Mock()
         self.statistics = Mock()
+        self.enterContext(patch("ui.views.flow_view.settings_store.get_flow_mix", return_value="balanced"))
+        self.save_mix = self.enterContext(patch("ui.views.flow_view.settings_store.set_flow_mix"))
         self.view = FlowView(
             self.page, SimpleNamespace(insights=SimpleNamespace(catalog=self.load, flow=flow)),
             player_bar=self.player, on_artist=self.artist, on_album=self.album,
@@ -79,6 +81,27 @@ class FlowViewTest(IsolatedAsyncioTestCase):
         self.view._artist_station(self.first.artist)
         await self.finish_task()
         self.assertFalse(self.player.play_tracks.call_args.kwargs["autoplay"])
+
+    async def test_flow_mix_slider_and_labels_update_recommendations_without_playing(self):
+        self.page.width = 390
+        self.view.refresh()
+        await self.finish_task()
+        slider = self.view._mix_slider
+        self.assertEqual((slider.min, slider.max, slider.divisions, slider.value), (0, 2, 2, 1))
+        slider.value = 2
+        await slider.on_change(SimpleNamespace(control=slider))
+        await self.finish_task()
+        self.save_mix.assert_called_once_with("exploratory")
+        self.assertIs(self.view._current().track, self.second)
+        familiar = self.view._mix_labels[0]
+        await familiar.content.on_click(SimpleNamespace(control=familiar.content))
+        await self.finish_task()
+        self.save_mix.assert_called_with("familiar")
+        self.assertEqual(slider.value, 0)
+        self.assertTrue(familiar.selected)
+        self.assertIs(self.view._current().track, self.first)
+        self.load.assert_called_once()
+        self.player.play_tracks.assert_not_called()
 
     async def test_hidden_recommendation_is_removed_and_undo_restores_it(self):
         self.view.refresh()

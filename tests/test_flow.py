@@ -13,6 +13,7 @@ from core.listening import EndReason, ExternalListen, ListenEvent
 from core.models import Track
 from core.music_identity import recording_ref, source_ref
 from engine.flow import AcousticFeatures, listening_weight, shuffle_indices
+from services import settings_store
 from services.flow import FlowService
 
 NOW = datetime(2026, 12, 17, 12, tzinfo=timezone.utc)
@@ -62,6 +63,36 @@ class TestFlow(TestCase):
         self.assertEqual(flow, self.service.build(reversed(candidates), favorites=[seed], now=NOW))
         empty = self.service.station("discovery", [copy], favorites=[seed], now=NOW)
         self.assertEqual(empty, ())
+
+    def test_flow_mix_changes_station_composition_and_keeps_discovery_new(self):
+        known = [track(f"known{i}") for i in range(6)]
+        familiar = [track(f"familiar{i}") for i in range(6)]
+        exploratory = [track(f"new{i}", f"Otro {i}", album="Otro") for i in range(6)]
+        catalog = self.service.catalog([*familiar, *exploratory], favorites=known, now=NOW)
+        buckets = {item.id: index for index, bucket in enumerate((known, familiar, exploratory)) for item in bucket}
+        for mix, expected in (
+            ("familiar", (3, 2, 1)), ("balanced", (2, 2, 2)), ("exploratory", (1, 1, 4)),
+        ):
+            with self.subTest(mix=mix):
+                personal = catalog.station("personal", 6, mix=mix)
+                counts = Counter(buckets[item.track.id] for item in personal)
+                self.assertEqual(tuple(counts[i] for i in range(3)), expected)
+                discovery = catalog.station("discovery", 6, mix=mix)
+                self.assertEqual(discovery, catalog.build(6, mix=mix).songs)
+                self.assertTrue(all(buckets[item.track.id] != 0 for item in discovery))
+                self.assertEqual(len(catalog.station("discovery", 25, mix=mix)), 12)
+        self.assertIn(catalog.build(1, mix="familiar").songs[0].track, familiar)
+        self.assertIn(catalog.build(1, mix="exploratory").songs[0].track, exploratory)
+
+    def test_flow_mix_preference_round_trips(self):
+        path = self.service.feedback_path.with_name("settings.json")
+        with mock.patch.multiple(settings_store, SETTINGS_JSON=path, _CACHE=None, _LISTENERS=[]):
+            self.assertEqual(settings_store.get_flow_mix(), "balanced")
+            settings_store.set_flow_mix("exploratory")
+            settings_store._CACHE = None
+            self.assertEqual(settings_store.get_flow_mix(), "exploratory")
+            settings_store.set_flow_mix("invalid")
+            self.assertEqual(settings_store.get_flow_mix(), "balanced")
 
     def test_feedback_persists_and_can_be_reversed(self):
         seed, candidate = track("favorito"), track("nuevo")

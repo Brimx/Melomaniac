@@ -147,13 +147,64 @@ class SyncViewTest(unittest.IsolatedAsyncioTestCase):
         self.runner.store.add.assert_not_called()
         self.runner.downloads.download.assert_not_awaited()
 
-    async def test_form_builds_with_preselected_source_on_compact_page(self):
-        self.page.width = 360
-        with patch("ui.dialogs.sync_link.show_dialog") as show, patch(
-            "ui.dialogs.sync_link._download_settings", return_value=([], str(Path.cwd()), "m4a")
-        ):
-            await open_link_dialog(self.page, self.runner, self.library, self.view.refresh, self.source)
-        self.assertIs(show.call_args.args[0], self.page)
+    async def test_playlist_picker_filters_by_provider_and_excludes_invalid_destinations(self):
+        long_name = "Playlist de destino con un nombre largo para comprobar el ajuste en pantallas pequeñas"
+        alternate = PlaylistSummary("Spotify", "alternate", long_name)
+        collection = PlaylistSummary("Spotify", "collection:tracks", "Favoritas")
+        self.library.get_playlists.side_effect = lambda p: {
+            "Spotify": [self.source, alternate, collection], "YouTube Music": [self.destination],
+        }.get(p, [])
+
+        for width in (320, 900):
+            with self.subTest(width=width):
+                self.page.width = width
+                with (patch("ui.dialogs.sync_link.show_dialog") as show,
+                      patch("ui.dialogs.sync_link.close_dialog"),
+                      patch("ui.dialogs.sync_link._download_settings", return_value=([], str(Path.cwd()), "m4a"))):
+                    await open_link_dialog(self.page, self.runner, self.library, self.view.refresh, self.source)
+                    dialog = show.call_args.args[1]
+                    source_provider, choose_source, source_name, mode, remote, local = dialog.content.content.controls[:6]
+                    save = dialog.actions[-1]
+                    self.assertEqual(source_provider.value, "Spotify")
+                    self.assertEqual(source_name.value, self.source.name)
+                    self.assertTrue(save.disabled)
+
+                    choose_source.on_click(None)
+                    source_picker = show.call_args.args[1]
+                    self.assertEqual(
+                        [row.content.value for row in source_picker.content.content.controls[-1].controls],
+                        [self.source.name, long_name, collection.name],
+                    )
+                    target_provider, choose_target, target_name = remote.controls
+                    target_provider.value = "Spotify"
+                    target_provider.on_select(None)
+                    choose_target.on_click(None)
+                    self.assertIs(show.call_args.args[0], self.page)
+                    picker = show.call_args.args[1]
+                    if width == 320:
+                        self.assertLess(picker.content.width, width)
+                    search, results = picker.content.content.controls
+                    self.assertGreater(results.height, 0)
+                    self.assertEqual([row.content.value for row in results.controls], [long_name])
+                    search.value = "xyz"
+                    search.on_change(None)
+                    self.assertIsNone(getattr(results.controls[0], "on_click", None))
+                    search.value = "NOMBRE LARGO"
+                    search.on_change(None)
+                    self.assertEqual(results.controls[0].content.value, long_name)
+                    results.controls[0].on_click(None)
+                    self.assertEqual(target_name.value, long_name)
+                    self.assertFalse(save.disabled)
+
+                    target_provider.value = "YouTube Music"
+                    target_provider.on_select(None)
+                    self.assertFalse(target_name.visible)
+                    self.assertTrue(save.disabled)
+                    mode.value = "local"
+                    mode.on_select(None)
+                    self.assertTrue(local.visible)
+                    self.assertFalse(remote.visible)
+                    self.assertFalse(save.disabled)
         self.runner.store.add.assert_not_called()
 
     async def test_review_search_filters_out_other_platforms_and_invalid_ids(self):
