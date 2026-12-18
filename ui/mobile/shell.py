@@ -334,7 +334,7 @@ class MobileShell(ft.SafeArea):
             clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
             alignment=ft.Alignment.CENTER,
             ink=True,
-            tooltip="Perfil local",
+            tooltip=t("nav.local_profile"),
             on_click=self._on_config_tap,
         )
         self.refresh_profile_avatar()

@@ -80,14 +80,14 @@ _HOUSE_GLYPH = getattr(PIcons, "HOUSE", "\ue2c2")
 MODULES = {
     HOME_MODULE_IDX: ("nav.home", _HOUSE_GLYPH),
     SEARCH_MODULE_IDX: ("nav.search", PIcons.MAGNIFYING_GLASS),
+    0: ("nav.manage", PIcons.ARROWS_LEFT_RIGHT),
     1: ("nav.library", PIcons.BOOKS),
     FLOW_MODULE_IDX: ("nav.flow", PIcons.WAVEFORM),
-    LISTENING_MODULE_IDX: ("nav.listening", PIcons.HEADPHONES),
-    STATISTICS_MODULE_IDX: ("nav.statistics", PIcons.EQUALIZER),
-    0: ("nav.manage", PIcons.ARROWS_LEFT_RIGHT),
+    LISTENING_MODULE_IDX: ("nav.listening", PIcons.CLOCK_COUNTER_CLOCKWISE),
+    STATISTICS_MODULE_IDX: ("nav.statistics", PIcons.CHART_BAR),
     2: ("nav.downloads", PIcons.DOWNLOAD_SIMPLE),
     SYNC_MODULE_IDX: ("nav.following", PIcons.ARROWS_CLOCKWISE),
-    ACTIVITY_MODULE_IDX: ("nav.activity", PIcons.CLOCK),
+    ACTIVITY_MODULE_IDX: ("nav.activity", PIcons.LIST_BULLETS),
     3: ("nav.config", PIcons.GEAR),
 }
 
@@ -562,7 +562,7 @@ def build_nav_rail(ui) -> None:
         _rail_item(v_idx, mod_idx, lbl, ico, sel)
         for v_idx, (mod_idx, lbl, ico, sel) in enumerate(ui._rail_dests[:-1])
     ]
-    rail_items.insert(tuple(MODULES).index(0), ft.Divider(height=SPACE_3, color=BORDER_MUTED))
+    rail_items.insert(tuple(MODULES).index(2), ft.Divider(height=SPACE_3, color=BORDER_MUTED))
     config_item = _rail_item(len(ui._rail_dests) - 1, *ui._rail_dests[-1])
 
     def _refresh_rail_selection() -> None:

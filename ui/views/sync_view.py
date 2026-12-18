@@ -62,7 +62,7 @@ class SyncView(ft.Container):
             app_text(t("sync.subtitle"), color=TEXT_MUTED),
             self._actions([
                 self._add,
-                self._button("sync.activity", PIcons.CLOCK, lambda _: on_activity()),
+                self._button("sync.activity", PIcons.LIST_BULLETS, lambda _: on_activity()),
                 self._button("sync.downloads", PIcons.FOLDER, lambda _: on_downloads()),
             ]),
             self._operation,

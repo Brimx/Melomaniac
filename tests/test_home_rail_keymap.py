@@ -177,7 +177,8 @@ class TestCollapsibleNavRail(unittest.TestCase):
         self.assertEqual(len(ui._rail_dests), 11)
         self.assertEqual(len(ui._rail_item_refs), 11)
         self.assertEqual(ui._rail_dests[0][0], HOME_MODULE_IDX)
-        self.assertEqual(ui._rail_dests[1][0], SEARCH_MODULE_IDX)
+        self.assertEqual([item[0] for item in ui._rail_dests[:5]],
+                         [HOME_MODULE_IDX, SEARCH_MODULE_IDX, 0, 1, 6])
         self.assertEqual(ui._rail_dests[-1][0], 3)
         self.assertFalse(ui._rail_collapsed)
         self.assertEqual(ui._nav_rail.width, RAIL_W_EXPANDED)

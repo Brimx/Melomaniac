@@ -121,7 +121,7 @@ def _step_library(view: "OnboardingView") -> list[ft.Control]:
 def _step_flow(view: "OnboardingView") -> list[ft.Control]:
     return [
         _feature(PIcons.WAVEFORM, t("setup.onboarding.flow.discover"), t("setup.onboarding.flow.discover_desc")),
-        _feature(PIcons.HEADPHONES, t("setup.onboarding.flow.listening"), t("setup.onboarding.flow.listening_desc")),
+        _feature(PIcons.CLOCK_COUNTER_CLOCKWISE, t("setup.onboarding.flow.listening"), t("setup.onboarding.flow.listening_desc")),
         _feature(PIcons.ARROWS_CLOCKWISE, t("setup.onboarding.flow.follow"), t("setup.onboarding.flow.follow_desc")),
     ]
 

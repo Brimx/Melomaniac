@@ -386,8 +386,8 @@ class FlowView(ft.Container):
         else:
             rows.append(_text(t("flow.profile.no_signal"), muted=True))
         actions = [
-            _ghost_btn(t("flow.history"), PIcons.CLOCK, lambda _: self._on_listening()),
-            _ghost_btn(t("flow.statistics"), PIcons.EQUALIZER, lambda _: self._on_statistics()),
+            _ghost_btn(t("flow.history"), PIcons.CLOCK_COUNTER_CLOCKWISE, lambda _: self._on_listening()),
+            _ghost_btn(t("flow.statistics"), PIcons.CHART_BAR, lambda _: self._on_statistics()),
         ]
         rows.append(_actions(*actions))
         return ft.Column(rows, spacing=T.SPACE_2)

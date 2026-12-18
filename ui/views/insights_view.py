@@ -19,8 +19,8 @@ from ui.theme.icons import PIcons, app_icon, app_icon_button
 
 _PAGE_SIZE = 20
 _RANK_SIZE = 5
-_MODE_ICONS = {"activity": PIcons.LIST_BULLETS, "listening": PIcons.HEADPHONES,
-               "statistics": PIcons.EQUALIZER}
+_MODE_ICONS = {"activity": PIcons.LIST_BULLETS, "listening": PIcons.CLOCK_COUNTER_CLOCKWISE,
+               "statistics": PIcons.CHART_BAR}
 _OPERATION_ICONS = {"transfer": PIcons.ARROWS_LEFT_RIGHT, "download": PIcons.DOWNLOAD_SIMPLE,
                     "sync": PIcons.ARROWS_CLOCKWISE}
 _STATES = frozenset({"pending", "running", "paused", "prepared", "submitted", "cancelled",
@@ -333,7 +333,7 @@ class InsightsView(ft.Container):
     def _listening_statistics(self, data, period):
         source = _text(t("insights.local_source", period=t(f"insights.period.{period}")), muted=True)
         if not data.attempts:
-            return [source, empty_state(PIcons.HEADPHONES, t("insights.empty.listening_period"))]
+            return [source, empty_state(PIcons.CLOCK_COUNTER_CLOCKWISE, t("insights.empty.listening_period"))]
         return [source, self._metrics(("plays", data.plays), ("attempts", data.attempts),
                                       ("played", _duration(data.played_ms)), ("streak", data.longest_streak),
                                       ("partial", data.partial)),
