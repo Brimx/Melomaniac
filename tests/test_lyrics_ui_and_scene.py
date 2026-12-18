@@ -628,6 +628,8 @@ class TestAmbientExtractionAndNowPlayingScene(unittest.TestCase):
                 self.assertIsInstance(scene, NowPlayingScene)
                 self.assertTrue(scene.is_open)
                 self.assertIn(scene, page.overlay)
+                self.assertIsNone(scene.animate_opacity)
+                self.assertEqual(scene.opacity, 1.0)
 
                 # Con audio en reproducción y foco, el disco debe girar
                 bar._audio_state = mock.MagicMock()

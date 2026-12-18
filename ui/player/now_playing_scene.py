@@ -518,6 +518,9 @@ class NowPlayingScene(ft.Container):
         from ui.mobile import is_compact as _is_compact_scene
 
         _scene_compact = _is_compact_scene(page)
+        # La opacidad animada de toda la ventana requiere un búfer del tamaño
+        # de la superficie. En escritorio conservamos el movimiento del cuerpo.
+        self._fade_scene = _scene_compact
         cover_slot: ft.Control = (
             ft.Container(
                 expand=True,
@@ -1000,7 +1003,7 @@ class NowPlayingScene(ft.Container):
             bgcolor=BG_DEEP,
             opacity=0.0,
             visible=False,
-            animate_opacity=ft.Animation(MOTION_PANEL_MS, ft.AnimationCurve.EASE_IN_OUT),
+            animate_opacity=None,
             content=ft.Stack(
                 expand=True,
                 fit=ft.StackFit.EXPAND,
@@ -1104,10 +1107,10 @@ class NowPlayingScene(ft.Container):
             overlay.append(self)
 
         reduce = self._reduce_motion_setting
-        self.animate_opacity = None if reduce else ft.Animation(MOTION_PANEL_MS, ft.AnimationCurve.EASE_OUT)
+        self.animate_opacity = ft.Animation(MOTION_PANEL_MS, ft.AnimationCurve.EASE_OUT) if self._fade_scene and not reduce else None
         self._set_body_motion(None if reduce else MOTION_PANEL_MS, opening=True)
         self.visible = True
-        self.opacity = 1.0 if reduce else 0.0
+        self.opacity = 0.0 if self.animate_opacity else 1.0
         if reduce:
             self._reset_body_motion()
         else:
@@ -1165,7 +1168,7 @@ class NowPlayingScene(ft.Container):
             self._disc.refresh_spin()
 
     def _set_body_motion(self, duration_ms: int | None, *, opening: bool = True) -> None:
-        """Ajusta offset/scale del cuerpo (el fade único vive en ``self`` para evitar saveLayer anidados)."""
+        """Anima posición y escala sin añadir otra capa de opacidad."""
         self._body.animate_opacity = None
         if duration_ms is None:
             self._body.animate_offset = None
@@ -1194,11 +1197,9 @@ class NowPlayingScene(ft.Container):
             sync_bar(refresh_progress=True)
 
         reduce = bool(_read_setting("get_reduce_motion", "reduce_motion", False))
-        self.animate_opacity = None if reduce else ft.Animation(
-            MOTION_EXIT_MS, ft.AnimationCurve.EASE_IN_OUT
-        )
+        self.animate_opacity = ft.Animation(MOTION_EXIT_MS, ft.AnimationCurve.EASE_IN_OUT) if self._fade_scene and not reduce else None
         self._set_body_motion(None if reduce else MOTION_EXIT_MS, opening=False)
-        self.opacity = 0.0
+        self.opacity = 0.0 if self.animate_opacity else 1.0
         if not reduce:
             self._body.offset = ft.Offset(0, 0.03)
             self._body.scale = ft.Scale(scale_x=0.97, scale_y=0.97)
