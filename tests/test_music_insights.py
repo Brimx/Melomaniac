@@ -161,7 +161,7 @@ class TestRecorder(unittest.TestCase):
         self.assertNotIn("private.mp3", service.history.path.read_text("utf-8"))
         self.assertEqual(service.listening().plays, 1)
         self.assertEqual(service.activity(), [])
-        with patch.object(favorites_store, "list_favorite_tracks", return_value=[]):
+        with patch.object(favorites_store, "favorite_tracks_for_flow", return_value=[]):
             profile = service.catalog([track]).build().profile
             self.assertIn(recording_ref(track), profile.known_recordings)
 
@@ -204,7 +204,7 @@ class TestRecorder(unittest.TestCase):
         store.import_events(*pair, [row])
         self.assertEqual(service.listening(source=pair).plays, 1)
         self.assertFalse(service.listening_page())
-        with patch.object(favorites_store, "list_favorite_tracks", return_value=[]):
+        with patch.object(favorites_store, "favorite_tracks_for_flow", return_value=[]):
             self.assertFalse(service.catalog([song()], external_source=pair).build().profile.known_recordings)
             store.upsert_source(*pair, allow_stats=False, allow_flow=True)
             self.assertEqual(service.listening(source=pair).attempts, 0)
@@ -243,6 +243,26 @@ class TestHeadless(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await verifier.account_for("Spotify"), account_id_for("Spotify", "b"))
         self.assertEqual(await verifier.account_for("YouTube Music"), account_id_for("YouTube Music", "UCverified"))
         self.assertIsNone(await verifier.account_for("Apple Music"))
+
+    async def test_scheduler_sleeps_until_local_signal_and_cancels_cleanly(self):
+        import asyncio
+        from core.sync_runtime import watch_schedule
+
+        checked = asyncio.Event()
+        runner = SimpleNamespace(store=SimpleNamespace(links=lambda: []),
+                                 schedule_changed=asyncio.Event(),
+                                 run_due=AsyncMock(return_value=[]))
+        runner.run_due.side_effect = lambda **_: checked.set()
+        task = asyncio.create_task(watch_schedule(runner, None))
+        try:
+            await asyncio.sleep(0)
+            runner.schedule_changed.set()
+            await asyncio.wait_for(checked.wait(), timeout=3)
+            runner.run_due.assert_awaited_once_with(while_open=True)
+        finally:
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
 
     async def test_only_due_platforms_are_initialized(self):
         link = SyncLink(PlaylistRef("Spotify", "a", "acc"), PlaylistRef("Spotify", "b", "acc"))

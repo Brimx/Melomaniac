@@ -62,7 +62,7 @@ CREATE TABLE IF NOT EXISTS deleted_ranges (
     FOREIGN KEY (source_id, account_ref) REFERENCES sources(source_id, account_ref)
 );
 """
-_USE_COLUMNS = {"stats": "allow_stats", "flow": "allow_flow"}
+_USE_COLUMNS = {"history": "enabled", "stats": "allow_stats", "flow": "allow_flow"}
 _CURSOR_UNCHECKED = object()
 
 
@@ -132,6 +132,15 @@ class ListeningStore:
         with self._connect() as db:
             return self._source_row(db, opaque_ref(source_id), opaque_ref(account_ref))
 
+    def history_sources(self) -> list[ListeningSource]:
+        with self._connect() as db:
+            return [ListeningSource(source, account, generation, True, bool(stats), bool(flow), cursor)
+                    for source, account, generation, stats, flow, cursor in db.execute(
+                        "SELECT source_id, account_ref, generation, allow_stats, allow_flow, cursor "
+                        "FROM sources s WHERE enabled = 1 AND EXISTS (SELECT 1 FROM external_events e "
+                        "WHERE e.source_id = s.source_id AND e.account_ref = s.account_ref) ORDER BY source_id"
+                    )]
+
     def upsert_source(
         self, source_id: str, account_ref: str, *, allow_stats: bool = False, allow_flow: bool = False,
     ) -> ListeningSource:
@@ -140,18 +149,21 @@ class ListeningStore:
             raise ValueError("La API de Spotify no es una fuente de importación de escucha")
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            row = self._source_row(db, source_id, account_ref)
-            if row and row.enabled and row.allow_stats == allow_stats and row.allow_flow == allow_flow:
-                return row
-            generation = row.generation + 1 if row else 1
-            cursor = row.cursor if row else None
-            db.execute(
-                "INSERT INTO sources VALUES (?, ?, ?, 1, ?, ?, ?) "
-                "ON CONFLICT(source_id, account_ref) DO UPDATE SET generation = excluded.generation, "
-                "enabled = 1, allow_stats = excluded.allow_stats, allow_flow = excluded.allow_flow",
-                (source_id, account_ref, generation, bool(allow_stats), bool(allow_flow), cursor),
-            )
-            return ListeningSource(source_id, account_ref, generation, True, allow_stats, allow_flow, cursor)
+            return self._upsert_source(db, source_id, account_ref, allow_stats, allow_flow)
+
+    def _upsert_source(self, db, source_id, account_ref, allow_stats, allow_flow):
+        row = self._source_row(db, source_id, account_ref)
+        if row and row.enabled and row.allow_stats == allow_stats and row.allow_flow == allow_flow:
+            return row
+        generation = row.generation + 1 if row else 1
+        cursor = row.cursor if row else None
+        db.execute(
+            "INSERT INTO sources VALUES (?, ?, ?, 1, ?, ?, ?) "
+            "ON CONFLICT(source_id, account_ref) DO UPDATE SET generation = excluded.generation, "
+            "enabled = 1, allow_stats = excluded.allow_stats, allow_flow = excluded.allow_flow",
+            (source_id, account_ref, generation, bool(allow_stats), bool(allow_flow), cursor),
+        )
+        return ListeningSource(source_id, account_ref, generation, True, allow_stats, allow_flow, cursor)
 
     def disconnect(self, source_id: str, account_ref: str, *, keep_data: bool = True) -> None:
         """Retira la fuente de Flow. keep_data conserva los eventos y el permiso de estadísticas."""
@@ -175,7 +187,7 @@ class ListeningStore:
     def import_events(
         self, source_id: str, account_ref: str, rows: Iterable[ExternalListen], *, cursor: str | None = None,
         expected_generation: int | None = None, expected_cursor: str | None | object = _CURSOR_UNCHECKED,
-        allow_deleted_range: bool = False,
+        allow_deleted_range: bool = False, manual_stats: bool | None = None,
     ) -> ImportResult:
         key = opaque_ref(source_id), opaque_ref(account_ref)
         if cursor is not None:
@@ -188,6 +200,8 @@ class ListeningStore:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             source = self._source_row(db, *key)
+            if manual_stats is not None and source_id != "spotify_api" and cursor is None:
+                source = self._upsert_source(db, *key, manual_stats, False)
             if not source or not source.enabled or (
                 expected_generation is not None and expected_generation != source.generation
             ) or (expected_cursor is not _CURSOR_UNCHECKED and expected_cursor != source.cursor):
@@ -264,6 +278,7 @@ class ListeningStore:
     def iter_identified(
         self, *, purpose: str = "stats", from_ts: int | datetime | None = None,
         to_ts: int | datetime | None = None, source_id: str | None = None, account_ref: str | None = None,
+        limit: int = -1, offset: int = 0,
     ) -> Iterator[tuple[str, ExternalListen]]:
         column = _USE_COLUMNS.get(purpose)
         if column is None:
@@ -279,6 +294,6 @@ class ListeningStore:
                 params.append(int(utc_datetime(value).timestamp()) if isinstance(value, datetime) else value)
         with self._connect() as db:
             query = ("SELECT e.event_id, e.payload FROM external_events e JOIN sources s USING(source_id, account_ref) "
-                     f"WHERE {' AND '.join(filters)} ORDER BY e.happened_ts DESC, e.event_id")
-            for event_id, payload in db.execute(query, params):
+                     f"WHERE {' AND '.join(filters)} ORDER BY e.happened_ts DESC, e.event_id LIMIT ? OFFSET ?")
+            for event_id, payload in db.execute(query, (*params, limit, offset)):
                 yield event_id, ExternalListen.from_dict(json.loads(payload))

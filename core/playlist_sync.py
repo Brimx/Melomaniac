@@ -21,6 +21,9 @@ if TYPE_CHECKING:
     from core.sync_store import SyncStore
 
 
+SYNC_INTERVALS = {"hour": 3600, "six_hours": 21600, "day": 86400}
+
+
 class SyncStatus(str, Enum):
     COMPLETE = "complete"
     REVIEW = "review"
@@ -67,13 +70,20 @@ class SyncLink:
     source: PlaylistRef
     target: PlaylistRef | DownloadTarget
     include_existing: bool = False
-    interval_seconds: int = 3600
+    interval_seconds: int = SYNC_INTERVALS["hour"]
     link_id: str = ""
     enabled: bool = True
     version: int = 1
     last_checked: float | None = None
     last_success: float | None = None
     next_due: float = 0.0
+    while_open: bool = False
+
+    @property
+    def schedule(self):
+        if self.while_open:
+            return next(key for key, seconds in SYNC_INTERVALS.items() if seconds == self.interval_seconds)
+        return "startup"
 
     def __post_init__(self) -> None:
         if not self.link_id:
@@ -81,6 +91,8 @@ class SyncLink:
         if (
             not opaque_id(self.link_id) or self.version < 1
             or not isinstance(self.interval_seconds, int) or self.interval_seconds < 1
+            or not isinstance(self.while_open, bool)
+            or (self.while_open and self.interval_seconds not in SYNC_INTERVALS.values())
             or self.source == self.target
         ):
             raise ValueError("Vínculo inválido o circular")
@@ -180,6 +192,7 @@ class PlaylistSync:
         self.source = source
         self.remote = remote
         self.downloads = downloads
+        self.schedule_changed = asyncio.Event()
 
     async def _snapshot(self, ref: PlaylistRef) -> PlaylistSnapshot:
         first = await self.source.snapshot(ref)
@@ -196,13 +209,13 @@ class PlaylistSync:
             raise SyncBlocked(SyncStatus.DEFERRED, "unstable_source")
         return second
 
-    async def run_due(self, *, dry_run: bool = False) -> list[SyncResult]:
+    async def run_due(self, *, dry_run: bool = False, while_open: bool = False) -> list[SyncResult]:
         links = await asyncio.to_thread(self.store.links)
         now = time.time()
         observations: dict[PlaylistRef, PlaylistSnapshot] = {}
         results = []
         for link in links:
-            if link.enabled and link.next_due <= now:
+            if link.enabled and link.next_due <= now and (not while_open or link.while_open):
                 results.append(await self.run_once(link.link_id, dry_run=dry_run, _observations=observations))
         return results
 

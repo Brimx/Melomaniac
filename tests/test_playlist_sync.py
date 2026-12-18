@@ -76,6 +76,22 @@ class TestPlaylistSync(unittest.IsolatedAsyncioTestCase):
         self.target = PlaylistRef("YouTube Music", "target", "ytm-acct")
         self.runner = PlaylistSync(self.store, self.adapter, remote=self.adapter)
 
+    async def test_timed_checks_skip_legacy_links_and_respect_deadlines(self):
+        from time import time
+        link = self.store.add(SyncLink(self.source, self.target, while_open=True, interval_seconds=21600))
+        self.assertTrue(self.store.get(link.link_id).while_open)
+        before = time()
+        result, = await self.runner.run_due(while_open=True)
+        self.assertEqual(result.counts, {"baseline": 3})
+        self.assertGreaterEqual(self.store.get(link.link_id).next_due, before + 21600)
+        changed = self.store.set_schedule(link.link_id, "day")
+        self.assertEqual(changed.schedule, "day")
+        self.assertEqual(changed.next_due, changed.last_checked + 86400)
+        self.store.set_enabled(link.link_id, False)
+        self.assertFalse(self.store.set_schedule(link.link_id, "hour").enabled)
+        self.assertEqual(await self.runner.run_due(while_open=True), [])
+        self.assertFalse(self.provider.writes)
+
     async def test_session_replaced_during_verification(self):
         from core.playlist_sync import SyncBlocked
 
@@ -90,6 +106,7 @@ class TestPlaylistSync(unittest.IsolatedAsyncioTestCase):
 
     async def test_baseline_doubtful_and_lost_response(self):
         link = self.store.add(SyncLink(self.source, self.target))
+        self.assertEqual(await self.runner.run_due(while_open=True), [])
         first = await self.runner.run_once(link.link_id)
         self.assertEqual(first.counts, {"baseline": 3})
         self.provider.fail_match.add("d")

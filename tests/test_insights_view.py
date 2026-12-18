@@ -1,12 +1,16 @@
 import asyncio
 import threading
+import tempfile
 import unittest
 from datetime import datetime, timezone
+from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from core.activity import Activity
 from core.statistics import inventory, listening_statistics
+from services.listening_import import personal_export_ref
+from ui.dialogs.listening_import import open_listening_import
 from ui.views.insights_view import InsightsView, _PAGE_SIZE
 
 
@@ -23,6 +27,7 @@ class InsightsViewTest(unittest.IsolatedAsyncioTestCase):
         self.insights.listening_page.return_value = []
         self.insights.library.return_value = inventory([])
         self.insights.listening.return_value = listening_statistics([])
+        self.insights.listening_import_sources.return_value = []
         self.on_listening = Mock()
         self.on_statistics = Mock()
 
@@ -104,7 +109,7 @@ class InsightsViewTest(unittest.IsolatedAsyncioTestCase):
         links = view.content.controls[1].controls
         await links[0].on_click(None)
         self.on_listening.assert_called_once_with()
-        toggle, period = links[1:]
+        toggle, period = links[1:3]
         self.assertFalse(period.visible)
         toggle.content.controls[-1].on_click(None)
         await self.drain()
@@ -118,3 +123,44 @@ class InsightsViewTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((datetime.now().date() - start.date()).days, 6)
         self.insights.library.assert_called_once_with()
         self.insights.activity.assert_not_called()
+
+    async def test_selecting_and_deleting_import_only_queries_that_source(self):
+        source = "spotify_export"
+        self.insights.listening_import_sources.return_value = [source]
+        view = self.view("listening")
+        await self.load(view)
+        selector = view.content.controls[1].controls[-1]
+        selector.value = source
+        await selector.on_select(SimpleNamespace(control=selector))
+        await self.drain()
+        self.insights.listening_page.assert_called_with(source=(source, personal_export_ref(source)),
+                                                           limit=_PAGE_SIZE + 1, offset=0)
+        await view._body.controls[0].controls[0].on_click(None)
+        dialog = self.page.show_dialog.call_args.args[0]
+        self.insights.delete_listening_import.assert_not_called()
+        self.insights.listening_import_sources.return_value = []
+        await dialog.actions[1].on_click(None)
+        await self.drain()
+        self.insights.delete_listening_import.assert_called_once_with(source)
+        self.insights.delete_local_listens.assert_not_called()
+        self.insights.listening_page.assert_called_with(limit=_PAGE_SIZE + 1, offset=0)
+
+    async def test_dialog_keeps_preview_out_of_storage_until_confirmed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / "StreamingHistory.json"
+            file.write_text('[{"endTime":"2026-12-14 12:13","trackName":"Tema","artistName":"Artista"}]',
+                            encoding="utf-8")
+            picker = Mock(pick_files=AsyncMock(return_value=[SimpleNamespace(path=str(file))]))
+            stored = SimpleNamespace(seen=1, added=1)
+            save, imported = Mock(return_value=stored), Mock()
+            open_listening_import(self.page, picker, save, imported)
+            dialog = self.page.show_dialog.call_args.args[0]
+            confirm = dialog.actions[1]
+            self.assertTrue(confirm.disabled)
+            await dialog.content.content.controls[2].on_click(None)
+            save.assert_not_called()
+            self.assertFalse(confirm.disabled)
+            await confirm.on_click(None)
+        preview, = save.call_args.args
+        self.assertEqual(len(preview.events), 1)
+        imported.assert_called_once_with("spotify_export", stored)

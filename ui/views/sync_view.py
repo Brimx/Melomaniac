@@ -1,4 +1,4 @@
-"""Administración de seguimientos persistentes desde la app."""
+"""Administración de sincronizaciones persistentes desde la app."""
 from __future__ import annotations
 
 import asyncio
@@ -15,7 +15,7 @@ from ui.components.widgets import (
     empty_state, notify, safe_update, show_dialog, status_chip,
 )
 from ui.dialogs.recovery_panel import AlternativeSearchPanel
-from ui.dialogs.sync_link import open_link_dialog
+from ui.dialogs.sync_link import open_link_dialog, schedule_picker
 from ui.theme.fonts import FONT_HEADLINE_BOLD
 from ui.theme.icons import PIcons
 from ui.theme.tokens import (
@@ -145,6 +145,7 @@ class SyncView(ft.Container):
                 self._actions(badges),
                 app_text(self._playlist_label(link.source), size=FS_ROW, font_family=FONT_HEADLINE_BOLD),
                 app_text(t("sync.to", target=self._target_label(link.target)), color=TEXT_MUTED),
+                app_text(t(f"sync.schedule.{link.schedule}"), size=FS_META, color=TEXT_MUTED),
                 app_text(t("sync.checked", date=_when(link.last_checked)), size=FS_META, color=TEXT_MUTED),
                 self._actions([
                     self._button("sync.simulate", PIcons.MAGNIFYING_GLASS,
@@ -250,6 +251,14 @@ class SyncView(ft.Container):
                 controls.append(app_text(_reason(last_run.reason)))
             controls.extend(self._counts(last_run))
 
+        schedule = schedule_picker(link.schedule)
+
+        def save_schedule(_):
+            close_dialog(self._page_ref, dlg)
+            self._page_ref.run_task(self._mutate, store.set_schedule, link.link_id, schedule.value)
+
+        controls.extend([schedule, self._button("sync.schedule.save", PIcons.CHECK, save_schedule)])
+
         def toggle(_):
             close_dialog(self._page_ref, dlg)
             self._page_ref.run_task(self._mutate, store.set_enabled, link.link_id, not link.enabled)
@@ -297,6 +306,7 @@ class SyncView(ft.Container):
         except Exception:
             notify(self._page_ref, t("sync.save_error"), error=True)
             return False
+        self._runner.schedule_changed.set()
         self.refresh()
         return True
 

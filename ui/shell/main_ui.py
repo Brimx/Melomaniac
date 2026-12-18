@@ -800,7 +800,7 @@ class PlaylistManagerUI:
 
         def insights(mode):
             return InsightsView(
-                self.page, self.state, mode=mode, player_bar=self.player_bar,
+                self.page, self.state, mode=mode, player_bar=self.player_bar, file_picker=self._file_picker,
                 on_listening=listening, on_statistics=statistics,
             )
 

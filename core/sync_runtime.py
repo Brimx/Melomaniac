@@ -54,6 +54,36 @@ async def run_scheduled(runner: PlaylistSync, api, *, dry_run=False, initialize=
     return await runner.run_due(dry_run=dry_run)
 
 
+async def watch_schedule(runner: PlaylistSync, api, *, on_error=None, on_run=None):
+    """Espera cambios locales o vencimientos, sin sondeo de red en reposo."""
+    wake = runner.schedule_changed
+    startup = True
+    while True:
+        wake.clear()
+        delay = None
+        try:
+            if startup:
+                startup = False
+                results = await run_scheduled(runner, api)
+            else:
+                results = await runner.run_due(while_open=True)
+            if results and on_run:
+                on_run()
+            links = await asyncio.to_thread(runner.store.links)
+            due = [link.next_due for link in links if link.enabled and link.while_open]
+            if due:
+                # Evitar un bucle rápido si otra instancia mantiene el bloqueo.
+                delay = max(30, min(due) - time.time())
+        except Exception as exc:
+            if on_error:
+                on_error(type(exc).__name__)
+            delay = 300
+        try:
+            await asyncio.wait_for(wake.wait(), timeout=delay)
+        except asyncio.TimeoutError:
+            pass
+
+
 async def sync_once(config_dir: Path, *, dry_run=False) -> list[SyncResult]:
     from core.state import AppState
     from services.api_service import MusicApiService
@@ -74,7 +104,7 @@ async def sync_once(config_dir: Path, *, dry_run=False) -> list[SyncResult]:
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description="Ejecutar seguimientos vencidos una sola vez.")
+    parser = argparse.ArgumentParser(description="Ejecutar sincronizaciones vencidas una sola vez.")
     parser.add_argument("--sync-once", action="store_true", required=True)
     parser.add_argument("--dry-run", action="store_true", help="Simular sin publicar cambios")
     args = parser.parse_args(argv)

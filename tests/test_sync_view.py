@@ -69,7 +69,9 @@ class SyncViewTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_remote_registration_requires_both_verified_accounts_and_editable_target(self):
         self.runner.store.add.side_effect = lambda link: link
-        registered = await _register(self.runner, self.source, self.destination, False)
+        registered = await _register(self.runner, self.source, self.destination, False, schedule="six_hours")
+        self.assertTrue(registered.while_open)
+        self.assertEqual(registered.interval_seconds, 21600)
         self.assertEqual((registered.source, registered.target), (self.link.source, self.link.target))
         self.runner.remote.validate.assert_awaited_once_with(self.link.target)
         self.runner.run_once.assert_not_awaited()

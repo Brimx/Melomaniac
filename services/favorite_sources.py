@@ -1,0 +1,155 @@
+"""Lectura de favoritos explícitos sin modificar cuentas en las plataformas."""
+
+from __future__ import annotations
+
+import asyncio
+import csv
+import io
+import json
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+from core.models import Track
+from engine.normalizer import normalize_isrc
+from services.listening_import import account_reference
+from services.platforms._common import GLOBAL_API_SEMAPHORE
+from services.sync_identity import AccountVerifier
+
+SPOTIFY_EXPORT = "spotify-export"
+APPLE_CSV = "apple-csv"
+YOUTUBE_MUSIC = "youtube-music"
+_YOUTUBE_PLATFORM = "YouTube Music"
+_MAX_BYTES = 32 * 1024 * 1024
+_SPOTIFY_URI = re.compile(r"spotify:track:([A-Za-z0-9]{22})")
+_YOUTUBE_ID = re.compile(r"[A-Za-z0-9_-]{11}")
+_FAVORITE_MARKS = {"1", "true", "yes", "sí", "si", "favorite", "favorito", "loved"}
+
+
+@dataclass(frozen=True)
+class FavoriteSourceBatch:
+    source: str
+    account_ref: str
+    tracks: tuple[Track, ...]
+    skipped: int
+    session_marker: object | None = None
+
+
+def _text(value: object) -> str:
+    return value.strip()[:2048] if isinstance(value, str) else ""
+
+
+def _spotify_track(row: object) -> Track | None:
+    if not isinstance(row, dict):
+        return None
+    match = _SPOTIFY_URI.fullmatch(_text(row.get("uri")))
+    title, artist = _text(row.get("track")), _text(row.get("artist"))
+    if not match or not title or not artist:
+        return None
+    return Track(match[1], title, artist, _text(row.get("album")), "", "", "Spotify",
+                 source_url=f"https://open.spotify.com/track/{match[1]}")
+
+
+def _apple_csv(content: str) -> tuple[list[Track], int]:
+    try:
+        dialect = csv.Sniffer().sniff(content.splitlines()[0], delimiters=",;\t")
+        reader = csv.DictReader(io.StringIO(content, newline=""), dialect=dialect, strict=True)
+    except (IndexError, csv.Error) as exc:
+        raise ValueError("CSV inválido") from exc
+    fields = {field.strip().casefold(): field for field in reader.fieldnames or ()}
+    title_field = next((fields[k] for k in ("title", "name", "track name", "título") if k in fields), None)
+    artist_field = fields.get("artist") or fields.get("artista")
+    favorite_field = next((fields[k] for k in ("favorite", "favourite", "favorited", "favorito", "loved") if k in fields), None)
+    if not (title_field and artist_field and favorite_field) or len(fields) != len(reader.fieldnames or ()):
+        raise ValueError("Se requieren columnas únicas de título, artista y favorito")
+
+    tracks = []
+    skipped = 0
+    for row in reader:
+        title, artist = _text(row.get(title_field)), _text(row.get(artist_field))
+        marked = _text(row.get(favorite_field)).casefold()
+        if None in row or not title or not artist or marked not in _FAVORITE_MARKS:
+            skipped += 1
+            continue
+        track_id = _text(row.get(fields.get("apple music id", "")))
+        if not re.fullmatch(r"[0-9]{1,20}", track_id):
+            track_id = ""
+        tracks.append(Track(
+            track_id, title, artist, _text(row.get(fields.get("album", fields.get("álbum", "")))),
+            "", "", "Apple Music", isrc=normalize_isrc(_text(row.get(fields.get("isrc", "")))),
+        ))
+    return tracks, skipped
+
+
+def load_favorite_file(source: str, alias: str, path: str) -> FavoriteSourceBatch:
+    with Path(path).open("rb") as file:
+        payload = file.read(_MAX_BYTES + 1)
+    if len(payload) > _MAX_BYTES:
+        raise ValueError("Tamaño máximo de archivo excedido")
+    content = payload.decode("utf-8-sig")
+    if source == SPOTIFY_EXPORT:
+        data = json.loads(content)
+        rows = data.get("tracks") if isinstance(data, dict) else None
+        if not isinstance(rows, list):
+            raise ValueError("Se requiere YourLibrary.json con una lista de pistas")
+        tracks = [track for row in rows if (track := _spotify_track(row)) is not None]
+        skipped = len(rows) - len(tracks)
+    elif source == APPLE_CSV:
+        tracks, skipped = _apple_csv(content)
+    else:
+        raise ValueError("Fuente de archivo desconocida")
+    return FavoriteSourceBatch(source, account_reference(source, alias), tuple(tracks), skipped)
+
+
+def _youtube_track(row: object) -> Track | None:
+    if (not isinstance(row, dict) or row.get("isAvailable") is False
+            or row.get("likeStatus") not in (None, "LIKE")):
+        return None
+    video_id, title = _text(row.get("videoId")), _text(row.get("title"))
+    artists = row["artists"] if isinstance(row.get("artists"), list) else []
+    names = [_text(a.get("name")) for a in artists if isinstance(a, dict)]
+    artist = ", ".join(filter(None, names))
+    if not _YOUTUBE_ID.fullmatch(video_id) or not title or not artist:
+        return None
+    album, seconds = row.get("album"), row.get("duration_seconds")
+    return Track(
+        video_id, title, artist, _text(album.get("name")) if isinstance(album, dict) else "",
+        _text(row.get("duration")), "", _YOUTUBE_PLATFORM,
+        duration_ms=seconds * 1000 if type(seconds) is int and 0 < seconds <= 86400 else 0,
+        is_explicit=row.get("isExplicit") is True,
+        isrc=normalize_isrc(_text(row.get("isrc"))),
+        source_url=f"https://music.youtube.com/watch?v={video_id}",
+    )
+
+
+async def load_youtube_favorites(service) -> FavoriteSourceBatch:
+    """Vincula la lectura al mismo cliente y canal verificados antes y después."""
+    if service is None:
+        raise PermissionError("Se requiere una sesión verificada")
+    client = service._youtube
+    session, marker = client._ytm, client.library_session
+    verifier = AccountVerifier(service)
+    account = await verifier.account_for(_YOUTUBE_PLATFORM)
+    if not account or session is None or not callable(getattr(session, "get_liked_songs", None)):
+        raise PermissionError("Se requiere una sesión verificada")
+    async with GLOBAL_API_SEMAPHORE:
+        if client._ytm is not session or client.library_session is not marker:
+            raise PermissionError("La sesión de YouTube Music cambió")
+        data = await asyncio.to_thread(session.get_liked_songs, limit=None)
+    if (await verifier.account_for(_YOUTUBE_PLATFORM) != account
+            or client._ytm is not session or client.library_session is not marker):
+        raise PermissionError("La sesión de YouTube Music cambió")
+    rows = data.get("tracks") if isinstance(data, dict) else None
+    if not isinstance(rows, list):
+        raise ValueError("YouTube Music no devolvió una lista de favoritos")
+    expected = data.get("trackCount")
+    if type(expected) is int and expected > len(rows):
+        raise ValueError("YouTube Music devolvió una lista incompleta")
+    tracks = tuple(track for row in rows if (track := _youtube_track(row)) is not None)
+    return FavoriteSourceBatch(YOUTUBE_MUSIC, account, tracks, len(rows) - len(tracks), marker)
+
+
+async def verify_youtube_favorite_account(service, batch: FavoriteSourceBatch) -> None:
+    account = await AccountVerifier(service).account_for(_YOUTUBE_PLATFORM)
+    if account != batch.account_ref or service._youtube.library_session is not batch.session_marker:
+        raise PermissionError("La sesión de YouTube Music cambió")

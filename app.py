@@ -247,7 +247,7 @@ async def main(page: ft.Page) -> None:
         service = MusicApiService(state.cb)
         state.service = service
         from core.insights import MusicInsights
-        from core.sync_runtime import make_runner, run_scheduled
+        from core.sync_runtime import make_runner, watch_schedule
 
         state.insights = MusicInsights(state.job_journal, session_details=service.session_details)
         state.playlist_sync = make_runner(service, state.job_journal)
@@ -259,10 +259,15 @@ async def main(page: ft.Page) -> None:
         sync_task = None
 
         async def _check_follows() -> None:
-            try:
-                await run_scheduled(state.playlist_sync, service)
-            except Exception as exc:
-                state.log(f"[WARN] Seguimientos aplazados ({type(exc).__name__}).")
+            def refresh_sync():
+                panel = getattr(ui, "_panel_sync", None)
+                if panel is not None and panel.visible:
+                    panel.refresh()
+
+            await watch_schedule(
+                state.playlist_sync, service, on_run=refresh_sync,
+                on_error=lambda name: state.log(f"[WARN] sync scheduler ({name})"),
+            )
 
         async def _bg_prune_cover_cache() -> None:
             try:

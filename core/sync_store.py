@@ -125,13 +125,25 @@ class SyncStore:
             yield
 
     def set_enabled(self, link_id: str, enabled: bool) -> SyncLink:
+        return self._reschedule(link_id, enabled=bool(enabled))
+
+    def set_schedule(self, link_id: str, schedule: str) -> SyncLink:
+        from core.playlist_sync import SYNC_INTERVALS
+
+        interval = SYNC_INTERVALS["hour" if schedule == "startup" else schedule]
+        return self._reschedule(link_id, while_open=schedule != "startup", interval_seconds=interval)
+
+    def _reschedule(self, link_id: str, **changes) -> SyncLink:
         # Lee primero el identificador almacenado para no construir rutas con entradas arbitrarias.
         saved = self.get(link_id)
         with self.journal.claim(f"sync-effect-{saved.link_id}") as locked, self._connect(write=True) as db:
             if not locked:
                 raise SyncBlocked(SyncStatus.DEFERRED, "sync_effect_busy")
             current, _ = self._get(db, link_id)
-            link = replace(current, enabled=bool(enabled), version=current.version + 1, next_due=0)
+            due = 0
+            if "interval_seconds" in changes and current.last_checked is not None:
+                due = current.last_checked + changes["interval_seconds"]
+            link = replace(current, version=current.version + 1, next_due=due, **changes)
             db.execute("UPDATE sync_links SET payload = ? WHERE id = ?", (self._encode(link), link_id))
         return link
 

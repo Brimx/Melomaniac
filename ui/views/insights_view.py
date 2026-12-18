@@ -8,11 +8,14 @@ from datetime import datetime, time, timedelta, timezone
 import flet as ft
 
 from core.i18n import t
+from core.listening import ExternalListen
 from services import settings_store
+from services.listening_import import personal_export_ref
 from ui.components.widgets import (
     _ghost_btn, _primary_btn, app_dialog, app_segmented_control, app_text, close_dialog,
     dialog_action, empty_state, fmt_ms, notify, organize_dropdown, safe_update, show_dialog,
 )
+from ui.dialogs.listening_import import open_listening_import, source_label
 from ui.theme import tokens as tk
 from ui.theme.fonts import font_family_for, mono_family
 from ui.theme.icons import PIcons, app_icon, app_icon_button
@@ -51,7 +54,7 @@ def _operation_state(value):
 
 
 class InsightsView(ft.Container):
-    def __init__(self, page, state, *, mode, player_bar, on_listening, on_statistics):
+    def __init__(self, page, state, *, mode, player_bar, on_listening, on_statistics, file_picker=None):
         super().__init__(expand=True, padding=tk.SPACE_4)
         if mode not in _MODE_ICONS:
             raise ValueError(f"Invalid insights mode: {mode}")
@@ -62,6 +65,8 @@ class InsightsView(ft.Container):
         self._section = "library"
         self._activity_kind = "all"
         self._period = "all"
+        self._source = "local"
+        self._file_picker = file_picker
         self._revision = 0
         self._working = False
         refresh_btn = self._icon(PIcons.ARROWS_CLOCKWISE, t("library.btn.refresh"), self._reload)
@@ -93,6 +98,13 @@ class InsightsView(ft.Container):
                     (kind, t(f"insights.operation.{kind}")) for kind in _OPERATION_ICONS
                 ], self._activity_kind, t("insights.operation.filter"), on_select=self._change_activity_kind,
             ))
+        if mode == "listening" and file_picker is not None:
+            links.append(_ghost_btn(t("insights.import.title"), PIcons.DOWNLOAD_SIMPLE, self._open_import,
+                                    height=tk.MOBILE_TOUCH_TARGET))
+        if mode != "activity":
+            self._source_control = organize_dropdown([], "local", t("insights.source.label"), visible=False,
+                                                     on_select=self._change_source)
+            links.append(self._source_control)
         self._body = ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, spacing=tk.SPACE_4)
         self.content = ft.Column([
             ft.Row([_text(t(f"insights.title.{mode}"), size=tk.FS_PAGE, bold=True, expand=True),
@@ -125,13 +137,15 @@ class InsightsView(ft.Container):
             return
         self._revision += 1
         self._page_ref.run_task(self._load, self._revision, self._offset, self._section,
-                                self._activity_kind, self._period)
+                                self._activity_kind, self._period, self._source)
 
     def select_statistics(self, section):
         """Abre la proyección pedida desde otro módulo o desde el selector."""
         self._section = section
         self._statistics_selector.value = section
         self._period_control.visible = section == "listening"
+        if section == "library":
+            self._source_control.visible = False
         if self.visible:
             safe_update(self)
             self.refresh()
@@ -145,26 +159,44 @@ class InsightsView(ft.Container):
         self._period = event.control.value
         self.refresh()
 
-    def _read(self, offset, section, kind, period):
+    async def _change_source(self, event):
+        self._source = event.control.value
+        self._offset = 0
+        self.refresh()
+
+    def _update_sources(self, sources, source):
+        self._source = source
+        self._source_control.options = [ft.dropdown.Option(key=key, text=source_label(key))
+                                        for key in ("local", *sources)]
+        self._source_control.value = source
+        self._source_control.visible = bool(sources)
+        safe_update(self._source_control)
+
+    def _read(self, offset, section, kind, period, source):
         insights = self._state.insights
         if self._mode == "activity":
             return insights.activity(kind=None if kind == "all" else kind, limit=_PAGE_SIZE + 1, offset=offset)
-        if self._mode == "listening":
-            return settings_store.get_record_listening(), insights.listening_page(limit=_PAGE_SIZE + 1, offset=offset)
-        if section == "library":
+        if self._mode == "statistics" and section == "library":
             return insights.library()
+        sources = insights.listening_import_sources(statistics=self._mode == "statistics")
+        if source != "local" and source not in sources:
+            source, offset = "local", 0
+        query = {} if source == "local" else {"source": (source, personal_export_ref(source))}
+        if self._mode == "listening":
+            return (sources, source, offset, settings_store.get_record_listening(),
+                    insights.listening_page(limit=_PAGE_SIZE + 1, offset=offset, **query))
         start = None
         if period != "all":
             first_day = datetime.now().date() - timedelta(days=int(period) - 1)
             start = datetime.combine(first_day, time.min).astimezone()
-        return insights.listening(start=start)
+        return sources, source, insights.listening(start=start, **query)
 
-    async def _load(self, revision, offset, section, kind, period):
+    async def _load(self, revision, offset, section, kind, period, source):
         if revision != self._revision:
             return
         self._render_loading()
         try:
-            result = await asyncio.to_thread(self._read, offset, section, kind, period)
+            result = await asyncio.to_thread(self._read, offset, section, kind, period, source)
         except Exception:
             if revision == self._revision:
                 self._render(empty_state(PIcons.WARNING, t("insights.load_error"),
@@ -175,14 +207,17 @@ class InsightsView(ft.Container):
         if self._mode == "activity":
             self._render(*self._history_controls(result, self._activity_row, offset))
         elif self._mode == "listening":
-            recording, rows = result
-            can_delete = bool(rows or offset)
-            self._render(self._privacy(recording, can_delete),
-                         *self._history_controls(rows, self._listening_row, offset))
+            sources, source, self._offset, recording, rows = result
+            self._update_sources(sources, source)
+            policy = (self._privacy(recording, bool(rows or self._offset)) if source == "local"
+                      else self._import_privacy(source))
+            self._render(policy, *self._history_controls(rows, self._listening_row, self._offset))
         elif section == "library":
             self._render(*self._library_statistics(result))
         else:
-            self._render(*self._listening_statistics(result, period))
+            sources, source, data = result
+            self._update_sources(sources, source)
+            self._render(*self._listening_statistics(data, period, source))
 
     def _history_controls(self, rows, make_row, offset):
         visible = rows[:_PAGE_SIZE]
@@ -236,9 +271,31 @@ class InsightsView(ft.Container):
     def _listening_row(cls, event):
         title = event.title or t("dialogs.recovery.untitled_track")
         artist_album = " · ".join(filter(None, (event.artist, event.album)))
-        detail = " · ".join((_date(event.started_at_utc), fmt_ms(event.played_ms),
-                             t("insights.listen.counted" if event.counted else "insights.listen.short")))
+        if isinstance(event, ExternalListen):
+            detail = " · ".join(filter(None, (_date(event.happened_at_utc),
+                                              fmt_ms(event.played_ms) if event.played_ms is not None else "")))
+        else:
+            detail = " · ".join((_date(event.started_at_utc), fmt_ms(event.played_ms),
+                                 t("insights.listen.counted" if event.counted else "insights.listen.short")))
         return cls._history_row(PIcons.MUSIC_NOTE, title, artist_album, detail)
+
+    async def _open_import(self, _event):
+        if self._working:
+            return
+        open_listening_import(self._page_ref, self._file_picker, self._state.insights.save_listening_import,
+                              self._on_imported)
+
+    def _on_imported(self, source, result):
+        self._source, self._offset = source, 0
+        notify(self._page_ref, t("insights.import.saved", added=result.added, unchanged=result.seen - result.added))
+        self.refresh()
+
+    def _import_privacy(self, source):
+        async def confirm(_event):
+            await self._confirm_delete(None, source=source)
+
+        return ft.Row([_ghost_btn(t("insights.import.delete"), PIcons.TRASH, confirm,
+                                  height=tk.MOBILE_TOUCH_TARGET)], wrap=True)
 
     def _privacy(self, recording, can_delete):
         toggle = _ghost_btn if recording else _primary_btn
@@ -257,15 +314,21 @@ class InsightsView(ft.Container):
             ft.Row([action, delete], wrap=True, spacing=tk.SPACE_2, run_spacing=tk.SPACE_2),
         ], spacing=tk.SPACE_2), bgcolor=tk.BG_SURFACE, border_radius=tk.RADIUS_SHARP, padding=tk.SPACE_3)
 
-    async def _confirm_delete(self, _event):
+    async def _confirm_delete(self, _event, *, source=None):
         async def cancel(_event):
             close_dialog(self._page_ref, dialog)
 
         async def delete(_event):
             close_dialog(self._page_ref, dialog)
-            await self._mutate(self._state.insights.delete_local_listens, all_history=True)
+            if source:
+                await self._mutate(self._state.insights.delete_listening_import, source)
+            else:
+                await self._mutate(self._state.insights.delete_local_listens, all_history=True)
 
-        dialog = app_dialog(t("insights.privacy.delete"), _text(t("insights.privacy.delete_warning")),
+        label = t("insights.import.delete" if source else "insights.privacy.delete")
+        warning = (t("insights.import.delete_warning", source=source_label(source)) if source
+                   else t("insights.privacy.delete_warning"))
+        dialog = app_dialog(label, _text(warning),
                             [dialog_action(t("dialogs.common.cancel"), cancel, "muted"),
                              dialog_action(t("insights.privacy.delete_confirm"), delete, "danger")],
                             icon=PIcons.TRASH, page=self._page_ref)
@@ -330,12 +393,16 @@ class InsightsView(ft.Container):
                 _text(t("insights.coverage", known=data.materialized, total=collections), muted=True),
                 self._rankings(artists=data.artists, albums=data.albums, genres=data.genres)]
 
-    def _listening_statistics(self, data, period):
-        source = _text(t("insights.local_source", period=t(f"insights.period.{period}")), muted=True)
+    def _listening_statistics(self, data, period, source_id):
+        period_label = t(f"insights.period.{period}")
+        source = _text(t("insights.local_source", period=period_label) if source_id == "local" else
+                       t("insights.import.stats_source", source=source_label(source_id), period=period_label), muted=True)
         if not data.attempts:
             return [source, empty_state(PIcons.CLOCK_COUNTER_CLOCKWISE, t("insights.empty.listening_period"))]
-        return [source, self._metrics(("plays", data.plays), ("attempts", data.attempts),
-                                      ("played", _duration(data.played_ms)), ("streak", data.longest_streak),
-                                      ("partial", data.partial)),
+        metrics = [("plays", data.plays), ("attempts" if source_id == "local" else "imported", data.attempts),
+                   ("played", _duration(data.played_ms)), ("streak", data.longest_streak)]
+        if source_id == "local":
+            metrics.append(("partial", data.partial))
+        return [source, self._metrics(*metrics),
                 _text(t("insights.time_coverage", known=data.known_times, total=data.attempts), muted=True),
                 self._rankings(artists=data.artists, albums=data.albums, genres=data.genres, days=data.days)]

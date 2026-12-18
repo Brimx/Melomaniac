@@ -1,4 +1,4 @@
-"""Alta de un seguimiento a partir de las listas de la Biblioteca."""
+"""Alta de una sincronización a partir de las listas de la Biblioteca."""
 from __future__ import annotations
 
 import asyncio
@@ -10,7 +10,7 @@ from core.config import ANDROID_AUDIO_FORMAT, AUDIO_FORMATS, PLATFORM_ORDER
 from core.i18n import t
 from core.jobs import opaque_id
 from core.platform import is_android
-from core.playlist_sync import DownloadTarget, PlaylistRef, SyncBlocked, SyncLink, SyncStatus
+from core.playlist_sync import SYNC_INTERVALS, DownloadTarget, PlaylistRef, SyncBlocked, SyncLink, SyncStatus
 from engine.download_paths import resolve_download_dir
 from engine.local_manifests import remove_local_manifest, save_local_manifest
 from services import settings_store
@@ -29,10 +29,19 @@ async def _verified_ref(runner, summary) -> PlaylistRef:
     return PlaylistRef(summary.platform, summary.id, account)
 
 
-async def _register(runner, source, destination, include_existing, *, new_name=None):
+def schedule_picker(value):
+    return organize_dropdown(
+        [(key, t(f"sync.schedule.{key}")) for key in ("startup", *SYNC_INTERVALS)],
+        value, t("sync.schedule.label"), width=None,
+    )
+
+
+async def _register(runner, source, destination, include_existing, *, new_name=None, schedule="startup"):
     verified_source = await _verified_ref(runner, source)
     target = destination if isinstance(destination, DownloadTarget) else await _verified_ref(runner, destination)
-    link = SyncLink(verified_source, target, include_existing=include_existing)
+    link = SyncLink(verified_source, target, include_existing=include_existing,
+                    interval_seconds=SYNC_INTERVALS["hour" if schedule == "startup" else schedule],
+                    while_open=schedule != "startup")
     await runner.source.snapshot(verified_source)
     if not isinstance(target, DownloadTarget):
         await runner.remote.validate(target)
@@ -78,6 +87,7 @@ async def open_link_dialog(page, runner, library, refresh, summary=None, picker=
     mode = organize_dropdown([("remote", t("sync.remote")), ("local", t("sync.local"))],
                              "remote" if remote_options else "local", t("sync.type"), width=None)
     remote = organize_dropdown([], None, t("sync.target"), width=None)
+    schedule = schedule_picker("startup")
     manifest = organize_dropdown([("new", t("sync.new_manifest")), *[(m.manifest_id, m.name) for m in manifests]],
                                  "new", t("sync.manifest"), width=None)
     name = app_text_field(t("sync.manifest_name"), value=summary.name if selected else "")
@@ -141,7 +151,8 @@ async def open_link_dialog(page, runner, library, refresh, summary=None, picker=
                 target = await asyncio.to_thread(DownloadTarget, manifest_id, directory.value.strip(), audio.value)
             else:
                 target = remote_options[remote.value]
-            await _register(runner, source, target, bool(include.value), new_name=new_name)
+            await _register(runner, source, target, bool(include.value), new_name=new_name,
+                            schedule=schedule.value)
         except SyncBlocked as exc:
             message = t(f"sync.reason.{exc.reason}")
             problem.value = t("sync.save_error") if message == f"sync.reason.{exc.reason}" else message
@@ -150,6 +161,7 @@ async def open_link_dialog(page, runner, library, refresh, summary=None, picker=
         except Exception:
             problem.value = t("sync.save_error")
         else:
+            runner.schedule_changed.set()
             close_dialog(page, dlg)
             if new_name is not None:
                 library.notify()
@@ -164,7 +176,7 @@ async def open_link_dialog(page, runner, library, refresh, summary=None, picker=
     cancel = dialog_action(t("dialogs.common.cancel"), lambda _: close_dialog(page, dlg), "muted")
     save = dialog_action(t("sync.activate"), lambda _: page.run_task(submit))
     form = ft.Column([
-        source_field, mode, remote, local_fields, catalog_hint, include,
+        source_field, mode, remote, local_fields, catalog_hint, schedule, include,
         app_text(t("sync.activate_hint"), color=TEXT_MUTED), problem,
     ], tight=True, spacing=SPACE_3, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
     dlg = app_dialog(t("sync.new"), form, [cancel, save], icon=PIcons.LINK, scrollable=True, page=page)

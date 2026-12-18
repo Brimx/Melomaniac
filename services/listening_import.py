@@ -1,4 +1,4 @@
-"""Ingesta manual de Spotify, ListenBrainz y CSV de escuchas fechadas."""
+"""Ingesta manual de archivos de escucha fechados."""
 
 from __future__ import annotations
 
@@ -7,11 +7,12 @@ import io
 import json
 import re
 import stat
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from hashlib import sha256
 from pathlib import Path, PurePosixPath
 from typing import Iterable, Mapping, TextIO
+from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
 from zipfile import ZipFile
 
@@ -23,12 +24,20 @@ from services.listening_store import ImportResult, ListeningStore
 _MAX_BYTES = 64 * 1024 * 1024
 _MAX_RECORD = 128 * 1024
 _MAX_MEMBERS = 2000
+_MAX_PREVIEW_EVENTS = 200_000
 _SPOTIFY_ID = re.compile(r"spotify:track:([A-Za-z0-9]{22})\Z")
 _LB_MEMBER = re.compile(r"(?:[^/]+/)*listens/\d{4}/\d{1,2}\.jsonl\Z", re.IGNORECASE)
 _SPOTIFY_MEMBER = re.compile(
-    r"(?:[^/]+/)*(?:Streaming[_ ]History[^/]*|endsong[^/]*)\.json\Z", re.IGNORECASE,
+    r"(?:[^/]+/)*(?:Streaming[_ ]?History[^/]*|endsong[^/]*)\.json\Z", re.IGNORECASE,
 )
+_TAKEOUT_MEMBER = re.compile(r"(?:[^/]+/)*(?:watch-history|historial-de-reproducciones)\.json\Z", re.IGNORECASE)
+_YOUTUBE_ID = re.compile(r"[a-zA-Z0-9_-]{11}\Z")
 _UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\Z", re.IGNORECASE)
+PERSONAL_EXPORTS = {
+    "spotify_export": ("json", "zip"),
+    "apple_export": ("csv",),
+    "youtube_export": ("json", "zip"),
+}
 
 
 def account_reference(source_id: str, identifier: str) -> str:
@@ -37,6 +46,12 @@ def account_reference(source_id: str, identifier: str) -> str:
     if not seed:
         raise ValueError("Falta el identificador de la cuenta")
     return sha256(f"{opaque_ref(source_id)}\x00{seed}".encode()).hexdigest()
+
+
+def personal_export_ref(source_id: str) -> str:
+    if source_id not in PERSONAL_EXPORTS:
+        raise ValueError("Exportación personal sin soporte")
+    return account_reference(source_id, "personal_local_export")
 
 
 def _text(value: object) -> str:
@@ -120,6 +135,35 @@ def parse_spotify(row: object, account_ref: str) -> ExternalListen | None:
     )
 
 
+def parse_youtube_takeout(row: object, account_ref: str) -> ExternalListen | None:
+    if not isinstance(row, dict):
+        return None
+    products = row.get("products")
+    music_activity = (row.get("header") == "YouTube Music" or
+                      (isinstance(products, list) and "YouTube Music" in products))
+    try:
+        url = urlsplit(_text(row.get("titleUrl")))
+    except ValueError:
+        return None
+    if (url.scheme != "https" or url.path != "/watch" or
+            not (url.netloc == "music.youtube.com" or
+                 (url.netloc == "www.youtube.com" and music_activity))):
+        return None
+    video_id = parse_qs(url.query).get("v", [""])[0]
+    subtitles = row.get("subtitles")
+    if not _YOUTUBE_ID.fullmatch(video_id) or not isinstance(subtitles, list) or len(subtitles) != 1:
+        return None
+    subtitle = subtitles[0]
+    if not isinstance(subtitle, dict):
+        return None
+    title = _text(row.get("title"))
+    prefix = next((p for p in ("Watched ", "Has visto ") if title.startswith(p)), None)
+    if not prefix or title[len(prefix):].startswith(("http://", "https://")):
+        return None
+    return _listen("youtube_export", account_ref, _date(row.get("time")), title[len(prefix):],
+                   _text(subtitle.get("name")).removesuffix(" - Topic"), provider="YouTube Music", track_id=video_id)
+
+
 def parse_listenbrainz(row: object, account_ref: str) -> ExternalListen | None:
     if not isinstance(row, dict) or not isinstance(meta := row.get("track_metadata"), dict):
         return None
@@ -162,6 +206,37 @@ def parse_lastfm(row: object, account_ref: str) -> ExternalListen | None:
 class FileImportResult:
     stored: ImportResult
     rejected: int
+
+
+@dataclass(frozen=True)
+class ListeningFilePreview:
+    source_id: str
+    first: datetime | None
+    last: datetime | None
+    rejected: int
+    events: tuple[ExternalListen, ...] = field(repr=False)
+
+
+def preview_personal_export(path: Path, source_id: str) -> ListeningFilePreview:
+    events = []
+    rejected = 0
+    for event in _read_listening_file(path, source_id, personal_export_ref(source_id)):
+        if event is None:
+            rejected += 1
+        else:
+            if len(events) >= _MAX_PREVIEW_EVENTS:
+                raise ValueError("Demasiadas escuchas para previsualizar en un solo archivo")
+            events.append(event)
+    first = min((event.happened_at_utc for event in events), default=None)
+    last = max((event.happened_at_utc for event in events), default=None)
+    return ListeningFilePreview(source_id, first, last, rejected, tuple(events))
+
+
+def save_personal_export(store: ListeningStore, preview: ListeningFilePreview) -> ImportResult:
+    if not preview.events:
+        raise ValueError("La exportación no contiene escuchas compatibles")
+    return store.import_events(preview.source_id, personal_export_ref(preview.source_id), preview.events,
+                               manual_stats=preview.source_id != "spotify_export")
 
 
 def _array_rows(stream: TextIO) -> Iterable[object]:
@@ -227,18 +302,16 @@ def _json_lines(stream: TextIO) -> Iterable[object]:
             yield json.loads(line)
 
 
-def import_listening_file(
-    store: ListeningStore, path: Path, source_id: str, account_ref: str, *,
-    expected_generation: int | None = None,
+def _read_listening_file(
+    path: Path, source_id: str, account_ref: str, *,
     csv_columns: Mapping[str, str] | None = None, csv_zone: ZoneInfo | timezone | None = None,
-    csv_anchor: str = "reported", delimiter: str = ",", allow_deleted_range: bool = False,
-) -> FileImportResult:
+    csv_anchor: str = "reported", delimiter: str = ",",
+) -> Iterable[ExternalListen | None]:
     """CSV admite columnas timestamp, title, artist y metadatos explícitos opcionales."""
-    rejected = 0
     path = Path(path)
     if path.stat().st_size > _MAX_BYTES:
         raise ValueError("Exportación demasiado grande")
-    if source_id not in ("spotify_export", "listenbrainz", "csv", "apple_export", "lastfm"):
+    if source_id not in (*PERSONAL_EXPORTS, "listenbrainz", "csv", "lastfm"):
         raise ValueError("Formato de exportación sin soporte")
     required = ("timestamp", "title", "artist")
     columns = csv_columns or {key: key for key in (*required, "album", "genre", "isrc",
@@ -255,14 +328,16 @@ def import_listening_file(
                                            str(values.get("timestamp"))) else "minute",
         )
 
-    def read(stream: TextIO, suffix: str) -> Iterable[ExternalListen]:
-        nonlocal rejected
+    def read(stream: TextIO, suffix: str) -> Iterable[ExternalListen | None]:
         if source_id == "spotify_export" and suffix == ".json":
             rows = _array_rows(stream)
             parse = lambda data: parse_spotify(data, account_ref)
         elif source_id == "listenbrainz" and suffix in (".json", ".jsonl"):
             rows = _array_rows(stream) if suffix == ".json" else _json_lines(stream)
             parse = lambda data: parse_listenbrainz(data, account_ref)
+        elif source_id == "youtube_export" and suffix == ".json":
+            rows = _array_rows(stream)
+            parse = lambda data: parse_youtube_takeout(data, account_ref)
         elif suffix == ".csv" and source_id in ("csv", "apple_export", "lastfm"):
             rows = csv.DictReader(stream, delimiter=delimiter, strict=True)
             if not set(columns.get(key) for key in required).issubset(rows.fieldnames or []):
@@ -271,35 +346,49 @@ def import_listening_file(
         else:
             raise ValueError("La extensión no corresponde a la fuente de escucha")
         for item in rows:
-            event = parse(item)
+            yield parse(item)
+
+    if path.suffix.lower() != ".zip":
+        with path.open(encoding="utf-8-sig", newline="") as stream:
+            yield from read(stream, path.suffix.lower())
+        return
+    with ZipFile(path) as archive:
+        members = archive.infolist()
+        if len(members) > _MAX_MEMBERS or sum(info.file_size for info in members) > _MAX_BYTES:
+            raise ValueError("Exportación ZIP demasiado grande")
+        pattern = {"spotify_export": _SPOTIFY_MEMBER, "listenbrainz": _LB_MEMBER,
+                   "youtube_export": _TAKEOUT_MEMBER}.get(source_id)
+        accepted = []
+        for info in members:
+            name = info.filename
+            if ("\\" in name or ":" in name or name.startswith("/") or ".." in PurePosixPath(name).parts
+                    or stat.S_ISLNK(info.external_attr >> 16)):
+                raise ValueError("Ruta no admitida en exportación ZIP")
+            if pattern and pattern.fullmatch(name):
+                accepted.append(info)
+        if not accepted or len({info.filename for info in accepted}) != len(accepted):
+            raise ValueError("El ZIP no contiene archivos de escucha válidos y únicos")
+        for info in sorted(accepted, key=lambda member: member.filename):
+            with archive.open(info) as stream, io.TextIOWrapper(stream, encoding="utf-8-sig", newline="") as text:
+                yield from read(text, PurePosixPath(info.filename).suffix.lower())
+
+
+def import_listening_file(
+    store: ListeningStore, path: Path, source_id: str, account_ref: str, *,
+    expected_generation: int | None = None,
+    csv_columns: Mapping[str, str] | None = None, csv_zone: ZoneInfo | timezone | None = None,
+    csv_anchor: str = "reported", delimiter: str = ",", allow_deleted_range: bool = False,
+) -> FileImportResult:
+    rejected = 0
+
+    def events() -> Iterable[ExternalListen]:
+        nonlocal rejected
+        for event in _read_listening_file(path, source_id, account_ref, csv_columns=csv_columns, csv_zone=csv_zone,
+                                          csv_anchor=csv_anchor, delimiter=delimiter):
             if event is None:
                 rejected += 1
             else:
                 yield event
-
-    def events() -> Iterable[ExternalListen]:
-        if path.suffix.lower() != ".zip":
-            with path.open(encoding="utf-8-sig", newline="") as stream:
-                yield from read(stream, path.suffix.lower())
-            return
-        with ZipFile(path) as archive:
-            members = archive.infolist()
-            if len(members) > _MAX_MEMBERS or sum(info.file_size for info in members) > _MAX_BYTES:
-                raise ValueError("Exportación ZIP demasiado grande")
-            accepted = []
-            for info in members:
-                name = info.filename
-                if ("\\" in name or ":" in name or name.startswith("/") or ".." in PurePosixPath(name).parts
-                        or stat.S_ISLNK(info.external_attr >> 16)):
-                    raise ValueError("Ruta no admitida en exportación ZIP")
-                if ((source_id == "spotify_export" and _SPOTIFY_MEMBER.fullmatch(name))
-                        or (source_id == "listenbrainz" and _LB_MEMBER.fullmatch(name))):
-                    accepted.append(info)
-            if not accepted or len({info.filename for info in accepted}) != len(accepted):
-                raise ValueError("El ZIP no contiene archivos de escucha válidos y únicos")
-            for info in sorted(accepted, key=lambda member: member.filename):
-                with archive.open(info) as stream, io.TextIOWrapper(stream, encoding="utf-8-sig", newline="") as text:
-                    yield from read(text, PurePosixPath(info.filename).suffix.lower())
 
     result = store.import_events(
         source_id, account_ref, events(), expected_generation=expected_generation,

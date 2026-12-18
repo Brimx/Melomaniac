@@ -12,7 +12,7 @@ from zipfile import ZipFile
 import httpx
 
 from core.listening import EndReason, ExternalListen, ListeningAttempt
-from services.listening_import import import_listening_file
+from services.listening_import import import_listening_file, preview_personal_export, save_personal_export
 from services.listening_network import LastFMClient, ListenBrainzClient, ListeningNetworkError, refresh_listens
 from services.listening_store import ImportRevokedError, ListeningStore
 from services.play_history import PlayHistory, PlayHistoryWriter
@@ -241,6 +241,58 @@ class TestListeningStore(unittest.TestCase):
         with self.assertRaises(ValueError):
             import_listening_file(self.store, broken, "listenbrainz", "account")
         self.assertEqual(list(self.store.iter_events()), [])
+
+    def test_personal_files_preview_before_save_and_keep_sources_separate(self):
+        spotify = self.path / "export.zip"
+        apple = self.path / "Apple.csv"
+        with ZipFile(spotify, "w") as archive:
+            archive.writestr("MyData/StreamingHistory_music_0.json", json.dumps([
+                {"endTime": "2026-12-14 12:13", "trackName": "Tema", "artistName": "Artista", "msPlayed": 35000},
+            ]))
+        apple.write_text("timestamp,title,artist\n2026-12-14T12:13:00Z,Tema,Artista\n2026-12-14,Tema,Artista\n",
+                         encoding="utf-8")
+        spotify_preview = preview_personal_export(spotify, "spotify_export")
+        apple_preview = preview_personal_export(apple, "apple_export")
+        self.assertFalse(self.store.path.exists())
+        self.assertEqual((len(apple_preview.events), apple_preview.rejected), (1, 1))
+        # Confirmar persiste la vista previa ya leída, incluso si el archivo cambia o desaparece.
+        apple.unlink()
+        self.assertEqual(save_personal_export(self.store, spotify_preview).added, 1)
+        self.assertEqual(save_personal_export(self.store, spotify_preview).added, 0)
+        self.assertEqual(save_personal_export(self.store, apple_preview).added, 1)
+        self.assertEqual([source.source_id for source in self.store.history_sources()],
+                         ["apple_export", "spotify_export"])
+        self.assertEqual({row.source_id for row in self.store.iter_events(purpose="history")},
+                         {"spotify_export", "apple_export"})
+        self.assertEqual({row.source_id for row in self.store.iter_events(purpose="stats")}, {"apple_export"})
+        self.assertEqual(list(self.store.iter_events(purpose="flow")), [])
+        self.store.disconnect("spotify_export", spotify_preview.events[0].account_ref, keep_data=False)
+        self.assertEqual([row.source_id for row in self.store.iter_events(purpose="history")], ["apple_export"])
+
+    def test_youtube_takeout_only_accepts_explicit_music_with_track_metadata(self):
+        archive = self.path / "takeout.zip"
+        row = {"title": "Watched Tema", "titleUrl": "https://music.youtube.com/watch?v=abcdefghijk",
+               "subtitles": [{"name": "Artista - Topic"}], "time": "2026-12-14T12:13:00.000Z",
+               "products": ["YouTube"]}
+        with ZipFile(archive, "w") as handle:
+            handle.writestr("Takeout/YouTube and YouTube Music/history/watch-history.json", json.dumps([
+                row, dict(row, titleUrl="https://www.youtube.com/watch?v=abcdefghijk"),
+                dict(row, title="Watched https://music.youtube.com/watch?v=abcdefghijk"),
+                dict(row, subtitles=[]),
+            ]))
+        preview = preview_personal_export(archive, "youtube_export")
+        self.assertEqual(preview.rejected, 3)
+        item, = preview.events
+        self.assertEqual((item.title, item.artist, item.played_ms), ("Tema", "Artista", None))
+
+        with ZipFile(archive, "w") as handle:
+            handle.writestr("historial/historial-de-reproducciones.json", json.dumps([
+                dict(row, title="Has visto Tema"),
+                dict(row, title="Has visto https://music.youtube.com/watch?v=abcdefghijk"),
+            ]))
+        translated = preview_personal_export(archive, "youtube_export")
+        self.assertEqual(translated.rejected, 1)
+        self.assertEqual(translated.events, preview.events)
 
     def test_lastfm_refresh_is_snapshot_bounded_and_skips_now_playing(self):
         def handler(request):

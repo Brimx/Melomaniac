@@ -778,6 +778,11 @@ class LibraryView(ft.Container):
             self._local_tab = "playlists"
         self._on_platform_select(platform)
 
+    def _open_favorite_import(self) -> None:
+        from ui.dialogs.favorite_import import show_favorite_import
+
+        show_favorite_import(self._page_ref, self._picker, self.service)
+
     def _open_favorite_tracks(self) -> None:
         """Abre vista de detalle dedicada exclusivamente a las canciones favoritas."""
         from core.library_models import PlaylistSummary
@@ -1846,6 +1851,12 @@ class LibraryView(ft.Container):
                 t("library.home.favorite_songs"),
                 fav_tracks_count,
                 self._open_favorite_tracks,
+            ),
+            _access_row(
+                PIcons.ARROW_DOWN,
+                t("library.favorite_import.title"),
+                None,
+                self._open_favorite_import,
             ),
             _access_row(
                 PIcons.DOWNLOAD_SIMPLE,

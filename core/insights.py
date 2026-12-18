@@ -13,6 +13,7 @@ from core.sync_store import SyncStore
 from engine.local_manifests import list_local_manifests, track_from_manifest_dict
 from services import authentication, favorites_store, settings_store
 from services.flow import FlowService
+from services.listening_import import PERSONAL_EXPORTS, personal_export_ref, save_personal_export
 from services.listening_recorder import ListeningRecorder
 from services.listening_store import ListeningStore
 from services.play_history import PlayHistory
@@ -29,6 +30,10 @@ def library_collections(*, snapshots=None, verified_details=None):
     snapshots = load_library() if snapshots is None else snapshots
     details = verified_details or {}
     for platform, snapshot in snapshots.items():
+        # Biblioteca sigue mostrando Spotify. No derivar métricas o perfiles
+        # de su catálogo remoto (Spotify Developer Policy, III.13).
+        if platform == "Spotify":
+            continue
         for summary in snapshot.items:
             rows = details.get((platform, summary.id))
             groups.append(Collection(platform, summary.id, summary.track_count,
@@ -129,20 +134,40 @@ class MusicInsights:
         elif self.imports.path.exists():
             yield from self.imports.iter_events(purpose=purpose, source_id=source[0], account_ref=source[1])
 
+    def listening_import_sources(self, *, statistics=False):
+        if not self.imports.path.exists():
+            return []
+        return [row.source_id for row in self.imports.history_sources()
+                if row.source_id in PERSONAL_EXPORTS and row.account_ref == personal_export_ref(row.source_id)
+                and (not statistics or row.allow_stats)]
+
+    def save_listening_import(self, preview):
+        return save_personal_export(self.imports, preview)
+
+    def delete_listening_import(self, source_id):
+        self.imports.disconnect(source_id, personal_export_ref(source_id), keep_data=False)
+
     def listening(self, *, source=None, start=None, end=None, zone=None):
-        return listening_statistics(self._events("stats", source), start=start, end=end, zone=zone)
+        events = () if source and source[0] == "spotify_export" else self._events("stats", source)
+        return listening_statistics(events, start=start, end=end, zone=zone)
 
     def listening_page(self, *, source=None, limit=50, offset=0):
         if limit < 1 or offset < 0:
             raise ValueError("Página inválida")
-        events = self._events("stats", source)
-        return sorted(events, key=lambda e: e.started_at_utc if isinstance(e, ListenEvent)
-                      else e.happened_at_utc, reverse=True)[offset:offset + limit]
+        if source is not None:
+            if not self.imports.path.exists():
+                return []
+            source_id, account = source
+            manual = source_id in PERSONAL_EXPORTS and account == personal_export_ref(source_id)
+            return list(self.imports.iter_events(purpose="history" if manual else "stats", source_id=source_id,
+                                                 account_ref=account, limit=limit, offset=offset))
+        return sorted(self.history.read(), key=lambda event: event.started_at_utc,
+                      reverse=True)[offset:offset + limit]
 
     def catalog(self, candidates=None, *, seeds=(), external_source=None,
                 use_local=True, now: datetime | None = None, **features):
         """Un único historial externo elegido para cubrir el período previo al registro local."""
-        favorites = [track_from_manifest_dict(item) for item in favorites_store.list_favorite_tracks()]
+        favorites = favorites_store.favorite_tracks_for_flow()
         if candidates is None:
             groups, _ = library_collections(verified_details=self._session_details())
             candidates = [track for group in groups for track in (group.tracks or ())]
@@ -153,7 +178,7 @@ class MusicInsights:
             for event in self._events("flow"):
                 first = min(first, event.started_at_utc) if first else event.started_at_utc
                 rows.append({**event.to_dict(), "counted": event.counted, "source": "local"})
-        if external_source is not None and self.imports.path.exists():
+        if external_source is not None and external_source[0] != "spotify_export" and self.imports.path.exists():
             for event_id, event in self.imports.iter_identified(
                 purpose="flow", source_id=external_source[0], account_ref=external_source[1]
             ):
