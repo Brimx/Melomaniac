@@ -71,11 +71,12 @@ def _reason(item: FlowRecommendation) -> str:
 
 
 class FlowView(ft.Container):
-    def __init__(self, page, state, *, player_bar, on_artist, on_album, on_listening, on_statistics):
+    def __init__(self, page, state, *, player_bar, on_artist, on_album, on_listening, on_statistics, on_add=None):
         super().__init__(expand=True)
         self._page_ref = page
         self._state = state
         self._player = player_bar
+        self._add = on_add or player_bar.open_add_to_playlist
         self._on_artist = on_artist
         self._on_album = on_album
         self._on_listening = on_listening
@@ -400,7 +401,9 @@ class FlowView(ft.Container):
         if sources:
             details.append(_text(t("flow.reason.sources", sources=sources), T.FS_SM, muted=True))
         details.append(_actions(
-            _primary_btn(t("components.song_row.action_play"), PIcons.PLAY,
+            _primary_btn(t("components.song_row.action_add_playlist"), PIcons.PLUS,
+                         lambda _: self._add(track), height=T.ACTION_BTN_H),
+            _ghost_btn(t("components.song_row.action_play"), PIcons.PLAY,
                          lambda _: self._player.play_tracks([track]), height=T.ACTION_BTN_H),
             build_context_menu_button([
                 ContextMenuAction(t("flow.artist_station", artist=track.artist), PIcons.BROADCAST,
@@ -518,6 +521,7 @@ class FlowView(ft.Container):
                     labels.setdefault(source, _source_name(source))
             sources = " · ".join(labels.values())
             rows.append(_text(t("flow.profile.sources", sources=sources), T.FS_SM, muted=True))
+            rows.append(_text(t("flow.profile.scope"), T.FS_SM, muted=True))
             updated = profile.updated_at.astimezone().strftime("%x %H:%M")
             rows.append(_text(t("flow.profile.updated", date=updated), T.FS_SM, muted=True))
         else:

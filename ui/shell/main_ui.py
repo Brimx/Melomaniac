@@ -806,6 +806,7 @@ class PlaylistManagerUI:
 
         self._panel_flow = FlowView(
             self.page, self.state, player_bar=self.player_bar,
+            on_add=self._on_row_add_to_playlist,
             on_artist=self._navigate_to_artist, on_album=self._navigate_to_album,
             on_listening=listening, on_statistics=statistics,
         )

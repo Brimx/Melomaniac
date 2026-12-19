@@ -59,6 +59,9 @@ class FlowViewTest(IsolatedAsyncioTestCase):
         self.player.play_tracks.assert_not_called()
         player_actions = self.view._switcher.content.content.controls[1].controls[-1].controls
         player_actions[0].on_click(None)
+        self.player.open_add_to_playlist.assert_called_once_with(self.second)
+        self.player.play_tracks.assert_not_called()
+        player_actions[1].on_click(None)
         self.player.play_tracks.assert_called_once_with([self.second])
         self.view._play_station("discovery")
         self.player.play_tracks.assert_called_with([self.first, self.second], autoplay=False)
