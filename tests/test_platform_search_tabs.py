@@ -463,6 +463,11 @@ class AppleSearchAndOverviewTest(unittest.TestCase):
                             "editorialNotes": {"standard": "English rock band"},
                         },
                         "views": {
+                            "similar-artists": {"data": [
+                                {"id": "22", "attributes": {"name": "Other"}},
+                                {"id": "22", "attributes": {"name": "Other"}},
+                                {"id": "1093360", "attributes": {"name": "Muse"}},
+                            ]},
                             "top-songs": {
                                 "data": [{
                                     "id": "ts1",
@@ -508,6 +513,7 @@ class AppleSearchAndOverviewTest(unittest.TestCase):
         self.assertEqual(tracks[0].img_url, "https://img/400x400.jpg")
         self.assertEqual(overview["artist"]["name"], "Muse")
         self.assertEqual(overview["artist"]["description"], "English rock band")
+        self.assertEqual([a["id"] for a in overview["related_artists"]], ["22"])
         self.assertEqual([t.id for t in overview["top_tracks"]], ["ts1"])
         self.assertEqual([a["id"] for a in overview["albums"]], ["999"])
 

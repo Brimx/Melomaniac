@@ -767,7 +767,7 @@ class AppleClient:
         r = self._am_request(
             "get",
             url,
-            params={"views": "top-songs,full-albums,singles"},
+            params={"views": "top-songs,full-albums,singles,similar-artists"},
             timeout=10,
         )
         self._am_check_status(r)
@@ -831,7 +831,18 @@ class AppleClient:
                 seen_ids.add(entry["id"])
                 albums.append(entry)
 
+        related = []
+        seen_related = {artist_id}
+        for raw in (views.get("similar-artists") or {}).get("data") or []:
+            if not isinstance(raw, dict):
+                continue
+            artist = self._am_artist_item_from_raw(raw)
+            if artist and artist["id"] not in seen_related:
+                seen_related.add(artist["id"])
+                related.append(artist)
+
         return {
+            "related_artists": related,
             "artist": artist_info,
             "top_tracks": top_tracks,
             "albums": albums,

@@ -114,6 +114,26 @@ class FlowViewTest(IsolatedAsyncioTestCase):
         self.load.assert_called_once()
         self.player.play_tracks.assert_not_called()
 
+    async def test_mix_requests_different_radio_seeds_and_rebuilds_the_pool(self):
+        self.view._state.service = Mock()
+        flow = self.view._state.insights.flow
+        favorites = [Track(str(i), f"Song {i}", f"Band {i}", "", "", "", "YouTube Music")
+                     for i in range(12)]
+        self.load.side_effect = lambda **kw: flow.catalog(kw.pop('extra_candidates', []), favorites=favorites, **kw)
+        def radio(seed):
+            return [Track("new" + seed.id, "New " + seed.name, "Other " + seed.artist,
+                          "", "", "", "YouTube Music")]
+        with patch.object(FlowService, "online_candidates", side_effect=radio):
+            self.view.refresh()
+            await self.finish_task()
+            initial = {item.track.id for item in self.view._result.songs}
+            self.view._select_mix(2)
+            await self.finish_task()
+            changed = {item.track.id for item in self.view._result.songs}
+        self.assertTrue(initial and changed)
+        self.assertNotEqual(initial, changed)
+        self.player.play_tracks.assert_not_called()
+
     async def test_reenter_flow_refreshes_the_library_after_an_import(self):
         self.view.refresh()
         await self.finish_task()

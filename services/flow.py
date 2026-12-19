@@ -139,7 +139,7 @@ class FlowService:
         upcoming = tuple(tracks)
         return self.catalog(upcoming, **inputs).smart_shuffle(upcoming, current=current, manual_count=manual_count)
 
-    def radio_seeds(self, profile, turn=0):
+    def radio_seeds(self, profile, turn=0, *, mix=DEFAULT_FLOW_MIX):
         from core.flow import discovery_seeds
         from engine.flow_acoustics import AcousticPilot
         from services.settings_store import get_local_folders
@@ -149,7 +149,7 @@ class FlowService:
             self._pilot = AcousticPilot(roots) if roots else None
             self._roots = roots
         pilot = self._pilot
-        return discovery_seeds(profile, turn, describe=(
+        return discovery_seeds(profile, turn, mix=mix, describe=(
             (lambda track: pilot.analyze(track.source_path)) if pilot else None
         ))
 

@@ -23,6 +23,18 @@ FLOW_MIXES = ("familiar", "balanced", "exploratory")
 DEFAULT_FLOW_MIX = "balanced"
 FLOW_SHELF_SIZE = 8
 
+# En descubrimiento solo hay grabaciones nuevas. 1 = artista conocido, 2 = nuevo.
+_DISCOVERY_PATTERNS = {
+    "familiar": (1, 1, 2, 1, 1),
+    "balanced": (1, 2),
+    "exploratory": (2, 2, 1, 2, 2),
+}
+
+def discovery_new_percent(mix: str) -> int:
+    pattern = _DISCOVERY_PATTERNS.get(mix, _DISCOVERY_PATTERNS[DEFAULT_FLOW_MIX])
+    return round(100 * pattern.count(2) / len(pattern))
+
+
 # Grabación conocida, novedad de artista familiar, novedad de artista nuevo.
 _MIX_PATTERNS = {
     "familiar": (0, 1, 0, 1, 0, 2),
@@ -309,7 +321,23 @@ def _library_recording_keys(track: Track) -> Iterable[tuple[str, ...]]:
         yield ("metadata", artist, title)
 
 
-def discovery_seeds(profile: FlowProfile, turn=0, *, limit=4, describe=None) -> list[Track]:
+def artist_essentials(tracks: Iterable[Track]) -> list[Track]:
+    """Selección local del top del proveedor, una primera vuelta por álbum."""
+    seen, albums = set(), set()
+    first, rest = [], []
+    for track in tracks:
+        keys = set(_library_recording_keys(track))
+        if not track.name or not keys or not seen.isdisjoint(keys):
+            continue
+        seen.update(keys)
+        album = _library_text(track.album or "")
+        (first if album not in albums else rest).append(track)
+        albums.add(album)
+    selection = first + rest
+    return selection[:12] if len(selection) >= 3 else []
+
+
+def discovery_seeds(profile: FlowProfile, turn=0, *, limit=4, describe=None, mix=DEFAULT_FLOW_MIX) -> list[Track]:
     """Combina afinidad por artista, géneros y escuchas sin favorecer listas enormes."""
     artists = defaultdict(list)
     for entry in profile.affinities:
@@ -325,12 +353,15 @@ def discovery_seeds(profile: FlowProfile, turn=0, *, limit=4, describe=None) -> 
         return rows[0].weight + sum(r.weight for r in rows[1:5]) / 4
 
     ordered = sorted(artists, key=priority, reverse=True)
+    # La mezcla central conserva la selección original. Explorar abre otra ventana.
+    if mix == "exploratory":
+        turn += 1
     offset = (turn * limit) % len(ordered)
     pool = ordered[offset:] + ordered[:offset]
     listened = next((k for k in ordered if any("local" in r.sources for r in artists[k])), None)
-    if listened and listened not in pool:
-        pool.append(listened)
     choices = {k: artists[k][turn % len(artists[k])].track for k in pool}
+    if mix == "familiar":
+        return [artists[k][(turn + 1) % len(artists[k])].track for k in pool[:limit]]
     genres = {k: style_keys(choices[k].genre or "") for k in pool}
     sounds = {}
     if describe:
@@ -582,10 +613,11 @@ class FlowCatalog:
             item for item in self._ranked if recording_ref(item.track) not in self.profile.known_recordings
         ]
 
-    def build(self, limit: int = 25, *, mix: str = DEFAULT_FLOW_MIX) -> FlowResult:
+    def build(self, limit: int = 25, *, mix: str = DEFAULT_FLOW_MIX,
+              previous: frozenset[str] = frozenset()) -> FlowResult:
         fresh = self._discovery()
         limit = max(0, limit)
-        songs = self.station("discovery", limit, mix=mix)
+        songs = self.station("discovery", limit, mix=mix, previous=previous)
         featured = {recording_ref(item.track) for item in songs}
         grouped = [*songs, *(item for item in fresh if recording_ref(item.track) not in featured)]
         releases = _rank(self._release_pool, self.profile, self._feedback, self._acoustics,
@@ -604,14 +636,27 @@ class FlowCatalog:
 
     def station(
         self, mode: str, limit: int = 25, *, mix: str = DEFAULT_FLOW_MIX,
+        previous: frozenset[str] = frozenset(),
     ) -> tuple[FlowRecommendation, ...]:
         if mode not in ("personal", "discovery"):
             raise ValueError("Modo de estación desconocido")
-        pattern = _MIX_PATTERNS.get(mix, _MIX_PATTERNS[DEFAULT_FLOW_MIX])
-        queues = {
-            index: deque(_alternate(self._buckets[index], limit))
-            for index in dict.fromkeys(pattern) if mode == "personal" or index != 0
-        }
+        patterns = _DISCOVERY_PATTERNS if mode == "discovery" else _MIX_PATTERNS
+        pattern = patterns.get(mix, patterns[DEFAULT_FLOW_MIX])
+        queues = {}
+        for index in dict.fromkeys(pattern):
+            pool = self._buckets[index]
+            if mode == "discovery" and mix == "exploratory" and index == 2:
+                styles = {s for entry in self.profile.affinities for s in style_keys(entry.track.genre or "")}
+                pool = sorted(pool, key=lambda x: not (style_keys(x.track.genre or "") - styles))
+            if previous:
+                fresh, repeats = [], []
+                for item in pool:
+                    (repeats if recording_ref(item.track) in previous else fresh).append(item)
+                queue = deque(_alternate(fresh, limit))
+                queue.extend(_alternate(repeats, limit - len(queue)))
+            else:
+                queue = deque(_alternate(pool, limit))
+            queues[index] = queue
         result = []
         while len(result) < limit and any(queues.values()):
             for index in pattern:

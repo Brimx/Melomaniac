@@ -84,6 +84,26 @@ class TestFlow(TestCase):
         self.assertIn(catalog.build(1, mix="familiar").songs[0].track, familiar)
         self.assertIn(catalog.build(1, mix="exploratory").songs[0].track, exploratory)
 
+    def test_discovery_mix_ratios_and_replacement(self):
+        known = [track("favorite")]
+        same = [track(f"same{i}") for i in range(40)]
+        other = [track(f"new{i}", f"Artist {i}") for i in range(40)]
+        catalog = self.service.catalog(same + other, favorites=known, now=NOW)
+        previous = frozenset()
+        for mix, expected in (("balanced", 10), ("familiar", 4), ("exploratory", 16)):
+            songs = catalog.build(20, mix=mix, previous=previous).songs
+            self.assertEqual(sum(s.track.artist != "Origen" for s in songs), expected)
+            refs = frozenset(recording_ref(s.track) for s in songs)
+            self.assertEqual(len(refs), 20)
+            self.assertTrue(previous.isdisjoint(refs))
+            previous = refs
+
+    def test_artist_essentials_require_coverage_and_spread_albums(self):
+        from core.flow import artist_essentials
+        a, b, c = track("a"), track("b"), track("c", album="Otro")
+        self.assertFalse(artist_essentials([a, a, b]))
+        self.assertEqual(artist_essentials([a, a, b, c]), [a, c, b])
+
     def test_radio_seeds_use_listening_and_cover_different_styles(self):
         from core.flow import discovery_seeds
         heard = track("listen", "Oído", genre="reggae")
@@ -94,6 +114,8 @@ class TestFlow(TestCase):
         self.assertEqual(seeds[0].artist, "Oído")
         self.assertEqual(len({item.genre for item in seeds}), 4)
         self.assertNotEqual(seeds, discovery_seeds(profile, 1))
+        self.assertNotEqual(seeds, discovery_seeds(profile, mix="familiar"))
+        self.assertNotEqual(seeds, discovery_seeds(profile, mix="exploratory"))
 
     def test_optional_local_sound_guides_seed_diversity(self):
         from core.flow import discovery_seeds

@@ -1305,6 +1305,7 @@ class SearchView(ft.Container):
                     cover=art_cover,
                     item_id=artist_id,
                     albums=albums,
+                    related=list((data or {}).get("related_artists") or ()),
                     is_artist=True,
                     artist_subtitle=str(art_meta.get("subtitle") or art_meta.get("description") or "").strip(),
                 )
@@ -1559,8 +1560,10 @@ class SearchView(ft.Container):
         self._detail_platform = platform
         self._detail_is_artist = False
 
-        sec_title = t("search.tab.songs") if kind == "songs" else t("search.tab.albums")
-        count_n = len(tracks) if kind == "songs" else len(albums)
+        sec_title = t("search.tab.songs") if kind != "albums" else t("search.tab.albums")
+        if kind == "essentials":
+            sec_title = t("search.detail.essentials")
+        count_n = len(tracks) if kind != "albums" else len(albums)
         header_controls: list[ft.Control] = [
             kicker(artist_name.upper()),
             ft.Text(
@@ -1572,7 +1575,7 @@ class SearchView(ft.Container):
                 overflow=ft.TextOverflow.ELLIPSIS,
             ),
         ]
-        if kind == "songs" and tracks:
+        if kind != "albums" and tracks:
             btn_h = int(scaled_height(40) or 40)
             header_controls.append(
                 ft.Row(
@@ -1612,7 +1615,7 @@ class SearchView(ft.Container):
                 content=ft.Column(controls=header_controls, spacing=SPACE_2, tight=True),
             )
         ]
-        if kind == "songs":
+        if kind != "albums":
             rows.extend(
                 self._build_song_result_row(tr, platform=platform, collection_index=index)
                 for index, tr in enumerate(tracks)
@@ -1667,6 +1670,7 @@ class SearchView(ft.Container):
             cover=str(snap.get("cover") or ""),
             item_id=str(snap.get("item_id") or ""),
             albums=list(snap.get("albums") or ()) or None,
+            related=snap.get("related"),
             is_artist=bool(snap.get("is_artist", False)),
             artist_subtitle=str(snap.get("artist_subtitle") or ""),
         )
@@ -1846,6 +1850,7 @@ class SearchView(ft.Container):
         cover: str = "",
         item_id: str = "",
         albums: list[dict] | None = None,
+        related: list[dict] | None = None,
         is_artist: bool = False,
         artist_subtitle: str = "",
     ) -> None:
@@ -1864,6 +1869,7 @@ class SearchView(ft.Container):
             "cover": cover,
             "item_id": item_id,
             "albums": list(albums or ()),
+            "related": list(related or ()),
             "is_artist": bool(is_artist),
             "artist_subtitle": artist_subtitle,
             "external_url": self._detail_artist_external_url if is_artist else "",
@@ -1896,6 +1902,14 @@ class SearchView(ft.Container):
         )
         rows: list[ft.Control] = [header_ctrl]
         if is_artist and tracks:
+            from core.flow import artist_essentials
+            essentials = artist_essentials(tracks)
+            if essentials:
+                def open_essentials(_):
+                    self._detail_stack.append(dict(self._detail_current))
+                    self._show_artist_section_view(title, platform, kind="essentials", tracks=essentials, albums=[])
+
+                rows.append(_ghost_btn(t("search.detail.essentials"), PIcons.MUSIC_NOTES, open_essentials))
             rows.append(
                 ft.Container(
                     padding=ft.Padding.symmetric(horizontal=SPACE_2, vertical=SPACE_2),
@@ -1956,6 +1970,22 @@ class SearchView(ft.Container):
                     ),
                 )
             )
+        if is_artist and related:
+            links = []
+            seen = {item_id}
+            for artist in related:
+                aid, name = artist.get("id"), artist.get("name")
+                if not aid or not name or aid in seen:
+                    continue
+                seen.add(aid)
+                links.append(_ghost_btn(
+                    name, PIcons.CARET_RIGHT,
+                    lambda _, a=artist: spawn_task(self._open_artist(
+                        platform, a["id"], a["name"], a.get("img_url") or "", push_history=True)),
+                ))
+            if links:
+                rows.extend([kicker(t("manage.catalog.related_artists_section")),
+                             ft.Row(links, spacing=SPACE_2, scroll=ft.ScrollMode.AUTO)])
         self._detail_lv.controls = rows
         self._results_stack.visible = False
         if getattr(self, "_search_header_panel", None) is not None:

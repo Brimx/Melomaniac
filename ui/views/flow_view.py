@@ -6,7 +6,7 @@ import logging
 
 import flet as ft
 
-from core.flow import FLOW_MIXES, FLOW_SHELF_SIZE, FlowRecommendation
+from core.flow import FLOW_MIXES, FLOW_SHELF_SIZE, FlowRecommendation, discovery_new_percent
 from core.i18n import t, tn
 from core.models import Track
 from core.music_identity import recording_ref
@@ -156,10 +156,16 @@ class FlowView(ft.Container):
     def _mix_description(self, value: float) -> str:
         return t(f"flow.mix.{FLOW_MIXES[self._mix_index(value)]}")
 
+    @staticmethod
+    def _ratio_label(mix):
+        new = discovery_new_percent(mix)
+        return t("flow.ratio", familiar=100 - new, new=new)
+
     def _paint_mix(self, index: int) -> None:
         for i, (semantics, text) in enumerate(self._mix_labels):
             semantics.selected = i == index
             text.color = T.TEXT_PRIMARY if i == index else T.TEXT_MUTED
+        self._mix_hint.value = self._ratio_label(FLOW_MIXES[index])
 
     def _mix_control(self) -> ft.Container:
         from ui.player.bar_layout import NeoVolumeFader
@@ -184,24 +190,28 @@ class FlowView(ft.Container):
             self._mix_labels.append(
                 (ft.Semantics(label=label, selected=i == index, content=button), text)
             )
+        self._mix_hint = _text(self._ratio_label(self._mix), T.FS_SM, muted=True)
         self._mix_row = ft.Row(
             [semantics for semantics, _ in self._mix_labels], spacing=T.SPACE_1,
             alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
         )
-        return ft.Container(
+        self._mix_panel = ft.Container(
             ft.Column([
                 _text(title, T.FS_SM),
                 ft.Row([self._mix_slider]),
                 self._mix_row,
+                self._mix_hint,
             ], spacing=T.SPACE_1),
         )
+
+        return self._mix_panel
 
     def _on_mix_drag(self, event) -> None:
         index = self._mix_index(event.control.value)
         if index != self._mix_preview:
             self._mix_preview = index
             self._paint_mix(index)
-            safe_update(self._mix_row)
+            safe_update(self._mix_panel)
 
     def _on_mix_drag_end(self, event) -> None:
         index = self._mix_index(event.control.value)
@@ -213,7 +223,7 @@ class FlowView(ft.Container):
         self._mix_preview = index
         self._mix_slider.value = index / (len(FLOW_MIXES) - 1)
         self._paint_mix(index)
-        safe_update(self._mix_row)
+        safe_update(self._mix_panel)
         mix = FLOW_MIXES[index]
         if mix == self._mix:
             return
@@ -221,18 +231,22 @@ class FlowView(ft.Container):
         self._mix = mix
         if not self._busy:
             self._busy = True
-            self._page_ref.run_task(self._reload, None, self._catalog)
+            offline = getattr(self._state, "service", None) is None
+            self._page_ref.run_task(self._reload, None, self._catalog if offline else None)
 
     def _load(self, catalog, mix):
         if catalog is None:
             catalog = self._state.insights.catalog()
-            expansion = self._expanded_candidates(catalog)
+            expansion = self._expanded_candidates(catalog, mix)
             if expansion is not None:
                 tracks, artist_refs, related = expansion
                 catalog = self._state.insights.catalog(
                     extra_candidates=tracks, artist_refs=artist_refs, related=related,
                 )
-        result = catalog.build(mix=mix)
+        previous = frozenset()
+        if self._result and mix != self._rendered_mix:
+            previous = frozenset(recording_ref(item.track) for item in self._result.songs)
+        result = catalog.build(mix=mix, previous=previous)
         stations = {"personal": catalog.station("personal", mix=mix), "discovery": result.songs}
         return catalog, result, stations, settings_store.get_reduce_motion()
 
@@ -242,16 +256,18 @@ class FlowView(ft.Container):
             self._expanded.clear()
             self.refresh()
 
-    def _expanded_candidates(self, catalog):
+    def _expanded_candidates(self, catalog, mix):
         if getattr(self._state, "service", None) is None:
             return None
-        seeds = self._state.insights.flow.radio_seeds(catalog.profile, self._radio_turn)
+        seeds = self._state.insights.flow.radio_seeds(catalog.profile, self._radio_turn, mix=mix)
         key = tuple(recording_ref(seed) for seed in seeds)
         if key not in self._expanded:
             expansion = self._online_expansion(catalog, seeds)
             if expansion is None:
                 return None
-            self._expanded = {key: expansion}
+            if len(self._expanded) >= len(FLOW_MIXES):
+                self._expanded.clear()
+            self._expanded[key] = expansion
         return self._expanded[key]
 
     def _online_expansion(self, catalog, seeds=None):
@@ -291,6 +307,7 @@ class FlowView(ft.Container):
                 catalog, result, stations, reduced_motion = await asyncio.to_thread(self._load, catalog, mix)
                 if mix == self._mix:
                     break
+                catalog = None
         except Exception:
             _LOGGER.exception("Flow")
             self._status.content = empty_state(
@@ -516,9 +533,12 @@ class FlowView(ft.Container):
             days = tn("flow.profile.days.one", "flow.profile.days.other", profile.listening_days)
             rows.append(_text(days, T.FS_SM, muted=True))
             labels = {source: f"{_source_name(source)} ({count})" for source, count in profile.source_counts}
+            contributions = {}
             for affinity in profile.affinities:
                 for source in affinity.sources:
-                    labels.setdefault(source, _source_name(source))
+                    contributions[source] = contributions.get(source, 0) + 1
+            for source, count in contributions.items():
+                labels.setdefault(source, f"{_source_name(source)} ({count})")
             sources = " · ".join(labels.values())
             rows.append(_text(t("flow.profile.sources", sources=sources), T.FS_SM, muted=True))
             rows.append(_text(t("flow.profile.scope"), T.FS_SM, muted=True))
