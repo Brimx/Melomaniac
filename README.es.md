@@ -42,7 +42,7 @@ Aplicación de escritorio y Android para **transferir playlists entre YouTube Mu
 
 ---
 
-**5.8.1** corrige la reproducción por streaming en Windows remuxeando los streams DASH (`ftypdash`) de Innertube directo a M4A estándar con FFmpeg y registrando el directorio gestionado `bin/` antes de montar la interfaz. Consulta el [historial de cambios](CHANGELOG.es.md).
+**5.9.0** presenta Audio v2: en escritorio la reproducción pasa a `libmpv` (con `flet-audio` como respaldo) y en Android a Media3/ExoPlayer, con ecualizador de 10 bandas, efectos de audio, selección de dispositivo de salida y visualizador de espectro en tiempo real. Consulta el [historial de cambios](CHANGELOG.es.md).
 
 ## Por qué existe Melomaniac
 

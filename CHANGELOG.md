@@ -2,6 +2,17 @@
 
 **English** · [Español](CHANGELOG.es.md)
 
+## 5.9.0 — 2026-12-19
+
+- **Audio v2 engines.** Desktop now plays through `libmpv` (`services/mpv_audio_backend.py`, `python-mpv`) by default, falling back to `flet-audio` when unavailable (`MELOMANIAC_AUDIO_BACKEND=flet` forces the old engine). Android uses the new `flet-media3-audio` extension over AndroidX Media3/ExoPlayer (`services/media3_audio_backend.py`) with a `MediaSessionService`, ongoing notification and lock-screen controls. Both implement the shared `AudioBackend` contract in `core/playback.py`.
+- **Equalizer and effects.** New Audio popover (`ui/dialogs/audio_effects_dialog.py`) with a 10-band equalizer (32 Hz–16 kHz, ±12 dB), presets, automatic preamp and limiter, volume normalization (ReplayGain track/album or dynamic), speed 0.5×–2× with optional pitch correction, balance, mono and output-device selection. Settings persist in `settings_store` and the panel is only mounted while open.
+- **Real-time spectrum.** The visualizer consumes live PCM: `TeeAudioProcessor` on Android Media3 and stream PCM on desktop, analyzed by the shared `LiveSpectrumAnalyzer` (`engine/audio_spectrum.py`) without temporary files or FFmpeg.
+- **Player performance.** Single-view mount, zero `saveLayer` in the player, UI suspension while the window is hidden or unfocused, throttled progress labels, a GPU-cached PNG vinyl disc and marquee/ticker guards, covered by `tests/test_player_perf_guards.py`.
+- **Player and Now Playing.** Three-tab audio panel, Apple-style output selector, playlist navigation from Now Playing, and queue/metadata refinements.
+- **Library and Search.** Quick import of remote playlists and albums into the local library from Library cards and Search album details (`save_local_manifest`), without downloading audio.
+- **Android.** Font-scale clamp, onboarding keeps theme swatches, and the Media3 transport is wired through the playback queue with synchronized state, metadata/artwork and previous/next controls.
+- **Packaging.** Desktop builds use the Flet light flavor; Windows bundles `libmpv-2.dll`, macOS links Homebrew `libmpv`, and the APK bundles `flet-media3-audio`. New dependencies: `python-mpv==1.0.8` and `flet-media3-audio`.
+
 ## 5.8.1 — 2026-12-16
 
 - **Windows streaming playback.** Remux direct Innertube YouTube DASH (`ftypdash`) M4A streams to standard `+faststart` M4A via FFmpeg on Windows instead of passing raw DASH URLs to Media Foundation (which caused tracks to immediately end with `COMPLETED` and skip to the next song), and never fall back to raw DASH URLs when FFmpeg is unavailable or remux fails. Linux, macOS and Android continue using direct streaming unchanged.

@@ -2,9 +2,20 @@
 
 **English** · [Español](RELEASE_NOTES.es.md)
 
-The current documented stable version is `5.8.1`. See the [changelog](CHANGELOG.md) for technical details. Packages are available on GitHub Releases.
+The current documented stable version is `5.9.0`. See the [changelog](CHANGELOG.md) for technical details. Packages are available on GitHub Releases.
 
 ---
+
+## v5.9.0 — Audio v2: libmpv on desktop, Media3 on Android, equalizer and effects (2026-12-19)
+
+[Download Melomaniac 5.9.0](https://github.com/Brimx/Melomaniac/releases/tag/v5.9.0)
+
+- **New audio engines.** Desktop playback now runs on `libmpv`, with `flet-audio` as fallback, and Android runs on AndroidX Media3/ExoPlayer through the new `flet-media3-audio` extension, including a media session, ongoing notification and lock-screen controls.
+- **Equalizer and effects.** A new Audio panel offers a 10-band equalizer with presets, volume normalization, playback speed with pitch correction, balance, mono and output-device selection, saved between sessions.
+- **Real-time spectrum.** The visualizer now reads live audio samples, so the spectrum follows what is playing on both desktop and Android without temporary files.
+- **Lighter player.** The player mounts a single view, removes `saveLayer` overhead, suspends its UI work while the window is hidden or unfocused, and caches the vinyl disc as a GPU texture.
+- **Library.** Import remote playlists and albums straight into the local library from Library cards and album details, without downloading audio.
+- **Android polish.** Text scale is clamped, theme swatches survive onboarding, and Media3 controls stay in sync with the queue's metadata, artwork and previous/next buttons.
 
 ## v5.8.1 — Windows streaming playback fix (2026-12-16)
 

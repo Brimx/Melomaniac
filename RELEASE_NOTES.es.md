@@ -2,9 +2,20 @@
 
 [English](RELEASE_NOTES.md) · **Español**
 
-La versión estable documentada es `5.8.1`. El detalle técnico está en [`CHANGELOG.es.md`](CHANGELOG.es.md). Los paquetes se publican en GitHub Releases.
+La versión estable documentada es `5.9.0`. El detalle técnico está en [`CHANGELOG.es.md`](CHANGELOG.es.md). Los paquetes se publican en GitHub Releases.
 
 ---
+
+## v5.9.0 — Audio v2: libmpv en escritorio, Media3 en Android, ecualizador y efectos (2026-12-19)
+
+[Descargar Melomaniac 5.9.0](https://github.com/Brimx/Melomaniac/releases/tag/v5.9.0)
+
+- **Nuevos motores de audio.** En escritorio la reproducción pasa a `libmpv`, con `flet-audio` como respaldo, y Android a AndroidX Media3/ExoPlayer mediante la nueva extensión `flet-media3-audio`, con sesión multimedia, notificación permanente y controles en pantalla de bloqueo.
+- **Ecualizador y efectos.** Nuevo panel de Audio con ecualizador de 10 bandas y presets, normalización de volumen, velocidad de reproducción con corrección de tono, balance, mono y selección de dispositivo de salida, guardados entre sesiones.
+- **Espectro en tiempo real.** El visualizador ahora lee muestras de audio en vivo, así que el espectro sigue lo que suena en escritorio y Android sin archivos temporales.
+- **Reproductor más ligero.** El reproductor monta una sola vista, elimina el costo de `saveLayer`, suspende su trabajo de UI cuando la ventana está oculta o sin foco y cachea el disco de vinilo como textura de GPU.
+- **Biblioteca.** Importa playlists y álbumes remotos directo a la biblioteca local desde tarjetas de Biblioteca y el detalle de álbumes, sin descargar audio.
+- **Pulido de Android.** La escala de texto queda acotada, los swatches de tema sobreviven a la bienvenida y los controles Media3 se mantienen sincronizados con metadatos, portada y botones anterior/siguiente de la cola.
 
 ## v5.8.1 — Corrección de reproducción en streaming en Windows (2026-12-16)
 

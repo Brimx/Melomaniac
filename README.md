@@ -42,7 +42,7 @@ Desktop and Android application to **transfer playlists between YouTube Music, A
 
 ---
 
-**5.8.1** fixes streaming playback on Windows by remuxing direct Innertube DASH (`ftypdash`) audio streams to standard M4A via FFmpeg and registering the managed `bin/` directory before mounting the UI. See the [changelog](CHANGELOG.md).
+**5.9.0** introduces Audio v2: desktop playback moves to `libmpv` (with `flet-audio` as fallback) and Android to Media3/ExoPlayer, adding a 10-band equalizer, audio effects, output-device selection, and a real-time spectrum visualizer. See the [changelog](CHANGELOG.md).
 
 ## Why Melomaniac exists
 

@@ -2,6 +2,17 @@
 
 [English](CHANGELOG.md) · **Español**
 
+## 5.9.0 — 2026-12-19
+
+- **Motores de audio v2.** En escritorio la reproducción pasa a `libmpv` (`services/mpv_audio_backend.py`, `python-mpv`) por defecto, con `flet-audio` como respaldo si no está disponible (`MELOMANIAC_AUDIO_BACKEND=flet` fuerza el motor anterior). Android usa la nueva extensión `flet-media3-audio` sobre AndroidX Media3/ExoPlayer (`services/media3_audio_backend.py`) con `MediaSessionService`, notificación permanente y controles en pantalla de bloqueo. Ambos implementan el contrato `AudioBackend` compartido en `core/playback.py`.
+- **Ecualizador y efectos.** Nuevo popover de Audio (`ui/dialogs/audio_effects_dialog.py`) con ecualizador de 10 bandas (32 Hz–16 kHz, ±12 dB), presets, preamp y limitador automáticos, normalización de volumen (ReplayGain por pista/álbum o dinámica), velocidad 0,5×–2× con corrección de tono opcional, balance, mono y selección de dispositivo de salida. La configuración se guarda en `settings_store` y el panel solo se monta mientras está abierto.
+- **Espectro en tiempo real.** El visualizador consume PCM en vivo: `TeeAudioProcessor` en Android Media3 y PCM del stream en escritorio, analizado por `LiveSpectrumAnalyzer` (`engine/audio_spectrum.py`) sin archivos temporales ni FFmpeg.
+- **Rendimiento del reproductor.** Montaje de una sola vista, cero `saveLayer` en el reproductor, suspensión de la UI mientras la ventana está oculta o sin foco, etiquetas de progreso con actualización limitada, disco de vinilo PNG cacheado en GPU y guardas de marquesina/ticker, cubiertas por `tests/test_player_perf_guards.py`.
+- **Reproductor y Reproduciendo.** Panel de audio de tres pestañas, selector de salida estilo Apple Music, navegación a la playlist desde Reproduciendo y ajustes de cola/metadatos.
+- **Biblioteca y Buscar.** Importación rápida de playlists y álbumes remotos a la biblioteca local desde tarjetas de Biblioteca y el detalle de álbumes en Buscar (`save_local_manifest`), sin descargar audio.
+- **Android.** Límite de la escala de texto, la bienvenida conserva los swatches de tema y el transporte Media3 se conecta a la cola con estado sincronizado, metadatos/portada y botones anterior/siguiente.
+- **Empaquetado.** Las compilaciones de escritorio usan el flavor ligero de Flet; Windows incluye `libmpv-2.dll`, macOS enlaza el `libmpv` de Homebrew y el APK incluye `flet-media3-audio`. Nuevas dependencias: `python-mpv==1.0.8` y `flet-media3-audio`.
+
 ## 5.8.1 — 2026-12-16
 
 - **Reproducción por streaming en Windows.** Los streams M4A DASH (`ftypdash`) obtenidos por la ruta directa de Innertube se cachean y remuxean a M4A estándar (`+faststart`) con FFmpeg en Windows en lugar de pasar la URL DASH cruda a Media Foundation (que emitía `COMPLETED` de inmediato y saltaba a la siguiente pista), sin entregar URLs DASH crudas si falta FFmpeg o falla el remux. Linux, macOS y Android mantienen el streaming directo sin cambios.
