@@ -64,12 +64,13 @@ def stop_running_tray(config_dir: Path, *, downloads: bool = False) -> bool:
 
 
 class TrayRuntime:
-    def __init__(self, config_dir: Path, command: list[str], *, on_exit=None) -> None:
+    def __init__(self, config_dir: Path, command: list[str], *, on_exit=None, notify=None) -> None:
         self._journal = JobJournal(config_dir / "jobs.sqlite3")
         self._endpoint = config_dir / _ENDPOINT
         self._command = command
         self._env = dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1") if getattr(sys, "frozen", False) else None
         self._on_exit = on_exit
+        self._notify = notify
         self._ready = Event()
         self._address = None
         self._paused = False
@@ -164,9 +165,21 @@ class TrayRuntime:
             if action == b"sync":
                 options.append("--force")
             try:
-                subprocess.run(self._command + options, stdin=subprocess.DEVNULL,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, env=self._env,
+                if self._notify:
+                    try:
+                        scheduled = next_due(self._journal.path)
+                    except sqlite3.Error:
+                        scheduled = None
+                    if scheduled is not None and (action == b"sync" or scheduled <= time.time()):
+                        self._notify("config.tray.started")
+                result = subprocess.run(self._command + options, stdin=subprocess.DEVNULL,
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False, env=self._env,
                                creationflags=subprocess.CREATE_NO_WINDOW if hasattr(subprocess, "CREATE_NO_WINDOW") else 0)
-            except OSError:
+                if self._notify and result.stdout:
+                    report = json.loads(result.stdout)
+                    count = sum(run.get("downloaded", 0) for run in report["runs"])
+                    if count:
+                        self._notify("config.tray.completed", count=count)
+            except (OSError, ValueError, TypeError, KeyError, AttributeError):
                 pass
             retry_at = time.time() + _RETRY_SECONDS

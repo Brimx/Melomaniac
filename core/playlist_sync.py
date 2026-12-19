@@ -138,6 +138,7 @@ class SyncResult:
     preview: tuple[SyncItem, ...] = ()
     started_at: float = 0.0
     finished_at: float = 0.0
+    downloaded: int = 0
 
 
 OPEN_STATES = frozenset({"pending", "review", "retry", "sending", "uncertain"})
@@ -270,12 +271,13 @@ class PlaylistSync:
                                       preview=tuple(preview), started_at=started, finished_at=time.time())
                 await asyncio.to_thread(self.store.observe, link, current)
                 keys = {item.key for item in current}
+                downloaded = 0
                 if remote:
                     await self._apply_remote(link, snapshot, keys)
                 else:
                     if _observations is not None:
                         await self._require_source(link, snapshot)
-                    await self._apply_downloads(link, keys)
+                    downloaded = await self._apply_downloads(link, keys)
                 counts = await asyncio.to_thread(self.store.counts, link_id)
                 if counts.get("review") or counts.get("uncertain") or counts.get("sending"):
                     status = SyncStatus.REVIEW
@@ -283,7 +285,7 @@ class PlaylistSync:
                     status = SyncStatus.DEFERRED
                 else:
                     status = SyncStatus.COMPLETE
-                result = SyncResult(status, link_id, counts)
+                result = SyncResult(status, link_id, counts, downloaded=downloaded)
             except SyncBlocked as exc:
                 result = SyncResult(exc.status, link_id, {}, reason=exc.reason)
             except PermissionError:
@@ -384,7 +386,8 @@ class PlaylistSync:
                 ):
                     raise SyncBlocked(SyncStatus.REVIEW, "target_edited_after_write")
 
-    async def _apply_downloads(self, link: SyncLink, keys: set[str]) -> None:
+    async def _apply_downloads(self, link: SyncLink, keys: set[str]) -> int:
+        completed = 0
         downloads = self.downloads
         assert downloads is not None and isinstance(link.target, DownloadTarget)
         items = await asyncio.to_thread(self.store.items, link.link_id)
@@ -402,5 +405,7 @@ class PlaylistSync:
                                     match_id=item.match_id, reason=result.reason, job_id=result.job_id)
             if result.state in ("confirmed", "present"):
                 confirmed.add(item.recording_key)
+            completed += int(result.state == "confirmed")
             if result.state == "retry":
                 break
+        return completed

@@ -96,6 +96,14 @@ async def run(tray):
         ))
         if response.message_type == MessageType.ERROR:
             raise RuntimeError("StatusNotifierWatcher unavailable")
+        def send_notice(message):
+            loop.call_soon_threadsafe(bus.send, Message(
+                destination="org.freedesktop.Notifications", path="/org/freedesktop/Notifications",
+                interface="org.freedesktop.Notifications", member="Notify", signature="susssasa{sv}i",
+                body=["Melomaniac", 0, str(tray.icon_path), "Melomaniac", message, [], {}, -1],
+            ))
+
+        tray._send_notice = send_notice
         tray.ready()
         await stopped.wait()
     finally:

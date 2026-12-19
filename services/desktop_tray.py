@@ -41,6 +41,7 @@ async def launch(config_dir):
 async def wait_for_handoff(process, state):
     """Durante un lote en curso el dueño de la cola conserva los trabajos."""
     action = asyncio.create_task(process.stdout.readline())
+    initial = len(getattr(state, "download_done", ()))
     try:
         while True:
             jobs = [getattr(state, "_download_task", None),
@@ -54,6 +55,9 @@ async def wait_for_handoff(process, state):
         if action.done():
             choice = action.result().strip()
             return choice.decode("ascii") if choice in (b"open", b"downloads", b"quit") else "open"
+        count = len(getattr(state, "download_done", ())) - initial
+        if count > 0:
+            process.stdin.write(f"completed {count}\n".encode("ascii"))
         return "detach"
     finally:
         if not action.done():
@@ -65,13 +69,21 @@ class Tray:
     def __init__(self, config_dir):
         from services.tray_runtime import TrayRuntime
 
-        self.runtime = TrayRuntime(config_dir, command(), on_exit=lambda: self.stop())
+        self.runtime = TrayRuntime(config_dir, command(), on_exit=lambda: self.stop(), notify=self.notify)
+        self._send_notice = lambda message: None
         self.attached = True
         self.stop = lambda: None
         self.refresh = lambda: None
         self.icon_path = Path(__file__).resolve().parents[1] / "resources" / "icon.png"
         self._lock = threading.Lock()
         self._closing = False
+
+    def notify(self, key, **values):
+        try:
+            self._send_notice(t(key, **values))
+        except Exception:
+            # Las notificaciones del escritorio son opcionales.
+            pass
 
     def actions(self):
         items = [("open", t("config.tray.open")), ("downloads", t("nav.downloads"))]
@@ -106,7 +118,13 @@ class Tray:
         print("ready", flush=True)
 
         def transfer():
+            self.notify("config.tray.active")
             line = sys.stdin.readline().strip()
+            while line.startswith("completed "):
+                count = line.removeprefix("completed ")
+                if count.isdecimal():
+                    self.notify("config.tray.completed", count=count)
+                line = sys.stdin.readline().strip()
             with self._lock:
                 if self._closing:
                     return
@@ -135,6 +153,14 @@ class Tray:
                                 pystray.Menu(lambda: (item(*pair) for pair in self.actions())))
         self.stop = icon.stop
         self.refresh = icon.update_menu
+        if sys.platform == "darwin":
+            script = ('on run argv\ndisplay notification (item 1 of argv) '
+                      'with title "Melomaniac"\nend run')
+            self._send_notice = lambda message: subprocess.run(
+                ["/usr/bin/osascript", "-e", script, message], timeout=4,
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            self._send_notice = lambda message: icon.notify(message, "Melomaniac")
 
         def setup(icon):
             icon.visible = True

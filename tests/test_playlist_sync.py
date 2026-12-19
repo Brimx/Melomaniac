@@ -228,6 +228,7 @@ class TestPlaylistSync(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(second.counts, {"confirmed": 1})
             third = await runner.run_once(link.link_id)
             self.assertEqual(third.counts, second.counts)
+            self.assertEqual((second.downloaded, third.downloaded), (1, 0))
             transfer.assert_called_once()
             save_local_manifest(name="Segunda colección", manifest_id="list-2", manifests_dir=manifests)
             second_link = self.store.add(SyncLink(self.source, DownloadTarget("list-2", str(library)),

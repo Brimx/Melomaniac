@@ -122,7 +122,7 @@ def main(argv=None) -> int:
             register_managed_bin_dir()
             runs = asyncio.run(sync_once(CONFIG_DIR, dry_run=args.dry_run,
                                          while_open=args.while_open, force=args.force))
-        summary = [{"status": r.status.value, "counts": r.counts} for r in runs]
+        summary = [{"status": r.status.value, "counts": r.counts, **({"downloaded": r.downloaded} if r.downloaded else {})} for r in runs]
         code = max((EXIT[r.status] for r in runs), default=0)
     except Exception:
         code, summary = 40, [{"status": "error", "counts": {}}]

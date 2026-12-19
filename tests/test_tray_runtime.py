@@ -1,3 +1,4 @@
+import asyncio
 import json
 import sqlite3
 import tempfile
@@ -5,9 +6,27 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 from threading import Event
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from services.tray_runtime import TrayRuntime, next_due, stop_running_tray
+
+
+class HandoffTest(unittest.IsolatedAsyncioTestCase):
+    async def test_notify_only_new_downloads_before_detaching(self):
+        from types import SimpleNamespace
+        from services.desktop_tray import wait_for_handoff
+
+        process = SimpleNamespace(stdin=Mock(), stdout=asyncio.StreamReader())
+        state = SimpleNamespace(download_done=["old"])
+
+        async def finish():
+            state.download_done.append("new")
+
+        state._download_task = asyncio.create_task(finish())
+        self.assertEqual(await wait_for_handoff(process, state), "detach")
+        process.stdin.write.assert_called_once_with(b"completed 1\n")
+        self.assertEqual(await wait_for_handoff(process, state), "detach")
+        process.stdin.write.assert_called_once()
 
 
 class TrayRuntimeTests(unittest.TestCase):
@@ -74,11 +93,14 @@ class TrayRuntimeTests(unittest.TestCase):
     @patch("services.tray_runtime.next_due", return_value=0)
     def test_overdue_schedule_starts_periodic_worker(self, due, run):
         scheduled = Event()
-        run.side_effect = lambda *args, **kwargs: scheduled.set()
-        tray = TrayRuntime(self.config, ["melomaniac"])
+        run.return_value.stdout = b'{"runs":[{"downloaded":2},{"counts":{"confirmed":88}}]}'
+        notice = Mock(side_effect=lambda key, **kw: scheduled.set() if kw else None)
+        tray = TrayRuntime(self.config, ["melomaniac"], notify=notice)
         self.assertTrue(tray.start())
         try:
             self.assertTrue(scheduled.wait(3))
+            notice.assert_any_call("config.tray.started")
+            notice.assert_called_with("config.tray.completed", count=2)
             self.assertEqual(run.call_args.args[0], ["melomaniac", "--sync-once", "--while-open"])
         finally:
             tray.stop()
