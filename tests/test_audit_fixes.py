@@ -725,6 +725,56 @@ class TestContextMenuLibraryAndSettingsCoercion(unittest.TestCase):
 
         asyncio.run(_run())
 
+    def test_artist_related_cards_and_essentials_expand_beyond_top_tracks(self) -> None:
+        from ui.views.search_view import SearchView
+
+        top = [Track(id=f"t{i}", name=f"Tema {i}", artist="Daft Punk", album=f"Album {i}",
+                     duration="3:00", img_url="", platform="YouTube Music") for i in range(5)]
+        extra = [Track(id=f"x{i}", name=f"Otra {i}", artist="Daft Punk", album=f"Otro {i}",
+                       duration="3:00", img_url="", platform="YouTube Music") for i in range(6)]
+        related = [{"id": "r1", "name": "Artista Uno", "img_url": "https://img/uno.jpg"},
+                   {"id": "r2", "name": "Artista Dos", "img_url": ""}]
+
+        async def _search(platform, query, *, kind="songs", limit=20):
+            if kind == "artists":
+                return [{"id": "dp", "name": "Daft Punk"}]
+            return [{"id": tr.id, "name": tr.name, "artist": tr.artist, "album": tr.album}
+                    for tr in extra] if kind == "songs" else []
+
+        async def _overview(platform, artist_id):
+            return {"artist": {"id": artist_id, "name": "Daft Punk"},
+                    "top_tracks": top, "albums": [], "related_artists": related}
+
+        sv = SearchView(_mock_page(), SimpleNamespace(
+            service=SimpleNamespace(search_catalog=_search, fetch_artist_overview=_overview)))
+
+        async def _run() -> None:
+            await sv._open_artist_by_name("YouTube Music", "Daft Punk")
+            # Esenciales parte de la ficha y amplía con el catálogo, no solo del top 5.
+            merged = await sv._collect_artist_songs()
+            self.assertEqual(len(merged), len(top) + len(extra))
+            self.assertEqual(merged[:len(top)], top)
+            # Relacionados se dibujan como tarjetas con portada y nombre, no como textos.
+            related_row = next(
+                c for c in sv._detail_lv.controls
+                if isinstance(c, ft.Container) and isinstance(c.content, ft.Row)
+                and c.content.scroll == ft.ScrollMode.AUTO
+            )
+            cards = related_row.content.controls
+            self.assertEqual([card.content.controls[1].value for card in cards],
+                             ["Artista Uno", "Artista Dos"])
+            self.assertTrue(all(callable(card.on_click) for card in cards))
+            self.assertFalse(any(isinstance(card, (ft.TextButton, ft.OutlinedButton)) for card in cards))
+            # El botón de Esenciales ya no ocupa todo el ancho.
+            essentials = next(
+                c for c in sv._detail_lv.controls
+                if isinstance(c, ft.Row)
+                and any(isinstance(b, ft.OutlinedButton) for b in c.controls)
+            )
+            self.assertEqual(essentials.alignment, ft.MainAxisAlignment.START)
+
+        asyncio.run(_run())
+
     def test_entity_overlay_preserves_current_module_and_closes_cleanly(self) -> None:
         from ui.shell.main_ui import PlaylistManagerUI
 
