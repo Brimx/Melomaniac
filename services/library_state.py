@@ -285,9 +285,12 @@ class LibraryState:
         img_url: str = "",
         cover_urls: Optional[list[str]] = None,
         external_url: str = "",
+        summary: PlaylistSummary | None = None,
     ):
         """Importa una playlist remota como manifiesto local sin descargar audio."""
-        from engine.local_manifests import get_local_manifests_dir, manifest_key, save_local_manifest
+        from core.i18n import t
+        from engine.local_manifests import (ManifestConflictError, get_local_manifests_dir,
+                                            manifest_key, save_local_manifest)
         from engine.normalizer import normalize_playlist_id
 
         if self.service is None:
@@ -297,7 +300,17 @@ class LibraryState:
             raise ValueError("Playlist sin identificador válido")
 
         source = playlist_id_or_url if platform == "Apple Music" else pid
-        meta, tracks = await self.service.fetch_playlist(platform, source, None, use_cache=False)
+        snap = self.get_snapshot(platform)
+        if summary is None:
+            summary = next((item for item in snap.items if item.id == pid), None)
+        account = snap.account_ref if summary is not None else ""
+        if account:
+            meta, tracks = await self.fetch_playlist_detail(summary, refresh=True)
+            if (meta.read_complete is not True or meta.source_total != len(tracks)
+                    or meta.from_stale_cache or self.get_snapshot(platform).account_ref != account):
+                raise ValueError(t("sync.reason.incomplete_playlist"))
+        else:
+            meta, tracks = await self.service.fetch_playlist(platform, source, None, use_cache=False)
         if not tracks:
             raise ValueError("La playlist no devolvió canciones; no se guardó el manifiesto")
         meta_name = str(getattr(meta, "name", "") or "") if meta is not None else ""
@@ -343,6 +356,8 @@ class LibraryState:
 
         key = manifest_key(platform, pid, resolved_name)
         manifests_dir = get_local_manifests_dir()
+        if await asyncio.to_thread((manifests_dir / f"{key}.json").exists):
+            raise ManifestConflictError(t("library.notify.copy_exists"))
         cover_files = await asyncio.to_thread(
             self._download_manifest_covers,
             resolved_covers[:4],
@@ -351,7 +366,8 @@ class LibraryState:
             manifests_dir,
         )
 
-        manifest = save_local_manifest(
+        manifest = await asyncio.to_thread(
+            save_local_manifest, linked_account=account, create_only=True,
             platform=platform,
             playlist_id=pid,
             name=resolved_name,
@@ -372,6 +388,7 @@ class LibraryState:
         return await self.import_playlist_manifest(
             summary.platform,
             summary.id,
+            summary=summary,
             name=summary.name,
             cover_urls=list(summary.cover_urls or []),
             external_url=summary.external_url or "",
@@ -650,6 +667,13 @@ class LibraryState:
         await asyncio.to_thread(playlist_cache.save, platform, summary.id, meta, tracks, account_ref=account)
         snap = self.get_snapshot(platform)
         if snap.account_ref == account:
+            from engine.local_manifests import refresh_linked_manifest
+            try:
+                changed = await asyncio.to_thread(refresh_linked_manifest, platform, summary.id, account, tracks)
+            except OSError:
+                changed = False
+            if changed:
+                self.notify()
             # En Apple poder editar una lista compartida no demuestra autoría.
             owned = summary.is_owned if platform == "Apple Music" else meta.can_edit
             if platform == "Spotify" and meta.owner_id:

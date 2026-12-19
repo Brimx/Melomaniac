@@ -1235,6 +1235,7 @@
   "library.local_status.imported_other": "{n} importadas (sin audio)",
   "library.local_tab.folders": "Carpetas",
   "library.local_tab.playlists": "Playlists",
+  "library.notify.copy_exists": "Ya existe una copia. Se conservó el contenido local.",
   "library.notify.fav_added": "Añadida a Favoritos: {name}",
   "library.notify.fav_removed": "Quitada de Favoritos: {name}",
   "library.notify.folder_already_added": "Esa carpeta ya está en la Biblioteca",

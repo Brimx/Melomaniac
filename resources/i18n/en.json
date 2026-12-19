@@ -1235,6 +1235,7 @@
   "library.local_status.imported_other": "{n} imported (no audio)",
   "library.local_tab.folders": "Folders",
   "library.local_tab.playlists": "Playlists",
+  "library.notify.copy_exists": "A copy already exists. Local content was preserved.",
   "library.notify.fav_added": "Added to Favorites: {name}",
   "library.notify.fav_removed": "Removed from Favorites: {name}",
   "library.notify.folder_already_added": "That folder is already in Library",

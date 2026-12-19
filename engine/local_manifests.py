@@ -195,6 +195,8 @@ class LocalPlaylistManifest:
     created_at: str = ""
     manifest_id: str = ""
     path: str = ""
+    linked_account: str = ""
+    linked_digest: str = ""
     _revision: str | None = field(default=None, init=False, repr=False, compare=False)
 
     def resolved_cover_sources(self, manifests_dir: Path | str | None = None) -> list[str]:
@@ -246,6 +248,8 @@ class LocalPlaylistManifest:
             "cover_files": cover_files,
             "external_url": self.external_url,
             "created_at": self.created_at,
+            "linked_account": self.linked_account,
+            "linked_digest": self.linked_digest,
             "count": len(self.tracks),
             "tracks": [track_to_manifest_dict(t, self.platform) for t in self.tracks],
         }
@@ -290,6 +294,8 @@ class LocalPlaylistManifest:
             tracks=tracks,
             created_at=str(data.get("created_at") or ""),
             manifest_id=manifest_id,
+            linked_account=str(data.get("linked_account") or ""),
+            linked_digest=str(data.get("linked_digest") or ""),
             path=path,
         )
 
@@ -386,6 +392,8 @@ def save_local_manifest(
     cover_files: Iterable[str] | None = None,
     external_url: str = "",
     tracks: Iterable[Track | dict[str, Any]] = (),
+    create_only: bool = False,
+    linked_account: str = "",
     created_at: str = "",
     manifest_id: str = "",
     manifests_dir: Path | str | None = None,
@@ -426,6 +434,8 @@ def save_local_manifest(
             tracks=resolved_tracks,
             created_at=ts,
             manifest_id=key,
+            linked_account=linked_account,
+            linked_digest=_track_digest(resolved_tracks, platform) if linked_account else "",
         )
     else:
         if cover_files is not None:
@@ -450,6 +460,8 @@ def save_local_manifest(
         target = base / f"{safe_id}.json"
 
     with _manifest_write_lock(target):
+        if create_only and target.exists():
+            raise ManifestConflictError("Playlist already exists")
         current, raw = _read_manifest(target)
         if manifest._revision is not None and (current is None or current._revision != manifest._revision):
             raise ManifestConflictError("El manifiesto cambió. Vuelve a abrirlo para editar.")
@@ -475,6 +487,7 @@ def mutate_local_manifest(
     mutation: Callable[[LocalPlaylistManifest], bool],
     *,
     manifests_dir: Path | str | None = None,
+    preserve_paths: bool = False,
 ) -> tuple[LocalPlaylistManifest | None, bool]:
     """Aplica un cambio breve sobre la revisión actual sin recrear un manifiesto eliminado."""
     target = _resolve_target_path(identifier, manifests_dir=manifests_dir)
@@ -484,6 +497,8 @@ def mutate_local_manifest(
         manifest, raw = _read_manifest(target)
         if manifest is None:
             return None, False
+        if preserve_paths and any(isinstance(row, dict) and row.get("source_path") for row in raw["tracks"]):
+            return manifest, False
         # Cambios que solo añaden pistas preservan exactamente las entradas previas.
         previous_tracks = manifest.to_dict()["tracks"]
         if not mutation(manifest):
@@ -494,6 +509,35 @@ def mutate_local_manifest(
             payload["tracks"][:prefix] = raw["tracks"]
         manifest._revision = _write_manifest_json(target, {**raw, **payload})
         return manifest, True
+
+
+def _track_digest(tracks, platform):
+    rows = [track_to_manifest_dict(track, platform) for track in tracks]
+    return hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()
+
+
+def refresh_linked_manifest(platform, playlist_id, account, tracks, *, manifests_dir=None) -> bool:
+    """Actualiza solo una copia intacta de la misma cuenta, bajo el bloqueo del manifiesto."""
+    if not account or not playlist_id:
+        return False
+    key = manifest_key(platform, playlist_id)
+    target = _resolve_target_path(key, manifests_dir=manifests_dir)
+    if not target or not target.is_file():
+        return False
+
+    def refresh(manifest):
+        if (manifest.platform != platform or manifest.linked_account != account
+                or manifest.id != normalize_playlist_id(platform, playlist_id)
+                or manifest.linked_digest != _track_digest(manifest.tracks, platform)):
+            return False
+        digest = _track_digest(tracks, platform)
+        if digest == manifest.linked_digest:
+            return False
+        manifest.tracks = list(tracks)
+        manifest.linked_digest = digest
+        return True
+
+    return mutate_local_manifest(key, refresh, manifests_dir=manifests_dir, preserve_paths=True)[1]
 
 
 def list_local_manifests(

@@ -71,6 +71,30 @@ class TestLibraryPersistence(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([r.track.name for r in catalog.build().songs], ["Fresh"])
         self.assertEqual([a.track.name for a in catalog.profile.affinities], ["Seed"])
 
+    async def test_remote_copy_requires_a_complete_refresh(self):
+        from unittest.mock import AsyncMock
+        from engine.local_manifests import load_local_manifest
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(patch.object(library_store, "LIBRARY_JSON", root / "library.json"))
+        self.enterContext(patch.object(library_store, "ensure_config_dir"))
+        self.enterContext(patch.object(playlist_cache, "LIBRARY_DETAIL_DIR", root / "details"))
+        self.enterContext(patch("services.favorites_store.refresh_favorite_playlists"))
+        self.enterContext(patch("engine.local_manifests.LOCAL_PLAYLISTS_DIR", root / "copies"))
+        service = LibraryService()
+        library = LibraryState(service)
+        summary = (await library.sync_source(PLATFORM)).items[0]
+        saved = await library.import_summary_as_manifest(summary)
+        changed = Track("new", "New", "Artist", "", "", "", PLATFORM)
+        meta = PlaylistMeta(summary.id, read_complete=False, source_total=2)
+        service.fetch_playlist = AsyncMock(return_value=(meta, [changed]))
+        await library.fetch_playlist_detail(summary, refresh=True)
+        self.assertEqual(load_local_manifest(saved.path).tracks[0].id, saved.tracks[0].id)
+        meta.read_complete = True
+        meta.source_total = 1
+        await library.fetch_playlist_detail(summary, refresh=True)
+        self.assertEqual(load_local_manifest(saved.path).tracks[0].id, "new")
+
     async def test_offline_details_and_ownership_are_isolated_by_account(self):
         root = Path(self.enterContext(TemporaryDirectory()))
         self.enterContext(patch.object(library_store, "LIBRARY_JSON", root / "library.json"))

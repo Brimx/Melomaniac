@@ -939,41 +939,7 @@ class LibraryView(ft.Container):
 
     def _on_import_card_to_library(self, summary) -> None:
         """Importa una playlist remota directamente a la Biblioteca local de Melomaniac."""
-        if self.service is None:
-            return
-
-        async def _import() -> None:
-            from core.library_manifests import save_local_manifest
-
-            try:
-                meta, tracks = await self.library_state.fetch_playlist_detail(summary)
-            except Exception as exc:  # noqa: BLE001
-                notify(self._page_ref, t("library.notify.import_error", error=exc), kind="error")
-                return
-            if not tracks:
-                notify(self._page_ref, t("playlist_detail.notify.no_tracks_for_playlist"), kind="warn")
-                return
-            title = getattr(meta, "name", "") or summary.name
-            cover = getattr(meta, "img_url", "") or (summary.cover_urls[0] if getattr(summary, "cover_urls", None) else "")
-            await asyncio.to_thread(
-                save_local_manifest,
-                platform=LOCAL_LIBRARY_LABEL,
-                playlist_id=summary.id,
-                name=title,
-                img_url=cover,
-                tracks=list(tracks),
-            )
-            if self.library_state is not None and hasattr(self.library_state, "notify"):
-                try:
-                    self.library_state.notify()
-                except Exception:
-                    pass
-            notify(self._page_ref, t("search.notify.saved_to_library", name=title))
-
-        try:
-            self._page_ref.run_task(_import)
-        except Exception:
-            spawn_task(_import())
+        self._save_remote_as_manifest(summary)
 
     def _on_send_card_to_gestion(self, summary) -> None:
         """Carga cualquier playlist/carpeta de Biblioteca directamente en Gestión."""
@@ -1592,6 +1558,10 @@ class LibraryView(ft.Container):
 
     def _invalidate_local(self) -> None:
         self._local_dirty = True
+        if self.visible and self._platform == LOCAL_LIBRARY_LABEL and self._detail is None:
+            # Conservar las tarjetas hasta que la lectura confirme cambios locales.
+            self._request_local_sections()
+            return
         self._refresh()
 
     def _request_local_sections(self) -> None:

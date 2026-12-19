@@ -231,6 +231,32 @@ with tempfile.TemporaryDirectory() as tmp:
 
 
 class TestLocalManifestEngine(unittest.TestCase):
+    def test_linked_copy_tracks_remote_changes_until_local_edit(self):
+        import tempfile
+        from engine.local_manifests import (save_local_manifest, load_local_manifest,
+                                            refresh_linked_manifest, append_tracks_to_manifest)
+        from core.models import Track
+        with tempfile.TemporaryDirectory() as directory:
+            opts = dict(manifests_dir=directory)
+            platform = "YouTube Music"
+            a, b = [Track(i, i, "artist", "", "", "", platform) for i in "ab"]
+            saved = save_local_manifest(platform=platform, playlist_id="PL123", tracks=[a],
+                                        name="copy", linked_account="one", **opts)
+            def update(account, tracks):
+                return refresh_linked_manifest(platform, "PL123", account, tracks, **opts)
+            with self.assertRaises(OSError):
+                save_local_manifest(platform=platform, playlist_id="PL123", tracks=[b],
+                                    name="copy", linked_account="two", create_only=True, **opts)
+            self.assertFalse(update("two", [b]))
+            self.assertTrue(update("one", [b, b]))
+            self.assertFalse(update("one", [b, b]))
+            self.assertTrue(update("one", []))
+            self.assertTrue(update("one", [a]))
+            append_tracks_to_manifest(saved.manifest_id, [b], **opts)
+            self.assertFalse(update("one", []))
+            copy = load_local_manifest(saved.manifest_id, **opts)
+            self.assertEqual([t.id for t in copy.tracks], ["a", "b"])
+
     def test_save_load_list_and_remove_manifest_under_config_dir(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             cfg_dir = Path(tmp) / "xdg_melomaniac"
