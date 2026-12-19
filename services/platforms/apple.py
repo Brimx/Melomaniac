@@ -43,6 +43,19 @@ from services.platforms._common import (
 from services.circuit_breaker import RateLimitError
 
 
+def _is_apple_favorite_playlist(item: dict) -> bool:
+    attrs = item.get("attributes") or {}
+    name, pid = attrs.get("name"), item.get("id")
+    return (
+        item.get("type") == "library-playlists"
+        and attrs.get("canEdit") is False
+        and isinstance(name, str)
+        and name.strip().casefold() in {"favoritos", "canciones favoritas", "favorite songs", "favourite songs"}
+        and isinstance(pid, str)
+        and re.fullmatch(r"p\.[\w-]+", pid) is not None
+    )
+
+
 class AppleAuthError(RuntimeError):
     """Error no reintentable de la sesión web de Apple Music."""
 
@@ -487,6 +500,7 @@ class AppleClient:
         url = f"{APPLE_API_BASE}/me/library/playlists"
         params = {"limit": 100}
         out: list[PlaylistSummary] = []
+        favorites: dict[str, PlaylistSummary] = {}
         next_url: Optional[str] = url
         while next_url:
             full = next_url if next_url.startswith("http") else f"https://amp-api.music.apple.com{next_url}"
@@ -515,9 +529,10 @@ class AppleClient:
                 cover_urls = [art_url] if art_url else []
                 # external url
                 ext = str(attrs.get("url") or f"https://music.apple.com/library/playlist/{pid}")
-                out.append(PlaylistSummary(
+                summary = PlaylistSummary(
                     platform="Apple Music",
                     id=pid,
+                    profile_kind="collaborative" if attrs.get("hasCollaboration") is True else "",
                     is_owned=(attrs["canEdit"] and not attrs["hasCollaboration"]
                               if isinstance(attrs.get("canEdit"), bool)
                               and isinstance(attrs.get("hasCollaboration"), bool) else None),
@@ -526,8 +541,13 @@ class AppleClient:
                     track_count=count,
                     cover_urls=cover_urls,
                     external_url=ext,
-                ))
+                )
+                out.append(summary)
+                if _is_apple_favorite_playlist(item):
+                    favorites[pid] = summary
             next_url = data.get("next")
+        if len(favorites) == 1:
+            next(iter(favorites.values())).profile_kind = "favorites"
         return out
 
     def _apple_favorite_pages(self, path: str, headers: dict, **params):
@@ -556,12 +576,8 @@ class AppleClient:
             for item in page:
                 if not isinstance(item, dict):
                     continue
-                attrs = item.get("attributes") or {}
-                name, pid = attrs.get("name"), item.get("id")
-                if (item.get("type") == "library-playlists" and attrs.get("canEdit") is False
-                        and isinstance(name, str) and name.strip().casefold() in {"favoritos", "canciones favoritas", "favorite songs", "favourite songs"}
-                        and isinstance(pid, str) and re.fullmatch(r"p\.[\w-]+", pid)):
-                    matches.add(pid)
+                if _is_apple_favorite_playlist(item):
+                    matches.add(item["id"])
         return next(iter(matches)) if len(matches) == 1 else ""
 
     def _apple_favorite_tracks(self, playlist: str, headers: dict) -> tuple[list[Track], int]:

@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import flet as ft
 
+from core.i18n import t
 from core.models import LoadState, Track, TransferState
 from ui.components.widgets import adapt_dialog_for_compact, app_dialog
 from ui.mobile import (
@@ -146,11 +147,26 @@ class TestMobileShellAndBackPriority(unittest.TestCase):
         shell = MobileShell(ui, ft.Stack(), ui.player_bar, on_select_module=ui._select_module)
         ui._mobile_shell = shell
         actions = shell._secondary_actions()
-        actions[1].on_click()
+        self.assertEqual(
+            [action.heading_before for action in actions],
+            [
+                t("nav.group.music"), None,
+                t("nav.group.operations"), None, None,
+                t("nav.group.application"),
+            ],
+        )
+        menu = shell._more_btn.open_menu()
+        self.assertEqual(
+            [item.content.value for item in menu.menu_card.content.controls
+             if isinstance(item.content, ft.Text)],
+            [t("nav.group.music"), t("nav.group.operations"), t("nav.group.application")],
+        )
+        self.assertEqual(handle_mobile_back(ui), "dialog")
+        actions[3].on_click()
         self.assertEqual(ui._current_module, SYNC_MODULE_IDX)
         shell.sync_module(ui._current_module)
         self.assertEqual(shell.nav_bar.selected_index, -1)
-        actions[0].on_click()
+        actions[2].on_click()
         shell.sync_module(ui._current_module)
         self.assertEqual(handle_mobile_back(ui), "module")
         self.assertEqual(ui._current_module, SYNC_MODULE_IDX)
@@ -163,6 +179,11 @@ class TestMobileShellAndBackPriority(unittest.TestCase):
         self.assertTrue(shell._download_btn.visible)
         shell.sync_downloads(0)
         self.assertFalse(shell._download_btn.visible)
+        actions[-1].on_click()
+        self.assertEqual(ui._current_module, CONFIG_MODULE_IDX)
+        shell.sync_module(ui._current_module)
+        self.assertTrue(shell.back_to_origin())
+        self.assertEqual(ui._current_module, 1)
 
     def test_back_button_strict_priority(self) -> None:
         ui = self._make_ui_stub(current_module=1)

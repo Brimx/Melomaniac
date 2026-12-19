@@ -460,6 +460,16 @@ def _remember_track_view(data: dict[str, Any]) -> list[dict[str, Any]]:
     return view
 
 
+def favorite_tracks_for_exclusion() -> list[Track]:
+    """Todas las identidades originales, incluso si Biblioteca agrupó varias."""
+    data = _load_raw()
+    tracks = [entry_to_track(entry) for entry in _manual_tracks(data)]
+    for _, snapshot in _import_snapshots(data):
+        tracks.extend(entry_to_track(entry) for entry in snapshot["tracks"]
+                      if isinstance(entry, dict) and entry.get("key"))
+    return tracks
+
+
 def favorite_tracks_for_flow() -> list[Track]:
     """Devuelve favoritos elegibles para el perfil musical."""
     tracks = [entry_to_track(item.entry) for item in _favorite_index(_load_raw(), for_flow=True).recordings]

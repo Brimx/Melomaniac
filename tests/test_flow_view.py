@@ -111,6 +111,20 @@ class FlowViewTest(IsolatedAsyncioTestCase):
         self.load.assert_called_once()
         self.player.play_tracks.assert_not_called()
 
+    async def test_reenter_flow_refreshes_the_library_after_an_import(self):
+        self.view.refresh()
+        await self.finish_task()
+        self.assertIsNotNone(self.view._current())
+        self.load.side_effect = None
+        self.load.return_value = self.view._state.insights.flow.catalog(
+            [self.first, self.second], favorites=[self.favorite], library_tracks=[self.first, self.second, self.favorite],
+        )
+        self.view.refresh()
+        await self.finish_task()
+        self.assertIsNone(self.view._current())
+        self.assertFalse(self.view._stations["personal"])
+        self.assertFalse(self.view._stations["discovery"])
+
     async def test_online_expansion_marks_radio_tracks_as_related(self):
         self.view._state.service = Mock()
         catalog = self.view._state.insights.flow.catalog([self.first], favorites=[self.favorite])
@@ -120,8 +134,12 @@ class FlowViewTest(IsolatedAsyncioTestCase):
         self.assertEqual(fetch.call_count, 1)
         self.assertEqual(tracks, [new])
         key = artist_key(self.favorite.artist)
-        self.assertEqual(refs, {recording_ref(new): f"radio:{key}"})
-        self.assertEqual(related, {f"radio:{key}": key})
+        self.assertEqual(refs, {})
+        self.assertEqual(related, {artist_key(new.artist): key})
+        expanded = self.view._state.insights.flow.catalog(
+            tracks, favorites=[self.favorite], related=related, artist_refs=refs,
+        )
+        self.assertEqual(expanded.build().songs[0].reason.code, "related")
 
     async def test_hidden_recommendation_is_removed_and_undo_restores_it(self):
         self.view.refresh()

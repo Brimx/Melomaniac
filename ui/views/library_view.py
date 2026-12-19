@@ -16,6 +16,8 @@ from core.models import PlaylistMeta
 from engine.local_manifests import detect_platform_from_url
 from services import settings_store
 from services.library_state import LibraryState, visible_library_sources
+from services.playlist_profile import can_set_profile_inclusion, profile_weight, toggle_profile_inclusion
+from ui.components.context_menu import ContextMenuAction
 from ui.theme.fonts import FONT_HEADLINE, FONT_HEADLINE_BOLD, FONT_TEXT, mono_family
 from ui.components.playlist_card import PlaylistCard
 from ui.views.playlist_detail_view import PlaylistDetailView
@@ -1054,10 +1056,8 @@ class LibraryView(ft.Container):
         from ui.mobile import is_compact as _is_compact_card
 
         is_pinned = settings_store.is_library_item_pinned(summary.platform, summary.id)
-        extra_card_actions = None
+        extra_card_actions = []
         if not is_local_item and self.service is not None:
-            from ui.components.context_menu import ContextMenuAction
-
             extra_card_actions = [
                 ContextMenuAction(
                     t("nav.follow_playlist"), icon=PIcons.ARROWS_CLOCKWISE,
@@ -1069,6 +1069,20 @@ class LibraryView(ft.Container):
                     on_click=lambda s=summary: self._on_import_card_to_library(s),
                 )
             ]
+
+        def card_actions():
+            if not can_set_profile_inclusion(summary):
+                return extra_card_actions
+            included = profile_weight(summary) > 0
+            return [
+                *extra_card_actions,
+                ContextMenuAction(
+                    t("library.profile.include"),
+                    icon=PIcons.CHECK_CIRCLE if included else PIcons.CIRCLE,
+                    on_click=lambda: toggle_profile_inclusion(summary),
+                ),
+            ]
+
         card = PlaylistCard(
             summary,
             state=state,
@@ -1081,7 +1095,7 @@ class LibraryView(ft.Container):
             on_remove=(self._confirm_delete_playlist if can_delete else None),
             is_favorite=is_fav,
             subtitle_line2=subtitle_line2,
-            extra_actions=extra_card_actions,
+            extra_actions=card_actions,
             card_width=resolved_w,
             compact_footer=_is_compact_card(self._page_ref),
         )

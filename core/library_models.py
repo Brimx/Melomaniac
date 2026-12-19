@@ -36,6 +36,7 @@ class PlaylistSummary:
     total_duration_ms: int = 0  # duración total si está disponible (0 = desconocida)
     is_owned: bool | None = None
     account_ref: str = ""
+    profile_kind: str = ""
 
 
 @dataclass

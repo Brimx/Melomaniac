@@ -20,33 +20,57 @@ from services.play_history import PlayHistory
 from services.scrobbling import ScrobbleOutbox
 
 
-def library_collections(*, snapshots=None, verified_details=None, for_flow=False):
+def library_collections(*, snapshots=None, verified_details=None, for_flow=False,
+                        library_tracks=None, playlist_weights=None):
     """Consulta el índice y las copias completas correspondientes a cada cuenta."""
     from core.library_store import load_library
     from services import playlist_cache
     from services.library_state import LibraryState
     from services.local_index import shared_index
 
+    from core.music_identity import recording_ref
+    from services.playlist_profile import profile_weight
+
     groups = []
+
+    def collect(group, summary, *, verified=True):
+        if library_tracks is not None:
+            library_tracks.extend(group.tracks or ())
+        if group.platform == "Spotify":
+            return
+        if for_flow:
+            weight = profile_weight(summary) if verified else 0
+            if not weight:
+                return
+            if playlist_weights is not None:
+                for track in group.tracks or ():
+                    if track.platform == "Spotify":
+                        continue
+                    ref = recording_ref(track)
+                    playlist_weights[ref] = max(playlist_weights.get(ref, 0), weight)
+        groups.append(group)
+
     snapshots = load_library() if snapshots is None else snapshots
     details = verified_details or {}
     for platform, snapshot in snapshots.items():
         # Biblioteca sigue mostrando Spotify. No derivar métricas o perfiles
         # de su catálogo remoto (Spotify Developer Policy, III.13).
-        if platform == "Spotify":
+        if platform == "Spotify" and library_tracks is None:
             continue
         for summary in snapshot.items:
-            if for_flow and (not snapshot.account_ref or summary.is_owned is not True):
-                continue
             cached = (playlist_cache.load(platform, summary.id, account_ref=snapshot.account_ref)
                       if snapshot.account_ref else None)
             rows = cached.tracks if cached is not None else None
             if rows is None and not for_flow and not snapshot.account_ref:
                 rows = details.get((platform, summary.id))
-            groups.append(Collection(platform, summary.id, summary.track_count,
-                                     None if rows is None else tuple(rows)))
+            if rows is None and library_tracks is not None:
+                library_tracks.extend(details.get((platform, summary.id), ()))
+            collect(Collection(platform, summary.id, summary.track_count,
+                               None if rows is None else tuple(rows)), summary,
+                    verified=bool(snapshot.account_ref))
     for item in list_local_manifests():
-        groups.append(Collection("manifest", item.manifest_id or item.path, len(item.tracks), tuple(item.tracks)))
+        collect(Collection("manifest", item.manifest_id or item.path, len(item.tracks), tuple(item.tracks)),
+                LibraryState._summary_for_manifest(item) if for_flow else None)
 
     library = LibraryState()
     folders = library.local_folder_summaries() + library.downloaded_playlist_summaries()
@@ -70,8 +94,8 @@ def library_collections(*, snapshots=None, verified_details=None, for_flow=False
     for summary in folders:
         root = Path(summary.id).resolve()
         tracks = tuple(by_folder[root])
-        groups.append(Collection("local", str(root), summary.track_count,
-                                 tracks if tracks or not summary.track_count else None))
+        collect(Collection("local", str(root), summary.track_count,
+                           tracks if tracks or not summary.track_count else None), summary)
     return groups, files
 
 
@@ -175,16 +199,13 @@ class MusicInsights:
                 use_local=True, now: datetime | None = None, extra_candidates=(),
                 artist_refs=None, related=None, **features):
         """Un único historial externo elegido para cubrir el período previo al registro local."""
-        from core.music_identity import recording_ref
-
         favorites = favorites_store.favorite_tracks_for_flow()
-        excluded: set[str] = set()
-        if candidates is None:
-            groups, _ = library_collections(for_flow=True)
-            library = [track for group in groups for track in (group.tracks or ())]
-            candidates = [*library, *favorites, *extra_candidates]
-            # La biblioteca y los favoritos no se recomiendan, aunque sí perfilan.
-            excluded = {recording_ref(track) for track in (*library, *favorites)}
+        library_tracks = favorites_store.favorite_tracks_for_exclusion()
+        playlist_weights = {}
+        groups, _ = library_collections(for_flow=True, verified_details=self._session_details(),
+                                        library_tracks=library_tracks, playlist_weights=playlist_weights)
+        library = [track for group in groups for track in (group.tracks or ()) if track.platform != "Spotify"]
+        candidates = [*library, *favorites, *(candidates or ()), *extra_candidates]
         rows = []
         first = None
         if use_local:
@@ -199,4 +220,4 @@ class MusicInsights:
                     rows.append({**event.to_dict(), "event_id": event_id})
         return self.flow.catalog(candidates, favorites=favorites, seeds=seeds, listens=rows,
                                  now=now, artist_refs=artist_refs, related=related,
-                                 exclude=excluded, **features)
+                                 library_tracks=library_tracks, playlist_weights=playlist_weights, **features)

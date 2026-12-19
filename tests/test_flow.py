@@ -215,17 +215,57 @@ class TestFlow(TestCase):
         self.assertNotIn(owned, songs)
         self.assertIn(external, songs)
 
+    def test_library_exclusion_matches_cross_provider_recordings_and_whole_albums(self):
+        seed = track("seed", album="Semilla")
+        owned = [
+            track("local", "ORIGEN", name="Tema (Estudio)", album="Álbum", platform="local"),
+            track("same-id", name="Título anterior", isrc="GBABC2612345"),
+        ]
+        copies = [
+            track("other-id", name="tema – estudio", album="Álbum", platform="Apple Music"),
+            track("same-id", name="Título actualizado", isrc="GBABC2612346"),
+            track("new-id", "Origen II", name="Otro nombre", isrc="GB-ABC-26-12345"),
+        ]
+        version = track("live", name="Tema (En vivo)", album="En vivo", release_date="2026-12-10")
+        other_track = track("album-track", album="álbum", release_date="2026-12-10")
+        new_artist = track("fresh", "Otro", album="Álbum", release_date="2026-12-10")
+        catalog = self.service.catalog(
+            [*copies, version, other_track, new_artist], favorites=[seed],
+            library_tracks=iter(owned), exclude=[recording_ref(seed)], now=NOW,
+        )
+        for mix in ("familiar", "balanced", "exploratory"):
+            with self.subTest(mix=mix):
+                flow = catalog.build(mix=mix)
+                self.assertEqual({row.track.id for row in flow.songs}, {"live", "album-track", "fresh"})
+                self.assertEqual({group.representative.track.id for group in flow.albums}, {"live", "fresh"})
+                self.assertEqual({group.representative.track.id for group in flow.new_releases}, {"live", "fresh"})
+                self.assertEqual(catalog.station("personal", mix=mix), flow.songs)
+        self.assertEqual({row.track.id for row in catalog.artist_station("Origen")}, {"live", "album-track"})
+
+    def test_playlist_weights_skip_favorites_and_rejected_recordings(self):
+        favorite, playlist, rejected = (track(key) for key in ("favorite", "playlist", "rejected"))
+        duplicate = track("duplicate", name=favorite.name, platform="Apple Music")
+        self.service.set_feedback("rejected", rejected)
+        profile = self.service.catalog(
+            [], favorites=[favorite], library_tracks=[playlist, rejected, duplicate],
+            playlist_weights={recording_ref(favorite): 1, recording_ref(playlist): 0.5,
+                              recording_ref(rejected): 1, recording_ref(duplicate): 1}, now=NOW,
+        ).profile
+        self.assertEqual([(item.track.id, item.weight, item.sources) for item in profile.affinities],
+                         [("favorite", 3.0, ("favorite",)), ("playlist", 0.5, ("playlist",))])
+
     def test_related_artist_candidates_inherit_seed_affinity(self):
         seed = track("semilla", "Semilla")
         related_track = track("nueva", "Relacionado", album="Otro", genre="")
         refs = {recording_ref(related_track): "REL-1"}
         self.assertFalse(self.service.catalog([related_track], favorites=[seed], now=NOW).build().songs)
-        catalog = self.service.catalog([related_track], favorites=[seed], artist_refs=refs,
-                                       related={"REL-1": "semilla"}, now=NOW)
-        song, = catalog.build().songs
-        self.assertEqual(song.track, related_track)
-        self.assertEqual(song.reason.code, "related")
-        self.assertEqual(song.reason.evidence, seed.artist)
+        for artist_refs, related in ((refs, "REL-1"), ({}, "relacionado")):
+            catalog = self.service.catalog([related_track], favorites=[seed], artist_refs=artist_refs,
+                                           related={related: "semilla"}, now=NOW)
+            song, = catalog.build().songs
+            self.assertEqual(song.track, related_track)
+            self.assertEqual(song.reason.code, "related")
+            self.assertEqual(song.reason.evidence, seed.artist)
 
     def test_artist_station_requires_resolved_homonym_if_ids_conflict(self):
         first, second = track("uno"), track("dos")

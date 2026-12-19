@@ -30,6 +30,7 @@ def _summary_to_dict(s: PlaylistSummary) -> dict:
         "synced_at": s.synced_at or "",
         "total_duration_ms": int(getattr(s, "total_duration_ms", 0) or 0),
         "is_owned": s.is_owned,
+        "profile_kind": s.profile_kind,
     }
 
 
@@ -57,6 +58,7 @@ def _summary_from_dict(d: dict, platform_fallback: str = "") -> PlaylistSummary:
         synced_at=str(d.get("synced_at") or ""),
         total_duration_ms=max(0, _safe_int(d.get("total_duration_ms") or 0, 0)),
         is_owned=d.get("is_owned") if isinstance(d.get("is_owned"), bool) else None,
+        profile_kind=str(d.get("profile_kind") or ""),
     )
 
 

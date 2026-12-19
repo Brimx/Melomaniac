@@ -11,10 +11,11 @@ from typing import Iterable, Mapping
 import re
 
 from core.models import Track
-from core.music_identity import recording_ref
+from core.music_identity import recording_ref, source_ref
 from engine.flow import (
     AcousticFeatures, MusicalContent, artist_key, listening_weight, shuffle_indices, similarity, style_keys,
 )
+from engine.normalizer import normalize_isrc
 
 _REISSUE = re.compile(r"remaster|reissue|reedici[oó]n|anniversary|deluxe|expanded|re.recording", re.I)
 _CATALOG_DATES = frozenset({"apple music", "spotify"})
@@ -207,6 +208,7 @@ def _catalog(tracks: Iterable[Track]) -> dict[str, Track]:
 def _build_profile(
     catalog: dict[str, Track], favorites: dict[str, Track], seeds: dict[str, Track],
     records: list[_Listen], feedback: FlowFeedback, now: datetime,
+    playlist_weights: Mapping[str, float],
 ) -> FlowProfile:
     contribution: dict[tuple[str, str, object], Counter[str]] = defaultdict(Counter)
     skip_days: dict[tuple[str, object], float] = defaultdict(float)
@@ -255,6 +257,13 @@ def _build_profile(
             if ref not in feedback.rejected:
                 weights[ref] += weight
                 provenance[ref].add(source)
+    favorite_keys = {key for track in favorites.values() for key in _library_recording_keys(track)}
+    for ref, weight in playlist_weights.items():
+        track = catalog.get(ref)
+        if (track and ref not in favorites and ref not in feedback.rejected and weight > 0
+                and favorite_keys.isdisjoint(_library_recording_keys(track))):
+            weights[ref] += weight
+            provenance[ref].add("playlist")
     details.update(catalog)
     details.update(favorites)
     details.update(seeds)
@@ -274,6 +283,29 @@ def _content(track: Track, acoustic: AcousticFeatures | None = None, artist_ref:
         artist_key(track.artist), artist_key(track.album), artist_key(track.album_artist),
         style_keys(track.genre or ""), acoustic, artist_ref,
     )
+
+
+def _library_text(value: str) -> str:
+    # Conserva los calificadores de versión aunque cambien sus separadores.
+    return " ".join(re.findall(r"[^\W_]+", artist_key(value)))
+
+
+def _library_album(track: Track) -> tuple[str, str]:
+    return _library_text(track.album_artist or track.artist), _library_text(track.album)
+
+
+def _library_recording_keys(track: Track) -> Iterable[tuple[str, ...]]:
+    platform = artist_key(track.platform)
+    if track.source_path and "://" not in track.source_path:
+        yield ("source", source_ref(track))
+    if platform and platform != "local" and track.id and "://" not in str(track.id):
+        yield ("provider", platform, str(track.id))
+    code = normalize_isrc(track.isrc)
+    if code and re.fullmatch(r"[A-Z]{2}[A-Z0-9]{3}\d{7}", code):
+        yield ("isrc", code)
+    title, artist = _library_text(track.name), _library_text(track.artist)
+    if title and artist:
+        yield ("metadata", artist, title)
 
 
 def _references(affinities: tuple[FlowAffinity, ...]) -> list[FlowAffinity]:
@@ -309,6 +341,7 @@ def _rank(
         if ref in feedback.hidden or ref in feedback.rejected:
             continue
         candidate = describe(ref, track)
+        related_artist = related.get(candidate.artist_ref or candidate.artist)
         best: FlowRecommendation | None = None
         for entry, content in references:
             musical, code, evidence = similarity(candidate, content)
@@ -316,8 +349,7 @@ def _rank(
                 musical, code, evidence = 1.0, "same_recording", entry.track.name
             # Un artista relacionado con una semilla hereda parte de su afinidad;
             # nunca se presenta como si fuera la misma grabación o el mismo artista.
-            if (0.7 > musical and candidate.artist_ref
-                    and related.get(candidate.artist_ref) == artist_key(entry.track.artist)
+            if (0.7 > musical and related_artist == content.artist
                     and candidate.artist != content.artist):
                 musical, code, evidence = 0.7, "related", entry.track.artist
             score = musical * entry.weight
@@ -415,6 +447,8 @@ class FlowCatalog:
         recording_aliases: Mapping[str, str] | None = None,
         related: Mapping[str, str] | None = None,
         exclude: Iterable[str] = (),
+        library_tracks: Iterable[Track] = (),
+        playlist_weights: Mapping[str, float] | None = None,
     ) -> None:
         self._now = _aware(now) if now else datetime.now(timezone.utc)
         self._feedback = feedback
@@ -422,7 +456,11 @@ class FlowCatalog:
         self._related = dict(related or {})
         # Lo que ya está en la biblioteca sigue alimentando el perfil, pero no se
         # recomienda: Flow debe descubrir, no repetir la colección del usuario.
-        self._excluded = frozenset(exclude)
+        excluded = frozenset(exclude)
+        library_tracks = tuple(library_tracks)
+        owned_recordings = {key for track in library_tracks for key in _library_recording_keys(track)}
+        self._owned_albums = {key for key in map(_library_album, library_tracks) if all(key)}
+        library_catalog = _catalog(library_tracks)
         self._acoustics = dict(acoustics or {})
         candidates = list(candidates)
         self._favorites = _catalog(favorites)
@@ -441,15 +479,18 @@ class FlowCatalog:
                 self._artist_refs[ref] = next(iter(matches))
             self._seeds[ref] = seed
         self._records = _read_listens(
-            listens, {**self._favorites, **self._seeds, **self._candidates}, self._now,
+            listens, {**library_catalog, **self._favorites, **self._seeds, **self._candidates}, self._now,
             recording_aliases or {},
         )
         self.profile = _build_profile(
-            self._candidates, self._favorites, self._seeds, self._records, feedback, self._now,
+            {**library_catalog, **self._candidates}, self._favorites, self._seeds,
+            self._records, feedback, self._now, playlist_weights or {},
         )
-        discoverable = {ref: track for ref, track in self._candidates.items()
-                        if ref not in self._excluded}
-        self._ranked = _rank(discoverable, self.profile, feedback, self._acoustics,
+        self._discoverable = {
+            ref: track for ref, track in self._candidates.items()
+            if ref not in excluded and owned_recordings.isdisjoint(_library_recording_keys(track))
+        }
+        self._ranked = _rank(self._discoverable, self.profile, feedback, self._acoustics,
                              self._artist_refs, self._related)
 
         def artist_identity(track: Track, ref: str) -> str:
@@ -468,7 +509,7 @@ class FlowCatalog:
             else:
                 self._buckets[2].append(item)
         self._release_pool = _catalog(_release_candidates(
-            (track for ref, track in self._candidates.items() if ref not in self._excluded),
+            (track for track in self._discoverable.values() if _library_album(track) not in self._owned_albums),
             self.profile.known_recordings, self._now,
         ))
 
@@ -488,7 +529,8 @@ class FlowCatalog:
         return FlowResult(
             self.profile, songs,
             _groups(grouped, album=False, limit=limit, artist_refs=self._artist_refs),
-            _groups(grouped, album=True, limit=limit, artist_refs=self._artist_refs),
+            _groups((item for item in grouped if _library_album(item.track) not in self._owned_albums),
+                    album=True, limit=limit, artist_refs=self._artist_refs),
             _alternate(_rotation(self._records, self._candidates, self._feedback, self._now), limit),
             _groups(releases, album=True, limit=limit, artist_refs=self._artist_refs),
         )
@@ -526,7 +568,7 @@ class FlowCatalog:
         rows = (
             FlowRecommendation(track, 1.0, FlowReason("artist_station", artist, track, ("seed",)))
             for ref, track in sorted(matches.items()) if self._artist_refs.get(ref, "") == selected
-            and ref not in self._feedback.hidden and ref not in self._feedback.rejected
+            and ref in self._discoverable and ref not in self._feedback.hidden and ref not in self._feedback.rejected
         )
         return tuple(islice(rows, max(0, limit)))
 

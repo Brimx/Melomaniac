@@ -66,6 +66,7 @@ _KEY_STREAM_WITHOUT_DOWNLOAD = "stream_without_download"
 _KEY_LAST_PLAYBACK = "last_playback"
 _KEY_RECENT_PLAYLISTS = "recent_playlists"
 _KEY_LIBRARY_SORT_ORDER = "library_sort_order"
+_KEY_PLAYLIST_PROFILE = "playlist_profile"
 _KEY_CHECK_UPDATES_ON_START = "check_updates_on_start"
 _KEY_FFMPEG_AUTO_INSTALL_FAIL_DATE = "ffmpeg_auto_install_fail_date"
 _RECENT_PLAYLISTS_MAX = 24
@@ -173,6 +174,26 @@ def save_settings(data: dict[str, Any]) -> None:
 
 def _get_bool(key: str, default: bool) -> bool:
     return _coerce_bool(load_settings().get(key), default)
+
+
+def playlist_profile_inclusion(platform: str, account: str, playlist_id: str) -> bool | None:
+    key = json.dumps([platform, account, playlist_id])
+    entries = load_settings().get(_KEY_PLAYLIST_PROFILE)
+    value = entries.get(key) if isinstance(entries, dict) else None
+    return value if isinstance(value, bool) else None
+
+
+def set_playlist_profile_inclusion(
+    platform: str, account: str, playlist_id: str, included: bool,
+) -> None:
+    key = json.dumps([platform, account, playlist_id])
+    with _LOCK:
+        data = load_settings()
+        raw = data.get(_KEY_PLAYLIST_PROFILE)
+        entries = dict(raw) if isinstance(raw, dict) else {}
+        entries[key] = included
+        data[_KEY_PLAYLIST_PROFILE] = entries
+        save_settings(data)
 
 
 def _set_bool(key: str, value: bool) -> None:

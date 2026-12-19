@@ -41,6 +41,14 @@ class ContextMenuAction:
     danger: bool = False
     visible: bool = True
     divider_before: bool = False
+    heading_before: str | None = None
+
+
+def _menu_heading(label: str) -> ft.Text:
+    return ft.Text(
+        label, size=FS_META, color=TEXT_MUTED, font_family=FONT_HEADLINE,
+        max_lines=1, overflow=ft.TextOverflow.ELLIPSIS,
+    )
 
 
 def _resolve_actions(
@@ -89,6 +97,11 @@ def build_popup_menu_items(
                     disabled=True,
                 )
             )
+        if action.heading_before:
+            items.append(ft.PopupMenuItem(
+                content=_menu_heading(action.heading_before),
+                disabled=True,
+            ))
         color = _menu_action_color(action)
         row_controls: list[ft.Control] = []
         ico = _menu_action_icon(action, color)
@@ -296,23 +309,27 @@ def show_context_menu(
         card_controls.append(
             ft.Container(
                 padding=ft.Padding.symmetric(horizontal=12, vertical=6),
-                content=ft.Text(
-                    title,
-                    size=FS_META,
-                    color=TEXT_MUTED,
-                    font_family=FONT_HEADLINE,
-                    max_lines=1,
-                    overflow=ft.TextOverflow.ELLIPSIS,
-                ),
+                content=_menu_heading(title),
             )
         )
         card_controls.append(ft.Divider(height=1, color=BORDER_ROW))
 
-    divider_count = 0
+    item_height = 34
+    heading_height = 28
+    est_h = (heading_height if title else 0) + 14
     for action in visible_actions:
         if action.divider_before and len(card_controls) > (2 if title else 0):
             card_controls.append(ft.Divider(height=1, color=BORDER_ROW))
-            divider_count += 1
+            est_h += 1
+        if action.heading_before:
+            card_controls.append(ft.Container(
+                height=heading_height,
+                padding=ft.Padding.symmetric(horizontal=SPACE_2),
+                alignment=ft.Alignment.CENTER_LEFT,
+                content=_menu_heading(action.heading_before),
+            ))
+            est_h += heading_height
+        est_h += item_height
         color = _menu_action_color(action)
         row_controls: list[ft.Control] = []
         ico = _menu_action_icon(action, color)
@@ -331,7 +348,7 @@ def show_context_menu(
         )
 
         item_ctrl = ft.Container(
-            height=34,
+            height=item_height,
             margin=ft.Margin.symmetric(horizontal=4),
             padding=ft.Padding.symmetric(horizontal=10, vertical=6),
             border_radius=RADIUS_SM,
@@ -386,7 +403,6 @@ def show_context_menu(
     if x is not None and y is not None:
         page_w = float(getattr(page, "width", None) or 1200)
         page_h = float(getattr(page, "height", None) or 650)
-        est_h = (28 if title else 0) + len(visible_actions) * 34 + divider_count * 1 + 14
         left = max(8.0, min(float(x), max(8.0, page_w - width - 8.0)))
         top = max(8.0, min(float(y), max(8.0, page_h - est_h - 8.0)))
         positioned: ft.Control = ft.Container(content=menu_card, left=left, top=top)

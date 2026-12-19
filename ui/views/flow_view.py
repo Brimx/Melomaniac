@@ -27,6 +27,7 @@ _SOURCE_LABELS = {
     "local": "flow.source.local",
     "favorite": "home.section.favorites",
     "seed": "flow.source.seed",
+    "playlist": "flow.source.playlist",
 }
 _REASON_LABELS = {
     "album": "flow.reason.album",
@@ -143,8 +144,8 @@ class FlowView(ft.Container):
                 self._status.content = _text(t("flow.loading"), muted=True)
                 self._status.visible = True
                 safe_update(self._status)
-            # Reutiliza el catálogo ya construido: la expansión de red solo corre una vez.
-            self._page_ref.run_task(self._reload, None, self._catalog)
+            # Releer Biblioteca y preferencias. Solo se reutiliza la radio de la semilla.
+            self._page_ref.run_task(self._reload)
 
     @staticmethod
     def _mix_index(value: float) -> int:
@@ -238,8 +239,11 @@ class FlowView(ft.Container):
         seed = catalog.profile.affinities[0].track if catalog.profile.affinities else None
         key = recording_ref(seed) if seed is not None else ""
         if key not in self._expanded:
-            self._expanded[key] = self._online_expansion(catalog) or ()
-        return self._expanded[key] or None
+            expansion = self._online_expansion(catalog)
+            if expansion is None:
+                return None
+            self._expanded = {key: expansion}
+        return self._expanded[key]
 
     def _online_expansion(self, catalog):
         """Suma la radio pública de la afinidad principal como artistas relacionados.
@@ -265,8 +269,10 @@ class FlowView(ft.Container):
                 unique.setdefault(recording_ref(track), track)
         if not unique:
             return None
-        marker = f"radio:{seed_key}"
-        return (list(unique.values()), {ref: marker for ref in unique}, {marker: seed_key})
+        # La radio expresa una relación, no una identidad compartida de artista.
+        related = {artist_key(track.artist): seed_key for track in unique.values()
+                   if artist_key(track.artist) != seed_key}
+        return list(unique.values()), {}, related
 
     async def _reload(self, change=None, catalog=None) -> None:
         try:

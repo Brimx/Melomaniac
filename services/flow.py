@@ -105,12 +105,15 @@ class FlowService:
         recording_aliases: Mapping[str, str] | None = None,
         related: Mapping[str, str] | None = None,
         exclude: Iterable[str] = (),
+        library_tracks: Iterable[Track] = (),
+        playlist_weights: Mapping[str, float] | None = None,
     ) -> FlowCatalog:
         """Proyecta un snapshot. El llamante entrega únicamente fuentes autorizadas."""
         return FlowCatalog(
             candidates, favorites=favorites, listens=listens, seeds=seeds, now=now,
             feedback=self.feedback(), acoustics=acoustics, artist_refs=artist_refs,
             recording_aliases=recording_aliases, related=related, exclude=exclude,
+            library_tracks=library_tracks, playlist_weights=playlist_weights,
         )
 
     def build(

@@ -40,6 +40,37 @@ class LibraryService:
 
 
 class TestLibraryPersistence(unittest.IsolatedAsyncioTestCase):
+    async def test_flow_excludes_foreign_and_spotify_without_learning_from_them(self):
+        from core.library_models import LibrarySnapshot
+        from services import favorites_store
+        from services.flow import FlowService
+
+        def song(key, name, platform=PLATFORM):
+            return Track(key, name, "Artist", name, "3:00", "", platform)
+
+        playlists = {
+            PLATFORM: [PlaylistSummary(PLATFORM, "own", "Own", is_owned=True, account_ref="a"),
+                       PlaylistSummary(PLATFORM, "foreign", "Other", is_owned=False, account_ref="a")],
+            "Spotify": [PlaylistSummary("Spotify", "sp", "Saved", is_owned=True, account_ref="b")],
+        }
+        snapshots = {p: LibrarySnapshot(p, items=rows, account_ref=rows[0].account_ref)
+                     for p, rows in playlists.items()}
+        self.enterContext(patch.object(library_store, "load_library", return_value=snapshots))
+        self.enterContext(patch.object(playlist_cache, "load", return_value=None))
+        self.enterContext(patch.object(insights, "list_local_manifests", return_value=[]))
+        self.enterContext(patch.object(LibraryState, "local_folder_summaries", return_value=[]))
+        self.enterContext(patch.object(LibraryState, "downloaded_playlist_summaries", return_value=[]))
+        self.enterContext(patch("services.settings_store.playlist_profile_inclusion", return_value=None))
+        self.enterContext(patch.object(favorites_store, "favorite_tracks_for_flow", return_value=[]))
+        self.enterContext(patch.object(favorites_store, "favorite_tracks_for_exclusion", return_value=[]))
+        details = {(p, r.id): [song(r.id, r.name, p)] for p, rows in playlists.items() for r in rows}
+        service = insights.MusicInsights(None, session_details=lambda: details)
+        service.flow = FlowService(Path(self.enterContext(TemporaryDirectory())) / "feedback.json")
+        candidates = [song("new" + name, name) for name in ("Own", "Other", "Saved", "Fresh")]
+        catalog = service.catalog(extra_candidates=candidates, seeds=[song("seed", "Seed")], use_local=False)
+        self.assertEqual([r.track.name for r in catalog.build().songs], ["Fresh"])
+        self.assertEqual([a.track.name for a in catalog.profile.affinities], ["Seed"])
+
     async def test_offline_details_and_ownership_are_isolated_by_account(self):
         root = Path(self.enterContext(TemporaryDirectory()))
         self.enterContext(patch.object(library_store, "LIBRARY_JSON", root / "library.json"))

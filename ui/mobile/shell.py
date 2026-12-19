@@ -6,7 +6,7 @@ Proporciona el contenedor raíz para Android y modo compacto (< 600 px):
   Configuración (engranaje, 48×48 dp).
 - ``MobileMiniPlayer`` acoplado encima de la barra de navegación.
 - ``ft.NavigationBar`` inferior con los 5 destinos principales:
-  Inicio / Buscar / Gestión / Biblioteca / Descargas.
+  Inicio / Buscar / Gestión / Biblioteca / Flow.
 - Manejador de botón Atrás (``handle_mobile_back``) con prioridad estricta:
   Now Playing → diálogos/sheets → detalle de playlist → Inicio → salir.
 """
@@ -56,7 +56,12 @@ MOBILE_NAV_DESTS = tuple(
     (idx, *MODULES[idx]) for idx in (HOME_MODULE_IDX, SEARCH_MODULE_IDX, 0, 1, FLOW_MODULE_IDX)
 )
 CONFIG_MODULE_IDX = 3
-_SECONDARY = (2, SYNC_MODULE_IDX, ACTIVITY_MODULE_IDX, LISTENING_MODULE_IDX, STATISTICS_MODULE_IDX)
+_SECONDARY_GROUPS = (
+    ("nav.group.music", (LISTENING_MODULE_IDX, STATISTICS_MODULE_IDX)),
+    ("nav.group.operations", (2, SYNC_MODULE_IDX, ACTIVITY_MODULE_IDX)),
+    ("nav.group.application", (CONFIG_MODULE_IDX,)),
+)
+_SECONDARY = tuple(idx for _, destinations in _SECONDARY_GROUPS for idx in destinations)
 
 
 def _module_title_for(idx: int) -> str:
@@ -426,9 +431,10 @@ class MobileShell(ft.SafeArea):
             ContextMenuAction(
                 _module_title_for(idx), icon=MODULES[idx][1],
                 on_click=lambda target=idx: self._on_select_module(target),
-                divider_before=idx == LISTENING_MODULE_IDX,
+                heading_before=t(heading) if position == 0 else None,
             )
-            for idx in _SECONDARY
+            for heading, destinations in _SECONDARY_GROUPS
+            for position, idx in enumerate(destinations)
         ]
 
     def sync_downloads(self, count: int, *, update=True):
@@ -512,7 +518,7 @@ class MobileShell(ft.SafeArea):
 
     def sync_module(self, module_idx: int) -> None:
         """Sincroniza el título de cabecera, icono de Config y destino activo."""
-        if module_idx in (*_SECONDARY, CONFIG_MODULE_IDX):
+        if module_idx in _SECONDARY:
             if module_idx in self._route:
                 self._route = self._route[:self._route.index(module_idx) + 1]
             else:
@@ -532,7 +538,7 @@ class MobileShell(ft.SafeArea):
             size=22,
             color=ACCENT if is_cfg else TEXT_MUTED,
         )
-        if is_cfg or module_idx in _SECONDARY:
+        if module_idx in _SECONDARY:
             self.nav_bar.selected_index = -1
         else:
             for nav_pos, (mod_idx, _key, _glyph) in enumerate(MOBILE_NAV_DESTS):
