@@ -6,7 +6,7 @@ import logging
 
 import flet as ft
 
-from core.flow import FLOW_MIXES, FlowRecommendation
+from core.flow import FLOW_MIXES, FLOW_SHELF_SIZE, FlowRecommendation
 from core.i18n import t, tn
 from core.models import Track
 from core.music_identity import recording_ref
@@ -83,7 +83,8 @@ class FlowView(ft.Container):
         self._result = None
         self._stations = {}
         self._catalog = None
-        self._expanded: dict[str, tuple] = {}
+        self._expanded: dict[tuple, tuple] = {}
+        self._radio_turn = 0
         self._mix = settings_store.get_flow_mix()
         self._rendered_mix = self._mix
         self._drag_x = 0.0
@@ -126,7 +127,7 @@ class FlowView(ft.Container):
                          font_family=FONT_HEADLINE_BOLD, expand=True, max_lines=1,
                          overflow=ft.TextOverflow.ELLIPSIS),
                 *([self._pager] if compact_shell else []),
-                app_icon_button(PIcons.ARROWS_CLOCKWISE, lambda _: self.refresh(),
+                app_icon_button(PIcons.ARROWS_CLOCKWISE, self._rotate_radio,
                                 tooltip=t("library.btn.refresh"), width=T.MOBILE_TOUCH_TARGET,
                                 height=T.MOBILE_TOUCH_TARGET),
             ], spacing=T.SPACE_1),
@@ -234,45 +235,43 @@ class FlowView(ft.Container):
         stations = {"personal": catalog.station("personal", mix=mix), "discovery": result.songs}
         return catalog, result, stations, settings_store.get_reduce_motion()
 
+    def _rotate_radio(self, _event=None):
+        if not self._busy:
+            self._radio_turn += 1
+            self._expanded.clear()
+            self.refresh()
+
     def _expanded_candidates(self, catalog):
-        """Una expansión por semilla: los recálculos de feedback no repiten la red."""
-        seed = catalog.profile.affinities[0].track if catalog.profile.affinities else None
-        key = recording_ref(seed) if seed is not None else ""
+        if getattr(self._state, "service", None) is None:
+            return None
+        seeds = self._state.insights.flow.radio_seeds(catalog.profile, self._radio_turn)
+        key = tuple(recording_ref(seed) for seed in seeds)
         if key not in self._expanded:
-            expansion = self._online_expansion(catalog)
+            expansion = self._online_expansion(catalog, seeds)
             if expansion is None:
                 return None
             self._expanded = {key: expansion}
         return self._expanded[key]
 
-    def _online_expansion(self, catalog):
-        """Suma la radio pública de la afinidad principal como artistas relacionados.
-
-        Se ejecuta en el worker del catálogo. Sin sesión de servicio (pruebas) o
-        sin red se conserva la biblioteca tal cual.
-        """
+    def _online_expansion(self, catalog, seeds=None):
+        """Combina radios sin confundir la procedencia con la identidad del artista."""
         if getattr(self._state, "service", None) is None:
             return None
-        try:
-            affinities = catalog.profile.affinities
-            if not affinities:
-                return None
-            seed = affinities[0].track
-            tracks = self._state.insights.flow.online_candidates(seed)
-        except Exception:
-            _LOGGER.debug("Flow sin expansión de radio")
+        flow = self._state.insights.flow
+        if seeds is None:
+            seeds = flow.radio_seeds(catalog.profile, self._radio_turn)
+        if not seeds:
             return None
-        seed_key = artist_key(seed.artist)
-        unique: dict[str, Track] = {}
-        for track in tracks:
-            if track.artist:
-                unique.setdefault(recording_ref(track), track)
-        if not unique:
-            return None
-        # La radio expresa una relación, no una identidad compartida de artista.
-        related = {artist_key(track.artist): seed_key for track in unique.values()
-                   if artist_key(track.artist) != seed_key}
-        return list(unique.values()), {}, related
+        unique, related = {}, {}
+        for seed, batch in zip(seeds, flow.radio_batches(seeds)):
+            origin = artist_key(seed.artist)
+            for track in batch:
+                artist = artist_key(track.artist)
+                if artist:
+                    unique.setdefault(recording_ref(track), track)
+                    if artist != origin:
+                        related.setdefault(artist, origin)
+        return (list(unique.values()), {}, related) if unique else None
 
     async def _reload(self, change=None, catalog=None) -> None:
         try:
@@ -490,7 +489,7 @@ class FlowView(ft.Container):
 
     def _group_section(self, groups, *, album: bool, releases=False) -> ft.Column:
         cards = []
-        for group in groups[:8]:
+        for group in groups[:FLOW_SHELF_SIZE]:
             track = group.representative.track
             callback = (
                 lambda _, track=track: self._on_album(track.album, track.album_artist or track.artist, track.platform)

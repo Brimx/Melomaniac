@@ -23,6 +23,8 @@ _FEEDBACK_LOCK = RLock()
 class FlowService:
     def __init__(self, feedback_path: str | Path = FLOW_FEEDBACK_JSON) -> None:
         self.feedback_path = Path(feedback_path)
+        self._pilot = None
+        self._roots = ()
 
     def feedback(self) -> FlowFeedback:
         with _FEEDBACK_LOCK:
@@ -136,6 +138,35 @@ class FlowService:
     ) -> tuple[Track, ...]:
         upcoming = tuple(tracks)
         return self.catalog(upcoming, **inputs).smart_shuffle(upcoming, current=current, manual_count=manual_count)
+
+    def radio_seeds(self, profile, turn=0):
+        from core.flow import discovery_seeds
+        from engine.flow_acoustics import AcousticPilot
+        from services.settings_store import get_local_folders
+
+        roots = tuple(get_local_folders())
+        if roots != self._roots:
+            self._pilot = AcousticPilot(roots) if roots else None
+            self._roots = roots
+        pilot = self._pilot
+        return discovery_seeds(profile, turn, describe=(
+            (lambda track: pilot.analyze(track.source_path)) if pilot else None
+        ))
+
+    def radio_batches(self, seeds):
+        from concurrent.futures import ThreadPoolExecutor
+        from core.config import NETWORK_CONCURRENCY
+
+        def fetch(seed):
+            try:
+                return self.online_candidates(seed)
+            except Exception:
+                return ()
+
+        if len(seeds) == 1:
+            return [fetch(seeds[0])]
+        with ThreadPoolExecutor(max_workers=NETWORK_CONCURRENCY, thread_name_prefix="flow-radio") as pool:
+            return list(pool.map(fetch, seeds))
 
     def online_candidates(
         self, seed: Track, *, webpage_url: str = "",

@@ -21,6 +21,7 @@ _REISSUE = re.compile(r"remaster|reissue|reedici[oó]n|anniversary|deluxe|expand
 _CATALOG_DATES = frozenset({"apple music", "spotify"})
 FLOW_MIXES = ("familiar", "balanced", "exploratory")
 DEFAULT_FLOW_MIX = "balanced"
+FLOW_SHELF_SIZE = 8
 
 # Grabación conocida, novedad de artista familiar, novedad de artista nuevo.
 _MIX_PATTERNS = {
@@ -308,6 +309,54 @@ def _library_recording_keys(track: Track) -> Iterable[tuple[str, ...]]:
         yield ("metadata", artist, title)
 
 
+def discovery_seeds(profile: FlowProfile, turn=0, *, limit=4, describe=None) -> list[Track]:
+    """Combina afinidad por artista, géneros y escuchas sin favorecer listas enormes."""
+    artists = defaultdict(list)
+    for entry in profile.affinities:
+        key = artist_key(entry.track.artist)
+        if key:
+            artists[key].append(entry)
+    if not artists or limit <= 0:
+        return []
+
+    def priority(key):
+        rows = artists[key]
+        # Las afinidades ya incorporan recencia, saltos y escuchas completas.
+        return rows[0].weight + sum(r.weight for r in rows[1:5]) / 4
+
+    ordered = sorted(artists, key=priority, reverse=True)
+    offset = (turn * limit) % len(ordered)
+    pool = ordered[offset:] + ordered[:offset]
+    listened = next((k for k in ordered if any("local" in r.sources for r in artists[k])), None)
+    if listened and listened not in pool:
+        pool.append(listened)
+    choices = {k: artists[k][turn % len(artists[k])].track for k in pool}
+    genres = {k: style_keys(choices[k].genre or "") for k in pool}
+    sounds = {}
+    if describe:
+        for key in [k for k in pool if choices[k].source_path][:6]:
+            sound = describe(choices[key])
+            if sound:
+                sounds[key] = sound
+    result, styles, selected_sounds = [], set(), []
+    while pool and len(result) < limit:
+        def value(key):
+            novel = bool(genres[key] - styles)
+            distance = 0
+            if key in sounds and selected_sounds:
+                distance = 1 - max(sounds[key].similarity(s) for s in selected_sounds)
+            return (not result and key == listened, bool(result) and novel,
+                    bool(result) and bool(genres[key]) and not (genres[key] & styles),
+                    distance, priority(key) if not turn else 0)
+        key = max(pool, key=value)
+        pool.remove(key)
+        styles.update(genres[key])
+        if key in sounds:
+            selected_sounds.append(sounds[key])
+        result.append(choices[key])
+    return result
+
+
 def _references(affinities: tuple[FlowAffinity, ...]) -> list[FlowAffinity]:
     """Reparte el presupuesto de referencias entre gustos antes de comparar."""
     artists: dict[str, deque[FlowAffinity]] = defaultdict(deque)
@@ -333,9 +382,17 @@ def _rank(
     def describe(ref: str, track: Track) -> MusicalContent:
         return _content(track, acoustics.get(ref), artist_refs.get(ref, ""))
 
-    references = [
-        (entry, describe(entry.recording_ref, entry.track)) for entry in _references(profile.affinities)
-    ]
+    anchors = _references(profile.affinities)
+    # Una radio minoritaria puede estar fuera de las primeras 72 referencias.
+    missing = set(related.values()) - {artist_key(a.track.artist) for a in anchors}
+    for affinity in profile.affinities:
+        if not missing:
+            break
+        artist = artist_key(affinity.track.artist)
+        if artist in missing:
+            anchors.append(affinity)
+            missing.remove(artist)
+    references = [(entry, describe(entry.recording_ref, entry.track)) for entry in anchors]
     ranked = []
     for ref, track in candidates.items():
         if ref in feedback.hidden or ref in feedback.rejected:
@@ -368,16 +425,14 @@ def _alternate(recommendations: Iterable[FlowRecommendation], limit: int) -> tup
 
     pool = list(recommendations)
     result = []
-    previous = ("", "")
+    artists, origins = Counter(), Counter()
+    keys = [pair(item) for item in pool]
     for _ in range(min(max(0, limit), len(pool))):
-        index = next(
-            (i for i, item in enumerate(pool) if all(a != b for a, b in zip(pair(item), previous))),
-            None,
-        )
-        if index is None:
-            index = next((i for i, item in enumerate(pool) if pair(item)[0] != previous[0]), 0)
+        index = min(range(len(keys)), key=lambda i: (artists[keys[i][0]], origins[keys[i][1]]))
+        artist, origin = keys.pop(index)
+        artists[artist] += 1
+        origins[origin] += 1
         result.append(pool.pop(index))
-        previous = pair(result[-1])
     return tuple(result)
 
 
@@ -391,13 +446,22 @@ def _groups(
         if album:
             if not content.album_key:
                 continue
-            key = (*content.album_key, track.release_date[:4])
+            key = content.album_key
             label = track.album
         else:
             key, label = (content.artist_ref or content.artist,), track.artist
         groups.setdefault(key, FlowGroup(key, label, item))
-        if len(groups) >= limit:
+        if not album and len(groups) >= limit:
             break
+    if album:
+        # Mostrar primero un disco por artista antes de repetir su discografía.
+        seen = set()
+        first, rest = [], []
+        for group in groups.values():
+            artist = group.key[0]
+            (rest if artist in seen else first).append(group)
+            seen.add(artist)
+        return tuple((first + rest)[:limit])
     return tuple(islice(groups.values(), limit))
 
 
@@ -526,11 +590,14 @@ class FlowCatalog:
         grouped = [*songs, *(item for item in fresh if recording_ref(item.track) not in featured)]
         releases = _rank(self._release_pool, self.profile, self._feedback, self._acoustics,
                          self._artist_refs, self._related)
+        artists = _groups(grouped, album=False, limit=limit, artist_refs=self._artist_refs)
+        # Dar espacio a otros artistas en la segunda fila cuando hay alternativas.
+        visible = {artist_key(group.label) for group in artists[:FLOW_SHELF_SIZE]}
+        album_pool = [item for item in grouped if _library_album(item.track) not in self._owned_albums]
+        album_pool.sort(key=lambda item: artist_key(item.track.artist) in visible)
         return FlowResult(
-            self.profile, songs,
-            _groups(grouped, album=False, limit=limit, artist_refs=self._artist_refs),
-            _groups((item for item in grouped if _library_album(item.track) not in self._owned_albums),
-                    album=True, limit=limit, artist_refs=self._artist_refs),
+            self.profile, songs, artists,
+            _groups(album_pool, album=True, limit=limit, artist_refs=self._artist_refs),
             _alternate(_rotation(self._records, self._candidates, self._feedback, self._now), limit),
             _groups(releases, album=True, limit=limit, artist_refs=self._artist_refs),
         )

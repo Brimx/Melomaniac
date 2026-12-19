@@ -84,6 +84,40 @@ class TestFlow(TestCase):
         self.assertIn(catalog.build(1, mix="familiar").songs[0].track, familiar)
         self.assertIn(catalog.build(1, mix="exploratory").songs[0].track, exploratory)
 
+    def test_radio_seeds_use_listening_and_cover_different_styles(self):
+        from core.flow import discovery_seeds
+        heard = track("listen", "Oído", genre="reggae")
+        favorites = [track(str(i), f"Grupo {i}", genre=style)
+                     for i, style in enumerate(["metal", "metal", "salsa", "dance", "country", "jazz"])]
+        profile = self.service.catalog([heard], favorites=favorites, listens=[listen(heard)], now=NOW).profile
+        seeds = discovery_seeds(profile)
+        self.assertEqual(seeds[0].artist, "Oído")
+        self.assertEqual(len({item.genre for item in seeds}), 4)
+        self.assertNotEqual(seeds, discovery_seeds(profile, 1))
+
+    def test_optional_local_sound_guides_seed_diversity(self):
+        from core.flow import discovery_seeds
+        favorites = [track(str(i), f"Grupo {i}", source_path=f"/music/{i}.flac") for i in range(4)]
+        profile = self.service.catalog([], favorites=favorites, now=NOW).profile
+        different = profile.affinities[-1].track.id
+        def sound(item):
+            return AcousticFeatures("pilot", (float(item.id == different),))
+        self.assertEqual(discovery_seeds(profile, limit=2, describe=sound)[1].id, different)
+
+    def test_album_and_song_shelves_spread_artists(self):
+        favorites = [track("seed", "Referencia")]
+        pool = [track(str(i), "Frecuente", album=f"Disco {i}") for i in range(9)]
+        pool += [track("new", "Otro", album="Álbum"), track("alt", "Otro", album="Álbum", release_date="2020")]
+        result = self.service.build(pool, favorites=favorites, now=NOW)
+        self.assertEqual(len({i.track.artist for i in result.songs[:2]}), 2)
+        self.assertEqual(len({g.representative.track.artist for g in result.albums[:2]}), 2)
+        self.assertEqual(len(result.albums), 10)
+        pool = [track(str(i), f"Artist {i}", album=f"Album {i}") for i in range(20)]
+        result = self.service.build(pool, favorites=favorites, now=NOW)
+        self.assertTrue({a.label for a in result.artists[:8]}.isdisjoint(
+            a.representative.track.artist for a in result.albums[:8]
+        ))
+
     def test_flow_mix_preference_round_trips(self):
         path = self.service.feedback_path.with_name("settings.json")
         with mock.patch.multiple(settings_store, SETTINGS_JSON=path, _CACHE=None, _LISTENERS=[]):
