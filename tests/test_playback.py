@@ -853,6 +853,25 @@ class TestPlayerBarLifecycleAndEdgeCases(unittest.IsolatedAsyncioTestCase):
             album=second.track.album, artwork_url=second.track.img_url,
         )
 
+    def test_autoplay_toggle_reactivates_a_suppressed_context(self):
+        from unittest.mock import patch
+
+        bar, _ = self._make_bar()
+        item, = self._make_files(1)
+        bar.autoplay = True
+        bar.queue.repeat = RepeatMode.OFF
+        with patch.object(bar, "_load_and_play_current"), patch.object(bar, "_prepare_autoplay"), \
+                patch.object(bar, "_sync_ui"), patch("ui.player.player_bar.settings_store.set_autoplay") as save:
+            bar.play_tracks([item.track], autoplay=False)
+            self.assertFalse(bar._effective_autoplay())
+            bar.toggle_autoplay()
+            self.assertTrue(bar._effective_autoplay())
+            self.assertTrue(bar.autoplay)
+            save.assert_called_once_with(True)
+            bar.toggle_autoplay()
+            self.assertFalse(bar._effective_autoplay())
+            self.assertFalse(bar.autoplay)
+
     def test_flow_station_suppresses_radio_only_for_its_queue(self):
         from unittest.mock import patch
 

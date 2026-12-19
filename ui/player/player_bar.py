@@ -996,9 +996,13 @@ class PlayerBar(ft.Container):
             and request.anchor is current.track and not self.queue.has_next()
         )
 
+    def _effective_autoplay(self) -> bool:
+        """Lo que de verdad se aplicará: el contexto puede desactivarlo temporalmente."""
+        return self.autoplay if self._context_autoplay is None else self._context_autoplay
+
     def _can_autoplay(self) -> bool:
         return (
-            (self.autoplay if self._context_autoplay is None else self._context_autoplay)
+            self._effective_autoplay()
             and self.queue.repeat is RepeatMode.OFF
             and self.queue.current is not None
             and not self.queue.has_next()
@@ -1103,7 +1107,7 @@ class PlayerBar(ft.Container):
             if item is not None:
                 self.queue.enqueue(item)
                 added = True
-        if request.explicit and not added:
+        if not added and (request.explicit or (request.advance and self._effective_autoplay())):
             notify(self._page_ref, t("player.radio.empty"), kind="warn")
         if request.advance:
             self._advance_after_finish()
@@ -1125,11 +1129,14 @@ class PlayerBar(ft.Container):
         self._sync_ui()
 
     def toggle_autoplay(self, _e=None) -> None:
-        self.autoplay = not self.autoplay
+        # Alterna sobre lo que el botón muestra: si el contexto lo desactivó,
+        # el primer clic lo vuelve a activar en vez de apagar el ajuste global.
+        enabled = not self._effective_autoplay()
         self._context_autoplay = None
-        settings_store.set_autoplay(self.autoplay)
+        self.autoplay = enabled
+        settings_store.set_autoplay(enabled)
         request = self._radio_request
-        if not self.autoplay and request is not None and not request.explicit:
+        if not enabled and request is not None and not request.explicit:
             self._radio_request = None
             if request.advance:
                 self._advance_after_finish()
@@ -3336,9 +3343,10 @@ class PlayerBar(ft.Container):
             )
             self._repeat_btn.tooltip = t("player.bar.repeat_off")
         if getattr(self, "_autoplay_btn", None) is not None:
-            set_icon_button_state(self._autoplay_btn, color=ACCENT if self.autoplay else TEXT_MUTED)
+            effective = self._effective_autoplay()
+            set_icon_button_state(self._autoplay_btn, color=ACCENT if effective else TEXT_MUTED)
             self._autoplay_btn.icon_text.font_family = FONT_TEXT
-            self._autoplay_btn.tooltip = t("player.radio.on" if self.autoplay else "player.radio.off")
+            self._autoplay_btn.tooltip = t("player.radio.on" if effective else "player.radio.off")
         if hasattr(self, "_repeat_dot"):
             self._repeat_dot.visible = self.queue.repeat != RepeatMode.OFF
 

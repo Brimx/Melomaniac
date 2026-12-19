@@ -84,6 +84,7 @@ class FlowView(ft.Container):
         self._result = None
         self._stations = {}
         self._catalog = None
+        self._base_catalog = None
         self._expanded: dict[tuple, tuple] = {}
         self._radio_turn = 0
         self._mix = settings_store.get_flow_mix()
@@ -142,6 +143,7 @@ class FlowView(ft.Container):
         """Carga las fuentes autorizadas al entrar sin bloquear la vista."""
         if not self._busy:
             self._busy = True
+            self._base_catalog = None
             if self._result is None:
                 self._status.content = _text(t("flow.loading"), muted=True)
                 self._status.visible = True
@@ -236,7 +238,10 @@ class FlowView(ft.Container):
 
     def _load(self, catalog, mix):
         if catalog is None:
-            catalog = self._state.insights.catalog()
+            # El catálogo base se conserva: cambiar de mezcla solo reexpande la radio.
+            if getattr(self, "_base_catalog", None) is None:
+                self._base_catalog = self._state.insights.catalog()
+            catalog = self._base_catalog
             expansion = self._expanded_candidates(catalog, mix)
             if expansion is not None:
                 tracks, artist_refs, related = expansion
@@ -293,6 +298,8 @@ class FlowView(ft.Container):
     async def _reload(self, change=None, catalog=None) -> None:
         try:
             if change:
+                # El feedback se captura al construir el catálogo: forzar relectura.
+                self._base_catalog = None
                 kind, track, active = change
                 changed = await asyncio.to_thread(
                     self._state.insights.flow.set_feedback, kind, track, active=active,
