@@ -7,7 +7,7 @@ from uuid import uuid4
 import flet as ft
 
 from core.config import ANDROID_AUDIO_FORMAT, AUDIO_FORMATS, PLATFORM_ORDER
-from core.i18n import t
+from core.i18n import t, tn
 from core.jobs import opaque_id
 from core.platform import is_android
 from core.playlist_sync import SYNC_INTERVALS, DownloadTarget, PlaylistRef, SyncBlocked, SyncLink, SyncStatus
@@ -18,8 +18,11 @@ from ui.components.widgets import (
     _ghost_btn, app_dialog, app_text, app_text_field, close_dialog, dialog_action, notify,
     organize_dropdown, safe_update, set_button_text, show_dialog,
 )
-from ui.theme.icons import PIcons
-from ui.theme.tokens import ERROR_COL, MOBILE_TOUCH_TARGET, SPACE_3, TEXT_MUTED
+from ui.theme.icons import PIcons, app_icon
+from ui.theme.tokens import (
+    BORDER_MUTED, ERROR_COL, FS_META, FS_ROW, FS_SM, MOBILE_TOUCH_TARGET, SPACE_0, SPACE_1,
+    SPACE_2, SPACE_3, TEXT_MUTED, TEXT_PRIMARY,
+)
 
 
 async def _verified_ref(runner, summary) -> PlaylistRef:
@@ -69,7 +72,8 @@ def _download_settings(library):
 
 def open_download_link_dialog(page, runner, summary, context, download):
     follow = ft.Checkbox(label=t("sync.download_follow"), value=False)
-    schedule = schedule_picker("hour")
+    schedule_dd = schedule_picker("hour")
+    schedule = _wide(schedule_dd)
     schedule.visible = False
     problem = app_text("", color=ERROR_COL, visible=False)
 
@@ -100,7 +104,7 @@ def open_download_link_dialog(page, runner, summary, context, download):
             verified_source = await _verified_ref(runner, summary)
             observed = await runner.capture_baseline(verified_source)
             await _register(runner, summary, target, False, new_name=summary.name,
-                            schedule=schedule.value, baseline=(verified_source, observed))
+                            schedule=schedule_dd.value, baseline=(verified_source, observed))
         except SyncBlocked as exc:
             if exc.reason in ("download_follow_exists", "download_follow_format"):
                 problem.value = t(f"sync.{exc.reason}")
@@ -130,30 +134,59 @@ def open_download_link_dialog(page, runner, summary, context, download):
     show_dialog(page, dlg)
 
 
+def _wide(control):
+    """Un desplegable ocupa el mismo ancho que los campos del formulario."""
+    control.expand = True
+    return ft.Row([control], spacing=SPACE_0, vertical_alignment=ft.CrossAxisAlignment.CENTER)
+
+
 def _pick_playlist(page, title, options, on_select):
     search = app_text_field(t("sync.search_playlists"), prefix_icon=PIcons.MAGNIFYING_GLASS)
-    results = ft.ListView(height=5 * MOBILE_TOUCH_TARGET, spacing=SPACE_3)
+    results = ft.ListView(height=5 * MOBILE_TOUCH_TARGET, spacing=SPACE_0, padding=ft.Padding.all(0))
 
     def select(key):
         close_dialog(page, picker_dialog)
         on_select(key)
 
+    def row(key, item):
+        count = getattr(item, "track_count", None)
+        subtitle = " · ".join(part for part in (
+            str(getattr(item, "platform", "") or ""),
+            tn("playlist_detail.header.tracks_one", "playlist_detail.header.tracks_other", count)
+            if count is not None else "",
+        ) if part)
+        return ft.Container(
+            content=ft.Row([
+                app_icon(PIcons.PLAYLIST, size=FS_ROW, color=TEXT_MUTED),
+                ft.Column([
+                    app_text(item.name or item.id, size=FS_ROW, color=TEXT_PRIMARY),
+                    app_text(subtitle, size=FS_META, color=TEXT_MUTED, visible=bool(subtitle)),
+                ], spacing=SPACE_0, tight=True, expand=True),
+                app_icon(PIcons.CARET_RIGHT, size=FS_SM, color=TEXT_MUTED),
+            ], spacing=SPACE_2, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            padding=ft.Padding.symmetric(horizontal=SPACE_2, vertical=SPACE_2),
+            border=ft.Border.only(bottom=ft.BorderSide(0.5, BORDER_MUTED)),
+            ink=True,
+            on_click=lambda _event, key=key: select(key),
+        )
+
     def filter_playlists(_=None):
         query = (search.value or "").strip().casefold()
-        results.controls = [
-            ft.TextButton(
-                content=app_text(item.name or item.id, text_align=ft.TextAlign.LEFT),
-                on_click=lambda _, key=key: select(key),
-                min_height=MOBILE_TOUCH_TARGET,
+        matches = [
+            (key, item) for key, item in options.items()
+            if query in f"{item.name or ''} {item.id}".casefold()
+        ]
+        results.controls = [row(key, item) for key, item in matches] or [
+            ft.Container(
+                content=app_text(t("sync.no_matching_playlists"), color=TEXT_MUTED),
+                padding=ft.Padding.symmetric(horizontal=SPACE_2, vertical=SPACE_3),
             )
-            for key, item in options.items()
-            if query in (item.name or item.id).casefold()
-        ] or [app_text(t("sync.no_matching_playlists"), color=TEXT_MUTED)]
+        ]
         safe_update(results)
 
     search.on_change = filter_playlists
     filter_playlists()
-    content = ft.Column([search, results], tight=True, spacing=SPACE_3,
+    content = ft.Column([search, results], tight=True, spacing=SPACE_2,
                         horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
     cancel = dialog_action(t("dialogs.common.cancel"), lambda _: close_dialog(page, picker_dialog), "muted")
     picker_dialog = app_dialog(title, content, [cancel], icon=PIcons.PLAYLIST, scrollable=True, page=page)
@@ -212,8 +245,8 @@ async def open_link_dialog(page, runner, library, refresh, summary=None, picker=
         page, t("sync.source"), sources(), select_source), height=MOBILE_TOUCH_TARGET)
     choose_target = _ghost_btn(t("sync.target"), PIcons.PLAYLIST, lambda _: _pick_playlist(
         page, t("sync.target"), targets(), select_target), height=MOBILE_TOUCH_TARGET)
-    remote_fields = ft.Column([target_provider, choose_target, target_name], tight=True, spacing=SPACE_3,
-                              horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
+    remote_fields = ft.Column([_wide(target_provider), choose_target, target_name], tight=True,
+                              spacing=SPACE_3, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
     schedule = schedule_picker("startup")
     manifest = organize_dropdown([("new", t("sync.new_manifest")), *[(m.manifest_id, m.name) for m in manifests]],
                                  "new", t("sync.manifest"), width=None)
@@ -242,7 +275,8 @@ async def open_link_dialog(page, runner, library, refresh, summary=None, picker=
     folder_action = _ghost_btn(t("sync.pick_folder"), PIcons.FOLDER_OPEN,
                                lambda _: page.run_task(choose_folder), height=MOBILE_TOUCH_TARGET,
                                disabled=picker is None)
-    local_fields = ft.Column([manifest, name, directory, folder_action, audio], spacing=SPACE_3, tight=True,
+    local_fields = ft.Column([_wide(manifest), name, directory, folder_action, _wide(audio)],
+                             spacing=SPACE_3, tight=True,
                              horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
     catalog_hint = app_text(t("sync.catalog_hint"), color=TEXT_MUTED)
 
@@ -312,7 +346,8 @@ async def open_link_dialog(page, runner, library, refresh, summary=None, picker=
     cancel = dialog_action(t("dialogs.common.cancel"), lambda _: close_dialog(page, dlg), "muted")
     save = dialog_action(t("sync.activate"), lambda _: page.run_task(submit))
     form = ft.Column([
-        source_provider, choose_source, source_name, mode, remote_fields, local_fields, catalog_hint, schedule, include,
+        _wide(source_provider), choose_source, source_name, _wide(mode), remote_fields, local_fields,
+        catalog_hint, _wide(schedule), include,
         app_text(t("sync.activate_hint"), color=TEXT_MUTED), problem,
     ], tight=True, spacing=SPACE_3, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
     dlg = app_dialog(t("sync.new"), form, [cancel, save], icon=PIcons.LINK, scrollable=True, page=page)

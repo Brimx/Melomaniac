@@ -294,7 +294,10 @@ def _references(affinities: tuple[FlowAffinity, ...]) -> list[FlowAffinity]:
 def _rank(
     candidates: dict[str, Track], profile: FlowProfile, feedback: FlowFeedback,
     acoustics: Mapping[str, AcousticFeatures], artist_refs: Mapping[str, str],
+    related: Mapping[str, str] | None = None,
 ) -> list[FlowRecommendation]:
+    related = related or {}
+
     def describe(ref: str, track: Track) -> MusicalContent:
         return _content(track, acoustics.get(ref), artist_refs.get(ref, ""))
 
@@ -311,6 +314,12 @@ def _rank(
             musical, code, evidence = similarity(candidate, content)
             if ref == entry.recording_ref:
                 musical, code, evidence = 1.0, "same_recording", entry.track.name
+            # Un artista relacionado con una semilla hereda parte de su afinidad;
+            # nunca se presenta como si fuera la misma grabación o el mismo artista.
+            if (0.7 > musical and candidate.artist_ref
+                    and related.get(candidate.artist_ref) == artist_key(entry.track.artist)
+                    and candidate.artist != content.artist):
+                musical, code, evidence = 0.7, "related", entry.track.artist
             score = musical * entry.weight
             if score > 0 and (best is None or score > best.score):
                 best = FlowRecommendation(
@@ -404,10 +413,16 @@ class FlowCatalog:
         acoustics: Mapping[str, AcousticFeatures] | None = None,
         artist_refs: Mapping[str, str] | None = None,
         recording_aliases: Mapping[str, str] | None = None,
+        related: Mapping[str, str] | None = None,
+        exclude: Iterable[str] = (),
     ) -> None:
         self._now = _aware(now) if now else datetime.now(timezone.utc)
         self._feedback = feedback
         self._artist_refs = dict(artist_refs or {})
+        self._related = dict(related or {})
+        # Lo que ya está en la biblioteca sigue alimentando el perfil, pero no se
+        # recomienda: Flow debe descubrir, no repetir la colección del usuario.
+        self._excluded = frozenset(exclude)
         self._acoustics = dict(acoustics or {})
         candidates = list(candidates)
         self._favorites = _catalog(favorites)
@@ -432,7 +447,10 @@ class FlowCatalog:
         self.profile = _build_profile(
             self._candidates, self._favorites, self._seeds, self._records, feedback, self._now,
         )
-        self._ranked = _rank(self._candidates, self.profile, feedback, self._acoustics, self._artist_refs)
+        discoverable = {ref: track for ref, track in self._candidates.items()
+                        if ref not in self._excluded}
+        self._ranked = _rank(discoverable, self.profile, feedback, self._acoustics,
+                             self._artist_refs, self._related)
 
         def artist_identity(track: Track, ref: str) -> str:
             return self._artist_refs.get(ref) or artist_key(track.artist)
@@ -449,7 +467,10 @@ class FlowCatalog:
                 self._buckets[1].append(item)
             else:
                 self._buckets[2].append(item)
-        self._release_pool = _catalog(_release_candidates(candidates, self.profile.known_recordings, self._now))
+        self._release_pool = _catalog(_release_candidates(
+            (track for ref, track in self._candidates.items() if ref not in self._excluded),
+            self.profile.known_recordings, self._now,
+        ))
 
     def _discovery(self) -> list[FlowRecommendation]:
         return [
@@ -462,7 +483,8 @@ class FlowCatalog:
         songs = self.station("discovery", limit, mix=mix)
         featured = {recording_ref(item.track) for item in songs}
         grouped = [*songs, *(item for item in fresh if recording_ref(item.track) not in featured)]
-        releases = _rank(self._release_pool, self.profile, self._feedback, self._acoustics, self._artist_refs)
+        releases = _rank(self._release_pool, self.profile, self._feedback, self._acoustics,
+                         self._artist_refs, self._related)
         return FlowResult(
             self.profile, songs,
             _groups(grouped, album=False, limit=limit, artist_refs=self._artist_refs),

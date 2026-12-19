@@ -172,13 +172,19 @@ class MusicInsights:
                       reverse=True)[offset:offset + limit]
 
     def catalog(self, candidates=None, *, seeds=(), external_source=None,
-                use_local=True, now: datetime | None = None, **features):
+                use_local=True, now: datetime | None = None, extra_candidates=(),
+                artist_refs=None, related=None, **features):
         """Un único historial externo elegido para cubrir el período previo al registro local."""
+        from core.music_identity import recording_ref
+
         favorites = favorites_store.favorite_tracks_for_flow()
+        excluded: set[str] = set()
         if candidates is None:
             groups, _ = library_collections(for_flow=True)
-            candidates = [track for group in groups for track in (group.tracks or ())]
-            candidates.extend(favorites)
+            library = [track for group in groups for track in (group.tracks or ())]
+            candidates = [*library, *favorites, *extra_candidates]
+            # La biblioteca y los favoritos no se recomiendan, aunque sí perfilan.
+            excluded = {recording_ref(track) for track in (*library, *favorites)}
         rows = []
         first = None
         if use_local:
@@ -192,4 +198,5 @@ class MusicInsights:
                 if first is None or event.happened_at_utc < first:
                     rows.append({**event.to_dict(), "event_id": event_id})
         return self.flow.catalog(candidates, favorites=favorites, seeds=seeds, listens=rows,
-                                 now=now, **features)
+                                 now=now, artist_refs=artist_refs, related=related,
+                                 exclude=excluded, **features)

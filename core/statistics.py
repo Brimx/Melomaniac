@@ -19,6 +19,15 @@ class Collection:
     tracks: tuple[Track, ...] | None = None
 
 
+def _with_display(counts: Counter, display: dict) -> dict:
+    """Suma por clave canónica pero devuelve la forma original para mostrar."""
+    out: dict = {}
+    for key, count in counts.items():
+        label = display.get(key, key)
+        out[label] = out.get(label, 0) + count
+    return out
+
+
 @dataclass(frozen=True)
 class Inventory:
     playlists: dict[str, int]
@@ -90,21 +99,29 @@ def inventory(collections: Iterable[Collection], *, physical_files: Iterable[str
             anchor = track
             recordings.append(track)
     duration = known = unknown_genres = 0
+    artist_names, album_names, genre_names = {}, {}, {}
     for track in recordings:
         if track.duration_ms > 0:
             duration += track.duration_ms
             known += 1
         if canonical(track.artist):
-            artists[canonical(track.artist)] += 1
+            key = canonical(track.artist)
+            artists[key] += 1
+            artist_names.setdefault(key, track.artist.strip())
         if canonical(track.album):
-            albums[canonical(track.album_artist or track.artist), canonical(track.album)] += 1
+            key = (canonical(track.album_artist or track.artist), canonical(track.album))
+            albums[key] += 1
+            album_names.setdefault(key, ((track.album_artist or track.artist).strip(), track.album.strip()))
         if canonical(track.genre):
-            genres[canonical(track.genre)] += 1
+            key = canonical(track.genre)
+            genres[key] += 1
+            genre_names.setdefault(key, track.genre.strip())
         else:
             unknown_genres += 1
     return Inventory(dict(platforms), materialized, announced, occurrences, len(recordings), unresolved,
-                     len(set(physical_files)), duration, known, dict(artists), dict(albums),
-                     dict(genres), unknown_genres, len(conflicts))
+                     len(set(physical_files)), duration, known, _with_display(artists, artist_names),
+                     _with_display(albums, album_names), _with_display(genres, genre_names),
+                     unknown_genres, len(conflicts))
 
 
 @dataclass(frozen=True)
@@ -150,6 +167,7 @@ def listening_statistics(events: Iterable[ListenEvent | ExternalListen], *,
     seen = set()
     attempts = plays = measured = duration = partial = 0
     days, hours, tracks, artists, albums, genres, times = (Counter() for _ in range(7))
+    artist_names, album_names, genre_names = {}, {}, {}
     for event in events:
         local = isinstance(event, ListenEvent)
         if not local and event.anchor == "observed":
@@ -186,12 +204,19 @@ def listening_statistics(events: Iterable[ListenEvent | ExternalListen], *,
             hours[date.hour] += 1
         tracks[event.recording_ref] += 1
         if canonical(event.artist):
-            artists[canonical(event.artist)] += 1
+            key = canonical(event.artist)
+            artists[key] += 1
+            artist_names.setdefault(key, event.artist.strip())
         if canonical(event.album):
-            albums[canonical(event.artist), canonical(event.album)] += 1
+            key = (canonical(event.artist), canonical(event.album))
+            albums[key] += 1
+            album_names.setdefault(key, (event.artist.strip(), event.album.strip()))
         if canonical(event.genre):
-            genres[canonical(event.genre)] += 1
+            key = canonical(event.genre)
+            genres[key] += 1
+            genre_names.setdefault(key, event.genre.strip())
     return ListeningStats(attempts, plays, duration if measured else None, measured,
                           {d.isoformat(): days[d] for d in sorted(days)}, dict(sorted(hours.items())),
-                          _streak(days), _rank(tracks), _rank(artists), _rank(albums),
-                          _rank(genres), _rank(times), partial)
+                          _streak(days), _rank(tracks), _rank(_with_display(artists, artist_names)),
+                          _rank(_with_display(albums, album_names)),
+                          _rank(_with_display(genres, genre_names)), _rank(times), partial)

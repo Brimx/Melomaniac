@@ -86,12 +86,12 @@ class SyncViewTest(unittest.IsolatedAsyncioTestCase):
             body = dialog.content
             while isinstance(body, ft.Container):
                 body = body.content
-            follow, _, schedule, _ = body.controls
+            follow, _, schedule_box, _ = body.controls
             self.assertFalse(follow.value)
-            self.assertFalse(schedule.visible)
+            self.assertFalse(schedule_box.visible)
             follow.value = True
             follow.on_change(None)
-            schedule.value = "day"
+            schedule_box.controls[0].value = "day"
             dialog.actions[-1].on_click(None)
             await self.page.run_task.call_args.args[0]()
             _, source, target, include_existing = register.await_args.args
@@ -164,6 +164,8 @@ class SyncViewTest(unittest.IsolatedAsyncioTestCase):
                     await open_link_dialog(self.page, self.runner, self.library, self.view.refresh, self.source)
                     dialog = show.call_args.args[1]
                     source_provider, choose_source, source_name, mode, remote, local = dialog.content.content.controls[:6]
+                    source_provider = source_provider.controls[0]
+                    mode = mode.controls[0]
                     save = dialog.actions[-1]
                     self.assertEqual(source_provider.value, "Spotify")
                     self.assertEqual(source_name.value, self.source.name)
@@ -172,10 +174,12 @@ class SyncViewTest(unittest.IsolatedAsyncioTestCase):
                     choose_source.on_click(None)
                     source_picker = show.call_args.args[1]
                     self.assertEqual(
-                        [row.content.value for row in source_picker.content.content.controls[-1].controls],
+                        [row.content.controls[1].controls[0].value
+                         for row in source_picker.content.content.controls[-1].controls],
                         [self.source.name, long_name, collection.name],
                     )
                     target_provider, choose_target, target_name = remote.controls
+                    target_provider = target_provider.controls[0]
                     target_provider.value = "Spotify"
                     target_provider.on_select(None)
                     choose_target.on_click(None)
@@ -185,13 +189,14 @@ class SyncViewTest(unittest.IsolatedAsyncioTestCase):
                         self.assertLess(picker.content.width, width)
                     search, results = picker.content.content.controls
                     self.assertGreater(results.height, 0)
-                    self.assertEqual([row.content.value for row in results.controls], [long_name])
+                    self.assertEqual(
+                        [row.content.controls[1].controls[0].value for row in results.controls], [long_name])
                     search.value = "xyz"
                     search.on_change(None)
                     self.assertIsNone(getattr(results.controls[0], "on_click", None))
                     search.value = "NOMBRE LARGO"
                     search.on_change(None)
-                    self.assertEqual(results.controls[0].content.value, long_name)
+                    self.assertEqual(results.controls[0].content.controls[1].controls[0].value, long_name)
                     results.controls[0].on_click(None)
                     self.assertEqual(target_name.value, long_name)
                     self.assertFalse(save.disabled)

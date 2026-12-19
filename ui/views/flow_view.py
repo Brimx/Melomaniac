@@ -8,7 +8,9 @@ import flet as ft
 
 from core.flow import FLOW_MIXES, FlowRecommendation
 from core.i18n import t, tn
+from core.models import Track
 from core.music_identity import recording_ref
+from engine.flow import artist_key
 from services import settings_store
 from ui.mobile import is_compact
 from ui.components.context_menu import ContextMenuAction, build_context_menu_button
@@ -31,6 +33,7 @@ _REASON_LABELS = {
     "artist": "flow.reason.artist",
     "style": "flow.reason.style",
     "acoustic": "flow.reason.acoustic",
+    "related": "flow.reason.related",
 }
 
 
@@ -79,6 +82,7 @@ class FlowView(ft.Container):
         self._result = None
         self._stations = {}
         self._catalog = None
+        self._expanded: dict[str, tuple] = {}
         self._mix = settings_store.get_flow_mix()
         self._rendered_mix = self._mix
         self._drag_x = 0.0
@@ -139,61 +143,79 @@ class FlowView(ft.Container):
                 self._status.content = _text(t("flow.loading"), muted=True)
                 self._status.visible = True
                 safe_update(self._status)
-            self._page_ref.run_task(self._reload)
+            # Reutiliza el catálogo ya construido: la expansión de red solo corre una vez.
+            self._page_ref.run_task(self._reload, None, self._catalog)
+
+    @staticmethod
+    def _mix_index(value: float) -> int:
+        return max(0, min(len(FLOW_MIXES) - 1, int(round(float(value) * (len(FLOW_MIXES) - 1)))))
+
+    def _mix_description(self, value: float) -> str:
+        return t(f"flow.mix.{FLOW_MIXES[self._mix_index(value)]}")
+
+    def _paint_mix(self, index: int) -> None:
+        for i, (semantics, text) in enumerate(self._mix_labels):
+            semantics.selected = i == index
+            text.color = T.TEXT_PRIMARY if i == index else T.TEXT_MUTED
 
     def _mix_control(self) -> ft.Container:
+        from ui.player.bar_layout import NeoVolumeFader
+
         title = t("flow.mix.label")
         labels = [t(f"flow.mix.{mix}") for mix in FLOW_MIXES]
-        index = FLOW_MIXES.index(self._mix)
-        self._mix_slider = ft.Slider(
-            min=0, max=len(labels) - 1, divisions=len(labels) - 1, value=index,
-            label=labels[index], height=T.MOBILE_TOUCH_TARGET, year_2023=False,
-            on_change=self._on_mix_slider,
+        index = self._mix_preview = FLOW_MIXES.index(self._mix)
+        self._mix_slider = NeoVolumeFader(
+            value=index / (len(labels) - 1) if len(labels) > 1 else 0.0,
+            width=None, expand=True, describe=self._mix_description,
+            stops=[i / (len(labels) - 1) for i in range(len(labels))] if len(labels) > 1 else None,
+            on_change=self._on_mix_drag, on_change_end=self._on_mix_drag_end,
         )
-        self._mix_labels = [
-            ft.Semantics(
-                content=_ghost_btn(
-                    label, None, self._on_mix_label, height=T.MOBILE_TOUCH_TARGET,
-                ),
-                selected=i == index,
+        self._mix_labels = []
+        for i, label in enumerate(labels):
+            text = _text(label, T.FS_SM, muted=i != index)
+            button = ft.TextButton(
+                content=text, height=T.MOBILE_TOUCH_TARGET,
+                on_click=lambda _event, i=i: self._select_mix(i),
+                style=ft.ButtonStyle(padding=ft.Padding.symmetric(horizontal=T.SPACE_1)),
             )
-            for i, label in enumerate(labels)
-        ]
-        for i, control in enumerate(self._mix_labels):
-            control.content.data = i
-            if control.selected:
-                control.content.content.color = T.TEXT_PRIMARY
+            self._mix_labels.append(
+                (ft.Semantics(label=label, selected=i == index, content=button), text)
+            )
+        self._mix_row = ft.Row(
+            [semantics for semantics, _ in self._mix_labels], spacing=T.SPACE_1,
+            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+        )
         return ft.Container(
             ft.Column([
                 _text(title, T.FS_SM),
-                ft.Semantics(label=title, content=self._mix_slider),
-                ft.Row(self._mix_labels, wrap=True, spacing=T.SPACE_1,
-                       alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
+                ft.Row([self._mix_slider]),
+                self._mix_row,
             ], spacing=T.SPACE_1),
-            theme=ft.Theme(slider_theme=ft.SliderTheme(
-                active_track_color=T.ACCENT, inactive_track_color=T.BORDER_MUTED,
-                thumb_color=T.TEXT_PRIMARY, track_height=T.FADER_TRACK_H,
-            )),
         )
 
-    async def _on_mix_slider(self, event) -> None:
-        self._select_mix(int(event.control.value))
+    def _on_mix_drag(self, event) -> None:
+        index = self._mix_index(event.control.value)
+        if index != self._mix_preview:
+            self._mix_preview = index
+            self._paint_mix(index)
+            safe_update(self._mix_row)
 
-    async def _on_mix_label(self, event) -> None:
-        self._select_mix(event.control.data)
+    def _on_mix_drag_end(self, event) -> None:
+        index = self._mix_index(event.control.value)
+        # Posición magnética: el control se asienta en la etiqueta más cercana.
+        event.control.value = index / (len(FLOW_MIXES) - 1)
+        self._select_mix(index)
 
     def _select_mix(self, index: int) -> None:
+        self._mix_preview = index
+        self._mix_slider.value = index / (len(FLOW_MIXES) - 1)
+        self._paint_mix(index)
+        safe_update(self._mix_row)
         mix = FLOW_MIXES[index]
         if mix == self._mix:
             return
         settings_store.set_flow_mix(mix)
         self._mix = mix
-        self._mix_slider.value = index
-        self._mix_slider.label = t(f"flow.mix.{mix}")
-        for i, control in enumerate(self._mix_labels):
-            control.selected = i == index
-            control.content.content.color = T.TEXT_PRIMARY if control.selected else T.TEXT_MUTED
-        safe_update(self)
         if not self._busy:
             self._busy = True
             self._page_ref.run_task(self._reload, None, self._catalog)
@@ -201,9 +223,50 @@ class FlowView(ft.Container):
     def _load(self, catalog, mix):
         if catalog is None:
             catalog = self._state.insights.catalog()
+            expansion = self._expanded_candidates(catalog)
+            if expansion is not None:
+                tracks, artist_refs, related = expansion
+                catalog = self._state.insights.catalog(
+                    extra_candidates=tracks, artist_refs=artist_refs, related=related,
+                )
         result = catalog.build(mix=mix)
         stations = {"personal": catalog.station("personal", mix=mix), "discovery": result.songs}
         return catalog, result, stations, settings_store.get_reduce_motion()
+
+    def _expanded_candidates(self, catalog):
+        """Una expansión por semilla: los recálculos de feedback no repiten la red."""
+        seed = catalog.profile.affinities[0].track if catalog.profile.affinities else None
+        key = recording_ref(seed) if seed is not None else ""
+        if key not in self._expanded:
+            self._expanded[key] = self._online_expansion(catalog) or ()
+        return self._expanded[key] or None
+
+    def _online_expansion(self, catalog):
+        """Suma la radio pública de la afinidad principal como artistas relacionados.
+
+        Se ejecuta en el worker del catálogo. Sin sesión de servicio (pruebas) o
+        sin red se conserva la biblioteca tal cual.
+        """
+        if getattr(self._state, "service", None) is None:
+            return None
+        try:
+            affinities = catalog.profile.affinities
+            if not affinities:
+                return None
+            seed = affinities[0].track
+            tracks = self._state.insights.flow.online_candidates(seed)
+        except Exception:
+            _LOGGER.debug("Flow sin expansión de radio")
+            return None
+        seed_key = artist_key(seed.artist)
+        unique: dict[str, Track] = {}
+        for track in tracks:
+            if track.artist:
+                unique.setdefault(recording_ref(track), track)
+        if not unique:
+            return None
+        marker = f"radio:{seed_key}"
+        return (list(unique.values()), {ref: marker for ref in unique}, {marker: seed_key})
 
     async def _reload(self, change=None, catalog=None) -> None:
         try:

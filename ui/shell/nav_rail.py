@@ -558,12 +558,19 @@ def build_nav_rail(ui) -> None:
         alignment=ft.Alignment.CENTER if ui._rail_collapsed else ft.Alignment.CENTER_LEFT,
     )
 
-    rail_items = [
-        _rail_item(v_idx, mod_idx, lbl, ico, sel)
-        for v_idx, (mod_idx, lbl, ico, sel) in enumerate(ui._rail_dests[:-1])
-    ]
-    rail_items.insert(tuple(MODULES).index(2), ft.Divider(height=SPACE_3, color=BORDER_MUTED))
+    def _divider() -> ft.Divider:
+        return ft.Divider(height=SPACE_3, color=BORDER_MUTED)
+
+    # Agrupación visual: navegación principal · tu música · operaciones · aplicación.
+    order = [mod_idx for mod_idx, *_ in ui._rail_dests[:-1]]
+    boundaries = {order.index(module) for module in (LISTENING_MODULE_IDX, 2) if module in order}
+    rail_items: list[ft.Control] = []
+    for v_idx, (mod_idx, lbl, ico, sel) in enumerate(ui._rail_dests[:-1]):
+        if v_idx in boundaries:
+            rail_items.append(_divider())
+        rail_items.append(_rail_item(v_idx, mod_idx, lbl, ico, sel))
     config_item = _rail_item(len(ui._rail_dests) - 1, *ui._rail_dests[-1])
+    rail_items.append(_divider())
 
     def _refresh_rail_selection() -> None:
         for v_idx, ((mod_idx, _lbl, ico, sel), cont) in enumerate(

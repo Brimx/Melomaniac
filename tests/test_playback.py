@@ -322,6 +322,12 @@ class TestPlayerBarEnsureAudio(unittest.TestCase):
         from unittest.mock import patch
         from services import settings_store
 
+        # Las páginas simuladas no deben publicar controles en el escritorio real.
+        if sys.platform == "win32":
+            native = patch("services.windows_media_session.WindowsMediaSession", return_value=None)
+            native.start()
+            self.addCleanup(native.stop)
+
         self._tmp = tempfile.TemporaryDirectory()
         self._settings_path = Path(self._tmp.name) / "settings.json"
         settings_store._CACHE = None
@@ -701,6 +707,12 @@ class TestPlayerBarLifecycleAndEdgeCases(unittest.IsolatedAsyncioTestCase):
         import tempfile
         from unittest.mock import patch
         from services import settings_store
+
+        # Las páginas simuladas no deben publicar controles en el escritorio real.
+        if sys.platform == "win32":
+            native = patch("services.windows_media_session.WindowsMediaSession", return_value=None)
+            native.start()
+            self.addCleanup(native.stop)
 
         self._tmp = tempfile.TemporaryDirectory()
         self._settings_path = Path(self._tmp.name) / "settings.json"

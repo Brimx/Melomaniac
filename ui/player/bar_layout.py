@@ -1123,11 +1123,20 @@ class NeoVolumeFader(ft.Container):
         expand: bool = False,
         on_change: Callable | None = None,
         on_change_end: Callable | None = None,
+        describe: Callable[[float], str] | None = None,
+        stops: list[float] | None = None,
     ) -> None:
         self._value = self._clamp(value)
         self._track_width = float(width) if width else 120.0
         self._on_change_cb = on_change
         self._on_change_end_cb = on_change_end
+        self._describe = describe
+        self._stops = sorted({self._clamp(stop) for stop in stops}) if stops else []
+        self._ticks = [
+            ft.Container(width=1, height=SPACE_2 * 2, bgcolor=TEXT_MUTED, left=0,
+                         top=(_FADER_HIT_H - SPACE_2 * 2) / 2)
+            for _ in self._stops
+        ]
 
         self._fill = ft.Container(
             width=0,
@@ -1156,7 +1165,7 @@ class NeoVolumeFader(ft.Container):
             top=(_FADER_HIT_H - _FADER_TRACK_H) / 2,
         )
         self._stack = ft.Stack(
-            controls=[self._rail, self._knob],
+            controls=[self._rail, *self._ticks, self._knob],
             height=_FADER_HIT_H,
             width=width,
             expand=True if expand else None,
@@ -1171,7 +1180,7 @@ class NeoVolumeFader(ft.Container):
         self._semantics = ft.Semantics(
             label=self._fmt_tooltip(self._value),
             slider=True,
-            value=f"{int(round(self._value * 100))}%",
+            value=self._fmt_value(self._value),
             content=self._gesture,
         )
         super().__init__(
@@ -1191,9 +1200,13 @@ class NeoVolumeFader(ft.Container):
         except (TypeError, ValueError):
             return 0.0
 
-    @staticmethod
-    def _fmt_tooltip(val: float) -> str:
+    def _fmt_tooltip(self, val: float) -> str:
+        if callable(self._describe):
+            return self._describe(val)
         return t("player.bar.volume_tooltip", percent=int(round(val * 100)))
+
+    def _fmt_value(self, val: float) -> str:
+        return self._describe(val) if callable(self._describe) else f"{int(round(val * 100))}%"
 
     @property
     def value(self) -> float:
@@ -1205,7 +1218,7 @@ class NeoVolumeFader(ft.Container):
         tip = self._fmt_tooltip(self._value)
         self.tooltip = tip
         self._semantics.label = tip
-        self._semantics.value = f"{int(round(self._value * 100))}%"
+        self._semantics.value = self._fmt_value(self._value)
         self._sync_geometry()
 
     def _sync_geometry(self) -> None:
@@ -1214,6 +1227,8 @@ class NeoVolumeFader(ft.Container):
         fill_w = min(w, w * self._value)
         self._fill.width = fill_w
         self._knob.left = max(0.0, min(usable, usable * self._value))
+        for tick, stop in zip(self._ticks, self._stops):
+            tick.left = max(0.0, min(w - 1, usable * stop + _FADER_KNOB_W / 2 - 0.5))
 
     def _on_size_change(self, e) -> None:
         w = getattr(e, "width", None)
@@ -1230,8 +1245,12 @@ class NeoVolumeFader(ft.Container):
         w = max(1.0, self._track_width)
         return self._clamp(float(x) / w)
 
+    def _snap(self, val: float) -> float:
+        """Con paradas definidas el control se asienta siempre en la más cercana."""
+        return min(self._stops, key=lambda stop: abs(stop - val)) if self._stops else val
+
     def _emit_change(self, val: float, *, end: bool = False) -> None:
-        self.value = val
+        self.value = self._snap(val)
         safe_update(self)
         ev = SimpleNamespace(control=self)
         if callable(self._on_change_cb):

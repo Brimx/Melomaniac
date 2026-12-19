@@ -7,7 +7,7 @@ from datetime import datetime, time, timedelta, timezone
 
 import flet as ft
 
-from core.i18n import t
+from core.i18n import t, tn
 from core.listening import ExternalListen
 from services import settings_store
 from services.listening_import import personal_export_ref
@@ -204,20 +204,29 @@ class InsightsView(ft.Container):
             return
         if revision != self._revision:
             return
-        if self._mode == "activity":
-            self._render(*self._history_controls(result, self._activity_row, offset))
-        elif self._mode == "listening":
-            sources, source, self._offset, recording, rows = result
-            self._update_sources(sources, source)
-            policy = (self._privacy(recording, bool(rows or self._offset)) if source == "local"
-                      else self._import_privacy(source))
-            self._render(policy, *self._history_controls(rows, self._listening_row, self._offset))
-        elif section == "library":
-            self._render(*self._library_statistics(result))
-        else:
-            sources, source, data = result
-            self._update_sources(sources, source)
-            self._render(*self._listening_statistics(data, period, source))
+        try:
+            if self._mode == "activity":
+                controls = self._history_controls(result, self._activity_row, offset)
+            elif self._mode == "listening":
+                sources, source, self._offset, recording, rows = result
+                self._update_sources(sources, source)
+                policy = (self._privacy(recording, bool(rows or self._offset)) if source == "local"
+                          else self._import_privacy(source))
+                controls = [policy, *self._history_controls(rows, self._listening_row, self._offset)]
+            elif section == "library":
+                controls = self._library_statistics(result)
+            else:
+                sources, source, data = result
+                self._update_sources(sources, source)
+                controls = self._listening_statistics(data, period, source)
+        except Exception:
+            # Un fallo de composición no debe dejar la vista en «cargando» indefinidamente.
+            if revision == self._revision:
+                self._render(empty_state(PIcons.WARNING, t("insights.load_error"),
+                                         action_label=t("library.btn.refresh"), on_action=self._reload))
+            return
+        if revision == self._revision:
+            self._render(*controls)
 
     def _history_controls(self, rows, make_row, offset):
         visible = rows[:_PAGE_SIZE]
@@ -370,10 +379,11 @@ class InsightsView(ft.Container):
             rows = [_text(t(f"insights.rank.{name}"), size=tk.FS_ROW, bold=True)]
             for label, count in ranked:
                 title = " · ".join(part for part in label if part) if isinstance(label, tuple) else label
-                rows.extend((ft.Row([_text(title, expand=True), _text(str(count), muted=True)]),
+                amount = tn("insights.rank.count_one", "insights.rank.count_other", count)
+                rows.extend((ft.Row([_text(title, expand=True), _text(amount, muted=True)]),
                              ft.ProgressBar(value=count / ranked[0][1], bar_height=tk.SPACE_1,
                                             color=tk.ACCENT, bgcolor=tk.BG_LIST,
-                                            semantics_label=title, semantics_value=str(count))))
+                                            semantics_label=title, semantics_value=amount)))
             panels.append(ft.Container(ft.Column(rows, spacing=tk.SPACE_2),
                                        col={"xs": 12, "md": 6}, padding=tk.SPACE_3,
                                        bgcolor=tk.BG_PANEL, border_radius=tk.RADIUS_SHARP))

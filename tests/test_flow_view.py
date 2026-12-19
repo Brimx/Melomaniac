@@ -11,6 +11,8 @@ from unittest.mock import Mock, patch
 import flet as ft
 
 from core.models import Track
+from core.music_identity import recording_ref
+from engine.flow import artist_key
 from services.flow import FlowService
 from ui.views.flow_view import FlowView
 
@@ -82,26 +84,44 @@ class FlowViewTest(IsolatedAsyncioTestCase):
         await self.finish_task()
         self.assertFalse(self.player.play_tracks.call_args.kwargs["autoplay"])
 
-    async def test_flow_mix_slider_and_labels_update_recommendations_without_playing(self):
+    async def test_flow_mix_fader_and_labels_update_recommendations_without_playing(self):
         self.page.width = 390
         self.view.refresh()
         await self.finish_task()
-        slider = self.view._mix_slider
-        self.assertEqual((slider.min, slider.max, slider.divisions, slider.value), (0, 2, 2, 1))
-        slider.value = 2
-        await slider.on_change(SimpleNamespace(control=slider))
+        fader = self.view._mix_slider
+        self.assertAlmostEqual(fader.value, 0.5)
+        self.assertEqual(fader._stops, [0.0, 0.5, 1.0])
+        self.assertEqual(len(fader._ticks), 3)
+        # El arrastre se asienta en la parada más cercana (posición magnética).
+        fader._on_drag_update(SimpleNamespace(local_position=SimpleNamespace(x=fader._track_width * 0.98)))
+        self.assertEqual(fader.value, 1.0)
+        self.view._on_mix_drag_end(SimpleNamespace(control=fader))
         await self.finish_task()
         self.save_mix.assert_called_once_with("exploratory")
+        self.assertEqual(fader.value, 1.0)  # posición magnética
         self.assertIs(self.view._current().track, self.second)
-        familiar = self.view._mix_labels[0]
-        await familiar.content.on_click(SimpleNamespace(control=familiar.content))
+        familiar, familiar_text = self.view._mix_labels[0]
+        familiar.content.on_click(SimpleNamespace(control=familiar.content))
         await self.finish_task()
         self.save_mix.assert_called_with("familiar")
-        self.assertEqual(slider.value, 0)
+        self.assertEqual(fader.value, 0.0)
         self.assertTrue(familiar.selected)
+        self.assertNotEqual(familiar_text.color, self.view._mix_labels[1][1].color)
         self.assertIs(self.view._current().track, self.first)
         self.load.assert_called_once()
         self.player.play_tracks.assert_not_called()
+
+    async def test_online_expansion_marks_radio_tracks_as_related(self):
+        self.view._state.service = Mock()
+        catalog = self.view._state.insights.flow.catalog([self.first], favorites=[self.favorite])
+        new = Track("new", "Nueva", "Artista nuevo", "Álbum", "", "", "YouTube Music")
+        with patch.object(FlowService, "online_candidates", return_value=[new, new]) as fetch:
+            tracks, refs, related = self.view._online_expansion(catalog)
+        self.assertEqual(fetch.call_count, 1)
+        self.assertEqual(tracks, [new])
+        key = artist_key(self.favorite.artist)
+        self.assertEqual(refs, {recording_ref(new): f"radio:{key}"})
+        self.assertEqual(related, {f"radio:{key}": key})
 
     async def test_hidden_recommendation_is_removed_and_undo_restores_it(self):
         self.view.refresh()

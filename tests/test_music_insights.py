@@ -50,7 +50,18 @@ class TestProjections(unittest.TestCase):
         self.assertEqual((result.materialized, result.announced, result.occurrences), (1, 104, 4))
         self.assertEqual((result.recordings, result.unresolved, result.files), (2, 1, 2))
         self.assertEqual(result.duration_ms, 360000)
-        self.assertEqual(result.artists, {"a, b": 2})
+        self.assertEqual(result.artists, {"A, B": 2})
+
+    def test_rankings_group_case_insensitively_but_keep_original_names(self):
+        tracks = (song("1"), replace(song("2"), artist="A, B", album="Disco", genre="Rock"),
+                  replace(song("3"), artist="a, b", album="disco", genre="rock"))
+        result = inventory([Collection("local", "a", 3, tracks)])
+        self.assertEqual(result.artists, {"A, B": 3})
+        self.assertEqual(result.albums, {("A, B", "Disco"): 3})
+        self.assertEqual(result.genres, {"Rock": 3})
+        stats = listening_statistics([event("a", datetime(2026, 2, 3, tzinfo=timezone.utc))])
+        self.assertEqual(stats.artists, {"A, B": 1})
+        self.assertEqual(stats.albums, {("A, B", "Disco"): 1})
 
     def test_conflicting_isrc_groups_are_order_independent(self):
         tracks = tuple(song(str(ms), duration_ms=ms, isrc="US-ABC-22-00001")

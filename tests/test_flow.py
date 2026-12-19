@@ -198,6 +198,35 @@ class TestFlow(TestCase):
         solution = self.service.build([candidate], seeds=[seed], acoustics=refs, now=NOW)
         self.assertEqual(solution.songs[0].reason.code, "acoustic")
 
+    def test_library_tracks_feed_the_profile_but_are_not_recommended(self):
+        seed = track("semilla", "Semilla")
+        owned = track("propia", "Semilla", album="Propio")
+        external = track("externa", "Otro", album="Nuevo")
+        excluded = {recording_ref(seed), recording_ref(owned)}
+        catalog = self.service.catalog([owned], favorites=[seed], exclude=excluded, now=NOW)
+        self.assertTrue(catalog.profile.affinities)
+        self.assertEqual(catalog.build().songs, ())
+        expanded = self.service.catalog(
+            [owned, external], favorites=[seed], exclude=excluded,
+            artist_refs={recording_ref(external): "REL"},
+            related={"REL": "semilla"}, now=NOW,
+        )
+        songs = [song.track for song in expanded.build().songs]
+        self.assertNotIn(owned, songs)
+        self.assertIn(external, songs)
+
+    def test_related_artist_candidates_inherit_seed_affinity(self):
+        seed = track("semilla", "Semilla")
+        related_track = track("nueva", "Relacionado", album="Otro", genre="")
+        refs = {recording_ref(related_track): "REL-1"}
+        self.assertFalse(self.service.catalog([related_track], favorites=[seed], now=NOW).build().songs)
+        catalog = self.service.catalog([related_track], favorites=[seed], artist_refs=refs,
+                                       related={"REL-1": "semilla"}, now=NOW)
+        song, = catalog.build().songs
+        self.assertEqual(song.track, related_track)
+        self.assertEqual(song.reason.code, "related")
+        self.assertEqual(song.reason.evidence, seed.artist)
+
     def test_artist_station_requires_resolved_homonym_if_ids_conflict(self):
         first, second = track("uno"), track("dos")
         ids = {recording_ref(first): "ID-1", recording_ref(second): "ID-2"}

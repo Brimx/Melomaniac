@@ -124,6 +124,29 @@ class InsightsViewTest(unittest.IsolatedAsyncioTestCase):
         self.insights.library.assert_called_once_with()
         self.insights.activity.assert_not_called()
 
+    async def test_statistics_rankings_keep_original_names_and_show_units(self):
+        from core.i18n import t
+        from core.models import Track
+        from core.statistics import Collection
+
+        tracks = (
+            Track("1", "Tema", "Arctic Monkeys", "AM", "", "", "Spotify", duration_ms=180000, genre="Rock"),
+            Track("2", "Otra", "arctic monkeys", "am", "", "", "Spotify", duration_ms=170000, genre="rock"),
+        )
+        self.insights.library.return_value = inventory([Collection("local", "a", 2, tracks)])
+        view = self.view("statistics")
+        await self.load(view)
+        artists = view._body.controls[-1].controls[0].content.controls
+        self.assertEqual(artists[1].controls[0].value, "Arctic Monkeys")
+        self.assertEqual(artists[1].controls[1].value, t("insights.rank.count_other", n=2))
+
+    async def test_render_failure_shows_error_instead_of_staying_loading(self):
+        view = self.view("statistics")
+        with patch.object(InsightsView, "_library_statistics", side_effect=RuntimeError("boom")):
+            await self.load(view)
+        self.assertEqual(len(view._body.controls), 1)
+        self.assertNotIn("ProgressBar", type(view._body.controls[0]).__name__)
+
     async def test_selecting_and_deleting_import_only_queries_that_source(self):
         source = "spotify_export"
         self.insights.listening_import_sources.return_value = [source]

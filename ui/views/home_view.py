@@ -427,7 +427,7 @@ class HomeView(ft.Container):
         self._favorites_sec = ft.Column(
             controls=[
                 _section_header(
-                    "03",
+                    "04",
                     t("home.section.favorites"),
                     trailing=_ghost_btn(
                         t("home.btn.view_library"),
@@ -557,7 +557,7 @@ class HomeView(ft.Container):
             if compact
             else ft.Row(controls=starter_cards, spacing=SPACE_4)
         )
-        self._starters_header = _section_header("04", t("home.section.starters"))
+        self._starters_header = _section_header("05", t("home.section.starters"))
         starters_sec = ft.Column(
             controls=[
                 self._starters_header,
@@ -576,7 +576,7 @@ class HomeView(ft.Container):
                         vertical=SPACE_4,
                     ),
                     content=ft.Column(
-                        controls=[top_grid, self._favorites_sec, recents_sec, starters_sec],
+                        controls=[top_grid, recents_sec, self._favorites_sec, starters_sec],
                         spacing=SPACE_4,
                         tight=True,
                     ),
