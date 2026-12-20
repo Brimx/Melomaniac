@@ -1,6 +1,6 @@
 """
 ╔══════════════════════════════════════════════════════════════════════╗
-║                         Melomaniac v5.8.1                            ║
+║                         Melomaniac v5.9.1                            ║
 ║                 Transferencia Universal de Playlists                 ║
 ╚══════════════════════════════════════════════════════════════════════╝
 
@@ -25,6 +25,10 @@ _PROCESS_T0 = time.perf_counter()
 # Debe fijarse antes de que flet_desktop resuelva el flavor al arrancar.
 os.environ.setdefault("FLET_DESKTOP_FLAVOR", "light")
 if sys.platform.startswith("linux"):
+    # Impeller (renderer por defecto desde Flet 1.1.4) deja la ventana en
+    # negro en VMs y renderizado por software (Xvfb/llvmpipe), como el test
+    # del catálogo de AppImage. Skia funciona en todos los escritorios.
+    os.environ.setdefault("FLET_NO_IMPELLER", "true")
     # Evita que el embedder GTK de Flet active ATK/AT-SPI sobre un socket sin
     # plug_id (`atk_socket_embed: assertion 'plug_id != NULL' failed`), que en
     # Hyprland/Wayland puede bloquear el hilo GTK y disparar el diálogo ANR.

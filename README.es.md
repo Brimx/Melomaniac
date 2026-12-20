@@ -42,7 +42,7 @@ Aplicación de escritorio y Android para **transferir playlists entre YouTube Mu
 
 ---
 
-**5.9.0** presenta Audio v2: en escritorio la reproducción pasa a `libmpv` (con `flet-audio` como respaldo) y en Android a Media3/ExoPlayer, con ecualizador de 10 bandas, efectos de audio, selección de dispositivo de salida y visualizador de espectro en tiempo real. Consulta el [historial de cambios](CHANGELOG.es.md).
+**5.9.1** corrige las ventanas en blanco o negras en Linux (AppImage y paquetes de escritorio) en máquinas virtuales y entornos con renderizado por software usando Skia en lugar de Impeller. Consulta el [historial de cambios](CHANGELOG.es.md).
 
 ## Por qué existe Melomaniac
 

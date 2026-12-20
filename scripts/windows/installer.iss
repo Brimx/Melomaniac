@@ -1,8 +1,8 @@
 ; Inno Setup Script para Melomaniac
-; Compilar con: iscc /DMyAppVersion=5.8.1 scripts/windows/installer.iss
+; Compilar con: iscc /DMyAppVersion=5.9.1 scripts/windows/installer.iss
 
 #ifndef MyAppVersion
-#define MyAppVersion "5.8.1"
+#define MyAppVersion "5.9.1"
 #endif
 
 #define MyAppName "Melomaniac"

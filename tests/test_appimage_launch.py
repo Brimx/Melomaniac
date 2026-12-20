@@ -15,6 +15,7 @@ class AppImageLaunchTests(unittest.TestCase):
         for host, expected in [(None, bundled), ("", None), ("/host/lib", "/host/lib")]:
             with self.subTest(host=host), patch.dict(os.environ), patch.object(sys, "argv", ["app.py"]):
                 os.environ["LD_LIBRARY_PATH"] = bundled
+                os.environ.pop("FLET_NO_IMPELLER", None)
                 if host is None:
                     os.environ.pop("MELOMANIAC_HOST_LIBRARY_PATH", None)
                 else:
@@ -23,6 +24,7 @@ class AppImageLaunchTests(unittest.TestCase):
                 def check_environment(main):
                     self.assertEqual(os.environ.get("LD_LIBRARY_PATH"), expected)
                     self.assertEqual(os.environ["FLET_DESKTOP_FLAVOR"], "light")
+                    self.assertEqual(os.environ.get("FLET_NO_IMPELLER"), "true")
 
                 with patch("flet.run", side_effect=check_environment) as start:
                     runpy.run_path(str(entrypoint), run_name="__main__")

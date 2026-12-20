@@ -2,6 +2,10 @@
 
 **English** · [Español](CHANGELOG.es.md)
 
+## 5.9.1 — 2026-12-20
+
+- **Linux rendering (AppImage catalog).** Render with Skia on Linux by default (`FLET_NO_IMPELLER=true`) because Impeller, the default since Flet 1.1.4, leaves the window completely blank or black in virtual machines and software-rendered environments such as the Xvfb/llvmpipe setup used by the AppImage catalog test. Set `FLET_NO_IMPELLER=false` to opt back into Impeller. Added a launch-environment regression test.
+
 ## 5.9.0 — 2026-12-19
 
 - **Audio v2 engines.** Desktop now plays through `libmpv` (`services/mpv_audio_backend.py`, `python-mpv`) by default, falling back to `flet-audio` when unavailable (`MELOMANIAC_AUDIO_BACKEND=flet` forces the old engine). Android uses the new `flet-media3-audio` extension over AndroidX Media3/ExoPlayer (`services/media3_audio_backend.py`) with a `MediaSessionService`, ongoing notification and lock-screen controls. Both implement the shared `AudioBackend` contract in `core/playback.py`.

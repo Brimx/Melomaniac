@@ -2,9 +2,15 @@
 
 [English](RELEASE_NOTES.md) · **Español**
 
-La versión estable documentada es `5.9.0`. El detalle técnico está en [`CHANGELOG.es.md`](CHANGELOG.es.md). Los paquetes se publican en GitHub Releases.
+La versión estable documentada es `5.9.1`. El detalle técnico está en [`CHANGELOG.es.md`](CHANGELOG.es.md). Los paquetes se publican en GitHub Releases.
 
 ---
+
+## v5.9.1 — Corrección de renderizado del AppImage en Linux (2026-12-20)
+
+[Descargar Melomaniac 5.9.1](https://github.com/Brimx/Melomaniac/releases/tag/v5.9.1)
+
+- **Renderizado en Linux.** Las compilaciones de Linux, incluido el AppImage, ahora renderizan con Skia en lugar de Impeller. Impeller dejaba la ventana en blanco en máquinas virtuales y entornos con renderizado por software como el test del catálogo de AppImage, aunque la app ya hubiera arrancado correctamente. Puedes volver a Impeller con `FLET_NO_IMPELLER=false`.
 
 ## v5.9.0 — Audio v2: libmpv en escritorio, Media3 en Android, ecualizador y efectos (2026-12-19)
 
