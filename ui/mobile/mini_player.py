@@ -16,7 +16,7 @@ from typing import Any
 import flet as ft
 
 from core.i18n import t
-from ui.components.song_row import _thumb_content_for
+from ui.components.song_row import _thumb_content_for, update_thumb_content
 from ui.components.widgets import app_text, safe_update
 from ui.theme.fonts import font_family_for
 from ui.theme.icons import PIcons, app_icon, app_icon_button
@@ -141,18 +141,24 @@ class MobileMiniPlayer(ft.Container):
             expand=True,
         )
 
+        from ui.components.widgets import fade_hairline
+        from ui.theme.tokens import ACCENT_HALO, BORDER_LIGHT
+
+        top_hairline = fade_hairline(center_color=BORDER_LIGHT, halo_color=ACCENT_HALO)
         super().__init__(
             height=MOBILE_MINI_PLAYER_H,
-            bgcolor=BG_SURFACE,
-            border=ft.Border.only(
-                top=ft.BorderSide(1, BORDER_MUTED),
-                bottom=ft.BorderSide(1, BORDER_MUTED),
+            bgcolor=BG_PANEL,
+            gradient=ft.LinearGradient(
+                begin=ft.Alignment.TOP_CENTER,
+                end=ft.Alignment.BOTTOM_CENTER,
+                colors=[BG_SURFACE, BG_PANEL],
             ),
             border_radius=RADIUS_NONE,
             padding=SPACE_0,
             visible=False,
             content=ft.Column(
                 controls=[
+                    top_hairline,
                     self._progress_bar,
                     ft.Container(content=content_row, expand=True),
                 ],
@@ -220,7 +226,7 @@ class MobileMiniPlayer(ft.Container):
 
         if img_url != self._last_thumb_url:
             self._last_thumb_url = img_url
-            self._thumb.content = _thumb_content_for(img_url, box=MOBILE_MINI_THUMB_SZ, icon_size=18)
+            update_thumb_content(self._thumb, img_url, box=MOBILE_MINI_THUMB_SZ, icon_size=18)
 
         glyph = PIcons.PAUSE if playing else PIcons.PLAY
         self._play_btn.content = app_icon(glyph, size=22, color=ACCENT if playing else TEXT_PRIMARY)

@@ -118,6 +118,14 @@ def _step_library(view: "OnboardingView") -> list[ft.Control]:
     ]
 
 
+def _step_flow(view: "OnboardingView") -> list[ft.Control]:
+    return [
+        _feature(PIcons.WAVEFORM, t("setup.onboarding.flow.discover"), t("setup.onboarding.flow.discover_desc")),
+        _feature(PIcons.CLOCK_COUNTER_CLOCKWISE, t("setup.onboarding.flow.listening"), t("setup.onboarding.flow.listening_desc")),
+        _feature(PIcons.ARROWS_CLOCKWISE, t("setup.onboarding.flow.follow"), t("setup.onboarding.flow.follow_desc")),
+    ]
+
+
 def _step_player(view: "OnboardingView") -> list[ft.Control]:
     from ui.mobile import is_android, is_mobile_preview
 
@@ -144,7 +152,7 @@ def _step_prefs(view: "OnboardingView") -> list[ft.Control]:
 
     nick_field = app_text_field(
         value=settings_store.get_profile_nick(),
-        hint_text="Tu apodo o nick (opcional)",
+        hint_text=t("setup.onboarding.prefs.nick_hint"),
         expand=True,
         on_submit=lambda e: settings_store.set_profile_nick(str(e.control.value or "")),
         on_blur=lambda e: settings_store.set_profile_nick(str(e.control.value or "")),
@@ -153,7 +161,7 @@ def _step_prefs(view: "OnboardingView") -> list[ft.Control]:
         controls=[
             app_icon(PIcons.USER, size=18, color=TEXT_MUTED),
             nick_field,
-            _ghost_btn("Foto", PIcons.IMAGE, view.pick_avatar, width=96, height=36),
+            _ghost_btn(t("flow.profile.photo_btn"), PIcons.IMAGE, view.pick_avatar, width=96, height=36),
         ],
         spacing=SPACE_2,
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -483,6 +491,8 @@ ONBOARDING_STEPS: tuple[Step, ...] = (
          "setup.onboarding.step.gestion.subtitle", _step_gestion),
     Step("library", PIcons.BOOKS, "setup.onboarding.step.library.title",
          "setup.onboarding.step.library.subtitle", _step_library),
+    Step("flow", PIcons.WAVEFORM, "setup.onboarding.step.flow.title",
+         "setup.onboarding.step.flow.subtitle", _step_flow),
     Step("player", PIcons.MUSIC_NOTE, "setup.onboarding.step.player.title",
          "setup.onboarding.step.player.subtitle", _step_player),
     Step("prefs", PIcons.SLIDERS_HORIZONTAL, "setup.onboarding.step.prefs.title",

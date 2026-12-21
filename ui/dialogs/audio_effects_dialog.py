@@ -27,7 +27,7 @@ from core.audio_effects import (
 from core.i18n import t
 from services import settings_store
 from ui.components.widgets import (
-    _ghost_btn,
+    popover_shadow,
     app_switch,
     app_text,
     organize_dropdown,
@@ -37,7 +37,6 @@ from ui.theme.fonts import FONT_HEADLINE, FONT_HEADLINE_BOLD, FONT_TEXT, mono_fa
 from ui.theme.icons import PIcons, app_icon, app_icon_button
 from ui.theme.tokens import (
     ACCENT,
-    BG_DEEP,
     BG_INSET,
     BG_PANEL,
     BG_SURFACE,
@@ -998,12 +997,7 @@ def open_audio_effects_dialog(page: ft.Page, player_bar: Any) -> ft.Control | No
         bgcolor=BG_PANEL,
         border=ft.Border.all(0.8, BORDER_LIGHT),
         border_radius=RADIUS_SHARP,
-        shadow=ft.BoxShadow(
-            blur_radius=20,
-            spread_radius=1,
-            color=ft.Colors.with_opacity(0.65, BG_DEEP),
-            offset=ft.Offset(0, 6),
-        ),
+        shadow=popover_shadow(),
         opacity=0.0 if animate_in else 1.0,
         offset=ft.Offset(0, 0.04) if animate_in else ft.Offset(0, 0),
         animate_opacity=ft.Animation(MOTION_ENTER_MS, ft.AnimationCurve.EASE_OUT),

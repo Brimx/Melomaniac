@@ -14,7 +14,6 @@ from ui.components.skeletons import PreviewSkeletonRow, SkeletonRow
 from ui.components.song_row import ITEM_H
 from ui.components.widgets import (
     _ghost_btn,
-    _primary_btn,
     app_text_field,
     collapsible_drawer,
     empty_state,
@@ -27,12 +26,13 @@ from ui.components.widgets import (
     tab_underline,
     table_header,
 )
-from ui.shell.nav_rail import build_nav_rail
+from ui.shell.nav_rail import SYNC_MODULE_IDX, build_nav_rail
 from ui.shell.sidebar import build_sidebar, platform_icon
 from ui.theme.fonts import FONT_HEADLINE, FONT_HEADLINE_BOLD, FONT_TEXT, mono_family
 from ui.theme.icons import PIcons, app_icon, app_icon_button
 from ui.theme.tokens import (
     ACCENT,
+    BG_DEEP,
     BG_INSET,
     BG_INPUT,
     BG_LIST,
@@ -41,7 +41,6 @@ from ui.theme.tokens import (
     BORDER_CONTROL,
     BORDER_LIGHT,
     BORDER_MUTED,
-    BORDER_ROW,
     CHIP_BG,
     DECOR_LINE,
     ERROR_COL,
@@ -936,7 +935,9 @@ class LayoutController:
             on_reorder=getattr(ui, "_on_reorder_track", None),
         )
         _sf = dict(left=0, top=0, right=0, bottom=0)
-        ui._list_view_wrap = ft.Container(content=ui._list_view, bgcolor=BG_LIST, visible=False, **_sf)
+        ui._list_view_wrap = ft.Container(
+            content=ui._list_view, bgcolor=ft.Colors.TRANSPARENT, visible=False, **_sf
+        )
         init_cnt = ui._calc_skeleton_count() if hasattr(ui, "_calc_skeleton_count") else ui.SKELETON_COUNT
         ui._skeletons = [SkeletonRow(i) for i in range(init_cnt)]
         ui._skeleton_view = ft.ListView(
@@ -948,7 +949,7 @@ class LayoutController:
             visible=True,
         )
         ui._skeleton_view_wrap = ft.Container(
-            content=ui._skeleton_view, bgcolor=BG_LIST, visible=False, **_sf
+            content=ui._skeleton_view, bgcolor=ft.Colors.TRANSPARENT, visible=False, **_sf
         )
 
         empty_col = empty_state(
@@ -969,13 +970,21 @@ class LayoutController:
                         lambda _: ui._open_merge_dialog(),
                         height=32,
                     ),
+                    _ghost_btn(
+                        t("manage.empty.sync_playlists"),
+                        PIcons.ARROWS_CLOCKWISE,
+                        lambda _: ui._select_module(SYNC_MODULE_IDX),
+                        height=32,
+                    ),
                 ],
                 spacing=SPACE_2,
+                run_spacing=SPACE_2,
+                wrap=True,
             )
         )
         ui._empty_hint_text = empty_col.controls[2]
         ui._empty_state = ft.Container(
-            bgcolor=BG_LIST,
+            bgcolor=ft.Colors.TRANSPARENT,
             content=empty_col,
             padding=ft.Padding.all(SPACE_5),
             alignment=ft.Alignment.CENTER_LEFT,
@@ -985,7 +994,7 @@ class LayoutController:
 
         ui._error_text = ft.Text("", size=13, color=ERROR_COL, font_family=FONT_TEXT, opacity=1.0)
         ui._error_state = ft.Container(
-            bgcolor=BG_LIST,
+            bgcolor=ft.Colors.TRANSPARENT,
             content=ft.Column(
                 [
                     app_icon(PIcons.WARNING_CIRCLE, size=48, color=ERROR_COL, fill=True),
@@ -1015,10 +1024,10 @@ class LayoutController:
             visible=False,
         )
         ui._preview_empty_wrap = ft.Container(
-            content=ui._preview_empty, bgcolor=BG_LIST, visible=False, **_sf
+            content=ui._preview_empty, bgcolor=ft.Colors.TRANSPARENT, visible=False, **_sf
         )
         ui._preview_view_wrap = ft.Container(
-            content=ui._preview_list_view, bgcolor=BG_LIST, visible=False, **_sf
+            content=ui._preview_list_view, bgcolor=ft.Colors.TRANSPARENT, visible=False, **_sf
         )
         ui._preview_skeletons = [PreviewSkeletonRow(i) for i in range(len(ui._skeletons))]
         ui._preview_skeleton_view = ft.ListView(
@@ -1030,7 +1039,7 @@ class LayoutController:
             visible=True,
         )
         ui._preview_skeleton_wrap = ft.Container(
-            content=ui._preview_skeleton_view, bgcolor=BG_LIST, visible=False, **_sf
+            content=ui._preview_skeleton_view, bgcolor=ft.Colors.TRANSPARENT, visible=False, **_sf
         )
         ui._preview_stack = ft.Stack(
             controls=[ui._preview_view_wrap, ui._preview_skeleton_wrap, ui._preview_empty_wrap],
@@ -1045,7 +1054,7 @@ class LayoutController:
         ui._preview_header_icon = app_icon(PIcons.EYE, size=14, color=TEXT_MUTED)
         ui._preview_panel = ft.Container(
             expand=True,
-            bgcolor=BG_LIST,
+            bgcolor=ft.Colors.TRANSPARENT,
             border=ft.Border.all(0.8, BORDER_CONTROL),
             border_radius=ft.BorderRadius.only(
                 top_left=RADIUS_NONE,
@@ -1066,7 +1075,7 @@ class LayoutController:
                         spacing=SPACE_1,
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
                     ),
-                    ft.Divider(height=1, color=BORDER_MUTED, thickness=0.5),
+                    ft.Divider(height=1, color=BORDER_MUTED, thickness=1),
                     ui._preview_stack,
                 ],
                 spacing=SPACE_2,
@@ -1088,7 +1097,7 @@ class LayoutController:
             content=ft.Column(
                 [
                     ft.Row([ui._lista_header_icon, ui._lista_header_text], spacing=SPACE_1),
-                    ft.Divider(height=1, color=BORDER_MUTED, thickness=0.5),
+                    ft.Divider(height=1, color=BORDER_MUTED, thickness=1),
                 ],
                 spacing=SPACE_1,
                 tight=True,
@@ -1098,7 +1107,7 @@ class LayoutController:
         )
         ui._lista_panel = ft.Container(
             expand=True,
-            bgcolor=BG_LIST,
+            bgcolor=ft.Colors.TRANSPARENT,
             border=ft.Border.all(0.8, BORDER_CONTROL),
             border_radius=ft.BorderRadius.only(
                 top_left=RADIUS_NONE,
@@ -1370,7 +1379,7 @@ class LayoutController:
         )
         ui._content = ft.Container(
             expand=True,
-            bgcolor=BG_LIST,
+            bgcolor=ft.Colors.TRANSPARENT,
             padding=(
                 ft.Padding.all(SPACE_0)
                 if _compact_content
@@ -1420,6 +1429,7 @@ class LayoutController:
                 getattr(ui.state, "service", None),
                 app_state=ui.state,
                 on_open_downloads=lambda: ui._select_module(2),
+                on_follow=getattr(ui, "_follow_playlist", None),
                 on_open_gestion=ui._open_folder_in_gestion,
                 on_open_wizard=ui._open_wizard_for_platform,
             )
@@ -1615,6 +1625,6 @@ class LayoutController:
                 expand=True,
                 fit=ft.StackFit.EXPAND,
             ),
-            bgcolor=BG_LIST,
+            bgcolor=BG_DEEP,
             expand=True,
         )

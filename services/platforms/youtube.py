@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 from functools import partial
+import re
 import threading
 import time
 from typing import Callable, Optional
+from urllib.parse import quote
 
 import requests
 
@@ -109,6 +111,23 @@ def _ytm_sign_in_required(response: dict) -> bool:
     return False
 
 
+def _active_youtube_handle(response: dict) -> str | None:
+    """El menú de cuenta autenticada acredita el handle del canal activo."""
+    handles: set[str] = set()
+    for action in response.get("actions") or ():
+        try:
+            header = action["openPopupAction"]["popup"]["multiPageMenuRenderer"]["header"][
+                "activeAccountHeaderRenderer"
+            ]
+            value = header["channelHandle"]["runs"][0]["text"]
+            name = header["accountName"]["runs"][0]["text"]
+        except (KeyError, IndexError, TypeError):
+            continue
+        if name and isinstance(value, str) and re.fullmatch(r"@[\w.\-·]{1,40}", value):
+            handles.add(value)
+    return next(iter(handles)) if len(handles) == 1 else None
+
+
 try:
     from ytmusicapi import YTMusic
     from ytmusicapi.exceptions import YTMusicServerError
@@ -122,6 +141,7 @@ class YouTubeClient:
 
     def __init__(self, timeout: float = CFG_YOUTUBE_HTTP_TIMEOUT) -> None:
         self._ytm = None
+        self.library_session = object()
         self._ytm_anon = None
         self._ytm_lock = threading.RLock()
         self.auth_error: str = ""
@@ -147,6 +167,7 @@ class YouTubeClient:
         except OSError:
             pass
         self._ytm = None
+        self.library_session = object()
         self._ytm_anon = None
 
     def _ytm_anon_client(self):
@@ -224,12 +245,14 @@ class YouTubeClient:
             self.auth_error = missing_session_error(eff, "config/browser.json", diag)
             self.session_source = ""
             self._ytm = None
+            self.library_session = object()
             return False
 
         last_err = ""
         for source, headers in candidates:
             try:
                 self._ytm = YTMusic(auth=headers, requests_session=self._yt_http_session)
+                self.library_session = object()
                 self._ytm_library_playlists(limit=1)
                 self.auth_error = ""
                 self.session_source = source
@@ -247,9 +270,37 @@ class YouTubeClient:
                 else:
                     print(f"[YouTube Music] init failed ({source}): {exc}")
                 self._ytm = None
+                self.library_session = object()
         self.auth_error = last_err or t("services.auth.check_failed", platform="YouTube Music")
         self.session_source = ""
         return False
+
+    async def current_account_id(self) -> str | None:
+        """Obtiene el ID de canal de la sesión activa sin iniciar otro login."""
+        async with GLOBAL_API_SEMAPHORE:
+            return await asyncio.to_thread(self._current_account_id)
+
+    def _current_account_id(self) -> str | None:
+        client = self._ytm
+        if client is None or self.auth_error:
+            return None
+        try:
+            # API interna usada también por get_account_info en ytmusicapi reciente.
+            client._check_auth()
+            handle = _active_youtube_handle(client._send_request("account/account_menu", {}))
+            if not handle:
+                return None
+            resolved = client._send_request(
+                "navigation/resolve_url",
+                {"url": "https://music.youtube.com/@" + quote(handle[1:], safe="")},
+            )
+            channel = resolved["endpoint"]["browseEndpoint"]["browseId"]
+            if client is self._ytm and isinstance(channel, str) and re.fullmatch(r"UC[A-Za-z0-9_-]{22}", channel):
+                return channel
+        except Exception:
+            # El proveedor puede cambiar su API interna. No se deduce identidad de cookies.
+            return None
+        return None
 
     def _read_youtube_playlist(self, pid: str) -> dict:
         if not HAS_YTMUSIC:
@@ -287,26 +338,33 @@ class YouTubeClient:
         raw   = pl.get("tracks", [])
         total = len(raw)
         tracks = []
-        for i, t in enumerate(raw, 1):
-            thumbs = t.get("thumbnails", [])
-            vid = t.get("videoId") or ""
-            dur_str = t.get("duration") or "0:00"
-            dur_s = int(t.get("duration_seconds") or 0) or (duration_to_seconds(dur_str) or 0)
+        for i, tr in enumerate(raw, 1):
+            thumbs = tr.get("thumbnails", [])
+            vid = tr.get("videoId") or ""
+            dur_str = tr.get("duration") or "0:00"
+            dur_s = int(tr.get("duration_seconds") or 0) or (duration_to_seconds(dur_str) or 0)
             tracks.append(Track(
-                id=vid, name=t["title"],
-                artist=", ".join(a["name"] for a in t.get("artists", [])),
-                album=(t.get("album") or {}).get("name", "Single"),
+                id=vid, name=tr["title"],
+                artist=", ".join(a["name"] for a in tr.get("artists", [])),
+                album=(tr.get("album") or {}).get("name", "Single"),
                 duration=dur_str,
                 img_url=thumbs[-1]["url"] if thumbs else "",
                 platform="YouTube Music",
                 duration_ms=dur_s * 1000 if dur_s > 0 else 0,
-                isrc=normalize_isrc(t.get("isrc")),
+                isrc=normalize_isrc(tr.get("isrc")),
                 source_url=f"https://music.youtube.com/watch?v={vid}" if vid else "",
                 genre="",  # §10 pendiente fuente externa para YTM
             ))
             if cb and i % 50 == 0:
                 cb(i, total, name)
-        return PlaylistMeta(name=name, description=description), tracks
+        expected = pl.get("trackCount")
+        known_total = isinstance(expected, int) and expected >= 0
+        owned = pl.get("owned")
+        return PlaylistMeta(name=name, description=description,
+                            source_total=expected if known_total else None,
+                            read_complete=known_total and expected == len(tracks),
+                            entry_ids=tuple(str(item.get("setVideoId") or "") for item in raw),
+                            can_edit=owned if isinstance(owned, bool) else None), tracks
 
     @staticmethod
     def _ytm_cover_best(thumbnails) -> str:
@@ -519,21 +577,25 @@ class YouTubeClient:
                 if entry is not None:
                     out.append(entry)
             elif kind == "artists":
-                artist_id = str(item.get("browseId") or "").strip()
-                if not artist_id:
-                    continue
-                name = str(item.get("artist") or item.get("title") or item.get("name") or "Unknown").strip()
-                channel_id = artist_id[4:] if artist_id.startswith("MPLA") else artist_id
-                subtitle = str(item.get("subscribers") or "").strip()
-                out.append(catalog_artist_item(
-                    artist_id=artist_id,
-                    name=name,
-                    img_url=self._ytm_cover_best(item.get("thumbnails") or []),
-                    external_url=f"https://music.youtube.com/channel/{channel_id}",
-                    platform="YouTube Music",
-                    subtitle=subtitle,
-                ))
+                entry = self._yt_artist_item_from_raw(item)
+                if entry is not None:
+                    out.append(entry)
         return out[:capped]
+
+    def _yt_artist_item_from_raw(self, item: dict) -> Optional[dict]:
+        artist_id = str(item.get("browseId") or "").strip()
+        if not artist_id:
+            return None
+        name = str(item.get("artist") or item.get("title") or item.get("name") or "Unknown").strip()
+        channel_id = artist_id.removeprefix("MPLA")
+        return catalog_artist_item(
+            artist_id=artist_id,
+            name=name,
+            img_url=self._ytm_cover_best(item.get("thumbnails") or []),
+            external_url=f"https://music.youtube.com/channel/{channel_id}",
+            platform="YouTube Music",
+            subtitle=str(item.get("subscribers") or "").strip(),
+        )
 
     def _yt_fetch_album_sync(self, album_id: str) -> tuple[PlaylistMeta, list[Track]]:
         if not HAS_YTMUSIC:
@@ -621,6 +683,20 @@ class YouTubeClient:
                     seen_album_ids.add(entry["id"])
                     albums.append(entry)
 
+        related_artists: list[dict] = []
+        related = art.get("related") or {}
+        seen_artist_ids = {channel_id, artist_id.removeprefix("MPLA")}
+        if isinstance(related, dict):
+            for raw_artist in related.get("results") or []:
+                if not isinstance(raw_artist, dict):
+                    continue
+                entry = self._yt_artist_item_from_raw(raw_artist)
+                if entry is not None:
+                    related_id = entry["id"].removeprefix("MPLA")
+                    if related_id and related_id not in seen_artist_ids:
+                        seen_artist_ids.add(related_id)
+                        related_artists.append(entry)
+
         return {
             "artist": {
                 **catalog_artist_item(
@@ -635,6 +711,7 @@ class YouTubeClient:
             },
             "top_tracks": top_tracks,
             "albums": albums,
+            "related_artists": related_artists,
         }
 
     async def _yt_hunter_async(self, ct, ca, orig_name, orig_artist, local_duration_s) -> SearchResult:
@@ -750,13 +827,18 @@ class YouTubeClient:
             if self._yt_add_succeeded(status):
                 return True, playlist_id
             message = self._yt_status_message(status)
-            self.auth_error = message
             return False, message
         except Exception as exc:  # pylint: disable=broad-exception-caught
-            self.auth_error = str(exc)
             if _is_ytm_unauthorized(exc):
+                self.auth_error = str(exc)
                 raise RuntimeError("Sesion YouTube Music expirada (401).") from exc
             raise
+
+    def add_verified_tracks(self, playlist_id, ids, session):
+        if session is None or session is not self._ytm:
+            raise PermissionError("Cambió la sesión de YouTube Music")
+        status = session.add_playlist_items(playlist_id, ids, duplicates=True)
+        return len(ids) if self._yt_add_succeeded(status) else 0
 
     def _yt_add_tracks(self, playlist_id: str, track_ids: list[str]) -> int:
         if not track_ids:
@@ -774,14 +856,12 @@ class YouTubeClient:
                 # toda la tanda (la API no añade nada si rechaza duplicados).
                 status = self._ytm.add_playlist_items(playlist_id, chunk, duplicates=True)
             except Exception as exc:  # pylint: disable=broad-exception-caught
-                self.auth_error = str(exc)
                 if _is_ytm_unauthorized(exc):
+                    self.auth_error = str(exc)
                     raise RuntimeError("Sesion YouTube Music expirada (401).") from exc
                 raise
             if self._yt_add_succeeded(status):
                 added += len(chunk)
-            else:
-                self.auth_error = self._yt_status_message(status)
         return added
 
     def _yt_create(self, title: str, ids: list[str], description: str = "", *,

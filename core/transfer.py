@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Callable, Iterable, Optional
 
 from core.models import SearchResult, Track
-from engine.normalizer import normalize_playlist_id, playlist_url  # noqa: F401 - re-export compat
+from engine.normalizer import normalize_playlist_id
 from services.circuit_breaker import RateLimitError
 
 
@@ -89,6 +89,7 @@ class TransferReport:
     verification_pending: bool = False
     recovery_id: str = ""
     recovery_phase: str = ""
+    operation_id: str = ""
 
     @property
     def missing(self) -> list[TransferIssue]:
@@ -118,6 +119,8 @@ class TransferReport:
         }
         if self.verification_pending:
             data["verification_pending"] = True
+        if self.operation_id:
+            data["operation_id"] = self.operation_id
         return data
 
 
@@ -241,6 +244,7 @@ def append_resolution_log(
     original["resolved"] = False
     record = {
         "type": "resolution",
+        "operation_id": report.operation_id or report.recovery_id,
         "ts": datetime.now().astimezone().isoformat(timespec="seconds"),
         "playlist_id": report.playlist_id,
         "destination": report.destination,

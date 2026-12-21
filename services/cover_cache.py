@@ -328,7 +328,6 @@ def prune_cover_cache(
     excepciones al llamador y actualiza ``index.json`` solo si hubo cambios.
     Devuelve la cantidad de entradas eliminadas.
     """
-    global _INDEX_MEMO
     with _LOCK:
         if not CACHE_DIR.exists():
             return 0

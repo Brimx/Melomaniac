@@ -2,7 +2,6 @@
 
 import unittest
 from types import SimpleNamespace
-from unittest.mock import MagicMock
 
 from ui.components.widgets import app_text_field
 

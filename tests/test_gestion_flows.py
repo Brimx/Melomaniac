@@ -20,6 +20,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import flet as ft
 
+from core.i18n import t
 from core.library_models import PlaylistSummary
 from core.models import LoadState, PlaylistMeta, SearchResult, Track, TransferState
 from core.state import AppState
@@ -343,6 +344,7 @@ class TestGestionFlows(unittest.TestCase):
                     "artist": {"id": "art1", "name": "Artist X"},
                     "top_tracks": [artist_top],
                     "albums": [{"id": "alb1", "name": "Great Album", "subtitle": "2024"}],
+                    "related_artists": [{"id": "art2", "name": "Artist Y"}],
                 }
             )
 
@@ -376,6 +378,25 @@ class TestGestionFlows(unittest.TestCase):
             await ui._open_catalog_artist("YouTube Music", "art1", "Artist X")
             self.assertTrue(ui._catalog_detail_bar.visible)
             self.assertEqual([t.name for t in ui._catalog_detail_tracks], ["Artist Hit"])
+            service.fetch_artist_overview.return_value = {
+                "artist": {"id": "art2", "name": "Artist Y"},
+            }
+            related_row = ui._catalog_results_lv.controls[-1]
+            related_row.content.controls[-1].on_click(None)
+            await asyncio.sleep(0)
+            service.fetch_artist_overview.assert_awaited_with("YouTube Music", "art2")
+            self.assertIn("Artist Y", ui._catalog_detail_title.value)
+            self.assertEqual(
+                ui._catalog_results_lv.controls[-1].value,
+                t("manage.catalog.related_artists_empty"),
+            )
+            ui._on_catalog_back()
+            self.assertIn("Artist X", ui._catalog_detail_title.value)
+            self.assertEqual([t.name for t in ui._catalog_detail_tracks], ["Artist Hit"])
+            ui._on_catalog_back()
+            self.assertFalse(ui._catalog_detail_bar.visible)
+            self.assertEqual(len(ui._catalog_results_lv.controls), 1)
+
 
         asyncio.run(_run())
 
@@ -731,9 +752,10 @@ sys.exit(0 if result.wasSuccessful() else 1)
 class TestGestionFlowsSuite(unittest.TestCase):
     def test_gestion_flows_in_subprocess(self) -> None:
         res = subprocess.run(
-            [sys.executable, "-c", _SUBPROC_TESTS],
+            [sys.executable, "-X", "utf8", "-"],
+            input=_SUBPROC_TESTS,
             capture_output=True,
-            text=True,
+            encoding="utf-8",
         )
         self.assertEqual(
             res.returncode,

@@ -6,6 +6,7 @@ import json
 import os
 import re
 import sqlite3
+import time
 from contextlib import closing, contextmanager
 from pathlib import Path
 from uuid import uuid4
@@ -46,6 +47,12 @@ class JobJournal:
                     payload TEXT NOT NULL
                 )
             """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS job_activity (
+                    job_id TEXT PRIMARY KEY, operation_id TEXT NOT NULL,
+                    started REAL NOT NULL, updated REAL NOT NULL
+                )
+            """)
             yield db
 
     def create(self, kind: str, payload: dict) -> str:
@@ -56,6 +63,10 @@ class JobJournal:
                 for payload in payloads]
         with self._connect() as db:
             db.executemany("INSERT INTO jobs VALUES (?, ?, 'pending', ?)", rows)
+            if rows and kind in ("download", "transfer"):
+                now = time.time()
+                db.executemany("INSERT INTO job_activity VALUES (?, ?, ?, ?)",
+                               [(row[0], rows[0][0], now, now) for row in rows])
         return [row[0] for row in rows]
 
     def get(self, job_id: str) -> tuple[str, dict]:
@@ -75,6 +86,22 @@ class JobJournal:
             payload.update(fields)
             db.execute("UPDATE jobs SET state = ?, payload = ? WHERE id = ?",
                        (state, json.dumps(payload, ensure_ascii=False), job_id))
+            db.execute("UPDATE job_activity SET updated = ? WHERE job_id = ?", (time.time(), job_id))
+
+    def operations(self):
+        """El payload se proyecta antes de salir del dominio. Incluye filas previas sin fecha."""
+        with self._connect() as db:
+            for op, kind, state, start, updated, raw in db.execute("""
+                SELECT COALESCE(a.operation_id, j.id), j.kind, j.state, a.started, a.updated, j.payload
+                FROM jobs j LEFT JOIN job_activity a ON j.id = a.job_id
+                WHERE j.kind IN ('download', 'transfer') ORDER BY j.rowid
+            """):
+                try:
+                    payload = json.loads(raw)
+                except (ValueError, TypeError):
+                    continue
+                if isinstance(payload, dict):
+                    yield op, kind, state, start, updated, payload
 
     def recoverable(self, kind: str) -> list[tuple[str, str, dict]]:
         with self._connect() as db:

@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Callable, Optional
 import flet as ft
 
-from ui.theme.fonts import FONT_PHOSPHOR, FONT_PHOSPHOR_FILL, FONT_PHOSPHOR_DUOTONE
+from ui.theme.fonts import FONT_PHOSPHOR, FONT_PHOSPHOR_FILL
 from ui.theme.tokens import (
     TEXT_PRIMARY,
     TEXT_MUTED,
@@ -132,6 +132,8 @@ class PIcons:
     HEART = "\ue2a8"  # heart
     USER = "\ue4c2"  # user
     USERS = "\ue4d6"  # users
+    CLOCK_COUNTER_CLOCKWISE = "\ue1a0"  # clock-counter-clockwise
+    CHART_BAR = "\ue150"  # chart-bar
     CLOCK = "\ue19a"  # clock
     CALENDAR = "\ue108"  # calendar
     SHARE_NETWORK = "\ue408"  # share-network

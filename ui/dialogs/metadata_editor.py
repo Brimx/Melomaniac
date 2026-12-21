@@ -43,7 +43,7 @@ from ui.components.widgets import (
     show_dialog,
     spawn_task,
 )
-from ui.theme.fonts import FONT_HEADLINE, FONT_TEXT, mono_family
+from ui.theme.fonts import FONT_HEADLINE, mono_family
 from ui.theme.icons import PIcons, app_icon
 from ui.theme.tokens import (
     ACCENT,

@@ -20,7 +20,6 @@ from core.i18n import t
 from core.models import LoadState, Track
 from ui.components.song_row import _thumb_content_for
 from ui.components.widgets import (
-    _ghost_btn,
     _primary_btn,
     app_text,
     kicker,
@@ -31,12 +30,12 @@ from ui.theme.icons import PIcons, app_icon, app_icon_button
 from ui.theme.tokens import (
     ACCENT,
     BG_INSET,
-    BG_LIST,
     BG_PANEL,
     BG_SURFACE,
     BORDER_CONTROL,
     BORDER_MUTED,
     BORDER_ROW,
+    ROW_DIVIDER_W,
     DECOR_LINE,
     FS_META,
     FS_SM,
@@ -44,7 +43,6 @@ from ui.theme.tokens import (
     MOBILE_TOUCH_TARGET,
     RADIUS_NONE,
     RADIUS_SHARP,
-    RADIUS_SM,
     SKELETON_DARK,
     SPACE_0,
     SPACE_1,
@@ -169,8 +167,8 @@ class CompactTrackRow(ft.Container):
 
         super().__init__(
             height=60,
-            bgcolor=BG_LIST,
-            border=ft.Border.only(bottom=ft.BorderSide(0.5, BORDER_ROW)),
+            bgcolor=None,
+            border=ft.Border.only(bottom=ft.BorderSide(ROW_DIVIDER_W, BORDER_ROW)),
             border_radius=RADIUS_NONE,
             padding=ft.Padding.only(left=SPACE_2 if self._cb else SPACE_3, right=SPACE_1),
             ink=True,
@@ -770,6 +768,9 @@ class MobileManageView(ft.Column):
             _item(PIcons.DOWNLOAD_SIMPLE, t("manage.actions.download"), lambda: ui._on_batch_download() if hasattr(ui, "_on_batch_download") else None),
             _item(PIcons.TRASH, t("manage.header.clear_session_tooltip"), lambda: ui._on_clear_session(None) if hasattr(ui, "_on_clear_session") else None),
         ]
+        if hasattr(ui, "_select_module"):
+            from ui.shell.nav_rail import SYNC_MODULE_IDX
+            rows.insert(0, _item(PIcons.ARROWS_CLOCKWISE, t("manage.empty.sync_playlists"), lambda: ui._select_module(SYNC_MODULE_IDX)))
         if hasattr(ui, "_on_toggle_catalog_search"):
             rows.insert(0, _item(PIcons.GLOBE, t("manage.header.catalog"), ui._on_toggle_catalog_search))
         from ui.components.widgets import sheet_drag_handle

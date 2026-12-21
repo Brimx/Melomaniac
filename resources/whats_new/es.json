@@ -1,0 +1,44 @@
+{
+  "5.10.0": {
+    "headline": "Descubrimiento a tu medida y biblioteca sincronizada",
+    "summary": "Esta actualización renueva Flow, suma lanzamientos recientes en Inicio y hace más segura la sincronización de tus playlists.",
+    "items": [
+      {
+        "kind": "feat",
+        "icon": "SPARKLE",
+        "title": "Perfil de Flow personalizable",
+        "body": "Configura tu apodo y avatar locales, activa o desactiva fuentes, elige semillas, excluye artistas sin tocar tu Biblioteca y renueva recomendaciones al instante con la mezcla."
+      },
+      {
+        "kind": "feat",
+        "icon": "DISC",
+        "title": "Lanzamientos recientes en Inicio",
+        "body": "Descubre los álbumes, EPs y sencillos más nuevos de los artistas de tu perfil directamente en la pantalla de Inicio."
+      },
+      {
+        "kind": "feat",
+        "icon": "ARROWS_CLOCKWISE",
+        "title": "Sincronización con modo espejo seguro",
+        "body": "Mantén tus playlists al día entre plataformas o carpetas locales. El modo espejo retira del manifiesto las pistas borradas sin eliminar tus archivos de audio ni afectar otros enlaces."
+      },
+      {
+        "kind": "feat",
+        "icon": "HEART",
+        "title": "Favoritos de todas tus cuentas",
+        "body": "Importa tus canciones favoritas desde YouTube Music, Apple Music y Spotify en un solo paso, con aviso claro si alguna cuenta necesita atención."
+      },
+      {
+        "kind": "improvement",
+        "icon": "SLIDERS_HORIZONTAL",
+        "title": "Textura Seigaiha y escena Reproduciendo",
+        "body": "Ajusta la intensidad de la textura de fondo y disfruta del fondo difuminado en Reproduciendo, que pausa suavemente su movimiento cuando cambias de ventana."
+      },
+      {
+        "kind": "fix",
+        "icon": "WRENCH",
+        "title": "Estabilidad y sesiones",
+        "body": "Corregida la carga de portadas en Inicio, el repintado de Biblioteca, la detección de sesiones revocadas de Spotify y la consistencia entre español e inglés."
+      }
+    ]
+  }
+}

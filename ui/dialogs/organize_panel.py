@@ -20,7 +20,6 @@ from ui.theme.tokens import (
     BORDER_LIGHT,
     BORDER_MUTED,
     ACCENT,
-    ON_ACCENT,
     RADIUS_SHARP,
     RADIUS_SM,
     SPACE_1,
@@ -32,7 +31,7 @@ from ui.theme.tokens import (
     TEXT_MUTED,
     DIALOG_OPTION_LIMIT,
 )
-from ui.theme.fonts import FONT_HEADLINE_MEDIUM, FONT_TEXT
+from ui.theme.fonts import FONT_TEXT
 from ui.theme.icons import PIcons, app_icon
 from ui.components.widgets import (
     show_dialog,
@@ -40,7 +39,6 @@ from ui.components.widgets import (
     _primary_btn,
     app_dialog,
     app_segmented_toggle,
-    app_switch,
     close_dialog,
     debounce,
     dialog_action,
@@ -48,12 +46,10 @@ from ui.components.widgets import (
     kicker,
     limit_label,
     organize_dropdown,
-    paper_shadow,
     safe_update,
     segmented_row,
     track_input_focus,
 )
-from engine.organizer import split_tracks
 
 
 def _close_dlg(page: ft.Page, dlg: ft.AlertDialog | None) -> None:
@@ -431,19 +427,19 @@ def show_group_dialog(page: ft.Page, state) -> None:
         def _rebuild_song(q=""):
             ql = (q or "").lower()
             matches = []
-            for t in songs_all:
-                label = f"{t.name} — {t.artist}"
+            for track in songs_all:
+                label = f"{track.name} — {track.artist}"
                 if not ql or ql in label.lower():
-                    matches.append((t, label))
+                    matches.append((track, label))
             shown = matches[:DIALOG_OPTION_LIMIT]
             song_limit.value = limit_label(len(shown), len(matches))
             song_lv.controls.clear()
-            for t, label in shown:
-                def _on_song(e, _tid=t.id):
+            for track, label in shown:
+                def _on_song(e, _tid=track.id):
                     if e.control.value: st["songs"].add(_tid)
                     else: st["songs"].discard(_tid)
                     _update_headers()
-                chk = ft.Checkbox(label=label, value=t.id in st["songs"], fill_color={ft.ControlState.SELECTED: ACCENT}, check_color=TEXT_PRIMARY, label_style=ft.TextStyle(size=11, color=TEXT_PRIMARY if t.id in st["songs"] else TEXT_MUTED), border_side=ft.BorderSide(1.0, ACCENT if t.id in st["songs"] else DECOR_LINE), on_change=_on_song)
+                chk = ft.Checkbox(label=label, value=track.id in st["songs"], fill_color={ft.ControlState.SELECTED: ACCENT}, check_color=TEXT_PRIMARY, label_style=ft.TextStyle(size=11, color=TEXT_PRIMARY if track.id in st["songs"] else TEXT_MUTED), border_side=ft.BorderSide(1.0, ACCENT if track.id in st["songs"] else DECOR_LINE), on_change=_on_song)
                 song_lv.controls.append(chk)
             try: song_lv.update(); song_limit.update()
             except: pass
@@ -623,7 +619,7 @@ def show_reorganize_dialog(page: ft.Page, state) -> None:
                 key=f"reorg_{prefix}_{idx}_{label}",
                 height=row_h,
                 padding=ft.Padding.symmetric(horizontal=SPACE_2),
-                border=ft.Border.only(bottom=ft.BorderSide(0.5, BORDER_MUTED)),
+                border=ft.Border.only(bottom=ft.BorderSide(1, BORDER_MUTED)),
                 alignment=ft.Alignment.CENTER_LEFT,
                 content=ft.Row(
                     controls=[

@@ -1,0 +1,185 @@
+"""Temporizador e intercambio de control de la bandeja de escritorio."""
+from __future__ import annotations
+
+import json
+import os
+import socket
+import sqlite3
+import subprocess
+import sys
+import time
+from contextlib import closing
+from pathlib import Path
+from secrets import token_hex
+from threading import Event, Thread
+
+from core.jobs import JobJournal
+
+
+_RETRY_SECONDS = 30
+_ENDPOINT = "tray.endpoint"
+
+
+def next_due(path: Path) -> float | None:
+    """Consulta sin abrir el diario de escritura ni importar los proveedores."""
+    uri = path.resolve().as_uri() + "?mode=ro"
+    try:
+        with closing(sqlite3.connect(uri, uri=True, timeout=1)) as db:
+            return db.execute("""
+                SELECT MIN(COALESCE(json_extract(payload, '$.next_due'), 0))
+                FROM sync_links
+                WHERE json_extract(payload, '$.enabled') = 1
+                  AND json_extract(payload, '$.while_open') = 1
+            """).fetchone()[0]
+    except sqlite3.OperationalError as exc:
+        if not path.exists() or str(exc).startswith("no such table:"):
+            return None
+        raise
+
+
+def _message(port: int, token: str, action: str) -> None:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
+        sender.sendto(f"{token} {action}".encode("ascii"), ("127.0.0.1", port))
+
+
+def stop_running_tray(config_dir: Path, *, downloads: bool = False) -> bool:
+    """Devuelve False si la bandeja se encarga de abrir la ventana al liberar el worker."""
+    if not config_dir.is_dir():
+        return True
+    journal = JobJournal(config_dir / "jobs.sqlite3")
+    deadline = time.monotonic() + 2
+    while True:
+        with journal.claim("tray") as claimed:
+            if claimed:
+                return True
+        try:
+            port, token = json.loads((config_dir / _ENDPOINT).read_text(encoding="ascii"))
+            _message(port, token, "downloads" if downloads else "open")
+            return False
+        except (OSError, ValueError):
+            if time.monotonic() >= deadline:
+                # Existe otro dueño. Evitar que la interfaz y el worker arranquen juntos.
+                return False
+            time.sleep(0.05)
+
+
+class TrayRuntime:
+    def __init__(self, config_dir: Path, command: list[str], *, on_exit=None, notify=None) -> None:
+        self._journal = JobJournal(config_dir / "jobs.sqlite3")
+        self._endpoint = config_dir / _ENDPOINT
+        self._command = command
+        self._env = dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1") if getattr(sys, "frozen", False) else None
+        self._on_exit = on_exit
+        self._notify = notify
+        self._ready = Event()
+        self._address = None
+        self._paused = False
+        self._thread = Thread(target=self._run, name="tray-runtime", daemon=True)
+
+    @property
+    def paused(self) -> bool:
+        return self._paused
+
+    def start(self) -> bool:
+        self._thread.start()
+        self._ready.wait()
+        return self._address is not None
+
+    def _send(self, action: str) -> None:
+        address = self._address
+        if address is not None:
+            _message(*address, action)
+
+    def set_paused(self, paused: bool) -> None:
+        self._paused = paused
+        self._send("wake")
+
+    def sync_now(self) -> None:
+        self._send("sync")
+
+    def open_app(self, downloads: bool = False) -> None:
+        self._send("downloads" if downloads else "open")
+
+    def stop(self) -> None:
+        self._send("stop")
+
+    def join(self) -> None:
+        self._thread.join()
+
+    def _run(self) -> None:
+        try:
+            with self._journal.claim("tray") as claimed:
+                if not claimed:
+                    return
+                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as listener:
+                    listener.bind(("127.0.0.1", 0))
+                    port = listener.getsockname()[1]
+                    token = token_hex(16)
+                    temporary = self._endpoint.with_suffix(".tmp")
+                    temporary.write_text(json.dumps([port, token]), encoding="ascii")
+                    temporary.replace(self._endpoint)
+                    self._address = (port, token)
+                    self._ready.set()
+                    try:
+                        reopen = self._watch(listener, token)
+                    finally:
+                        self._address = None
+                        self._endpoint.unlink(missing_ok=True)
+            if reopen is not None:
+                subprocess.Popen(self._command + reopen, env=self._env, stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        finally:
+            self._ready.set()
+            if self._on_exit:
+                self._on_exit()
+
+    def _watch(self, listener: socket.socket, token: str) -> list[str] | None:
+        prefix = token.encode("ascii") + b" "
+        retry_at = 0.0
+        while True:
+            timeout = None
+            if not self.paused:
+                try:
+                    due = next_due(self._journal.path)
+                    if due is not None:
+                        timeout = max(0, max(due, retry_at) - time.time())
+                except sqlite3.Error:
+                    timeout = _RETRY_SECONDS
+            listener.settimeout(timeout)
+            try:
+                message = listener.recv(256)
+            except (socket.timeout, BlockingIOError):
+                message = prefix + b"due"
+            if not message.startswith(prefix):
+                continue
+            action = message[len(prefix):]
+            if action == b"open":
+                return []
+            if action == b"downloads":
+                return ["--show-downloads"]
+            if action == b"stop":
+                return None
+            if self.paused or action not in (b"sync", b"due"):
+                continue
+            options = ["--sync-once", "--while-open"]
+            if action == b"sync":
+                options.append("--force")
+            try:
+                if self._notify:
+                    try:
+                        scheduled = next_due(self._journal.path)
+                    except sqlite3.Error:
+                        scheduled = None
+                    if scheduled is not None and (action == b"sync" or scheduled <= time.time()):
+                        self._notify("config.tray.started")
+                result = subprocess.run(self._command + options, stdin=subprocess.DEVNULL,
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False, env=self._env,
+                               creationflags=subprocess.CREATE_NO_WINDOW if hasattr(subprocess, "CREATE_NO_WINDOW") else 0)
+                if self._notify and result.stdout:
+                    report = json.loads(result.stdout)
+                    count = sum(run.get("downloaded", 0) for run in report["runs"])
+                    if count:
+                        self._notify("config.tray.completed", count=count)
+            except (OSError, ValueError, TypeError, KeyError, AttributeError):
+                pass
+            retry_at = time.time() + _RETRY_SECONDS

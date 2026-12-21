@@ -2,6 +2,15 @@
 
 [English](CHANGELOG.md) · **Español**
 
+## 5.10.0 — 2026-12-21
+
+- **Perfil Flow y descubrimiento.** Nuevo perfil local de Flow personalizable (apodo y avatar), interruptores de fuente, selección de semillas, exclusiones de artistas separadas de las de Biblioteca y deslizador de mezcla con renovación instantánea reutilizando el catálogo base, junto con artistas relacionados y ampliación de Esenciales desde el catálogo del artista.
+- **Lanzamientos recientes en Inicio (Deezer).** Nueva sección de lanzamientos recientes en Inicio mediante la API web pública de Deezer (`services/releases.py`), con coincidencia exacta por clave de artista, caché de lanzamientos de 24 h y caché de retratos de artistas de 7 días (`releases_cache.json`), respetando la preferencia de portadas en línea.
+- **Sincronización de playlists y modo espejo.** Sincronización automática y bajo demanda (`SyncView`, ejecución sin interfaz `--sync-once` y avisos ligeros en la bandeja del sistema) entre destinos de streaming y carpetas locales de descargas, con modo de eliminaciones espejo en manifiestos locales que desvincula las pistas retiradas sin borrar archivos de audio ni afectar otros enlaces que comparten el mismo manifiesto.
+- **Favoritos y estadísticas de escucha.** Importación de favoritos desde todas las cuentas conectadas (YouTube Music, Apple Music y Spotify) con detalle parcial por fuente, separación entre actividad e historial/estadísticas de escucha e importación privada de historial.
+- **Apariencia, Reproduciendo y reproducción.** Niveles de intensidad para la textura Seigaiha, fondo difuminado en Reproduciendo que se pausa suavemente al perder el foco de la ventana, nuevo diálogo **Novedades** por versión (`resources/whats_new/<lang>.json`) que se muestra una vez tras actualizar y queda accesible en Config → Acerca de, y ajustes de reproducción y cola en `libmpv` (escritorio) y Android Media3.
+- **Estabilidad e i18n.** Corregida la resolución de portadas en Inicio y el repintado de la pestaña Inicio en Biblioteca, endurecida la detección de sesiones revocadas en Spotify, escrituras seguras en la caché de lanzamientos sin sobrescritura entre hilos, bloqueo efectivo de `SegmentedToggle.disabled` y paridad y ordenación alfabética completa de los catálogos ES/EN.
+
 ## 5.9.1 — 2026-12-20
 
 - **Renderizado en Linux (catálogo de AppImage).** En Linux se renderiza con Skia por defecto (`FLET_NO_IMPELLER=true`) porque Impeller, el renderer predeterminado desde Flet 1.1.4, deja la ventana completamente en blanco o negra en máquinas virtuales y entornos con renderizado por software como el Xvfb/llvmpipe del test del catálogo de AppImage. Define `FLET_NO_IMPELLER=false` para volver a Impeller. Se añadió una prueba de regresión del entorno de arranque.

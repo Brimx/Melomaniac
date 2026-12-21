@@ -8,6 +8,7 @@ usando las rutas single-source de ``services/authentication.py``. Nunca loguea s
 from __future__ import annotations
 
 from dataclasses import dataclass
+import importlib
 import os
 from typing import Any, Callable
 from urllib.parse import urlparse
@@ -116,7 +117,7 @@ _YT_REQUIRED_COOKIES = ("SAPISID", "__Secure-3PAPISID")
 def is_webview_available() -> bool:
     """Indica si la extensión ``flet_auth_webview`` está instalada en el entorno actual."""
     try:
-        import flet_auth_webview  # noqa: F401
+        importlib.import_module("flet_auth_webview")
         return True
     except Exception:
         return False

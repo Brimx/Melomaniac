@@ -493,7 +493,6 @@ def get_shortcut_status() -> ShortcutStatus:
         )
 
     target_exists = Path(target_path).is_file()
-    current_target = str(env.executable_path)
     is_current = (Path(target_path).resolve() == env.executable_path.resolve())
 
     if not target_exists:

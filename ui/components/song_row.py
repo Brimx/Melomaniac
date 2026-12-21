@@ -22,9 +22,7 @@ Fecha: 2026
 
 from __future__ import annotations
 
-import asyncio
-import os
-from typing import Any, Callable, Optional, Sequence
+from typing import Any, Callable, Sequence
 
 import flet as ft
 
@@ -35,12 +33,12 @@ from services import cover_cache, cover_warmer
 from ui.theme.fonts import font_family_for, mono_family
 from ui.theme.icons import PIcons, app_icon
 from ui.theme.tokens import (
-    BG_LIST, BG_HOVER, SKELETON_DARK,
+    BG_HOVER, SKELETON_DARK,
     TEXT_PRIMARY, TEXT_MUTED, DECOR_LINE,
-    ACCENT, SUCCESS, BG_SURFACE, BORDER_ROW,
-    BG_INPUT, BORDER_LIGHT,
+    ACCENT, SUCCESS, BG_SURFACE, BORDER_ROW, ROW_DIVIDER_W,
+    BG_INPUT,
     RADIUS_NONE, RADIUS_PILL, RADIUS_SM, SPACE_0, SPACE_4,
-    MOTION_HOVER_MS, MOTION_REVEAL_MS, MOTION_SKELETON_MS,
+    MOTION_HOVER_MS,
     TRACK_POSITION_W,
 )
 from ui.components.context_menu import (
@@ -63,6 +61,69 @@ from ui.components.widgets import (
 
 
 _DISK_CACHE_MIN_BOX = 96
+
+
+def _resolve_thumb_src(img_url: str, *, box: int | None = None) -> str | bytes:
+    """Resuelve la fuente de portada (URL escalada o bytes de caché local)."""
+    # Subir resolución solo donde se nota: en filas de 40–55 px el bitmap
+    # original alcanza y pedir 1000 px multiplicaría el tráfico de la lista.
+    if not box or box >= _DISK_CACHE_MIN_BOX:
+        target_px = 360 if (box and box <= 200) else 1000
+        src: str | bytes = upscale_cover_url(img_url, px=target_px)
+    else:
+        src = img_url
+    if box and box >= _DISK_CACHE_MIN_BOX and isinstance(src, str) and src.startswith(("http://", "https://")):
+        cached = cover_cache.cached_bytes(src)
+        if cached:
+            src = cached
+        else:
+            cover_warmer.request(src)
+    return src
+
+
+def update_thumb_content(
+    container: ft.Container,
+    img_url: str,
+    *,
+    box: int | None = None,
+    icon_size: int = 18,
+) -> bool:
+    """Actualiza la portada de ``container`` reutilizando ``ft.Image`` cuando existe.
+
+    En Flutter, ``gapless_playback=True`` solo conserva el frame anterior si la
+    instancia de ``ft.Image`` sigue montada y únicamente cambia ``src``; reemplazar
+    ``container.content`` desmonta la imagen y pinta un frame vacío mientras
+    decodifica de nuevo.
+    """
+    current = getattr(container, "content", None)
+    if img_url:
+        if isinstance(current, ft.Image):
+            src = _resolve_thumb_src(img_url, box=box)
+            changed = False
+            if current.src != src:
+                current.src = src
+                changed = True
+            if box is not None:
+                if current.width != box:
+                    current.width = box
+                    changed = True
+                if current.height != box:
+                    current.height = box
+                    changed = True
+                target_cache = box * 2
+                if current.cache_width != target_cache:
+                    current.cache_width = target_cache
+                    changed = True
+                if current.cache_height != target_cache:
+                    current.cache_height = target_cache
+                    changed = True
+            return changed
+        container.content = _thumb_content_for(img_url, box=box, icon_size=icon_size)
+        return True
+    if isinstance(current, ft.Container):
+        return False
+    container.content = _thumb_content_for("", box=box, icon_size=icon_size)
+    return True
 
 
 def _thumb_content_for(
@@ -88,19 +149,7 @@ def _thumb_content_for(
     de red para no inflar el árbol con base64.
     """
     if img_url:
-        # Subir resolución solo donde se nota: en filas de 40–55 px el bitmap
-        # original alcanza y pedir 1000 px multiplicaría el tráfico de la lista.
-        if not box or box >= _DISK_CACHE_MIN_BOX:
-            target_px = 360 if (box and box <= 200) else 1000
-            src: str | bytes = upscale_cover_url(img_url, px=target_px)
-        else:
-            src = img_url
-        if box and box >= _DISK_CACHE_MIN_BOX and isinstance(src, str) and src.startswith(("http://", "https://")):
-            cached = cover_cache.cached_bytes(src)
-            if cached:
-                src = cached
-            else:
-                cover_warmer.request(src)
+        src = _resolve_thumb_src(img_url, box=box)
         size = (
             {
                 "width": box,
@@ -194,9 +243,9 @@ def build_preview_row(track: Track, index: int) -> ft.Container:
     row = ft.Container(
         height=ITEM_H,
         padding=ft.Padding.symmetric(horizontal=16, vertical=0),
-        border=ft.Border.only(bottom=ft.BorderSide(0.5, BORDER_ROW)),
+        border=ft.Border.only(bottom=ft.BorderSide(ROW_DIVIDER_W, BORDER_ROW)),
         border_radius=RADIUS_NONE,
-        bgcolor=BG_LIST,
+        bgcolor=ft.Colors.TRANSPARENT,
         content=row_content,
     )
     row._isolated = True
@@ -490,9 +539,9 @@ class SongRow(ft.Container):
             key=f"sr_{index}_{track.id}",
             height=ITEM_H,
             padding=ft.Padding.symmetric(horizontal=16, vertical=0),
-            border=ft.Border.only(bottom=ft.BorderSide(0.5, BORDER_ROW)),
+            border=ft.Border.only(bottom=ft.BorderSide(ROW_DIVIDER_W, BORDER_ROW)),
             border_radius=RADIUS_NONE,
-            bgcolor=BG_LIST,
+            bgcolor=ft.Colors.TRANSPARENT,
             animate=ft.Animation(MOTION_HOVER_MS, ft.AnimationCurve.EASE_OUT),
             on_hover=self._on_hover,
             content=wrap_with_context_menu(
@@ -670,7 +719,7 @@ class SongRow(ft.Container):
         if self._hovered == hovered:
             return
         self._hovered = hovered
-        self.bgcolor = BG_HOVER if hovered else BG_LIST
+        self.bgcolor = BG_HOVER if hovered else ft.Colors.TRANSPARENT
         self._sync_status_cell()
         self.update()
 
@@ -717,7 +766,7 @@ class SongRow(ft.Container):
         # lectura local). Sin esto la fila se queda con el icono de respaldo.
         if self._last_img_url != track.img_url:
             self._last_img_url = track.img_url
-            self._thumb.content = _thumb_content_for(track.img_url, box=55)
+            update_thumb_content(self._thumb, track.img_url, box=55)
             dirty = True
 
         status_changed = self._last_status != track.transfer_status

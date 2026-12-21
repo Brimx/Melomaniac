@@ -23,7 +23,6 @@ from ui.theme.fonts import FONT_HEADLINE, FONT_HEADLINE_BOLD, FONT_TEXT, mono_fa
 from ui.theme.icons import PIcons, app_icon_button
 from ui.theme.tokens import (
     BG_INSET,
-    BG_LIST,
     BG_SURFACE,
     BORDER_CONTROL,
     BORDER_MUTED,
@@ -58,6 +57,7 @@ class CatalogController:
         self._ui = ui
         self._request_id = 0
         self._source = ""
+        self._artist_detail: tuple[str, str, dict] | None = None
         self._debounce_task = None
 
     def build_catalog_panel(self) -> ft.Container:
@@ -161,7 +161,7 @@ class CatalogController:
         return ft.Container(
             visible=False,
             expand=True,
-            bgcolor=BG_LIST,
+            bgcolor=ft.Colors.TRANSPARENT,
             border=ft.Border.all(0.8, BORDER_CONTROL),
             border_radius=RADIUS_SHARP,
             padding=ft.Padding.all(SPACE_3),
@@ -245,6 +245,7 @@ class CatalogController:
         ui._catalog_detail_bar.visible = False
         ui._catalog_results = []
         ui._catalog_detail_stack.clear()
+        self._artist_detail = None
         ui._catalog_results_lv.controls.clear()
         ui._catalog_status.value = t(
             "manage.catalog.status_initial" if has_catalog else "manage.catalog.local_source"
@@ -260,6 +261,7 @@ class CatalogController:
         self._request_id += 1
         ui._catalog_results = []
         ui._catalog_detail_stack.clear()
+        self._artist_detail = None
         ui._catalog_detail_bar.visible = False
         ui._catalog_results_lv.controls.clear()
         if (ui._catalog_query_field.value or "").strip():
@@ -281,6 +283,7 @@ class CatalogController:
                 self._request_id += 1
                 ui._catalog_results = []
                 ui._catalog_detail_stack.clear()
+                self._artist_detail = None
                 ui._catalog_detail_bar.visible = False
                 ui._catalog_results_lv.controls.clear()
                 ui._catalog_status.value = t("manage.catalog.status_initial")
@@ -318,6 +321,7 @@ class CatalogController:
         ui._catalog_results_lv.controls.clear()
         service = getattr(ui.state, "service", None)
         ui._catalog_detail_stack.clear()
+        self._artist_detail = None
         if hasattr(ui, "_catalog_detail_bar"):
             ui._catalog_detail_bar.visible = False
         ui._catalog_status.value = t(
@@ -385,94 +389,96 @@ class CatalogController:
             platform=platform,
         )
         for item in results:
-            item_id = str(item.get("id") or "")
-            name = str(item.get("name") or t("manage.catalog.untitled"))
-            subtitle = str(item.get("subtitle") or item.get("artist") or "")
-            img_url = str(item.get("img_url") or "")
-            thumb = _catalog_thumb(img_url, box=44, radius=8, icon_size=18)
-            info = ft.Column(
-                [
-                    ft.Text(
-                        name,
-                        size=13,
-                        color=TEXT_PRIMARY,
-                        font_family=FONT_HEADLINE,
-                        max_lines=1,
-                        overflow=ft.TextOverflow.ELLIPSIS,
-                    ),
-                    ft.Text(
-                        subtitle,
-                        size=11,
-                        color=TEXT_MUTED,
-                        font_family=FONT_TEXT,
-                        max_lines=1,
-                        overflow=ft.TextOverflow.ELLIPSIS,
-                    ),
-                ],
-                spacing=SPACE_1,
-                expand=True,
-            )
-            actions: list[ft.Control] = []
-            if kind == "songs":
-                tr = item.get("track")
-                if not isinstance(tr, Track):
-                    tr = Track(
-                        id=item_id,
-                        name=name,
-                        artist=str(item.get("artist") or subtitle),
-                        album="",
-                        duration="",
-                        platform=platform,
-                        img_url=img_url,
-                        source_url=str(item.get("external_url") or ""),
-                    )
-                actions = [
-                    _primary_btn(
-                        t("manage.sidebar.load_btn"),
-                        PIcons.PLAYLIST,
-                        lambda _, track=tr, p=platform: self._request_catalog_load([track], track.name, p),
-                        height=30,
-                    ),
-                ]
-                actions[0].tooltip = t("manage.catalog.load_in_manage")
-            elif kind == "albums":
-                actions = [
-                    _ghost_btn(
-                        t("manage.catalog.view_album"),
-                        PIcons.DISC,
-                        lambda _, aid=item_id, aname=name, p=platform: ui.page.run_task(
-                            self._open_catalog_album, p, aid, aname
-                        ),
-                        height=30,
-                    ),
-                ]
-            elif kind == "artists":
-                actions = [
-                    _ghost_btn(
-                        t("manage.catalog.view_artist"),
-                        PIcons.MUSIC_NOTES,
-                        lambda _, arid=item_id, arname=name, p=platform: ui.page.run_task(
-                            self._open_catalog_artist, p, arid, arname
-                        ),
-                        height=30,
-                    ),
-                ]
-
-            row_body: ft.Control = ft.Row(
-                [thumb, info, *actions],
-                spacing=SPACE_3,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            )
-            lv.controls.append(
-                ft.Container(
-                    bgcolor=BG_SURFACE,
-                    border=ft.Border.all(0.6, BORDER_MUTED),
-                    border_radius=RADIUS_SHARP,
-                    padding=ft.Padding.symmetric(horizontal=10, vertical=8),
-                    content=row_body,
-                )
-            )
+            lv.controls.append(self._build_catalog_row(item, kind, platform))
         safe_update(ui._catalog_panel)
+
+    def _build_catalog_row(self, item: dict, kind: str, platform: str) -> ft.Container:
+        ui = self._ui
+        item_id = str(item.get("id") or "")
+        name = str(item.get("name") or t("manage.catalog.untitled"))
+        subtitle = str(item.get("subtitle") or item.get("artist") or "")
+        img_url = str(item.get("img_url") or "")
+        thumb = _catalog_thumb(img_url, box=44, radius=8, icon_size=18)
+        info = ft.Column(
+            [
+                ft.Text(
+                    name,
+                    size=13,
+                    color=TEXT_PRIMARY,
+                    font_family=FONT_HEADLINE,
+                    max_lines=1,
+                    overflow=ft.TextOverflow.ELLIPSIS,
+                ),
+                ft.Text(
+                    subtitle,
+                    size=11,
+                    color=TEXT_MUTED,
+                    font_family=FONT_TEXT,
+                    max_lines=1,
+                    overflow=ft.TextOverflow.ELLIPSIS,
+                ),
+            ],
+            spacing=SPACE_1,
+            expand=True,
+        )
+        actions: list[ft.Control] = []
+        if kind == "songs":
+            tr = item.get("track")
+            if not isinstance(tr, Track):
+                tr = Track(
+                    id=item_id,
+                    name=name,
+                    artist=str(item.get("artist") or subtitle),
+                    album="",
+                    duration="",
+                    platform=platform,
+                    img_url=img_url,
+                    source_url=str(item.get("external_url") or ""),
+                )
+            actions = [
+                _primary_btn(
+                    t("manage.sidebar.load_btn"),
+                    PIcons.PLAYLIST,
+                    lambda _, track=tr, p=platform: self._request_catalog_load([track], track.name, p),
+                    height=30,
+                ),
+            ]
+            actions[0].tooltip = t("manage.catalog.load_in_manage")
+        elif kind == "albums":
+            actions = [
+                _ghost_btn(
+                    t("manage.catalog.view_album"),
+                    PIcons.DISC,
+                    lambda _, aid=item_id, aname=name, p=platform: ui.page.run_task(
+                        self._open_catalog_album, p, aid, aname
+                    ),
+                    height=30,
+                ),
+            ]
+        elif kind == "artists":
+            actions = [
+                _ghost_btn(
+                    t("manage.catalog.view_artist"),
+                    PIcons.MUSIC_NOTES,
+                    lambda _, arid=item_id, arname=name, p=platform: ui.page.run_task(
+                        self._open_catalog_artist, p, arid, arname
+                    ),
+                    height=30,
+                ),
+            ]
+
+        row_body: ft.Control = ft.Row(
+            [thumb, info, *actions],
+            spacing=SPACE_3,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        )
+        return ft.Container(
+            bgcolor=BG_SURFACE,
+            border=ft.Border.all(0.6, BORDER_MUTED),
+            border_radius=RADIUS_SHARP,
+            padding=ft.Padding.symmetric(horizontal=10, vertical=8),
+            content=row_body,
+        )
 
     async def _open_catalog_album(
         self, platform: str, album_id: str, fallback_name: str = ""
@@ -498,14 +504,8 @@ class CatalogController:
         if not self._request_is_current(request_id, platform):
             return
         title = str(getattr(meta, "name", "") or fallback_name or t("manage.catalog.album_default"))
-        ui._catalog_detail_stack.append(
-            {
-                "kind": "results",
-                "tab": ui._catalog_tab,
-                "platform": platform,
-                "results": list(ui._catalog_results),
-            }
-        )
+        self._push_catalog_detail(platform)
+        self._artist_detail = None
         self._render_catalog_tracks_detail(
             title=title, platform=platform, tracks=list(tracks or [])
         )
@@ -533,14 +533,14 @@ class CatalogController:
             return
         if not self._request_is_current(request_id, platform):
             return
-        artist_info = overview.get("artist")
-        if isinstance(artist_info, dict):
-            artist_name = str(artist_info.get("name") or fallback_name or t("manage.catalog.artist_default"))
-        else:
-            artist_name = str(artist_info or fallback_name or t("manage.catalog.artist_default"))
-        top_tracks = list(overview.get("top_tracks") or [])
-        albums = list(overview.get("albums") or [])
+        self._push_catalog_detail(platform)
+        self._render_catalog_artist_detail(platform, fallback_name, overview)
 
+    def _push_catalog_detail(self, platform: str) -> None:
+        ui = self._ui
+        if ui._catalog_detail_bar.visible and self._artist_detail is not None:
+            ui._catalog_detail_stack.append({"artist_detail": self._artist_detail})
+            return
         ui._catalog_detail_stack.append(
             {
                 "kind": "results",
@@ -549,6 +549,17 @@ class CatalogController:
                 "results": list(ui._catalog_results),
             }
         )
+
+    def _render_catalog_artist_detail(self, platform: str, fallback_name: str, overview: dict) -> None:
+        ui = self._ui
+        self._artist_detail = (platform, fallback_name, overview)
+        artist_info = overview.get("artist")
+        if isinstance(artist_info, dict):
+            artist_name = str(artist_info.get("name") or fallback_name or t("manage.catalog.artist_default"))
+        else:
+            artist_name = str(artist_info or fallback_name or t("manage.catalog.artist_default"))
+        top_tracks = list(overview.get("top_tracks") or [])
+        albums = list(overview.get("albums") or [])
         ui._catalog_detail_tracks = top_tracks
         ui._catalog_detail_title_str = f"Top · {artist_name}"
         ui._catalog_detail_platform = platform
@@ -602,6 +613,14 @@ class CatalogController:
                         ),
                     )
                 )
+        lv.controls.append(_section_label(t("manage.catalog.related_artists_section")))
+        related_artists = overview.get("related_artists") or []
+        if related_artists:
+            lv.controls.extend(
+                self._build_catalog_row(item, "artists", platform) for item in related_artists
+            )
+        else:
+            lv.controls.append(app_text(t("manage.catalog.related_artists_empty"), size=FS_META, color=TEXT_MUTED))
         ui._catalog_status.value = tn(
             "manage.catalog.artist_tracks_one",
             "manage.catalog.artist_tracks_other",
@@ -682,6 +701,10 @@ class CatalogController:
             safe_update(ui._catalog_panel)
             return
         prev = ui._catalog_detail_stack.pop()
+        if "artist_detail" in prev:
+            self._render_catalog_artist_detail(*prev["artist_detail"])
+            return
+        self._artist_detail = None
         ui._catalog_detail_bar.visible = False
         self._render_catalog_results(
             prev.get("results") or [],

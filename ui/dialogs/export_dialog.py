@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import asyncio
-from pathlib import Path
 
 import flet as ft
 
 from core.config import EXPORT_FORMATS
 from core.i18n import t, tn
+from core.library_models import LibraryLoadState
 from core.models import Track
 from core.state import AppState
 from engine.exporters import default_export_path, export_tracks, resolve_export_path
@@ -19,7 +19,6 @@ from ui.components.widgets import (
     app_dialog,
     app_segmented_toggle,
     app_text_field,
-    input_border,
     organize_dropdown,
     safe_update,
 )
@@ -38,7 +37,6 @@ from ui.theme.tokens import (
     SPACE_2,
     SPACE_3,
     TEXT_MUTED,
-    TEXT_PRIMARY,
 )
 
 
@@ -212,21 +210,38 @@ async def open_export_dialog(
 
     pf_banner, pf_state, run_pf = make_preflight_status_row(host, on_status_change=_on_pf)
 
+    def _editable_target_playlists(plat: str) -> list:
+        return [
+            p for p in get_synced_playlists_for(host, plat)
+            if not str(getattr(p, "id", "") or "").startswith("collection:")
+            and getattr(p, "is_owned", None) is not False
+        ]
+
     def _fill_target_playlists(plat: str) -> None:
-        items = get_synced_playlists_for(host, plat)
+        items = _editable_target_playlists(plat)
         target_playlist_dd.options = [
             ft.dropdown.Option(key=str(p.id), text=f"{p.name or p.id} ({p.track_count})")
             for p in items
         ]
         target_playlist_dd.value = str(items[0].id) if items else ""
+        target_playlist_dd.visible = bool(items)
         target_help.visible = not items
         new_name_field.visible = not items
         if not items:
             target_help.value = t("dialogs.export.no_synced_playlists", plat=plat)
 
     async def _ensure_target_then_fill(plat: str) -> None:
-        if get_synced_playlists_for(host, plat):
+        if _editable_target_playlists(plat) or get_synced_playlists_for(host, plat):
             return
+        lib = getattr(host, "library_state", None)
+        get_snap = getattr(lib, "get_snapshot", None) if lib is not None else None
+        if callable(get_snap):
+            try:
+                snap = get_snap(plat)
+                if getattr(snap, "state", None) == LibraryLoadState.READY:
+                    return
+            except Exception:
+                pass
         target_help.visible = True
         target_help.value = t("dialogs.export.syncing_playlists", plat=plat)
         safe_update(target_help)
@@ -360,46 +375,56 @@ async def open_export_dialog(
                 host.state.log(t("dialogs.export.log_export_failed", error=exc))
             return
 
-        dest = str(target_plat_dd.value or default_plat)
-        ok = await run_pf(dest) if pf_state["ok"] is None else bool(pf_state["ok"])
-        if not ok:
-            host._snack(t("dialogs.export.invalid_session", dest=dest), error=True)
-            return
-        pid = str(target_playlist_dd.value or "").strip()
-        if pid:
-            items = get_synced_playlists_for(host, dest)
-            match = next((p for p in items if str(p.id) == pid), None)
-            pname = str(getattr(match, "name", "") or pid)
+        try:
+            dest = str(target_plat_dd.value or default_plat)
+            ok = await run_pf(dest) if pf_state["ok"] is None else bool(pf_state["ok"])
+            if not ok:
+                host._snack(t("dialogs.export.invalid_session", dest=dest), error=True)
+                return
+            pid = str(target_playlist_dd.value or "").strip()
+            if pid:
+                items = get_synced_playlists_for(host, dest)
+                match = next((p for p in items if str(p.id) == pid), None)
+                pname = str(getattr(match, "name", "") or pid)
+                host._close_dlg(dlg_ref["dlg"])
+                await add_tracks_to_existing_destination(host, dest, pid, pname, src_tracks)
+                return
+
+            new_title = (new_name_field.value or "").strip()
+            if not new_title:
+                host._snack(t("dialogs.export.dest_or_name_required"), error=True)
+                return
             host._close_dlg(dlg_ref["dlg"])
-            await add_tracks_to_existing_destination(host, dest, pid, pname, src_tracks)
-            return
-
-        new_title = (new_name_field.value or "").strip()
-        if not new_title:
-            host._snack(t("dialogs.export.dest_or_name_required"), error=True)
-            return
-        host._close_dlg(dlg_ref["dlg"])
-        resolved = await resolve_tracks_for_destination(host, dest, src_tracks)
-        if not resolved:
-            host._snack(t("dialogs.export.no_compatible_tracks", dest=dest), error=True)
-            return
-        ok_create, msg, confirmed, _rej = await host.state.create_remote_playlist(
-            dest, new_title, [t.id for t in resolved if t.id], host.state.playlist_description
-        )
-        if ok_create:
-            host._snack(
-                tn(
-                    "dialogs.export.playlist_created.one",
-                    "dialogs.export.playlist_created.other",
-                    confirmed,
-                    title=new_title,
-                    dest=dest,
-                )
+            resolved = await resolve_tracks_for_destination(host, dest, src_tracks)
+            if not resolved:
+                host._snack(t("dialogs.export.no_compatible_tracks", dest=dest), error=True)
+                return
+            ok_create, msg, confirmed, _rej = await host.state.create_remote_playlist(
+                dest, new_title, [t.id for t in resolved if t.id], host.state.playlist_description
             )
-        else:
-            host._snack(t("dialogs.export.playlist_create_error", error=msg), error=True)
+            if ok_create:
+                host._snack(
+                    tn(
+                        "dialogs.export.playlist_created.one",
+                        "dialogs.export.playlist_created.other",
+                        confirmed,
+                        title=new_title,
+                        dest=dest,
+                    )
+                )
+            else:
+                host._snack(t("dialogs.export.playlist_create_error", error=msg), error=True)
+        except Exception as exc:  # pylint: disable=broad-exception-caught
+            host.state.log(f"[ERROR] _submit_export: {exc}")
+            host._snack(t("dialogs.transfer_helpers.add_error", error=exc), error=True)
 
-    primary_btn.on_click = lambda e: asyncio.create_task(_submit_export(e))
+    def _launch_submit(e=None) -> None:
+        if hasattr(host.page, "run_task"):
+            host.page.run_task(_submit_export, e)
+        else:
+            asyncio.create_task(_submit_export(e))
+
+    primary_btn.on_click = _launch_submit
 
     dlg = app_dialog(
         t("dialogs.export.title"),

@@ -18,6 +18,7 @@ from core.config import LOCAL_LIBRARY_LABEL, PLATFORM_ORDER
 from core.i18n import t, tn
 from core.models import Track, TransferState
 from engine.local_manifests import save_local_manifest
+from services import settings_store
 from ui.components.context_menu import (
     ContextMenuAction,
     build_context_menu_button,
@@ -25,14 +26,12 @@ from ui.components.context_menu import (
 )
 from ui.components.song_row import ITEM_H, _thumb_content_for
 from ui.components.widgets import (
-    _ghost_btn,
     _primary_btn,
     app_segmented_toggle,
     app_text,
     app_text_field,
     empty_state,
     kicker,
-    make_scroll_collapse_handler,
     notify,
     organize_dropdown,
     safe_update,
@@ -45,13 +44,12 @@ from ui.theme.fonts import FONT_HEADLINE, FONT_HEADLINE_BOLD, FONT_TEXT, mono_fa
 from ui.theme.icons import PIcons, app_icon, app_icon_button
 from ui.theme.tokens import (
     ACCENT,
-    ACTION_BTN_H,
     BG_INSET,
-    BG_LIST,
     BG_PANEL,
     BG_SURFACE,
     BORDER_MUTED,
     BORDER_ROW,
+    ROW_DIVIDER_W,
     FS_META,
     RADIUS_SHARP,
     RADIUS_SM,
@@ -98,9 +96,30 @@ class SearchView(ft.Container):
         on_open_downloads: Optional[Callable[[], None]] = None,
         on_close_overlay: Optional[Callable[[], None]] = None,
     ) -> None:
+        from ui.components.widgets import seigaiha_decoration
+        from ui.theme.tokens import ACCENT_HALO, BG_DEEP, is_light_theme
+
+        overlay_bg = ft.Colors.with_opacity(0.94, BG_DEEP) if on_close_overlay is not None else ft.Colors.TRANSPARENT
+        overlay_img = seigaiha_decoration(opacity=0.22) if on_close_overlay is not None else None
+        overlay_grad = (
+            ft.RadialGradient(
+                center=ft.Alignment(0.75, -0.7),
+                radius=1.2,
+                colors=[
+                    ft.Colors.with_opacity(0.05 if is_light_theme() else 0.12, ACCENT),
+                    ft.Colors.with_opacity(0.02 if is_light_theme() else 0.04, ACCENT_HALO),
+                    ft.Colors.TRANSPARENT,
+                ],
+                stops=[0.0, 0.45, 1.0],
+            )
+            if on_close_overlay is not None
+            else None
+        )
         super().__init__(
             expand=True,
-            bgcolor=BG_LIST if on_close_overlay is not None else ft.Colors.TRANSPARENT,
+            bgcolor=overlay_bg,
+            image=overlay_img,
+            gradient=overlay_grad,
         )
         self._page_ref = page
         self.app_state = app_state
@@ -531,7 +550,8 @@ class SearchView(ft.Container):
                 self._status_txt,
             ]
 
-        from ui.components.widgets import seigaiha_decoration
+        from ui.components.widgets import apply_paper_relief, fade_hairline, seigaiha_decoration
+        from ui.theme.tokens import ACCENT_HALO, BORDER_CONTROL
 
         header_panel = ft.Container(
             bgcolor=BG_PANEL,
@@ -540,8 +560,9 @@ class SearchView(ft.Container):
             padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_2),
             content=ft.Column(controls=controls_header, spacing=SPACE_2, tight=True),
         )
+        apply_paper_relief(header_panel, border_color=BORDER_MUTED)
         self._search_header_panel = header_panel
-        self._search_header_div = ft.Divider(height=1, color=BORDER_MUTED)
+        self._search_header_div = fade_hairline(center_color=BORDER_CONTROL, halo_color=ACCENT_HALO)
         if self._on_close_overlay is not None:
             self._search_header_panel.visible = False
             self._search_header_div.visible = False
@@ -1044,8 +1065,8 @@ class SearchView(ft.Container):
             lv.controls.append(
                 ft.Container(
                     height=ITEM_H,
-                    bgcolor=BG_LIST,
-                    border=ft.Border.only(bottom=ft.BorderSide(0.5, BORDER_ROW)),
+                    bgcolor=ft.Colors.TRANSPARENT,
+                    border=ft.Border.only(bottom=ft.BorderSide(ROW_DIVIDER_W, BORDER_ROW)),
                     padding=ft.Padding.symmetric(horizontal=12, vertical=8),
                     ink=True,
                     on_click=on_open_row,
@@ -1205,8 +1226,8 @@ class SearchView(ft.Container):
 
         return ft.Container(
             height=ITEM_H,
-            bgcolor=BG_LIST,
-            border=ft.Border.only(bottom=ft.BorderSide(0.5, BORDER_ROW)),
+            bgcolor=ft.Colors.TRANSPARENT,
+            border=ft.Border.only(bottom=ft.BorderSide(ROW_DIVIDER_W, BORDER_ROW)),
             padding=ft.Padding.symmetric(horizontal=8 if _is_compact_row(self._page_ref) else 12, vertical=8),
             ink=True,
             on_click=_play,
@@ -1256,7 +1277,26 @@ class SearchView(ft.Container):
         elif not push_history:
             self._detail_stack.clear()
         title = getattr(meta, "name", "") or fallback_name or t("search.detail.album_fallback")
-        self._show_detail(title, list(tracks or ()), platform=platform, cover=cover, item_id=album_id)
+        track_list = list(tracks or ())
+        album_artist = ""
+        if track_list:
+            album_artist = str(
+                getattr(track_list[0], "album_artist", "") or getattr(track_list[0], "artist", "") or ""
+            )
+        if not album_artist:
+            album_artist = str(getattr(meta, "owner", "") or getattr(meta, "artist", "") or "")
+        album_cover = str(cover or (getattr(track_list[0], "img_url", "") if track_list else "") or "")
+        try:
+            settings_store.record_recent_album(
+                platform,
+                album_id,
+                title,
+                artist=album_artist,
+                img_url=album_cover,
+            )
+        except Exception:
+            pass
+        self._show_detail(title, track_list, platform=platform, cover=album_cover, item_id=album_id)
 
     async def _open_artist(
         self,
@@ -1305,6 +1345,7 @@ class SearchView(ft.Container):
                     cover=art_cover,
                     item_id=artist_id,
                     albums=albums,
+                    related=list((data or {}).get("related_artists") or ()),
                     is_artist=True,
                     artist_subtitle=str(art_meta.get("subtitle") or art_meta.get("description") or "").strip(),
                 )
@@ -1453,13 +1494,59 @@ class SearchView(ft.Container):
             )
         return actions
 
+    async def _collect_artist_songs(self) -> list[Track]:
+        """Top del perfil más la búsqueda ampliada del catálogo, sin duplicados.
+
+        Es la base de Canciones y de Esenciales: el botón de Esenciales no puede
+        quedarse en el top de cinco que trae la ficha.
+        """
+        artist_name = (self._detail_title_str or "").strip()
+        platform = self._resolve_catalog_platform(self._detail_platform or self._platform)
+        merged: list[Track] = list(self._detail_tracks)
+        seen_keys = {
+            (str(getattr(tr, "id", "") or ""), str(getattr(tr, "name", "") or "").lower())
+            for tr in merged
+        }
+        service = getattr(self.app_state, "service", None)
+        search_fn = getattr(service, "search_catalog", None) if service is not None else None
+        norm_artist = artist_name.lower()
+        if not callable(search_fn) or not artist_name:
+            return merged
+        try:
+            raw = await search_fn(platform, artist_name, kind="songs", limit=40)
+        except Exception:
+            return merged
+        for item in raw or ():
+            tr = item.get("track") if isinstance(item, dict) else None
+            if tr is None and isinstance(item, dict):
+                tr = Track(
+                    id=str(item.get("id") or ""),
+                    name=str(item.get("name") or ""),
+                    artist=str(item.get("artist") or item.get("subtitle") or artist_name),
+                    album=str(item.get("album") or ""),
+                    duration=str(item.get("duration") or ""),
+                    img_url=str(item.get("img_url") or ""),
+                    platform=platform,
+                    source_url=str(item.get("external_url") or ""),
+                )
+            if tr is None:
+                continue
+            tr_art = str(getattr(tr, "artist", "") or "").lower()
+            if norm_artist and tr_art and norm_artist not in tr_art:
+                continue
+            key = (str(getattr(tr, "id", "") or ""), str(getattr(tr, "name", "") or "").lower())
+            if key in seen_keys:
+                continue
+            seen_keys.add(key)
+            merged.append(tr)
+        return merged
+
     async def _open_artist_section(self, kind: str) -> None:
         """Abre una subvista dedicada de Canciones o Álbumes dentro del perfil del artista."""
         artist_name = (self._detail_title_str or "").strip()
         platform = self._resolve_catalog_platform(self._detail_platform or self._platform)
         if not artist_name:
             return
-        base_tracks = list(self._detail_tracks)
         base_albums = list(self._detail_albums)
         if self._detail_current is not None:
             self._detail_stack.append(dict(self._detail_current))
@@ -1469,39 +1556,7 @@ class SearchView(ft.Container):
         norm_artist = artist_name.lower()
 
         if kind == "songs":
-            merged: list[Track] = list(base_tracks)
-            seen_keys = {
-                (str(getattr(tr, "id", "") or ""), str(getattr(tr, "name", "") or "").lower())
-                for tr in merged
-            }
-            if callable(search_fn):
-                try:
-                    raw = await search_fn(platform, artist_name, kind="songs", limit=40)
-                    for item in raw or ():
-                        tr = item.get("track") if isinstance(item, dict) else None
-                        if tr is None and isinstance(item, dict):
-                            tr = Track(
-                                id=str(item.get("id") or ""),
-                                name=str(item.get("name") or ""),
-                                artist=str(item.get("artist") or item.get("subtitle") or artist_name),
-                                album=str(item.get("album") or ""),
-                                duration=str(item.get("duration") or ""),
-                                img_url=str(item.get("img_url") or ""),
-                                platform=platform,
-                                source_url=str(item.get("external_url") or ""),
-                            )
-                        if tr is None:
-                            continue
-                        tr_art = str(getattr(tr, "artist", "") or "").lower()
-                        if norm_artist and tr_art and norm_artist not in tr_art:
-                            continue
-                        key = (str(getattr(tr, "id", "") or ""), str(getattr(tr, "name", "") or "").lower())
-                        if key in seen_keys:
-                            continue
-                        seen_keys.add(key)
-                        merged.append(tr)
-                except Exception:
-                    pass
+            merged = await self._collect_artist_songs()
             self._show_artist_section_view(artist_name, platform, kind="songs", tracks=merged, albums=[])
             return
 
@@ -1540,8 +1595,6 @@ class SearchView(ft.Container):
         albums: list[dict],
     ) -> None:
         """Renderiza la subvista completa de Canciones o Álbumes dentro del detalle del artista."""
-        from core.library_models import PlaylistSummary
-        from ui.components.playlist_card import PlaylistCard
         from ui.mobile import is_compact as _is_compact_sec
 
         self._detail_current = {
@@ -1559,8 +1612,8 @@ class SearchView(ft.Container):
         self._detail_platform = platform
         self._detail_is_artist = False
 
-        sec_title = t("search.tab.songs") if kind == "songs" else t("search.tab.albums")
-        count_n = len(tracks) if kind == "songs" else len(albums)
+        sec_title = t("search.tab.songs") if kind != "albums" else t("search.tab.albums")
+        count_n = len(tracks) if kind != "albums" else len(albums)
         header_controls: list[ft.Control] = [
             kicker(artist_name.upper()),
             ft.Text(
@@ -1572,7 +1625,7 @@ class SearchView(ft.Container):
                 overflow=ft.TextOverflow.ELLIPSIS,
             ),
         ]
-        if kind == "songs" and tracks:
+        if kind != "albums" and tracks:
             btn_h = int(scaled_height(40) or 40)
             header_controls.append(
                 ft.Row(
@@ -1612,7 +1665,7 @@ class SearchView(ft.Container):
                 content=ft.Column(controls=header_controls, spacing=SPACE_2, tight=True),
             )
         ]
-        if kind == "songs":
+        if kind != "albums":
             rows.extend(
                 self._build_song_result_row(tr, platform=platform, collection_index=index)
                 for index, tr in enumerate(tracks)
@@ -1667,6 +1720,7 @@ class SearchView(ft.Container):
             cover=str(snap.get("cover") or ""),
             item_id=str(snap.get("item_id") or ""),
             albums=list(snap.get("albums") or ()) or None,
+            related=snap.get("related"),
             is_artist=bool(snap.get("is_artist", False)),
             artist_subtitle=str(snap.get("artist_subtitle") or ""),
         )
@@ -1723,6 +1777,33 @@ class SearchView(ft.Container):
         else:
             self._restore_failed_detail()
             notify(self._page_ref, t("search.notify.album_unavailable"), kind="warn")
+
+    def _build_related_artist_card(self, platform: str, artist: dict) -> ft.Control:
+        """Tarjeta con portada y nombre; abre el perfil igual que el icono del artista."""
+        artist_id = str(artist.get("id") or "")
+        name = str(artist.get("name") or artist_id)
+        image = str(artist.get("img_url") or "")
+        return ft.Container(
+            width=128,
+            padding=ft.Padding.all(SPACE_2),
+            bgcolor=BG_PANEL,
+            border=ft.Border.all(1, BORDER_MUTED),
+            border_radius=RADIUS_SHARP,
+            ink=True,
+            on_click=lambda _e, a=artist: spawn_task(self._open_artist(
+                platform, str(a.get("id") or ""), str(a.get("name") or ""),
+                str(a.get("img_url") or ""), push_history=True)),
+            content=ft.Column(
+                controls=[
+                    _search_thumb(image, box=96, icon_size=32),
+                    app_text(name, size=13, color=TEXT_PRIMARY, font_family=FONT_HEADLINE,
+                             max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+                ],
+                spacing=SPACE_2,
+                tight=True,
+                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+        )
 
     def _build_artist_hero(self, name: str, cover: str, platform: str, subtitle: str) -> ft.Container:
         """Cabecera de artista coherente con el estilo afilado Neo-Ukiyo de Melomaniac (B3)."""
@@ -1846,6 +1927,7 @@ class SearchView(ft.Container):
         cover: str = "",
         item_id: str = "",
         albums: list[dict] | None = None,
+        related: list[dict] | None = None,
         is_artist: bool = False,
         artist_subtitle: str = "",
     ) -> None:
@@ -1864,6 +1946,7 @@ class SearchView(ft.Container):
             "cover": cover,
             "item_id": item_id,
             "albums": list(albums or ()),
+            "related": list(related or ()),
             "is_artist": bool(is_artist),
             "artist_subtitle": artist_subtitle,
             "external_url": self._detail_artist_external_url if is_artist else "",
@@ -1956,6 +2039,23 @@ class SearchView(ft.Container):
                     ),
                 )
             )
+        if is_artist and related:
+            cards = []
+            seen = {item_id}
+            for artist in related:
+                aid = str(artist.get("id") or "")
+                if not aid or aid in seen:
+                    continue
+                seen.add(aid)
+                cards.append(self._build_related_artist_card(platform, artist))
+            if cards:
+                rows.extend([
+                    kicker(t("manage.catalog.related_artists_section")),
+                    ft.Container(
+                        padding=ft.Padding.only(bottom=SPACE_3),
+                        content=ft.Row(cards, spacing=SPACE_3, scroll=ft.ScrollMode.AUTO),
+                    ),
+                ])
         self._detail_lv.controls = rows
         self._results_stack.visible = False
         if getattr(self, "_search_header_panel", None) is not None:

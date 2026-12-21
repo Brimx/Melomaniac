@@ -1,10 +1,10 @@
-# Melomaniac v5.9.1 — Arquitectura
+# Melomaniac v5.10.0 — Arquitectura
 
 [← README](README.es.md) · [English](ARCHITECTURE.md) · [Diseño](DESIGN.es.md) · [Cambios](CHANGELOG.es.md)
 
 Melomaniac separa la interfaz Flet, el estado de la aplicación, los servicios de plataforma y el motor de normalización/matching. La versión actual integra YouTube Music, Apple Music y Spotify con archivos/texto locales, Biblioteca local, reproducción de audio y streaming de pistas compatibles.
 
-Este documento describe el código de `5.9.1` (escritorio y la app de Android). Consulta `APP_VERSION` en [`core/config.py`](core/config.py) para la versión actual de la app, y el [changelog](CHANGELOG.es.md) y las [notas de versión](RELEASE_NOTES.es.md) para los cambios por versión.
+Este documento describe el código de `5.10.0` (escritorio y la app de Android). Consulta `APP_VERSION` en [`core/config.py`](core/config.py) para la versión actual de la app, y el [changelog](CHANGELOG.es.md) y las [notas de versión](RELEASE_NOTES.es.md) para los cambios por versión.
 
 ## Capas y dependencias
 
@@ -86,6 +86,8 @@ Melomaniac/
 │   ├── local_index.py             # Fachada de índice local y manifiestos
 │   ├── mpris_service.py           # Servicio D-Bus MPRIS para control en Linux
 │   ├── playlist_cache.py          # Caché en disco de playlists de plataforma (TTL)
+│   ├── radio.py                   # Recomendaciones públicas de radio/autoplay (YouTube/Deezer)
+│   ├── releases.py                # Lanzamientos recientes y fotos vía Deezer (caché TTL)
 │   ├── settings_store.py          # Persistencia de ajustes y preferencias
 │   ├── favorites_store.py         # Favoritos persistentes de pistas y playlists
 │   ├── feedback_client.py         # Envío voluntario de feedback
@@ -227,6 +229,14 @@ La UI agrupa la cola por playlist y separa las completadas de la sesión. `servi
 El reproductor vive en `ui.player.player_bar.PlayerBar` y usa `flet-audio` con `FLET_DESKTOP_FLAVOR=full`. Reproduce archivos locales y pistas remotas compatibles resueltas bajo demanda, mantiene la cola reordenable en `core.playback.PlayQueue` y admite repeat, shuffle, crossfade, letras sincronizadas y reanudación de la última pista local. En Linux, `services.mpris_service.MPRISService` (`org.mpris.MediaPlayer2.melomaniac`) sincroniza estado, posición, carátulas y metadatos con el bus D-Bus vía `ui.player.player_mpris.MprisController`.
 
 Las recomendaciones de autoplay, radio y canciones similares se obtienen en `services.radio`, se filtran en `core.radio` y priorizan copias locales mediante `services.local_index`. El reproductor conserva la cola y coordina la carga de recomendaciones.
+
+### Uso de la API pública de Deezer (lanzamientos, portadas y radio)
+
+Melomaniac consulta endpoints públicos sin autenticación de la API web de Deezer desde tres servicios:
+
+- **`services/releases.py` (lanzamientos recientes en Inicio y retratos de artistas):** consulta `https://api.deezer.com/search/artist` y `https://api.deezer.com/artist/{artist_id}/albums` para los artistas del perfil, exigiendo coincidencia exacta por `artist_key` normalizada antes de aceptar un artista o lanzamiento. Persiste los datos de forma atómica en `RELEASES_CACHE_JSON` (`releases_cache.json` dentro de `CONFIG_DIR` en escritorio o `FLET_APP_STORAGE_CACHE` en Android) con un **TTL de 24 h (`86400 s`)** para lanzamientos recientes (recurriendo a caché vencida si falla la red) y un **TTL de 7 días (`7 * 86400 s`)** más caché en memoria para retratos de artistas, combinando los campos por artista sin sobrescribirse entre sí.
+- **`services/covers.py` (respaldo de portadas de álbum):** consulta `https://api.deezer.com/search/album` (limitado por `COVER_DEEZER_INTERVAL` y `cover_breaker`) tras las portadas incrustadas/sidecar, carátulas de origen ajenas a YouTube, MusicBrainz/Cover Art Archive por ISRC e iTunes Search, validando similitud de álbum y artista antes de normalizar la imagen.
+- **`services/radio.py` (respaldo de radio y canciones similares):** consulta `https://api.deezer.com/search/track`, `https://api.deezer.com/artist/{artist_id}/radio` y `https://api.deezer.com/artist/{artist_id}/related` cuando YouTube Music no devuelve candidatas válidas, antes de priorizar copias locales mediante `services.local_index`.
 
 ## Concurrencia, caché y resiliencia
 

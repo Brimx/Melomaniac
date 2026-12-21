@@ -14,18 +14,15 @@ from __future__ import annotations
 
 import asyncio
 import os
-import re
 import time
-from datetime import datetime
 from pathlib import Path
-from typing import Any
 
 import flet as ft
 
 from core.config import ANDROID_AUDIO_FORMAT, AUDIO_FORMATS, DEFAULT_AUDIO_FORMAT
 from core.platform import is_android
-from core.i18n import t, tn
-from core.models import Track, TransferState
+from core.i18n import t
+from core.models import TransferState
 from engine.download_paths import ffmpeg_available, open_in_file_manager, resolve_download_dir
 from engine.parsers import list_audio_files
 from services import settings_store
@@ -35,8 +32,8 @@ from ui.theme.fonts import (
 )
 from ui.theme.icons import PIcons, app_icon, app_icon_button
 from ui.theme.tokens import (
-    ACCENT, BG_LIST, BG_PANEL, BG_SURFACE, BORDER_MUTED, BORDER_ROW, ERROR_COL,
-    FS_META, FS_PAGE, RADIUS_SHARP, SPACE_0, SPACE_1, SPACE_2, SPACE_3, SPACE_4,
+    ACCENT, BG_PANEL, BORDER_MUTED, BORDER_ROW, ERROR_COL,
+    FS_META, RADIUS_SHARP, SPACE_0, SPACE_1, SPACE_2, SPACE_3, SPACE_4,
     SUCCESS, TEXT_MUTED, TEXT_PRIMARY,
 )
 from ui.dialogs.recovery_panel import (
@@ -58,11 +55,10 @@ from ui.views.download_recovery import (
 )
 from ui.components.widgets import (
     _ghost_btn,
-    _primary_btn,
     app_text,
+    apply_paper_relief,
     close_dialog,
     empty_state,
-    fmt_ms,
     kicker,
     notify,
     organize_dropdown,
@@ -74,6 +70,13 @@ from ui.components.widgets import (
 )
 
 _HISTORY_LIMIT = 500
+
+__all__ = [
+    "DownloadsView",
+    "candidate_to_recovery",
+    "extract_youtube_video_id",
+    "search_youtube_alternatives",
+]
 
 
 class DownloadsView(ft.Container):
@@ -203,11 +206,11 @@ class DownloadsView(ft.Container):
             )
         config_strip = ft.Container(
             bgcolor=BG_PANEL,
-            border=ft.Border.all(1, BORDER_MUTED),
             border_radius=RADIUS_SHARP,
             padding=ft.Padding.symmetric(horizontal=14, vertical=8),
             content=strip_content,
         )
+        apply_paper_relief(config_strip, border_color=BORDER_MUTED)
 
         # tarjeta de descarga activa
         self._progress_icon = app_icon(PIcons.DOWNLOAD_SIMPLE, size=20, color=TEXT_MUTED)
@@ -264,12 +267,12 @@ class DownloadsView(ft.Container):
             )
         self._progress_area = ft.Container(
             bgcolor=BG_PANEL,
-            border=ft.Border.all(1, BORDER_MUTED),
             border_radius=RADIUS_SHARP,
             padding=ft.Padding.symmetric(horizontal=16, vertical=12),
             visible=False,
             content=_progress_content,
         )
+        apply_paper_relief(self._progress_area, border_color=BORDER_MUTED)
 
         # estado A: trabajos/playlists en descarga + cola activa + completados de la sesión
         self._jobs_col = ft.Column(spacing=SPACE_2, tight=True)
@@ -773,9 +776,8 @@ class DownloadsView(ft.Container):
             parts.append(t("downloads.job.failed", count=failed))
         if cancelled:
             parts.append(t("downloads.job.cancelled", count=cancelled))
-        return ft.Container(
+        job_card = ft.Container(
             bgcolor=BG_PANEL,
-            border=ft.Border.all(0.8, BORDER_MUTED),
             border_radius=RADIUS_SHARP,
             padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_2),
             content=ft.Column(
@@ -802,6 +804,7 @@ class DownloadsView(ft.Container):
                 tight=True,
             ),
         )
+        return apply_paper_relief(job_card, border_color=BORDER_MUTED)
 
     def _build_session_done_row(self, item: dict) -> ft.Container:
         is_skipped = item.get("status") == "skipped"

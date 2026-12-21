@@ -215,6 +215,29 @@ class TestReviewSupersede(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(count, 1)
         sleep_mock.assert_awaited_once_with(1.5)
 
+    async def test_apple_append_confirms_library_song_alias_via_id_sets(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        journal = JobJournal(Path(tmp.name) / "jobs.sqlite3")
+
+        class _AppleService:
+            def __init__(self) -> None:
+                self.calls = 0
+                self.add_tracks_to_playlist = AsyncMock(return_value=1)
+
+            async def read_playlist_id_sets(self, _platform: str, _pid: str):
+                self.calls += 1
+                if self.calls == 1:
+                    return [{"i.orig", "1001"}]
+                return [{"i.orig", "1001"}, {"i.lib999", "1440857781"}]
+
+        service = _AppleService()
+        runner = TransferRunner(MagicMock(service=service, job_journal=journal))
+        track = Track("i.lib999", "Song", "Artist", "", "3:00", "", "Apple Music")
+        count = await runner.append_remote_tracks("Apple Music", "p.abc", [track])
+        self.assertEqual(count, 1)
+        service.add_tracks_to_playlist.assert_awaited_once()
+
     def test_apple_empty_playlist_404_and_library_song_type(self) -> None:
         from services.platforms.apple import AppleClient
 

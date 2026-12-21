@@ -11,15 +11,21 @@ import flet as ft
 from ui.theme.fonts import mono_family
 from ui.theme.tokens import (
     ACCENT,
+    BG_PANEL,
     BG_SURFACE,
     BORDER_MUTED,
     BORDER_ROW,
+    ROW_DIVIDER_W,
     DECOR_LINE,
+    FLOW_ART_SIZE,
     FS_META,
     FS_SM,
+    RADIUS_SHARP,
     RADIUS_SM,
     SPACE_2,
+    SPACE_3,
     SPACE_4,
+    SPACE_5,
     TEXT_MUTED,
     TRACK_POSITION_W,
 )
@@ -28,14 +34,24 @@ from ui.theme.tokens import (
 ITEM_H = 64
 
 # Patrón determinista estilo ascii-reveal (dither/scan) por columnas en 3 TextSpan por celda
-_ASCII_BASE_PATTERN = "░░░░▒░░░▒░░░░▒░░░▒░░░░▒░░░▒░░░"
+_ASCII_BASE_PATTERN = "░░░░▒░░░▒░░░░▒░░░▒░░░░▒░░░▒░░░░▒░░░▒░░░░▒░░░"
 _ASCII_BAND_GLYPHS = ("▒▓▓█▓▒", "▓█▓▒░", "▒▓█▓▒")
-_ASCII_ROW_LENGTHS = (22, 18, 25, 20, 24, 17, 23, 19)
-_ASCII_SUB_LENGTHS = (14, 12, 16, 13, 15, 11, 15, 12)
-_ASCII_ALBUM_LENGTHS = (16, 13, 18, 14, 17, 12, 15, 14)
-_ASCII_WAVE_STEP_S = 0.055
+_ASCII_ROW_LENGTHS = (32, 26, 34, 28, 31, 24, 30, 27)
+_ASCII_SUB_LENGTHS = (22, 17, 24, 19, 21, 16, 23, 18)
+_ASCII_ALBUM_LENGTHS = (24, 19, 26, 21, 25, 18, 22, 20)
+_ASCII_WAVE_STEP_S = 0.085
 _REDUCED_MOTION_TRUTHY = frozenset({"1", "true", "yes", "on", "reduce"})
 _REDUCED_MOTION_FALSY = frozenset({"0", "false", "no", "off"})
+
+
+def _control_page(ctrl: ft.Control | None) -> ft.Page | None:
+    """Devuelve la página si el control está montado; None en caso contrario."""
+    if ctrl is None:
+        return None
+    try:
+        return getattr(ctrl, "page", None)
+    except Exception:
+        return None
 
 
 class _AsciiCell:
@@ -75,6 +91,8 @@ class _AsciiCell:
             font_family=font,
             text_align=text_align,
             no_wrap=True,
+            overflow=ft.TextOverflow.CLIP,
+            max_lines=1,
         )
 
     def render(self, wave_pos: int, band: str, *, static: bool = False) -> None:
@@ -101,7 +119,7 @@ class _AsciiCell:
             self.span_right.text = base[b_end:]
 
 
-def _build_cover_ascii_box(thumb_sz: int) -> tuple[ft.Container, list[_AsciiCell]]:
+def _build_cover_ascii_box(thumb_sz: int, *, lead_offset: int = 0) -> tuple[ft.Container, list[_AsciiCell]]:
     """Bloque ASCII alineado a la miniatura de portada (3 líneas centradas)."""
     cols = 5 if thumb_sz >= 52 else 4
     lines = (
@@ -112,7 +130,7 @@ def _build_cover_ascii_box(thumb_sz: int) -> tuple[ft.Container, list[_AsciiCell
     cells = [
         _AsciiCell(
             line,
-            offset=2 + idx,
+            offset=lead_offset + 2 + idx,
             size=FS_META,
             base_color=DECOR_LINE,
             text_align=ft.TextAlign.CENTER,
@@ -164,16 +182,21 @@ def is_reduced_motion(page: ft.Page | None = None, *, reduced_motion: bool | Non
 
 
 class _BaseSkeletonRow(ft.Container):
-    """Base compartida para filas skeleton ASCII alineadas por columnas."""
+    """Base compartida para skeletons ASCII con onda diagonal y soporte de reduced-motion."""
 
     def __init__(
         self,
         _index: int,
         *,
-        row: ft.Row,
+        content: ft.Control | None = None,
+        row: ft.Row | None = None,
         padding: ft.Padding,
         primary_cell: _AsciiCell,
         ascii_cells: list[_AsciiCell],
+        height: int | None = ITEM_H,
+        bgcolor: str | None = None,
+        border: ft.Border | None = None,
+        border_radius: int | None = None,
         reduced_motion: bool | None = None,
     ):
         self._isolated = True
@@ -196,17 +219,23 @@ class _BaseSkeletonRow(ft.Container):
             default=len(self._ascii_base),
         )
 
+        body = content if content is not None else row
+        row_border = border if border is not None else ft.Border.only(bottom=ft.BorderSide(ROW_DIVIDER_W, BORDER_ROW))
         super().__init__(
-            height=ITEM_H,
+            height=height,
             padding=padding,
-            border=ft.Border.only(bottom=ft.BorderSide(0.5, BORDER_ROW)),
-            content=row,
+            bgcolor=bgcolor,
+            border=row_border,
+            border_radius=border_radius,
+            content=body,
             opacity=1.0,
             scale=1.0,
         )
 
     def _safe_update(self, ctrl: ft.Control | None = None) -> None:
         target = ctrl if ctrl is not None else self
+        if _control_page(target) is None:
+            return
         try:
             target.update()
         except Exception:
@@ -265,22 +294,41 @@ class _BaseSkeletonRow(ft.Container):
 
 
 async def _run_shared_skeleton_wave(skeletons: list[_BaseSkeletonRow]) -> None:
-    """Loop único compartido que anima la banda diagonal ascii-reveal sobre todas las filas."""
+    """Loop único compartido que anima la banda diagonal ascii-reveal sobre filas montadas."""
     if not skeletons:
         return
-    try:
-        page = skeletons[0].page
-    except Exception:
-        page = None
-    reduced = is_reduced_motion(page, reduced_motion=skeletons[0]._reduced_motion)
-    if reduced:
+    reduced_checked = False
+    first_page: ft.Page | None = None
+    for sk in skeletons:
+        first_page = _control_page(sk)
+        if first_page is not None:
+            break
+    if first_page is not None:
+        reduced_checked = True
+        if is_reduced_motion(first_page, reduced_motion=skeletons[0]._reduced_motion):
+            for sk in skeletons:
+                sk.render_ascii_frame(0, static=True)
+            return
+    elif is_reduced_motion(None, reduced_motion=skeletons[0]._reduced_motion):
         for sk in skeletons:
             sk.render_ascii_frame(0, static=True)
         return
     phase = 0
+    had_mounted = False
     try:
         while True:
-            for sk in skeletons:
+            mounted = [sk for sk in skeletons if _control_page(sk) is not None]
+            if mounted:
+                had_mounted = True
+            elif had_mounted:
+                break
+            if mounted and not reduced_checked:
+                reduced_checked = True
+                if is_reduced_motion(_control_page(mounted[0]), reduced_motion=skeletons[0]._reduced_motion):
+                    for sk in mounted:
+                        sk.render_ascii_frame(0, static=True)
+                    return
+            for sk in mounted:
                 sk.render_ascii_frame(phase)
             phase += 1
             await asyncio.sleep(_ASCII_WAVE_STEP_S)
@@ -293,6 +341,7 @@ def start_skeleton_pulse_tasks(
     tasks: list[asyncio.Task],
 ) -> None:
     """Lanza un único loop compartido de ascii-reveal solo si hay event loop activo."""
+    tasks[:] = [task for task in tasks if not task.done()]
     if tasks or not skeletons:
         return
     try:
@@ -326,6 +375,7 @@ def _build_column_cells(
     *,
     thumb_sz: int,
     num_width: int = 28,
+    lead_offset: int = 0,
 ) -> tuple[
     ft.Container,
     ft.Container,
@@ -340,21 +390,22 @@ def _build_column_cells(
     sub_len = _ASCII_SUB_LENGTHS[index % len(_ASCII_SUB_LENGTHS)]
     album_len = _ASCII_ALBUM_LENGTHS[index % len(_ASCII_ALBUM_LENGTHS)]
 
-    num_cell = _AsciiCell("░░", offset=0, size=FS_META, base_color=DECOR_LINE)
-    thumb_box, cover_cells = _build_cover_ascii_box(thumb_sz)
+    num_cell = _AsciiCell("░░", offset=lead_offset, size=FS_META, base_color=DECOR_LINE)
+    thumb_box, cover_cells = _build_cover_ascii_box(thumb_sz, lead_offset=lead_offset)
+    title_offset = lead_offset + 6
     title_cell = _AsciiCell(
         _ASCII_BASE_PATTERN[:title_len],
-        offset=6,
+        offset=title_offset,
         size=FS_SM,
         base_color=BORDER_MUTED,
     )
     sub_cell = _AsciiCell(
         _ASCII_BASE_PATTERN[1 : 1 + sub_len],
-        offset=8,
+        offset=title_offset + 2,
         size=FS_META,
         base_color=DECOR_LINE,
     )
-    album_offset = 6 + title_len + 2
+    album_offset = title_offset + title_len + 2
     album_cell = _AsciiCell(
         _ASCII_BASE_PATTERN[2 : 2 + album_len],
         offset=album_offset,
@@ -392,6 +443,8 @@ class SkeletonRow(_BaseSkeletonRow):
     """Fila skeleton ASCII alineada a las 7 columnas de Gestión."""
 
     def __init__(self, _index: int, *, show_album: bool = True, reduced_motion: bool | None = None):
+        chk_cell = _AsciiCell("[░]", offset=0, size=FS_META, base_color=DECOR_LINE)
+        self._chk = ft.Container(width=32, alignment=ft.Alignment.CENTER, content=chk_cell.text)
         (
             self._num,
             self._thumb,
@@ -400,15 +453,15 @@ class SkeletonRow(_BaseSkeletonRow):
             self._dur,
             primary_cell,
             cells,
-        ) = _build_column_cells(_index, thumb_sz=55, num_width=TRACK_POSITION_W)
+        ) = _build_column_cells(_index, thumb_sz=55, num_width=TRACK_POSITION_W, lead_offset=4)
         self._album.visible = bool(show_album)
 
         tail_offset = cells[-1].offset + len(cells[-1].base) + 1
         status_cell = _AsciiCell("░", offset=tail_offset, size=FS_META, base_color=DECOR_LINE)
-        chk_cell = _AsciiCell("[░]", offset=tail_offset + 2, size=FS_META, base_color=DECOR_LINE)
         self._status = ft.Container(width=64, alignment=ft.Alignment.CENTER, content=status_cell.text)
-        self._chk = ft.Container(width=32, alignment=ft.Alignment.CENTER, content=chk_cell.text)
-        cells.extend([status_cell, chk_cell])
+        self._chk_cell = chk_cell
+        self._status_cell = status_cell
+        cells = [chk_cell, *cells, status_cell]
 
         _row = ft.Row(
             controls=[self._chk, self._num, self._thumb, self._title, self._album, self._dur, self._status],
@@ -499,3 +552,111 @@ class LibrarySkeletonRow(_BaseSkeletonRow):
             ascii_cells=cells,
             reduced_motion=reduced_motion,
         )
+
+
+def _build_flow_cover_ascii(box: int) -> tuple[ft.Container, list[_AsciiCell]]:
+    """Bloque de portada ASCII para la tarjeta destacada de Flow."""
+    cols = 14 if box >= 180 else 10
+    rows = 7 if box >= 180 else 5
+    cells = [
+        _AsciiCell(
+            _ASCII_BASE_PATTERN[idx : idx + cols],
+            offset=idx,
+            size=FS_META,
+            base_color=DECOR_LINE,
+            text_align=ft.TextAlign.CENTER,
+        )
+        for idx in range(rows)
+    ]
+    cover = ft.Container(
+        width=box,
+        height=box,
+        border_radius=RADIUS_SHARP,
+        bgcolor=BG_SURFACE,
+        border=ft.Border.all(1, BORDER_MUTED),
+        alignment=ft.Alignment.CENTER,
+        content=ft.Column(
+            controls=[c.text for c in cells],
+            spacing=2,
+            alignment=ft.MainAxisAlignment.CENTER,
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            tight=True,
+        ),
+    )
+    return cover, cells
+
+
+class FlowSkeletonCard(_BaseSkeletonRow):
+    """Tarjeta skeleton ASCII reutilizable para carga y cambio de mezcla en Flow."""
+
+    def __init__(self, *, compact: bool = False, reduced_motion: bool | None = None):
+        cover_box, cover_cells = _build_flow_cover_ascii(FLOW_ART_SIZE)
+        cover_wrap = ft.Container(cover_box, alignment=ft.Alignment.CENTER)
+        title_cell = _AsciiCell(_ASCII_BASE_PATTERN[:26], offset=6, size=FS_SM, base_color=BORDER_MUTED)
+        sub_cell = _AsciiCell(_ASCII_BASE_PATTERN[2:24], offset=8, size=FS_META, base_color=DECOR_LINE)
+        reason_cell = _AsciiCell(_ASCII_BASE_PATTERN[1:31], offset=10, size=FS_META, base_color=BORDER_MUTED)
+        sources_cell = _AsciiCell(_ASCII_BASE_PATTERN[3:21], offset=12, size=FS_META, base_color=DECOR_LINE)
+        btn_primary = _AsciiCell("[░░░░░░░░░░░]", offset=14, size=FS_META, base_color=BORDER_MUTED)
+        btn_secondary = _AsciiCell("[░░░░░░░░]", offset=18, size=FS_META, base_color=DECOR_LINE)
+        actions_row = ft.Row(
+            controls=[btn_primary.text, btn_secondary.text],
+            spacing=SPACE_3,
+            wrap=True,
+        )
+        info = ft.Column(
+            controls=[title_cell.text, sub_cell.text, reason_cell.text, sources_cell.text, actions_row],
+            spacing=SPACE_2 if compact else SPACE_3,
+            tight=True,
+        )
+        if compact:
+            body: ft.Control = ft.Column([cover_wrap, info], spacing=SPACE_3, tight=True)
+        else:
+            info.expand = True
+            cover_wrap.width = FLOW_ART_SIZE
+            body = ft.Row(
+                [cover_wrap, info],
+                spacing=SPACE_5,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            )
+
+        thumb_cells = [
+            _AsciiCell("░░░░", offset=20 + idx * 2, size=FS_META, base_color=DECOR_LINE, text_align=ft.TextAlign.CENTER)
+            for idx in range(4)
+        ]
+        thumbs_row = ft.Row(
+            controls=[
+                ft.Container(
+                    width=52,
+                    height=52,
+                    bgcolor=BG_SURFACE,
+                    border=ft.Border.all(0.5, BORDER_ROW),
+                    border_radius=RADIUS_SHARP,
+                    alignment=ft.Alignment.CENTER,
+                    content=cell.text,
+                )
+                for cell in thumb_cells
+            ],
+            spacing=SPACE_2,
+            scroll=ft.ScrollMode.AUTO,
+        )
+        card = ft.Container(
+            content=body,
+            padding=SPACE_4,
+            bgcolor=BG_PANEL,
+            border_radius=RADIUS_SHARP,
+            border=ft.Border.all(1, BORDER_MUTED),
+        )
+        cells = [*cover_cells, title_cell, sub_cell, reason_cell, sources_cell, btn_primary, btn_secondary, *thumb_cells]
+        super().__init__(
+            0,
+            content=ft.Column([card, thumbs_row], spacing=SPACE_3, tight=True),
+            padding=ft.Padding.all(0),
+            primary_cell=title_cell,
+            ascii_cells=cells,
+            height=None,
+            border=ft.Border.all(0, BG_PANEL),
+            reduced_motion=reduced_motion,
+        )
+        self._compact = compact
+        self._cover_box = cover_box
+        self._thumbs_row = thumbs_row

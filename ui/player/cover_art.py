@@ -12,7 +12,7 @@ from urllib.parse import unquote, urlparse
 from engine.covers import upscale_cover_url
 from services import cover_cache, settings_store
 
-_OLED_MAX_Y = 0.0136
+_OLED_MAX_Y = 0.045
 _ASCII_RAMP = " .:-=+*#%@"
 _ASCII_COLS = 96
 _ASCII_ROWS = 48
@@ -123,7 +123,7 @@ def extract_ambient_pair(
     for i in range(0, len(raw), 3):
         r, g, b = raw[i], raw[i + 1], raw[i + 2]
         h, s, v = colorsys.rgb_to_hsv(r / 255.0, g / 255.0, b / 255.0)
-        if s < 0.18 or v < 0.12:
+        if s < 0.12 or v < 0.08:
             continue
         chromatic_px += 1
         weight = s * (0.4 + 0.6 * v)
@@ -133,8 +133,8 @@ def extract_ambient_pair(
         bin_g[idx] += g * weight
         bin_b[idx] += b * weight
 
-    # Menos de ~1.5% de píxeles con color real -> portada acromática (B/N)
-    if chromatic_px < 60:
+    # Menos de ~0.6% de píxeles con color real -> portada acromática (B/N)
+    if chromatic_px < 24:
         return None
 
     smoothed = [
@@ -209,6 +209,33 @@ def extract_ascii_art(
         "".join(_ASCII_RAMP[px[x, y] * n_ramp // 255] for x in range(cols))
         for y in range(rows)
     )
+
+
+def extract_blurred_backdrop(
+    image: str | Path | bytes,
+    *,
+    size: int = 48,
+    radius: float = 6.0,
+    darken: float = 0.42,
+) -> bytes | None:
+    """Pre-difumina una miniatura diminuta una sola vez (0 saveLayer en Flutter, ~3 KB RAM)."""
+    opened = _open_cover(image)
+    if opened is None:
+        return None
+    try:
+        from PIL import Image, ImageEnhance, ImageFilter
+    except ImportError:
+        return None
+    try:
+        with opened as img:
+            small = img.convert("RGB").resize((size, size), Image.Resampling.BILINEAR)
+            blurred = small.filter(ImageFilter.GaussianBlur(radius=radius))
+            toned = ImageEnhance.Brightness(blurred).enhance(darken)
+            buf = io.BytesIO()
+            toned.save(buf, format="JPEG", quality=78)
+            return buf.getvalue()
+    except Exception:
+        return None
 
 
 def resolve_local_cover(img_url: str) -> bytes | Path | None:

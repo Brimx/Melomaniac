@@ -11,7 +11,7 @@ import flet as ft
 
 from core.i18n import t, tn
 from core.library_models import LibraryLoadState, PlaylistSummary
-from ui.theme.fonts import FONT_HEADLINE_BOLD, FONT_TEXT, font_family_for, mono_family
+from ui.theme.fonts import FONT_HEADLINE_BOLD, font_family_for, mono_family
 from ui.theme.icons import PIcons
 from ui.components.song_row import _thumb_content_for
 from ui.theme.tokens import (
@@ -99,7 +99,7 @@ class PlaylistCard(ft.Container):
         on_remove: Optional[Callable[[PlaylistSummary], Any]] = None,
         on_toggle_favorite: Optional[Callable[[PlaylistSummary], Any]] = None,
         is_favorite: bool = False,
-        extra_actions: Optional[Sequence[ContextMenuAction]] = None,
+        extra_actions: Sequence[ContextMenuAction] | Callable[[], Sequence[ContextMenuAction]] | None = None,
         subtitle_line2: Optional[str] = None,
         compact_subtitle: Optional[str] = None,
         show_count: bool = True,
@@ -120,7 +120,7 @@ class PlaylistCard(ft.Container):
         self._on_remove = on_remove
         self._on_toggle_favorite = on_toggle_favorite
         self._is_favorite = bool(is_favorite)
-        self._extra_actions = list(extra_actions or ())
+        self._extra_actions = extra_actions if callable(extra_actions) else tuple(extra_actions or ())
 
         resolved_w = max(120, int(card_width or 160))
         cover_size = max(100, resolved_w - 20)
@@ -379,7 +379,8 @@ class PlaylistCard(ft.Container):
                     divider_before=bool(actions),
                 )
             )
-        actions.extend(self._extra_actions)
+        extra = self._extra_actions
+        actions.extend(extra() if callable(extra) else extra)
         return actions
 
     def _on_hover(self, e: ft.HoverEvent) -> None:

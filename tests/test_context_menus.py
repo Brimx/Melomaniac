@@ -649,7 +649,7 @@ class TestPlaylistDetailViewFeatures(unittest.TestCase):
                 self.assertEqual(row1.bgcolor, tokens.BG_HOVER)
                 detail.toggle_track_selection(tracks[0])
                 self.assertIsNotNone(row1.border)
-                self.assertEqual(row1.bgcolor, tokens.BG_LIST)
+                self.assertEqual(row1.bgcolor, ft.Colors.TRANSPARENT)
             finally:
                 detail.will_unmount()
 

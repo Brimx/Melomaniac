@@ -14,6 +14,7 @@ from engine.match import _yt_select_best
 from services import authentication as auth, lyrics
 from services.mobile.auth_webview import save_webview_session
 from services.platforms.apple import AppleClient
+from services.platforms.spotify import HAS_SPOTIFY, SpotifyClient, _is_spotify_auth_exc
 from services.platforms.youtube import YouTubeClient
 
 
@@ -72,6 +73,53 @@ class TestCredentialWrites(unittest.TestCase):
                 self.assertFalse(result.rejected)
             rejection = auth.RejectedCredentialsMessage("denied")
             self.assertTrue(auth.preflight_result(platform, False, rejection).expired)
+
+    def test_spotify_revoked_refresh_token_marks_auth_error_rejected(self):
+        class FakeBaseClientError(Exception):
+            def __init__(self, message: str, error: str | None = None) -> None:
+                super().__init__(message)
+                self.error = error
+
+        FakeBaseClientError.__name__ = "BaseClientError"
+
+        revoked = FakeBaseClientError("Could not get session auth tokens", error="Status Code: 400")
+        self.assertTrue(_is_spotify_auth_exc(revoked))
+        self.assertFalse(_is_spotify_auth_exc(FakeBaseClientError("Invalid JSON")))
+        self.assertFalse(_is_spotify_auth_exc(RuntimeError("token HTTP 503")))
+
+        client = SpotifyClient()
+        client._sp_login = MagicMock()
+        client._sp_song = MagicMock()
+        client._sp_song.add_songs_to_playlist.side_effect = revoked
+        with patch("services.platforms.spotify.PrivatePlaylist", return_value=MagicMock()), patch(
+            "services.platforms.spotify.HAS_SPOTIFY", True
+        ):
+            with self.assertRaises(FakeBaseClientError):
+                client._sp_add_tracks_to_playlist("37i9dQZF1DXcBWIGoYBM5M", ["track1"])
+
+        self.assertIsInstance(client.auth_error, auth.RejectedCredentialsMessage)
+        res = auth.preflight_result("Spotify", False, client.auth_error)
+        self.assertTrue(res.rejected)
+        self.assertTrue(res.expired)
+        self.assertEqual(res.code, auth.AuthFailureCode.SPOTIFY_EXPIRED)
+
+        if HAS_SPOTIFY:
+            from spotapi import BaseClientError, LoginError
+
+            self.assertTrue(_is_spotify_auth_exc(BaseClientError("Could not get client token", error="400")))
+            self.assertTrue(_is_spotify_auth_exc(LoginError("Session revoked")))
+            self.assertFalse(_is_spotify_auth_exc(BaseClientError("Invalid JSON")))
+
+        # En búsqueda/creación los errores no-auth no contaminan auth_error con RejectedCredentialsMessage.
+        client_other = SpotifyClient()
+        client_other._sp_login = MagicMock()
+        with patch("services.platforms.spotify.PrivatePlaylist") as pl_cls, patch(
+            "services.platforms.spotify.HAS_SPOTIFY", True
+        ):
+            pl_cls.return_value.create_playlist.side_effect = RuntimeError("token HTTP 503")
+            with self.assertRaises(RuntimeError):
+                client_other._sp_create("Mi lista", ["t1"])
+        self.assertEqual(client_other.auth_error, "")
 
 
 class TestLibraryFailures(unittest.TestCase):

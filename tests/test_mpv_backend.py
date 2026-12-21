@@ -22,6 +22,37 @@ class TestPlaybackStateContract(unittest.TestCase):
         self.assertEqual(normalize_playback_state("completed"), PlaybackState.COMPLETED)
         self.assertEqual(normalize_playback_state("unknown"), PlaybackState.STOPPED)
 
+    def test_end_file_uses_native_data_and_ignores_replaced_track(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+
+        events, states = {}, []
+        native = Mock()
+        native.event_callback.side_effect = lambda name: lambda fn: events.setdefault(name, fn)
+        with patch.dict("sys.modules", mpv=SimpleNamespace(MPV=lambda **kw: native)):
+            backend = MpvAudioBackend(on_state_change=lambda e: states.append(e.state))
+        self.addCleanup(backend.release)
+
+        def end(reason):
+            events["end-file"](SimpleNamespace(data=SimpleNamespace(reason=reason, error=-13)))
+
+        backend.src = "a"
+        backend.play()
+        events["file-loaded"](None)
+        backend.src = "b"
+        backend.play()
+        end(2)
+        self.assertNotIn(PlaybackState.STOPPED.value, states)
+        events["file-loaded"](None)
+        end(0)
+        self.assertEqual(states[-1], PlaybackState.COMPLETED.value)
+        backend.src = "c"
+        backend.play()
+        with self.assertLogs("services.mpv_audio_backend", level="WARNING") as logs:
+            end(4)
+        self.assertIn("-13", logs.output[0])
+        self.assertEqual(states[-1], PlaybackState.STOPPED.value)
+
     def test_audio_effects_chain_and_coercion(self) -> None:
         from core.audio_effects import (
             AudioEffectsConfig,

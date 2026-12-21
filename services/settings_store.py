@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
+from core.flow import DEFAULT_FLOW_MIX, FLOW_MIXES
 from core.i18n import SUPPORTED_LANGUAGES, normalize_language
 from services.authentication import CONFIG_DIR, SETTINGS_JSON, ensure_config_dir
 
@@ -34,6 +35,7 @@ _KEY_DOWNLOAD_FORMAT = "download_format"
 _KEY_DOWNLOAD_SKIP_EXISTING = "download_skip_existing"
 _KEY_COVERS_ONLINE = "covers_online"
 _KEY_ONBOARDING_DONE = "onboarding_done"
+_KEY_LAST_SEEN_WHATS_NEW = "last_seen_whats_new_version"
 _KEY_QUEUE_OPEN = "queue_panel_open"
 _KEY_QUEUE_TAB = "queue_panel_tab"
 _KEY_QUEUE_MODE = "queue_mode"
@@ -44,6 +46,7 @@ _KEY_LYRICS_EMBED_TAGS = "lyrics_embed_tags"
 _KEY_LYRICS_MP4_MODE = "lyrics_mp4_mode"
 _KEY_SCENE_SHOW_DISC = "scene_show_disc"
 _KEY_SCENE_AMBIENT_BG = "scene_ambient_bg"
+_KEY_SCENE_BLUR_BG = "scene_blur_bg"
 _KEY_SCENE_RIGHT_OPEN = "scene_right_panel_open"
 _KEY_MPRIS_ENABLED = "mpris_enabled"
 _KEY_REDUCE_MOTION = "reduce_motion"
@@ -53,19 +56,27 @@ _KEY_FONT_SCALE = "font_scale"
 _KEY_THEME = "theme"
 _KEY_LANGUAGE = "language"
 _KEY_BG_TEXTURE = "bg_texture"
+_KEY_BG_TEXTURE_INTENSITY = "bg_texture_intensity"
+_KEY_HOME_SHOW_RELEASES = "home_show_releases"
 _KEY_EXPLICIT_BADGE_STYLE = "explicit_badge_style"
 _KEY_PREFERRED_BROWSER = "preferred_browser"
 _KEY_PREFERRED_BROWSERS = "preferred_browsers"
 _KEY_FADE_SECONDS = "fade_seconds"
 _KEY_RESUME_ON_OPEN = "resume_on_open"
 _KEY_SMART_SHUFFLE = "smart_shuffle"
+_KEY_FLOW_MIX = "flow_mix"
+_KEY_FLOW_SOURCES = "flow_sources"
+_KEY_LISTENING = "record_listening"
 _KEY_STREAM_WITHOUT_DOWNLOAD = "stream_without_download"
 _KEY_LAST_PLAYBACK = "last_playback"
 _KEY_RECENT_PLAYLISTS = "recent_playlists"
+_KEY_RECENT_ALBUMS = "recent_albums"
 _KEY_LIBRARY_SORT_ORDER = "library_sort_order"
+_KEY_PLAYLIST_PROFILE = "playlist_profile"
 _KEY_CHECK_UPDATES_ON_START = "check_updates_on_start"
 _KEY_FFMPEG_AUTO_INSTALL_FAIL_DATE = "ffmpeg_auto_install_fail_date"
 _RECENT_PLAYLISTS_MAX = 24
+_RECENT_ALBUMS_MAX = 12
 
 _VALID_REPEAT = ("off", "all", "one")
 _VALID_QUEUE_TABS = ("cola", "letra")
@@ -74,8 +85,19 @@ _VALID_LYRICS_PROVIDERS = ("lrclib", "lrclib_only", "local", "off")
 _VALID_LYRICS_MP4_MODES = ("lrc", "plain")
 VALID_THEMES = ("system", "sala", "bermellon", "matcha", "valvula", "glicina", "hielo", "washi")
 _VALID_BG_TEXTURES = ("sei", "none")
+_VALID_BG_TEXTURE_INTENSITIES = ("subtle", "normal", "vivid")
+BG_TEXTURE_OPACITIES: dict[str, float] = {
+    "subtle": 0.18,
+    "normal": 0.34,
+    "vivid": 0.52,
+}
 _VALID_EXPLICIT_BADGE_STYLES = ("hanko", "letter")
 _VALID_LIBRARY_SORT_ORDERS = ("recent", "az", "za")
+_DEFAULT_FLOW_SOURCES = {
+    "local_listening": True,
+    "favorites": True,
+    "playlists": True,
+}
 VALID_UI_SCALES = (80, 90, 100, 115, 130, 150)
 VALID_FONT_SCALES = (90, 100, 110, 120, 130)
 
@@ -170,6 +192,26 @@ def save_settings(data: dict[str, Any]) -> None:
 
 def _get_bool(key: str, default: bool) -> bool:
     return _coerce_bool(load_settings().get(key), default)
+
+
+def playlist_profile_inclusion(platform: str, account: str, playlist_id: str) -> bool | None:
+    key = json.dumps([platform, account, playlist_id])
+    entries = load_settings().get(_KEY_PLAYLIST_PROFILE)
+    value = entries.get(key) if isinstance(entries, dict) else None
+    return value if isinstance(value, bool) else None
+
+
+def set_playlist_profile_inclusion(
+    platform: str, account: str, playlist_id: str, included: bool,
+) -> None:
+    key = json.dumps([platform, account, playlist_id])
+    with _LOCK:
+        data = load_settings()
+        raw = data.get(_KEY_PLAYLIST_PROFILE)
+        entries = dict(raw) if isinstance(raw, dict) else {}
+        entries[key] = included
+        data[_KEY_PLAYLIST_PROFILE] = entries
+        save_settings(data)
 
 
 def _set_bool(key: str, value: bool) -> None:
@@ -327,6 +369,15 @@ def set_resume_on_open(enabled: bool) -> None:
     _set_bool(_KEY_RESUME_ON_OPEN, enabled)
 
 
+def get_record_listening() -> bool:
+    """Solo una elección booleana explícita habilita el registro local."""
+    return load_settings().get(_KEY_LISTENING) is True
+
+
+def set_record_listening(enabled: bool) -> None:
+    _set_bool(_KEY_LISTENING, enabled is True)
+
+
 def get_smart_shuffle() -> bool:
     """Si True, el modo aleatorio evita artistas consecutivos cuando es posible."""
     return _get_bool(_KEY_SMART_SHUFFLE, True)
@@ -335,6 +386,37 @@ def get_smart_shuffle() -> bool:
 def set_smart_shuffle(enabled: bool) -> None:
     """Persiste la preferencia de aleatorio inteligente."""
     _set_bool(_KEY_SMART_SHUFFLE, enabled)
+
+
+def get_flow_mix() -> str:
+    return _get_choice(_KEY_FLOW_MIX, DEFAULT_FLOW_MIX, FLOW_MIXES)
+
+
+def set_flow_mix(mix: str) -> None:
+    _set_choice(_KEY_FLOW_MIX, mix, DEFAULT_FLOW_MIX, FLOW_MIXES)
+
+
+def get_flow_sources() -> dict[str, bool]:
+    """Devuelve qué fuentes alimentan el perfil de Flow (todas activas por defecto)."""
+    raw = load_settings().get(_KEY_FLOW_SOURCES)
+    entries = raw if isinstance(raw, dict) else {}
+    return {
+        key: _coerce_bool(entries.get(key), default)
+        for key, default in _DEFAULT_FLOW_SOURCES.items()
+    }
+
+
+def set_flow_source(source: str, enabled: bool) -> None:
+    """Persiste si una fuente concreta alimenta el perfil de Flow."""
+    if source not in _DEFAULT_FLOW_SOURCES:
+        raise ValueError(f"Fuente de Flow desconocida: {source}")
+    with _LOCK:
+        data = load_settings()
+        raw = data.get(_KEY_FLOW_SOURCES)
+        entries = dict(raw) if isinstance(raw, dict) else {}
+        entries[source] = bool(enabled)
+        data[_KEY_FLOW_SOURCES] = entries
+        save_settings(data)
 
 
 def get_stream_without_download() -> bool:
@@ -431,6 +513,108 @@ def record_recent_playlist(platform: str, playlist_id: str) -> None:
         save_settings(data)
 
 
+def _normalize_recent_album_id(album_id: str, name: str, artist: str) -> str:
+    aid = str(album_id or "").strip()
+    if aid:
+        return aid
+    clean_name = str(name or "").strip()
+    if not clean_name:
+        return ""
+    clean_artist = str(artist or "").strip()
+    return f"name:{clean_name.casefold()}:{clean_artist.casefold()}"
+
+
+def get_recent_albums() -> list[dict[str, Any]]:
+    """Devuelve los álbumes abiertos recientemente (más nuevo primero)."""
+    raw = load_settings().get(_KEY_RECENT_ALBUMS)
+    if not isinstance(raw, list):
+        return []
+    cleaned: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        plat = str(item.get("platform") or "").strip()
+        name = str(item.get("name") or "").strip()
+        artist = str(item.get("artist") or "").strip()
+        aid = _normalize_recent_album_id(str(item.get("id") or ""), name, artist)
+        if not plat or not aid or not name:
+            continue
+        key = (plat, aid)
+        if key in seen:
+            continue
+        seen.add(key)
+        try:
+            ts = float(item.get("ts") or 0.0)
+        except (TypeError, ValueError):
+            ts = 0.0
+        cleaned.append(
+            {
+                "platform": plat,
+                "id": aid,
+                "name": name,
+                "artist": artist,
+                "img_url": str(item.get("img_url") or "").strip(),
+                "ts": ts,
+            }
+        )
+    return cleaned
+
+
+def record_recent_album(
+    platform: str,
+    album_id: str,
+    name: str,
+    artist: str = "",
+    img_url: str = "",
+) -> None:
+    """Registra un álbum como reciente (acceso reciente, nunca escucha)."""
+    plat = str(platform or "").strip()
+    clean_name = str(name or "").strip()
+    clean_artist = str(artist or "").strip()
+    clean_img = str(img_url or "").strip()
+    aid = _normalize_recent_album_id(album_id, clean_name, clean_artist)
+    if not plat or not aid or not clean_name:
+        return
+    with _LOCK:
+        data = load_settings()
+        existing = data.get(_KEY_RECENT_ALBUMS)
+        entries: list[dict[str, Any]] = [
+            {
+                "platform": plat,
+                "id": aid,
+                "name": clean_name,
+                "artist": clean_artist,
+                "img_url": clean_img,
+                "ts": time.time(),
+            }
+        ]
+        if isinstance(existing, list):
+            for item in existing:
+                if not isinstance(item, dict):
+                    continue
+                ep = str(item.get("platform") or "").strip()
+                en = str(item.get("name") or "").strip()
+                ea = str(item.get("artist") or "").strip()
+                eid = _normalize_recent_album_id(str(item.get("id") or ""), en, ea)
+                if not ep or not eid or not en or (ep, eid) == (plat, aid):
+                    continue
+                entries.append(
+                    {
+                        "platform": ep,
+                        "id": eid,
+                        "name": en,
+                        "artist": ea,
+                        "img_url": str(item.get("img_url") or "").strip(),
+                        "ts": item.get("ts") or 0.0,
+                    }
+                )
+                if len(entries) >= _RECENT_ALBUMS_MAX:
+                    break
+        data[_KEY_RECENT_ALBUMS] = entries
+        save_settings(data)
+
+
 def get_shuffle() -> bool:
     """Estado de reproducción aleatoria (por defecto False)."""
     return _get_bool(_KEY_SHUFFLE, False)
@@ -507,6 +691,21 @@ def get_onboarding_done() -> bool:
 def set_onboarding_done(done: bool = True) -> None:
     """Persiste que la bienvenida ya se mostró."""
     _set_bool(_KEY_ONBOARDING_DONE, done)
+
+
+def get_last_seen_whats_new_version() -> str:
+    """Última versión cuyo diálogo de novedades ya vio el usuario."""
+    return str(load_settings().get(_KEY_LAST_SEEN_WHATS_NEW) or "").strip()
+
+
+def set_last_seen_whats_new_version(version: str) -> None:
+    """Persiste la versión de novedades ya vista para no repetir el aviso."""
+    clean = str(version or "").strip()
+    data = load_settings()
+    if data.get(_KEY_LAST_SEEN_WHATS_NEW) == clean:
+        return
+    data[_KEY_LAST_SEEN_WHATS_NEW] = clean
+    save_settings(data)
 
 
 def get_autoplay() -> bool:
@@ -650,6 +849,16 @@ def set_scene_ambient_bg(enabled: bool) -> None:
     _set_bool(_KEY_SCENE_AMBIENT_BG, enabled)
 
 
+def get_scene_blur_bg() -> bool:
+    """Si la escena Reproduciendo muestra el fondo gaussiano animado."""
+    return _get_bool(_KEY_SCENE_BLUR_BG, True)
+
+
+def set_scene_blur_bg(enabled: bool) -> None:
+    """Persiste el fondo gaussiano animado en la escena Reproduciendo."""
+    _set_bool(_KEY_SCENE_BLUR_BG, enabled)
+
+
 def get_scene_right_open() -> bool:
     """Si la escena Reproduciendo muestra el panel derecho (Letra/Cola)."""
     return _get_bool(_KEY_SCENE_RIGHT_OPEN, True)
@@ -750,13 +959,38 @@ def set_language(lang: str) -> None:
 
 
 def get_bg_texture() -> str:
-    """Textura de fondo elegida ('sei' o 'none')."""
-    return _get_choice(_KEY_BG_TEXTURE, "none", _VALID_BG_TEXTURES)
+    """Textura de fondo elegida ('sei' o 'none'). Activa ('sei') por defecto."""
+    return _get_choice(_KEY_BG_TEXTURE, "sei", _VALID_BG_TEXTURES)
 
 
 def set_bg_texture(texture: str) -> None:
     """Persiste la textura de fondo elegida."""
-    _set_choice(_KEY_BG_TEXTURE, texture, "none", _VALID_BG_TEXTURES)
+    _set_choice(_KEY_BG_TEXTURE, texture, "sei", _VALID_BG_TEXTURES)
+
+
+def get_bg_texture_intensity() -> str:
+    """Intensidad del patrón Seigaiha ('subtle', 'normal' o 'vivid')."""
+    return _get_choice(_KEY_BG_TEXTURE_INTENSITY, "normal", _VALID_BG_TEXTURE_INTENSITIES)
+
+
+def set_bg_texture_intensity(intensity: str) -> None:
+    """Persiste la intensidad del patrón Seigaiha."""
+    _set_choice(_KEY_BG_TEXTURE_INTENSITY, intensity, "normal", _VALID_BG_TEXTURE_INTENSITIES)
+
+
+def get_bg_texture_opacity() -> float:
+    """Devuelve la opacidad numérica para la intensidad de Seigaiha configurada."""
+    return BG_TEXTURE_OPACITIES.get(get_bg_texture_intensity(), 0.34)
+
+
+def get_home_show_releases() -> bool:
+    """Si Inicio muestra la sección de Nuevos lanzamientos."""
+    return _get_bool(_KEY_HOME_SHOW_RELEASES, True)
+
+
+def set_home_show_releases(enabled: bool) -> None:
+    """Persiste la visibilidad de Nuevos lanzamientos en Inicio."""
+    _set_bool(_KEY_HOME_SHOW_RELEASES, enabled)
 
 
 def get_explicit_badge_style() -> str:
@@ -823,6 +1057,17 @@ def get_library_sort_order() -> str:
 def set_library_sort_order(order: str) -> None:
     """Persiste el orden por defecto de estantes en Biblioteca."""
     _set_choice(_KEY_LIBRARY_SORT_ORDER, order, "recent", _VALID_LIBRARY_SORT_ORDERS)
+
+
+_KEY_CLOSE_TO_TRAY = "close_to_tray"
+
+
+def get_close_to_tray() -> bool:
+    return _get_bool(_KEY_CLOSE_TO_TRAY, False)
+
+
+def set_close_to_tray(enabled: bool) -> None:
+    _set_bool(_KEY_CLOSE_TO_TRAY, enabled)
 
 
 def get_check_updates_on_start() -> bool:

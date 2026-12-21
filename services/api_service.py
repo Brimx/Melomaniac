@@ -56,7 +56,7 @@ from functools import partial
 import json
 import os
 from threading import Lock
-from typing import Callable, Optional
+from typing import Any, Callable, Optional
 
 import httpx
 
@@ -81,6 +81,7 @@ from services.authentication import (
 )
 from services.circuit_breaker import CircuitBreaker
 from services import playlist_cache
+from services.sync_identity import AccountVerifier, account_id_for
 from services.platforms._common import GLOBAL_API_SEMAPHORE
 
 SEARCH_CACHE_JSON = str(AUTH_SEARCH_CACHE_JSON)
@@ -177,6 +178,8 @@ class MusicApiService:
         # Claves (platform, cache_id) cuyo caché se está refrescando en
         # segundo plano; evita lanzar dos refrescos de la misma playlist.
         self._playlist_refreshing: set[tuple[str, str]] = set()
+        self._details_lock = Lock()
+        self._details = {}
         self._playlist_refresh_tasks: set[asyncio.Task] = set()
         self.auth_manager = None
 
@@ -191,6 +194,8 @@ class MusicApiService:
             follow_redirects=True,
         )
         self._clients = _PlatformClients(self._http_session)
+        self._library_identity = AccountVerifier(self)
+        self._library_accounts = {}
 
     def _require_client(self, platform: str):
         client = self._clients.get(platform)
@@ -211,6 +216,8 @@ class MusicApiService:
                 task.cancel()
         self._playlist_refresh_tasks.clear()
         self._clients.cleanup()
+        with self._details_lock:
+            self._details.clear()
 
     def cleanup_sessions(self) -> None:
         self._cleanup_sessions()
@@ -329,12 +336,65 @@ class MusicApiService:
 
     # ── Playlist Fetching ──────────────────────────────────────────────
 
+    def library_session_marker(self, platform: str):
+        return getattr(self._clients.get(platform), "library_session", None)
+
+    def has_library_session(self, platform: str) -> bool:
+        client = self._clients.data.get(platform)
+        return bool(getattr(client, "_sp_login", None) or getattr(client, "_ytm", None)
+                    or getattr(client, "_am_headers", None))
+
+    def known_library_account(self, platform: str) -> str:
+        marker, account_ref = self._library_accounts.get(platform, (None, ""))
+        return account_ref if marker is self.library_session_marker(platform) else ""
+
+    async def library_account(self, platform: str) -> str:
+        """Identifica la partición local de la sesión actual."""
+        marker = self.library_session_marker(platform)
+        known = self.known_library_account(platform)
+        if known:
+            return known
+        if platform == "Apple Music":
+            # Apple no expone un ID de cuenta aquí; rotar el token separa las copias.
+            token = self._apple._am_headers.get("media-user-token")
+            account_ref = account_id_for("Apple Music/library", token) if token else None
+        else:
+            account_ref = await self._library_identity.account_for(platform)
+        if account_ref and marker is self.library_session_marker(platform):
+            self._library_accounts[platform] = (marker, account_ref)
+            return account_ref
+        return ""
+
+    def session_details(self):
+        """Solo lecturas completas de red. El caché de disco no identifica al propietario."""
+        with self._details_lock:
+            return {
+                key: tracks for key, (marker, tracks) in self._details.items()
+                if marker is getattr(self._clients.get(key[0]), "library_session", None)
+            }
+
+    def _remember_detail(self, key, marker, meta, tracks):
+        if marker is None:
+            return
+        with self._details_lock:
+            if marker is not getattr(self._clients.get(key[0]), "library_session", None):
+                return
+            self._details.pop(key, None)
+            if meta.read_complete is not True or meta.from_stale_cache or meta.source_total != len(tracks):
+                return
+            # Conservar referencias acotadas en RAM, sin copiar audio o credenciales.
+            self._details[key] = (marker, tuple(tracks))
+            while sum(len(rows) for _, rows in self._details.values()) > 20_000 or len(self._details) > 100:
+                self._details.pop(next(iter(self._details)))
+
     async def fetch_playlist(
         self,
         platform: str,
         playlist_id: str,
         progress_cb: Optional[Callable[[int, int, str], None]] = None,
         use_cache: bool = True,
+        *,
+        persist_cache: bool = True,
     ) -> tuple[PlaylistMeta, list[Track]]:
         """
         Carga una playlist de plataforma usando el caché en disco.
@@ -350,12 +410,14 @@ class MusicApiService:
         playlist_id = normalize_playlist_id(platform, playlist_id)
         if not playlist_id:
             raise ValueError("Playlist sin identificador")
+        if platform == "Spotify" and playlist_id == "collection:tracks":
+            persist_cache = False
         fetch = partial(client.fetch_playlist, playlist_id)
         cache_id = playlist_id
         if storefront and not playlist_id.startswith("p."):
             fetch = partial(client.fetch_playlist, playlist_id, storefront=storefront)
             cache_id = f"{storefront}:{playlist_id}"
-        cached = playlist_cache.load(platform, cache_id) if use_cache else None
+        cached = playlist_cache.load(platform, cache_id) if use_cache and persist_cache else None
         if cached is not None:
             is_fresh = cached.is_fresh()
             cached.meta.from_stale_cache = not is_fresh
@@ -365,8 +427,11 @@ class MusicApiService:
         # El breaker protege llamadas de red: una copia en disco se sirve
         # aunque la plataforma esté en cooldown.
         self._cb[platform].check_or_raise()
+        marker = getattr(client, "library_session", None)
         meta, tracks = await asyncio.to_thread(fetch, progress_cb)
-        await asyncio.to_thread(playlist_cache.save, platform, cache_id, meta, tracks)
+        self._remember_detail((platform, cache_id), marker, meta, tracks)
+        if persist_cache:
+            await asyncio.to_thread(playlist_cache.save, platform, cache_id, meta, tracks)
         return meta, tracks
 
     def _schedule_playlist_refresh(self, platform: str, cache_id: str, fetch: Callable) -> None:
@@ -390,7 +455,9 @@ class MusicApiService:
         """Descarga y guarda la playlist sin propagar errores al llamador."""
         try:
             self._cb[platform].check_or_raise()
+            marker = getattr(self._clients.get(platform), "library_session", None)
             meta, tracks = await asyncio.to_thread(fetch, None)
+            self._remember_detail((platform, cache_id), marker, meta, tracks)
             await asyncio.to_thread(
                 playlist_cache.save, platform, cache_id, meta, tracks
             )
@@ -654,6 +721,36 @@ class MusicApiService:
                 return await asyncio.to_thread(client.playlist_ids, normalize_playlist_id(platform, playlist_id))
         _, tracks = await self.fetch_playlist(platform, playlist_id, use_cache=False)
         return [track.id for track in tracks]
+
+    async def read_playlist_id_sets(self, platform: str, playlist_id: str) -> list[set[str]]:
+        """Lectura de alias completos (biblioteca + catálogo) para verificar inserciones Apple."""
+        if platform == "Apple Music":
+            client = await asyncio.to_thread(self._require_client, platform)
+            self._cb[platform].check_or_raise()
+            async with GLOBAL_API_SEMAPHORE:
+                return await asyncio.to_thread(client.playlist_id_sets, normalize_playlist_id(platform, playlist_id))
+        ids = await self.read_playlist_ids(platform, playlist_id)
+        return [{tid} for tid in ids]
+
+    def sync_session(self, platform: str):
+        client = self._require_client(platform)
+        if platform == "Spotify":
+            return client._sp_login
+        if platform == "YouTube Music":
+            return client._ytm
+        return None
+
+    async def add_verified_tracks(self, platform, playlist_id, ids, session):
+        """Vincula el POST a la sesión comprobada antes de esperar el semáforo."""
+        client = self._require_client(platform)
+        self._cb[platform].check_or_raise()
+        playlist_id = normalize_playlist_id(platform, playlist_id)
+        if not playlist_id or not ids:
+            raise ValueError("Destino o lote vacío")
+        async with GLOBAL_API_SEMAPHORE:
+            if session is None or self.sync_session(platform) is not session:
+                raise PermissionError("Cambió la sesión de sincronización")
+            return await asyncio.to_thread(client.add_verified_tracks, playlist_id, ids, session)
 
     async def add_tracks_to_playlist(
         self,

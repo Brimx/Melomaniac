@@ -311,7 +311,7 @@ def build_sidebar(ui) -> None:
     ui._playlist_divider = ft.Divider(
         height=1,
         color=BORDER_ROW,
-        thickness=0.5,
+        thickness=1,
         visible=(s.source not in AppState.LOCAL_SOURCES),
     )
 
@@ -440,7 +440,7 @@ def build_sidebar(ui) -> None:
     ui._sidebar_actions_divider = ft.Divider(
         height=1,
         color=BORDER_ROW,
-        thickness=0.5,
+        thickness=1,
         visible=False,
     )
     ui._sidebar_actions_section = ft.Column(

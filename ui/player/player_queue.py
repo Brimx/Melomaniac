@@ -24,7 +24,6 @@ from core.i18n import t, tn
 from core.playback import PlayableTrack
 from services import settings_store
 from ui.theme.fonts import (
-    FONT_HEADLINE, FONT_HEADLINE_BOLD, FONT_PHOSPHOR, FONT_PHOSPHOR_FILL,
     FONT_TEXT, font_family_for, mono_family,
 )
 from ui.theme.icons import PIcons, app_icon, app_icon_button, set_icon_button_state
@@ -32,9 +31,9 @@ from ui.components.context_menu import ContextMenuAction, wrap_with_context_menu
 from ui.components.song_row import _thumb_content_for
 from ui.theme.tokens import (
     ACCENT, ACCENT_HALO, BG_PANEL, BG_SURFACE, BORDER_MUTED,
-    DECOR_LINE, FS_META, MOTION_ENTER_MS, MOTION_HOVER_MS,
+    DECOR_LINE, FS_META,
     MOTION_PANEL_MS,
-    PLAYER_QUEUE_W, RADIUS_SHARP, RADIUS_SM,
+    PLAYER_QUEUE_W, RADIUS_SHARP,
     SPACE_0, SPACE_1, SPACE_2, SPACE_3, SPACE_4,
     TEXT_MUTED, TEXT_PRIMARY,
 )
@@ -914,7 +913,6 @@ class LyricsPane(ft.Container):
         tr_size = 15 if self._large else 11
         pad_top = 140 if self._large else 110
         pad_bottom = 260 if self._large else 180
-        reduce = _is_reduce_motion()
         seek_fn = getattr(self.player_bar, "seek_to", None)
 
         controls: list[ft.Control] = [

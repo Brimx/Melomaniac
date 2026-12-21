@@ -1,6 +1,6 @@
 """
 ╔══════════════════════════════════════════════════════════════════════╗
-║                         Melomaniac v5.9.1                            ║
+║                         Melomaniac v5.10.0                           ║
 ║                 Transferencia Universal de Playlists                 ║
 ╚══════════════════════════════════════════════════════════════════════╝
 
@@ -52,6 +52,16 @@ from core.platform import is_android as _is_android_startup
 if _is_android_startup():
     _ensure_android_ca_bundle()
 
+if __name__ == "__main__" and sys.argv[1:2] == ["--tray"]:
+    from services.desktop_tray import main as run_tray
+
+    raise SystemExit(run_tray(sys.argv[2] if len(sys.argv) > 2 else "auto"))
+
+if __name__ == "__main__" and "--sync-once" in sys.argv[1:]:
+    from core.sync_runtime import main as run_sync_cli
+
+    raise SystemExit(run_sync_cli())
+
 import flet as ft
 
 from core import i18n
@@ -61,14 +71,13 @@ from core.state import AppState
 from services.api_service import MusicApiService
 from services import settings_store
 from services.authentication import ensure_config_dir, load_runtime_env
-from services.circuit_breaker import CircuitBreaker
 from ui.mobile import (
     is_android,
     is_compact,
     parse_mobile_args,
     set_mobile_preview,
 )
-from ui.theme.fonts import FONT_TEXT, build_font_registry
+from ui.theme.fonts import build_font_registry
 from ui.shell.main_ui import PlaylistManagerUI
 from ui.theme.tokens import BG_LIST, WINDOW_MIN_H, WINDOW_MIN_W
 
@@ -245,7 +254,47 @@ async def main(page: ft.Page) -> None:
         )
         service = MusicApiService(state.cb)
         state.service = service
+        from core.insights import MusicInsights
+        from core.sync_runtime import make_runner, watch_schedule
+
+        state.insights = MusicInsights(state.job_journal, session_details=service.session_details)
+        state.playlist_sync = make_runner(service, state.job_journal)
         ui           = PlaylistManagerUI(page, state)
+        if getattr(ui, "player_bar", None) is not None:
+            ui.player_bar.listening = state.insights.recorder
+            ui.player_bar.listening.rate = ui.player_bar.get_audio_effects().speed
+            await asyncio.to_thread(state.insights.start)
+        sync_task = None
+        library_task = None
+
+        async def _load_library(library_state) -> None:
+            # Primero los catálogos pequeños de todas las sesiones verificadas.
+            ready = []
+            from core.library_models import LibraryLoadState
+            for platform in state.PLATFORMS:
+                if state.auth_session_ok.get(platform) is not True:
+                    continue
+                snapshot = await library_state.sync_source(platform)
+                if snapshot.state == LibraryLoadState.READY:
+                    ready.append(platform)
+            for platform in ready:
+                if state.auth_session_ok.get(platform) is True:
+                    try:
+                        await library_state.hydrate_source(platform)
+                    except Exception as exc:
+                        state.log(f"[WARN] Biblioteca {platform} ({type(exc).__name__})")
+
+
+        async def _check_follows() -> None:
+            def refresh_sync():
+                panel = getattr(ui, "_panel_sync", None)
+                if panel is not None and panel.visible:
+                    panel.refresh()
+
+            await watch_schedule(
+                state.playlist_sync, service, on_run=refresh_sync,
+                on_error=lambda name: state.log(f"[WARN] sync scheduler ({name})"),
+            )
 
         async def _bg_prune_cover_cache() -> None:
             try:
@@ -336,8 +385,23 @@ async def main(page: ft.Page) -> None:
             page.update()
 
         ui.on_show_welcome = show_onboarding
+        from core.config import APP_VERSION
+
         if not settings_store.get_onboarding_done():
+            settings_store.set_last_seen_whats_new_version(APP_VERSION)
             show_onboarding()
+        else:
+            from core.whats_new import should_show_whats_new
+
+            if should_show_whats_new(
+                APP_VERSION,
+                settings_store.get_last_seen_whats_new_version(),
+                onboarding_done=True,
+            ):
+                from ui.dialogs.whats_new_dialog import open_whats_new_dialog
+
+                settings_store.set_last_seen_whats_new_version(APP_VERSION)
+                open_whats_new_dialog(page, version=APP_VERSION)
 
         if os.environ.get("MELOMANIAC_STARTUP_LOG") == "1":
             print(
@@ -347,13 +411,16 @@ async def main(page: ft.Page) -> None:
 
         async def _startup() -> None:
             """Verifica todas las sesiones después de montar la interfaz."""
+            nonlocal sync_task, library_task
             await auth_manager.run_startup_check()
+            if not _shutdown_once[0]:
+                sync_task = asyncio.create_task(_check_follows())
             library_state = getattr(ui, "library_state", None)
             if not on_android:
                 from services import desktop_integration
                 desktop_integration.auto_sync_if_installed()
-            if library_state is not None and library_state.selected_platform:
-                await library_state.sync_source(library_state.selected_platform)
+            if library_state is not None and not _shutdown_once[0]:
+                library_task = asyncio.create_task(_load_library(library_state))
             state.notify()
             asyncio.create_task(run_startup_update_check(page))
             if not on_android:
@@ -439,7 +506,7 @@ async def main(page: ft.Page) -> None:
             auto_close = float(os.environ.get("MELOMANIAC_AUTO_CLOSE_S") or 0)
             if auto_close > 0:
                 await asyncio.sleep(auto_close)
-                _on_close(None)
+                await _on_close(None)
 
         asyncio.create_task(_startup())
 
@@ -476,6 +543,13 @@ async def main(page: ft.Page) -> None:
                 shutdown_event.set()
                 return
             _shutdown_once[0] = True
+            pending = [task for task in (sync_task, library_task) if task is not None]
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+            if hasattr(getattr(app_inst, "library_state", None), "cancel_pending"):
+                await app_inst.library_state.cancel_pending()
+            await asyncio.to_thread(state_inst.insights.recorder.close)
             if background_jobs is not None:
                 await background_jobs.close()
             
@@ -600,6 +674,50 @@ async def main(page: ft.Page) -> None:
                 _t = _threading.Thread(target=_force_exit, daemon=True, name="force-exit")
                 _t.start()
 
+        closing_to_tray = False
+
+        async def _close_desktop() -> None:
+            nonlocal closing_to_tray
+            if _shutdown_once[0] or closing_to_tray:
+                return
+            if mobile_size is not None or not settings_store.get_close_to_tray():
+                await _on_close(None)
+                return
+            from services import desktop_tray
+            from ui.components.widgets import notify
+
+            closing_to_tray = True
+            process = None
+            try:
+                process = await desktop_tray.launch(config_dir)
+                page.window.visible = False
+                page.update()
+                action = await desktop_tray.wait_for_handoff(process, state)
+                if action in ("open", "downloads"):
+                    page.window.visible = True
+                    page.window.minimized = False
+                    if action == "downloads":
+                        ui._select_module(2)
+                    page.update()
+                    return
+                if action == "detach":
+                    # Evitar que la bandeja y la ventana disparen el mismo vencimiento.
+                    if sync_task is not None:
+                        sync_task.cancel()
+                        await asyncio.gather(sync_task, return_exceptions=True)
+                    process.stdin.write(b"detach\n")
+                    await process.stdin.drain()
+                await _on_close(None)
+            except Exception as exc:
+                state.log(f"[WARN] tray ({type(exc).__name__})")
+                page.window.visible = True
+                page.update()
+                notify(page, t("config.tray.unavailable"), kind="warn")
+            finally:
+                closing_to_tray = False
+                if process is not None:
+                    process.stdin.close()
+
         async def _on_close(_) -> None:
             """
             Callback ejecutado al cerrar la ventana.
@@ -612,6 +730,9 @@ async def main(page: ft.Page) -> None:
         def _on_window_state(e) -> None:
             ev_type = getattr(e, "type", None) or getattr(e, "data", None)
             ev_name = str(getattr(ev_type, "value", ev_type) or "").lower()
+            if ev_name == "close":
+                page.run_task(_close_desktop)
+                return
             tb = getattr(ui, "_title_bar", None)
             if tb is not None and ev_name in ("maximize", "unmaximize", "restore"):
                 tb.sync_maximized(ev_name == "maximize")
@@ -634,6 +755,7 @@ async def main(page: ft.Page) -> None:
                 ft.AppLifecycleState.HIDE,
                 ft.AppLifecycleState.INACTIVE,
             ):
+                state.insights.recorder.checkpoint()
                 if hasattr(ui, "set_ui_suspended"):
                     ui.set_ui_suspended(True)
             elif event.state in (ft.AppLifecycleState.RESUME, ft.AppLifecycleState.SHOW):
@@ -646,10 +768,14 @@ async def main(page: ft.Page) -> None:
         if on_android:
             page.on_app_lifecycle_state_change = _on_lifecycle
         else:
+            page.window.prevent_close = True
             page.window.on_event = _on_window_state
             tb = getattr(ui, "_title_bar", None)
             if tb is not None:
-                tb._on_close_cb = lambda: page.run_task(_on_close, None)
+                tb._on_close_cb = lambda: page.run_task(_close_desktop)
+            if "--show-downloads" in sys.argv[1:]:
+                ui._select_module(2)
+            page.update()
         page.on_close = _on_close
         await shutdown_event.wait()
 
@@ -692,6 +818,12 @@ if __name__ == "__main__":
                 os.environ["LD_LIBRARY_PATH"] = os.pathsep.join(entries)
             else:
                 os.environ.pop("LD_LIBRARY_PATH", None)
+    if not _is_android_startup() and _MOBILE_PREVIEW_SIZE is None:
+        from services.authentication import CONFIG_DIR
+        from services.tray_runtime import stop_running_tray
+
+        if not stop_running_tray(CONFIG_DIR, downloads="--show-downloads" in sys.argv[1:]):
+            raise SystemExit(0)
     try:
         ft.run(main)
     except (KeyboardInterrupt, asyncio.CancelledError):

@@ -8,6 +8,7 @@ eliminación, reordenamiento e historial de reproducción.
 from __future__ import annotations
 
 import asyncio
+import os
 import random
 import subprocess
 import sys
@@ -322,6 +323,15 @@ class TestPlayerBarEnsureAudio(unittest.TestCase):
         from unittest.mock import patch
         from services import settings_store
 
+        # Las páginas simuladas no deben publicar controles en el escritorio real.
+        env_patch = patch.dict(os.environ, {"MELOMANIAC_AUDIO_BACKEND": "flet"})
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
+        if sys.platform == "win32":
+            native = patch("services.windows_media_session.WindowsMediaSession", return_value=None)
+            native.start()
+            self.addCleanup(native.stop)
+
         self._tmp = tempfile.TemporaryDirectory()
         self._settings_path = Path(self._tmp.name) / "settings.json"
         settings_store._CACHE = None
@@ -452,7 +462,6 @@ class TestPlayerBarEnsureAudio(unittest.TestCase):
     def test_play_stream_and_resume_on_open_persistence(self) -> None:
         import tempfile
         from types import SimpleNamespace
-        from unittest.mock import patch
         from core.playback import build_stream_playable_track
         from services import settings_store
         from ui.player.player_bar import PlayerBar
@@ -562,7 +571,6 @@ class TestPlayerBarEnsureAudio(unittest.TestCase):
         self.assertFalse(captured["download"])
         self.assertIsNone(captured["cookiejar"])
         self.assertEqual(captured["opts"]["format"], YTDLP_STREAM_FORMAT_SELECTOR)
-        from core.config import YTDLP_STREAM_PLAYER_CLIENTS
 
         self.assertEqual(
             captured["opts"]["extractor_args"]["youtube"]["player_client"],
@@ -702,6 +710,12 @@ class TestPlayerBarLifecycleAndEdgeCases(unittest.IsolatedAsyncioTestCase):
         from unittest.mock import patch
         from services import settings_store
 
+        # Las páginas simuladas no deben publicar controles en el escritorio real.
+        if sys.platform == "win32":
+            native = patch("services.windows_media_session.WindowsMediaSession", return_value=None)
+            native.start()
+            self.addCleanup(native.stop)
+
         self._tmp = tempfile.TemporaryDirectory()
         self._settings_path = Path(self._tmp.name) / "settings.json"
         settings_store._CACHE = None
@@ -840,6 +854,39 @@ class TestPlayerBarLifecycleAndEdgeCases(unittest.IsolatedAsyncioTestCase):
             second.path, position_ms=0, title=second.track.name, artist=second.track.artist,
             album=second.track.album, artwork_url=second.track.img_url,
         )
+
+    def test_autoplay_toggle_reactivates_a_suppressed_context(self):
+        from unittest.mock import patch
+
+        bar, _ = self._make_bar()
+        item, = self._make_files(1)
+        bar.autoplay = True
+        bar.queue.repeat = RepeatMode.OFF
+        with patch.object(bar, "_load_and_play_current"), patch.object(bar, "_prepare_autoplay"), \
+                patch.object(bar, "_sync_ui"), patch("ui.player.player_bar.settings_store.set_autoplay") as save:
+            bar.play_tracks([item.track], autoplay=False)
+            self.assertFalse(bar._effective_autoplay())
+            bar.toggle_autoplay()
+            self.assertTrue(bar._effective_autoplay())
+            self.assertTrue(bar.autoplay)
+            save.assert_called_once_with(True)
+            bar.toggle_autoplay()
+            self.assertFalse(bar._effective_autoplay())
+            self.assertFalse(bar.autoplay)
+
+    def test_flow_station_suppresses_radio_only_for_its_queue(self):
+        from unittest.mock import patch
+
+        bar, _ = self._make_bar()
+        item, = self._make_files(1)
+        bar.autoplay = True
+        bar.queue.repeat = RepeatMode.OFF
+        with patch.object(bar, "_load_and_play_current"):
+            bar.play_tracks([item.track], autoplay=False)
+            self.assertFalse(bar._can_autoplay())
+            self.assertTrue(bar.autoplay)
+            bar.play_tracks([item.track])
+            self.assertTrue(bar._can_autoplay())
 
     def test_autoplay_preserves_collection_and_respects_repeat(self) -> None:
         from types import SimpleNamespace
@@ -1511,7 +1558,7 @@ class TestPlayerBarLifecycleAndEdgeCases(unittest.IsolatedAsyncioTestCase):
             view._download_single_track.assert_called_once_with(platform_tr, action_btn)
 
     def test_stream_strategies_prioritize_android_and_verify_plain_get(self) -> None:
-        from unittest.mock import MagicMock, patch
+        from unittest.mock import patch
         from core.config import YOUTUBE_PLAYER_CLIENT, YTDLP_STREAM_PLAYER_CLIENTS
         from engine.download_search import _stream_strategies, _verify_stream_url
 

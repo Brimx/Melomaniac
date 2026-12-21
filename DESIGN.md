@@ -64,12 +64,12 @@ Product decisions should keep long lists and compact windows legible. Cover art 
 
 | Code token | Hex | Usage |
 |---|---|---|
-| `BG_DEEP` | `#000000` | Main background |
-| `BG_PANEL` | `#080808` | Deep panels |
-| `BG_INSET` | `#050608` | Inset surfaces |
-| `BG_SURFACE` | `#111118` | Raised surfaces and skeletons |
+| `BG_DEEP` | `#000000` | Unified main background (desktop and mobile) |
+| `BG_PANEL` | `#080808` | Deep panels and editorial cards |
+| `BG_INSET` | `#050608` | Inset surfaces and progress banners |
+| `BG_SURFACE` | `#111118` | Raised surfaces, sheets, and skeletons |
 | `BG_INPUT` | `#16161F` | Input fields |
-| `BG_LIST` | `#161622` | List rows |
+| `BG_LIST` | `#161622` | Secondary list surfaces (track rows stay transparent over the global canvas) |
 | `BG_HOVER` | `#1E1E28` | Hovered rows |
 | `SIDEBAR_BG` | `#0E0E15` | Side rail |
 | `CHIP_BG` | `#1A1A22` | Chips and labels |
@@ -121,14 +121,21 @@ Uniform-height lists use `item_extent=ITEM_H` and a bounded scroll cache. The ra
 
 The standard radii are `RADIUS_NONE` (0 px), `RADIUS_SHARP` (3 px), `RADIUS_SM` (6 px), and `RADIUS_PILL` (999 px, only for discs and circular indicators). Do not document 10 px or 14 px radii as global rules.
 
-Paper relief uses centralized offsets and shadows (`PAPER_LIFT`, `PAPER_LIFT_SM`, `PAPER_CANTO_PX`, `SHADOW_INK*`). Tone, space, and dividers separate dark rows and panels. Reserve shadows for elements that represent raised paper.
+- **Paper relief:** centralized offsets, hard ink shadows, and bottom edges (`PAPER_LIFT`, `PAPER_LIFT_SM`, `PAPER_CANTO_PX`, `SHADOW_INK`, `SHADOW_INK_2`) applied via `apply_paper_relief`, `paper_shadow`, and `paper_border` on raised cards, floating menus, configuration cards, and sync/Flow panels.
+- **Atmosphere & global texture (Tier A, 0 `saveLayer`):** desktop and mobile share `BG_DEEP` with a subtle linear ambient wash, wide low-opacity radial glows (`radius ≈ 2.0`), and the Seigaiha pattern active by default with three user-selectable intensities (`subtle` 0.18, `normal` 0.34, `vivid` 0.52).
+- **Soft chrome hairlines:** `fade_hairline()` replaces hard 1 px chrome borders on the title bar, player bar, mini-player, and mobile header with a horizontal gradient fading to transparent through `BORDER_CONTROL` and `ACCENT_HALO`.
+- **List dividers:** uniform `ListView` rows stay transparent so the global atmosphere shows through, separated by a single-sided `ROW_DIVIDER_W` (1.5 px) `BORDER_ROW` bottom border to avoid subpixel Skia aliasing on scroll.
 
 ## Components and states
 
-- **Primary action:** blue `ACCENT` with `ON_ACCENT` text; hover and press have dedicated tokens.
+- **Primary action:** blue `ACCENT` with `ON_ACCENT` text; native `ButtonStyle` elevation, border, and hover/press tokens (no Python `on_hover` scale loops).
 - **Secondary action:** a subtle surface and secondary text, with a control border where needed.
+- **Platform selectors:** `platform_select()` renders platform icons with paper relief for provider pickers instead of plain text dropdowns.
+- **Progress & sliders:** progress bars use a horizontal `ACCENT_DIM → ACCENT → ACCENT_HOVER` gradient; `NeoVolumeFader` supports configurable track/knob dimensions for prominent controls like Flow's mix slider.
 - **Input:** `BG_INPUT`, primary text, and a visible focus outline.
-- **Row:** `BG_LIST`, `ITEM_H` height, and a `BORDER_ROW` divider. Selection and hover have a visible cue besides color.
+- **Row:** transparent over `BG_DEEP`, `ITEM_H` height, and a `ROW_DIVIDER_W` `BORDER_ROW` divider. Selection uses a left `SELECTION_BAR_W` accent bar (`selection_border`) and hover has a visible cue besides color.
+- **Context menus:** anchored popover with paper relief on desktop; bottom sheet (`sheet_drag_handle`, 44 px touch rows, dimmed backdrop, `SafeArea`) on compact/mobile viewports.
+- **Editorial width:** wide desktop views (Flow, Sync) center content inside a bounded editorial column (`~1040 px`) to prevent dead horizontal space.
 - **Paper and obi:** `PAPER_BG` with dark text, a fine border or edge, and a paper shadow as appropriate.
 - **Seal:** `HANKO` is reserved for branding accents.
 - **Keyboard focus:** a blue ring with `FOCUS_RING_WIDTH=2` and `FOCUS_RING_OFFSET=2`.
@@ -154,7 +161,7 @@ Durations live in `tokens.py` and are reused by purpose. Components define the e
 | `MOTION_SHIMMER_MS` | 1500 ms | Shimmer |
 | `MOTION_AMBIENT_MS` | 24000 ms | Ambient drift in Now Playing |
 
-The player-bar gradient takes its colors from the cover. Its CAVA-style bars display the spectrum when a local track can be analyzed and fall back to an animation when spectrum data is unavailable. Seigaiha belongs to the global background. Animations respect reduced motion. Use tokens instead of ad hoc numeric durations in `ui/`; add a token with its rationale only for a new, reusable purpose.
+The player-bar gradient takes its colors from the cover. Its CAVA-style bars display the spectrum when a local track can be analyzed and fall back to an animation when spectrum data is unavailable. In Now Playing, an optional pre-blurred cover backdrop (`48×48` Pillow Gaussian blur, `scene_blur_bg`) rotates slowly on the GPU without `BackdropFilter`/`saveLayer`. Seigaiha belongs to the global background. Animations respect reduced motion. Use tokens instead of ad hoc numeric durations in `ui/`; add a token with its rationale only for a new, reusable purpose.
 
 ## Implementation criteria
 

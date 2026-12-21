@@ -21,15 +21,13 @@ import flet as ft
 from core.i18n import t
 from core.models import Track
 from core.transfer import (
-    KIND_DEFAULT_REASON,
-    KIND_LABELS,
     TransferIssue,
     TransferReport,
     append_resolution_log,
     format_elapsed,
-    playlist_url,
     report_to_text,
 )
+from engine.normalizer import playlist_url
 from services.authentication import TRANSFER_HISTORY_JSONL, TRANSFER_REPORTS_DIR
 from ui.components.widgets import (
     show_dialog,
@@ -48,10 +46,6 @@ from ui.components.widgets import (
 from ui.dialogs.recovery_panel import (
     AlternativeSearchPanel,
     RecoveryCandidate,
-    build_original_track_card,
-    compute_match_score,
-    default_search_query,
-    track_from_entry,
 )
 from ui.theme.fonts import (
     FONT_HEADLINE,
@@ -64,12 +58,10 @@ from ui.theme.icons import PIcons, app_icon, app_icon_button
 from ui.theme.tokens import (
     ACCENT,
     BG_INSET,
-    BG_PANEL,
     BG_SURFACE,
     BORDER_LIGHT,
     BORDER_CONTROL,
     BORDER_ROW,
-    ERROR_COL,
     FS_META,
     MOBILE_DIALOG_MARGIN,
     RADIUS_SHARP,
@@ -452,7 +444,7 @@ class TransferReportDialog:
                 search,
             ], spacing=SPACE_2, vertical_alignment=ft.CrossAxisAlignment.CENTER),
             padding=ft.Padding.symmetric(horizontal=6, vertical=4),
-            border=ft.Border.only(bottom=ft.BorderSide(0.4, BORDER_ROW)),
+            border=ft.Border.only(bottom=ft.BorderSide(1, BORDER_ROW)),
         )
 
     # ── Inserción ──────────────────────────────────────────────────

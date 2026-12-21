@@ -453,7 +453,17 @@ class ActionsController:
         await ui._open_transfer_dialog(has_divisions=has_divisions)
 
     async def _open_add_to_playlist_dialog(self, tracks: list[Track] | None = None) -> None:
-        """Abre el diálogo de exportación directamente en modo «Añadir a playlist»."""
+        """Abre el diálogo unificado «Añadir a playlist…» (o Exportar si no hay pistas puntuales)."""
+        if tracks:
+            from ui.dialogs.add_to_playlist_dialog import show_add_to_playlist_dialog
+
+            show_add_to_playlist_dialog(
+                self._ui.page,
+                list(tracks),
+                app_state=self._ui.state,
+                library_state=getattr(self._ui, "library_state", None),
+            )
+            return
         await self._ui._open_export_dialog(initial_mode="playlist", custom_tracks=tracks)
 
     async def _open_export_dialog(

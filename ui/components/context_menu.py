@@ -8,13 +8,19 @@ from typing import Any, Callable, Sequence
 import flet as ft
 
 from core.i18n import t
-from ui.components.widgets import _as_icon, control_page, safe_update
+from ui.components.widgets import (
+    control_page,
+    paper_border,
+    paper_shadow,
+    popover_shadow,
+    safe_update,
+)
 from ui.theme.fonts import FONT_HEADLINE, FONT_TEXT
 from ui.theme.icons import PIcons, app_icon
 from ui.theme.tokens import (
-    BG_DEEP,
     BG_HOVER,
     BG_SURFACE,
+    BORDER_CONTROL,
     BORDER_LIGHT,
     BORDER_ROW,
     DECOR_LINE,
@@ -22,6 +28,7 @@ from ui.theme.tokens import (
     FS_META,
     MOTION_HOVER_MS,
     OVERLAY_14,
+    PAPER_LIFT_SM,
     RADIUS_SHARP,
     RADIUS_SM,
     SPACE_0,
@@ -42,6 +49,14 @@ class ContextMenuAction:
     danger: bool = False
     visible: bool = True
     divider_before: bool = False
+    heading_before: str | None = None
+
+
+def _menu_heading(label: str) -> ft.Text:
+    return ft.Text(
+        label, size=FS_META, color=TEXT_MUTED, font_family=FONT_HEADLINE,
+        max_lines=1, overflow=ft.TextOverflow.ELLIPSIS,
+    )
 
 
 def _resolve_actions(
@@ -90,6 +105,11 @@ def build_popup_menu_items(
                     disabled=True,
                 )
             )
+        if action.heading_before:
+            items.append(ft.PopupMenuItem(
+                content=_menu_heading(action.heading_before),
+                disabled=True,
+            ))
         color = _menu_action_color(action)
         row_controls: list[ft.Control] = []
         ico = _menu_action_icon(action, color)
@@ -292,28 +312,40 @@ def show_context_menu(
                     except Exception:
                         pass
 
+    from ui.mobile import is_compact
+
+    compact_sheet = page is not None and is_compact(page)
+
     card_controls: list[ft.Control] = []
+    if compact_sheet:
+        from ui.components.widgets import sheet_drag_handle
+        card_controls.append(sheet_drag_handle(on_dismiss=_dismiss))
     if title:
         card_controls.append(
             ft.Container(
-                padding=ft.Padding.symmetric(horizontal=12, vertical=6),
-                content=ft.Text(
-                    title,
-                    size=FS_META,
-                    color=TEXT_MUTED,
-                    font_family=FONT_HEADLINE,
-                    max_lines=1,
-                    overflow=ft.TextOverflow.ELLIPSIS,
-                ),
+                padding=ft.Padding.symmetric(horizontal=16 if compact_sheet else 12, vertical=8 if compact_sheet else 6),
+                content=_menu_heading(title),
             )
         )
         card_controls.append(ft.Divider(height=1, color=BORDER_ROW))
 
-    divider_count = 0
+    item_height = 44 if compact_sheet else 34
+    heading_height = 30 if compact_sheet else 28
+    est_h = (heading_height if title else 0) + (28 if compact_sheet else 14)
+    has_action_item = False
     for action in visible_actions:
-        if action.divider_before and len(card_controls) > (2 if title else 0):
+        if action.divider_before and has_action_item:
             card_controls.append(ft.Divider(height=1, color=BORDER_ROW))
-            divider_count += 1
+            est_h += 1
+        if action.heading_before:
+            card_controls.append(ft.Container(
+                height=heading_height,
+                padding=ft.Padding.symmetric(horizontal=SPACE_2),
+                alignment=ft.Alignment.CENTER_LEFT,
+                content=_menu_heading(action.heading_before),
+            ))
+            est_h += heading_height
+        est_h += item_height
         color = _menu_action_color(action)
         row_controls: list[ft.Control] = []
         ico = _menu_action_icon(action, color)
@@ -332,11 +364,12 @@ def show_context_menu(
         )
 
         item_ctrl = ft.Container(
-            height=34,
-            margin=ft.Margin.symmetric(horizontal=4),
-            padding=ft.Padding.symmetric(horizontal=10, vertical=6),
+            height=item_height,
+            margin=ft.Margin.symmetric(horizontal=8 if compact_sheet else 4),
+            padding=ft.Padding.symmetric(horizontal=12 if compact_sheet else 10, vertical=8 if compact_sheet else 6),
             border_radius=RADIUS_SM,
             bgcolor=ft.Colors.TRANSPARENT,
+            ink=compact_sheet and not action.disabled,
             animate=ft.Animation(MOTION_HOVER_MS, ft.AnimationCurve.EASE_OUT),
             content=ft.Row(
                 controls=row_controls,
@@ -366,45 +399,78 @@ def show_context_menu(
             item_ctrl.on_hover = _make_hover(item_ctrl, False)
             item_ctrl.on_click = _make_click(action)
         card_controls.append(item_ctrl)
+        has_action_item = True
 
-    menu_card = ft.Container(
-        width=width,
-        bgcolor=BG_SURFACE,
-        border=ft.Border.all(0.8, BORDER_LIGHT),
-        border_radius=RADIUS_SHARP,
-        padding=ft.Padding.symmetric(vertical=6),
-        shadow=ft.BoxShadow(
-            blur_radius=18,
-            spread_radius=1,
-            color=ft.Colors.with_opacity(0.65, BG_DEEP),
-        ),
-        on_click=lambda _e: None,
-        content=ft.Column(controls=card_controls, spacing=SPACE_0, tight=True),
-    )
-
-    backdrop = ft.GestureDetector(
-        on_tap=_dismiss,
-        on_secondary_tap_down=_dismiss,
-        content=ft.Container(expand=True, bgcolor=ft.Colors.TRANSPARENT),
-    )
-
-    if x is not None and y is not None:
-        page_w = float(getattr(page, "width", None) or 1200)
-        page_h = float(getattr(page, "height", None) or 650)
-        est_h = (28 if title else 0) + len(visible_actions) * 34 + divider_count * 1 + 14
-        left = max(8.0, min(float(x), max(8.0, page_w - width - 8.0)))
-        top = max(8.0, min(float(y), max(8.0, page_h - est_h - 8.0)))
-        positioned: ft.Control = ft.Container(content=menu_card, left=left, top=top)
-    else:
+    if compact_sheet:
+        page_h = float(getattr(page, "height", None) or 760)
+        max_sheet_h = max(240.0, page_h * 0.65)
+        use_scroll = est_h > max_sheet_h
+        list_col = ft.Column(
+            controls=card_controls,
+            spacing=SPACE_0,
+            tight=not use_scroll,
+            scroll=ft.ScrollMode.AUTO if use_scroll else None,
+            height=max_sheet_h if use_scroll else None,
+        )
+        menu_card = ft.Container(
+            bgcolor=BG_SURFACE,
+            border=ft.Border.only(top=ft.BorderSide(1, BORDER_CONTROL)),
+            border_radius=ft.BorderRadius.only(
+                top_left=RADIUS_SM,
+                top_right=RADIUS_SM,
+                bottom_left=0,
+                bottom_right=0,
+            ),
+            padding=ft.Padding.only(top=4, bottom=14),
+            shadow=[popover_shadow()],
+            on_click=lambda _e: None,
+            content=list_col,
+        )
+        backdrop = ft.GestureDetector(
+            on_tap=_dismiss,
+            on_secondary_tap_down=_dismiss,
+            content=ft.Container(expand=True, bgcolor=ft.Colors.with_opacity(0.55, ft.Colors.BLACK)),
+        )
         positioned = ft.Container(
-            content=menu_card,
+            content=ft.SafeArea(avoid_intrusions_top=False, content=menu_card),
             left=0,
             right=0,
-            top=0,
             bottom=0,
-            alignment=ft.Alignment.CENTER,
-            on_click=_dismiss,
         )
+    else:
+        menu_card = ft.Container(
+            width=width,
+            bgcolor=BG_SURFACE,
+            border=paper_border(BORDER_CONTROL, canto_color=BORDER_LIGHT),
+            border_radius=RADIUS_SHARP,
+            padding=ft.Padding.symmetric(vertical=6),
+            shadow=[popover_shadow(), *paper_shadow(layers=1, lift=PAPER_LIFT_SM)],
+            on_click=lambda _e: None,
+            content=ft.Column(controls=card_controls, spacing=SPACE_0, tight=True),
+        )
+
+        backdrop = ft.GestureDetector(
+            on_tap=_dismiss,
+            on_secondary_tap_down=_dismiss,
+            content=ft.Container(expand=True, bgcolor=ft.Colors.TRANSPARENT),
+        )
+
+        if x is not None and y is not None:
+            page_w = float(getattr(page, "width", None) or 1200)
+            page_h = float(getattr(page, "height", None) or 650)
+            left = max(8.0, min(float(x), max(8.0, page_w - width - 8.0)))
+            top = max(8.0, min(float(y), max(8.0, page_h - est_h - 8.0)))
+            positioned = ft.Container(content=menu_card, left=left, top=top)
+        else:
+            positioned = ft.Container(
+                content=menu_card,
+                left=0,
+                right=0,
+                top=0,
+                bottom=0,
+                alignment=ft.Alignment.CENTER,
+                on_click=_dismiss,
+            )
 
     overlay_ctrl = ft.Stack(controls=[backdrop, positioned], expand=True)
     overlay_ctrl.dismiss = _dismiss  # type: ignore[attr-defined]

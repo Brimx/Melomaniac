@@ -21,9 +21,11 @@ import flet as ft
 
 from core.config import APP_VERSION, PLATFORM_ORDER, REPO_URL
 from core.i18n import t, tn
-from services import browser_session, desktop_integration, settings_store, update_checker, update_flow
+from services import browser_session, desktop_integration, settings_store, update_flow
 from services.authentication import (
+    CONFIG_DIR,
     PreFlightResult,
+    RELEASES_CACHE_JSON,
     SEARCH_CACHE_JSON,
     TRANSFER_HISTORY_JSONL,
     preflight_result,
@@ -50,11 +52,9 @@ from ui.theme.icons import PIcons, app_icon, app_icon_button
 from ui.theme.tokens import (
     ACCENT,
     ACCENT_HALO,
-    BG_HOVER,
     BG_INSET,
     BG_LIST,
     BG_PANEL,
-    BG_SURFACE,
     BORDER_CONTROL,
     BORDER_MUTED,
     BORDER_ROW,
@@ -212,7 +212,9 @@ class ConfigView(ft.Container):
         self._selected_theme_id: str = settings_store.get_theme()
         self._theme_apply_note: ft.Text | None = None
         self._language_seg: Any = None
+        self._texture_intensity_seg: Any = None
         self._search_cache_text: ft.Text | None = None
+        self._releases_cache_text: ft.Text | None = None
         self._local_index_text: ft.Text | None = None
         self._history_text: ft.Text | None = None
         self._rebuild_index_btn: ft.Control | None = None
@@ -719,6 +721,8 @@ class ConfigView(ft.Container):
             self._data_stats = stats
             if self._search_cache_text is not None:
                 self._search_cache_text.value = stats["search_cache"]
+            if self._releases_cache_text is not None:
+                self._releases_cache_text.value = stats.get("releases_cache", "")
             if self._local_index_text is not None:
                 self._local_index_text.value = stats["local_index"]
             if self._history_text is not None:
@@ -859,7 +863,28 @@ class ConfigView(ft.Container):
             except OSError:
                 hist_txt = t("config.data.history.unreadable")
 
-        return {"search_cache": search_txt, "local_index": idx_txt, "history": hist_txt}
+        releases_txt = t("config.data.releases_cache.empty")
+        release_files = [p for p in ConfigView._releases_cache_paths() if p.is_file()]
+        if release_files:
+            try:
+                sz = sum(p.stat().st_size for p in release_files)
+                releases_txt = _fmt_bytes(sz)
+            except OSError:
+                releases_txt = t("config.data.file_unreadable")
+
+        return {
+            "search_cache": search_txt,
+            "releases_cache": releases_txt,
+            "local_index": idx_txt,
+            "history": hist_txt,
+        }
+
+    @staticmethod
+    def _releases_cache_paths() -> tuple[Path, ...]:
+        legacy = CONFIG_DIR / "releases_cache.json"
+        if legacy != RELEASES_CACHE_JSON:
+            return (RELEASES_CACHE_JSON, legacy)
+        return (RELEASES_CACHE_JSON,)
 
     # ── Conexiones helpers & handlers ──────────────────────────────────
 
@@ -1098,8 +1123,34 @@ class ConfigView(ft.Container):
 
     def _on_texture_change(self, e) -> None:
         if e.control.selected:
-            settings_store.set_bg_texture(next(iter(e.control.selected)))
+            val = next(iter(e.control.selected))
+            settings_store.set_bg_texture(val)
+            if self._texture_intensity_seg is not None:
+                self._texture_intensity_seg.disabled = val != "sei"
+                safe_update(self._texture_intensity_seg)
             self._changed()
+
+    def _on_texture_intensity_change(self, e) -> None:
+        if getattr(e.control, "disabled", False) or settings_store.get_bg_texture() != "sei":
+            return
+        if e.control.selected:
+            settings_store.set_bg_texture_intensity(next(iter(e.control.selected)))
+            self._changed()
+
+    def _on_scene_blur_change(self, e=None) -> None:
+        val = bool(getattr(e.control, "value", True)) if e is not None else True
+        settings_store.set_scene_blur_bg(val)
+        self._changed()
+
+    def _on_flow_mix_change(self, e) -> None:
+        if e.control.selected:
+            settings_store.set_flow_mix(next(iter(e.control.selected)))
+            self._changed()
+
+    def _on_home_releases_change(self, e=None) -> None:
+        val = bool(getattr(e.control, "value", True)) if e is not None else True
+        settings_store.set_home_show_releases(val)
+        self._changed()
 
     def _on_explicit_badge_change(self, e) -> None:
         raw = getattr(e.control, "value", None)
@@ -1140,39 +1191,6 @@ class ConfigView(ft.Container):
                 ind_box.border = ft.Border.all(1.2, ACCENT if sel else BORDER_CONTROL)
                 ind_dot.bgcolor = ACCENT if sel else ft.Colors.TRANSPARENT
         safe_update(self._theme_grid)
-
-    def _on_profile_nick_change(self, e=None) -> None:
-        raw = str(getattr(getattr(e, "control", None), "value", "") or "").strip()
-        settings_store.set_profile_nick(raw)
-        self._rebuild_active_section()
-        safe_update(self)
-        self._changed()
-
-    async def _on_pick_profile_avatar(self, e=None) -> None:
-        try:
-            files = await self._picker.pick_files(
-                allow_multiple=False,
-                allowed_extensions=["png", "jpg", "jpeg", "webp"],
-            )
-        except Exception as exc:  # noqa: BLE001
-            notify(self._page_ref, f"No se pudo seleccionar imagen: {exc}", kind="error")
-            return
-        if not files:
-            return
-        src = getattr(files[0], "path", None) or ""
-        if src:
-            saved = settings_store.save_profile_avatar_from_file(src)
-            if saved:
-                notify(self._page_ref, t("config.profile.avatar_updated"), kind="success")
-                self._rebuild_active_section()
-                safe_update(self)
-                self._changed()
-
-    def _on_clear_profile_avatar(self, e=None) -> None:
-        settings_store.clear_profile_avatar()
-        self._rebuild_active_section()
-        safe_update(self)
-        self._changed()
 
     def _on_apply_theme(self, e=None) -> None:
         from ui.theme.tokens import reload_theme_live
@@ -1513,6 +1531,37 @@ class ConfigView(ft.Container):
             else t("config.data.clear_search.notify_already_empty"),
         )
 
+    async def _on_clear_releases_cache(self, e=None) -> None:
+        confirmed = await self._ask_confirm(
+            t("config.data.clear_releases.title"),
+            t("config.data.clear_releases.message"),
+            confirm_label=t("config.data.clear_releases.confirm"),
+        )
+        if not confirmed:
+            return
+
+        paths = self._releases_cache_paths()
+
+        def _unlink() -> bool:
+            removed_any = False
+            for path in paths:
+                try:
+                    if path.is_file():
+                        path.unlink()
+                        removed_any = True
+                except OSError:
+                    pass
+            return removed_any
+
+        removed = await asyncio.to_thread(_unlink)
+        self._schedule_probe()
+        notify(
+            self._page_ref,
+            t("config.data.clear_releases.notify_cleared")
+            if removed
+            else t("config.data.clear_releases.notify_already_empty"),
+        )
+
     async def _on_rebuild_local_index(self, e=None) -> None:
         from services import local_index as svc_idx
 
@@ -1572,6 +1621,11 @@ class ConfigView(ft.Container):
     def _on_show_welcome(self, e=None) -> None:
         if self._on_welcome is not None:
             self._on_welcome()
+
+    def _on_show_whats_new(self, e=None) -> None:
+        from ui.dialogs.whats_new_dialog import open_whats_new_dialog
+
+        open_whats_new_dialog(self._page_ref, version=APP_VERSION)
 
     def _on_show_legal_notice(self, e=None) -> None:
         sections = [

@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import flet as ft
@@ -223,7 +224,10 @@ class ConfigViewTests(unittest.TestCase):
         view.select_section("apariencia", update=False)
         ap_controls = _walk_controls(view._body_col)
         switches = [c for c in ap_controls if isinstance(c, (ft.Switch, AppSwitch))]
-        self.assertEqual(len(switches), 0)
+        self.assertEqual(len(switches), 1)
+        self.assertEqual(switches[0]._on_change, view._on_scene_blur_change)
+        motion_card = view._body_col.controls[-1]
+        self.assertEqual([c for c in _walk_controls(motion_card) if isinstance(c, (ft.Switch, AppSwitch))], [])
         texts = [getattr(c, "value", "") for c in ap_controls if isinstance(c, ft.Text)]
         self.assertTrue(any("Ir a Accesibilidad" in str(t) for t in texts))
         # B9: sin tarjeta «Próximamente» ni motivos de deshabilitado en Apariencia.

@@ -399,8 +399,8 @@ class AppState:
                 # construye set de ids pertenecientes a chosen para O(1)
                 allowed_ids: set[str] = set()
                 for k in chosen:
-                    for t in self.segments[k]:
-                        allowed_ids.add(t.id)
+                    for track in self.segments[k]:
+                        allowed_ids.add(track.id)
                 # filtra tracks manteniendo orden actual de self.tracks
                 return [t for t in self.tracks if t.id in allowed_ids]
             # set vacío → Todos (fallback)
@@ -663,8 +663,8 @@ class AppState:
 
     def toggle_select_all(self) -> None:
         new_val = not self.select_all
-        for t in self.tracks:
-            t.selected = new_val
+        for track in self.tracks:
+            track.selected = new_val
         self.notify()
 
     def toggle_select_all_scope(self, scope: str = "visible") -> None:
@@ -672,21 +672,21 @@ class AppState:
         if scope in ("visible", "selected"):
             vis = self.visible_tracks()
             # determina si todos los visibles están seleccionados
-            all_vis_selected = all(t.selected for t in vis) if vis else False
+            all_vis_selected = all(track.selected for track in vis) if vis else False
             new_val = not all_vis_selected
-            vis_ids = {t.id for t in vis}
-            for t in self.tracks:
-                if t.id in vis_ids:
-                    t.selected = new_val
+            vis_ids = {track.id for track in vis}
+            for track in self.tracks:
+                if track.id in vis_ids:
+                    track.selected = new_val
         else:  # all
             self.toggle_select_all()
             return
         self.notify()
 
     def toggle_track(self, track_id: str) -> None:
-        for t in self.tracks:
-            if t.id == track_id:
-                t.selected = not t.selected
+        for track in self.tracks:
+            if track.id == track_id:
+                track.selected = not track.selected
                 break
         self.notify()
 
@@ -892,10 +892,10 @@ class AppState:
         if division not in self.segments:
             return 0
         by_id: dict[str, Track] = {}
-        for t in self.tracks:
-            by_id.setdefault(t.id, t)
-        for t in getattr(self, "source_tracks", []):
-            by_id.setdefault(t.id, t)
+        for track in self.tracks:
+            by_id.setdefault(track.id, track)
+        for track in getattr(self, "source_tracks", []):
+            by_id.setdefault(track.id, track)
 
         existing = {t.id for t in self.segments[division]}
         added = 0

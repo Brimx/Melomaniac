@@ -27,7 +27,6 @@ Fecha: 2026
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any, Callable, Sequence
 
@@ -48,11 +47,12 @@ from ui.theme.tokens import (
     BG_INPUT, BG_PANEL, WARN_BG, WARN_BORDER,
     ON_ACCENT, PAPER_BG, SHADOW_INK, SHADOW_INK_2,
     PAPER_LIFT, PAPER_LIFT_SM, PAPER_CANTO_PX,
-    FOCUS_RING_WIDTH, FOCUS_RING_OFFSET, SELECTION_BAR_W,
+    POPOVER_BLUR, POPOVER_SPREAD, POPOVER_OFFSET_Y, POPOVER_OPACITY,
+    SWIPE_MIN_VELOCITY, SWIPE_MIN_DISTANCE,
+    FOCUS_RING_WIDTH, FOCUS_RING_OFFSET, SELECTION_BAR_W, ROW_DIVIDER_W,
     FS_META, RADIUS_NONE, RADIUS_SHARP, RADIUS_SM, HANKO, SEAL_COLOR, BG_INSET,
     SPACE_0, SPACE_1, SPACE_2, SPACE_3, SPACE_5,
     MOTION_HOVER_MS, MOTION_PRESS_MS,
-    reload_theme_live,
 )
 
 FONT = FONT_TEXT
@@ -778,6 +778,11 @@ def dialog_action(
 
     color = {"primary": ACCENT, "muted": TEXT_MUTED, "danger": WARNING}.get(kind, ACCENT)
     is_glyph = bool(icon and len(icon) == 1 and ord(icon) >= 0xE000)
+    btn_style = ft.ButtonStyle(
+        color={ft.ControlState.DEFAULT: color},
+        shape=ft.RoundedRectangleBorder(radius=RADIUS_SHARP),
+        animation_duration=MOTION_PRESS_MS,
+    )
     if is_glyph:
         content = ft.Row(
             [app_icon(icon, size=16, color=color), ft.Text(text, color=color, font_family=FONT_HEADLINE)],
@@ -789,14 +794,14 @@ def dialog_action(
             content=content,
             on_click=on_click,
             height=ACTION_BTN_H,
-            style=ft.ButtonStyle(color={ft.ControlState.DEFAULT: color}),
+            style=btn_style,
         )
     return ft.TextButton(
         text,
         icon=icon,
         on_click=on_click,
         height=ACTION_BTN_H,
-        style=ft.ButtonStyle(color={ft.ControlState.DEFAULT: color}),
+        style=btn_style,
     )
 
 
@@ -1233,9 +1238,15 @@ def _primary_btn(
             # Relieve de papel: sombra dura de tinta que se hunde al pulsar.
             elevation={
                 ft.ControlState.DEFAULT: PAPER_LIFT,
-                ft.ControlState.HOVERED: PAPER_LIFT,
+                ft.ControlState.HOVERED: PAPER_LIFT + 2,
                 ft.ControlState.PRESSED: 0,
                 ft.ControlState.DISABLED: 0,
+            },
+            side={
+                ft.ControlState.DEFAULT: None,
+                ft.ControlState.HOVERED: ft.BorderSide(1, BORDER_LIGHT),
+                ft.ControlState.PRESSED: None,
+                ft.ControlState.DISABLED: None,
             },
             shadow_color=SHADOW_INK,
             shape=ft.RoundedRectangleBorder(radius=RADIUS_SHARP),
@@ -1309,13 +1320,27 @@ def _ghost_btn(text: str, icon: str | None, on_click, width=None, height=None, d
         on_click=on_click,
         disabled=disabled,
         style=ft.ButtonStyle(
+            bgcolor={
+                ft.ControlState.DEFAULT: BG_SURFACE,
+                ft.ControlState.HOVERED: BG_HOVER,
+                ft.ControlState.PRESSED: BG_INSET,
+                ft.ControlState.DISABLED: ft.Colors.TRANSPARENT,
+            },
             color={
                 ft.ControlState.DEFAULT: TEXT_MUTED,
                 ft.ControlState.HOVERED: TEXT_PRIMARY,
             },
+            elevation={
+                ft.ControlState.DEFAULT: PAPER_LIFT_SM,
+                ft.ControlState.HOVERED: PAPER_LIFT,
+                ft.ControlState.PRESSED: 0,
+                ft.ControlState.DISABLED: 0,
+            },
+            shadow_color=SHADOW_INK,
             side={
                 ft.ControlState.DEFAULT: ft.BorderSide(1, BORDER_CONTROL),
-                ft.ControlState.HOVERED: ft.BorderSide(0.8, ACCENT),
+                ft.ControlState.HOVERED: ft.BorderSide(1, ACCENT),
+                ft.ControlState.PRESSED: ft.BorderSide(1, ACCENT_DIM),
             },
             shape=ft.RoundedRectangleBorder(radius=RADIUS_SHARP),
             padding=ft.Padding.symmetric(horizontal=14, vertical=pad_v),
@@ -1463,8 +1488,8 @@ def wrap_swipe_down_dismiss(
     on_dismiss,
     *,
     on_tap=None,
-    threshold: float = 36.0,
-    velocity: float = 240.0,
+    threshold: float = SWIPE_MIN_DISTANCE,
+    velocity: float = SWIPE_MIN_VELOCITY,
 ) -> ft.GestureDetector:
     """Envuelve un tirador o cabecera de hoja para cerrar por swipe-down."""
     drag = {"dy": 0.0}
@@ -1671,6 +1696,16 @@ def open_in_preferred_browser(
 # ── Relieve de papel, selección, chips y foco ─────────────────────
 
 
+def popover_shadow() -> ft.BoxShadow:
+    """Sombra ambiental de menús superpuestos al lienzo."""
+    return ft.BoxShadow(
+        blur_radius=POPOVER_BLUR,
+        spread_radius=POPOVER_SPREAD,
+        color=ft.Colors.with_opacity(POPOVER_OPACITY, BG_DEEP),
+        offset=ft.Offset(0, POPOVER_OFFSET_Y),
+    )
+
+
 def paper_shadow(
     layers: int = 1,
     lift: float = PAPER_LIFT,
@@ -1751,13 +1786,18 @@ def selection_border(
     base_color: str | None = None,
     bar_color: str | None = None,
     bar_width: float = SELECTION_BAR_W,
-    bottom_width: float = 0.5,
+    bottom_width: float = ROW_DIVIDER_W,
 ) -> ft.Border:
     """Marca de selección de 2 px a la izquierda sin fondo tintado en filas."""
     resolved_base = BORDER_ROW if base_color is None else base_color
     resolved_bar = ACCENT if bar_color is None else bar_color
+    if not selected:
+        return ft.Border(
+            left=ft.BorderSide(bar_width, ft.Colors.TRANSPARENT),
+            bottom=ft.BorderSide(bottom_width, resolved_base),
+        )
     return ft.Border(
-        left=ft.BorderSide(bar_width, resolved_bar if selected else ft.Colors.TRANSPARENT),
+        left=ft.BorderSide(bar_width, resolved_bar),
         bottom=ft.BorderSide(bottom_width, resolved_base),
     )
 
@@ -2048,6 +2088,7 @@ class SegmentedToggle(ft.Container):
         expand: bool = False,
         text_size: int = 11,
         item_padding_h: int = SPACE_3,
+        disabled: bool = False,
     ) -> None:
         self._options = [(str(k), str(lbl)) for k, lbl in options]
         valid_keys = [k for k, _ in self._options]
@@ -2056,6 +2097,7 @@ class SegmentedToggle(ft.Container):
         self._text_size = text_size
         self._item_controls: dict[str, tuple[ft.Container, ft.Text]] = {}
         self._expand_items = bool(expand)
+        self._disabled_val = bool(disabled)
         eff_height = int(scaled_height(height) or height)
 
         row_controls: list[ft.Control] = []
@@ -2076,7 +2118,8 @@ class SegmentedToggle(ft.Container):
                 # Flet 1.1.2 envuelve en Expanded cualquier `expand` no nulo,
                 # incluso False; dentro de un Row(wrap=True) eso rompe Flutter.
                 expand=True if self._expand_items else None,
-                ink=True,
+                ink=not self._disabled_val,
+                disabled=self._disabled_val,
                 animate=ft.Animation(MOTION_HOVER_MS, ft.AnimationCurve.EASE_OUT),
                 on_click=lambda _e, k=key: self._select(k, emit=True),
             )
@@ -2099,8 +2142,20 @@ class SegmentedToggle(ft.Container):
             border_radius=RADIUS_SHARP,
             clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
             expand=True if expand else None,
+            disabled=self._disabled_val,
+            opacity=0.45 if self._disabled_val else 1.0,
         )
         self._base_height = height
+        self._apply_styles()
+
+    @property
+    def disabled(self) -> bool:
+        return bool(getattr(self, "_disabled_val", False))
+
+    @disabled.setter
+    def disabled(self, val: bool) -> None:
+        self._disabled_val = bool(val)
+        self.opacity = 0.45 if self._disabled_val else 1.0
         self._apply_styles()
 
     @property
@@ -2124,16 +2179,21 @@ class SegmentedToggle(ft.Container):
         self._select(str(picked), emit=False)
 
     def _apply_styles(self) -> None:
+        is_disabled = self.disabled
         for key, (seg, txt) in self._item_controls.items():
             active = key == self._value
             seg.bgcolor = ACCENT_HALO if active else ft.Colors.TRANSPARENT
             seg.border = ft.Border.only(
                 bottom=ft.BorderSide(2, ACCENT if active else ft.Colors.TRANSPARENT),
             )
+            seg.ink = not is_disabled
+            seg.disabled = is_disabled
             txt.color = TEXT_PRIMARY if active else TEXT_MUTED
             txt.font_family = FONT_HEADLINE_BOLD if active else FONT_HEADLINE
 
     def _select(self, key: str, *, emit: bool) -> None:
+        if emit and self.disabled:
+            return
         if key not in self._item_controls:
             return
         changed = key != self._value
@@ -2154,6 +2214,7 @@ def app_segmented_control(
     expand: bool = False,
     text_size: int = 11,
     item_padding_h: int = SPACE_3,
+    disabled: bool = False,
 ) -> SegmentedToggle:
     """Control segmentado canónico (``RADIUS_SHARP``, ``BG_INSET``, sin pills Material)."""
     return SegmentedToggle(
@@ -2164,6 +2225,7 @@ def app_segmented_control(
         expand=expand,
         text_size=text_size,
         item_padding_h=item_padding_h,
+        disabled=disabled,
     )
 
 
@@ -2176,6 +2238,7 @@ def app_segmented_toggle(
     expand: bool = False,
     text_size: int = 11,
     item_padding_h: int = SPACE_3,
+    disabled: bool = False,
 ) -> SegmentedToggle:
     """Alias compatible de ``app_segmented_control``."""
     return app_segmented_control(
@@ -2186,6 +2249,7 @@ def app_segmented_toggle(
         expand=expand,
         text_size=text_size,
         item_padding_h=item_padding_h,
+        disabled=disabled,
     )
 
 
@@ -2289,35 +2353,62 @@ def collapsible_drawer(
 
 def platform_select(
     options: Sequence[tuple[str, str, str]],
-    value: str,
+    value: str | None,
     on_change: Callable[[str], None],
     label: str | None = None,
+    expand: bool = False,
+    placeholder: str = "",
+    disabled: bool = False,
 ) -> ft.PopupMenuButton:
     """Selector de plataforma: ``options`` = [(clave, etiqueta, glifo PIcons)]; kicker + icono + caret."""
     if label is None:
         label = t("components.widgets.platform_label")
     by_key = {k: (l, g) for k, l, g in options}
-    cur_label, cur_glyph = by_key.get(value, next(iter(by_key.values()), ("", PIcons.INFO)))
+    if value in by_key:
+        cur_label, cur_glyph = by_key[value]
+        is_placeholder = False
+    elif placeholder:
+        cur_label, cur_glyph = placeholder, PIcons.LINK
+        is_placeholder = True
+    else:
+        cur_label, cur_glyph = next(iter(by_key.values()), ("", PIcons.INFO))
+        is_placeholder = False
+    icon_color = TEXT_MUTED if (disabled or is_placeholder) else ACCENT
+    text_color = TEXT_MUTED if (disabled or is_placeholder) else TEXT_PRIMARY
     face = ft.Container(
         content=ft.Row(
             [
-                app_icon(cur_glyph, size=16, color=ACCENT),
+                app_icon(cur_glyph, size=16, color=icon_color),
                 kicker(label),
-                ft.Text(cur_label, size=12, color=TEXT_PRIMARY, font_family=FONT_MEDIUM),
+                ft.Text(
+                    cur_label,
+                    size=12,
+                    color=text_color,
+                    font_family=FONT_MEDIUM,
+                    max_lines=1,
+                    overflow=ft.TextOverflow.ELLIPSIS,
+                    expand=expand,
+                ),
                 app_icon(PIcons.CARET_DOWN, size=14, color=TEXT_MUTED),
             ],
             spacing=SPACE_2,
-            tight=True,
+            tight=not expand,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
         padding=ft.Padding.symmetric(horizontal=10, vertical=6),
         bgcolor=BG_INSET,
-        border=ft.Border.all(1, BORDER_CONTROL),
+        border=(
+            paper_border(BORDER_MUTED, canto_color=BORDER_MUTED)
+            if disabled
+            else paper_border(BORDER_CONTROL, canto_color=BORDER_LIGHT)
+        ),
         border_radius=RADIUS_SHARP,
+        shadow=None if disabled else paper_shadow(layers=1, lift=PAPER_LIFT_SM),
     )
     return ft.PopupMenuButton(
         content=face,
         bgcolor=BG_PANEL,
+        disabled=disabled,
         items=[
             ft.PopupMenuItem(
                 content=ft.Row(
@@ -2413,6 +2504,30 @@ class AppSwitch(ft.Row):
         self.value = not self._value
         if self._on_change is not None:
             self._on_change(SimpleNamespace(control=self, page=control_page(self), data=self._value))
+
+
+def fade_hairline(
+    *,
+    center_color: str = BORDER_CONTROL,
+    halo_color: str = ACCENT_HALO,
+    height: int = 1,
+) -> ft.Container:
+    """Filete horizontal con degradado lineal suave (sin línea dura en bordes)."""
+    return ft.Container(
+        height=height,
+        gradient=ft.LinearGradient(
+            begin=ft.Alignment.CENTER_LEFT,
+            end=ft.Alignment.CENTER_RIGHT,
+            colors=[
+                ft.Colors.TRANSPARENT,
+                halo_color,
+                center_color,
+                halo_color,
+                ft.Colors.TRANSPARENT,
+            ],
+            stops=[0.0, 0.2, 0.5, 0.8, 1.0],
+        ),
+    )
 
 
 def app_switch(

@@ -21,9 +21,7 @@ from ui.theme.icons import PIcons, app_icon
 from ui.theme.tokens import (
     ACCENT,
     BG_HOVER,
-    BG_LIST,
     BG_SURFACE,
-    BORDER_ROW,
     DECOR_LINE,
     MOTION_HOVER_MS,
     OVERLAY_14,
@@ -65,7 +63,7 @@ def apply_row_visual_state(
 ) -> None:
     """Actualiza el fondo y borde izquierdo de una fila de detalle según selección."""
     del hovering
-    row.bgcolor = BG_HOVER if selected else BG_LIST
+    row.bgcolor = BG_HOVER if selected else ft.Colors.TRANSPARENT
     row.border = selection_border(selected)
 
 
@@ -362,7 +360,7 @@ def build_detail_track_row(
     is_selected = id(track) in view._selected_ids
     row = ft.Container(
         height=ITEM_H,
-        bgcolor=BG_HOVER if is_selected else BG_LIST,
+        bgcolor=BG_HOVER if is_selected else ft.Colors.TRANSPARENT,
         border=selection_border(is_selected),
         border_radius=RADIUS_NONE,
         padding=ft.Padding.symmetric(horizontal=8 if _compact_row else 12, vertical=8),

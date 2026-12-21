@@ -15,7 +15,7 @@ import re
 import time
 from dataclasses import dataclass
 from enum import Enum, auto
-from typing import Any, Callable, Iterable, Protocol, runtime_checkable
+from typing import Any, Iterable, Protocol, runtime_checkable
 from urllib.parse import parse_qs, urlparse
 
 from core.config import LOCAL_LIBRARY_LABEL

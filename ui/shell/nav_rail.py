@@ -18,7 +18,6 @@ from services import settings_store
 from ui.components.widgets import apply_region_focus, safe_update
 from ui.theme.fonts import (
     FONT_HEADLINE,
-    FONT_HEADLINE_BOLD,
     FONT_HEADLINE_MEDIUM,
     brand_family,
     mono_family,
@@ -27,9 +26,7 @@ from ui.theme.icons import FONT_PHOSPHOR, FONT_PHOSPHOR_FILL, PIcons, app_icon, 
 from ui.theme.tokens import (
     ACCENT,
     ACCENT_HALO,
-    BG_DEEP,
     BG_HOVER,
-    BORDER_LIGHT,
     BORDER_MUTED,
     DECOR_LINE,
     FOCUS_RING_WIDTH,
@@ -65,15 +62,37 @@ from ui.theme.tokens import (
 
 HOME_MODULE_IDX = 4
 SEARCH_MODULE_IDX = 5
+FLOW_MODULE_IDX = 6
+LISTENING_MODULE_IDX = 7
+STATISTICS_MODULE_IDX = 8
+SYNC_MODULE_IDX = 9
+ACTIVITY_MODULE_IDX = 10
+# Los atajos históricos conservan el destino aunque cambie el orden visual.
+MODULE_SHORTCUTS = (HOME_MODULE_IDX, SEARCH_MODULE_IDX, 0, 1, 2, 3)
 _RAIL_COLLAPSED_KEY = "rail_collapsed"
 _RAIL_AUTO_COLLAPSE_BP = 1100.0
 _HOUSE_GLYPH = getattr(PIcons, "HOUSE", "\ue2c2")
 
 
+MODULES = {
+    HOME_MODULE_IDX: ("nav.home", _HOUSE_GLYPH),
+    SEARCH_MODULE_IDX: ("nav.search", PIcons.MAGNIFYING_GLASS),
+    0: ("nav.manage", PIcons.ARROWS_LEFT_RIGHT),
+    1: ("nav.library", PIcons.BOOKS),
+    FLOW_MODULE_IDX: ("nav.flow", PIcons.WAVEFORM),
+    LISTENING_MODULE_IDX: ("nav.listening", PIcons.CLOCK_COUNTER_CLOCKWISE),
+    STATISTICS_MODULE_IDX: ("nav.statistics", PIcons.CHART_BAR),
+    2: ("nav.downloads", PIcons.DOWNLOAD_SIMPLE),
+    SYNC_MODULE_IDX: ("nav.following", PIcons.ARROWS_CLOCKWISE),
+    ACTIVITY_MODULE_IDX: ("nav.activity", PIcons.LIST_BULLETS),
+    3: ("nav.config", PIcons.GEAR),
+}
+
+
 def _seigaiha_image() -> ft.DecorationImage | None:
     from ui.components.widgets import seigaiha_decoration
 
-    return seigaiha_decoration(opacity=0.14)
+    return seigaiha_decoration(opacity=settings_store.get_bg_texture_opacity())
 
 
 @lru_cache(maxsize=2)
@@ -93,12 +112,59 @@ def _brand_logo_bytes() -> bytes:
 
 
 def apply_bg_texture(layer: ft.Container | None) -> None:
-    """Aplica o quita la textura Seigaiha de fondo global con opacidad baja."""
+    """Aplica atmósfera difusa amplia (Tier A) y textura Seigaiha global."""
     if layer is None:
         return
     enabled = settings_store.get_bg_texture() == "sei"
+    light = is_light_theme()
+    # Base atmosférica amplia y suave (sin foco puntual, 0 saveLayer, 0 CPU/frame).
+    base_wash = ft.Container(
+        expand=True,
+        gradient=ft.LinearGradient(
+            begin=ft.Alignment.TOP_LEFT,
+            end=ft.Alignment.BOTTOM_RIGHT,
+            colors=[
+                ft.Colors.with_opacity(0.0 if light else 0.32, BG_HOVER),
+                ft.Colors.with_opacity(0.0 if light else 0.16, SIDEBAR_BG),
+                ft.Colors.TRANSPARENT,
+            ],
+            stops=[0.0, 0.52, 1.0],
+        ),
+    )
+    top_glow = ft.Container(
+        expand=True,
+        gradient=ft.RadialGradient(
+            center=ft.Alignment(0.75, -0.65),
+            radius=2.15,
+            colors=[
+                ft.Colors.with_opacity(0.04 if light else 0.085, ACCENT),
+                ft.Colors.with_opacity(0.02 if light else 0.045, ACCENT_HALO),
+                ft.Colors.with_opacity(0.008 if light else 0.015, ACCENT_HALO),
+                ft.Colors.TRANSPARENT,
+            ],
+            stops=[0.0, 0.35, 0.7, 1.0],
+        ),
+    )
+    bottom_glow = ft.Container(
+        expand=True,
+        gradient=ft.RadialGradient(
+            center=ft.Alignment(-0.75, 0.85),
+            radius=1.95,
+            colors=[
+                ft.Colors.with_opacity(0.03 if light else 0.06, ACCENT_HALO),
+                ft.Colors.with_opacity(0.01 if light else 0.02, ACCENT_HALO),
+                ft.Colors.TRANSPARENT,
+            ],
+            stops=[0.0, 0.5, 1.0],
+        ),
+    )
+    layer.content = ft.Stack(
+        controls=[base_wash, top_glow, bottom_glow],
+        expand=True,
+        fit=ft.StackFit.EXPAND,
+    )
     layer.image = _seigaiha_image() if enabled else None
-    layer.visible = enabled
+    layer.visible = True
 
 
 def apply_rail_texture(header: ft.Container) -> None:
@@ -167,21 +233,13 @@ def _active_downloads_count(state) -> int:
 
 
 def build_nav_rail(ui) -> None:
-    """Construye el rail lateral colapsable (5 destinos) y sus handlers en ``ui``."""
+    """Construye el rail lateral colapsable y sus handlers en ``ui``."""
     ui._current_module = 0  # 0=Gestión, 1=Biblioteca, 2=Descargas, 3=Config, 4=Inicio
     ui._rail_collapsed = _read_rail_collapsed(getattr(ui, "page", None))
     ui._rail_user_pref_collapsed = ui._rail_collapsed
     ui._rail_w_collapsed = RAIL_W_COLLAPSED
     ui._rail_w_expanded = RAIL_W_EXPANDED
-    # Orden visual en el rail: Inicio -> Buscar -> Gestión -> Biblioteca -> Descargas -> Config.
-    ui._rail_dests = [
-        (HOME_MODULE_IDX, t("nav.home"), _HOUSE_GLYPH, _HOUSE_GLYPH),
-        (SEARCH_MODULE_IDX, t("nav.search"), PIcons.MAGNIFYING_GLASS, PIcons.MAGNIFYING_GLASS),
-        (0, t("nav.manage"), PIcons.ARROWS_LEFT_RIGHT, PIcons.ARROWS_LEFT_RIGHT),
-        (1, t("nav.library"), PIcons.BOOKS, PIcons.BOOKS),
-        (2, t("nav.downloads"), PIcons.DOWNLOAD_SIMPLE, PIcons.DOWNLOAD_SIMPLE),
-        (3, t("nav.config"), PIcons.GEAR, PIcons.GEAR),
-    ]
+    ui._rail_dests = [(idx, t(key), icon, icon) for idx, (key, icon) in MODULES.items()]
     ui._rail_label_boxes = []
     ui._rail_item_refs = []
     ui._rail_focus_idx: int | None = None
@@ -190,7 +248,7 @@ def build_nav_rail(ui) -> None:
         close_overlay = getattr(ui, "_close_entity_overlay", None)
         if callable(close_overlay):
             close_overlay()
-        if idx == ui._current_module:
+        if idx == ui._current_module or not 0 <= idx < len(ui._module_panels):
             return
         prev_idx = ui._current_module
         ui._current_module = idx
@@ -233,6 +291,7 @@ def build_nav_rail(ui) -> None:
                 if not safe_update(curr_panel):
                     safe_update(ui._module_stack)
         except Exception:
+            log.exception("No se pudo abrir el módulo %s", idx)
             ui._current_module = prev_idx
 
     ui._select_module = _select_module
@@ -543,11 +602,19 @@ def build_nav_rail(ui) -> None:
         alignment=ft.Alignment.CENTER if ui._rail_collapsed else ft.Alignment.CENTER_LEFT,
     )
 
-    rail_items = [
-        _rail_item(v_idx, mod_idx, lbl, ico, sel)
-        for v_idx, (mod_idx, lbl, ico, sel) in enumerate(ui._rail_dests[:-1])
-    ]
+    def _divider() -> ft.Divider:
+        return ft.Divider(height=SPACE_3, color=BORDER_MUTED)
+
+    # Agrupación visual: navegación principal · tu música · operaciones · aplicación.
+    order = [mod_idx for mod_idx, *_ in ui._rail_dests[:-1]]
+    boundaries = {order.index(module) for module in (LISTENING_MODULE_IDX, 2) if module in order}
+    rail_items: list[ft.Control] = []
+    for v_idx, (mod_idx, lbl, ico, sel) in enumerate(ui._rail_dests[:-1]):
+        if v_idx in boundaries:
+            rail_items.append(_divider())
+        rail_items.append(_rail_item(v_idx, mod_idx, lbl, ico, sel))
     config_item = _rail_item(len(ui._rail_dests) - 1, *ui._rail_dests[-1])
+    rail_items.append(_divider())
 
     def _refresh_rail_selection() -> None:
         for v_idx, ((mod_idx, _lbl, ico, sel), cont) in enumerate(
@@ -594,6 +661,9 @@ def build_nav_rail(ui) -> None:
 
     def _refresh_rail_downloads_badge(*, update: bool = True) -> None:
         count = _active_downloads_count(getattr(ui, "state", None))
+        shell = getattr(ui, "_mobile_shell", None)
+        if shell is not None and hasattr(shell, "sync_downloads"):
+            shell.sync_downloads(count, update=update)
         has_active = count > 0
         txt = getattr(ui, "_rail_dl_badge_text", None)
         pill = getattr(ui, "_rail_dl_badge_expanded", None)
@@ -649,17 +719,14 @@ def build_nav_rail(ui) -> None:
     )
     ui._rail_label_boxes.append(profile_label_box)
     def _open_profile(_e) -> None:
-        ui._select_module(3)
-        panel = getattr(ui, "_panel_config", None)
-        if panel is not None and hasattr(panel, "select_section"):
-            panel.select_section("apariencia")
+        ui._open_profile_dialog()
 
     profile_item = ft.Container(
         height=38,
         padding=ft.Padding.symmetric(horizontal=SPACE_2),
         border_radius=RADIUS_SHARP,
         ink=True,
-        tooltip="Perfil local",
+        tooltip=t("flow.profile.identity_title"),
         on_click=_open_profile,
         content=ft.Row(
             controls=[profile_avatar_box, profile_label_box],
@@ -671,7 +738,7 @@ def build_nav_rail(ui) -> None:
     def _refresh_rail_profile(*, update: bool = False) -> None:
         avatar = settings_store.get_profile_avatar()
         nick = settings_store.get_profile_nick()
-        profile_nick_txt.value = nick or "Perfil"
+        profile_nick_txt.value = nick or t("nav.profile_fallback")
         if avatar:
             profile_avatar_box.content = ft.Image(src=avatar, width=28, height=28, fit=ft.BoxFit.COVER)
             profile_item.visible = True
@@ -706,10 +773,11 @@ def build_nav_rail(ui) -> None:
                 ft.Divider(height=1, color=BORDER_MUTED, thickness=1),
                 ft.Column(
                     controls=rail_items,
+                    expand=True,
+                    scroll=ft.ScrollMode.AUTO,
                     spacing=RAIL_ITEM_SPACING,
                     horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
                 ),
-                ft.Container(expand=True),
                 ft.Divider(height=1, color=BORDER_MUTED, thickness=1),
                 rail_bottom,
             ],

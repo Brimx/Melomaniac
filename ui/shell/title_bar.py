@@ -20,12 +20,8 @@ from ui.theme import tokens
 from ui.theme.fonts import brand_family
 from ui.theme.icons import PIcons, app_icon
 from ui.theme.tokens import (
-    BG_HOVER,
     BG_PANEL,
-    BORDER_MUTED,
-    ERROR_COL,
     MOTION_HOVER_MS,
-    ON_ACCENT,
     SPACE_2,
     SPACE_3,
     TEXT_MUTED,
@@ -101,20 +97,32 @@ class CustomTitleBar(ft.Container):
             danger=True,
         )
 
+        from ui.components.widgets import fade_hairline
+        from ui.theme.tokens import ACCENT_HALO, BORDER_CONTROL
+
         super().__init__(
             height=TITLE_BAR_H,
             bgcolor=BG_PANEL,
-            border=ft.Border.only(bottom=ft.BorderSide(1, BORDER_MUTED)),
             padding=0,
-            content=ft.Row(
+            content=ft.Column(
                 controls=[
-                    self._drag_area,
-                    self._min_btn,
-                    self._max_btn,
-                    self._close_btn,
+                    ft.Container(
+                        expand=True,
+                        content=ft.Row(
+                            controls=[
+                                self._drag_area,
+                                self._min_btn,
+                                self._max_btn,
+                                self._close_btn,
+                            ],
+                            spacing=0,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        ),
+                    ),
+                    fade_hairline(center_color=BORDER_CONTROL, halo_color=ACCENT_HALO),
                 ],
                 spacing=0,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                expand=True,
             ),
         )
 

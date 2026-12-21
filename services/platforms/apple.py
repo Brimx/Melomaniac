@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import random
+import re
 import threading
 import time
 from typing import Callable, Optional
@@ -40,6 +41,19 @@ from services.platforms._common import (
     catalog_song_item,
 )
 from services.circuit_breaker import RateLimitError
+
+
+def _is_apple_favorite_playlist(item: dict) -> bool:
+    attrs = item.get("attributes") or {}
+    name, pid = attrs.get("name"), item.get("id")
+    return (
+        item.get("type") == "library-playlists"
+        and attrs.get("canEdit") is False
+        and isinstance(name, str)
+        and name.strip().casefold() in {"favoritos", "canciones favoritas", "favorite songs", "favourite songs"}
+        and isinstance(pid, str)
+        and re.fullmatch(r"p\.[\w-]+", pid) is not None
+    )
 
 
 class AppleAuthError(RuntimeError):
@@ -87,6 +101,7 @@ class AppleClient:
     def __init__(self, http_session: Optional[httpx.Client] = None) -> None:
         self._http_session = http_session
         self._am_headers: dict = {}
+        self.library_session = object()
         self._am_public_headers: dict = {}
         self._am_storefront: str = "us"
         self._am_rate_limiter = AppleRequestLimiter()
@@ -97,6 +112,7 @@ class AppleClient:
     def cleanup(self) -> None:
         """Limpia credenciales HTTP en memoria de Apple Music."""
         self._am_headers = {}
+        self.library_session = object()
         self._am_public_headers = {}
 
     def ensure_ready(self) -> None:
@@ -162,6 +178,7 @@ class AppleClient:
                 )
                 if resp.status_code == 200:
                     self._am_headers    = am_headers
+                    self.library_session = object()
                     self._http_session.headers.update(am_headers)
                     self._am_storefront = resp.json().get("data", [{}])[0].get("id", "us")
                     self.auth_error = ""
@@ -191,6 +208,7 @@ class AppleClient:
                         continue
                     print("[Apple Music] init offline (storefront no resuelto) — fallback us")
                     self._am_headers    = am_headers
+                    self.library_session = object()
                     self._http_session.headers.update(am_headers)
                     self._am_storefront = "us"
                     self.auth_error = ""
@@ -242,6 +260,8 @@ class AppleClient:
         name = "Apple Music Playlist"
         description = ""
         total = 0
+        known_total: int | None = None
+        can_edit: bool | None = False if not is_lib else None
         first_page: list[dict] = []
         has_next_page = False
         try:
@@ -253,6 +273,8 @@ class AppleClient:
             if r.is_success:
                 item = (r.json().get("data") or [{}])[0]
                 attrs = item.get("attributes") or {}
+                if is_lib and isinstance(attrs.get("canEdit"), bool):
+                    can_edit = attrs["canEdit"]
                 name = attrs.get("name", name)
                 description = _as_text(attrs.get("description"))
                 total = self._apple_track_count(item, infer_from_page=False)
@@ -260,6 +282,13 @@ class AppleClient:
                 tracks_rel = rel.get("tracks") or {}
                 first_page = tracks_rel.get("data") or []
                 has_next_page = bool(tracks_rel.get("next"))
+                declared = (tracks_rel.get("meta") or {}).get("total", attrs.get("trackCount"))
+                if isinstance(declared, int) and declared >= 0:
+                    known_total = declared
+                elif total:
+                    known_total = total
+                elif tracks_rel.get("data") == [] and not has_next_page:
+                    known_total = 0
         except RateLimitError:
             raise
         except Exception:  # pylint: disable=broad-exception-caught
@@ -286,7 +315,10 @@ class AppleClient:
             # Cualquier rareza del paginado por offset vuelve al camino
             # secuencial por `next`, que es el comportamiento histórico.
             tracks = self._apple_collect_sequential(tracks_url, name, cb)
-        return PlaylistMeta(name=name, description=description), tracks
+        return PlaylistMeta(name=name, description=description,
+                            source_total=known_total,
+                            read_complete=known_total is not None and len(tracks) == known_total,
+                            can_edit=can_edit), tracks
 
     @staticmethod
     def _apple_track_from_item(item: dict) -> Track:
@@ -468,6 +500,7 @@ class AppleClient:
         url = f"{APPLE_API_BASE}/me/library/playlists"
         params = {"limit": 100}
         out: list[PlaylistSummary] = []
+        favorites: dict[str, PlaylistSummary] = {}
         next_url: Optional[str] = url
         while next_url:
             full = next_url if next_url.startswith("http") else f"https://amp-api.music.apple.com{next_url}"
@@ -496,17 +529,78 @@ class AppleClient:
                 cover_urls = [art_url] if art_url else []
                 # external url
                 ext = str(attrs.get("url") or f"https://music.apple.com/library/playlist/{pid}")
-                out.append(PlaylistSummary(
+                summary = PlaylistSummary(
                     platform="Apple Music",
                     id=pid,
+                    profile_kind="collaborative" if attrs.get("hasCollaboration") is True else "",
+                    is_owned=(attrs["canEdit"] and not attrs["hasCollaboration"]
+                              if isinstance(attrs.get("canEdit"), bool)
+                              and isinstance(attrs.get("hasCollaboration"), bool) else None),
                     name=name,
                     description=desc,
                     track_count=count,
                     cover_urls=cover_urls,
                     external_url=ext,
-                ))
+                )
+                out.append(summary)
+                if _is_apple_favorite_playlist(item):
+                    favorites[pid] = summary
             next_url = data.get("next")
+        if len(favorites) == 1:
+            next(iter(favorites.values())).profile_kind = "favorites"
         return out
+
+    def _apple_favorite_pages(self, path: str, headers: dict, **params):
+        base = httpx.URL(APPLE_API_BASE)
+        endpoint = base.copy_with(path=path)
+        page = endpoint.copy_merge_params({"limit": APPLE_PAGE_SIZE, **params})
+        visited = set()
+        while page is not None:
+            if (page.scheme, page.netloc, page.path) != (base.scheme, base.netloc, path) or page in visited:
+                raise ValueError("Paginación de favoritos de Apple Music inválida")
+            visited.add(page)
+            response = self._am_request("get", str(page), headers=headers,
+                                        follow_redirects=False, timeout=10)
+            response.raise_for_status()
+            body = response.json()
+            if not isinstance(body.get("data"), list):
+                raise ValueError("Respuesta de favoritos de Apple Music inválida")
+            yield body["data"]
+            cursor = body.get("next")
+            page = endpoint.join(cursor).copy_merge_params(params) if cursor else None
+
+    def _apple_favorite_playlist(self, headers: dict) -> str:
+        path = httpx.URL(APPLE_API_BASE).path + "/me/library/playlists"
+        matches = set()
+        for page in self._apple_favorite_pages(path, headers):
+            for item in page:
+                if not isinstance(item, dict):
+                    continue
+                if _is_apple_favorite_playlist(item):
+                    matches.add(item["id"])
+        return next(iter(matches)) if len(matches) == 1 else ""
+
+    def _apple_favorite_tracks(self, playlist: str, headers: dict) -> tuple[list[Track], int]:
+        path = httpx.URL(APPLE_API_BASE).path + f"/me/library/playlists/{playlist}/tracks"
+        tracks, skipped = [], 0
+        for page in self._apple_favorite_pages(path, headers, include="catalog"):
+            for item in page:
+                if not isinstance(item, dict) or item.get("type") not in {"songs", "library-songs"}:
+                    skipped += 1
+                    continue
+                attrs = item.get("attributes") or {}
+                catalog = ((item.get("relationships") or {}).get("catalog") or {}).get("data") or []
+                if catalog and catalog[0].get("type") == "songs":
+                    song = catalog[0]
+                    attrs = {**attrs, **(song.get("attributes") or {})}
+                    item = song
+                if not all(isinstance(value, str) and value.strip() for value in (
+                    item.get("id"), attrs.get("name"), attrs.get("artistName"),
+                )):
+                    skipped += 1
+                    continue
+                tracks.append(self._apple_track_from_item({**item, "attributes": attrs}))
+        return tracks, skipped
 
     @staticmethod
     def _am_check_status(r) -> None:
@@ -673,7 +767,7 @@ class AppleClient:
         r = self._am_request(
             "get",
             url,
-            params={"views": "top-songs,full-albums,singles"},
+            params={"views": "top-songs,full-albums,singles,similar-artists"},
             timeout=10,
         )
         self._am_check_status(r)
@@ -737,7 +831,18 @@ class AppleClient:
                 seen_ids.add(entry["id"])
                 albums.append(entry)
 
+        related = []
+        seen_related = {artist_id}
+        for raw in (views.get("similar-artists") or {}).get("data") or []:
+            if not isinstance(raw, dict):
+                continue
+            artist = self._am_artist_item_from_raw(raw)
+            if artist and artist["id"] not in seen_related:
+                seen_related.add(artist["id"])
+                related.append(artist)
+
         return {
+            "related_artists": related,
             "artist": artist_info,
             "top_tracks": top_tracks,
             "albums": albums,
@@ -858,14 +963,14 @@ class AppleClient:
             if exact_isrc in exact and exact[exact_isrc].track_id:
                 return exact[exact_isrc]
         terms: list[str] = []
-        for t in (
+        for term in (
             build_search_query(ct, ca),
             build_search_query(_normalize_title(orig_name), _normalize_title(orig_artist)),
             _normalize_title(orig_name),
         ):
-            t = t.strip()
-            if t and t not in terms:
-                terms.append(t)
+            term = term.strip()
+            if term and term not in terms:
+                terms.append(term)
 
         best: Optional[tuple] = None
         best_comb = -1
@@ -1047,30 +1152,70 @@ class AppleClient:
         except Exception:
             return False
 
+    def _apple_extract_id_entry(self, item: dict, *, canonical: bool):
+        if canonical:
+            params = (item.get("attributes") or {}).get("playParams") or {}
+            tid = params.get("catalogId") or params.get("id") or item.get("id")
+            if not tid:
+                raise ValueError("Pista de Apple sin identificador")
+            return str(tid)
+        return self._apple_identity_ids(item)
+
     def _am_playlist_track_ids(self, playlist_id: str, *, expected: int = 0,
                                canonical: bool = False) -> list:
-        """Lee los IDs reales de una playlist de biblioteca paginando por offset."""
+        """Lee los IDs reales de una playlist de biblioteca (en paralelo si > 100 pistas)."""
         url = f"{APPLE_API_BASE}/me/library/playlists/{playlist_id}/tracks"
-        found = []
-        offset = 0
-        while True:
+        try:
+            first_page = self._apple_track_page(url, 0)
+        except Exception as exc:
+            if self._is_empty_apple_playlist(playlist_id, exc):
+                return []
+            raise
+        if not first_page:
+            return []
+        found = [self._apple_extract_id_entry(item, canonical=canonical) for item in first_page]
+        if len(first_page) < APPLE_PAGE_SIZE:
+            return found
+
+        # Para playlists grandes (>100 pistas), consultar meta.total y paginar en paralelo.
+        total = int(expected or 0)
+        if total <= len(first_page):
             try:
-                page = self._apple_track_page(url, offset)
-            except Exception as exc:
-                if offset == 0 and self._is_empty_apple_playlist(playlist_id, exc):
-                    return []
+                meta_resp = self._am_request(
+                    "get",
+                    f"{APPLE_API_BASE}/me/library/playlists/{playlist_id}",
+                    params={"include": "tracks"},
+                    timeout=15,
+                )
+                if getattr(meta_resp, "status_code", 0) == 200:
+                    data = (meta_resp.json() or {}).get("data") or []
+                    if data:
+                        rel_tracks = (data[0].get("relationships") or {}).get("tracks") or {}
+                        meta_total = (rel_tracks.get("meta") or {}).get("total")
+                        if isinstance(meta_total, int) and meta_total > len(first_page):
+                            total = meta_total
+            except (RateLimitError, AppleAuthError):
                 raise
+            except Exception:
+                total = 0
+
+        if total > len(first_page):
+            offsets = list(range(len(first_page), total, APPLE_PAGE_SIZE))
+            with ThreadPoolExecutor(max_workers=APPLE_PAGE_WORKERS) as pool:
+                for page in pool.map(lambda off: self._apple_track_page(url, off), offsets):
+                    if not page:
+                        continue
+                    for item in page:
+                        found.append(self._apple_extract_id_entry(item, canonical=canonical))
+            return found
+
+        offset = APPLE_PAGE_SIZE
+        while True:
+            page = self._apple_track_page(url, offset)
             if not page:
                 break
             for item in page:
-                if canonical:
-                    params = (item.get("attributes") or {}).get("playParams") or {}
-                    tid = params.get("catalogId") or params.get("id") or item.get("id")
-                    if not tid:
-                        raise ValueError("Pista de Apple sin identificador")
-                    found.append(str(tid))
-                else:
-                    found.append(self._apple_identity_ids(item))
+                found.append(self._apple_extract_id_entry(item, canonical=canonical))
             if len(page) < APPLE_PAGE_SIZE:
                 break
             offset += APPLE_PAGE_SIZE
@@ -1080,6 +1225,9 @@ class AppleClient:
 
     def playlist_ids(self, playlist_id: str) -> list[str]:
         return self._am_playlist_track_ids(playlist_id, canonical=True)
+
+    def playlist_id_sets(self, playlist_id: str) -> list[set[str]]:
+        return self._am_playlist_track_ids(playlist_id, canonical=False)
 
     def _am_delete(self, pid: str) -> tuple[bool, str]:
         try:

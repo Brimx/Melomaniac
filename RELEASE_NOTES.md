@@ -2,9 +2,20 @@
 
 **English** · [Español](RELEASE_NOTES.es.md)
 
-The current documented stable version is `5.9.1`. See the [changelog](CHANGELOG.md) for technical details. Packages are available on GitHub Releases.
+The current documented stable version is `5.10.0`. See the [changelog](CHANGELOG.md) for technical details. Packages are available on GitHub Releases.
 
 ---
+
+## Melomaniac v5.10.0 — Flow, Playlist Sync, Home Releases & Listening Insights (2026-12-21)
+
+[Download Melomaniac 5.10.0](https://github.com/Brimx/Melomaniac/releases/tag/v5.10.0)
+
+- **Flow profile & discovery.** Customize your local Flow profile with a nickname and avatar, toggle discovery sources, pick seeds, exclude artists without affecting your Library, and adjust the mix slider to renew recommendations immediately alongside related artists and Essentials.
+- **Home recent releases.** Discover recent albums, EPs, and singles from your profile artists directly on Home via Deezer, backed by a 24-hour release cache and a 7-day artist portrait cache.
+- **Playlist sync & mirror mode.** Keep playlists synchronized across platforms or local download folders (`--sync-once` and Sync view). Mirror deletions safely removes deleted tracks from local manifests without deleting audio files from disk or disturbing tracks owned by other synced playlists sharing the manifest.
+- **Multi-account favorite import.** Import liked songs across all connected accounts (YouTube Music, Apple Music, and Spotify) in one flow, with clear per-account reporting if any session fails.
+- **Visual polish, What's New & playback.** Choose Seigaiha background texture intensity levels, enjoy a blurred Now Playing backdrop that pauses gently when unfocused, review highlights in the new post-update **What's New** dialog (also in Settings → About), and get smoother desktop (`libmpv`) and Android (Media3) playback.
+- **Pre-release stability & i18n.** Resolved Home cover loading and Library Home repaint issues, improved Spotify session revocation handling, and unified English and Spanish translations.
 
 ## v5.9.1 — Linux AppImage rendering fix (2026-12-20)
 

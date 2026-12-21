@@ -25,23 +25,20 @@ from ui.components.widgets import (
     app_segmented_toggle,
     app_switch,
     app_text,
+    apply_paper_relief,
     kicker,
     organize_dropdown,
-    section_label,
     status_chip,
 )
 from ui.shell.keymap import SHORTCUTS
 from ui.theme.fonts import FONT_HEADLINE, FONT_HEADLINE_BOLD, FONT_TEXT, mono_family
-from ui.theme.icons import PIcons, app_icon, app_icon_button
+from ui.theme.icons import PIcons, app_icon
 from ui.theme.tokens import (
     _BASE_THEME_TOKENS,
     ACCENT,
     ACCENT_HALO,
-    BG_DEEP,
-    BG_HOVER,
     BG_INSET,
     BG_LIST,
-    BG_PANEL,
     BG_SURFACE,
     BORDER_CONTROL,
     BORDER_LIGHT,
@@ -50,7 +47,7 @@ from ui.theme.tokens import (
     ERROR_COL,
     FS_META,
     MOTION_HOVER_MS,
-    MOTION_PANEL_MS,
+    PAPER_LIFT_SM,
     RADIUS_NONE,
     RADIUS_SHARP,
     RADIUS_SM,
@@ -155,15 +152,21 @@ def cfg_card(
     body.append(ft.Container(height=6))
     for idx, ctrl in enumerate(controls):
         if idx > 0:
-            body.append(ft.Divider(height=1, thickness=0.6, color=BORDER_ROW))
+            body.append(ft.Divider(height=1, thickness=1, color=BORDER_ROW))
         body.append(ctrl)
-    return ft.Container(
+    card = ft.Container(
         bgcolor=BG_SURFACE,
-        border=ft.Border.all(0.8, BORDER_MUTED if muted_card else BORDER_CONTROL),
         border_radius=RADIUS_SHARP,
         padding=ft.Padding.symmetric(horizontal=16, vertical=14),
         opacity=0.72 if muted_card else 1.0,
         content=ft.Column(controls=body, spacing=SPACE_2),
+    )
+    return apply_paper_relief(
+        card,
+        layers=1,
+        lift=PAPER_LIFT_SM,
+        border_color=BORDER_MUTED if muted_card else BORDER_CONTROL,
+        canto_color=BORDER_LIGHT,
     )
 
 
@@ -296,12 +299,17 @@ def build_conexiones_section(view: Any) -> list[ft.Control]:
             spacing=SPACE_2,
         )
         provider_cards.append(
-            ft.Container(
-                bgcolor=BG_SURFACE,
-                border=ft.Border.all(0.8, BORDER_MUTED),
-                border_radius=RADIUS_SHARP,
-                padding=ft.Padding.symmetric(horizontal=16, vertical=14),
-                content=info_col,
+            apply_paper_relief(
+                ft.Container(
+                    bgcolor=BG_SURFACE,
+                    border_radius=RADIUS_SHARP,
+                    padding=ft.Padding.symmetric(horizontal=16, vertical=14),
+                    content=info_col,
+                ),
+                layers=1,
+                lift=PAPER_LIFT_SM,
+                border_color=BORDER_MUTED,
+                canto_color=BORDER_LIGHT,
             )
         )
 
@@ -581,6 +589,19 @@ def build_descargas_section(view: Any) -> list[ft.Control]:
         ],
     )
 
+    from ui.mobile import is_android, is_mobile_preview
+
+    tray_rows = []
+    if not is_android(getattr(view, "_page_ref", None)) and not is_mobile_preview():
+        tray_rows.append(cfg_row(
+            t("config.downloads.queue.tray_label"),
+            t("config.downloads.queue.tray_desc"),
+            app_switch(
+                value=settings_store.get_close_to_tray(),
+                on_change=lambda e: view._persist_bool(settings_store.set_close_to_tray, e.control.value),
+            ),
+        ))
+
     cola_card = cfg_card(
         t("config.downloads.queue.card_title"),
         "",
@@ -595,6 +616,7 @@ def build_descargas_section(view: Any) -> list[ft.Control]:
                     ),
                 ),
             ),
+            *tray_rows,
         ],
     )
     return [archivo_card, destino_card, cola_card]
@@ -687,7 +709,36 @@ def build_biblioteca_section(view: Any) -> list[ft.Control]:
             ),
         ],
     )
-    return [carpetas_card, portadas_card, vista_card]
+    flow_mix_seg = app_segmented_control(
+        [
+            ("familiar", t("flow.mix.familiar")),
+            ("balanced", t("flow.mix.balanced")),
+            ("exploratory", t("flow.mix.exploratory")),
+        ],
+        settings_store.get_flow_mix(),
+        on_change=getattr(view, "_on_flow_mix_change", None),
+    )
+    home_releases_sw = app_switch(
+        value=settings_store.get_home_show_releases(),
+        on_change=getattr(view, "_on_home_releases_change", None),
+    )
+    inicio_flow_card = cfg_card(
+        t("config.library.discovery.card_title"),
+        t("config.library.discovery.card_subtitle"),
+        [
+            cfg_row(
+                t("config.library.discovery.flow_mix_label"),
+                t("config.library.discovery.flow_mix_desc"),
+                flow_mix_seg,
+            ),
+            cfg_row(
+                t("config.library.discovery.releases_label"),
+                t("config.library.discovery.releases_desc"),
+                home_releases_sw,
+            ),
+        ],
+    )
+    return [carpetas_card, portadas_card, inicio_flow_card, vista_card]
 
 
 # ── Sección 05: Accesibilidad ──────────────────────────────────────────
@@ -911,73 +962,31 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
     )
 
-    nick_val = settings_store.get_profile_nick()
-    avatar_path = settings_store.get_profile_avatar()
-    from ui.components.widgets import app_text_field
-
-    def _avatar_preview_content() -> ft.Control:
-        if avatar_path:
-            return ft.Image(
-                src=avatar_path,
-                width=40,
-                height=40,
-                cache_width=80,
-                cache_height=80,
-                gapless_playback=True,
-                fit=ft.BoxFit.COVER,
-            )
-        initial = (nick_val[:1] or "M").upper()
-        return app_text(initial, size=16, color=ACCENT, font_family=FONT_HEADLINE_BOLD)
-
-    avatar_box = ft.Container(
-        width=40,
-        height=40,
-        bgcolor=ACCENT_HALO,
-        border=ft.Border.all(1.0, BORDER_CONTROL),
-        border_radius=RADIUS_SHARP,
-        clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
-        alignment=ft.Alignment.CENTER,
-        content=_avatar_preview_content(),
-    )
-    nick_field = app_text_field(
-        value=nick_val,
-        hint_text="Tu apodo o nick",
-        width=220 if not compact_cfg else None,
-        expand=True if compact_cfg else None,
-        on_submit=getattr(view, "_on_profile_nick_change", None),
-        on_blur=getattr(view, "_on_profile_nick_change", None),
-    )
-    photo_btns = ft.Row(
-        controls=[
-            _ghost_btn("Foto", PIcons.IMAGE, getattr(view, "_on_pick_profile_avatar", None), height=34),
-            _ghost_btn("Quitar", PIcons.TRASH, getattr(view, "_on_clear_profile_avatar", None), height=34),
-        ],
-        spacing=SPACE_2,
-        tight=True,
-    )
-    profile_card = cfg_card(
-        "Perfil local",
-        "Tu nick se usa en el saludo de Inicio y tu foto aparece junto a Configuración.",
-        [
-            ft.Row(
-                controls=[avatar_box, nick_field],
-                spacing=SPACE_3,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            ),
-            photo_btns,
-        ],
-    )
-
     tema_card = cfg_card(
         t("config.appearance.theme.card_title"),
         t("config.appearance.theme.card_subtitle"),
         [view._theme_grid, apply_row],
     )
 
+    tex_val = settings_store.get_bg_texture()
     tex_seg = app_segmented_control(
         [("sei", "Seigaiha"), ("none", t("config.appearance.texture.none"))],
-        settings_store.get_bg_texture(),
+        tex_val,
         on_change=view._on_texture_change,
+    )
+    view._texture_intensity_seg = app_segmented_control(
+        [
+            ("subtle", t("config.appearance.background.intensity_subtle")),
+            ("normal", t("config.appearance.background.intensity_normal")),
+            ("vivid", t("config.appearance.background.intensity_vivid")),
+        ],
+        settings_store.get_bg_texture_intensity(),
+        on_change=getattr(view, "_on_texture_intensity_change", None),
+    )
+    view._texture_intensity_seg.disabled = tex_val != "sei"
+    scene_blur_sw = app_switch(
+        value=settings_store.get_scene_blur_bg(),
+        on_change=getattr(view, "_on_scene_blur_change", None),
     )
     fondo_card = cfg_card(
         t("config.appearance.background.card_title"),
@@ -987,6 +996,16 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
                 t("config.appearance.background.texture_label"),
                 "",
                 tex_seg,
+            ),
+            cfg_row(
+                t("config.appearance.background.intensity_label"),
+                t("config.appearance.background.intensity_desc"),
+                view._texture_intensity_seg,
+            ),
+            cfg_row(
+                t("config.appearance.background.scene_blur_label"),
+                t("config.appearance.background.scene_blur_desc"),
+                scene_blur_sw,
             ),
         ],
     )
@@ -1048,7 +1067,7 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
         ],
     )
 
-    return [profile_card, tema_card, fondo_card, explicit_card, idioma_card, movimiento_link_card]
+    return [tema_card, fondo_card, explicit_card, idioma_card, movimiento_link_card]
 
 
 # ── Sección 07: Datos ──────────────────────────────────────────────────
@@ -1058,6 +1077,10 @@ def build_datos_section(view: Any) -> list[ft.Control]:
     """Cachés en disco, historial y restablecimiento de ajustes."""
     view._search_cache_text = app_text(
         view._data_stats.get("search_cache", t("config.common.calculating")),
+        size=11, color=TEXT_MUTED, font_family=mono_family("light"),
+    )
+    view._releases_cache_text = app_text(
+        view._data_stats.get("releases_cache", t("config.common.calculating")),
         size=11, color=TEXT_MUTED, font_family=mono_family("light"),
     )
     view._local_index_text = app_text(
@@ -1083,6 +1106,18 @@ def build_datos_section(view: Any) -> list[ft.Control]:
                     controls=[
                         view._search_cache_text,
                         _ghost_btn(t("config.data.cache.btn_clear"), PIcons.TRASH, view._on_clear_search_cache, width=110, height=34),
+                    ],
+                    spacing=SPACE_3,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+            ),
+            cfg_row(
+                t("config.data.cache.releases_label"),
+                t("config.data.cache.releases_desc"),
+                ft.Row(
+                    controls=[
+                        view._releases_cache_text,
+                        _ghost_btn(t("config.data.cache.btn_clear"), PIcons.TRASH, view._on_clear_releases_cache, width=110, height=34),
                     ],
                     spacing=SPACE_3,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -1256,6 +1291,17 @@ def build_acerca_section(view: Any, *, wide: bool = False) -> list[ft.Control]:
                 _ghost_btn(t("config.about.welcome.btn"), PIcons.SPARKLE, view._on_show_welcome, width=165, height=34),
             ),
             cfg_row(
+                t("config.about.whats_new.label"),
+                t("config.about.whats_new.desc"),
+                _ghost_btn(
+                    t("config.about.whats_new.btn"),
+                    PIcons.INFO,
+                    getattr(view, "_on_show_whats_new", lambda _e=None: None),
+                    width=165,
+                    height=34,
+                ),
+            ),
+            cfg_row(
                 t("config.about.feedback.label"),
                 t("config.about.feedback.desc"),
                 _ghost_btn(t("config.about.feedback.btn"), PIcons.QUESTION, view._on_open_feedback, width=165, height=34),
@@ -1377,24 +1423,29 @@ def build_acerca_section(view: Any, *, wide: bool = False) -> list[ft.Control]:
             )
         ]
 
-    shortcuts_disclosure = ft.Container(
-        bgcolor=BG_SURFACE,
-        border=ft.Border.all(0.8, BORDER_MUTED),
-        border_radius=RADIUS_SHARP,
-        padding=ft.Padding.symmetric(horizontal=8, vertical=4),
-        content=ft.ExpansionTile(
-            title=app_text(t("config.about.shortcuts.title", count=len(SHORTCUTS)), size=13, color=TEXT_PRIMARY, font_family=FONT_HEADLINE),
-            subtitle=app_text(t("config.about.shortcuts.disclosure_subtitle"), size=11, color=TEXT_MUTED, font_family=FONT_TEXT),
-            icon_color=ACCENT,
-            collapsed_icon_color=TEXT_MUTED,
-            expanded=False,
-            controls=[
-                ft.Container(
-                    padding=ft.Padding.symmetric(horizontal=10, vertical=6),
-                    content=ft.Column(controls=_shortcut_rows(), spacing=SPACE_1),
-                )
-            ],
+    shortcuts_disclosure = apply_paper_relief(
+        ft.Container(
+            bgcolor=BG_SURFACE,
+            border_radius=RADIUS_SHARP,
+            padding=ft.Padding.symmetric(horizontal=8, vertical=4),
+            content=ft.ExpansionTile(
+                title=app_text(t("config.about.shortcuts.title", count=len(SHORTCUTS)), size=13, color=TEXT_PRIMARY, font_family=FONT_HEADLINE),
+                subtitle=app_text(t("config.about.shortcuts.disclosure_subtitle"), size=11, color=TEXT_MUTED, font_family=FONT_TEXT),
+                icon_color=ACCENT,
+                collapsed_icon_color=TEXT_MUTED,
+                expanded=False,
+                controls=[
+                    ft.Container(
+                        padding=ft.Padding.symmetric(horizontal=10, vertical=6),
+                        content=ft.Column(controls=_shortcut_rows(), spacing=SPACE_1),
+                    )
+                ],
+            ),
         ),
+        layers=1,
+        lift=PAPER_LIFT_SM,
+        border_color=BORDER_MUTED,
+        canto_color=BORDER_LIGHT,
     )
     return [about_card, shortcut_card, shortcuts_disclosure]
 

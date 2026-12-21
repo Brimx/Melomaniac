@@ -7,7 +7,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum, auto
-from typing import Optional
 
 
 class LibraryLoadState(Enum):
@@ -34,6 +33,9 @@ class PlaylistSummary:
     external_url: str = ""  # abrir en plataforma
     synced_at: str = ""  # ISO8601
     total_duration_ms: int = 0  # duración total si está disponible (0 = desconocida)
+    is_owned: bool | None = None
+    account_ref: str = ""
+    profile_kind: str = ""
 
 
 @dataclass
@@ -45,3 +47,4 @@ class LibrarySnapshot:
     items: list[PlaylistSummary] = field(default_factory=list)
     state: LibraryLoadState = LibraryLoadState.IDLE
     error: str = ""
+    account_ref: str = ""

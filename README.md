@@ -42,7 +42,7 @@ Desktop and Android application to **transfer playlists between YouTube Music, A
 
 ---
 
-**5.9.1** fixes blank or black windows on Linux (AppImage and desktop packages) in virtual machines and software-rendered environments by using Skia instead of Impeller. See the [changelog](CHANGELOG.md).
+**5.10.0** introduces customizable **Flow** discovery (local profile, source toggles, seeds, artist exclusions, and instant mix renewal), **Home recent releases** powered by Deezer, **playlist sync** with mirror-deletions mode for local manifests, **multi-account favorite import**, configurable Seigaiha texture intensity and a blurred Now Playing backdrop, plus `libmpv` / Android Media3 and i18n stability fixes. See the [changelog](CHANGELOG.md).
 
 ## Why Melomaniac exists
 
