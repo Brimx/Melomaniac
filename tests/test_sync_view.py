@@ -163,11 +163,9 @@ class SyncViewTest(unittest.IsolatedAsyncioTestCase):
                       patch("ui.dialogs.sync_link._download_settings", return_value=([], str(Path.cwd()), "m4a"))):
                     await open_link_dialog(self.page, self.runner, self.library, self.view.refresh, self.source)
                     dialog = show.call_args.args[1]
-                    source_provider, choose_source, source_name, mode, remote, local = dialog.content.content.controls[:6]
-                    source_provider = source_provider.controls[0]
-                    mode = mode.controls[0]
+                    source_provider_holder, choose_source, source_name, mode_holder, remote, local = dialog.content.content.controls[:6]
                     save = dialog.actions[-1]
-                    self.assertEqual(source_provider.value, "Spotify")
+                    self.assertEqual(source_provider_holder.content.content.content.controls[2].value, "Spotify")
                     self.assertEqual(source_name.value, self.source.name)
                     self.assertTrue(save.disabled)
 
@@ -178,10 +176,11 @@ class SyncViewTest(unittest.IsolatedAsyncioTestCase):
                          for row in source_picker.content.content.controls[-1].controls],
                         [self.source.name, long_name, collection.name],
                     )
-                    target_provider, choose_target, target_name = remote.controls
-                    target_provider = target_provider.controls[0]
-                    target_provider.value = "Spotify"
-                    target_provider.on_select(None)
+                    target_provider_holder, choose_target, target_name = remote.controls
+                    from core.i18n import t
+                    self.assertEqual(target_provider_holder.content.content.content.controls[2].value, t("sync.target_provider"))
+                    target_items = {item.content.controls[1].value: item for item in target_provider_holder.content.items}
+                    target_items["Spotify"].on_click(None)
                     choose_target.on_click(None)
                     self.assertIs(show.call_args.args[0], self.page)
                     picker = show.call_args.args[1]
@@ -201,12 +200,11 @@ class SyncViewTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(target_name.value, long_name)
                     self.assertFalse(save.disabled)
 
-                    target_provider.value = "YouTube Music"
-                    target_provider.on_select(None)
+                    target_items = {item.content.controls[1].value: item for item in target_provider_holder.content.items}
+                    target_items["YouTube Music"].on_click(None)
                     self.assertFalse(target_name.visible)
                     self.assertTrue(save.disabled)
-                    mode.value = "local"
-                    mode.on_select(None)
+                    mode_holder.content.items[1].on_click(None)
                     self.assertTrue(local.visible)
                     self.assertFalse(remote.visible)
                     self.assertFalse(save.disabled)
@@ -224,6 +222,81 @@ class SyncViewTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await panel._search_fn("Canción editada"), [correct])
         self.state.search_candidates.assert_awaited_once_with("YouTube Music", "Canción editada")
         self.runner.store.review.assert_not_called()
+
+    async def test_download_registration_persists_source_covers_and_mirror_flag(self):
+        source_with_cover = PlaylistSummary(
+            "Spotify",
+            "source",
+            "Origen",
+            cover_urls=["https://example.org/cover.jpg"],
+            external_url="https://open.spotify.com/playlist/source",
+        )
+        target = DownloadTarget("local-cover-id", str(Path.cwd()), "m4a")
+        self.library._download_manifest_covers = lambda urls, _dir, _key, _base: ["covers/local-cover-id_0.jpg"]
+        with patch("ui.dialogs.sync_link.save_local_manifest") as save:
+            await _register(
+                self.runner,
+                source_with_cover,
+                target,
+                True,
+                new_name="Destino",
+                mirror_deletions=True,
+                library=self.library,
+            )
+        save.assert_called_once_with(
+            name="Destino",
+            manifest_id="local-cover-id",
+            platform="Spotify",
+            playlist_id="source",
+            img_url="https://example.org/cover.jpg",
+            cover_urls=["https://example.org/cover.jpg"],
+            cover_files=["covers/local-cover-id_0.jpg"],
+            external_url="https://open.spotify.com/playlist/source",
+        )
+        added_link = self.runner.store.add.call_args.args[0]
+        self.assertTrue(added_link.mirror_deletions)
+
+    async def test_live_progress_updates_active_card_and_next_sync_label(self):
+        self.runner.store.links.return_value = [self.link]
+        self.runner.store.runs.return_value = []
+        self.runner.progress_callback = None
+        seen_progress = []
+
+        async def fake_run(link_id, dry_run=False):
+            self.assertIsNotNone(self.view._progress_box)
+            cb = self.runner.progress_callback
+            self.assertTrue(callable(cb))
+            cb({"link_id": link_id, "phase": "resolving", "done": 3, "total": 10, "track": "Crying Lightning"})
+            seen_progress.append((self.view._progress_bar.value, self.view._progress_counter.value))
+            return SyncResult(SyncStatus.COMPLETE, link_id, {"confirmed": 3})
+
+        self.runner.run_once.side_effect = fake_run
+        self.view._links = [self.link]
+        self.view._names = {("Spotify", "source"): "M.M.", ("YouTube Music", "destination"): "M.M."}
+        with patch.object(self.view, "_show_result"):
+            await self.view._run(self.link, False)
+        self.assertEqual(seen_progress, [(0.3, "3/10")])
+        self.assertIsNone(self.runner.progress_callback)
+
+    def test_mobile_card_never_places_expand_inside_wrapped_row(self):
+        mobile_page = SimpleNamespace(services=[], run_task=MagicMock(), width=390, platform=ft.PagePlatform.ANDROID)
+        view = SyncView(mobile_page, self.state, library_state=self.library,
+                        on_activity=MagicMock(), on_downloads=MagicMock())
+        view._links = [self.link]
+        view._names = {("Spotify", "source"): "M.M.", ("YouTube Music", "destination"): "M.M."}
+        card = view._card(self.link)
+
+        def walk(ctrl):
+            if isinstance(ctrl, ft.Row) and getattr(ctrl, "wrap", False):
+                for child in (ctrl.controls or ()):
+                    self.assertFalse(bool(getattr(child, "expand", False)), f"Expanded child in wrapped Row: {child}")
+            for child in (getattr(ctrl, "controls", None) or ()):
+                walk(child)
+            inner = getattr(ctrl, "content", None)
+            if inner is not None:
+                walk(inner)
+
+        walk(card)
 
 
 if __name__ == "__main__":

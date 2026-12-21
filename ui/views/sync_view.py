@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from datetime import datetime
 
 import flet as ft
@@ -11,21 +12,25 @@ from core.i18n import t
 from core.jobs import opaque_id
 from core.playlist_sync import DownloadTarget, PlaylistRef, SyncBlocked, SyncLink, SyncResult
 from ui.components.widgets import (
-    _ghost_btn, _primary_btn, app_dialog, app_text, close_dialog, dialog_action,
+    _ghost_btn, _primary_btn, app_dialog, app_text, apply_paper_relief, close_dialog, dialog_action,
     empty_state, notify, safe_update, show_dialog, status_chip,
 )
 from ui.dialogs.recovery_panel import AlternativeSearchPanel
 from ui.dialogs.sync_link import open_link_dialog, schedule_picker
-from ui.theme.fonts import FONT_HEADLINE_BOLD
-from ui.theme.icons import PIcons
+from ui.mobile import is_compact
+from ui.shell.sidebar import platform_icon
+from ui.theme.fonts import FONT_HEADLINE_BOLD, mono_family
+from ui.theme.icons import PIcons, app_icon
 from ui.theme.tokens import (
-    BG_PANEL, BORDER_MUTED, FS_META, FS_PAGE, FS_ROW, MOBILE_TOUCH_TARGET,
-    RADIUS_SHARP, SPACE_2, SPACE_3, SPACE_4, TEXT_MUTED,
+    ACCENT, ACCENT_DIM, BG_INSET, BG_PANEL, BG_SURFACE, BORDER_MUTED, FS_META, FS_PAGE, FS_ROW,
+    FS_SM, MOBILE_TOUCH_TARGET, RADIUS_SHARP, SPACE_1, SPACE_2, SPACE_3, SPACE_4, TEXT_MUTED,
+    TEXT_PRIMARY,
 )
 
 
 _ISSUES = frozenset({"review", "uncertain", "sending", "retry", "pending"})
 _ISSUES_PER_PAGE = 12
+_EDITORIAL_MAX_W = 1040
 _STATUS_KINDS = {"complete": "ok", "review": "warn", "deferred": "warn", "permission": "err", "error": "err"}
 
 
@@ -39,6 +44,19 @@ def _when(timestamp: float | None) -> str:
     return datetime.fromtimestamp(timestamp).strftime("%x %H:%M") if timestamp else t("sync.never")
 
 
+def _next_sync_label(link: SyncLink) -> str:
+    if not link.enabled:
+        return t("sync.next_paused")
+    now = time.time()
+    if link.schedule == "startup":
+        if link.next_due and link.next_due > now:
+            return t("sync.next_on_open_after", date=_when(link.next_due))
+        return t("sync.next_on_open")
+    if link.next_due and link.next_due > now:
+        return t("sync.next_scheduled", date=_when(link.next_due))
+    return t("sync.next_soon")
+
+
 class SyncView(ft.Container):
     def __init__(self, page, state, *, library_state, on_activity, on_downloads):
         super().__init__(expand=True, padding=SPACE_4)
@@ -48,16 +66,33 @@ class SyncView(ft.Container):
         self._runner = getattr(state, "playlist_sync", None)
         self._picker = ft.FilePicker()
         page.services.append(self._picker)
+        self._compact_shell = is_compact(page)
         self._busy = False
+        self._active_link_id: str | None = None
+        self._active_dry_run = False
+        self._progress_box: ft.Container | None = None
+        self._progress_text: ft.Text | None = None
+        self._progress_counter: ft.Text | None = None
+        self._progress_bar: ft.ProgressBar | None = None
         self._loading = False
         self._reload = False
         self._names: dict[tuple[str, str], str] = {}
         self._links: list[SyncLink] = []
         self._latest: dict[str, SyncResult] = {}
         self._list = ft.ListView(expand=True, spacing=SPACE_3)
-        self._operation = app_text(t("sync.working"), color=TEXT_MUTED, visible=False)
+        self._operation = ft.Container(
+            visible=False,
+            bgcolor=BG_INSET,
+            border=ft.Border.all(1, ACCENT_DIM),
+            border_radius=RADIUS_SHARP,
+            padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_2),
+            content=ft.Column([
+                app_text(t("sync.working"), size=FS_SM, color=TEXT_PRIMARY),
+                ft.ProgressBar(value=None, color=ACCENT, bgcolor=BG_SURFACE, height=3),
+            ], spacing=SPACE_1, tight=True),
+        )
         self._add = _primary_btn(t("sync.new"), PIcons.LINK, lambda _: self.open_new(), height=MOBILE_TOUCH_TARGET)
-        self.content = ft.Column([
+        inner_col = ft.Column([
             app_text(t("sync.title"), size=FS_PAGE, font_family=FONT_HEADLINE_BOLD),
             app_text(t("sync.subtitle"), color=TEXT_MUTED),
             self._actions([
@@ -68,7 +103,41 @@ class SyncView(ft.Container):
             self._operation,
             self._list,
         ], spacing=SPACE_3, expand=True)
+        self._body_wrap = ft.Container(
+            inner_col,
+            expand=True,
+            width=self._editorial_width(),
+        )
+        self.content = ft.Column(
+            [self._body_wrap],
+            expand=True,
+            horizontal_alignment=ft.CrossAxisAlignment.STRETCH if self._compact_shell else ft.CrossAxisAlignment.CENTER,
+        )
+        self.on_size_change = self._on_sync_resize
         self._render()
+
+    def _editorial_width(self) -> float | None:
+        if self._compact_shell:
+            return None
+        try:
+            page_w = float(getattr(self._page_ref, "width", 0) or 0)
+        except (TypeError, ValueError):
+            page_w = 0.0
+        if page_w <= 0:
+            return float(_EDITORIAL_MAX_W)
+        return min(float(_EDITORIAL_MAX_W), max(560.0, page_w - 280.0))
+
+    def _on_sync_resize(self, e=None) -> None:
+        if self._compact_shell:
+            return
+        w = getattr(e, "width", None) if e is not None else None
+        if w is not None and float(w) > 0:
+            target = min(float(_EDITORIAL_MAX_W), max(520.0, float(w) - SPACE_4 * 2))
+        else:
+            target = self._editorial_width()
+        if target != self._body_wrap.width:
+            self._body_wrap.width = target
+            safe_update(self._body_wrap)
 
     @staticmethod
     def _actions(controls):
@@ -110,7 +179,14 @@ class SyncView(ft.Container):
 
     def _render(self) -> None:
         self._add.disabled = self._runner is None or self._busy
-        self._operation.visible = self._busy
+        # Mostrar banner global solo si hay operación sin tarjeta activa visible.
+        self._operation.visible = self._busy and not any(
+            link.link_id == self._active_link_id for link in self._links
+        )
+        self._progress_box = None
+        self._progress_text = None
+        self._progress_counter = None
+        self._progress_bar = None
         if self._runner is None:
             controls = [empty_state(PIcons.LINK, t("sync.unavailable"))]
         elif self._links:
@@ -122,40 +198,236 @@ class SyncView(ft.Container):
         self._list.controls = controls
         safe_update(self)
 
+    def _source_name(self, ref: PlaylistRef) -> str:
+        return self._names.get((ref.platform, ref.playlist_id), ref.playlist_id)
+
+    def _target_name(self, target: PlaylistRef | DownloadTarget) -> str:
+        if isinstance(target, PlaylistRef):
+            return self._names.get((target.platform, target.playlist_id), target.playlist_id)
+        return self._names.get(("local", target.manifest_id), t("sync.local"))
+
     def _playlist_label(self, ref: PlaylistRef) -> str:
-        return t("sync.playlist_label", name=self._names.get((ref.platform, ref.playlist_id), ref.playlist_id),
-                 platform=ref.platform)
+        return t("sync.playlist_label", name=self._source_name(ref), platform=ref.platform)
 
     def _target_label(self, target: PlaylistRef | DownloadTarget) -> str:
         if isinstance(target, PlaylistRef):
             return self._playlist_label(target)
-        return t("sync.local_label", name=self._names.get(("local", target.manifest_id), t("sync.local")),
-                 format=target.audio_format.upper())
+        return t("sync.local_label", name=self._target_name(target), format=target.audio_format.upper())
+
+    def _route_row(self, link: SyncLink) -> ft.Row:
+        """Muestra la ruta visual [icono origen] Playlist -> [icono destino] Destino."""
+        src_icon = ft.Container(
+            content=app_icon(platform_icon(link.source.platform), size=18, color=TEXT_PRIMARY),
+            tooltip=link.source.platform,
+            alignment=ft.Alignment.CENTER,
+        )
+        src_name = app_text(
+            self._source_name(link.source),
+            size=FS_ROW,
+            color=TEXT_PRIMARY,
+            font_family=FONT_HEADLINE_BOLD,
+            max_lines=1,
+            overflow=ft.TextOverflow.ELLIPSIS,
+        )
+        arrow = app_icon(PIcons.ARROW_RIGHT, size=16, color=ACCENT)
+        if isinstance(link.target, PlaylistRef):
+            dst_icon = ft.Container(
+                content=app_icon(platform_icon(link.target.platform), size=18, color=TEXT_PRIMARY),
+                tooltip=link.target.platform,
+                alignment=ft.Alignment.CENTER,
+            )
+            dst_extra: list[ft.Control] = []
+        else:
+            dst_icon = ft.Container(
+                content=app_icon(PIcons.FOLDER_OPEN, size=18, color=ACCENT),
+                tooltip=t("sync.local"),
+                alignment=ft.Alignment.CENTER,
+            )
+            dst_extra = [status_chip(link.target.audio_format.upper(), kind="neutral")]
+        dst_name = app_text(
+            self._target_name(link.target),
+            size=FS_ROW,
+            color=TEXT_PRIMARY,
+            font_family=FONT_HEADLINE_BOLD,
+            max_lines=1,
+            overflow=ft.TextOverflow.ELLIPSIS,
+        )
+        return ft.Row(
+            controls=[
+                ft.Row([src_icon, src_name], spacing=SPACE_1, tight=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                arrow,
+                ft.Row([dst_icon, dst_name, *dst_extra], spacing=SPACE_1, tight=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            ],
+            spacing=SPACE_2,
+            run_spacing=SPACE_1,
+            wrap=True,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        )
 
     def _card(self, link: SyncLink) -> ft.Container:
         run = self._latest.get(link.link_id)
+        is_running = self._busy and self._active_link_id == link.link_id
         badges = [status_chip(t("sync.enabled" if link.enabled else "sync.paused"),
                               kind="accent" if link.enabled else "neutral")]
-        if run:
+        if is_running:
+            badges.append(status_chip(
+                t("sync.simulating_badge" if self._active_dry_run else "sync.running_badge"),
+                kind="accent",
+            ))
+        elif run:
             badges.append(status_chip(t(f"sync.status.{run.status.value}"), kind=_STATUS_KINDS[run.status.value]))
-        disabled = self._busy or not link.enabled
-        return ft.Container(
-            bgcolor=BG_PANEL, border=ft.Border.all(1, BORDER_MUTED), border_radius=RADIUS_SHARP, padding=SPACE_4,
-            content=ft.Column([
-                self._actions(badges),
-                app_text(self._playlist_label(link.source), size=FS_ROW, font_family=FONT_HEADLINE_BOLD),
-                app_text(t("sync.to", target=self._target_label(link.target)), color=TEXT_MUTED),
+        if isinstance(link.target, DownloadTarget) and getattr(link, "mirror_deletions", False):
+            badges.append(status_chip(t("sync.mirror_badge"), kind="neutral"))
+
+        schedule_pill = ft.Row(
+            [
+                app_icon(PIcons.CLOCK, size=13, color=TEXT_MUTED),
                 app_text(t(f"sync.schedule.{link.schedule}"), size=FS_META, color=TEXT_MUTED),
-                app_text(t("sync.checked", date=_when(link.last_checked)), size=FS_META, color=TEXT_MUTED),
-                self._actions([
-                    self._button("sync.simulate", PIcons.MAGNIFYING_GLASS,
-                                 lambda _: self._page_ref.run_task(self._run, link, True), disabled=disabled),
-                    self._button("sync.run", PIcons.PLAY, lambda _: self._confirm_run(link), disabled=disabled),
-                    self._button("sync.manage", None, lambda _: self._page_ref.run_task(self._details, link),
-                                 disabled=self._busy),
-                ]),
-            ], spacing=SPACE_2, tight=True),
+            ],
+            spacing=SPACE_1,
+            tight=True,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
         )
+        if self._compact_shell:
+            top_row: ft.Control = ft.Column(
+                [
+                    ft.Row(badges, wrap=True, spacing=SPACE_2, run_spacing=SPACE_1),
+                    schedule_pill,
+                ],
+                spacing=SPACE_1,
+                tight=True,
+            )
+        else:
+            top_row = ft.Row(
+                [
+                    ft.Row(badges, wrap=True, spacing=SPACE_2, run_spacing=SPACE_1, expand=True),
+                    schedule_pill,
+                ],
+                spacing=SPACE_2,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            )
+
+        meta_line = app_text(
+            f"{t('sync.checked', date=_when(link.last_checked))} · {_next_sync_label(link)}",
+            size=FS_META,
+            color=TEXT_MUTED,
+        )
+
+        card_controls: list[ft.Control] = [
+            top_row,
+            self._route_row(link),
+            meta_line,
+        ]
+
+        if is_running:
+            self._progress_text = app_text(t("sync.phase.validating"), size=FS_SM, color=TEXT_PRIMARY, expand=True)
+            self._progress_counter = app_text("…", size=FS_META, color=ACCENT, font_family=mono_family("regular"))
+            self._progress_bar = ft.ProgressBar(value=None, color=ACCENT, bgcolor=BG_SURFACE, height=4)
+            self._progress_box = ft.Container(
+                bgcolor=BG_INSET,
+                border=ft.Border.all(1, ACCENT_DIM),
+                border_radius=RADIUS_SHARP,
+                padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_2),
+                content=ft.Column(
+                    [
+                        ft.Row(
+                            [self._progress_text, self._progress_counter],
+                            spacing=SPACE_2,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        ),
+                        self._progress_bar,
+                    ],
+                    spacing=SPACE_2,
+                    tight=True,
+                ),
+            )
+            card_controls.append(self._progress_box)
+
+        disabled = self._busy or not link.enabled
+        sim_btn = self._button(
+            "sync.simulating_badge" if (is_running and self._active_dry_run) else "sync.simulate",
+            PIcons.MAGNIFYING_GLASS,
+            lambda _: self._page_ref.run_task(self._run, link, True),
+            disabled=disabled,
+        )
+        run_btn = _primary_btn(
+            t("sync.running_badge" if (is_running and not self._active_dry_run) else "sync.run"),
+            PIcons.PLAY,
+            lambda _: self._confirm_run(link),
+            height=MOBILE_TOUCH_TARGET,
+            disabled=disabled,
+        )
+        manage_btn = self._button(
+            "sync.manage",
+            PIcons.SLIDERS_HORIZONTAL,
+            lambda _: self._page_ref.run_task(self._details, link),
+            disabled=self._busy,
+        )
+        if self._compact_shell:
+            actions_row = self._actions([sim_btn, run_btn, manage_btn])
+        else:
+            actions_row = ft.Row(
+                [sim_btn, run_btn, ft.Container(expand=True), manage_btn],
+                spacing=SPACE_2,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            )
+        card_controls.append(actions_row)
+
+        card = ft.Container(
+            bgcolor=BG_PANEL,
+            border_radius=RADIUS_SHARP,
+            padding=SPACE_4,
+            content=ft.Column(card_controls, spacing=SPACE_2, tight=True),
+        )
+        apply_paper_relief(card, border_color=ACCENT_DIM if is_running else BORDER_MUTED)
+        return card
+
+    def _on_sync_progress(self, payload: dict) -> None:
+        if not self._busy or payload.get("link_id") != self._active_link_id:
+            return
+        if self._progress_box is None or self._progress_text is None or self._progress_bar is None:
+            return
+        phase = str(payload.get("phase") or "")
+        done = int(payload.get("done") or 0)
+        total = int(payload.get("total") or 0)
+        track = str(payload.get("track") or "")
+        if phase == "validating":
+            msg = t("sync.phase.validating")
+            ratio = None
+            counter = "…"
+        elif phase == "reading_source":
+            msg = t("sync.phase.reading_source")
+            ratio = None
+            counter = "…"
+        elif phase == "diffing":
+            msg = t("sync.phase.diffing", total=total)
+            ratio = None
+            counter = str(total) if total else "…"
+        elif phase == "resolving":
+            msg = t("sync.phase.resolving", done=done, total=total, track=track)
+            ratio = (done / total) if total > 0 else None
+            counter = f"{done}/{total}" if total > 0 else "…"
+        elif phase == "writing":
+            msg = t("sync.phase.writing", done=done, total=total)
+            ratio = (done / total) if total > 0 else None
+            counter = f"{done}/{total}" if total > 0 else "…"
+        elif phase == "downloading":
+            msg = t("sync.phase.downloading", done=done, total=total, track=track)
+            ratio = (done / total) if total > 0 else None
+            counter = f"{done}/{total}" if total > 0 else "…"
+        elif phase == "pruning":
+            msg = t("sync.phase.pruning")
+            ratio = None
+            counter = "…"
+        else:
+            msg = t("sync.working")
+            ratio = None
+            counter = "…"
+        self._progress_text.value = msg
+        if self._progress_counter is not None:
+            self._progress_counter.value = counter
+        self._progress_bar.value = ratio
+        safe_update(self._progress_box)
 
     def open_new(self, summary=None) -> None:
         if self._runner is not None and not self._busy:
@@ -174,15 +446,32 @@ class SyncView(ft.Container):
         show_dialog(self._page_ref, dlg)
 
     def _confirm_run(self, link: SyncLink) -> None:
+        if self._busy:
+            return
         key = "sync.confirm_local" if isinstance(link.target, DownloadTarget) else "sync.confirm_remote"
-        self._confirm("sync.run", t(key, target=self._target_label(link.target)), "sync.run",
-                      lambda: self._page_ref.run_task(self._run, link, False))
+
+        def _start() -> None:
+            if self._busy:
+                return
+            self._page_ref.run_task(self._run, link, False)
+
+        self._confirm("sync.run", t(key, target=self._target_label(link.target)), "sync.run", _start)
 
     async def _run(self, link: SyncLink, dry_run: bool) -> None:
         if self._busy:
             return
         self._busy = True
+        self._active_link_id = link.link_id
+        self._active_dry_run = bool(dry_run)
         self._render()
+        has_hook = hasattr(self._runner, "progress_callback")
+        prev_cb = getattr(self._runner, "progress_callback", None) if has_hook else None
+
+        def _run_progress(payload: dict) -> None:
+            self._on_sync_progress(payload)
+
+        if has_hook:
+            self._runner.progress_callback = _run_progress
         try:
             result = await self._runner.run_once(link.link_id, dry_run=dry_run)
         except Exception:
@@ -190,7 +479,11 @@ class SyncView(ft.Container):
         else:
             self._show_result(result, dry_run)
         finally:
+            if has_hook and getattr(self._runner, "progress_callback", None) is _run_progress:
+                self._runner.progress_callback = prev_cb
             self._busy = False
+            self._active_link_id = None
+            self._active_dry_run = False
             if dry_run:
                 self._render()
             else:
@@ -245,6 +538,20 @@ class SyncView(ft.Container):
                                      color=TEXT_MUTED))
         if isinstance(link.target, DownloadTarget):
             controls.append(app_text(t("sync.target_dir", directory=link.target.directory), color=TEXT_MUTED))
+
+            def toggle_mirror(e):
+                self._page_ref.run_task(
+                    self._mutate, store.set_mirror_deletions, link.link_id, bool(getattr(e.control, "value", False))
+                )
+
+            controls.append(
+                ft.Checkbox(
+                    label=t("sync.mirror_local"),
+                    value=bool(getattr(link, "mirror_deletions", False)),
+                    on_change=toggle_mirror,
+                )
+            )
+            controls.append(app_text(t("sync.mirror_local_hint"), size=FS_META, color=TEXT_MUTED))
         if runs:
             last_run = runs[0]
             if last_run.reason:

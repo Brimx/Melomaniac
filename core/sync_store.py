@@ -63,6 +63,7 @@ class SyncStore:
         data["source"] = PlaylistRef(**data["source"])
         target = data["target"]
         data["target"] = DownloadTarget(**target) if "manifest_id" in target else PlaylistRef(**target)
+        data.setdefault("mirror_deletions", False)
         return SyncLink(**data)
 
     def add(self, link: SyncLink, *, baseline: list[SyncItem] | None = None) -> SyncLink:
@@ -140,6 +141,9 @@ class SyncStore:
 
         interval = SYNC_INTERVALS["hour" if schedule == "startup" else schedule]
         return self._reschedule(link_id, while_open=schedule != "startup", interval_seconds=interval)
+
+    def set_mirror_deletions(self, link_id: str, enabled: bool) -> SyncLink:
+        return self._reschedule(link_id, mirror_deletions=bool(enabled))
 
     def _reschedule(self, link_id: str, **changes) -> SyncLink:
         # Lee primero el identificador almacenado para no construir rutas con entradas arbitrarias.

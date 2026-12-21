@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, Mock, patch
 from core.config import DOWNLOAD_MIN_BYTES
 from core.jobs import JobJournal
 from core.models import PlaylistMeta, SearchResult, Track
+from core.music_identity import recording_ref
 from core.playlist_sync import DownloadTarget, PlaylistRef, PlaylistSync, SyncBlocked, SyncLink, SyncStatus
 from core.sync_adapters import LocalDownloadSyncAdapter, MusicSyncAdapter
 from core.sync_store import SyncStore
@@ -242,3 +243,114 @@ class TestPlaylistSync(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first_list.tracks[0].source_path, second_list.tracks[0].source_path)
         self.assertEqual(self.store.items(link.link_id)[0].job_id,
                          self.store.items(second_link.link_id)[0].job_id)
+
+    async def test_mirror_deletions_prunes_manifest_without_deleting_audio_files(self):
+        manifests = self.root / "manifests"
+        library = self.root / "library"
+        library.mkdir()
+        save_local_manifest(name="Espejo", manifest_id="mirror-1", manifests_dir=manifests)
+        link = self.store.add(SyncLink(
+            self.source,
+            DownloadTarget("mirror-1", str(library)),
+            include_existing=True,
+            mirror_deletions=True,
+        ))
+        self.provider.source = [song("a"), song("b")]
+
+        def retrieve(track, *, staging_dir, **kwargs):
+            staging_dir.mkdir(parents=True)
+            path = staging_dir / f"{track.id}.m4a"
+            path.write_bytes(b"x" * DOWNLOAD_MIN_BYTES)
+            return DownloadResult(ok=True, path=str(path), video_id=kwargs["video_id"])
+
+        transfer = Mock(side_effect=retrieve)
+        downloads = LocalDownloadSyncAdapter(self.store, self.adapter, manifests, download=transfer)
+        runner = PlaylistSync(self.store, self.adapter, downloads=downloads)
+        with patch("core.sync_adapters.read_stream_info",
+                   return_value={"container": "m4a", "duration_ms": 180_000}):
+            first = await runner.run_once(link.link_id)
+            self.assertEqual(first.counts, {"confirmed": 2})
+            before = load_local_manifest("mirror-1", manifests_dir=manifests)
+            self.assertEqual(len(before.tracks), 2)
+            audio_files_before = sorted(p.name for p in library.glob("*.m4a"))
+            self.assertEqual(len(audio_files_before), 2)
+
+            # El origen elimina la pista "b"; modo espejo la retira del manifiesto pero conserva el archivo en disco.
+            self.provider.source = [song("a")]
+            second = await runner.run_once(link.link_id)
+            self.assertEqual(second.status, SyncStatus.COMPLETE)
+            after = load_local_manifest("mirror-1", manifests_dir=manifests)
+            self.assertEqual([tr.id for tr in after.tracks], ["a"])
+            self.assertEqual(sorted(p.name for p in library.glob("*.m4a")), audio_files_before)
+
+    def test_mirror_deletions_rejected_for_remote_targets(self):
+        with self.assertRaises(ValueError):
+            SyncLink(self.source, self.target, mirror_deletions=True)
+
+    async def test_mirror_deletions_preserves_tracks_from_sibling_links_sharing_manifest(self):
+        manifests = self.root / "manifests"
+        library = self.root / "library"
+        library.mkdir()
+        save_local_manifest(name="Compartida", manifest_id="shared-1", manifests_dir=manifests)
+
+        source_a = PlaylistRef("Spotify", "source-a", "spotify-acct")
+        source_b = PlaylistRef("Spotify", "source-b", "spotify-acct")
+        tracks_by_playlist = {
+            "source-a": [song("a"), song("b")],
+            "source-b": [song("c")],
+        }
+
+        async def fetch_by_pid(platform, pid, *, use_cache):
+            items = tracks_by_playlist[pid]
+            return PlaylistMeta(pid, source_total=len(items), read_complete=True, can_edit=True), [
+                replace(tr) for tr in items
+            ]
+
+        self.provider.fetch_playlist = fetch_by_pid
+        link_a = self.store.add(SyncLink(
+            source_a,
+            DownloadTarget("shared-1", str(library)),
+            include_existing=True,
+            mirror_deletions=True,
+        ))
+        link_b = SyncLink(
+            source_b,
+            DownloadTarget("shared-1", str(library)),
+            include_existing=True,
+            mirror_deletions=True,
+        )
+        with self.store._connect(write=True) as db:
+            db.execute(
+                "INSERT INTO sync_links(id, payload) VALUES (?, ?)",
+                (link_b.link_id, self.store._encode(link_b)),
+            )
+
+        def retrieve(track, *, staging_dir, **kwargs):
+            staging_dir.mkdir(parents=True)
+            path = staging_dir / f"{track.id}.m4a"
+            path.write_bytes(b"x" * DOWNLOAD_MIN_BYTES)
+            return DownloadResult(ok=True, path=str(path), video_id=kwargs["video_id"])
+
+        downloads = LocalDownloadSyncAdapter(self.store, self.adapter, manifests, download=retrieve)
+        runner = PlaylistSync(self.store, self.adapter, downloads=downloads)
+        with patch("core.sync_adapters.read_stream_info",
+                   return_value={"container": "m4a", "duration_ms": 180_000}):
+            await runner.run_once(link_a.link_id)
+            await runner.run_once(link_b.link_id)
+            before = load_local_manifest("shared-1", manifests_dir=manifests)
+            self.assertEqual([tr.id for tr in before.tracks], ["a", "b", "c"])
+            audio_files_before = sorted(p.name for p in library.glob("*.m4a"))
+
+            # link_a pierde "b": prune retira "b", pero mantiene "a" y "c" (de link_b) y el audio en disco.
+            tracks_by_playlist["source-a"] = [song("a")]
+            res = await runner.run_once(link_a.link_id)
+            self.assertEqual(res.status, SyncStatus.COMPLETE)
+            after = load_local_manifest("shared-1", manifests_dir=manifests)
+            self.assertEqual([tr.id for tr in after.tracks], ["a", "c"])
+            self.assertEqual(sorted(p.name for p in library.glob("*.m4a")), audio_files_before)
+
+            # Defensa en profundidad: prune directo sobre el adaptador también protege "c" de link_b.
+            removed = await downloads.prune(link_a, {recording_ref(song("a"))})
+            self.assertEqual(removed, 0)
+            after_direct = load_local_manifest("shared-1", manifests_dir=manifests)
+            self.assertEqual([tr.id for tr in after_direct.tracks], ["a", "c"])

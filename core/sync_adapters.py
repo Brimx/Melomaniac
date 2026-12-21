@@ -18,7 +18,7 @@ from core.music_identity import canonical, recording_ref
 from core.platform import is_android
 from core.playlist_sync import (
     DownloadOutcome, DownloadTarget, PlaylistRef, PlaylistSnapshot, SnapshotEntry,
-    SyncBlocked, SyncItem, SyncLink, SyncStatus,
+    SyncBlocked, SyncItem, SyncLink, SyncStatus, _shared_manifest_recordings,
 )
 from core.sync_store import SyncStore
 from engine.audio_metadata import read_stream_info
@@ -244,6 +244,35 @@ class LocalDownloadSyncAdapter:
             if manifest is None:
                 raise SyncBlocked(SyncStatus.PERMISSION, "manifest_unavailable")
         return outcome
+
+    async def prune(self, link: SyncLink, active_recording_keys: set[str]) -> int:
+        """Retira del manifiesto local las pistas ausentes en el origen sin borrar audio en disco."""
+        target = link.target
+        assert isinstance(target, DownloadTarget)
+        return await asyncio.to_thread(self._prune_manifest, link, target, active_recording_keys)
+
+    def _prune_manifest(self, link: SyncLink, target: DownloadTarget, active_recording_keys: set[str]) -> int:
+        self._target(target)
+        kept_keys = set(active_recording_keys)
+        removed = 0
+
+        def detach(manifest) -> bool:
+            nonlocal removed
+            if manifest.manifest_id != target.manifest_id:
+                raise SyncBlocked(SyncStatus.PERMISSION, "manifest_unavailable")
+            kept = [track for track in manifest.tracks if recording_ref(track) in kept_keys]
+            removed = len(manifest.tracks) - len(kept)
+            if removed <= 0:
+                return False
+            manifest.tracks[:] = kept
+            return True
+
+        with self.store.effect(link):
+            kept_keys |= _shared_manifest_recordings(self.store, link)
+            manifest, _ = mutate_local_manifest(target.manifest_id, detach, manifests_dir=self.manifests_dir)
+            if manifest is None:
+                raise SyncBlocked(SyncStatus.PERMISSION, "manifest_unavailable")
+        return removed
 
     @staticmethod
     def _usable(path: Path, target: DownloadTarget, track: Track) -> bool:

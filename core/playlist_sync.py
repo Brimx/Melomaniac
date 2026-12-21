@@ -8,7 +8,7 @@ from collections import Counter
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Callable, Protocol
 from uuid import uuid4
 
 from core.config import SPOTIFY_ADD_CHUNK
@@ -78,6 +78,7 @@ class SyncLink:
     last_success: float | None = None
     next_due: float = 0.0
     while_open: bool = False
+    mirror_deletions: bool = False
 
     @property
     def schedule(self):
@@ -92,6 +93,8 @@ class SyncLink:
             not opaque_id(self.link_id) or self.version < 1
             or not isinstance(self.interval_seconds, int) or self.interval_seconds < 1
             or not isinstance(self.while_open, bool)
+            or not isinstance(self.mirror_deletions, bool)
+            or (self.mirror_deletions and not isinstance(self.target, DownloadTarget))
             or (self.while_open and self.interval_seconds not in SYNC_INTERVALS.values())
             or self.source == self.target
         ):
@@ -186,6 +189,25 @@ class DownloadAdapter(Protocol):
     async def download(self, link: SyncLink, item: SyncItem) -> DownloadOutcome: ...
 
 
+def _shared_manifest_recordings(store, link: SyncLink) -> set[str]:
+    target = link.target
+    if not isinstance(target, DownloadTarget):
+        return set()
+    links_fn = getattr(store, "links", None)
+    items_fn = getattr(store, "items", None)
+    if not callable(links_fn) or not callable(items_fn):
+        return set()
+    shared: set[str] = set()
+    for other in links_fn():
+        if other.link_id == link.link_id:
+            continue
+        if isinstance(other.target, DownloadTarget) and other.target.manifest_id == target.manifest_id:
+            for item in items_fn(other.link_id):
+                if item.state != "absent" and item.recording_key:
+                    shared.add(item.recording_key)
+    return shared
+
+
 class PlaylistSync:
     def __init__(self, store: SyncStore, source: SourceAdapter, *, remote: RemoteAdapter | None = None,
                  downloads: DownloadAdapter | None = None) -> None:
@@ -195,6 +217,15 @@ class PlaylistSync:
         self.downloads = downloads
         self.schedule_changed = asyncio.Event()
         self.active_runs: set[asyncio.Future] = set()
+        self.progress_callback: Callable[[dict], None] | None = None
+
+    def _emit_progress(self, link_id: str, phase: str, **extra) -> None:
+        cb = self.progress_callback
+        if callable(cb):
+            try:
+                cb({"link_id": link_id, "phase": phase, **extra})
+            except Exception:
+                pass
 
     async def _snapshot(self, ref: PlaylistRef) -> PlaylistSnapshot:
         first = await self.source.snapshot(ref)
@@ -250,6 +281,7 @@ class PlaylistSync:
                 link = await asyncio.to_thread(self.store.get, link_id)
                 if not link.enabled:
                     return SyncResult(SyncStatus.DEFERRED, link_id, {}, reason="paused")
+                self._emit_progress(link_id, "validating")
                 remote = isinstance(link.target, PlaylistRef)
                 if remote:
                     if self.remote is None:
@@ -261,10 +293,12 @@ class PlaylistSync:
                     await self.downloads.validate(link.target)
                 snapshot = _observations.get(link.source) if _observations is not None else None
                 if snapshot is None:
+                    self._emit_progress(link_id, "reading_source")
                     snapshot = await self._snapshot(link.source)
                     if _observations is not None:
                         _observations[link.source] = snapshot
                 current = occurrences(snapshot)
+                self._emit_progress(link_id, "diffing", total=len(current))
                 if dry_run:
                     preview = await asyncio.to_thread(self.store.preview, link, current)
                     return SyncResult(SyncStatus.COMPLETE, link_id, dict(Counter(i.state for i in preview)),
@@ -277,7 +311,7 @@ class PlaylistSync:
                 else:
                     if _observations is not None:
                         await self._require_source(link, snapshot)
-                    downloaded = await self._apply_downloads(link, keys)
+                    downloaded = await self._apply_downloads(link, keys, current)
                 counts = await asyncio.to_thread(self.store.counts, link_id)
                 if counts.get("review") or counts.get("uncertain") or counts.get("sending"):
                     status = SyncStatus.REVIEW
@@ -327,13 +361,27 @@ class PlaylistSync:
                         known_recordings.add(item.recording_key)
             proposals: list[tuple[SyncItem, str]] = []
             reserved_ids = set()
+            pending_resolve = [
+                item for item in open_items
+                if item.state in ("pending", "retry") and item.key in keys
+            ]
+            total_resolve = len(pending_resolve)
+            resolved_idx = 0
             for item in open_items:
                 if item.state not in ("pending", "retry") or item.key not in keys:
                     continue
+                resolved_idx += 1
                 if item.recording_key in known_recordings:
                     await asyncio.to_thread(self.store.set_item, link, item, "skipped",
                                             reason="recording_already_observed")
                     continue
+                self._emit_progress(
+                    link.link_id,
+                    "resolving",
+                    done=resolved_idx,
+                    total=total_resolve,
+                    track=item.track.name,
+                )
                 match_id = item.match_id or await remote.resolve(item.track, link.target.platform)
                 if not match_id or not opaque_id(match_id):
                     await asyncio.to_thread(self.store.set_item, link, item, "review", reason="match_required")
@@ -349,6 +397,12 @@ class PlaylistSync:
             for offset in range(0, len(proposals), SPOTIFY_ADD_CHUNK):
                 await self._require_source(link, snapshot)
                 batch = proposals[offset:offset + SPOTIFY_ADD_CHUNK]
+                self._emit_progress(
+                    link.link_id,
+                    "writing",
+                    done=min(offset + len(batch), len(proposals)),
+                    total=len(proposals),
+                )
                 before = await remote.target_ids(link.target)
                 if before != previous:
                     raise SyncBlocked(SyncStatus.DEFERRED, "target_changed_before_write")
@@ -386,20 +440,33 @@ class PlaylistSync:
                 ):
                     raise SyncBlocked(SyncStatus.REVIEW, "target_edited_after_write")
 
-    async def _apply_downloads(self, link: SyncLink, keys: set[str]) -> int:
+    async def _apply_downloads(self, link: SyncLink, keys: set[str],
+                               current: list[SyncItem] | None = None) -> int:
         completed = 0
+        had_retry = False
         downloads = self.downloads
         assert downloads is not None and isinstance(link.target, DownloadTarget)
         items = await asyncio.to_thread(self.store.items, link.link_id)
         confirmed = {i.recording_key for i in items if i.state in ("confirmed", "present")}
+        pending_dl = [i for i in items if i.key in keys and i.state in ("pending", "retry")]
+        total_dl = len(pending_dl)
+        dl_idx = 0
         for item in items:
             if item.key not in keys or item.state not in ("pending", "retry"):
                 continue
+            dl_idx += 1
             if item.recording_key in confirmed:
                 await asyncio.to_thread(self.store.set_item, link, item, "skipped",
                                         reason="recording_already_observed")
                 continue
             await asyncio.to_thread(self.store.require_current, link)
+            self._emit_progress(
+                link.link_id,
+                "downloading",
+                done=dl_idx,
+                total=total_dl,
+                track=item.track.name,
+            )
             result = await downloads.download(link, item)
             await asyncio.to_thread(self.store.set_item, link, item, result.state,
                                     match_id=item.match_id, reason=result.reason, job_id=result.job_id)
@@ -407,5 +474,14 @@ class PlaylistSync:
                 confirmed.add(item.recording_key)
             completed += int(result.state == "confirmed")
             if result.state == "retry":
+                had_retry = True
                 break
+        if link.mirror_deletions and not had_retry and current is not None:
+            prune_fn = getattr(downloads, "prune", None)
+            if callable(prune_fn):
+                self._emit_progress(link.link_id, "pruning")
+                await asyncio.to_thread(self.store.require_current, link)
+                shared_recordings = await asyncio.to_thread(_shared_manifest_recordings, self.store, link)
+                active_recordings = {item.recording_key for item in current} | shared_recordings
+                await prune_fn(link, active_recordings)
         return completed

@@ -42,7 +42,12 @@ class AccountVerifier:
                     channel = await client.current_account_id()
                     if channel and session is client._ytm:
                         return account_id_for(platform, channel)
-            # /me/storefront identifica el país, no al usuario de Apple Music.
+            if platform == "Apple Music" and not self.api.apple_auth_error:
+                client = getattr(self.api, "_apple", None)
+                headers = getattr(client, "_am_headers", None) or {}
+                token = str(headers.get("media-user-token") or "").strip()
+                if token:
+                    return account_id_for("Apple Music/library", token)
         except Exception:
             # Nunca propagar la respuesta privada de perfil a informes ni al programador.
             return None
