@@ -55,6 +55,9 @@ Después le añadí una biblioteca local y un reproductor integrado. Uso Linux y
 - **Transferencia entre plataformas** — Reconstruye listas entre YouTube Music, Apple Music y Spotify desde una playlist en streaming, un archivo local (`M3U/M3U8`, `PLS`, `WPL`, `XSPF`, `CSV`, `TXT`), un archivo de audio o texto pegado.
 - **Motor de coincidencia** — Matching multi-fase con RapidFuzz, ISRC exacto (Apple Music), duración y flag explícito. Incluye transliteración cirílica, deduplicación de consultas y reporte Post-Mortem para resolver pistas dudosas.
 - **Inicio y Biblioteca** — Accesos rápidos, reanudación de reproducción, playlists recientes, favoritos persistentes, búsqueda y filtros. Las tarjetas muestran la duración total cuando está disponible. Reúne playlists sincronizadas, carpetas locales, descargas y manifiestos importados sin audio.
+- **Flow (descubrimiento)** — Perfil local de recomendaciones con apodo y avatar, interruptores de fuente, selección de semillas, exclusión de artistas separada de las exclusiones de la Biblioteca y un control de mezcla que renueva las sugerencias al instante. Añade artistas relacionados y amplía Esenciales desde el catálogo de cada artista.
+- **Sincronización de playlists** — Vincula una playlist de origen con un destino entre plataformas o una carpeta local de descargas y aplica los cambios del origen al abrir la app o bajo demanda (`--sync-once`), con notificaciones ligeras en la bandeja del sistema. El modo espejo retira pistas borradas de los manifiestos locales sin eliminar audio ni entradas de otras playlists que comparten el manifiesto.
+- **Favoritos y estadísticas de escucha** — Importa canciones favoritas de todas las cuentas conectadas (YouTube Music, Apple Music y Spotify) con errores por fuente, y separa actividad, historial de escucha y estadísticas de biblioteca, incluida la importación privada del historial.
 - **Buscar y Gestión** — Busca canciones, álbumes y artistas en la vista dedicada; fusiona fuentes, añade pistas a playlists, transfiere y exporta desde Gestión o la Biblioteca.
 - **Reproductor integrado** — Autoplay opcional, radio y canciones similares, con prioridad a copias locales disponibles. Barra global, cola reordenable, shuffle/repeat, letras sincronizadas, MPRIS en Linux y escena Reproduciendo. Reproduce archivos locales y pistas remotas compatibles sin guardarlas como descargas; algunos streams en Linux requieren FFmpeg. Incluye crossfade, reanudación de la última pista local y un visualizador con espectro para pistas locales compatibles.
 - **Metadatos y letras** — Edita etiquetas, portada y letra (texto o LRC) de archivos locales desde el menú de una pista en Biblioteca. Puedes buscar letras en LRCLIB y guardar las sincronizadas en `.lrc`, según el formato y los ajustes.
@@ -98,9 +101,9 @@ Después le añadí una biblioteca local y un reproductor integrado. Uso Linux y
 
 ## Roadmap
 
-- **Sincronización entre playlists:** vincular una playlist de origen con otra de destino y reflejar los cambios del origen usando el mismo motor de coincidencia que en las transferencias. Primero al abrir la app; después, evaluar un servicio ligero y opcional en segundo plano.
+- **Sincronización de playlists, siguiente:** servicio ligero opcional en segundo plano, sincronización bidireccional con resolución de conflictos y política de borrados, e historial detallado por ejecución.
 - **Descarga automática de nuevas pistas:** seguir una playlist descargada para encolar las canciones nuevas en la misma carpeta, sin volver a descargar las existentes.
-- **Flow (descubrimiento):** perfil local de recomendaciones basado en tu biblioteca, tus favoritos y el futuro historial de escucha. La meta es sugerir música más allá de lo último que escuchaste y explicar cada recomendación.
+- **Flow, siguiente:** estaciones por artista, validación en Android y piloto de Essentia para afinidad por contenido.
 - **Android:** desde 5.7.0 el APK ARM64 es mayormente estable (descargas M4A nativas cuando hay un flujo compatible), aún sujeto a refinamientos y a validación en dispositivos, incluida la reproducción con la pantalla apagada.
 
 [Ver el roadmap en el sitio oficial](https://melomaniac.dev/?lang=es#roadmap).

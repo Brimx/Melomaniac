@@ -55,6 +55,9 @@ I later added a local library and a built-in player. I use Linux and wanted to l
 - **Cross-platform transfers** — Rebuild playlists between YouTube Music, Apple Music, and Spotify from a streaming playlist, a local file (`M3U/M3U8`, `PLS`, `WPL`, `XSPF`, `CSV`, `TXT`), an audio file, or pasted text.
 - **Matching engine** — Multi-stage matching with RapidFuzz, exact ISRC (Apple Music), duration, and explicit flags. Includes Cyrillic transliteration, query deduplication, and a Post-Mortem report to resolve ambiguous tracks.
 - **Home and Library** — Quick actions, playback resume, recent playlists, persistent favorites, search, and filters. Playlist cards show total duration when available. Brings together synced playlists, local folders, downloads, and imported manifests without audio.
+- **Flow discovery** — A local recommendation profile with nickname and avatar, source toggles, seed selection, artist exclusions kept separate from Library exclusions, and a mix slider that renews suggestions instantly. Adds related artists and expands Essentials from artist catalogs.
+- **Playlist sync** — Link a source playlist to a destination across streaming services or a local download folder, then apply source changes on app open or on demand (`--sync-once`), with lightweight tray notifications. Mirror-deletions mode detaches removed tracks from local manifests without deleting audio files or entries owned by other playlists sharing the manifest.
+- **Favorites and listening insights** — Import liked songs from every connected account (YouTube Music, Apple Music, Spotify) with per-source error reporting, and keep activity, listening history, and library statistics separate, including private history imports.
 - **Search and playlist management** — Find songs, albums, and artists in a dedicated view; merge sources, add tracks to playlists, transfer, and export from Management or the Library.
 - **Integrated player** — Optional autoplay, radio and similar tracks, preferring available local copies. Global player bar, reorderable queue, shuffle/repeat, synchronized lyrics, MPRIS on Linux, and a Now Playing scene. Plays local files and streams supported tracks without saving them as downloads; some Linux streams require FFmpeg. Includes crossfade, resume of the last local track, and a spectrum visualizer for supported local tracks.
 - **Metadata and lyrics** — Edit tags, artwork, and lyrics (plain text or LRC) for local files from a track’s Library menu. You can look up lyrics on LRCLIB and save synced lyrics in `.lrc`, depending on format and settings.
@@ -98,9 +101,9 @@ I later added a local library and a built-in player. I use Linux and wanted to l
 
 ## Roadmap
 
-- **Playlist sync:** link a source playlist to a destination and apply source changes using the same matching engine as transfers. Start with checks when the app opens, then evaluate an optional lightweight background service.
+- **Playlist sync, next:** an optional lightweight background service, two-way sync with conflict resolution and a deletion policy, and a detailed per-run transfer history.
 - **Automatic downloads for new tracks:** follow a downloaded playlist to queue new tracks in the same folder without downloading existing files again.
-- **Flow (discovery):** a local recommendation profile based on your library, favorites, and planned listening history. The goal is to recommend music beyond your most recent plays and explain each suggestion.
+- **Flow, next:** artist stations, Android validation, and an Essentia pilot for content-based affinity.
 - **Android:** since 5.7.0 the ARM64 APK is mostly stable (native M4A downloads when a compatible stream is available), still subject to refinements and device validation, including screen-off playback.
 
 [See the roadmap on the website](https://melomaniac.dev/?lang=en#roadmap).

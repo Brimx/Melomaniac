@@ -49,10 +49,16 @@ Melomaniac/
 │   ├── availability.py            # Escaneo lazy y precarga ISRC de Apple
 │   ├── cache.py                   # make_cache_key y compatibilidad legacy
 │   ├── config.py                  # Plataformas, límites y tamaños de lote
+│   ├── flow.py                    # Perfil de Flow y recomendaciones reproducibles
+│   ├── insights.py                # Actividad, historial de escucha y estadísticas
 │   ├── library_models.py          # PlaylistSummary, LibrarySnapshot y estado
 │   ├── library_store.py           # Persistencia atómica de metadatos locales
 │   ├── models.py                  # Track, PlaylistMeta, SearchResult, enums
 │   ├── playback.py                # Cola PlayQueue, audio y modos repeat/shuffle
+│   ├── playlist_sync.py           # Diferencia por ocurrencia y seguimientos incrementales
+│   ├── sync_adapters.py           # Adaptadores para MusicApiService y el almacén local
+│   ├── sync_runtime.py            # Ejecuciones al abrir, bajo demanda y por temporizador
+│   ├── sync_store.py              # Vínculos y altas pendientes en el diario de trabajos
 │   ├── download_flow.py           # DownloadRunner: cola yt-dlp, pausa y reintentos
 │   ├── state.py                   # AppState y flujo BLoC/Observer
 │   ├── transfer.py                # Reporte de transferencia y búsqueda con rate limit
@@ -90,6 +96,8 @@ Melomaniac/
 │   ├── releases.py                # Lanzamientos recientes y fotos vía Deezer (caché TTL)
 │   ├── settings_store.py          # Persistencia de ajustes y preferencias
 │   ├── favorites_store.py         # Favoritos persistentes de pistas y playlists
+│   ├── flow.py                    # Entrada de Flow con preferencias locales reversibles
+│   ├── sync_identity.py           # Vínculos privados de sesión para syncs (sin credenciales)
 │   ├── feedback_client.py         # Envío voluntario de feedback
 │   ├── update_flow.py             # Plan, descarga y aplicación por canal
 │   ├── updater.py                 # Verificación, staging y rollback
@@ -97,9 +105,9 @@ Melomaniac/
 ├── ui/
 │   ├── theme/                     # tokens.py, fonts.py, icons.py
 │   ├── components/                # widgets.py, song_row.py, skeletons.py, playlist_card.py, context_menu.py, telemetry.py
-│   ├── dialogs/                   # organize_panel.py, division_dialogs.py, playlist_meta_dialog.py, metadata_editor.py, update_dialog.py, feedback_dialog.py, transfer_*, export_dialog.py, merge_dialog.py, recovery_panel.py
+│   ├── dialogs/                   # organize_panel.py, division_dialogs.py, playlist_meta_dialog.py, metadata_editor.py, update_dialog.py, feedback_dialog.py, transfer_*, export_dialog.py, merge_dialog.py, recovery_panel.py, whats_new_dialog.py
 │   ├── setup/                     # auth_manager.py, config_wizard.py, wizard_forms.py, onboarding.py, onboarding_bg.py
-│   ├── views/                     # home_view.py, library_view.py, playlist_detail_*, downloads_view.py, search_view.py, config_*
+│   ├── views/                     # home_view.py, library_view.py, playlist_detail_*, downloads_view.py, search_view.py, flow_view.py, insights_view.py, sync_view.py, config_*
 │   ├── player/                    # player_bar.py, bar_layout.py, player_queue.py, now_playing_scene.py, player_mpris.py
 │   └── shell/                     # main_ui.py, main_layout.py, main_actions.py, catalog_panel.py, nav_rail.py, sidebar.py, keymap.py
 ├── resources/fonts/               # Stack Sans e IBM Plex; CJK opcional
@@ -226,7 +234,7 @@ La UI agrupa la cola por playlist y separa las completadas de la sesión. `servi
 
 ### Reproductor de audio y MPRIS
 
-El reproductor vive en `ui.player.player_bar.PlayerBar` y usa `flet-audio` con `FLET_DESKTOP_FLAVOR=full`. Reproduce archivos locales y pistas remotas compatibles resueltas bajo demanda, mantiene la cola reordenable en `core.playback.PlayQueue` y admite repeat, shuffle, crossfade, letras sincronizadas y reanudación de la última pista local. En Linux, `services.mpris_service.MPRISService` (`org.mpris.MediaPlayer2.melomaniac`) sincroniza estado, posición, carátulas y metadatos con el bus D-Bus vía `ui.player.player_mpris.MprisController`.
+El reproductor vive en `ui.player.player_bar.PlayerBar` sobre el contrato `AudioBackend` (`core/playback.py`): `libmpv` en escritorio (`services/mpv_audio_backend.py`) y Android Media3 (`services/media3_audio_backend.py`), con `flet-audio` como respaldo (`FLET_DESKTOP_FLAVOR=full`). Reproduce archivos locales y pistas remotas compatibles resueltas bajo demanda, mantiene la cola reordenable en `core.playback.PlayQueue` y admite repeat, shuffle, crossfade, letras sincronizadas y reanudación de la última pista local. En Linux, `services.mpris_service.MPRISService` (`org.mpris.MediaPlayer2.melomaniac`) sincroniza estado, posición, carátulas y metadatos con el bus D-Bus vía `ui.player.player_mpris.MprisController`.
 
 Las recomendaciones de autoplay, radio y canciones similares se obtienen en `services.radio`, se filtran en `core.radio` y priorizan copias locales mediante `services.local_index`. El reproductor conserva la cola y coordina la carga de recomendaciones.
 
@@ -237,6 +245,12 @@ Melomaniac consulta endpoints públicos sin autenticación de la API web de Deez
 - **`services/releases.py` (lanzamientos recientes en Inicio y retratos de artistas):** consulta `https://api.deezer.com/search/artist` y `https://api.deezer.com/artist/{artist_id}/albums` para los artistas del perfil, exigiendo coincidencia exacta por `artist_key` normalizada antes de aceptar un artista o lanzamiento. Persiste los datos de forma atómica en `RELEASES_CACHE_JSON` (`releases_cache.json` dentro de `CONFIG_DIR` en escritorio o `FLET_APP_STORAGE_CACHE` en Android) con un **TTL de 24 h (`86400 s`)** para lanzamientos recientes (recurriendo a caché vencida si falla la red) y un **TTL de 7 días (`7 * 86400 s`)** más caché en memoria para retratos de artistas, combinando los campos por artista sin sobrescribirse entre sí.
 - **`services/covers.py` (respaldo de portadas de álbum):** consulta `https://api.deezer.com/search/album` (limitado por `COVER_DEEZER_INTERVAL` y `cover_breaker`) tras las portadas incrustadas/sidecar, carátulas de origen ajenas a YouTube, MusicBrainz/Cover Art Archive por ISRC e iTunes Search, validando similitud de álbum y artista antes de normalizar la imagen.
 - **`services/radio.py` (respaldo de radio y canciones similares):** consulta `https://api.deezer.com/search/track`, `https://api.deezer.com/artist/{artist_id}/radio` y `https://api.deezer.com/artist/{artist_id}/related` cuando YouTube Music no devuelve candidatas válidas, antes de priorizar copias locales mediante `services.local_index`.
+
+## Flow, estadísticas y sincronización de playlists
+
+Flow convierte la evidencia personal en un perfil local de recomendaciones: `core.flow` posee el perfil y los pesos de fuente, `services.flow` expone preferencias locales reversibles y `ui.views.flow_view` es la superficie editorial para apodo, avatar, interruptores de fuente, semillas, exclusión de artistas y el control de mezcla. `core.insights` agrega actividad de la app, historial de reproducción y estadísticas de música para `ui.views.insights_view`, y los lanzamientos recientes de Inicio vienen de `services.releases` (API pública web de Deezer) con caché de lanzamientos de 24 h y de retratos de artista de 7 días.
+
+La sincronización de playlists vincula una playlist de origen con un destino, sea una plataforma de streaming o una carpeta local de descargas. `core.playlist_sync` calcula la diferencia por ocurrencia y ejecuta seguimientos incrementales, `core.sync_adapters` aísla cada destino (MusicApiService y el almacén local de audio), `core.sync_store` persiste vínculos y altas pendientes en el diario de trabajos, y `core.sync_runtime` compone ejecuciones al abrir, bajo demanda y por temporizador, incluido el `--sync-once` headless y las notificaciones de bandeja. El modo espejo retira pistas borradas de un manifiesto local conservando los archivos de audio y las entradas de otros vínculos que lo comparten. `services.sync_identity` ofrece vínculos privados de sesión para operaciones automáticas y nunca guarda credenciales; `ui.views.sync_view` administra las sincronizaciones persistentes desde la app.
 
 ## Concurrencia, caché y resiliencia
 
