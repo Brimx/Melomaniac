@@ -182,6 +182,7 @@ class TestCollapsibleNavRail(unittest.TestCase):
         self.assertEqual(ui._rail_dests[-1][0], 3)
         self.assertFalse(ui._rail_collapsed)
         self.assertEqual(ui._nav_rail.width, RAIL_W_EXPANDED)
+        self.assertIsNone(ui._nav_rail.shadow)
         self.assertFalse(ui._rail_brand_slot.visible)
 
         ui._toggle_rail()
@@ -194,18 +195,59 @@ class TestCollapsibleNavRail(unittest.TestCase):
         self.assertTrue(rebuilt._rail_collapsed)
         self.assertEqual(rebuilt._nav_rail.width, RAIL_W_COLLAPSED)
 
-    def test_profile_opens_appearance_even_when_config_is_already_active(self) -> None:
+    def test_profile_opens_music_profile_with_picker_and_identity_callback(self) -> None:
+        from ui.shell.main_ui import PlaylistManagerUI
+
         ui = self._build_rail_harness()
-        config = ui._module_panels[3]
-        config.select_section = MagicMock()
-        ui._panel_config = config
+        picker = object()
+        ui._file_picker = picker
+        ui._refresh_rail_profile = MagicMock()
+        ui._mobile_shell = SimpleNamespace(refresh_profile_avatar=MagicMock(), header=ft.Container())
+        ui._panel_inicio = SimpleNamespace(refresh=MagicMock())
+        ui._on_profile_identity_changed = lambda: PlaylistManagerUI._on_profile_identity_changed(ui)
+        ui._panel_flow = SimpleNamespace(open_profile_dialog=MagicMock())
+        ui._open_profile_dialog = MagicMock(
+            side_effect=lambda: PlaylistManagerUI._open_profile_dialog(ui)
+        )
         profile = ui._nav_rail.content.controls[-1].controls[0]
 
         profile.on_click(None)
-        self.assertEqual(ui._current_module, 3)
-        config.select_section.assert_called_once_with("apariencia")
-        profile.on_click(None)
-        self.assertEqual(config.select_section.call_count, 2)
+        ui._open_profile_dialog.assert_called_once_with()
+        ui._panel_flow.open_profile_dialog.assert_called_once()
+        kwargs = ui._panel_flow.open_profile_dialog.call_args.kwargs
+        self.assertIs(kwargs["picker"], picker)
+        self.assertNotIn("on_open_appearance", kwargs)
+
+        kwargs["on_identity_changed"]()
+        ui._refresh_rail_profile.assert_called_once_with(update=True)
+        ui._mobile_shell.refresh_profile_avatar.assert_called_once_with()
+        ui._panel_inicio.refresh.assert_called_once_with()
+
+    def test_config_appearance_section_excludes_local_profile_card(self) -> None:
+        from ui.views.config_sections import build_apariencia_section
+
+        def _texts(ctrl):
+            if isinstance(ctrl, ft.Text) and isinstance(ctrl.value, str):
+                yield ctrl.value
+            content = getattr(ctrl, "content", None)
+            if content is not None:
+                yield from _texts(content)
+            for child in getattr(ctrl, "controls", None) or ():
+                yield from _texts(child)
+
+        dummy_view = SimpleNamespace(
+            _page_ref=SimpleNamespace(width=1280.0),
+            _selected_theme_id="sala",
+            _on_select_theme=lambda _tid: None,
+            _on_apply_theme=lambda _e: None,
+            _on_texture_change=lambda _v: None,
+            _on_explicit_badge_change=lambda _v: None,
+            _on_language_change=lambda _v: None,
+            select_section=lambda _s: None,
+        )
+        cards = build_apariencia_section(dummy_view)
+        all_text = [txt for card in cards for txt in _texts(card)]
+        self.assertNotIn("Perfil local", all_text)
 
     def test_auto_collapse_below_1100_and_active_downloads_badge(self) -> None:
         ui = self._build_rail_harness(width=1280.0)
@@ -287,6 +329,7 @@ class TestHomeViewAndMainUIIntegration(unittest.TestCase):
         )
         opened: list[PlaylistSummary] = []
         wizards: list[str | None] = []
+        direct_calls: list[str] = []
         home = HomeView(
             page,
             state,
@@ -295,12 +338,34 @@ class TestHomeViewAndMainUIIntegration(unittest.TestCase):
             on_navigate=lambda _i: None,
             on_open_playlist=opened.append,
             on_open_wizard=wizards.append,
+            on_new_sync=lambda: direct_calls.append("new_sync"),
+            on_import_favorites=lambda: direct_calls.append("import_favorites"),
+            on_create_playlist=lambda: direct_calls.append("create_playlist"),
         )
         self.assertEqual(home._hero.height, HOME_HERO_H)
         self.assertEqual(len(home._platter_card.shadow), 2)
-        self.assertEqual(len(home._conn_rows_col.controls), 3)
-        self.assertEqual(home._conn_rows_col.controls[0].height, HOME_CONN_ROW_H)
+        self.assertEqual(len(home._conn_strip.controls), 3)
+        # Desktop pills include icon + dot + short name
+        self.assertEqual(len(home._conn_strip.controls[0].content.controls), 3)
+        # Grid 2x2 has 2 rows x 2 cards with expand=True and no Python on_hover callback
+        self.assertIsInstance(home._quick_actions_grid, ft.Column)
+        self.assertEqual(len(home._quick_actions_grid.controls), 2)
+        grid_cards = []
+        for row in home._quick_actions_grid.controls:
+            self.assertIsInstance(row, ft.Row)
+            self.assertNotEqual(row.vertical_alignment, ft.CrossAxisAlignment.STRETCH)
+            self.assertEqual(len(row.controls), 2)
+            for card in row.controls:
+                self.assertTrue(card.expand)
+                self.assertIsNone(card.on_hover)
+                grid_cards.append(card)
+        grid_cards[1].on_click(None)
+        grid_cards[2].on_click(None)
+        grid_cards[3].on_click(None)
+        self.assertEqual(direct_calls, ["new_sync", "import_favorites", "create_playlist"])
         self.assertEqual(len(home._recents_row.controls), 1)
+        self.assertFalse(home._rotation_sec.visible)
+        self.assertFalse(home._releases_sec.visible)
 
         home._on_continuar_click()
         self.assertEqual(play_clicks, [1])
@@ -308,6 +373,220 @@ class TestHomeViewAndMainUIIntegration(unittest.TestCase):
         self.assertEqual(wizards, ["Spotify"])
         home._open_recent(recent)
         self.assertEqual(opened, [recent])
+
+    def test_recent_albums_store_and_home_recommendations(self) -> None:
+        from core.models import Track
+
+        settings_store.record_recent_playlist("Spotify", "pl-1")
+        settings_store.record_recent_album(
+            "Apple Music",
+            "alb-1",
+            "Variety",
+            artist="Mariya Takeuchi",
+            img_url="https://example.com/variety.jpg",
+        )
+        # Duplicate with empty album_id deduplicates deterministically
+        settings_store.record_recent_album("Spotify", "", "Plastic Love", artist="Mariya Takeuchi")
+        settings_store.record_recent_album("Spotify", "", "Plastic Love", artist="Mariya Takeuchi")
+        albums = settings_store.get_recent_albums()
+        self.assertEqual(len(albums), 2)
+        self.assertEqual(albums[0]["name"], "Plastic Love")
+        self.assertTrue(albums[0]["id"].startswith("name:"))
+        self.assertEqual(albums[1]["id"], "alb-1")
+        # Coexists with recent_playlists without overwriting
+        playlists = settings_store.get_recent_playlists()
+        self.assertEqual([(p["platform"], p["id"]) for p in playlists], [("Spotify", "pl-1")])
+
+        recent_pl = PlaylistSummary(
+            id="pl-1",
+            name="City Pop 1983",
+            platform="Spotify",
+            track_count=24,
+            cover_urls=(),
+            synced_at=1_700_000_000.0,
+        )
+        lib_state = SimpleNamespace(
+            get_playlists=lambda _plat=None: [recent_pl] if _plat == "Spotify" else [],
+            local_playlists=[],
+            local_folders=[],
+            subscribe=lambda _cb: None,
+        )
+        played_calls: list[tuple[list[Track], int]] = []
+        player_bar = SimpleNamespace(
+            queue=SimpleNamespace(current=None),
+            is_playing=False,
+            position_ms=0,
+            duration_ms=0,
+            play_tracks=lambda tracks, start_index=0, **_kw: played_calls.append((list(tracks), start_index)),
+            subscribe=lambda _cb: None,
+            unsubscribe=lambda _cb: None,
+            subscribe_position=lambda _cb: None,
+            unsubscribe_position=lambda _cb: None,
+        )
+        opened_albums: list[tuple[str, str, str]] = []
+        opened_artists: list[tuple[str, str]] = []
+        mobile_page = _mock_page(width=390.0)
+        state = AppState(service=None)  # type: ignore[arg-type]
+        home_mobile = HomeView(
+            mobile_page,
+            state,
+            library_state=lib_state,
+            player_bar=player_bar,
+            on_open_album=lambda name, artist, plat: opened_albums.append((name, artist, plat)),
+            on_open_artist=lambda artist, plat: opened_artists.append((artist, plat)),
+        )
+        # Compact/mobile platform pills show icon + dot only (no label text)
+        self.assertEqual(len(home_mobile._conn_strip.controls), 3)
+        self.assertEqual(len(home_mobile._conn_strip.controls[0].content.controls), 2)
+        # Recents merges albums and playlists ordered by ts desc
+        self.assertEqual(len(home_mobile._recents_row.controls), 3)
+        home_mobile._recents_row.controls[0].on_click(None)
+        self.assertEqual(opened_albums[-1], ("Plastic Love", "Mariya Takeuchi", "Spotify"))
+
+        # Conditional En rotación & Nuevos lanzamientos
+        rot_track = Track(
+            id="t1",
+            name="September",
+            artist="Mariya Takeuchi",
+            album="Request",
+            duration="4:30",
+            img_url="https://example.com/sep.jpg",
+            platform="Apple Music",
+        )
+        rel_track = Track(
+            id="t2",
+            name="New Single",
+            artist="Tatsuro Yamashita",
+            album="Softly",
+            album_artist="Tatsuro Yamashita",
+            duration="3:45",
+            img_url="https://example.com/softly.jpg",
+            platform="Apple Music",
+        )
+        fake_result = SimpleNamespace(
+            rotation=(SimpleNamespace(track=rot_track),),
+            new_releases=(SimpleNamespace(label="Softly", representative=SimpleNamespace(track=rel_track)),),
+        )
+        home_mobile._apply_home_recommendations(fake_result, update=False)
+        self.assertTrue(home_mobile._rotation_sec.visible)
+        self.assertTrue(home_mobile._releases_sec.visible)
+        rot_card_1 = home_mobile._rotation_row.controls[0]
+        rel_card_1 = home_mobile._releases_row.controls[0]
+
+        # Same signature reuses existing controls
+        home_mobile._apply_home_recommendations(fake_result, update=False)
+        self.assertIs(home_mobile._rotation_row.controls[0], rot_card_1)
+        self.assertIs(home_mobile._releases_row.controls[0], rel_card_1)
+
+        rot_card_1.on_click(None)
+        self.assertEqual(len(played_calls), 1)
+        self.assertEqual(played_calls[0][1], 0)
+        rel_card_1.on_click(None)
+        self.assertEqual(opened_albums[-1], ("Softly", "Tatsuro Yamashita", "Apple Music"))
+
+        # Empty recommendations hide both sections
+        home_mobile._apply_home_recommendations(
+            SimpleNamespace(rotation=(), new_releases=()), update=False
+        )
+        self.assertFalse(home_mobile._rotation_sec.visible)
+        self.assertFalse(home_mobile._releases_sec.visible)
+
+        # Live ArtistRelease items (albums/EPs/singles) render in Nuevos lanzamientos
+        from services.releases import ArtistRelease
+        live = [
+            ArtistRelease(
+                artist="Daft Punk",
+                title="Horizon",
+                release_date="2026-12-10",
+                record_type="single",
+                img_url="https://example.com/horizon.jpg",
+            )
+        ]
+        home_mobile._apply_home_recommendations(
+            SimpleNamespace(rotation=(), new_releases=()), live_releases=live, update=False
+        )
+        self.assertTrue(home_mobile._releases_sec.visible)
+        self.assertEqual(len(home_mobile._releases_row.controls), 1)
+        rel_live_card = home_mobile._releases_row.controls[0]
+        home_mobile._apply_home_recommendations(
+            SimpleNamespace(rotation=(), new_releases=()), live_releases=live, update=False
+        )
+        self.assertIs(home_mobile._releases_row.controls[0], rel_live_card)
+        rel_live_card.on_click(None)
+        self.assertEqual(opened_albums[-1], ("Horizon", "Daft Punk", ""))
+
+    def test_cover_controls_reused_across_refreshes(self) -> None:
+        import flet as ft
+        from ui.components.song_row import update_thumb_content
+
+        # 1. update_thumb_content reuses the same ft.Image when src changes.
+        wrap = ft.Container(width=120, height=120, content=ft.Container())
+        self.assertFalse(update_thumb_content(wrap, "", box=120, icon_size=24))
+        self.assertTrue(update_thumb_content(wrap, "https://example.com/a.jpg", box=120, icon_size=24))
+        first_img = wrap.content
+        self.assertIsInstance(first_img, ft.Image)
+        self.assertTrue(first_img.gapless_playback)
+        self.assertTrue(update_thumb_content(wrap, "https://example.com/b.jpg", box=120, icon_size=24))
+        self.assertIs(wrap.content, first_img)
+        self.assertEqual(first_img.src, "https://example.com/b.jpg")
+        self.assertFalse(update_thumb_content(wrap, "https://example.com/b.jpg", box=120, icon_size=24))
+
+        # 2. HomeView.refresh() keeps continue cover, favorites and recents intact.
+        page = _mock_page()
+        state = AppState(service=None)  # type: ignore[arg-type]
+        recent = PlaylistSummary(
+            id="pl-cover-1",
+            name="Night Drive",
+            platform="Spotify",
+            track_count=12,
+            cover_urls=["https://example.com/pl1.jpg"],
+            synced_at="2026-01-01T00:00:00",
+        )
+        lib_state = SimpleNamespace(
+            get_playlists=lambda _plat=None: [recent] if _plat == "Spotify" else [],
+            local_playlists=[],
+            local_folders=[],
+            subscribe=lambda _cb: None,
+        )
+        current_track = SimpleNamespace(
+            title="Song A",
+            artist="Artist A",
+            album="Album A",
+            source="LOCAL",
+            img_url="https://example.com/song-a.jpg",
+        )
+        player_bar = SimpleNamespace(
+            queue=SimpleNamespace(current=current_track),
+            is_playing=False,
+            position_ms=1000,
+            duration_ms=100000,
+            subscribe=lambda _cb: None,
+            unsubscribe=lambda _cb: None,
+            subscribe_position=lambda _cb: None,
+            unsubscribe_position=lambda _cb: None,
+        )
+        home = HomeView(
+            page,
+            state,
+            library_state=lib_state,
+            player_bar=player_bar,
+            on_navigate=lambda _i: None,
+            on_open_playlist=lambda _s: None,
+            on_open_wizard=lambda _p: None,
+        )
+        cont_img_1 = home._cont_cover_wrap.content
+        recent_card_1 = home._recents_row.controls[0]
+        self.assertIsInstance(cont_img_1, ft.Image)
+
+        home.refresh(update=False)
+        self.assertIs(home._cont_cover_wrap.content, cont_img_1)
+        self.assertIs(home._recents_row.controls[0], recent_card_1)
+
+        # Changing the track cover mutates src on the same ft.Image.
+        current_track.img_url = "https://example.com/song-b.jpg"
+        home.refresh(update=False)
+        self.assertIs(home._cont_cover_wrap.content, cont_img_1)
+        self.assertEqual(cont_img_1.src, "https://example.com/song-b.jpg")
 
     def test_main_ui_config_injection_home_mount_and_keyboard(self) -> None:
         page = _mock_page(width=1280.0)

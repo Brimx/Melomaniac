@@ -11,7 +11,6 @@ from unittest.mock import Mock, patch
 import flet as ft
 
 from core.models import Track
-from core.music_identity import recording_ref
 from engine.flow import artist_key
 from services.flow import FlowService
 from ui.views.flow_view import FlowView
@@ -53,7 +52,7 @@ class FlowViewTest(IsolatedAsyncioTestCase):
         await self.finish_task()
         self.player.play_tracks.assert_not_called()
         self.assertIs(self.view._current().track, self.first)
-        self.assertIsInstance(self.view._feature.controls[0], ft.AnimatedSwitcher)
+        self.assertIsInstance(self.view._card_gesture.content, ft.AnimatedSwitcher)
         self.view._alternatives.controls[1].controls[0].content.on_click(None)
         self.assertIs(self.view._current().track, self.second)
         self.player.play_tracks.assert_not_called()
@@ -134,6 +133,27 @@ class FlowViewTest(IsolatedAsyncioTestCase):
         self.assertNotEqual(initial, changed)
         self.player.play_tracks.assert_not_called()
 
+    async def test_select_mix_shows_ascii_skeleton_while_loading_and_stops_it(self):
+        from ui.components.skeletons import FlowSkeletonCard
+
+        self.view.refresh()
+        self.assertIsInstance(self.view._status.content, FlowSkeletonCard)
+        self.assertTrue(self.view._status.visible)
+        self.assertFalse(self.view._feature.visible)
+        await self.finish_task()
+        self.assertFalse(self.view._status.visible)
+        self.assertTrue(self.view._feature.visible)
+        self.assertEqual(self.view._skeleton_tasks, [])
+
+        self.view._select_mix(2)
+        self.assertIsInstance(self.view._status.content, FlowSkeletonCard)
+        self.assertTrue(self.view._status.visible)
+        self.assertFalse(self.view._feature.visible)
+        await self.finish_task()
+        self.assertFalse(self.view._status.visible)
+        self.assertTrue(self.view._feature.visible)
+        self.assertEqual(self.view._skeleton_tasks, [])
+
     async def test_reenter_flow_refreshes_the_library_after_an_import(self):
         self.view.refresh()
         await self.finish_task()
@@ -196,10 +216,245 @@ class FlowViewTest(IsolatedAsyncioTestCase):
         with patch("ui.views.flow_view.settings_store.get_reduce_motion", return_value=True):
             self.view.refresh()
             await self.finish_task()
-        self.assertIsInstance(self.view._feature.controls[0], ft.Container)
+        self.assertIsInstance(self.view._card_gesture.content, ft.Container)
         _, artists, albums, _ = self.view._supplement.controls
         artists.controls[1].controls[0].controls[0].content.on_click(None)
         albums.controls[1].controls[0].controls[0].content.on_click(None)
         self.artist.assert_called_once_with("Artista", "Spotify")
         self.album.assert_called_once_with("Álbum", "Artista", "Spotify")
         self.player.play_tracks.assert_not_called()
+
+    async def test_card_gesture_wraps_recommendation_card_and_handles_flet_drag_events(self):
+        self.page.width = 390
+        self.view.refresh()
+        await self.finish_task()
+        gesture = self.view._card_gesture
+        self.assertIsInstance(gesture, ft.GestureDetector)
+        self.assertIs(gesture.content, self.view._switcher)
+        self.assertIsNone(gesture.on_vertical_drag_update)
+        self.assertIsNone(gesture.on_vertical_drag_end)
+        self.assertEqual(gesture.drag_interval, 16)
+        self.assertIs(self.view._current().track, self.first)
+
+        # Swipe izquierda por distancia start→end (sin updates intermedios).
+        gesture.on_horizontal_drag_start(SimpleNamespace(global_position=ft.Offset(220, 180)))
+        gesture.on_horizontal_drag_end(SimpleNamespace(
+            global_position=ft.Offset(160, 180), primary_velocity=0.0, velocity=ft.Offset(0, 0),
+        ))
+        self.assertIs(self.view._current().track, self.second)
+
+        # Swipe derecha por velocidad usando velocity.x cuando primary_velocity es None.
+        gesture.on_horizontal_drag_start(SimpleNamespace(global_position=ft.Offset(120, 180)))
+        gesture.on_horizontal_drag_end(SimpleNamespace(
+            global_position=ft.Offset(130, 180), primary_velocity=None, velocity=ft.Offset(420, 0),
+        ))
+        self.assertIs(self.view._current().track, self.first)
+
+        # Swipe izquierda por primary_delta acumulado.
+        gesture.on_horizontal_drag_start(SimpleNamespace(global_position=None, local_position=None))
+        gesture.on_horizontal_drag_update(SimpleNamespace(primary_delta=-20.0))
+        gesture.on_horizontal_drag_update(SimpleNamespace(primary_delta=-20.0))
+        gesture.on_horizontal_drag_end(SimpleNamespace(primary_velocity=0.0, velocity=ft.Offset(0, 0)))
+        self.assertIs(self.view._current().track, self.second)
+
+        # Gesto corto no dispara cambio.
+        gesture.on_horizontal_drag_start(SimpleNamespace(global_position=ft.Offset(100, 180)))
+        gesture.on_horizontal_drag_update(SimpleNamespace(primary_delta=-12.0))
+        gesture.on_horizontal_drag_end(SimpleNamespace(
+            global_position=ft.Offset(88, 180), primary_velocity=-60.0, velocity=ft.Offset(-60, 0),
+        ))
+        self.assertIs(self.view._current().track, self.second)
+
+        # Gesto cancelado limpia el estado acumulado.
+        gesture.on_horizontal_drag_start(SimpleNamespace(global_position=ft.Offset(200, 180)))
+        gesture.on_horizontal_drag_update(SimpleNamespace(primary_delta=-80.0))
+        gesture.on_horizontal_drag_cancel(None)
+        gesture.on_horizontal_drag_end(SimpleNamespace(
+            global_position=ft.Offset(200, 180), primary_velocity=0.0, velocity=ft.Offset(0, 0),
+        ))
+        self.assertIs(self.view._current().track, self.second)
+        self.player.play_tracks.assert_not_called()
+
+    async def test_customize_profile_button_opens_dialog_and_refreshes_on_change(self):
+        from ui.components.widgets import AppSwitch
+
+        self.view.refresh()
+        await self.finish_task()
+        header_controls = self.view._body_col.controls[0].controls
+        self.assertIn(self.view._customize_btn, header_controls)
+        profile_actions = self.view._supplement.controls[-1].controls[-1].controls
+        self.assertEqual(len(profile_actions), 2)
+
+        with (
+            patch("ui.dialogs.flow_profile_dialog.settings_store.get_profile_nick", return_value=""),
+            patch("ui.dialogs.flow_profile_dialog.settings_store.get_profile_avatar", return_value=""),
+            patch("ui.dialogs.flow_profile_dialog.settings_store.get_flow_sources",
+                  return_value={"local_listening": True, "favorites": True, "playlists": True}),
+            patch("ui.dialogs.flow_profile_dialog.settings_store.set_flow_source") as set_src,
+            patch("ui.dialogs.flow_profile_dialog.show_dialog") as show_dlg,
+            patch("ui.dialogs.flow_profile_dialog.close_dialog"),
+        ):
+            self.view._customize_btn.on_click(None)
+            await self.finish_task()
+            show_dlg.assert_called_once()
+            dlg = show_dlg.call_args.args[1]
+            # Toggle first source switch (local_listening)
+            sources_card = dlg.content.content.controls[1]
+            first_switch = sources_card.content.controls[1].controls[1]
+            self.assertIsInstance(first_switch, AppSwitch)
+            first_switch._toggle()
+            set_src.assert_called_once_with("local_listening", False)
+            # Close triggers refresh via _on_profile_changed
+            self.view._expanded[("k",)] = ([], {}, {})
+            self.view._base_catalog = object()
+            dlg._on_request_close()
+            self.assertEqual(self.view._expanded, {})
+            self.assertIsNone(self.view._base_catalog)
+            await self.finish_task()
+            self.assertEqual(self.load.call_count, 2)
+
+    async def test_flow_profile_dialog_uses_app_switch_and_identity_controls(self):
+        from unittest.mock import AsyncMock
+        from ui.components.widgets import AppSwitch
+        from ui.dialogs.flow_profile_dialog import show_flow_profile_dialog
+
+        def _walk(ctrl):
+            yield ctrl
+            content = getattr(ctrl, "content", None)
+            if content is not None:
+                yield from _walk(content)
+            for child in getattr(ctrl, "controls", None) or ():
+                yield from _walk(child)
+
+        summary = SimpleNamespace(id="pl1", name="Mix", platform="Local")
+        on_identity_changed = Mock()
+        picker = SimpleNamespace(
+            pick_files=AsyncMock(return_value=[SimpleNamespace(path="/tmp/avatar.png")])
+        )
+        with (
+            patch("ui.dialogs.flow_profile_dialog.settings_store.get_profile_nick", return_value="Santi"),
+            patch("ui.dialogs.flow_profile_dialog.settings_store.get_profile_avatar", return_value=""),
+            patch("ui.dialogs.flow_profile_dialog.settings_store.set_profile_nick") as set_nick,
+            patch("ui.dialogs.flow_profile_dialog.settings_store.save_profile_avatar_from_file", return_value="/tmp/saved.png") as save_avatar,
+            patch("ui.dialogs.flow_profile_dialog.settings_store.clear_profile_avatar") as clear_avatar,
+            patch("ui.dialogs.flow_profile_dialog.settings_store.get_flow_sources",
+                  return_value={"local_listening": True, "favorites": True, "playlists": True}),
+            patch("ui.dialogs.flow_profile_dialog.toggle_profile_inclusion") as toggle_pl,
+            patch("ui.dialogs.flow_profile_dialog.show_dialog"),
+            patch("ui.dialogs.flow_profile_dialog.close_dialog") as close_dlg,
+            patch("ui.dialogs.flow_profile_dialog.notify"),
+        ):
+            dlg = show_flow_profile_dialog(
+                self.page,
+                self.view._state.insights,
+                Mock(),
+                playlists=[(summary, True)],
+                picker=picker,
+                on_identity_changed=on_identity_changed,
+            )
+            nodes = list(_walk(dlg.content))
+            self.assertEqual([n for n in nodes if isinstance(n, ft.Switch)], [])
+            switches = [n for n in nodes if isinstance(n, AppSwitch)]
+            self.assertEqual(len(switches), 4)
+            switches[-1]._toggle()
+            toggle_pl.assert_called_once_with(summary)
+
+            identity_card = dlg.content.content.controls[0]
+            nick_field = identity_card.content.controls[1].controls[1]
+            btns_row = identity_card.content.controls[2]
+            pick_btn, clear_btn = btns_row.controls[0], btns_row.controls[1]
+            self.assertEqual(nick_field.value, "Santi")
+            self.assertFalse(pick_btn.disabled)
+            self.assertTrue(clear_btn.disabled)
+
+            # Pick avatar
+            await pick_btn.on_click(None)
+            picker.pick_files.assert_awaited_once_with(
+                allow_multiple=False,
+                allowed_extensions=["png", "jpg", "jpeg", "webp"],
+            )
+            save_avatar.assert_called_once_with("/tmp/avatar.png")
+            self.assertFalse(clear_btn.disabled)
+            self.assertEqual(on_identity_changed.call_count, 1)
+
+            # Clear avatar
+            clear_btn.on_click(None)
+            clear_avatar.assert_called_once_with()
+            self.assertTrue(clear_btn.disabled)
+            self.assertEqual(on_identity_changed.call_count, 2)
+
+            # Change nick and close
+            nick_field.value = "NuevoNick"
+            self.assertEqual(len(dlg.actions), 1)
+            dlg.actions[0].on_click(None)
+            set_nick.assert_called_once_with("NuevoNick")
+            self.assertEqual(on_identity_changed.call_count, 3)
+            close_dlg.assert_called_once_with(self.page, dlg)
+
+    async def test_flow_profile_dialog_manages_seeds_exclusions_and_restore(self):
+        from ui.dialogs.flow_profile_dialog import show_flow_profile_dialog
+
+        flow = self.view._state.insights.flow
+        flow.set_feedback("hidden", self.first, active=True)
+        on_changed = Mock()
+        with (
+            patch("ui.dialogs.flow_profile_dialog.settings_store.get_profile_nick", return_value=""),
+            patch("ui.dialogs.flow_profile_dialog.settings_store.get_profile_avatar", return_value=""),
+            patch("ui.dialogs.flow_profile_dialog.settings_store.get_flow_sources",
+                  return_value={"local_listening": True, "favorites": True, "playlists": True}),
+            patch("ui.dialogs.flow_profile_dialog.show_dialog"),
+            patch("ui.dialogs.flow_profile_dialog.close_dialog"),
+        ):
+            dlg = show_flow_profile_dialog(self.page, self.view._state.insights, on_changed, playlists=[])
+            artists_card = dlg.content.content.controls[3]
+            seed_row = artists_card.content.controls[1]
+            exclude_row = artists_card.content.controls[4]
+            feedback_row = artists_card.content.controls[6]
+
+            # Add seed artist
+            seed_row.controls[0].value = "Daft Punk"
+            seed_row.controls[1].on_click(None)
+            self.assertIn("Daft Punk", flow.feedback().artist_seeds)
+
+            # Exclude artist
+            exclude_row.controls[0].value = "Bad Artist"
+            exclude_row.controls[1].on_click(None)
+            self.assertIn("Bad Artist", flow.feedback().excluded_artists)
+
+            # Restore hidden tracks
+            self.assertTrue(feedback_row.visible)
+            feedback_row.content.controls[1].on_click(None)
+            self.assertEqual(flow.feedback().hidden, frozenset())
+            self.assertFalse(feedback_row.visible)
+
+            dlg._on_request_close()
+            on_changed.assert_called_once_with()
+
+    async def test_mobile_hides_pager_arrows_and_cover_tap_plays_song(self):
+        mobile_page = SimpleNamespace(
+            width=390,
+            platform=ft.PagePlatform.ANDROID,
+            overlay=[],
+            run_task=self.page.run_task,
+            update=Mock(),
+        )
+        mobile_view = FlowView(
+            mobile_page, self.view._state,
+            player_bar=self.player, on_artist=self.artist, on_album=self.album,
+            on_listening=self.listening, on_statistics=self.statistics,
+        )
+        mobile_view.refresh()
+        await self.finish_task()
+        # En móvil no hay flechas < / >, solo el indicador numérico.
+        self.assertEqual(mobile_view._pager.controls, [mobile_view._count])
+        # En PC sí están las flechas < / >.
+        self.assertEqual(self.view._pager.controls, [self.view._previous, self.view._count, self.view._next])
+        # Tocar la portada principal reproduce la canción activa.
+        cover_host = mobile_view._switcher.content.content.controls[0]
+        cover_art = cover_host.content
+        self.assertIsNotNone(cover_art.on_click)
+        cover_art.on_click(None)
+        self.player.play_tracks.assert_called_once_with([self.first])
+        # El menú de 3 puntos está alineado a la derecha tras un spacer expandible.
+        action_row = mobile_view._switcher.content.content.controls[1].controls[-1]
+        self.assertTrue(getattr(action_row.controls[-2], "expand", False))

@@ -21,7 +21,7 @@ _REISSUE = re.compile(r"remaster|reissue|reedici[oó]n|anniversary|deluxe|expand
 _CATALOG_DATES = frozenset({"apple music", "spotify"})
 FLOW_MIXES = ("familiar", "balanced", "exploratory")
 DEFAULT_FLOW_MIX = "balanced"
-FLOW_SHELF_SIZE = 8
+FLOW_SHELF_SIZE = 10
 
 # En descubrimiento solo hay grabaciones nuevas. 1 = artista conocido, 2 = nuevo.
 _DISCOVERY_PATTERNS = {
@@ -98,6 +98,7 @@ class FlowFeedback:
     hidden: frozenset[str] = frozenset()
     rejected: frozenset[str] = frozenset()
     artist_seeds: frozenset[str] = frozenset()
+    excluded_artists: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -218,11 +219,16 @@ def _catalog(tracks: Iterable[Track]) -> dict[str, Track]:
     return result
 
 
+def _excluded_artist_keys(feedback: FlowFeedback) -> frozenset[str]:
+    return frozenset(key for name in feedback.excluded_artists if (key := artist_key(name)))
+
+
 def _build_profile(
     catalog: dict[str, Track], favorites: dict[str, Track], seeds: dict[str, Track],
     records: list[_Listen], feedback: FlowFeedback, now: datetime,
     playlist_weights: Mapping[str, float],
 ) -> FlowProfile:
+    excluded_artists = _excluded_artist_keys(feedback)
     contribution: dict[tuple[str, str, object], Counter[str]] = defaultdict(Counter)
     skip_days: dict[tuple[str, object], float] = defaultdict(float)
     skips: Counter[str] = Counter()
@@ -230,6 +236,8 @@ def _build_profile(
     details = {item.ref: item.track for item in records}
     counts = Counter()
     for item in records:
+        if excluded_artists and artist_key(item.track.artist) in excluded_artists:
+            continue
         if item.counted:
             counts[item.source] += 1
         if item.ref in feedback.rejected:
@@ -266,14 +274,17 @@ def _build_profile(
             if weight > 0:
                 provenance[ref].add(source)
     for source, entries, weight in (("favorite", favorites, 3.0), ("seed", seeds, 4.0)):
-        for ref in entries:
-            if ref not in feedback.rejected:
+        for ref, entry_track in entries.items():
+            if ref not in feedback.rejected and (
+                not excluded_artists or artist_key(entry_track.artist) not in excluded_artists
+            ):
                 weights[ref] += weight
                 provenance[ref].add(source)
     favorite_keys = {key for track in favorites.values() for key in _library_recording_keys(track)}
     for ref, weight in playlist_weights.items():
         track = catalog.get(ref)
         if (track and ref not in favorites and ref not in feedback.rejected and weight > 0
+                and (not excluded_artists or artist_key(track.artist) not in excluded_artists)
                 and favorite_keys.isdisjoint(_library_recording_keys(track))):
             weights[ref] += weight
             provenance[ref].add("playlist")
@@ -284,6 +295,7 @@ def _build_profile(
         FlowAffinity(ref, details[ref], value, tuple(sorted(provenance[ref])))
         for ref, value in sorted(weights.items(), key=lambda item: (-item[1], item[0]))
         if value > 0 and ref in details and details[ref].artist
+        and (not excluded_artists or artist_key(details[ref].artist) not in excluded_artists)
     )
     return FlowProfile(
         affinities, frozenset(item.ref for item in records) | frozenset(favorites),
@@ -424,9 +436,12 @@ def _rank(
             anchors.append(affinity)
             missing.remove(artist)
     references = [(entry, describe(entry.recording_ref, entry.track)) for entry in anchors]
+    excluded_artists = _excluded_artist_keys(feedback)
     ranked = []
     for ref, track in candidates.items():
         if ref in feedback.hidden or ref in feedback.rejected:
+            continue
+        if excluded_artists and artist_key(track.artist) in excluded_artists:
             continue
         candidate = describe(ref, track)
         related_artist = related.get(candidate.artist_ref or candidate.artist)
@@ -509,9 +524,11 @@ def _rotation(
             sources[event.ref].add(event.source)
             counts[event.ref] += 1
     result = []
+    excluded_artists = _excluded_artist_keys(feedback)
     for ref, count in counts.items():
         track = candidates.get(ref)
-        if track and len(dates[ref]) >= 2 and ref not in feedback.hidden and ref not in feedback.rejected:
+        if (track and len(dates[ref]) >= 2 and ref not in feedback.hidden and ref not in feedback.rejected
+                and (not excluded_artists or artist_key(track.artist) not in excluded_artists)):
             reason = FlowReason("rotation", str(len(dates[ref])), track, tuple(sorted(sources[ref])))
             result.append(FlowRecommendation(track, float(count), reason))
     return sorted(result, key=lambda item: (-item.score, recording_ref(item.track)))
@@ -561,7 +578,10 @@ class FlowCatalog:
         self._favorites = _catalog(favorites)
         self._candidates = _catalog([*candidates, *self._favorites.values()])
         self._seeds = _catalog(seeds)
+        excluded_artists = _excluded_artist_keys(feedback)
         for name in sorted(feedback.artist_seeds):
+            if excluded_artists and artist_key(name) in excluded_artists:
+                continue
             seed = Track(id="", name=name, artist=name, album="", duration="", img_url="", platform="flow_seed")
             matches = {
                 self._artist_refs[ref] for ref, track in self._candidates.items()
@@ -622,7 +642,18 @@ class FlowCatalog:
         grouped = [*songs, *(item for item in fresh if recording_ref(item.track) not in featured)]
         releases = _rank(self._release_pool, self.profile, self._feedback, self._acoustics,
                          self._artist_refs, self._related)
-        artists = _groups(grouped, album=False, limit=limit, artist_refs=self._artist_refs)
+        # Desacoplar «Artistas para ti» del contenido y orden exacto de la mezcla superior:
+        # priorizar artistas afines distintos a los primeros puestos de la mezcla.
+        top_mix_artists = {artist_key(item.track.artist) for item in songs[:5]}
+        artist_pool = sorted(
+            fresh,
+            key=lambda item: (
+                artist_key(item.track.artist) in top_mix_artists,
+                -item.score,
+                recording_ref(item.track),
+            ),
+        )
+        artists = _groups(artist_pool, album=False, limit=limit, artist_refs=self._artist_refs)
         # Dar espacio a otros artistas en la segunda fila cuando hay alternativas.
         visible = {artist_key(group.label) for group in artists[:FLOW_SHELF_SIZE]}
         album_pool = [item for item in grouped if _library_album(item.track) not in self._owned_albums]
@@ -670,7 +701,7 @@ class FlowCatalog:
         self, artist: str, limit: int = 25, *, artist_ref: str = "",
     ) -> tuple[FlowRecommendation, ...]:
         key = artist_key(artist)
-        if not key:
+        if not key or key in _excluded_artist_keys(self._feedback):
             return ()
         matches = {ref: track for ref, track in self._candidates.items() if artist_key(track.artist) == key}
         verified = {self._artist_refs[ref] for ref in matches if self._artist_refs.get(ref)}

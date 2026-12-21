@@ -366,3 +366,102 @@ class TestFlow(TestCase):
                     if max(counts.values()) <= (count + 1) // 2 and counts[previous] <= count // 2:
                         played = [previous, *(artists[index] for index in order)]
                         self.assertFalse(any(a == b for a, b in zip(played, played[1:])))
+
+    def test_feedback_v1_without_excluded_artists_remains_compatible(self):
+        import json
+
+        self.service.feedback_path.write_text(
+            json.dumps({"version": 1, "hidden": ["h1"], "rejected": [], "artist_seeds": ["S"]}),
+            encoding="utf-8",
+        )
+        fb = self.service.feedback()
+        self.assertEqual(fb.hidden, frozenset({"h1"}))
+        self.assertEqual(fb.artist_seeds, frozenset({"S"}))
+        self.assertEqual(fb.excluded_artists, frozenset())
+
+    def test_excluded_artist_is_omitted_from_profile_seeds_and_recommendations(self):
+        banned = track("b1", "Bloqueado", genre="synthwave")
+        banned_new = track("b2", "Bloqueado", album="Otro", genre="synthwave")
+        kept = track("k1", "Permitido", genre="synthwave")
+        kept_new = track("k2", "Permitido", album="Otro", genre="synthwave")
+
+        self.assertTrue(self.service.set_artist_seed("Bloqueado", active=True))
+        self.assertTrue(self.service.set_artist_excluded("  bloqueado  ", active=True))
+        self.assertFalse(self.service.set_artist_excluded("BLOQUEADO", active=True))
+        self.assertEqual(self.service.feedback().excluded_artists, frozenset({"bloqueado"}))
+
+        catalog = self.service.catalog(
+            [banned_new, kept_new],
+            favorites=[banned, kept],
+            listens=[listen(banned, "e1", at=NOW - timedelta(days=1)), listen(banned, "e2", at=NOW)],
+            now=NOW,
+        )
+        self.assertNotIn("bloqueado", {a.track.artist.casefold() for a in catalog.profile.affinities})
+        result = catalog.build()
+        self.assertEqual([item.track for item in result.songs], [kept_new])
+        self.assertEqual(result.rotation, ())
+        self.assertEqual(catalog.artist_station("Bloqueado"), ())
+
+        self.assertTrue(self.service.set_artist_excluded("Bloqueado", active=False))
+        self.assertEqual(self.service.feedback().excluded_artists, frozenset())
+
+    def test_clear_track_feedback_restores_hidden_and_rejected(self):
+        a = track("a")
+        b = track("b")
+        self.service.set_feedback("hidden", a, active=True)
+        self.service.set_feedback("rejected", b, active=True)
+        self.assertEqual(self.service.clear_track_feedback(), 2)
+        fb = self.service.feedback()
+        self.assertEqual(fb.hidden, frozenset())
+        self.assertEqual(fb.rejected, frozenset())
+        self.assertEqual(self.service.clear_track_feedback(), 0)
+
+    def test_insights_catalog_respects_flow_sources_and_keeps_exclusions(self):
+        from core.insights import MusicInsights
+        from core.jobs import JobJournal
+
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        settings_path = folder / "settings.json"
+        fav = track("fav", "FavArtist", platform="YouTube Music")
+        pl = track("pl", "PlArtist", platform="YouTube Music")
+        local_t = track("loc", "LocalArtist", platform="local")
+        local_event = ListenEvent(
+            event_id="ev1", attempt_id="ev1", recording_ref=recording_ref(local_t),
+            source_ref=source_ref(local_t), started_at_utc=NOW - timedelta(minutes=5),
+            ended_at_utc=NOW - timedelta(minutes=1), offset_min=0, title=local_t.name,
+            artist=local_t.artist, album=local_t.album, genre=local_t.genre, isrc="",
+            played_ms=60_000, covered_ms=60_000, duration_ms=100_000,
+            end_reason=EndReason.NATURAL, quality="measured",
+        )
+        journal = JobJournal(folder / "jobs.sqlite")
+        insights = MusicInsights(journal)
+        insights.flow = self.service
+
+        with (
+            mock.patch.object(settings_store, "SETTINGS_JSON", settings_path),
+            mock.patch("services.authentication.CONFIG_DIR", folder),
+            mock.patch("core.insights.favorites_store.favorite_tracks_for_flow", return_value=[fav]),
+            mock.patch("core.insights.favorites_store.favorite_tracks_for_exclusion", return_value=[fav]),
+            mock.patch("core.insights.library_collections", side_effect=lambda **kw: (
+                kw["library_tracks"].append(pl) if kw.get("library_tracks") is not None else None,
+                kw["playlist_weights"].__setitem__(recording_ref(pl), 1.0) if kw.get("playlist_weights") is not None else None,
+                ([mock.Mock(tracks=(pl,))], set()),
+            )[2]),
+            mock.patch.object(insights, "_events", return_value=[local_event]),
+        ):
+            self.assertEqual(
+                settings_store.get_flow_sources(),
+                {"local_listening": True, "favorites": True, "playlists": True},
+            )
+            full_artists = {a.track.artist for a in insights.catalog(now=NOW).profile.affinities}
+            self.assertEqual(full_artists, {"FavArtist", "PlArtist", "LocalArtist"})
+
+            settings_store.set_flow_source("favorites", False)
+            settings_store.set_flow_source("playlists", False)
+            settings_store.set_flow_source("local_listening", False)
+            empty_cat = insights.catalog(candidates=[fav, pl], now=NOW)
+            self.assertEqual(empty_cat.profile.affinities, ())
+            self.assertEqual(empty_cat.build().songs, ())
+
+            with self.assertRaises(ValueError):
+                settings_store.set_flow_source("invalid", True)

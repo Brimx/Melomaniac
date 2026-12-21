@@ -18,6 +18,7 @@ from core.config import LOCAL_LIBRARY_LABEL, PLATFORM_ORDER
 from core.i18n import t, tn
 from core.models import Track, TransferState
 from engine.local_manifests import save_local_manifest
+from services import settings_store
 from ui.components.context_menu import (
     ContextMenuAction,
     build_context_menu_button,
@@ -25,14 +26,12 @@ from ui.components.context_menu import (
 )
 from ui.components.song_row import ITEM_H, _thumb_content_for
 from ui.components.widgets import (
-    _ghost_btn,
     _primary_btn,
     app_segmented_toggle,
     app_text,
     app_text_field,
     empty_state,
     kicker,
-    make_scroll_collapse_handler,
     notify,
     organize_dropdown,
     safe_update,
@@ -45,13 +44,12 @@ from ui.theme.fonts import FONT_HEADLINE, FONT_HEADLINE_BOLD, FONT_TEXT, mono_fa
 from ui.theme.icons import PIcons, app_icon, app_icon_button
 from ui.theme.tokens import (
     ACCENT,
-    ACTION_BTN_H,
     BG_INSET,
-    BG_LIST,
     BG_PANEL,
     BG_SURFACE,
     BORDER_MUTED,
     BORDER_ROW,
+    ROW_DIVIDER_W,
     FS_META,
     RADIUS_SHARP,
     RADIUS_SM,
@@ -98,9 +96,30 @@ class SearchView(ft.Container):
         on_open_downloads: Optional[Callable[[], None]] = None,
         on_close_overlay: Optional[Callable[[], None]] = None,
     ) -> None:
+        from ui.components.widgets import seigaiha_decoration
+        from ui.theme.tokens import ACCENT_HALO, BG_DEEP, is_light_theme
+
+        overlay_bg = ft.Colors.with_opacity(0.94, BG_DEEP) if on_close_overlay is not None else ft.Colors.TRANSPARENT
+        overlay_img = seigaiha_decoration(opacity=0.22) if on_close_overlay is not None else None
+        overlay_grad = (
+            ft.RadialGradient(
+                center=ft.Alignment(0.75, -0.7),
+                radius=1.2,
+                colors=[
+                    ft.Colors.with_opacity(0.05 if is_light_theme() else 0.12, ACCENT),
+                    ft.Colors.with_opacity(0.02 if is_light_theme() else 0.04, ACCENT_HALO),
+                    ft.Colors.TRANSPARENT,
+                ],
+                stops=[0.0, 0.45, 1.0],
+            )
+            if on_close_overlay is not None
+            else None
+        )
         super().__init__(
             expand=True,
-            bgcolor=BG_LIST if on_close_overlay is not None else ft.Colors.TRANSPARENT,
+            bgcolor=overlay_bg,
+            image=overlay_img,
+            gradient=overlay_grad,
         )
         self._page_ref = page
         self.app_state = app_state
@@ -531,7 +550,8 @@ class SearchView(ft.Container):
                 self._status_txt,
             ]
 
-        from ui.components.widgets import seigaiha_decoration
+        from ui.components.widgets import apply_paper_relief, fade_hairline, seigaiha_decoration
+        from ui.theme.tokens import ACCENT_HALO, BORDER_CONTROL
 
         header_panel = ft.Container(
             bgcolor=BG_PANEL,
@@ -540,8 +560,9 @@ class SearchView(ft.Container):
             padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_2),
             content=ft.Column(controls=controls_header, spacing=SPACE_2, tight=True),
         )
+        apply_paper_relief(header_panel, border_color=BORDER_MUTED)
         self._search_header_panel = header_panel
-        self._search_header_div = ft.Divider(height=1, color=BORDER_MUTED)
+        self._search_header_div = fade_hairline(center_color=BORDER_CONTROL, halo_color=ACCENT_HALO)
         if self._on_close_overlay is not None:
             self._search_header_panel.visible = False
             self._search_header_div.visible = False
@@ -1044,8 +1065,8 @@ class SearchView(ft.Container):
             lv.controls.append(
                 ft.Container(
                     height=ITEM_H,
-                    bgcolor=BG_LIST,
-                    border=ft.Border.only(bottom=ft.BorderSide(0.5, BORDER_ROW)),
+                    bgcolor=ft.Colors.TRANSPARENT,
+                    border=ft.Border.only(bottom=ft.BorderSide(ROW_DIVIDER_W, BORDER_ROW)),
                     padding=ft.Padding.symmetric(horizontal=12, vertical=8),
                     ink=True,
                     on_click=on_open_row,
@@ -1205,8 +1226,8 @@ class SearchView(ft.Container):
 
         return ft.Container(
             height=ITEM_H,
-            bgcolor=BG_LIST,
-            border=ft.Border.only(bottom=ft.BorderSide(0.5, BORDER_ROW)),
+            bgcolor=ft.Colors.TRANSPARENT,
+            border=ft.Border.only(bottom=ft.BorderSide(ROW_DIVIDER_W, BORDER_ROW)),
             padding=ft.Padding.symmetric(horizontal=8 if _is_compact_row(self._page_ref) else 12, vertical=8),
             ink=True,
             on_click=_play,
@@ -1256,7 +1277,26 @@ class SearchView(ft.Container):
         elif not push_history:
             self._detail_stack.clear()
         title = getattr(meta, "name", "") or fallback_name or t("search.detail.album_fallback")
-        self._show_detail(title, list(tracks or ()), platform=platform, cover=cover, item_id=album_id)
+        track_list = list(tracks or ())
+        album_artist = ""
+        if track_list:
+            album_artist = str(
+                getattr(track_list[0], "album_artist", "") or getattr(track_list[0], "artist", "") or ""
+            )
+        if not album_artist:
+            album_artist = str(getattr(meta, "owner", "") or getattr(meta, "artist", "") or "")
+        album_cover = str(cover or (getattr(track_list[0], "img_url", "") if track_list else "") or "")
+        try:
+            settings_store.record_recent_album(
+                platform,
+                album_id,
+                title,
+                artist=album_artist,
+                img_url=album_cover,
+            )
+        except Exception:
+            pass
+        self._show_detail(title, track_list, platform=platform, cover=album_cover, item_id=album_id)
 
     async def _open_artist(
         self,
@@ -1555,8 +1595,6 @@ class SearchView(ft.Container):
         albums: list[dict],
     ) -> None:
         """Renderiza la subvista completa de Canciones o Álbumes dentro del detalle del artista."""
-        from core.library_models import PlaylistSummary
-        from ui.components.playlist_card import PlaylistCard
         from ui.mobile import is_compact as _is_compact_sec
 
         self._detail_current = {
@@ -1575,8 +1613,6 @@ class SearchView(ft.Container):
         self._detail_is_artist = False
 
         sec_title = t("search.tab.songs") if kind != "albums" else t("search.tab.albums")
-        if kind == "essentials":
-            sec_title = t("search.detail.essentials")
         count_n = len(tracks) if kind != "albums" else len(albums)
         header_controls: list[ft.Control] = [
             kicker(artist_name.upper()),
@@ -1589,10 +1625,6 @@ class SearchView(ft.Container):
                 overflow=ft.TextOverflow.ELLIPSIS,
             ),
         ]
-        if kind == "essentials":
-            header_controls.append(
-                app_text(t("search.detail.essentials_note"), size=FS_META, color=TEXT_MUTED)
-            )
         if kind != "albums" and tracks:
             btn_h = int(scaled_height(40) or 40)
             header_controls.append(
@@ -1947,26 +1979,6 @@ class SearchView(ft.Container):
         )
         rows: list[ft.Control] = [header_ctrl]
         if is_artist and tracks:
-            async def open_essentials(_event):
-                from core.flow import artist_essentials
-
-                self._detail_stack.append(dict(self._detail_current))
-                merged = await self._collect_artist_songs()
-                selection = artist_essentials(merged)
-                if not selection:
-                    self._detail_stack.pop()
-                    notify(self._page_ref, t("search.notify.essentials_unavailable"), kind="warn")
-                    return
-                self._show_artist_section_view(title, platform, kind="essentials",
-                                               tracks=selection, albums=[])
-
-            rows.append(
-                ft.Row(
-                    controls=[_ghost_btn(t("search.detail.essentials"), PIcons.MUSIC_NOTES,
-                                         lambda _: spawn_task(open_essentials(None)))],
-                    alignment=ft.MainAxisAlignment.START,
-                )
-            )
             rows.append(
                 ft.Container(
                     padding=ft.Padding.symmetric(horizontal=SPACE_2, vertical=SPACE_2),

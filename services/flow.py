@@ -37,12 +37,13 @@ class FlowService:
             if any(
                 not isinstance(data.get(field, []), list)
                 or not all(isinstance(item, str) for item in data.get(field, []))
-                for field in ("hidden", "rejected", "artist_seeds")
+                for field in ("hidden", "rejected", "artist_seeds", "excluded_artists")
             ):
                 raise ValueError("Preferencias de Flow dañadas")
             return FlowFeedback(
                 frozenset(data.get("hidden", ())), frozenset(data.get("rejected", ())),
                 frozenset(data.get("artist_seeds", ())),
+                frozenset(data.get("excluded_artists", ())),
             )
 
     def set_feedback(self, kind: str, track: Track, *, active: bool = True) -> bool:
@@ -79,6 +80,37 @@ class FlowService:
             self._write_feedback(replace(feedback, artist_seeds=updated))
             return True
 
+    def set_artist_excluded(self, artist: str, *, active: bool = True) -> bool:
+        """Excluye o vuelve a permitir un artista en el perfil y las sugerencias de Flow."""
+        artist = " ".join(artist.strip().split())
+        key = artist_key(artist)
+        if not key:
+            return False
+        with _FEEDBACK_LOCK:
+            feedback = self.feedback()
+            previous = feedback.excluded_artists
+            exists = any(artist_key(name) == key for name in previous)
+            if active:
+                if exists:
+                    return False
+                updated = previous | {artist}
+            else:
+                if not exists:
+                    return False
+                updated = frozenset(name for name in previous if artist_key(name) != key)
+            self._write_feedback(replace(feedback, excluded_artists=updated))
+            return True
+
+    def clear_track_feedback(self) -> int:
+        """Restaura todas las pistas ocultas o rechazadas. Devuelve cuántas se limpiaron."""
+        with _FEEDBACK_LOCK:
+            feedback = self.feedback()
+            count = len(feedback.hidden | feedback.rejected)
+            if not count:
+                return 0
+            self._write_feedback(replace(feedback, hidden=frozenset(), rejected=frozenset()))
+            return count
+
     def _write_feedback(self, feedback: FlowFeedback) -> None:
         path = self.feedback_path
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -92,6 +124,7 @@ class FlowService:
                 json.dump({
                     "version": 1, "hidden": sorted(feedback.hidden), "rejected": sorted(feedback.rejected),
                     "artist_seeds": sorted(feedback.artist_seeds),
+                    "excluded_artists": sorted(feedback.excluded_artists),
                 }, handle, ensure_ascii=False)
                 handle.flush()
                 os.fsync(handle.fileno())

@@ -126,6 +126,9 @@ def resolve_cache_dir(subdir: str | None = None) -> Path:
     return base / subdir if subdir else base
 
 
+RELEASES_CACHE_JSON = resolve_cache_dir() / "releases_cache.json"
+
+
 def ensure_cache_dir(subdir: str | None = None) -> Path:
     """Create and return the runtime cache directory."""
     target = resolve_cache_dir(subdir)
@@ -441,6 +444,7 @@ __all__ = [
     "PLAY_HISTORY_JSONL",
     "LISTENING_DB",
     "FLOW_FEEDBACK_JSON",
+    "RELEASES_CACHE_JSON",
     "TRANSFER_REPORTS_DIR",
     "BROWSER_JSON_FIXED",
     "ENV_KEYS_APPLE",

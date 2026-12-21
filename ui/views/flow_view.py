@@ -8,12 +8,16 @@ import flet as ft
 
 from core.flow import FLOW_MIXES, FLOW_SHELF_SIZE, FlowRecommendation, discovery_new_percent
 from core.i18n import t, tn
-from core.models import Track
 from core.music_identity import recording_ref
 from engine.flow import artist_key
 from services import settings_store
 from ui.mobile import is_compact
 from ui.components.context_menu import ContextMenuAction, build_context_menu_button
+from ui.components.skeletons import (
+    FlowSkeletonCard,
+    start_skeleton_pulse_tasks,
+    stop_skeleton_pulse_tasks,
+)
 from ui.components.song_row import _thumb_content_for
 from ui.components.widgets import (
     _ghost_btn, _primary_btn, app_text, apply_paper_relief, empty_state, notify, safe_update,
@@ -23,6 +27,8 @@ from ui.theme.fonts import FONT_HEADLINE_BOLD, FONT_HEADLINE_MEDIUM, font_family
 from ui.theme.icons import PIcons, app_icon_button
 
 _LOGGER = logging.getLogger(__name__)
+_EDITORIAL_MAX_W = 1040
+_MIX_DESKTOP_MAX_W = 620
 _SOURCE_LABELS = {
     "local": "flow.source.local",
     "favorite": "home.section.favorites",
@@ -71,7 +77,7 @@ def _reason(item: FlowRecommendation) -> str:
 
 
 class FlowView(ft.Container):
-    def __init__(self, page, state, *, player_bar, on_artist, on_album, on_listening, on_statistics, on_add=None):
+    def __init__(self, page, state, *, player_bar, on_artist, on_album, on_listening, on_statistics, on_add=None, file_picker=None, on_identity_changed=None):
         super().__init__(expand=True)
         self._page_ref = page
         self._state = state
@@ -81,20 +87,26 @@ class FlowView(ft.Container):
         self._on_album = on_album
         self._on_listening = on_listening
         self._on_statistics = on_statistics
+        self._file_picker = file_picker
+        self._on_identity_changed = on_identity_changed
         self._result = None
         self._stations = {}
         self._catalog = None
         self._base_catalog = None
         self._expanded: dict[tuple, tuple] = {}
+        self._artist_images: dict[str, str] = {}
         self._radio_turn = 0
         self._mix = settings_store.get_flow_mix()
         self._rendered_mix = self._mix
         self._drag_x = 0.0
+        self._drag_start_x: float | None = None
         self._selected = 0
         self._busy = False
         self._undo = []
         self._status = ft.Container()
         self._feedback = ft.Container(visible=False)
+        self._skeleton_card: FlowSkeletonCard | None = None
+        self._skeleton_tasks: list[asyncio.Task] = []
         self._previous = app_icon_button(
             PIcons.CARET_LEFT, lambda _: self._select(self._selected - 1),
             tooltip=t("flow.previous"), width=T.MOBILE_TOUCH_TARGET, height=T.MOBILE_TOUCH_TARGET,
@@ -106,38 +118,116 @@ class FlowView(ft.Container):
             bgcolor=T.BG_SURFACE, hover_bgcolor=T.BG_HOVER,
         )
         self._count = app_text("", T.FS_SM, T.TEXT_MUTED, font_family=mono_family("regular"))
-        self._alternatives = ft.Row(spacing=T.SPACE_2, scroll=ft.ScrollMode.AUTO)
+        self._alternatives = ft.Row(
+            spacing=T.SPACE_2,
+            scroll=ft.ScrollMode.AUTO,
+            alignment=ft.MainAxisAlignment.CENTER,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        )
+        self._alternatives_host = ft.Container(
+            self._alternatives,
+            alignment=ft.Alignment.CENTER,
+        )
         self._switcher = ft.AnimatedSwitcher(
             ft.Container(), duration=T.MOTION_ENTER_MS, reverse_duration=T.MOTION_EXIT_MS,
             switch_in_curve=ft.AnimationCurve.EASE_IN_OUT,
             switch_out_curve=ft.AnimationCurve.EASE_IN_OUT,
         )
         compact_shell = is_compact(page)
-        self._pager = ft.Row([self._previous, self._count, self._next], spacing=T.SPACE_1,
+        self._card_gesture = ft.GestureDetector(
+            content=self._switcher,
+            on_horizontal_drag_start=self._swipe_start,
+            on_horizontal_drag_update=self._swipe_update,
+            on_horizontal_drag_end=self._swipe_end,
+            on_horizontal_drag_cancel=self._swipe_cancel,
+            drag_interval=16,
+        )
+        pager_controls = [self._count] if compact_shell else [self._previous, self._count, self._next]
+        self._pager = ft.Row(pager_controls, spacing=T.SPACE_1,
                              alignment=ft.MainAxisAlignment.CENTER, visible=False)
         self._feature = ft.Column([
-            self._switcher,
+            self._card_gesture,
             *([] if compact_shell else [self._pager]),
-            self._alternatives,
+            self._alternatives_host,
         ], spacing=T.SPACE_3, visible=False)
         self._compact_shell = compact_shell
+        self._customize_btn = _ghost_btn(
+            t("flow.profile.customize"),
+            PIcons.SLIDERS_HORIZONTAL,
+            lambda _: self.open_profile_dialog(),
+            height=T.ACTION_BTN_H,
+        )
         self._supplement = ft.Column([], spacing=T.SPACE_5)
-        self.content = ft.Column([
+        body_controls = [
             ft.Row([
                 app_text(t("flow.for_you" if compact_shell else "flow.title"),
                          T.FS_SEC if compact_shell else T.FS_PAGE,
                          font_family=FONT_HEADLINE_BOLD, expand=True, max_lines=1,
                          overflow=ft.TextOverflow.ELLIPSIS),
                 *([self._pager] if compact_shell else []),
+                self._customize_btn,
                 app_icon_button(PIcons.ARROWS_CLOCKWISE, self._rotate_radio,
                                 tooltip=t("library.btn.refresh"), width=T.MOBILE_TOUCH_TARGET,
                                 height=T.MOBILE_TOUCH_TARGET),
-            ], spacing=T.SPACE_1),
+            ], spacing=T.SPACE_1, vertical_alignment=ft.CrossAxisAlignment.CENTER),
             self._mix_control(),
             app_text(t("flow.for_you"), T.FS_SEC, font_family=FONT_HEADLINE_MEDIUM, visible=not compact_shell),
             self._status, self._feature, self._feedback, self._supplement,
-        ], spacing=T.SPACE_4, expand=True, scroll=ft.ScrollMode.AUTO)
+        ]
+        self._body_col = ft.Column(body_controls, spacing=T.SPACE_4, tight=True)
+        self._body_wrap = ft.Container(
+            self._body_col,
+            width=self._editorial_width(),
+        )
+        self.content = ft.Column(
+            [self._body_wrap],
+            expand=True,
+            scroll=ft.ScrollMode.AUTO,
+            horizontal_alignment=ft.CrossAxisAlignment.STRETCH if compact_shell else ft.CrossAxisAlignment.CENTER,
+        )
         self.padding = T.SPACE_4
+        self.on_size_change = self._on_flow_resize
+
+    def _editorial_width(self) -> float | None:
+        if self._compact_shell:
+            return None
+        try:
+            page_w = float(getattr(self._page_ref, "width", 0) or 0)
+        except (TypeError, ValueError):
+            page_w = 0.0
+        if page_w <= 0:
+            return float(_EDITORIAL_MAX_W)
+        # Dejar margen al rail lateral (~220 px) y padding interior
+        avail = max(560.0, page_w - 280.0)
+        return min(float(_EDITORIAL_MAX_W), avail)
+
+    def _on_flow_resize(self, e=None) -> None:
+        if self._compact_shell:
+            return
+        w = getattr(e, "width", None) if e is not None else None
+        if w is not None and float(w) > 0:
+            target = min(float(_EDITORIAL_MAX_W), max(520.0, float(w) - T.SPACE_4 * 2))
+        else:
+            target = self._editorial_width()
+        if target != self._body_wrap.width:
+            self._body_wrap.width = target
+            safe_update(self._body_wrap)
+
+    def _show_loading_skeleton(self) -> None:
+        self._stop_skeleton_pulse()
+        self._skeleton_card = FlowSkeletonCard(compact=is_compact(self._page_ref))
+        self._status.content = self._skeleton_card
+        self._status.visible = True
+        self._feature.visible = False
+        safe_update(self)
+        start_skeleton_pulse_tasks([self._skeleton_card], self._skeleton_tasks)
+
+    def _stop_skeleton_pulse(self) -> None:
+        skeletons = [self._skeleton_card] if self._skeleton_card is not None else []
+        stop_skeleton_pulse_tasks(skeletons, self._skeleton_tasks)
+
+    def will_unmount(self) -> None:
+        self._stop_skeleton_pulse()
 
     def refresh(self) -> None:
         """Carga las fuentes autorizadas al entrar sin bloquear la vista."""
@@ -145,9 +235,7 @@ class FlowView(ft.Container):
             self._busy = True
             self._base_catalog = None
             if self._result is None:
-                self._status.content = _text(t("flow.loading"), muted=True)
-                self._status.visible = True
-                safe_update(self._status)
+                self._show_loading_skeleton()
             # Releer Biblioteca y preferencias. Solo se reutiliza la radio de la semilla.
             self._page_ref.run_task(self._reload)
 
@@ -180,6 +268,7 @@ class FlowView(ft.Container):
             width=None, expand=True, describe=self._mix_description,
             stops=[i / (len(labels) - 1) for i in range(len(labels))] if len(labels) > 1 else None,
             on_change=self._on_mix_drag, on_change_end=self._on_mix_drag_end,
+            track_height=7, knob_width=10, knob_height=22, hit_height=34,
         )
         self._mix_labels = []
         for i, label in enumerate(labels):
@@ -197,13 +286,25 @@ class FlowView(ft.Container):
             [semantics for semantics, _ in self._mix_labels], spacing=T.SPACE_1,
             alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
         )
-        self._mix_panel = ft.Container(
+        inner = ft.Container(
             ft.Column([
                 _text(title, T.FS_SM),
-                ft.Row([self._mix_slider]),
+                ft.Container(
+                    ft.Row([self._mix_slider]),
+                    padding=ft.Padding.symmetric(horizontal=T.SPACE_2),
+                ),
                 self._mix_row,
                 self._mix_hint,
             ], spacing=T.SPACE_1),
+            width=None if self._compact_shell else _MIX_DESKTOP_MAX_W,
+            padding=ft.Padding.symmetric(
+                horizontal=T.SPACE_4 if self._compact_shell else T.SPACE_3,
+                vertical=T.SPACE_1,
+            ),
+        )
+        self._mix_panel = ft.Container(
+            inner,
+            alignment=ft.Alignment.CENTER,
         )
 
         return self._mix_panel
@@ -233,6 +334,7 @@ class FlowView(ft.Container):
         self._mix = mix
         if not self._busy:
             self._busy = True
+            self._show_loading_skeleton()
             offline = getattr(self._state, "service", None) is None
             self._page_ref.run_task(self._reload, None, self._catalog if offline else None)
 
@@ -253,7 +355,22 @@ class FlowView(ft.Container):
             previous = frozenset(recording_ref(item.track) for item in self._result.songs)
         result = catalog.build(mix=mix, previous=previous)
         stations = {"personal": catalog.station("personal", mix=mix), "discovery": result.songs}
-        return catalog, result, stations, settings_store.get_reduce_motion()
+        artist_images: dict[str, str] = {}
+        if getattr(self._state, "service", None) is not None and result.artists:
+            known = frozenset(self._artist_images)
+            missing = [
+                g.label
+                for g in result.artists[:FLOW_SHELF_SIZE]
+                if artist_key(g.label) and artist_key(g.label) not in known
+            ]
+            if missing:
+                try:
+                    from services.releases import fetch_artist_images
+
+                    artist_images = fetch_artist_images(missing)
+                except Exception:
+                    artist_images = {}
+        return catalog, result, stations, settings_store.get_reduce_motion(), artist_images
 
     def _rotate_radio(self, _event=None):
         if not self._busy:
@@ -311,7 +428,12 @@ class FlowView(ft.Container):
                         self._undo.pop()
             while True:
                 mix = self._mix
-                catalog, result, stations, reduced_motion = await asyncio.to_thread(self._load, catalog, mix)
+                loaded = await asyncio.to_thread(self._load, catalog, mix)
+                if len(loaded) == 5:
+                    catalog, result, stations, reduced_motion, artist_images = loaded
+                else:
+                    catalog, result, stations, reduced_motion = loaded
+                    artist_images = {}
                 if mix == self._mix:
                     break
                 catalog = None
@@ -331,6 +453,8 @@ class FlowView(ft.Container):
             self._rendered_mix = mix
             self._catalog = catalog
             self._result, self._stations = result, stations
+            if artist_images:
+                self._artist_images.update(artist_images)
             self._selected = min(self._selected, max(0, len(result.songs) - 1))
             if previous:
                 previous_ref = recording_ref(previous.track)
@@ -339,10 +463,10 @@ class FlowView(ft.Container):
                     if recording_ref(item.track) == previous_ref
                 ), self._selected)
             if result.songs:
-                if reduced_motion and self._feature.controls[0] is self._switcher:
-                    self._feature.controls[0] = ft.Container()
+                if reduced_motion and self._card_gesture.content is self._switcher:
+                    self._card_gesture.content = ft.Container()
                 elif not reduced_motion:
-                    self._feature.controls[0] = self._switcher
+                    self._card_gesture.content = self._switcher
                 self._show_song()
             self._feature.visible = bool(result.songs)
             self._pager.visible = len(result.songs) > 1
@@ -370,6 +494,7 @@ class FlowView(ft.Container):
                 )
             safe_update(self)
         finally:
+            self._stop_skeleton_pulse()
             self._busy = False
 
     def _current(self) -> FlowRecommendation | None:
@@ -382,16 +507,47 @@ class FlowView(ft.Container):
         self._show_song()
         safe_update(self if self._compact_shell else self._feature)
 
+    def _swipe_start(self, event=None):
+        self._drag_x = 0.0
+        self._drag_start_x = None
+        if event is not None:
+            pos = getattr(event, "global_position", None) or getattr(event, "local_position", None)
+            x = getattr(pos, "x", None)
+            if x is not None:
+                self._drag_start_x = float(x)
+
+    def _swipe_cancel(self, _event=None):
+        self._drag_x = 0.0
+        self._drag_start_x = None
+
     def _swipe_end(self, event):
-        speed = float(event.primary_velocity or 0)
-        distance, self._drag_x = self._drag_x, 0.0
+        raw_speed = getattr(event, "primary_velocity", None)
+        if raw_speed is None or float(raw_speed) == 0.0:
+            vel = getattr(event, "velocity", None)
+            raw_speed = getattr(vel, "x", raw_speed)
+        speed = float(raw_speed or 0.0)
+        distance = self._drag_x
+        if self._drag_start_x is not None:
+            pos = getattr(event, "global_position", None) or getattr(event, "local_position", None)
+            end_x = getattr(pos, "x", None)
+            if end_x is not None:
+                distance = float(end_x) - self._drag_start_x
+        self._drag_x = 0.0
+        self._drag_start_x = None
         if abs(distance) >= T.SWIPE_MIN_DISTANCE or abs(speed) >= T.SWIPE_MIN_VELOCITY:
             direction = speed if abs(speed) >= T.SWIPE_MIN_VELOCITY else distance
             self._select(self._selected + (1 if direction < 0 else -1))
 
     def _swipe_update(self, event):
         delta = getattr(event, "primary_delta", None)
-        self._drag_x += delta if delta is not None else getattr(getattr(event, "local_delta", None), "x", 0.0)
+        if delta is None:
+            local = getattr(event, "local_delta", None)
+            delta = getattr(local, "x", None) if local is not None else None
+        if delta is None:
+            global_delta = getattr(event, "global_delta", None)
+            delta = getattr(global_delta, "x", None) if global_delta is not None else None
+        if delta is not None:
+            self._drag_x += float(delta)
 
     def _artist_station(self, artist):
         async def play(catalog):
@@ -410,12 +566,6 @@ class FlowView(ft.Container):
         item = self._current()
         track = item.track
         self._compact = compact = is_compact(self._page_ref)
-        artwork = ft.GestureDetector(
-            content=_cover(track.img_url, T.FLOW_ART_SIZE),
-            on_horizontal_drag_start=lambda _: setattr(self, "_drag_x", 0.0),
-            on_horizontal_drag_update=self._swipe_update,
-            on_horizontal_drag_end=self._swipe_end,
-        )
         details = [
             _text(track.name, T.FS_DISPLAY, lines=2),
             _text(" · ".join(part for part in (track.artist, track.album) if part), T.FS_ROW, muted=True, lines=2),
@@ -424,19 +574,32 @@ class FlowView(ft.Container):
         sources = " · ".join(_source_name(source) for source in item.reason.sources)
         if sources:
             details.append(_text(t("flow.reason.sources", sources=sources), T.FS_SM, muted=True))
-        details.append(_actions(
-            _primary_btn(t("components.song_row.action_add_playlist"), PIcons.PLUS,
-                         lambda _: self._add(track), height=T.ACTION_BTN_H),
-            _ghost_btn(t("components.song_row.action_play"), PIcons.PLAY,
-                         lambda _: self._player.play_tracks([track]), height=T.ACTION_BTN_H),
-            build_context_menu_button([
-                ContextMenuAction(t("flow.artist_station", artist=track.artist), PIcons.BROADCAST,
-                                  lambda: self._artist_station(track.artist), visible=bool(track.artist)),
-                ContextMenuAction(t("flow.hide"), PIcons.EYE_SLASH, lambda: self._correct("hidden", track)),
-                ContextMenuAction(t("flow.reject"), PIcons.MINUS, lambda: self._correct("rejected", track)),
-            ], get_page=lambda: self._page_ref, width=T.MOBILE_TOUCH_TARGET, height=T.MOBILE_TOUCH_TARGET),
+        details.append(ft.Row(
+            [
+                _primary_btn(t("components.song_row.action_add_playlist"), PIcons.PLUS,
+                             lambda _: self._add(track), height=T.ACTION_BTN_H),
+                _ghost_btn(t("components.song_row.action_play"), PIcons.PLAY,
+                           lambda _: self._player.play_tracks([track]), height=T.ACTION_BTN_H),
+                ft.Container(expand=True),
+                build_context_menu_button([
+                    ContextMenuAction(t("flow.artist_station", artist=track.artist), PIcons.BROADCAST,
+                                      lambda: self._artist_station(track.artist), visible=bool(track.artist)),
+                    ContextMenuAction(t("flow.hide"), PIcons.EYE_SLASH, lambda: self._correct("hidden", track)),
+                    ContextMenuAction(t("flow.reject"), PIcons.MINUS, lambda: self._correct("rejected", track)),
+                    ContextMenuAction(
+                        t("flow.profile.exclude_artist_action"), PIcons.X,
+                        lambda: self._exclude_artist(track.artist), visible=bool(track.artist),
+                    ),
+                ], get_page=lambda: self._page_ref, width=T.MOBILE_TOUCH_TARGET, height=T.MOBILE_TOUCH_TARGET),
+            ],
+            spacing=T.SPACE_2,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ))
-        cover = ft.Container(artwork, alignment=ft.Alignment.CENTER)
+        cover_art = _cover(track.img_url, T.FLOW_ART_SIZE)
+        cover_art.ink = True
+        cover_art.on_click = lambda _: self._player.play_tracks([track])
+        cover_art.tooltip = t("components.song_row.action_play")
+        cover = ft.Container(cover_art, alignment=ft.Alignment.CENTER)
         info = ft.Column(details, spacing=T.SPACE_2 if compact else T.SPACE_3, tight=True)
         if compact:
             layout = ft.Column([cover, info], spacing=T.SPACE_3, tight=True)
@@ -449,24 +612,50 @@ class FlowView(ft.Container):
             key=recording_ref(track), padding=T.SPACE_4, bgcolor=T.BG_PANEL, border_radius=T.RADIUS_SHARP,
         )
         apply_paper_relief(panel, border_color=T.BORDER_MUTED)
-        self._feature.controls[0].content = panel
+        self._card_gesture.content.content = panel
         songs = self._result.songs
         self._count.value = t("flow.position", current=self._selected + 1, total=len(songs))
         self._pager.visible = len(songs) > 1
+        self._alternatives_host.visible = len(songs) > 1
         self._alternatives.visible = len(songs) > 1
         if len(songs) > 1:
-            # Conserva las portadas cercanas en el área visible también con una ventana estrecha.
-            first = max(0, min(self._selected - 2, len(songs) - 5))
-            self._alternatives.controls = [
-                ft.Column([
-                    self._cover_button(
-                        song.track.img_url, song.track.name, T.PLAYER_BAR_H,
-                        lambda _, index=index: self._select(index), selected=index == self._selected,
-                    ),
-                    _text(song.track.name, T.FS_SM, lines=1, muted=index != self._selected),
-                ], width=T.PLAYER_BAR_H + T.SPACE_2, spacing=T.SPACE_1, tight=True)
-                for index, song in enumerate(songs[first:first + 5], first)
-            ]
+            # Ventana centrada alrededor de la activa: 3 nítidas en el centro y fade progresivo en los bordes.
+            window_size = 5 if compact else min(7, len(songs))
+            half = window_size // 2
+            first = max(0, min(self._selected - half, max(0, len(songs) - window_size)))
+            visible_slice = songs[first:first + window_size]
+
+            def _preview_style(idx: int) -> tuple[int, float]:
+                dist = abs(idx - self._selected)
+                if dist == 0:
+                    return T.PLAYER_BAR_H + 4, 1.0
+                if dist == 1:
+                    return T.PLAYER_BAR_H - 2, 0.86
+                if dist == 2:
+                    return T.PLAYER_BAR_H - 10, 0.30
+                return T.PLAYER_BAR_H - 14, 0.16
+
+            alt_controls = []
+            for index, song in enumerate(visible_slice, first):
+                box_sz, fade_op = _preview_style(index)
+                alt_controls.append(
+                    ft.Column(
+                        [
+                            self._cover_button(
+                                song.track.img_url, song.track.name, box_sz,
+                                lambda _, index=index: self._select(index), selected=index == self._selected,
+                            ),
+                            _text(song.track.name, T.FS_SM, lines=1, muted=index != self._selected),
+                        ],
+                        width=box_sz + T.SPACE_2,
+                        spacing=T.SPACE_1,
+                        tight=True,
+                        horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                        opacity=fade_op,
+                        animate_opacity=ft.Animation(T.MOTION_ENTER_MS, ft.AnimationCurve.EASE_OUT),
+                    )
+                )
+            self._alternatives.controls = alt_controls
 
     @staticmethod
     def _cover_button(url, name, box, callback, *, selected=False):
@@ -516,6 +705,11 @@ class FlowView(ft.Container):
 
     def _group_section(self, groups, *, album: bool, releases=False) -> ft.Column:
         cards = []
+        top_song_urls = {
+            str(item.track.img_url or "").strip()
+            for item in (self._result.songs[:5] if self._result else ())
+            if str(item.track.img_url or "").strip()
+        }
         for group in groups[:FLOW_SHELF_SIZE]:
             track = group.representative.track
             callback = (
@@ -523,8 +717,17 @@ class FlowView(ft.Container):
             ) if album else (
                 lambda _, track=track: self._on_artist(track.artist, track.platform)
             )
+            if album:
+                img_url = track.img_url
+            else:
+                artist_pic = self._artist_images.get(artist_key(group.label), "")
+                if artist_pic:
+                    img_url = artist_pic
+                else:
+                    # Nunca sobreescribir con el cover exacto de una canción destacada arriba.
+                    img_url = "" if str(track.img_url or "").strip() in top_song_urls else track.img_url
             cards.append(ft.Column([
-                self._cover_button(track.img_url, group.label, T.HOME_CONTINUAR_ART, callback),
+                self._cover_button(img_url, group.label, T.HOME_CONTINUAR_ART, callback),
                 _text(group.label, T.FS_SM, lines=2),
             ], width=T.HOME_CONTINUAR_ART + T.SPACE_3, spacing=T.SPACE_2, tight=True))
         return ft.Column([
@@ -559,6 +762,50 @@ class FlowView(ft.Container):
         ]
         rows.append(_actions(*actions))
         return ft.Column(rows, spacing=T.SPACE_2)
+
+    def open_profile_dialog(self, *, picker=None, on_identity_changed=None) -> None:
+        async def _open() -> None:
+            from ui.dialogs.flow_profile_dialog import show_flow_profile_dialog
+
+            insights = self._state.insights
+            playlists = (
+                await asyncio.to_thread(insights.flow_profile_playlists)
+                if hasattr(insights, "flow_profile_playlists")
+                else []
+            )
+            show_flow_profile_dialog(
+                self._page_ref,
+                insights,
+                self._on_profile_changed,
+                playlists=playlists,
+                picker=picker if picker is not None else self._file_picker,
+                on_identity_changed=(
+                    on_identity_changed
+                    if on_identity_changed is not None
+                    else self._on_identity_changed
+                ),
+            )
+
+        self._page_ref.run_task(_open)
+
+    def _on_profile_changed(self) -> None:
+        self._base_catalog = None
+        self._expanded.clear()
+        self.refresh()
+
+    def _exclude_artist(self, artist: str) -> None:
+        if not artist or self._busy:
+            return
+
+        async def _apply() -> None:
+            changed = await asyncio.to_thread(
+                self._state.insights.flow.set_artist_excluded, artist, active=True,
+            )
+            if changed:
+                notify(self._page_ref, t("flow.profile.artist_excluded_notice", artist=artist))
+                self._on_profile_changed()
+
+        self._page_ref.run_task(_apply)
 
     def _correct(self, kind, track) -> None:
         self._change_feedback((kind, track, True))

@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
+import base64
 from datetime import datetime
 import os
-from typing import Any, Callable, Optional
+import time
+from typing import Any, Callable, Optional, Sequence
 
 import flet as ft
 
@@ -13,17 +16,16 @@ from core.i18n import t, tn
 from core.library_models import PlaylistSummary
 from core.models import Track
 from services import settings_store
-from ui.components.song_row import _thumb_content_for
+from ui.components.song_row import _thumb_content_for, update_thumb_content
 from ui.components.widgets import (
     _ghost_btn,
     _primary_btn,
     apply_paper_relief,
     fmt_ms,
     safe_update,
-    status_chip,
 )
+from ui.shell.nav_rail import FLOW_MODULE_IDX
 from ui.theme.fonts import (
-    FONT_HEADLINE,
     FONT_HEADLINE_BOLD,
     FONT_HEADLINE_MEDIUM,
     FONT_TEXT,
@@ -34,26 +36,20 @@ from ui.theme.fonts import (
 from ui.theme.icons import PIcons, app_icon
 from ui.theme.tokens import (
     ACCENT,
-    BG_HOVER,
-    BG_LIST,
     BG_PANEL,
     BG_SURFACE,
     BORDER_LIGHT,
     BORDER_MUTED,
-    BORDER_ROW,
-    FS_BODY,
     FS_META,
     FS_PAGE,
-    FS_ROW,
     FS_SEC,
     FS_SM,
-    HOME_CONN_ROW_H,
     HOME_CONTINUAR_ART,
     HOME_HERO_H,
-    MOTION_HOVER_MS,
     PAPER_BG,
     PAPER_LIFT,
     PAPER_LIFT_SM,
+    RADIUS_PILL,
     RADIUS_SHARP,
     SEAL_COLOR,
     SPACE_0,
@@ -62,14 +58,16 @@ from ui.theme.tokens import (
     SPACE_3,
     SPACE_4,
     SPACE_5,
+    SUCCESS,
     TEXT_MUTED,
     TEXT_PRIMARY,
+    WARNING,
 )
 
-_PLATFORM_META: tuple[tuple[str, str, str], ...] = (
-    ("YouTube Music", PIcons.YOUTUBE_LOGO, "YOUTUBE"),
-    ("Apple Music", PIcons.APPLE_LOGO, "APPLE"),
-    ("Spotify", PIcons.SPOTIFY_LOGO, "SPOTIFY"),
+_PLATFORM_META: tuple[tuple[str, str, str | None], ...] = (
+    ("YouTube Music", PIcons.YOUTUBE_LOGO, None),
+    ("Apple Music", PIcons.APPLE_LOGO, "Apple Music"),
+    ("Spotify", PIcons.SPOTIFY_LOGO, "Spotify"),
 )
 _RECENT_LIMIT = 6
 _RECENT_CARD_W = 136
@@ -94,14 +92,18 @@ def _greeting_for_hour(hour: int | None = None) -> str:
 
 
 def _section_header(num: str, title: str, trailing: ft.Control | None = None) -> ft.Container:
-    controls: list[ft.Control] = [
-        ft.Text(
-            num,
-            size=FS_META,
-            color=ACCENT,
-            font_family=mono_family("regular"),
-            no_wrap=True,
-        ),
+    controls: list[ft.Control] = []
+    if num:
+        controls.append(
+            ft.Text(
+                num,
+                size=FS_META,
+                color=ACCENT,
+                font_family=mono_family("regular"),
+                no_wrap=True,
+            )
+        )
+    controls.append(
         ft.Text(
             title,
             size=FS_SEC,
@@ -110,8 +112,8 @@ def _section_header(num: str, title: str, trailing: ft.Control | None = None) ->
             max_lines=1,
             overflow=ft.TextOverflow.ELLIPSIS,
             expand=True,
-        ),
-    ]
+        )
+    )
     if trailing is not None:
         controls.append(trailing)
     return ft.Container(
@@ -137,7 +139,12 @@ class HomeView(ft.Container):
         player_bar: Any = None,
         on_navigate: Optional[Callable[[int], None]] = None,
         on_open_playlist: Optional[Callable[[PlaylistSummary], None]] = None,
+        on_open_album: Optional[Callable[[str, str, str], None]] = None,
+        on_open_artist: Optional[Callable[[str, str], None]] = None,
         on_open_wizard: Optional[Callable[[Optional[str]], None]] = None,
+        on_new_sync: Optional[Callable[[], None]] = None,
+        on_import_favorites: Optional[Callable[[], None]] = None,
+        on_create_playlist: Optional[Callable[[], None]] = None,
     ) -> None:
         super().__init__(expand=True, bgcolor=ft.Colors.TRANSPARENT)
         self._page_ref = page
@@ -146,11 +153,29 @@ class HomeView(ft.Container):
         self.player_bar = player_bar
         self._on_navigate = on_navigate
         self._on_open_playlist = on_open_playlist
+        self._on_open_album = on_open_album
+        self._on_open_artist = on_open_artist
         self._on_open_wizard = on_open_wizard
+        self._on_new_sync = on_new_sync
+        self._on_import_favorites = on_import_favorites
+        self._on_create_playlist = on_create_playlist
         self._home_dirty = False
+        self._disposed = False
+        self._recs_loading = False
+        self._recs_dirty = True
+        self._last_recs_inputs_sig: tuple | None = None
+        self._last_recs_at: float = 0.0
+        self._station_loading = False
         self._subscribed_lib = None
         self._subscribed_player = None
         self._last_playback: dict[str, Any] | None = self._load_last_playback()
+        self._last_cont_cover_key: tuple[str, int, int] | None = None
+        self._last_favorites_sig: tuple | None = None
+        self._last_recents_sig: tuple | None = None
+        self._last_foryou_sig: tuple | None = None
+        self._last_rotation_sig: tuple | None = None
+        self._last_releases_sig: tuple | None = None
+        self._resolved_track_covers: dict[str, str] = {}
 
         self._build_ui()
         self._bind_sources()
@@ -171,6 +196,7 @@ class HomeView(ft.Container):
 
     def dispose(self) -> None:
         """Libera suscripciones globales para evitar fugas al reconstruir la vista."""
+        self._disposed = True
         try:
             from services import favorites_store
             favorites_store.unsubscribe(self._on_external_change)
@@ -225,6 +251,7 @@ class HomeView(ft.Container):
             self._subscribed_player = player_bar
 
     def will_unmount(self) -> None:
+        self._disposed = True
         self._persist_last_playback()
         if self._subscribed_player is not None:
             if hasattr(self._subscribed_player, "unsubscribe"):
@@ -265,6 +292,8 @@ class HomeView(ft.Container):
         compact_home = is_compact(self._page_ref)
         cont_art_sz = 76 if compact_home else HOME_CONTINUAR_ART
         self._cont_art_sz = cont_art_sz
+        cont_ico_sz = 26 if compact_home else 32
+        self._last_cont_cover_key = ("", cont_art_sz, cont_ico_sz)
         # 01 Continuar reproducción (2 hojas apiladas a 3 px y 6 px + canto 2 px)
         self._cont_cover_wrap = ft.Container(
             width=cont_art_sz,
@@ -273,7 +302,7 @@ class HomeView(ft.Container):
             border=ft.Border.all(0.8, BORDER_MUTED),
             border_radius=RADIUS_SHARP,
             clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
-            content=_thumb_content_for("", box=cont_art_sz, icon_size=26 if compact_home else 32),
+            content=_thumb_content_for("", box=cont_art_sz, icon_size=cont_ico_sz),
         )
         self._cont_kicker = ft.Text(
             t("home.continue.kicker.idle"),
@@ -370,55 +399,16 @@ class HomeView(ft.Container):
             canto_color=BORDER_LIGHT,
         )
 
-        continuar_col = ft.Column(
+        continuar_sec = ft.Column(
             controls=[
-                _section_header("01", t("home.section.continue")),
+                _section_header("", t("home.section.continue")),
                 self._platter_card,
             ],
             spacing=SPACE_3,
-            expand=7,
             tight=True,
         )
 
-        # 02 Estado rápido de 3 conexiones (36 px por fila)
-        self._conn_rows_col = ft.Column(spacing=SPACE_0, tight=True)
-        conn_col = ft.Column(
-            controls=[
-                _section_header(
-                    "02",
-                    t("home.section.connections"),
-                    trailing=_ghost_btn(
-                        t("home.connections.btn.configure"),
-                        PIcons.GEAR,
-                        lambda _: self._go(3),
-                        height=28,
-                    ),
-                ),
-                self._conn_rows_col,
-            ],
-            spacing=SPACE_3,
-            expand=5,
-            tight=True,
-        )
-
-        from ui.mobile import is_compact
-
-        if is_compact(self._page_ref):
-            continuar_col.expand = None
-            conn_col.expand = None
-            top_grid: ft.Control = ft.Column(
-                controls=[continuar_col, conn_col],
-                spacing=SPACE_4,
-                tight=True,
-            )
-        else:
-            top_grid = ft.Row(
-                controls=[continuar_col, conn_col],
-                spacing=SPACE_5,
-                vertical_alignment=ft.CrossAxisAlignment.START,
-            )
-
-        # 03 Favoritos (playlists y pistas marcadas)
+        # Favoritos (playlists y pistas marcadas)
         self._favorites_row = ft.Row(
             spacing=SPACE_4,
             scroll=ft.ScrollMode.AUTO,
@@ -427,7 +417,7 @@ class HomeView(ft.Container):
         self._favorites_sec = ft.Column(
             controls=[
                 _section_header(
-                    "04",
+                    "",
                     t("home.section.favorites"),
                     trailing=_ghost_btn(
                         t("home.btn.view_library"),
@@ -443,7 +433,73 @@ class HomeView(ft.Container):
             visible=False,
         )
 
-        # 04 Recientes y accesos rápidos con lomo obi
+        # Para ti (Flow Familiar / canciones de tus propias playlists)
+        self._foryou_row = ft.Row(
+            spacing=SPACE_4,
+            scroll=ft.ScrollMode.AUTO,
+            vertical_alignment=ft.CrossAxisAlignment.START,
+        )
+        self._foryou_sec = ft.Column(
+            controls=[
+                _section_header(
+                    "",
+                    t("flow.for_you"),
+                    trailing=_ghost_btn(
+                        t("home.btn.view_flow"),
+                        PIcons.ARROW_RIGHT,
+                        lambda _: self._go(FLOW_MODULE_IDX),
+                        height=30,
+                    ),
+                ),
+                self._foryou_row,
+            ],
+            spacing=SPACE_3,
+            tight=True,
+            visible=False,
+        )
+
+        # En rotación (diferido desde insights local/cacheado)
+        self._rotation_row = ft.Row(
+            spacing=SPACE_4,
+            scroll=ft.ScrollMode.AUTO,
+            vertical_alignment=ft.CrossAxisAlignment.START,
+        )
+        self._rotation_sec = ft.Column(
+            controls=[
+                _section_header(
+                    "",
+                    t("flow.rotation"),
+                    trailing=_ghost_btn(
+                        t("home.btn.view_flow"),
+                        PIcons.ARROW_RIGHT,
+                        lambda _: self._go(FLOW_MODULE_IDX),
+                        height=30,
+                    ),
+                ),
+                self._rotation_row,
+            ],
+            spacing=SPACE_3,
+            tight=True,
+            visible=False,
+        )
+
+        # Nuevos lanzamientos (diferido desde insights local/cacheado)
+        self._releases_row = ft.Row(
+            spacing=SPACE_4,
+            scroll=ft.ScrollMode.AUTO,
+            vertical_alignment=ft.CrossAxisAlignment.START,
+        )
+        self._releases_sec = ft.Column(
+            controls=[
+                _section_header("", t("flow.releases")),
+                self._releases_row,
+            ],
+            spacing=SPACE_3,
+            tight=True,
+            visible=False,
+        )
+
+        # Recientes (playlists + álbumes) con lomo obi
         self._recents_row = ft.Row(
             spacing=SPACE_4,
             scroll=ft.ScrollMode.AUTO,
@@ -494,7 +550,7 @@ class HomeView(ft.Container):
             ),
         )
         self._recents_header = _section_header(
-            "03",
+            "",
             t("home.section.recents"),
             trailing=_ghost_btn(
                 t("home.btn.view_library"),
@@ -513,80 +569,78 @@ class HomeView(ft.Container):
             tight=True,
         )
 
-        # 05 Empezar (accesos rápidos)
-        starter_cards = [
-            self._quick_ficha(
-                "01",
-                t("home.starter.load_playlist.title"),
-                t("home.starter.load_playlist.desc"),
-                PIcons.LINK,
-                0,
-            ),
-            self._quick_ficha(
-                "02",
-                t("home.starter.explore_shelves.title"),
-                t("home.starter.explore_shelves.desc"),
-                PIcons.BOOKS,
-                1,
-            ),
-            self._quick_ficha(
-                "03",
-                t("home.starter.download_ytdlp.title"),
-                t("home.starter.download_ytdlp.desc"),
-                PIcons.DOWNLOAD_SIMPLE,
-                2,
-            ),
-            self._quick_ficha(
-                "04",
-                t("home.starter.check_sessions.title"),
-                t("home.starter.check_sessions.desc"),
-                PIcons.GEAR,
-                3,
-            ),
-        ]
-        compact = is_compact(self._page_ref)
-        starters_grid: ft.Control = (
-            ft.Column(
-                controls=[
-                    ft.Row(controls=starter_cards[:2], spacing=SPACE_3),
-                    ft.Row(controls=starter_cards[2:], spacing=SPACE_3),
-                ],
-                spacing=SPACE_3,
-                tight=True,
-            )
-            if compact
-            else ft.Row(controls=starter_cards, spacing=SPACE_4)
-        )
-        self._starters_header = _section_header("05", t("home.section.starters"))
-        starters_sec = ft.Column(
+        # Grid 2×2 de acciones directas útiles (no redundantes con el sidebar)
+        self._quick_actions_grid = ft.Column(
             controls=[
-                self._starters_header,
-                starters_grid,
+                ft.Row(
+                    controls=[
+                        self._quick_action_card(
+                            t("home.action.station.title"),
+                            t("home.action.station.sub"),
+                            PIcons.BROADCAST,
+                            self._on_start_station,
+                        ),
+                        self._quick_action_card(
+                            t("home.action.new_sync.title"),
+                            t("home.action.new_sync.sub"),
+                            PIcons.LINK,
+                            self._on_new_sync_click,
+                        ),
+                    ],
+                    spacing=SPACE_3,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+                ft.Row(
+                    controls=[
+                        self._quick_action_card(
+                            t("home.action.import_favorites.title"),
+                            t("home.action.import_favorites.sub"),
+                            PIcons.HEART,
+                            self._on_import_favorites_click,
+                        ),
+                        self._quick_action_card(
+                            t("home.action.create_playlist.title"),
+                            t("home.action.create_playlist.sub"),
+                            PIcons.LIST_PLUS,
+                            self._on_create_playlist_click,
+                        ),
+                    ],
+                    spacing=SPACE_3,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
             ],
             spacing=SPACE_3,
             tight=True,
         )
 
-        body = ft.Column(
+        self._body = ft.ListView(
             controls=[
                 self._hero,
                 ft.Container(
                     padding=ft.Padding.symmetric(
-                        horizontal=SPACE_4 if compact else SPACE_5,
+                        horizontal=SPACE_4 if compact_home else SPACE_5,
                         vertical=SPACE_4,
                     ),
                     content=ft.Column(
-                        controls=[top_grid, recents_sec, self._favorites_sec, starters_sec],
+                        controls=[
+                            continuar_sec,
+                            self._quick_actions_grid,
+                            recents_sec,
+                            self._favorites_sec,
+                            self._foryou_sec,
+                            self._releases_sec,
+                            self._rotation_sec,
+                        ],
                         spacing=SPACE_4,
                         tight=True,
                     ),
                 ),
             ],
             spacing=SPACE_0,
-            scroll=ft.ScrollMode.AUTO,
+            padding=ft.Padding.only(bottom=SPACE_5),
             expand=True,
         )
-        self.content = body
+        self.content = self._body
 
     def _build_hero(self) -> ft.Container:
         self._hero_kicker = ft.Text(
@@ -626,6 +680,13 @@ class HomeView(ft.Container):
             overflow=ft.TextOverflow.ELLIPSIS,
         )
 
+        self._conn_strip = ft.Row(
+            spacing=SPACE_2,
+            run_spacing=SPACE_2,
+            wrap=True,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        )
+
         from ui.mobile import is_compact
 
         compact = is_compact(self._page_ref)
@@ -634,10 +695,11 @@ class HomeView(ft.Container):
                 ft.Row([self._hero_kicker, hanko], spacing=SPACE_2, vertical_alignment=ft.CrossAxisAlignment.CENTER),
                 self._hero_title,
                 self._hero_status_txt,
+                self._conn_strip,
             ],
             spacing=SPACE_1,
             alignment=ft.MainAxisAlignment.END,
-            tight=compact,
+            tight=True,
             expand=True if not compact else None,
         )
         actions = ft.Row(
@@ -651,8 +713,19 @@ class HomeView(ft.Container):
             vertical_alignment=ft.CrossAxisAlignment.END,
         )
         from ui.components.widgets import seigaiha_decoration
+        from ui.theme.tokens import ACCENT_HALO, is_light_theme
 
-        hero_tex = seigaiha_decoration(opacity=0.07)
+        hero_tex = seigaiha_decoration(opacity=0.22)
+        hero_glow = ft.RadialGradient(
+            center=ft.Alignment(0.75, -0.65),
+            radius=1.35,
+            colors=[
+                ft.Colors.with_opacity(0.08 if is_light_theme() else 0.18, ACCENT),
+                ft.Colors.with_opacity(0.03 if is_light_theme() else 0.06, ACCENT_HALO),
+                ft.Colors.TRANSPARENT,
+            ],
+            stops=[0.0, 0.45, 1.0],
+        )
         if compact:
             # En compacto MobileShell ya muestra el título «Inicio» y la barra
             # inferior expone Gestión/Biblioteca: ahorramos espacio vertical y
@@ -662,6 +735,7 @@ class HomeView(ft.Container):
                 self._hero_kicker.value = raw_kicker.split("·", 1)[0].strip()
             return ft.Container(
                 bgcolor=BG_PANEL,
+                gradient=hero_glow,
                 image=hero_tex,
                 padding=ft.Padding.symmetric(horizontal=SPACE_4, vertical=SPACE_3),
                 border=ft.Border.only(bottom=ft.BorderSide(1.0, BORDER_LIGHT)),
@@ -670,6 +744,7 @@ class HomeView(ft.Container):
         return ft.Container(
             height=HOME_HERO_H,
             bgcolor=BG_PANEL,
+            gradient=hero_glow,
             image=hero_tex,
             padding=ft.Padding.symmetric(horizontal=SPACE_5, vertical=SPACE_4),
             border=ft.Border.only(bottom=ft.BorderSide(1.0, BORDER_LIGHT)),
@@ -680,61 +755,58 @@ class HomeView(ft.Container):
             ),
         )
 
-    def _quick_ficha(
+    def _quick_action_card(
         self,
-        num: str,
         title: str,
-        desc: str,
+        subtitle: str,
         icon: str,
-        target_module: int,
+        on_click: Callable[[Any], None],
     ) -> ft.Container:
         card = ft.Container(
             expand=True,
             bgcolor=BG_PANEL,
             border_radius=RADIUS_SHARP,
-            padding=ft.Padding.all(SPACE_4),
+            padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_3),
             ink=True,
-            on_click=lambda _, idx=target_module: self._go(idx),
-            animate=ft.Animation(MOTION_HOVER_MS, ft.AnimationCurve.EASE_OUT),
-            content=ft.Column(
+            on_click=on_click,
+            content=ft.Row(
                 controls=[
-                    ft.Row(
+                    app_icon(icon, size=20, color=ACCENT),
+                    ft.Column(
                         controls=[
-                            ft.Text(num, size=FS_SEC, color=TEXT_MUTED, font_family=mono_family("light")),
-                            ft.Container(expand=True),
-                            app_icon(icon, size=18, color=ACCENT),
+                            ft.Text(
+                                title,
+                                size=FS_SM,
+                                color=TEXT_PRIMARY,
+                                font_family=FONT_HEADLINE_MEDIUM,
+                                max_lines=1,
+                                overflow=ft.TextOverflow.ELLIPSIS,
+                            ),
+                            ft.Text(
+                                subtitle,
+                                size=FS_META,
+                                color=TEXT_MUTED,
+                                font_family=FONT_TEXT,
+                                max_lines=1,
+                                overflow=ft.TextOverflow.ELLIPSIS,
+                            ),
                         ],
-                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                    ),
-                    ft.Text(
-                        title,
-                        size=FS_BODY,
-                        color=TEXT_PRIMARY,
-                        font_family=FONT_HEADLINE_MEDIUM,
-                        max_lines=1,
-                        overflow=ft.TextOverflow.ELLIPSIS,
-                    ),
-                    ft.Text(
-                        desc,
-                        size=FS_SM,
-                        color=TEXT_MUTED,
-                        font_family=FONT_TEXT,
-                        max_lines=2,
-                        overflow=ft.TextOverflow.ELLIPSIS,
+                        spacing=2,
+                        tight=True,
+                        expand=True,
                     ),
                 ],
-                spacing=SPACE_2,
-                tight=True,
+                spacing=SPACE_3,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
         )
-        apply_paper_relief(card, layers=1, lift=PAPER_LIFT_SM, border_color=BORDER_MUTED, canto_color=BORDER_LIGHT)
-
-        def _on_hover(e: ft.HoverEvent) -> None:
-            h = e.data == "true" or e.data is True
-            card.bgcolor = BG_SURFACE if h else BG_PANEL
-            safe_update(card)
-
-        card.on_hover = _on_hover
+        apply_paper_relief(
+            card,
+            layers=1,
+            lift=PAPER_LIFT_SM,
+            border_color=BORDER_MUTED,
+            canto_color=BORDER_LIGHT,
+        )
         return card
 
     # ── Sincronización en memoria (cero I/O síncrono) ──────────────────
@@ -749,6 +821,7 @@ class HomeView(ft.Container):
         self._sync_recents(update=False)
         if update:
             safe_update(self)
+        self._schedule_home_recommendations()
 
     def _sync_hero_status(self) -> None:
         s = self.app_state
@@ -834,6 +907,13 @@ class HomeView(ft.Container):
         except Exception:
             pass
 
+    def _set_cont_cover(self, img_url: str, art_sz: int, ico_sz: int) -> None:
+        key = (str(img_url or ""), art_sz, ico_sz)
+        if key == self._last_cont_cover_key:
+            return
+        self._last_cont_cover_key = key
+        update_thumb_content(self._cont_cover_wrap, key[0], box=art_sz, icon_size=ico_sz)
+
     def _sync_continuar(self, *, update: bool = True) -> None:
         pb = self.player_bar
         current = getattr(getattr(pb, "queue", None), "current", None) if pb is not None else None
@@ -846,7 +926,7 @@ class HomeView(ft.Container):
             artist = saved.get("artist") or ""
             album = saved.get("album") or ""
             self._cont_sub.value = f"{artist} · {album}".strip(" ·") or t("home.continue.local_audio")
-            self._cont_cover_wrap.content = _thumb_content_for(saved.get("img_url") or "", box=art_sz, icon_size=ico_sz)
+            self._set_cont_cover(saved.get("img_url") or "", art_sz, ico_sz)
             self._sync_progress_bar(int(saved.get("position_ms") or 0), int(saved.get("duration_ms") or 0), update=False)
             self._cont_scene_btn.visible = False
             can_resume = bool(saved.get("source_path") and os.path.isfile(str(saved["source_path"])))
@@ -858,7 +938,7 @@ class HomeView(ft.Container):
             self._cont_kicker.value = t("home.continue.kicker.idle")
             self._cont_title.value = t("home.continue.title.idle")
             self._cont_sub.value = t("home.continue.sub.idle")
-            self._cont_cover_wrap.content = _thumb_content_for("", box=art_sz, icon_size=ico_sz)
+            self._set_cont_cover("", art_sz, ico_sz)
             self._cont_progress.value = 0.0
             self._cont_pos_txt.value = "0:00"
             self._cont_dur_txt.value = "0:00"
@@ -879,7 +959,7 @@ class HomeView(ft.Container):
             album = getattr(tr, "album", "") or ""
             self._cont_sub.value = f"{artist} · {album}".strip(" ·") or t("home.continue.local_audio")
             img_url = getattr(tr, "img_url", "") or ""
-            self._cont_cover_wrap.content = _thumb_content_for(img_url, box=art_sz, icon_size=ico_sz)
+            self._set_cont_cover(img_url, art_sz, ico_sz)
             pos_ms = int(getattr(pb, "position_ms", 0) or 0)
             dur_ms = int(getattr(pb, "duration_ms", 0) or 0)
             self._sync_progress_bar(pos_ms, dur_ms, update=False)
@@ -907,11 +987,19 @@ class HomeView(ft.Container):
             safe_update(self._cont_dur_txt)
 
     def _sync_connections(self, *, update: bool = True) -> None:
+        from ui.mobile import is_compact
+
+        compact = is_compact(self._page_ref)
         s = self.app_state
         auth_ok = getattr(s, "auth_session_ok", {}) or {}
         auth_hint = getattr(s, "auth_session_hint", {}) or {}
-        rows: list[ft.Control] = []
-        for idx, (plat, icon_glyph, _short) in enumerate(_PLATFORM_META):
+        pills: list[ft.Control] = []
+        for plat, icon_glyph, static_label in _PLATFORM_META:
+            short_label = (
+                t("home.connections.short.youtube")
+                if static_label is None
+                else static_label
+            )
             ok = auth_ok.get(plat)
             hint = str(auth_hint.get(plat) or "").strip()
             for sep in (" · ", " — ", " - "):
@@ -919,62 +1007,58 @@ class HomeView(ft.Container):
                     hint = hint[len(plat) + len(sep) :].strip()
                     break
             if ok is True:
-                chip = status_chip(t("home.connections.status.valid"), kind="ok", icon=PIcons.CHECK_CIRCLE)
+                dot_color = SUCCESS
+                status_label = t("home.connections.status.valid")
                 sub = hint or t("home.connections.sub.active")
             elif ok is False:
-                chip = status_chip(t("home.connections.status.check"), kind="warn", icon=PIcons.WARNING)
+                dot_color = WARNING
+                status_label = t("home.connections.status.check")
                 sub = hint or t("home.connections.sub.needs_check")
             else:
-                chip = status_chip(t("home.connections.status.unverified"), kind="neutral")
+                dot_color = TEXT_MUTED
+                status_label = t("home.connections.status.unverified")
                 sub = hint or t("home.connections.sub.pending")
 
-            border_bottom = (
-                ft.Border.only(bottom=ft.BorderSide(0.5, BORDER_ROW))
-                if idx < len(_PLATFORM_META) - 1
-                else None
-            )
-            row = ft.Container(
-                height=HOME_CONN_ROW_H,
-                padding=ft.Padding.symmetric(horizontal=SPACE_1),
-                border=border_bottom,
-                ink=True,
-                on_click=lambda _, p=plat, is_bad=(ok is False): self._on_connection_click(p, is_bad),
-                content=ft.Row(
-                    controls=[
-                        app_icon(icon_glyph, size=18, color=TEXT_PRIMARY if ok else TEXT_MUTED),
-                        ft.Column(
-                            controls=[
-                                ft.Text(
-                                    plat,
-                                    size=FS_SM,
-                                    color=TEXT_PRIMARY,
-                                    font_family=FONT_HEADLINE_MEDIUM,
-                                    no_wrap=True,
-                                ),
-                                ft.Text(
-                                    sub,
-                                    size=FS_META,
-                                    color=TEXT_MUTED,
-                                    font_family=mono_family("light"),
-                                    max_lines=1,
-                                    overflow=ft.TextOverflow.ELLIPSIS,
-                                ),
-                            ],
-                            spacing=SPACE_0,
-                            expand=True,
-                            tight=True,
-                            alignment=ft.MainAxisAlignment.CENTER,
-                        ),
-                        chip,
-                    ],
-                    spacing=SPACE_3,
-                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            pill_controls: list[ft.Control] = [
+                app_icon(icon_glyph, size=14, color=TEXT_PRIMARY if ok else TEXT_MUTED),
+                ft.Container(
+                    width=6,
+                    height=6,
+                    border_radius=RADIUS_PILL,
+                    bgcolor=dot_color,
                 ),
+            ]
+            if not compact:
+                pill_controls.append(
+                    ft.Text(
+                        short_label,
+                        size=FS_META,
+                        color=TEXT_PRIMARY if ok else TEXT_MUTED,
+                        font_family=FONT_HEADLINE_MEDIUM,
+                        no_wrap=True,
+                    )
+                )
+            pills.append(
+                ft.Container(
+                    height=26,
+                    padding=ft.Padding.symmetric(horizontal=SPACE_2),
+                    bgcolor=BG_SURFACE,
+                    border=ft.Border.all(0.8, BORDER_MUTED),
+                    border_radius=RADIUS_SHARP,
+                    tooltip=f"{plat}: {status_label} — {sub}",
+                    ink=True,
+                    on_click=lambda _, p=plat, is_bad=(ok is False): self._on_connection_click(p, is_bad),
+                    content=ft.Row(
+                        controls=pill_controls,
+                        spacing=SPACE_1,
+                        tight=True,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                )
             )
-            rows.append(row)
-        self._conn_rows_col.controls = rows
+        self._conn_strip.controls = pills
         if update:
-            safe_update(self._conn_rows_col)
+            safe_update(self._conn_strip)
 
     def _collect_recent_summaries(self) -> list[PlaylistSummary]:
         lib = self.library_state
@@ -1033,25 +1117,67 @@ class HomeView(ft.Container):
 
         fav_playlists = favorites_store.list_favorite_playlists()[:_RECENT_LIMIT]
         fav_tracks = favorites_store.list_favorite_tracks()[: max(0, _RECENT_LIMIT - len(fav_playlists))]
+        sig = (
+            tuple(
+                ("pl", s.platform, s.id, s.name, tuple(s.cover_urls or ()), s.track_count)
+                for s in fav_playlists
+            ),
+            tuple(
+                (
+                    "tr",
+                    str(e.get("platform") or ""),
+                    str(e.get("id") or ""),
+                    str(e.get("name") or ""),
+                    str(e.get("artist") or ""),
+                    str(e.get("album") or ""),
+                    str(e.get("img_url") or "")
+                    or self._resolved_track_covers.get(
+                        self._track_cover_cache_key(
+                            str(e.get("platform") or LOCAL_LIBRARY_LABEL),
+                            str(e.get("id") or ""),
+                            str(e.get("name") or ""),
+                            str(e.get("artist") or ""),
+                            str(e.get("source_path") or ""),
+                        ),
+                        "",
+                    ),
+                    str(e.get("source_path") or ""),
+                    str(e.get("source_url") or ""),
+                    int(e.get("duration_ms") or 0),
+                )
+                for e in fav_tracks
+            ),
+        )
+        if sig == self._last_favorites_sig:
+            return
+        self._last_favorites_sig = sig
         cards: list[ft.Control] = [self._build_recent_card(s) for s in fav_playlists]
         for entry in fav_tracks:
             cards.append(self._build_favorite_track_card(entry))
         self._favorites_row.controls = cards
         has_favs = bool(cards)
         self._favorites_sec.visible = has_favs
-        try:
-            self._recents_header.content.controls[0].value = "04" if has_favs else "03"
-            self._starters_header.content.controls[0].value = "05" if has_favs else "04"
-        except Exception:
-            pass
         if update:
             safe_update(self._favorites_sec)
-            safe_update(self._recents_header)
-            safe_update(self._starters_header)
+
+    @staticmethod
+    def _track_cover_cache_key(platform: str, tid: str, name: str, artist: str, source_path: str) -> str:
+        if source_path:
+            return f"path:{source_path}"
+        if platform and tid:
+            return f"id:{platform}:{tid}"
+        return f"meta:{artist.casefold()}:{name.casefold()}"
 
     def _build_favorite_track_card(self, entry: dict[str, Any]) -> ft.Container:
-        cover_url = str(entry.get("img_url") or "")
         plat = str(entry.get("platform") or LOCAL_LIBRARY_LABEL)
+        ckey = self._track_cover_cache_key(
+            plat,
+            str(entry.get("id") or ""),
+            str(entry.get("name") or ""),
+            str(entry.get("artist") or ""),
+            str(entry.get("source_path") or ""),
+        )
+        cover_url = str(entry.get("img_url") or "") or self._resolved_track_covers.get(ckey, "")
         cover_box = ft.Container(
             width=_RECENT_CARD_W,
             height=_RECENT_CARD_W,
@@ -1123,19 +1249,724 @@ class HomeView(ft.Container):
             ),
         )
 
+    def _collect_recent_items(self) -> list[tuple[str, Any]]:
+        lib = self.library_state
+        per_platform: list[list[PlaylistSummary]] = []
+        by_key: dict[tuple[str, str], PlaylistSummary] = {}
+        if lib is not None:
+            for plat in (*PLATFORM_ORDER, LOCAL_LIBRARY_LABEL):
+                try:
+                    items = list(lib.get_playlists(plat) or [])
+                except Exception:
+                    items = []
+                if items:
+                    per_platform.append(items)
+                    for item in items:
+                        by_key.setdefault((item.platform, item.id), item)
+
+        merged: list[tuple[float, str, Any]] = []
+        seen_pl: set[tuple[str, str]] = set()
+        try:
+            persisted_pl = settings_store.get_recent_playlists()
+        except Exception:
+            persisted_pl = []
+        for entry in persisted_pl:
+            key = (entry["platform"], entry["id"])
+            if key in seen_pl or key not in by_key:
+                continue
+            seen_pl.add(key)
+            merged.append((float(entry.get("ts") or 0.0), "playlist", by_key[key]))
+
+        try:
+            persisted_albums = settings_store.get_recent_albums()
+        except Exception:
+            persisted_albums = []
+        for entry in persisted_albums:
+            merged.append((float(entry.get("ts") or 0.0), "album", entry))
+
+        merged.sort(key=lambda item: item[0], reverse=True)
+        collected: list[tuple[str, Any]] = [(kind, obj) for _, kind, obj in merged[:_RECENT_LIMIT]]
+
+        idx = 0
+        while len(collected) < _RECENT_LIMIT and per_platform:
+            progressed = False
+            for bucket in per_platform:
+                if idx < len(bucket):
+                    progressed = True
+                    item = bucket[idx]
+                    key = (item.platform, item.id)
+                    if key not in seen_pl:
+                        seen_pl.add(key)
+                        collected.append(("playlist", item))
+                        if len(collected) >= _RECENT_LIMIT:
+                            return collected
+            if not progressed:
+                break
+            idx += 1
+        return collected
+
     def _sync_recents(self, *, update: bool = True) -> None:
-        summaries = self._collect_recent_summaries()
-        if not summaries:
+        items = self._collect_recent_items()
+        sig_parts: list[tuple] = []
+        for kind, obj in items:
+            if kind == "album":
+                sig_parts.append(
+                    (
+                        "album",
+                        str(obj.get("platform") or ""),
+                        str(obj.get("id") or ""),
+                        str(obj.get("name") or ""),
+                        str(obj.get("artist") or ""),
+                        str(obj.get("img_url") or ""),
+                    )
+                )
+            else:
+                sig_parts.append(
+                    ("pl", obj.platform, obj.id, obj.name, tuple(obj.cover_urls or ()), obj.track_count)
+                )
+        sig = tuple(sig_parts)
+        if sig == self._last_recents_sig:
+            return
+        self._last_recents_sig = sig
+        if not items:
             self._recents_row.controls = []
             self._recents_row.visible = False
             self._recents_empty_box.visible = True
         else:
             self._recents_empty_box.visible = False
             self._recents_row.visible = True
-            self._recents_row.controls = [self._build_recent_card(s) for s in summaries]
+            self._recents_row.controls = [
+                self._build_recent_album_card(obj) if kind == "album" else self._build_recent_card(obj)
+                for kind, obj in items
+            ]
         if update:
             safe_update(self._recents_empty_box)
             safe_update(self._recents_row)
+
+    def _build_recent_album_card(self, entry: dict[str, Any]) -> ft.Container:
+        name = str(entry.get("name") or t("search.detail.album_fallback"))
+        artist = str(entry.get("artist") or "")
+        platform = str(entry.get("platform") or "")
+        cover_url = str(entry.get("img_url") or "")
+        album_label = t("search.detail.album_fallback")
+        meta_txt = f"{artist} · {album_label}" if artist else album_label
+        cover_box = ft.Container(
+            width=_RECENT_CARD_W,
+            height=_RECENT_CARD_W,
+            bgcolor=BG_SURFACE,
+            border=ft.Border.all(0.8, BORDER_MUTED),
+            border_radius=RADIUS_SHARP,
+            clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+            content=_thumb_content_for(cover_url, box=_RECENT_CARD_W, icon_size=28),
+        )
+        apply_paper_relief(
+            cover_box,
+            layers=1,
+            lift=PAPER_LIFT_SM,
+            border_color=BORDER_MUTED,
+            canto_color=BORDER_LIGHT,
+        )
+        return ft.Container(
+            width=_RECENT_CARD_W,
+            ink=True,
+            on_click=lambda _, n=name, a=artist, p=platform: self._open_recent_album(n, a, p),
+            content=ft.Column(
+                controls=[
+                    cover_box,
+                    ft.Text(
+                        name,
+                        size=FS_SM,
+                        color=TEXT_PRIMARY,
+                        font_family=font_family_for(name, "semibold"),
+                        max_lines=1,
+                        overflow=ft.TextOverflow.ELLIPSIS,
+                    ),
+                    ft.Text(
+                        meta_txt,
+                        size=FS_META,
+                        color=TEXT_MUTED,
+                        font_family=mono_family("light"),
+                        max_lines=1,
+                        overflow=ft.TextOverflow.ELLIPSIS,
+                    ),
+                ],
+                spacing=SPACE_1,
+                tight=True,
+            ),
+        )
+
+    def _compute_recs_inputs_sig(self) -> tuple:
+        lib_parts: list[tuple[str, int, str]] = []
+        lib = self.library_state
+        if lib is not None:
+            for plat in PLATFORM_ORDER:
+                snap = None
+                if hasattr(lib, "get_snapshot"):
+                    try:
+                        snap = lib.get_snapshot(plat)
+                    except Exception:
+                        snap = None
+                if snap is not None:
+                    items = getattr(snap, "items", None) or ()
+                    synced_at = str(getattr(snap, "synced_at", "") or "")
+                    lib_parts.append((plat, len(items), synced_at))
+                elif hasattr(lib, "get_playlists"):
+                    try:
+                        items = lib.get_playlists(plat) or ()
+                    except Exception:
+                        items = ()
+                    lib_parts.append((plat, len(items), ""))
+            local_pl = len(getattr(lib, "local_playlists", None) or ())
+            local_fld = len(getattr(lib, "local_folders", None) or ())
+            lib_parts.append((LOCAL_LIBRARY_LABEL, local_pl, str(local_fld)))
+
+        fav_keys: tuple = ()
+        fav_count = 0
+        try:
+            from services import favorites_store
+            fav_pls = tuple(sorted(favorites_store.favorite_playlist_keys()))
+            fav_tracks = favorites_store.list_favorite_tracks()
+            fav_count = len(fav_tracks)
+            fav_keys = (
+                fav_pls,
+                tuple(
+                    (
+                        str(e.get("platform") or ""),
+                        str(e.get("id") or ""),
+                        str(e.get("source_path") or ""),
+                    )
+                    for e in fav_tracks
+                ),
+            )
+        except Exception:
+            pass
+
+        try:
+            show_releases = bool(settings_store.get_home_show_releases())
+        except Exception:
+            show_releases = True
+        try:
+            flow_mix = str(settings_store.get_flow_mix())
+        except Exception:
+            flow_mix = "balanced"
+        try:
+            flow_sources = tuple(sorted((settings_store.get_flow_sources() or {}).items()))
+        except Exception:
+            flow_sources = ()
+        excluded: tuple = ()
+        getter_excl = getattr(settings_store, "get_excluded_artists", None)
+        if callable(getter_excl):
+            try:
+                excluded = tuple(sorted(str(a) for a in (getter_excl() or ())))
+            except Exception:
+                excluded = ()
+        else:
+            insights = getattr(self.app_state, "insights", None)
+            flow = getattr(insights, "flow", None)
+            fb_fn = getattr(flow, "feedback", None)
+            if callable(fb_fn):
+                try:
+                    fb = fb_fn()
+                    excluded = (
+                        tuple(sorted(str(a) for a in (getattr(fb, "excluded_artists", ()) or ()))),
+                        tuple(sorted(str(a) for a in (getattr(fb, "artist_seeds", ()) or ()))),
+                    )
+                except Exception:
+                    excluded = ()
+
+        return (
+            tuple(lib_parts),
+            fav_count,
+            fav_keys,
+            show_releases,
+            flow_mix,
+            flow_sources,
+            excluded,
+        )
+
+    def _schedule_home_recommendations(self) -> None:
+        if self._disposed or self._recs_loading:
+            return
+        insights = getattr(self.app_state, "insights", None)
+        if insights is None or not callable(getattr(insights, "catalog", None)):
+            return
+        inputs_sig = self._compute_recs_inputs_sig()
+        now = time.monotonic()
+        if not (
+            self._recs_dirty
+            or inputs_sig != self._last_recs_inputs_sig
+            or self._last_recs_at == 0.0
+            or (now - self._last_recs_at) >= 300.0
+        ):
+            return
+        run_task = getattr(self._page_ref, "run_task", None)
+        if not callable(run_task):
+            return
+        try:
+            run_task(self._load_home_recommendations)
+        except Exception:
+            pass
+
+    @staticmethod
+    def _collect_release_seed_artists(result: Any) -> tuple[list[str], set[tuple[str, str]]]:
+        """Reúne artistas del perfil, favoritos y playlists cacheadas (no solo locales)."""
+        artists: list[str] = []
+        seen: set[str] = set()
+        owned: set[tuple[str, str]] = set()
+
+        def _add_artist(raw: str) -> None:
+            name = " ".join(str(raw or "").split())
+            if not name:
+                return
+            key = name.casefold()
+            if key not in seen:
+                seen.add(key)
+                artists.append(name)
+
+        profile = getattr(result, "profile", None)
+        for entry in tuple(getattr(profile, "affinities", ()) or ()):
+            tr = getattr(entry, "track", None)
+            if tr is not None:
+                _add_artist(getattr(tr, "artist", ""))
+                if getattr(tr, "artist", "") and getattr(tr, "album", ""):
+                    owned.add((str(tr.artist), str(tr.album)))
+
+        try:
+            from services import favorites_store
+            for fav in favorites_store.list_favorite_tracks():
+                a = str(fav.get("artist") or "")
+                alb = str(fav.get("album") or "")
+                _add_artist(a)
+                if a and alb:
+                    owned.add((a, alb))
+        except Exception:
+            pass
+
+        return artists[:8], owned
+
+    @staticmethod
+    def _resolve_tracks_missing_covers(entries: list[tuple[str, Track]]) -> dict[str, str]:
+        """Resuelve portadas locales embebidas (MP3/FLAC/M4A), caché de disco y CoverResolver."""
+        if not entries:
+            return {}
+        resolved: dict[str, str] = {}
+        try:
+            from engine.parsers import local_cover_data_uri
+        except Exception:
+            local_cover_data_uri = None
+        try:
+            from services import cover_cache
+            from services.covers import CoverResolver, album_key
+        except Exception:
+            cover_cache = None
+            CoverResolver = None
+            album_key = None
+
+        pending: list[tuple[str, Track]] = []
+        for ckey, tr in entries:
+            src = str(getattr(tr, "source_path", "") or "").strip()
+            if src and local_cover_data_uri is not None and os.path.isfile(src):
+                try:
+                    uri = local_cover_data_uri(src, target_px=264)
+                    if uri:
+                        resolved[ckey] = uri
+                        continue
+                except Exception:
+                    pass
+            if cover_cache is not None and album_key is not None:
+                try:
+                    key = album_key(tr)
+                except Exception:
+                    key = ""
+                if key:
+                    try:
+                        cached = cover_cache.get_album_cover(key)
+                        if cached is not None and cached.is_file():
+                            raw = cached.read_bytes()
+                            if raw:
+                                resolved[ckey] = "data:image/jpeg;base64," + base64.b64encode(raw).decode("ascii")
+                                continue
+                    except Exception:
+                        pass
+            pending.append((ckey, tr))
+
+        try:
+            allow_online = bool(settings_store.get_covers_online())
+        except Exception:
+            allow_online = True
+
+        if pending and allow_online and CoverResolver is not None:
+            resolver = CoverResolver(timeout=4.0)
+            try:
+                for ckey, tr in pending[:8]:
+                    try:
+                        res = resolver.resolve(tr)
+                        if res and getattr(res, "data", None):
+                            resolved[ckey] = "data:image/jpeg;base64," + base64.b64encode(res.data).decode("ascii")
+                    except Exception:
+                        continue
+            finally:
+                try:
+                    resolver.close()
+                except Exception:
+                    pass
+        return resolved
+
+    async def _load_home_recommendations(self) -> None:
+        if self._disposed or self._recs_loading:
+            return
+        insights = getattr(self.app_state, "insights", None)
+        if insights is None or not callable(getattr(insights, "catalog", None)):
+            return
+        inputs_sig = self._compute_recs_inputs_sig()
+        self._recs_loading = True
+        try:
+            def _fetch():
+                from services import favorites_store
+                from services.releases import fetch_recent_releases
+
+                catalog = insights.catalog()
+                result = catalog.build(limit=8)
+                foryou: list[Any] = []
+                if callable(getattr(catalog, "station", None)):
+                    foryou = list(catalog.station("personal", limit=10, mix="familiar") or ())
+                if not foryou:
+                    foryou = list(getattr(result, "songs", ()) or ())
+                if not foryou:
+                    profile = getattr(result, "profile", None)
+                    foryou = list(getattr(profile, "affinities", ()) or ())[:10]
+
+                # Resolver portadas faltantes (locales embebidas o caché/API) para Para ti y Favoritos
+                missing: list[tuple[str, Track]] = []
+                seen_keys: set[str] = set()
+                for item in foryou[:10]:
+                    tr = getattr(item, "track", None)
+                    if tr is None or str(getattr(tr, "img_url", "") or "").strip():
+                        continue
+                    ckey = self._track_cover_cache_key(
+                        str(tr.platform or ""), str(tr.id or ""), str(tr.name or ""),
+                        str(tr.artist or ""), str(getattr(tr, "source_path", "") or ""),
+                    )
+                    if ckey not in seen_keys and ckey not in self._resolved_track_covers:
+                        seen_keys.add(ckey)
+                        missing.append((ckey, tr))
+                for fav in favorites_store.list_favorite_tracks()[:_RECENT_LIMIT]:
+                    if str(fav.get("img_url") or "").strip():
+                        continue
+                    plat = str(fav.get("platform") or LOCAL_LIBRARY_LABEL)
+                    ckey = self._track_cover_cache_key(
+                        plat, str(fav.get("id") or ""), str(fav.get("name") or ""),
+                        str(fav.get("artist") or ""), str(fav.get("source_path") or ""),
+                    )
+                    if ckey not in seen_keys and ckey not in self._resolved_track_covers:
+                        seen_keys.add(ckey)
+                        missing.append((
+                            ckey,
+                            Track(
+                                id=str(fav.get("id") or ""),
+                                name=str(fav.get("name") or ""),
+                                artist=str(fav.get("artist") or ""),
+                                album=str(fav.get("album") or ""),
+                                duration="",
+                                img_url="",
+                                platform=plat,
+                                source_path=str(fav.get("source_path") or ""),
+                            ),
+                        ))
+                resolved_covers = self._resolve_tracks_missing_covers(missing) if missing else {}
+
+                if settings_store.get_home_show_releases():
+                    seed_artists, owned_albums = self._collect_release_seed_artists(result)
+                    live_releases = fetch_recent_releases(
+                        seed_artists,
+                        owned_albums=owned_albums,
+                        window_days=120,
+                        limit=10,
+                    )
+                else:
+                    live_releases = ()
+                return result, tuple(foryou[:10]), live_releases, resolved_covers
+
+            result, foryou_items, live_releases, resolved_covers = await asyncio.to_thread(_fetch)
+        except Exception:
+            self._recs_dirty = True
+            return
+        finally:
+            self._recs_loading = False
+        if self._disposed:
+            return
+        if resolved_covers:
+            self._resolved_track_covers.update(resolved_covers)
+            self._sync_favorites(update=True)
+        self._apply_home_recommendations(
+            result,
+            foryou_items=foryou_items,
+            live_releases=live_releases,
+            update=True,
+        )
+        self._last_recs_inputs_sig = inputs_sig
+        self._last_recs_at = time.monotonic()
+        self._recs_dirty = False
+
+    def _apply_home_recommendations(
+        self,
+        result: Any,
+        *,
+        foryou_items: Sequence[Any] = (),
+        live_releases: Sequence[Any] = (),
+        update: bool = True,
+    ) -> None:
+        rotation = tuple(getattr(result, "rotation", ()) or ()) if result is not None else ()
+        releases = tuple(getattr(result, "new_releases", ()) or ()) if result is not None else ()
+        changed_visibility = False
+
+        foryou_tracks = [
+            item.track for item in foryou_items if getattr(item, "track", None) is not None
+        ]
+        if not foryou_tracks and result is not None:
+            foryou_tracks = [
+                item.track
+                for item in tuple(getattr(result, "songs", ()) or ())[:10]
+                if getattr(item, "track", None) is not None
+            ]
+        foryou_sig = tuple(
+            (
+                str(tr.platform or ""),
+                str(tr.id or ""),
+                str(tr.name or ""),
+                str(tr.artist or ""),
+                str(tr.img_url or "")
+                or self._resolved_track_covers.get(
+                    self._track_cover_cache_key(
+                        str(tr.platform or ""), str(tr.id or ""), str(tr.name or ""),
+                        str(tr.artist or ""), str(getattr(tr, "source_path", "") or ""),
+                    ),
+                    "",
+                ),
+            )
+            for tr in foryou_tracks
+        )
+        if foryou_sig != self._last_foryou_sig:
+            self._last_foryou_sig = foryou_sig
+            self._foryou_row.controls = [
+                self._build_rotation_card(
+                    foryou_tracks,
+                    i,
+                    tr,
+                    cover_override=str(tr.img_url or "")
+                    or self._resolved_track_covers.get(
+                        self._track_cover_cache_key(
+                            str(tr.platform or ""), str(tr.id or ""), str(tr.name or ""),
+                            str(tr.artist or ""), str(getattr(tr, "source_path", "") or ""),
+                        ),
+                        "",
+                    ),
+                )
+                for i, tr in enumerate(foryou_tracks)
+            ]
+            want_vis = bool(foryou_tracks)
+            if self._foryou_sec.visible != want_vis:
+                changed_visibility = True
+            self._foryou_sec.visible = want_vis
+            if update:
+                safe_update(self._foryou_sec)
+
+        rot_tracks = [item.track for item in rotation if getattr(item, "track", None) is not None]
+        rot_sig = tuple(
+            (str(tr.platform or ""), str(tr.id or ""), str(tr.name or ""), str(tr.artist or ""), str(tr.img_url or ""))
+            for tr in rot_tracks
+        )
+        if rot_sig != self._last_rotation_sig:
+            self._last_rotation_sig = rot_sig
+            self._rotation_row.controls = [
+                self._build_rotation_card(rot_tracks, i, tr)
+                for i, tr in enumerate(rot_tracks)
+            ]
+            want_vis = bool(rot_tracks)
+            if self._rotation_sec.visible != want_vis:
+                changed_visibility = True
+            self._rotation_sec.visible = want_vis
+            if update:
+                safe_update(self._rotation_sec)
+
+        # Combinar lanzamientos en vivo (álbumes/EPs/sencillos con fecha) y los del catálogo
+        merged_releases: list[tuple[str, str, str, str, str, str]] = []
+        if settings_store.get_home_show_releases():
+            seen_rel: set[tuple[str, str]] = set()
+            for rel in live_releases:
+                title = str(getattr(rel, "title", "") or "").strip()
+                artist = str(getattr(rel, "artist", "") or "").strip()
+                if not title or not artist:
+                    continue
+                rk = (artist.casefold(), title.casefold())
+                if rk in seen_rel:
+                    continue
+                seen_rel.add(rk)
+                merged_releases.append((
+                    title,
+                    artist,
+                    str(getattr(rel, "platform", "") or ""),
+                    str(getattr(rel, "img_url", "") or ""),
+                    str(getattr(rel, "record_type", "album") or "album"),
+                    str(getattr(rel, "release_date", "") or ""),
+                ))
+            for group in releases:
+                rep = getattr(group, "representative", None)
+                tr = getattr(rep, "track", None)
+                if tr is None:
+                    continue
+                title = str(getattr(group, "label", "") or getattr(tr, "album", "") or getattr(tr, "name", "")).strip()
+                artist = str(getattr(tr, "album_artist", "") or getattr(tr, "artist", "")).strip()
+                if not title or not artist:
+                    continue
+                rk = (artist.casefold(), title.casefold())
+                if rk in seen_rel:
+                    continue
+                seen_rel.add(rk)
+                merged_releases.append((
+                    title,
+                    artist,
+                    str(getattr(tr, "platform", "") or ""),
+                    str(getattr(tr, "img_url", "") or ""),
+                    "album",
+                    str(getattr(tr, "release_date", "") or ""),
+                ))
+
+        rel_sig = tuple(merged_releases)
+        if rel_sig != self._last_releases_sig:
+            self._last_releases_sig = rel_sig
+            self._releases_row.controls = [
+                self._build_release_item_card(title, artist, plat, img, rtype, rdate)
+                for title, artist, plat, img, rtype, rdate in merged_releases
+            ]
+            want_vis = bool(self._releases_row.controls)
+            if self._releases_sec.visible != want_vis:
+                changed_visibility = True
+            self._releases_sec.visible = want_vis
+            if update:
+                safe_update(self._releases_sec)
+
+        if update and changed_visibility:
+            safe_update(self._body)
+
+    def _build_release_item_card(
+        self,
+        title: str,
+        artist: str,
+        platform: str,
+        cover_url: str,
+        record_type: str,
+        release_date: str,
+    ) -> ft.Container:
+        type_key = f"home.release.type.{record_type if record_type in ('album', 'ep', 'single') else 'album'}"
+        type_label = t(type_key)
+        date_short = release_date[:7] if len(release_date) >= 7 else release_date
+        meta = " · ".join(part for part in (artist, type_label, date_short) if part)
+        cover_box = ft.Container(
+            width=_RECENT_CARD_W,
+            height=_RECENT_CARD_W,
+            bgcolor=BG_SURFACE,
+            border=ft.Border.all(0.8, BORDER_MUTED),
+            border_radius=RADIUS_SHARP,
+            clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+            content=_thumb_content_for(cover_url, box=_RECENT_CARD_W, icon_size=28),
+        )
+        apply_paper_relief(
+            cover_box,
+            layers=1,
+            lift=PAPER_LIFT_SM,
+            border_color=BORDER_MUTED,
+            canto_color=BORDER_LIGHT,
+        )
+        return ft.Container(
+            width=_RECENT_CARD_W,
+            ink=True,
+            on_click=lambda _, a=title, ar=artist, p=platform: self._open_recent_album(a, ar, p),
+            content=ft.Column(
+                controls=[
+                    cover_box,
+                    ft.Text(
+                        title,
+                        size=FS_SM,
+                        color=TEXT_PRIMARY,
+                        font_family=font_family_for(title, "semibold"),
+                        max_lines=1,
+                        overflow=ft.TextOverflow.ELLIPSIS,
+                    ),
+                    ft.Text(
+                        meta,
+                        size=FS_META,
+                        color=TEXT_MUTED,
+                        font_family=mono_family("light"),
+                        max_lines=1,
+                        overflow=ft.TextOverflow.ELLIPSIS,
+                    ),
+                ],
+                spacing=SPACE_1,
+                tight=True,
+            ),
+        )
+
+    def _build_rotation_card(
+        self,
+        tracks: list[Track],
+        index: int,
+        track: Track,
+        *,
+        cover_override: str = "",
+    ) -> ft.Container:
+        cover_box = ft.Container(
+            width=_RECENT_CARD_W,
+            height=_RECENT_CARD_W,
+            bgcolor=BG_SURFACE,
+            border=ft.Border.all(0.8, BORDER_MUTED),
+            border_radius=RADIUS_SHARP,
+            clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+            content=_thumb_content_for(cover_override or str(track.img_url or ""), box=_RECENT_CARD_W, icon_size=28),
+        )
+        apply_paper_relief(
+            cover_box,
+            layers=1,
+            lift=PAPER_LIFT_SM,
+            border_color=BORDER_MUTED,
+            canto_color=BORDER_LIGHT,
+        )
+
+        def _play(_e=None) -> None:
+            pb = self.player_bar
+            if pb is not None and hasattr(pb, "play_tracks"):
+                pb.play_tracks(tracks, start_index=index, autoplay=False)
+
+        title = str(track.name or t("home.favorites.untitled"))
+        artist = str(track.artist or t("home.favorites.unknown_artist"))
+        return ft.Container(
+            width=_RECENT_CARD_W,
+            ink=True,
+            on_click=_play,
+            content=ft.Column(
+                controls=[
+                    cover_box,
+                    ft.Text(
+                        title,
+                        size=FS_SM,
+                        color=TEXT_PRIMARY,
+                        font_family=font_family_for(title, "semibold"),
+                        max_lines=1,
+                        overflow=ft.TextOverflow.ELLIPSIS,
+                    ),
+                    ft.Text(
+                        artist,
+                        size=FS_META,
+                        color=TEXT_MUTED,
+                        font_family=mono_family("light"),
+                        max_lines=1,
+                        overflow=ft.TextOverflow.ELLIPSIS,
+                    ),
+                ],
+                spacing=SPACE_1,
+                tight=True,
+            ),
+        )
 
     def _build_recent_card(self, summary: PlaylistSummary) -> ft.Container:
         cover_url = summary.cover_urls[0] if summary.cover_urls else ""
@@ -1243,3 +2074,64 @@ class HomeView(ft.Container):
             self._on_open_playlist(summary)
         else:
             self._go(1)
+
+    def _open_recent_album(self, album_name: str, artist_name: str = "", platform: str = "") -> None:
+        if self._on_open_album is not None:
+            self._on_open_album(album_name, artist_name, platform)
+        else:
+            self._go(1)
+
+    def _open_profile_artist(self, artist_name: str, platform: str = "") -> None:
+        if self._on_open_artist is not None:
+            self._on_open_artist(artist_name, platform)
+        else:
+            self._go(FLOW_MODULE_IDX)
+
+    def _on_start_station(self, _e=None) -> None:
+        if self._disposed or self._station_loading:
+            return
+        insights = getattr(self.app_state, "insights", None)
+        run_task = getattr(self._page_ref, "run_task", None)
+        if insights is None or not callable(getattr(insights, "catalog", None)) or not callable(run_task):
+            self._go(FLOW_MODULE_IDX)
+            return
+        try:
+            run_task(self._start_personal_station)
+        except Exception:
+            self._go(FLOW_MODULE_IDX)
+
+    async def _start_personal_station(self) -> None:
+        if self._disposed or self._station_loading:
+            return
+        insights = getattr(self.app_state, "insights", None)
+        if insights is None or not callable(getattr(insights, "catalog", None)):
+            self._go(FLOW_MODULE_IDX)
+            return
+        self._station_loading = True
+        try:
+            recs = await asyncio.to_thread(lambda: insights.catalog().station("personal", limit=20))
+        except Exception:
+            self._go(FLOW_MODULE_IDX)
+            return
+        finally:
+            self._station_loading = False
+        if self._disposed:
+            return
+        tracks = [getattr(item, "track", item) for item in (recs or ()) if getattr(item, "track", item) is not None]
+        pb = self.player_bar
+        if tracks and pb is not None and hasattr(pb, "play_tracks"):
+            pb.play_tracks(tracks, start_index=0)
+        else:
+            self._go(FLOW_MODULE_IDX)
+
+    def _on_new_sync_click(self, _e=None) -> None:
+        if self._on_new_sync is not None:
+            self._on_new_sync()
+
+    def _on_import_favorites_click(self, _e=None) -> None:
+        if self._on_import_favorites is not None:
+            self._on_import_favorites()
+
+    def _on_create_playlist_click(self, _e=None) -> None:
+        if self._on_create_playlist is not None:
+            self._on_create_playlist()
