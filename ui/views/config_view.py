@@ -1622,6 +1622,11 @@ class ConfigView(ft.Container):
         if self._on_welcome is not None:
             self._on_welcome()
 
+    def _on_show_whats_new(self, e=None) -> None:
+        from ui.dialogs.whats_new_dialog import open_whats_new_dialog
+
+        open_whats_new_dialog(self._page_ref, version=APP_VERSION)
+
     def _on_show_legal_notice(self, e=None) -> None:
         sections = [
             (

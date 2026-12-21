@@ -1291,6 +1291,17 @@ def build_acerca_section(view: Any, *, wide: bool = False) -> list[ft.Control]:
                 _ghost_btn(t("config.about.welcome.btn"), PIcons.SPARKLE, view._on_show_welcome, width=165, height=34),
             ),
             cfg_row(
+                t("config.about.whats_new.label"),
+                t("config.about.whats_new.desc"),
+                _ghost_btn(
+                    t("config.about.whats_new.btn"),
+                    PIcons.INFO,
+                    getattr(view, "_on_show_whats_new", lambda _e=None: None),
+                    width=165,
+                    height=34,
+                ),
+            ),
+            cfg_row(
                 t("config.about.feedback.label"),
                 t("config.about.feedback.desc"),
                 _ghost_btn(t("config.about.feedback.btn"), PIcons.QUESTION, view._on_open_feedback, width=165, height=34),

@@ -1,0 +1,44 @@
+{
+  "5.10.0": {
+    "headline": "Tailored discovery and smarter playlist sync",
+    "summary": "This update refreshes Flow, brings recent artist releases to Home, and makes playlist synchronization safer across shared folders.",
+    "items": [
+      {
+        "kind": "feat",
+        "icon": "SPARKLE",
+        "title": "Customizable Flow profile",
+        "body": "Set your local nickname and avatar, toggle discovery sources, pick seeds, exclude artists without altering your Library, and refresh recommendations on the fly with the mix slider."
+      },
+      {
+        "kind": "feat",
+        "icon": "DISC",
+        "title": "Recent releases on Home",
+        "body": "Spot the latest albums, EPs, and singles from your profile artists directly on the Home screen."
+      },
+      {
+        "kind": "feat",
+        "icon": "ARROWS_CLOCKWISE",
+        "title": "Playlist sync with safe mirror mode",
+        "body": "Keep playlists in sync across platforms or local folders. Mirror mode detaches removed tracks from local manifests without deleting audio files or disturbing other synced links."
+      },
+      {
+        "kind": "feat",
+        "icon": "HEART",
+        "title": "Multi-account favorite import",
+        "body": "Import your liked songs across YouTube Music, Apple Music, and Spotify in one flow, with clear per-account feedback if a session needs attention."
+      },
+      {
+        "kind": "improvement",
+        "icon": "SLIDERS_HORIZONTAL",
+        "title": "Seigaiha texture and Now Playing polish",
+        "body": "Choose your Seigaiha background intensity and enjoy a blurred Now Playing backdrop that gently pauses when the window loses focus."
+      },
+      {
+        "kind": "fix",
+        "icon": "WRENCH",
+        "title": "Stability and sessions",
+        "body": "Fixed Home cover loading, Library tab repainting, revoked Spotify session detection, and full Spanish/English translation consistency."
+      }
+    ]
+  }
+}

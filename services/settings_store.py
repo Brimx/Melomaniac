@@ -35,6 +35,7 @@ _KEY_DOWNLOAD_FORMAT = "download_format"
 _KEY_DOWNLOAD_SKIP_EXISTING = "download_skip_existing"
 _KEY_COVERS_ONLINE = "covers_online"
 _KEY_ONBOARDING_DONE = "onboarding_done"
+_KEY_LAST_SEEN_WHATS_NEW = "last_seen_whats_new_version"
 _KEY_QUEUE_OPEN = "queue_panel_open"
 _KEY_QUEUE_TAB = "queue_panel_tab"
 _KEY_QUEUE_MODE = "queue_mode"
@@ -690,6 +691,21 @@ def get_onboarding_done() -> bool:
 def set_onboarding_done(done: bool = True) -> None:
     """Persiste que la bienvenida ya se mostró."""
     _set_bool(_KEY_ONBOARDING_DONE, done)
+
+
+def get_last_seen_whats_new_version() -> str:
+    """Última versión cuyo diálogo de novedades ya vio el usuario."""
+    return str(load_settings().get(_KEY_LAST_SEEN_WHATS_NEW) or "").strip()
+
+
+def set_last_seen_whats_new_version(version: str) -> None:
+    """Persiste la versión de novedades ya vista para no repetir el aviso."""
+    clean = str(version or "").strip()
+    data = load_settings()
+    if data.get(_KEY_LAST_SEEN_WHATS_NEW) == clean:
+        return
+    data[_KEY_LAST_SEEN_WHATS_NEW] = clean
+    save_settings(data)
 
 
 def get_autoplay() -> bool:

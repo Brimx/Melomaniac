@@ -381,8 +381,23 @@ async def main(page: ft.Page) -> None:
             page.update()
 
         ui.on_show_welcome = show_onboarding
+        from core.config import APP_VERSION
+
         if not settings_store.get_onboarding_done():
+            settings_store.set_last_seen_whats_new_version(APP_VERSION)
             show_onboarding()
+        else:
+            from core.whats_new import should_show_whats_new
+
+            if should_show_whats_new(
+                APP_VERSION,
+                settings_store.get_last_seen_whats_new_version(),
+                onboarding_done=True,
+            ):
+                from ui.dialogs.whats_new_dialog import open_whats_new_dialog
+
+                settings_store.set_last_seen_whats_new_version(APP_VERSION)
+                open_whats_new_dialog(page, version=APP_VERSION)
 
         if os.environ.get("MELOMANIAC_STARTUP_LOG") == "1":
             print(
