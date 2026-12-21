@@ -1,10 +1,10 @@
-# Melomaniac v5.8.1 — Architecture
+# Melomaniac v5.10.0 — Architecture
 
 [← README](README.md) · [Español](ARCHITECTURE.es.md) · [Design](DESIGN.md) · [Changes](CHANGELOG.md)
 
 Melomaniac separates the Flet UI, application state, platform services, and metadata normalization/matching engine. The current version integrates YouTube Music, Apple Music, and Spotify with local files/text, the local Library, audio playback, and streaming for supported remote tracks.
 
-This document describes the code of `5.8.1` (desktop and the Android app). See `APP_VERSION` in [`core/config.py`](core/config.py) for the current app version, and the [changelog](CHANGELOG.md) and [release notes](RELEASE_NOTES.md) for changes by version.
+This document describes the code of `5.10.0` (desktop and the Android app). See `APP_VERSION` in [`core/config.py`](core/config.py) for the current app version, and the [changelog](CHANGELOG.md) and [release notes](RELEASE_NOTES.md) for changes by version.
 
 ## Layers and dependencies
 
@@ -86,6 +86,8 @@ Melomaniac/
 │   ├── local_index.py             # Facade over local index and manifests
 │   ├── mpris_service.py           # Linux D-Bus MPRIS service for media controls
 │   ├── playlist_cache.py          # Disk cache for platform playlists (TTL)
+│   ├── radio.py                   # Public radio/autoplay recommendations (YouTube/Deezer)
+│   ├── releases.py                # Recent artist releases & portraits via Deezer (TTL cache)
 │   ├── settings_store.py          # User settings persistence
 │   ├── favorites_store.py         # Persistent track and playlist favorites
 │   ├── feedback_client.py         # Opt-in feedback submission
@@ -227,6 +229,14 @@ The UI groups queue entries by playlist and separates jobs completed in the curr
 Playback is handled by `ui.player.player_bar.PlayerBar` using `flet-audio` with `FLET_DESKTOP_FLAVOR=full`. It plays local files and supported remote tracks resolved on demand, keeps a reorderable queue in `core.playback.PlayQueue`, and supports repeat, shuffle, crossfade, synchronized lyrics, and resuming the last local track. On Linux, `services.mpris_service.MPRISService` (`org.mpris.MediaPlayer2.melomaniac`) synchronizes state, position, artwork, and metadata with the session D-Bus through `ui.player.player_mpris.MprisController`.
 
 Autoplay, radio and similar-track recommendations are fetched by `services.radio`, filtered by `core.radio`, and matched against local copies via `services.local_index`. The player coordinates recommendation loading and the queue.
+
+### Public Deezer API usage (releases, covers, and radio)
+
+Melomaniac consumes public, unauthenticated Deezer Web API endpoints across three services:
+
+- **`services/releases.py` (Home recent releases & artist images):** queries `https://api.deezer.com/search/artist` and `https://api.deezer.com/artist/{artist_id}/albums` for profile artists, requiring an exact normalized `artist_key` match before accepting an artist or release. Results are persisted atomically to `RELEASES_CACHE_JSON` (`releases_cache.json` under `CONFIG_DIR` on desktop or `FLET_APP_STORAGE_CACHE` on Android) with a **24 h (`86400 s`) TTL** for recent releases (falling back to stale cached entries on network failure) and a **7-day (`7 * 86400 s`) TTL** plus in-memory cache for artist portraits, merging per-artist fields without clobbering.
+- **`services/covers.py` (album artwork fallback):** queries `https://api.deezer.com/search/album` (rate-throttled via `COVER_DEEZER_INTERVAL` and `cover_breaker`) after embedded/sidecar art, non-YouTube source artwork, MusicBrainz/Cover Art Archive ISRC lookup, and iTunes Search, validating album and artist similarity before normalizing covers.
+- **`services/radio.py` (similar-track radio fallback):** queries `https://api.deezer.com/search/track`, `https://api.deezer.com/artist/{artist_id}/radio`, and `https://api.deezer.com/artist/{artist_id}/related` when YouTube Music yields no valid radio candidates, before matching against local files via `services.local_index`.
 
 ## Concurrency, caching, and resilience
 

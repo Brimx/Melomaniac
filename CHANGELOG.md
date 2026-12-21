@@ -2,6 +2,15 @@
 
 **English** · [Español](CHANGELOG.es.md)
 
+## 5.10.0 — 2026-12-21
+
+- **Flow profile & discovery.** Added a customizable local Flow profile (nickname and avatar), source toggles, seed selection, artist exclusions separated from Library exclusions, and a mix slider that renews recommendations on the fly while reusing the base catalog, alongside related artists and expanded Essentials from artist catalogs.
+- **Home recent releases (Deezer).** Added a recent releases shelf on Home powered by the public Deezer Web API (`services/releases.py`), using exact normalized artist matching, a 24 h releases cache and a 7-day artist image cache (`releases_cache.json`), and respecting online cover settings.
+- **Playlist sync & mirror deletions.** Added automated and on-demand playlist synchronization (`SyncView`, headless `--sync-once`, and lightweight system tray notifications) across streaming destinations and local download folders, including a mirror-deletions mode for local manifests that detaches removed tracks while preserving audio files on disk and entries belonging to other links sharing the same manifest.
+- **Favorites & listening insights.** Added multi-account favorite import across all connected platforms (YouTube Music, Apple Music, and Spotify) with per-source error reporting, separated activity and listening history/statistics, and private listening history imports.
+- **Appearance, Now Playing & playback.** Added Seigaiha background texture intensity levels, a blurred Now Playing backdrop that pauses smoothly when the window loses focus, and `libmpv` desktop / Android Media3 playback and queue refinements.
+- **Stability & i18n.** Fixed Home cover resolution and Library Home tab repainting, hardened Spotify revoked-session detection, made releases cache writes thread-safe and non-clobbering, enforced `SegmentedToggle.disabled`, and completed Spanish/English i18n catalog parity and sorting.
+
 ## 5.8.1 — 2026-12-16
 
 - **Windows streaming playback.** Remux direct Innertube YouTube DASH (`ftypdash`) M4A streams to standard `+faststart` M4A via FFmpeg on Windows instead of passing raw DASH URLs to Media Foundation (which caused tracks to immediately end with `COMPLETED` and skip to the next song), and never fall back to raw DASH URLs when FFmpeg is unavailable or remux fails. Linux, macOS and Android continue using direct streaming unchanged.

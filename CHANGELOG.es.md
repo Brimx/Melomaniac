@@ -2,6 +2,15 @@
 
 [English](CHANGELOG.md) · **Español**
 
+## 5.10.0 — 2026-12-21
+
+- **Perfil Flow y descubrimiento.** Nuevo perfil local de Flow personalizable (apodo y avatar), interruptores de fuente, selección de semillas, exclusiones de artistas separadas de las de Biblioteca y deslizador de mezcla con renovación instantánea reutilizando el catálogo base, junto con artistas relacionados y ampliación de Esenciales desde el catálogo del artista.
+- **Lanzamientos recientes en Inicio (Deezer).** Nueva sección de lanzamientos recientes en Inicio mediante la API web pública de Deezer (`services/releases.py`), con coincidencia exacta por clave de artista, caché de lanzamientos de 24 h y caché de retratos de artistas de 7 días (`releases_cache.json`), respetando la preferencia de portadas en línea.
+- **Sincronización de playlists y modo espejo.** Sincronización automática y bajo demanda (`SyncView`, ejecución sin interfaz `--sync-once` y avisos ligeros en la bandeja del sistema) entre destinos de streaming y carpetas locales de descargas, con modo de eliminaciones espejo en manifiestos locales que desvincula las pistas retiradas sin borrar archivos de audio ni afectar otros enlaces que comparten el mismo manifiesto.
+- **Favoritos y estadísticas de escucha.** Importación de favoritos desde todas las cuentas conectadas (YouTube Music, Apple Music y Spotify) con detalle parcial por fuente, separación entre actividad e historial/estadísticas de escucha e importación privada de historial.
+- **Apariencia, Reproduciendo y reproducción.** Niveles de intensidad para la textura Seigaiha, fondo difuminado en Reproduciendo que se pausa suavemente al perder el foco de la ventana y ajustes de reproducción y cola en `libmpv` (escritorio) y Android Media3.
+- **Estabilidad e i18n.** Corregida la resolución de portadas en Inicio y el repintado de la pestaña Inicio en Biblioteca, endurecida la detección de sesiones revocadas en Spotify, escrituras seguras en la caché de lanzamientos sin sobrescritura entre hilos, bloqueo efectivo de `SegmentedToggle.disabled` y paridad y ordenación alfabética completa de los catálogos ES/EN.
+
 ## 5.8.1 — 2026-12-16
 
 - **Reproducción por streaming en Windows.** Los streams M4A DASH (`ftypdash`) obtenidos por la ruta directa de Innertube se cachean y remuxean a M4A estándar (`+faststart`) con FFmpeg en Windows en lugar de pasar la URL DASH cruda a Media Foundation (que emitía `COMPLETED` de inmediato y saltaba a la siguiente pista), sin entregar URLs DASH crudas si falta FFmpeg o falla el remux. Linux, macOS y Android mantienen el streaming directo sin cambios.

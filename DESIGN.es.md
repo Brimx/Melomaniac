@@ -64,12 +64,12 @@ Las decisiones de producto deben conservar legibilidad en listas largas y ventan
 
 | Token de código | Hex | Uso |
 |---|---|---|
-| `BG_DEEP` | `#000000` | Fondo principal |
-| `BG_PANEL` | `#080808` | Paneles profundos |
-| `BG_INSET` | `#050608` | Superficies interiores |
-| `BG_SURFACE` | `#111118` | Superficie elevada y skeletons |
+| `BG_DEEP` | `#000000` | Fondo principal unificado (escritorio y móvil) |
+| `BG_PANEL` | `#080808` | Paneles profundos y tarjetas editoriales |
+| `BG_INSET` | `#050608` | Superficies interiores y banners de progreso |
+| `BG_SURFACE` | `#111118` | Superficie elevada, hojas inferiores y skeletons |
 | `BG_INPUT` | `#16161F` | Campos de entrada |
-| `BG_LIST` | `#161622` | Filas de listas |
+| `BG_LIST` | `#161622` | Superficies secundarias de lista (las filas de pista van transparentes sobre el lienzo global) |
 | `BG_HOVER` | `#1E1E28` | Hover de filas |
 | `SIDEBAR_BG` | `#0E0E15` | Rail lateral |
 | `CHIP_BG` | `#1A1A22` | Chips y etiquetas |
@@ -121,14 +121,21 @@ Las listas de altura uniforme mantienen `item_extent=ITEM_H` y una caché de scr
 
 Los únicos radios canónicos son `RADIUS_NONE` (0 px), `RADIUS_SHARP` (3 px), `RADIUS_SM` (6 px) y `RADIUS_PILL` (999 px, solo discos e indicadores circulares). No se deben documentar radios de 10 o 14 px como norma global.
 
-El relieve de papel usa desplazamientos y sombras centralizados (`PAPER_LIFT`, `PAPER_LIFT_SM`, `PAPER_CANTO_PX`, `SHADOW_INK*`). Las filas y paneles oscuros se separan sobre todo por tono, espacio y divisores; la sombra se reserva para elementos que representan papel elevado.
+- **Relieve de papel:** desplazamientos, sombras duras de tinta y canto inferior centralizados (`PAPER_LIFT`, `PAPER_LIFT_SM`, `PAPER_CANTO_PX`, `SHADOW_INK`, `SHADOW_INK_2`) aplicados mediante `apply_paper_relief`, `paper_shadow` y `paper_border` en tarjetas elevadas, menús flotantes, tarjetas de Configuración y paneles de Flow/Sincronizaciones.
+- **Atmósfera y textura global (Tier A, 0 `saveLayer`):** escritorio y móvil comparten `BG_DEEP` con un baño lineal sutil, brillos radiales amplios de baja opacidad (`radius ≈ 2.0`) y el patrón Seigaiha activo por defecto con tres intensidades configurables (`subtle` 0.18, `normal` 0.34, `vivid` 0.52).
+- **Líneas difuminadas de marco:** `fade_hairline()` sustituye los bordes rígidos de 1 px en la barra de título, barra de reproducción, mini-reproductor y cabecera móvil por un degradado horizontal que se desvanece a transparente pasando por `BORDER_CONTROL` y `ACCENT_HALO`.
+- **Divisores de lista:** las filas de `ListView` permanecen transparentes para dejar ver la atmósfera global, separadas por un borde inferior de un solo lado con `ROW_DIVIDER_W` (1.5 px) y `BORDER_ROW` para evitar aliasing subpíxel en Skia al hacer scroll.
 
 ## Componentes y estados
 
-- **Acción primaria:** azul `ACCENT`, texto `ON_ACCENT`; hover y presión usan sus tokens propios.
+- **Acción primaria:** azul `ACCENT`, texto `ON_ACCENT`; elevación, borde y estados hover/presión vía `ButtonStyle` nativo (sin escalas Python en `on_hover`).
 - **Acción secundaria:** superficie discreta y texto secundario, con borde de control donde haga falta.
+- **Selectores de plataforma:** `platform_select()` muestra iconos de plataforma con relieve de papel en vez de desplegables planos de solo texto.
+- **Progreso y faders:** las barras de progreso usan un degradado horizontal `ACCENT_DIM → ACCENT → ACCENT_HOVER`; `NeoVolumeFader` admite dimensiones configurables de pista y tirador para controles protagonistas como la mezcla de Flow.
 - **Entrada:** `BG_INPUT`, texto principal y contorno visible al recibir foco.
-- **Fila:** `BG_LIST`, altura `ITEM_H`, divisor `BORDER_ROW`; selección y hover conservan una señal visible además del color.
+- **Fila:** transparente sobre `BG_DEEP`, altura `ITEM_H`, divisor `ROW_DIVIDER_W` en `BORDER_ROW`; la selección usa barra lateral `SELECTION_BAR_W` (`selection_border`) y el hover conserva señal visible además del color.
+- **Menús contextuales:** tarjeta flotante anclada con relieve de papel en escritorio; hoja inferior (*bottom sheet* con `sheet_drag_handle`, filas táctiles de 44 px, fondo oscurecido y `SafeArea`) en móvil/compacto.
+- **Ancho editorial:** las vistas amplias de escritorio (Flow, Sincronizaciones) centran el contenido en una columna editorial acotada (`~1040 px`) para evitar vacíos muertos a la derecha.
 - **Papel y obi:** `PAPER_BG` con texto oscuro, filete/canto y sombra de papel según el componente.
 - **Sello:** `HANKO` se reserva para acentos de identidad.
 - **Foco de teclado:** anillo azul de `FOCUS_RING_WIDTH=2` y separación `FOCUS_RING_OFFSET=2`.
@@ -154,7 +161,7 @@ Las duraciones están centralizadas en `tokens.py`; se reutilizan por propósito
 | `MOTION_SHIMMER_MS` | 1500 ms | Shimmer |
 | `MOTION_AMBIENT_MS` | 24000 ms | Deriva ambiental de Reproduciendo |
 
-El degradado de la barra toma colores de la carátula; las barras de estilo CAVA representan el espectro cuando se puede analizar una pista local y usan una animación de respaldo cuando no hay datos. Seigaiha pertenece al fondo global. Las animaciones respetan movimiento reducido. No se asignan duraciones numéricas ad hoc en `ui/`; si aparece un propósito nuevo y reutilizable, se añade un token con su justificación.
+El degradado de la barra toma colores de la carátula; las barras de estilo CAVA representan el espectro cuando se puede analizar una pista local y usan una animación de respaldo cuando no hay datos. En Reproduciendo, un fondo gaussiano pre-calculado de la portada (`48×48` Pillow, `scene_blur_bg`) gira lentamente en GPU sin `BackdropFilter`/`saveLayer`. Seigaiha pertenece al fondo global. Las animaciones respetan movimiento reducido. No se asignan duraciones numéricas ad hoc en `ui/`; si aparece un propósito nuevo y reutilizable, se añade un token con su justificación.
 
 ## Criterios de implementación
 

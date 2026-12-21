@@ -2,9 +2,20 @@
 
 [English](RELEASE_NOTES.md) · **Español**
 
-La versión estable documentada es `5.8.1`. El detalle técnico está en [`CHANGELOG.es.md`](CHANGELOG.es.md). Los paquetes se publican en GitHub Releases.
+La versión estable documentada es `5.10.0`. El detalle técnico está en [`CHANGELOG.es.md`](CHANGELOG.es.md). Los paquetes se publican en GitHub Releases.
 
 ---
+
+## Melomaniac v5.10.0 — Flow, sincronización de playlists, lanzamientos en Inicio y estadísticas de escucha (2026-12-21)
+
+[Descargar Melomaniac 5.10.0](https://github.com/Brimx/Melomaniac/releases/tag/v5.10.0)
+
+- **Perfil Flow y descubrimiento.** Personaliza tu perfil local de Flow con apodo y foto, activa o desactiva fuentes, elige semillas, excluye artistas sin alterar tu Biblioteca y ajusta el deslizador de mezcla para renovar recomendaciones al instante junto con artistas relacionados y Esenciales.
+- **Lanzamientos recientes en Inicio.** Descubre álbumes, EPs y sencillos recientes de los artistas de tu perfil directamente en Inicio mediante Deezer, con caché de 24 horas para lanzamientos y de 7 días para retratos de artistas.
+- **Sincronización de playlists y modo espejo.** Mantén tus playlists sincronizadas entre plataformas o con carpetas locales de descargas (vista Sincronizar y `--sync-once`). El modo espejo retira del manifiesto local las pistas eliminadas en el origen sin borrar archivos de audio en disco ni afectar otras playlists que compartan ese manifiesto.
+- **Importación de favoritos multi-cuenta.** Importa tus canciones favoritas desde todas las cuentas conectadas (YouTube Music, Apple Music y Spotify) en un solo flujo, con aviso detallado si alguna cuenta falla.
+- **Pulido visual y reproducción.** Elige la intensidad de la textura Seigaiha, disfruta de un fondo difuminado en Reproduciendo que se detiene suavemente al perder el foco y obtén mejoras en reproducción de escritorio (`libmpv`) y Android (Media3).
+- **Estabilidad previa al lanzamiento e i18n.** Resuelta la carga de portadas en Inicio y el repintado de la pestaña Inicio en Biblioteca, mejorada la detección de sesión revocada en Spotify y unificados los catálogos en español e inglés.
 
 ## v5.8.1 — Corrección de reproducción en streaming en Windows (2026-12-16)
 

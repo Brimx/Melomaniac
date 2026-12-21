@@ -1,6 +1,6 @@
 """
 ╔══════════════════════════════════════════════════════════════════════╗
-║                         Melomaniac v5.8.1                            ║
+║                         Melomaniac v5.10.0                           ║
 ║                 Transferencia Universal de Playlists                 ║
 ╚══════════════════════════════════════════════════════════════════════╝
 
@@ -67,14 +67,13 @@ from core.state import AppState
 from services.api_service import MusicApiService
 from services import settings_store
 from services.authentication import ensure_config_dir, load_runtime_env
-from services.circuit_breaker import CircuitBreaker
 from ui.mobile import (
     is_android,
     is_compact,
     parse_mobile_args,
     set_mobile_preview,
 )
-from ui.theme.fonts import FONT_TEXT, build_font_registry
+from ui.theme.fonts import build_font_registry
 from ui.shell.main_ui import PlaylistManagerUI
 from ui.theme.tokens import BG_LIST, WINDOW_MIN_H, WINDOW_MIN_W
 
