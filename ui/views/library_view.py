@@ -22,10 +22,10 @@ from ui.theme.fonts import FONT_HEADLINE, FONT_HEADLINE_BOLD, FONT_TEXT, mono_fa
 from ui.components.playlist_card import PlaylistCard
 from ui.views.playlist_detail_view import PlaylistDetailView
 from ui.theme.tokens import (
-    ACCENT, ACCENT_HALO, ACTION_BTN_H, BG_HOVER, BG_LIST, BG_PANEL, BG_SURFACE,
-    BORDER_CONTROL, BORDER_LIGHT, BORDER_MUTED, ERROR_COL, FS_META, FS_PAGE,
-    MOTION_HOVER_MS, RADIUS_PILL, RADIUS_SHARP, RADIUS_SM, SPACE_0, SPACE_1,
-    SPACE_2, SPACE_3, SPACE_5, SUCCESS, TEXT_MUTED, TEXT_PRIMARY,
+    ACCENT, ACCENT_HALO, ACTION_BTN_H, BG_HOVER, BG_PANEL, BG_SURFACE,
+    BORDER_CONTROL, BORDER_LIGHT, BORDER_MUTED, ERROR_COL, FS_META, FS_SM, ROW_DIVIDER_W,
+    PAPER_LIFT_SM, RADIUS_PILL, RADIUS_SHARP, RADIUS_SM, SPACE_0,
+    SPACE_1, SPACE_2, SPACE_3, SPACE_5, TEXT_MUTED, TEXT_PRIMARY,
 )
 from ui.theme.icons import PIcons, app_icon, app_icon_button
 from ui.components.widgets import (
@@ -33,17 +33,16 @@ from ui.components.widgets import (
     app_dialog,
     app_text,
     app_text_field,
+    apply_paper_relief,
     close_dialog,
     dialog_action,
     empty_state,
-    kicker,
     notify,
     organize_dropdown,
     safe_update,
     section_label,
     show_dialog,
     spawn_task,
-    tab_underline,
 )
 
 
@@ -131,6 +130,8 @@ class LibraryView(ft.Container):
         self._local_registered_folders: set[str] = set()
         self._local_dirty = True
         self._local_loading = False
+        self._card_cache: dict[tuple[str, str, str], tuple[tuple, ft.Container]] = {}
+        self._last_home_sig: tuple | None = None
         self._build()
         self.library_state.subscribe(self._invalidate_local)
         if self.app_state is not None and hasattr(self.app_state, "subscribe"):
@@ -412,7 +413,7 @@ class LibraryView(ft.Container):
     def _set_sort_mode(self, mode: int) -> None:
         self._sort_mode = int(mode) % 3
         try:
-            settings_store.set_library_sort(_SORT_MODES[self._sort_mode])
+            settings_store.set_library_sort_order(_SORT_KEYS[self._sort_mode])
         except Exception:
             pass
         self._sync_filter_btn_label()
@@ -1002,6 +1003,7 @@ class LibraryView(ft.Container):
         on_remove_manifest=None,
         fav_keys: set[tuple[str, str]] | None = None,
         card_width: int | None = None,
+        cache_scope: str = "grid",
     ) -> ft.Container:
         """Envuelve la tarjeta con ancho fluido en compacto (2 cols) o 160 px en PC."""
         from services import favorites_store
@@ -1022,6 +1024,33 @@ class LibraryView(ft.Container):
         from ui.mobile import is_compact as _is_compact_card
 
         is_pinned = settings_store.is_library_item_pinned(summary.platform, summary.id)
+        compact_footer = _is_compact_card(self._page_ref)
+        custom_cover = settings_store.get_playlist_custom_cover(summary.platform, summary.id)
+        cache_key = (cache_scope, str(summary.platform), str(summary.id))
+        card_sig = (
+            state,
+            summary.name,
+            tuple(summary.cover_urls or ()),
+            summary.track_count,
+            str(getattr(summary, "synced_at", "") or "")[:10],
+            str(getattr(summary, "external_url", "") or ""),
+            custom_cover,
+            badge_text,
+            badge_bgcolor,
+            badge_border,
+            subtitle_line2,
+            is_fav,
+            is_pinned,
+            can_add,
+            can_delete,
+            on_save_manifest is not None,
+            on_remove_manifest is not None,
+            resolved_w,
+            compact_footer,
+        )
+        cached_entry = self._card_cache.get(cache_key)
+        if cached_entry is not None and cached_entry[0] == card_sig:
+            return cached_entry[1]
         extra_card_actions = []
         if not is_local_item and self.service is not None:
             extra_card_actions = [
@@ -1063,7 +1092,7 @@ class LibraryView(ft.Container):
             subtitle_line2=subtitle_line2,
             extra_actions=card_actions,
             card_width=resolved_w,
-            compact_footer=_is_compact_card(self._page_ref),
+            compact_footer=compact_footer,
         )
         overlays: list[ft.Control] = []
 
@@ -1132,11 +1161,16 @@ class LibraryView(ft.Container):
             )
 
         content: ft.Control = ft.Stack(controls=[card, *overlays]) if overlays else card
-        return ft.Container(
+        wrapped = ft.Container(
             width=resolved_w,
             alignment=ft.Alignment.TOP_LEFT,
             content=content,
         )
+        if cache_key not in self._card_cache:
+            while len(self._card_cache) >= 256:
+                self._card_cache.pop(next(iter(self._card_cache)))
+        self._card_cache[cache_key] = (card_sig, wrapped)
+        return wrapped
 
     def _can_remove_local_item(self, summary) -> bool:
         kind = self._local_item_kind(summary)
@@ -1634,6 +1668,7 @@ class LibraryView(ft.Container):
         if plat == HOME_TAB_KEY:
             self._refresh_home()
             return
+        self._last_home_sig = None
         if plat == ALL_PLAYLISTS_TAB_KEY:
             self._refresh_all_playlists()
             return
@@ -1721,6 +1756,7 @@ class LibraryView(ft.Container):
                                 on_save_manifest=(lambda _e, s=summ: self._save_remote_as_manifest(s)) if can_save else None,
                                 fav_keys=fav_keys,
                                 card_width=160,
+                                cache_scope="remote_recent",
                             )
                             for summ in recents
                         ],
@@ -1775,7 +1811,6 @@ class LibraryView(ft.Container):
         fav_keys = favorites_store.favorite_playlist_keys()
         fav_tracks_count = favorites_store.favorite_track_count()
         sources = self._visible_sources()
-        first_playlists_tab = next((p for p in sources if p != LOCAL_LIBRARY_LABEL), LOCAL_LIBRARY_LABEL)
         total_playlists = sum(self._platform_count(p) for p in sources if p != LOCAL_LIBRARY_LABEL)
         local_count = self._platform_count(LOCAL_LIBRARY_LABEL)
 
@@ -1800,23 +1835,9 @@ class LibraryView(ft.Container):
                     )
                 )
         if pinned_summaries:
-            sections.append(section_label(t("library.home.pinned")))
-            sections.append(
-                ft.Row(
-                    controls=[
-                        self._wrap_card(
-                            summ,
-                            LibraryLoadState.READY,
-                            subtitle_line2="",
-                            fav_keys=fav_keys,
-                        )
-                        for summ in pinned_summaries[:6]
-                    ],
-                    wrap=True,
-                    spacing=SPACE_3,
-                    run_spacing=SPACE_3,
-                )
-            )
+            pinned_items = pinned_summaries[:6]
+        else:
+            pinned_items = []
 
         # 2. Accesos rápidos (estilo filas limpias con separadores, sin mezclar canciones y playlists)
         def _access_row(glyph: str, label: str, count: int | None, on_click, *, divider: bool = True) -> ft.Container:
@@ -1831,7 +1852,7 @@ class LibraryView(ft.Container):
             row_ctrls.append(app_icon(PIcons.CARET_RIGHT, size=15, color=TEXT_MUTED))
             return ft.Container(
                 padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_2 + 3),
-                border=ft.Border.only(bottom=ft.BorderSide(0.5, BORDER_MUTED)) if divider else None,
+                border=ft.Border.only(bottom=ft.BorderSide(ROW_DIVIDER_W, BORDER_MUTED)) if divider else None,
                 ink=True,
                 on_click=lambda _e: on_click(),
                 content=ft.Row(
@@ -1875,12 +1896,17 @@ class LibraryView(ft.Container):
             ),
         ]
         sections.append(
-            ft.Container(
-                bgcolor=BG_SURFACE,
-                border=ft.Border.all(1, BORDER_MUTED),
-                border_radius=RADIUS_SM,
-                clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
-                content=ft.Column(controls=access_rows, spacing=SPACE_0, tight=True),
+            apply_paper_relief(
+                ft.Container(
+                    bgcolor=BG_SURFACE,
+                    border_radius=RADIUS_SM,
+                    clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+                    content=ft.Column(controls=access_rows, spacing=SPACE_0, tight=True),
+                ),
+                layers=1,
+                lift=PAPER_LIFT_SM,
+                border_color=BORDER_MUTED,
+                canto_color=BORDER_LIGHT,
             )
         )
 
@@ -1908,6 +1934,60 @@ class LibraryView(ft.Container):
                     recent_items.append(s)
                 if len(recent_items) >= 6:
                     break
+        home_sig = (
+            tuple(
+                (
+                    s.platform,
+                    s.id,
+                    s.name,
+                    tuple(s.cover_urls or ()),
+                    s.track_count,
+                    settings_store.get_playlist_custom_cover(s.platform, s.id),
+                    favorites_store.playlist_favorite_key(s.platform, s.id) in fav_keys,
+                    settings_store.is_library_item_pinned(s.platform, s.id),
+                )
+                for s in pinned_items
+            ),
+            total_playlists if total_playlists > 0 else local_count,
+            fav_tracks_count,
+            local_count,
+            tuple(
+                (
+                    s.platform,
+                    s.id,
+                    s.name,
+                    tuple(s.cover_urls or ()),
+                    s.track_count,
+                    settings_store.get_playlist_custom_cover(s.platform, s.id),
+                    favorites_store.playlist_favorite_key(s.platform, s.id) in fav_keys,
+                    settings_store.is_library_item_pinned(s.platform, s.id),
+                )
+                for s in recent_items
+            ),
+            self._card_width(),
+        )
+        if home_sig == self._last_home_sig and self._grid.controls:
+            return
+        self._last_home_sig = home_sig
+
+        if pinned_items:
+            sections.insert(0, ft.Row(
+                controls=[
+                    self._wrap_card(
+                        summ,
+                        LibraryLoadState.READY,
+                        subtitle_line2="",
+                        fav_keys=fav_keys,
+                        cache_scope="home_pinned",
+                    )
+                    for summ in pinned_items
+                ],
+                wrap=True,
+                spacing=SPACE_3,
+                run_spacing=SPACE_3,
+            ))
+            sections.insert(0, section_label(t("library.home.pinned")))
+
         if recent_items:
             sections.append(section_label(t("library.section.recents")))
             sections.append(
@@ -1918,6 +1998,7 @@ class LibraryView(ft.Container):
                             LibraryLoadState.READY,
                             subtitle_line2="",
                             fav_keys=fav_keys,
+                            cache_scope="home_recent",
                         )
                         for summ in recent_items
                     ],
@@ -2008,6 +2089,7 @@ class LibraryView(ft.Container):
                     else None
                 ),
                 fav_keys=fav_keys,
+                cache_scope="all_playlists",
             )
             for summ in filtered
         ]

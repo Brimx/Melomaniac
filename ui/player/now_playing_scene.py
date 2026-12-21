@@ -27,25 +27,23 @@ from core.playback import PlayableTrack, RepeatMode
 from engine.covers import upscale_cover_url
 from engine.parsers import local_cover_data_uri
 from services import settings_store
-from ui.components.song_row import ITEM_H, _thumb_content_for
+from ui.components.song_row import _thumb_content_for, update_thumb_content
 from ui.components.widgets import (
     apply_paper_relief,
     app_text,
     empty_state,
     explicit_badge,
     fmt_ms as _fmt_ms,
-    is_mounted,
     safe_update,
     section_label,
     sync_explicit_badge,
 )
 from ui.player.bar_layout import VinylDisc as _VinylDisc
 from ui.player.cover_art import (
-    _OLED_MAX_Y as _OLED_MAX_Y,
-    _rgb_luminance_y as _rgb_luminance_y,
     cap_oled_luminance,
     extract_ambient_pair,
     extract_ascii_art,
+    extract_blurred_backdrop,
     resolve_local_cover as _resolve_local_cover,
 )
 from ui.player.player_queue import (
@@ -61,7 +59,6 @@ from ui.player.player_queue import (
     build_queue_row,
 )
 from ui.theme.fonts import (
-    FONT_HEADLINE,
     FONT_HEADLINE_BOLD,
     FONT_PHOSPHOR,
     FONT_PHOSPHOR_FILL,
@@ -100,7 +97,6 @@ from ui.theme.tokens import (
     SPACE_3,
     SPACE_4,
     SPACE_5,
-    SPACE_6,
     SPACE_7,
     TEXT_MUTED,
     TEXT_PRIMARY,
@@ -123,19 +119,14 @@ _SCENE_CAVA_INTERVAL_S = 1.0 / 10.0
 
 
 def _display_cover_src(img_url: str, audio_path: str = "") -> str:
-    """Fuente de la portada a resolución de la escena.
+    """Fuente inmediata de la portada a resolución de la escena sin bloquear UI.
 
     - URL de CDN de Google: se sube a ``=s1000`` con ``upscale_cover_url``.
-    - data URI local (96 px de las filas): se re-extrae del audio a alta
-      resolución; ampliar el data URI de fila se ve borroso.
+    - data URI local: se muestra el existente de inmediato y ``refresh()``
+      despacha ``local_cover_data_uri`` en segundo plano.
     - Ruta local o asset: se devuelve tal cual.
     """
-    src = (img_url or "").strip()
-    if src.startswith("data:") and audio_path:
-        hi = local_cover_data_uri(audio_path, target_px=_COVER_SIZE * 2)
-        if hi:
-            return hi
-    return upscale_cover_url(src)
+    return upscale_cover_url((img_url or "").strip())
 
 
 class NowPlayingScene(ft.Container):
@@ -156,6 +147,7 @@ class NowPlayingScene(ft.Container):
         self._last_cover_url: str | None = None
         self._amb_active_pair: tuple[str, str] | None = None
         self._amb_cache: dict[str, tuple[str, str] | None] = {}
+        self._blur_cache: dict[str, bytes | None] = {}
         self._ascii_cache: dict[str, str | None] = {}
         self._rendered_cover_url: str | None = None
         self._needs_refresh = False
@@ -212,10 +204,35 @@ class NowPlayingScene(ft.Container):
             animate_opacity=None,
             controls=[self._amb_b1, self._amb_b2],
         )
+        self._amb_blur_angle = 0.0
+        self._amb_blur_spinning = False
+        self._amb_blur_img = ft.Image(
+            src=b"",
+            fit=ft.BoxFit.COVER,
+            opacity=0.38,
+            gapless_playback=True,
+            visible=False,
+            expand=True,
+        )
+        self._amb_blur_rotator = ft.Container(
+            content=self._amb_blur_img,
+            expand=True,
+            scale=ft.Scale(1.45),
+            rotate=ft.Rotate(0.0, alignment=ft.Alignment.CENTER),
+            animate_rotation=ft.Animation(MOTION_AMBIENT_MS * 2, ft.AnimationCurve.LINEAR),
+            on_animation_end=self._on_ambient_blur_end,
+        )
+        self._amb_blur_clip = ft.Container(
+            content=self._amb_blur_rotator,
+            expand=True,
+            clip_behavior=ft.ClipBehavior.HARD_EDGE,
+            visible=False,
+        )
         self._amb_host = ft.Stack(
             expand=True,
             visible=False,
-            controls=[self._amb_a, self._amb_b],
+            fit=ft.StackFit.EXPAND,
+            controls=[self._amb_blur_clip, self._amb_a, self._amb_b],
         )
 
         # ── Columna izquierda: funda + disco + controles ───────────────
@@ -331,10 +348,18 @@ class NowPlayingScene(ft.Container):
 
         self._pos_txt = app_text("0:00", size=11, color=TEXT_MUTED, font_family=mono_family("light"))
         self._rem_txt = app_text("-0:00", size=11, color=TEXT_MUTED, font_family=mono_family("light"))
+        from ui.theme.tokens import ACCENT_DIM, ACCENT_HOVER
+
         self._progress_fill = ft.Container(
             width=0,
             height=PLAYER_PROGRESS_H,
             bgcolor=ACCENT,
+            gradient=ft.LinearGradient(
+                begin=ft.Alignment.CENTER_LEFT,
+                end=ft.Alignment.CENTER_RIGHT,
+                colors=[ACCENT_DIM, ACCENT, ACCENT_HOVER],
+                stops=[0.0, 0.65, 1.0],
+            ),
             border_radius=PLAYER_PROGRESS_H / 2,
             animate=ft.Animation(PLAYER_PROGRESS_ANIM_MS, ft.AnimationCurve.EASE_IN_OUT),
         )
@@ -1189,6 +1214,7 @@ class NowPlayingScene(ft.Container):
         self._open_gen += 1
         gen = self._open_gen
         self._is_open = False
+        self._last_cover_url = None
         self._stop_title_marquee()
         self._letra_view.set_active_visibility(False)
         self._sync_motion_state()
@@ -1297,9 +1323,10 @@ class NowPlayingScene(ft.Container):
         self._cover_switcher.duration = 0 if reduce else MOTION_ENTER_MS
         self._cover_switcher.reverse_duration = 0 if reduce else MOTION_EXIT_MS
         self._ascii_layer.visible = show_amb and bool(self._ascii_txt.value)
-        if not show_amb or self._amb_active_pair is None:
+        if not show_amb or (self._amb_active_pair is None and not self._amb_blur_img.visible):
             self._amb_host.visible = False
             self._amb_cycling = False
+            self._sync_ambient_blur_motion(False)
         else:
             self._amb_host.visible = True
             self._amb_cycling = False
@@ -1308,6 +1335,14 @@ class NowPlayingScene(ft.Container):
             self._amb_a.opacity = 1.0
             self._amb_b.opacity = 0.0
             self._amb_b.visible = False
+            want_blur_spin = (
+                self._is_open
+                and self._window_focused
+                and bool(getattr(self.player_bar, "is_playing", False))
+                and not reduce
+                and bool(self._amb_blur_img.visible)
+            )
+            self._sync_ambient_blur_motion(want_blur_spin)
         self._safe_update()
 
     # ── Dock estilo Apple Music (dos botones toggle: Letra / Cola) ─────
@@ -1649,38 +1684,55 @@ class NowPlayingScene(ft.Container):
         self._right_col.offset = ft.Offset(0, 0)
         safe_update(self._right_col)
 
-    def _apply_ambient_pair(self, pair: tuple[str, str] | None) -> None:
+    def _apply_ambient_pair(
+        self,
+        pair: tuple[str, str] | None,
+        *,
+        blur_bytes: bytes | None = None,
+    ) -> None:
         self._amb_active_pair = pair
-        if pair is None:
+        has_blur = bool(blur_bytes) and settings_store.get_scene_blur_bg()
+        if has_blur:
+            self._amb_blur_img.src = blur_bytes
+            self._amb_blur_img.visible = True
+            self._amb_blur_clip.visible = True
+        else:
+            self._amb_blur_img.visible = False
+            self._amb_blur_clip.visible = False
+        if pair is None and not has_blur:
             self._amb_host.visible = False
             self._amb_cycling = False
             self._safe_update()
             return
-        c1, c2 = pair
-        self._amb_a1.gradient = ft.RadialGradient(
-            center=ft.Alignment(-0.6, 0.7),
-            radius=0.95,
-            colors=[c1, ft.Colors.TRANSPARENT],
-            stops=[0.0, 1.0],
-        )
-        self._amb_a2.gradient = ft.RadialGradient(
-            center=ft.Alignment(0.7, -0.75),
-            radius=0.85,
-            colors=[c2, ft.Colors.TRANSPARENT],
-            stops=[0.0, 1.0],
-        )
-        self._amb_b1.gradient = ft.RadialGradient(
-            center=ft.Alignment(0.65, 0.65),
-            radius=0.95,
-            colors=[c2, ft.Colors.TRANSPARENT],
-            stops=[0.0, 1.0],
-        )
-        self._amb_b2.gradient = ft.RadialGradient(
-            center=ft.Alignment(-0.65, -0.7),
-            radius=0.85,
-            colors=[c1, ft.Colors.TRANSPARENT],
-            stops=[0.0, 1.0],
-        )
+        if pair is not None:
+            c1, c2 = pair
+            self._amb_a1.gradient = ft.RadialGradient(
+                center=ft.Alignment(-0.6, 0.7),
+                radius=0.95,
+                colors=[c1, ft.Colors.TRANSPARENT],
+                stops=[0.0, 1.0],
+            )
+            self._amb_a2.gradient = ft.RadialGradient(
+                center=ft.Alignment(0.7, -0.75),
+                radius=0.85,
+                colors=[c2, ft.Colors.TRANSPARENT],
+                stops=[0.0, 1.0],
+            )
+            self._amb_b1.gradient = ft.RadialGradient(
+                center=ft.Alignment(0.65, 0.65),
+                radius=0.95,
+                colors=[c2, ft.Colors.TRANSPARENT],
+                stops=[0.0, 1.0],
+            )
+            self._amb_b2.gradient = ft.RadialGradient(
+                center=ft.Alignment(-0.65, -0.7),
+                radius=0.85,
+                colors=[c1, ft.Colors.TRANSPARENT],
+                stops=[0.0, 1.0],
+            )
+            self._amb_a.visible = True
+        else:
+            self._amb_a.visible = False
         self._amb_host.visible = True
         self._amb_a.animate_opacity = None
         self._amb_b.animate_opacity = None
@@ -1689,13 +1741,50 @@ class NowPlayingScene(ft.Container):
         self._amb_b.visible = False
         self._amb_phase = False
         self._amb_cycling = False
-        if getattr(self, "_scene_cava", None) is not None:
+        if pair is not None and getattr(self, "_scene_cava", None) is not None:
             try:
                 self._scene_cava.set_palette(pair)
             except Exception:
                 pass
         safe_update(self._amb_host)
         self._sync_motion_state()
+
+    def _sync_ambient_blur_motion(self, active: bool) -> None:
+        """Rotación GPU lenta del fondo pre-difuminado (0 saveLayer, ~3 KB RAM)."""
+        import math
+
+        want = bool(active)
+        if want and not self._amb_blur_spinning:
+            self._amb_blur_spinning = True
+            self._amb_blur_angle += math.tau
+            self._amb_blur_rotator.animate_rotation = ft.Animation(
+                MOTION_AMBIENT_MS * 2, ft.AnimationCurve.LINEAR
+            )
+            self._amb_blur_rotator.rotate = ft.Rotate(
+                self._amb_blur_angle, alignment=ft.Alignment.CENTER
+            )
+            safe_update(self._amb_blur_rotator)
+        elif not want and self._amb_blur_spinning:
+            self._amb_blur_spinning = False
+            self._amb_blur_rotator.animate_rotation = ft.Animation(
+                MOTION_PANEL_MS, ft.AnimationCurve.EASE_OUT
+            )
+            safe_update(self._amb_blur_rotator)
+
+    def _on_ambient_blur_end(self, _e=None) -> None:
+        import math
+
+        if not self._amb_blur_spinning or not self._is_open or self._reduce_motion_setting:
+            self._amb_blur_spinning = False
+            return
+        if not bool(getattr(self.player_bar, "is_playing", False)):
+            self._amb_blur_spinning = False
+            return
+        self._amb_blur_angle += math.tau
+        self._amb_blur_rotator.rotate = ft.Rotate(
+            self._amb_blur_angle, alignment=ft.Alignment.CENTER
+        )
+        safe_update(self._amb_blur_rotator)
 
     def _trigger_ambient_step(self) -> None:
         if not self._should_animate_ambient():
@@ -1733,29 +1822,39 @@ class NowPlayingScene(ft.Container):
             return
         if img_url in self._amb_cache:
             self._apply_ascii_art(self._ascii_cache.get(img_url))
-            self._apply_ambient_pair(self._amb_cache[img_url])
+            self._apply_ambient_pair(
+                self._amb_cache[img_url],
+                blur_bytes=self._blur_cache.get(img_url),
+            )
             return
 
         async def _load() -> None:
-            def _worker() -> tuple[tuple[str, str] | None, str | None]:
+            def _worker() -> tuple[tuple[str, str] | None, str | None, bytes | None]:
                 path = _resolve_local_cover(img_url)
                 if path is None:
-                    return None, None
-                return extract_ambient_pair(path), extract_ascii_art(path)
+                    return None, None, None
+                return (
+                    extract_ambient_pair(path),
+                    extract_ascii_art(path),
+                    extract_blurred_backdrop(path) if settings_store.get_scene_blur_bg() else None,
+                )
 
-            pair, ascii_art = await asyncio.to_thread(_worker)
+            pair, ascii_art, blur_bytes = await asyncio.to_thread(_worker)
             if gen != self._amb_gen or self._disposed:
                 return
-            if pair is not None:
-                if len(self._amb_cache) >= _SCENE_CACHE_MAX:
-                    self._amb_cache.pop(next(iter(self._amb_cache)), None)
-                self._amb_cache[img_url] = pair
+            if len(self._amb_cache) >= _SCENE_CACHE_MAX:
+                self._amb_cache.pop(next(iter(self._amb_cache)), None)
+            self._amb_cache[img_url] = pair
+            if blur_bytes is not None:
+                if len(self._blur_cache) >= _SCENE_CACHE_MAX:
+                    self._blur_cache.pop(next(iter(self._blur_cache)), None)
+                self._blur_cache[img_url] = blur_bytes
             if ascii_art is not None:
                 if len(self._ascii_cache) >= _SCENE_CACHE_MAX:
                     self._ascii_cache.pop(next(iter(self._ascii_cache)), None)
                 self._ascii_cache[img_url] = ascii_art
             self._apply_ascii_art(ascii_art)
-            self._apply_ambient_pair(pair)
+            self._apply_ambient_pair(pair, blur_bytes=blur_bytes)
 
         try:
             asyncio.get_running_loop().create_task(_load())
@@ -2011,11 +2110,41 @@ class NowPlayingScene(ft.Container):
             alignment=ft.Alignment.CENTER,
             content=_thumb_content_for(src, box=_COVER_ART_SIZE, icon_size=56),
         )
-        self._mini_cover.content = _thumb_content_for(
-            src, box=_MINI_COVER_SIZE, icon_size=18
+        update_thumb_content(
+            self._mini_cover, src, box=_MINI_COVER_SIZE, icon_size=18
         )
         safe_update(self._cover_thumb)
         safe_update(self._mini_cover)
+
+    def _schedule_hi_local_cover(
+        self,
+        audio_path: str,
+        raw_img_url: str,
+        immediate_src: str,
+        expected_gen: int,
+    ) -> None:
+        async def _load() -> None:
+            hi = await asyncio.to_thread(
+                local_cover_data_uri, audio_path, target_px=_COVER_SIZE * 2
+            )
+            if (
+                self._disposed
+                or self._cover_gen != expected_gen
+                or self._rendered_cover_url != raw_img_url
+            ):
+                return
+            if hi and hi != immediate_src:
+                self._set_cover_art(hi)
+
+        try:
+            asyncio.get_running_loop().create_task(_load())
+        except RuntimeError:
+            run_task = getattr(self._page_ref, "run_task", None)
+            if callable(run_task):
+                try:
+                    run_task(_load)
+                except Exception:
+                    pass
 
     @staticmethod
     def _format_tech_line(cur: PlayableTrack) -> str:
@@ -2056,7 +2185,6 @@ class NowPlayingScene(ft.Container):
         self._needs_refresh = False
 
         q = self.player_bar.queue
-        items = q.ordered_tracks()
         cur: PlayableTrack | None = q.current
         playing = bool(getattr(self.player_bar, "is_playing", False))
         has_queue = bool(q.order)
@@ -2106,9 +2234,15 @@ class NowPlayingScene(ft.Container):
                 self._mini_title.font_family = font_family_for(title, "bold")
                 self._mini_artist.value = artist
                 self._mini_artist.font_family = font_family_for(artist)
+                src = (tr.img_url or "").strip()
+                display_cover = _display_cover_src(tr.img_url, cur.path)
                 if tr.img_url != self._rendered_cover_url:
                     self._rendered_cover_url = tr.img_url
-                    self._set_cover_art(_display_cover_src(tr.img_url, cur.path))
+                    self._set_cover_art(display_cover)
+                    if src.startswith("data:") and cur.path:
+                        self._schedule_hi_local_cover(
+                            cur.path, tr.img_url, display_cover, self._cover_gen
+                        )
                 if is_stream:
                     self._format_badge.visible = False
                 else:
@@ -2117,7 +2251,7 @@ class NowPlayingScene(ft.Container):
                 tech_str = self._format_tech_line(cur)
                 self._tech_info_txt.value = tech_str
                 self._tech_info_txt.visible = bool(tech_str)
-                self._refresh_ambient_for_cover(tr.img_url)
+                self._refresh_ambient_for_cover(display_cover or tr.img_url)
             else:
                 self._title_txt.value = t("player.bar.no_playback")
                 self._title_txt.font_family = FONT_HEADLINE_BOLD
@@ -2202,6 +2336,9 @@ class NowPlayingScene(ft.Container):
             safe_update(self._shuffle_btn)
             safe_update(self._repeat_btn)
             safe_update(self._repeat_dot)
+            self._ensure_disc_state()
+            if playing and self._should_spin_disc() and hasattr(self._disc, "refresh_spin"):
+                self._disc.refresh_spin()
 
         muted = bool(getattr(self.player_bar, "_muted", False))
         vol = float(getattr(self.player_bar, "_volume", 1.0))
@@ -2357,7 +2494,6 @@ class NowPlayingScene(ft.Container):
 
     def _on_fav_click(self, _e=None) -> None:
         from ui.components.widgets import haptic
-        from ui.mobile import is_compact
 
         haptic(self._page_ref, "light")
         cur = getattr(getattr(self.player_bar, "queue", None), "current", None)

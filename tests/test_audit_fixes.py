@@ -335,7 +335,7 @@ class TestContextMenuLibraryAndSettingsCoercion(unittest.TestCase):
         ctrl._build_list_and_preview_panels()
         buttons_row = ui_dummy._empty_state.content.controls[3]
         self.assertIsInstance(buttons_row, ft.Row)
-        self.assertEqual(len(buttons_row.controls), 2)
+        self.assertEqual(len(buttons_row.controls), 3)
         buttons_row.controls[1].on_click(None)
         self.assertEqual(merge_calls, [1])
 
@@ -765,13 +765,11 @@ class TestContextMenuLibraryAndSettingsCoercion(unittest.TestCase):
                              ["Artista Uno", "Artista Dos"])
             self.assertTrue(all(callable(card.on_click) for card in cards))
             self.assertFalse(any(isinstance(card, (ft.TextButton, ft.OutlinedButton)) for card in cards))
-            # El botón de Esenciales ya no ocupa todo el ancho.
-            essentials = next(
-                c for c in sv._detail_lv.controls
-                if isinstance(c, ft.Row)
-                and any(isinstance(b, ft.OutlinedButton) for b in c.controls)
-            )
-            self.assertEqual(essentials.alignment, ft.MainAxisAlignment.START)
+            # La opción de Esenciales del artista fue retirada de la ficha.
+            self.assertFalse(any(
+                isinstance(c, ft.Row) and any(isinstance(b, ft.OutlinedButton) for b in c.controls)
+                for c in sv._detail_lv.controls
+            ))
 
         asyncio.run(_run())
 

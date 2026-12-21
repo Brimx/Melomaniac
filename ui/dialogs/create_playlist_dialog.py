@@ -26,7 +26,7 @@ from ui.components.widgets import (
     show_dialog,
     spawn_task,
 )
-from ui.theme.fonts import FONT_HEADLINE, FONT_TEXT
+from ui.theme.fonts import FONT_TEXT
 from ui.theme.icons import PIcons
 from ui.theme.tokens import (
     ACTION_BTN_H,
@@ -38,7 +38,6 @@ from ui.theme.tokens import (
     SPACE_2,
     SPACE_3,
     TEXT_MUTED,
-    TEXT_PRIMARY,
 )
 
 

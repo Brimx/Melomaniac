@@ -31,8 +31,6 @@ from ui.theme.fonts import FONT_TEXT, mono_family
 from ui.theme.icons import PIcons, app_icon, app_icon_button
 from ui.theme.tokens import (
     ACCENT,
-    BG_SURFACE,
-    BORDER_MUTED,
     BORDER_ROW,
     ERROR_COL,
     FS_META,

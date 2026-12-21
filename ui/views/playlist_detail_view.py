@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-from pathlib import Path
 from typing import Callable, Optional
 
 import flet as ft
@@ -40,30 +39,23 @@ from ui.components.song_row import (
 )
 from ui.components.skeletons import LibrarySkeletonRow
 from ui.theme.tokens import (
-    ACCENT, ACCENT_HALO, BG_HOVER, BG_LIST, BG_PANEL, BG_SURFACE,
-    BORDER_CONTROL, BORDER_LIGHT, BORDER_MUTED, BORDER_ROW,
+    ACCENT, ACCENT_HALO, BG_HOVER, BG_PANEL, BG_SURFACE,
+    BORDER_CONTROL, BORDER_MUTED, BORDER_ROW,
     DECOR_LINE, FS_META, RADIUS_SHARP, RADIUS_SM, SKELETON_DARK,
     SPACE_0, SPACE_1, SPACE_2, SPACE_4, TEXT_MUTED, TEXT_PRIMARY,
-    MOTION_HOVER_MS,
 )
 from ui.dialogs.recovery_panel import AlternativeSearchPanel, RecoveryCandidate
-from ui.components.context_menu import (
-    ContextMenuAction,
-    build_context_menu_button,
-)
 from ui.components.widgets import (
     _ghost_btn,
     _primary_btn,
-    app_dialog,
     app_text,
     app_text_field,
+    apply_paper_relief,
     close_dialog,
-    dialog_action,
     empty_state,
     kicker,
     notify,
     open_external,
-    organize_dropdown,
     safe_update,
     set_button_text,
     spawn_task,
@@ -71,7 +63,6 @@ from ui.components.widgets import (
 from ui.components.context_menu import (
     ContextMenuAction,
     build_context_menu_button,
-    wrap_with_context_menu,
 )
 
 _INITIAL_ROW_BATCH = 40
@@ -110,7 +101,7 @@ class PlaylistDetailView(ft.Container):
                  on_open_gestion: Optional[Callable[[str, list], None]] = None,
                  player_bar=None,
                  is_imported_manifest: bool = False):
-        super().__init__(expand=True, bgcolor=BG_LIST)
+        super().__init__(expand=True, bgcolor=ft.Colors.TRANSPARENT)
         self.app_state = app_state
         self.library_state = library_state
         self.player_bar = player_bar
@@ -417,7 +408,6 @@ class PlaylistDetailView(ft.Container):
 
         header = ft.Container(
             bgcolor=BG_SURFACE,
-            border=ft.Border.all(1, BORDER_MUTED),
             border_radius=RADIUS_SM,
             padding=ft.Padding.all(14),
             margin=ft.Margin.only(bottom=SPACE_2),
@@ -457,6 +447,7 @@ class PlaylistDetailView(ft.Container):
                 ],
             ),
         )
+        apply_paper_relief(header, border_color=BORDER_MUTED)
 
         # Barra de acciones por lote (modo selección múltiple)
         self._select_all_chk = ft.Checkbox(
@@ -568,7 +559,7 @@ class PlaylistDetailView(ft.Container):
         ], spacing=SPACE_2))
         self._filter_empty_box = ft.Container(
             visible=False,
-            bgcolor=BG_LIST,
+            bgcolor=ft.Colors.TRANSPARENT,
             padding=ft.Padding.all(SPACE_4),
             alignment=ft.Alignment.CENTER_LEFT,
             content=empty_state(
@@ -971,7 +962,6 @@ class PlaylistDetailView(ft.Container):
             if new_cnt != len(self._skeletons):
                 self._stop_skeleton_pulse()
                 self._skeletons = [LibrarySkeletonRow(i, compact=self._compact_view) for i in range(new_cnt)]
-                self._skeleton_list.controls = self._skeletons
                 if self._skeleton_wrap.visible and hasattr(self, "_detail_header"):
                     self._list_view.controls = [
                         self._detail_header,
@@ -979,11 +969,11 @@ class PlaylistDetailView(ft.Container):
                         self._loading_banner,
                         *self._skeletons,
                     ]
-                    self._ensure_skeletons_pulsing()
                     try:
                         self._list_view.update()
                     except Exception:
                         pass
+                    self._ensure_skeletons_pulsing()
         except Exception:
             pass
 
@@ -1061,11 +1051,11 @@ class PlaylistDetailView(ft.Container):
             self._loading_banner,
             *self._skeletons,
         ]
-        self._ensure_skeletons_pulsing()
         try:
             self.update()
         except Exception:
             pass
+        self._ensure_skeletons_pulsing()
         try:
             if self._loader is not None:
                 res = await self._loader()

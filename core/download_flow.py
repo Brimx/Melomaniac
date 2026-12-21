@@ -776,8 +776,7 @@ class DownloadRunner:
         """Ejecuta la cola de descargas con concurrencia acotada y encolado dinámico."""
         from core.config import DOWNLOAD_CONCURRENCY
         from engine.downloader import (
-            download_audio, ffmpeg_available, read_playlist_manifest,
-            write_playlist_manifest,
+            download_audio, ffmpeg_available,
         )
 
         if not selected and (_session is None or not _session.get("queued")):

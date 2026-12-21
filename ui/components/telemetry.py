@@ -408,9 +408,9 @@ class TelemetryDrawer:
         for lst, ph in self._pm_pairs():
             lst.controls.clear()
             ph.visible = not has
-            for t in self._last_failed:
-                reason = (getattr(t, "failure_reason", "") or "").strip()
-                label  = f"✗  {t.name}  —  {t.artist}"
+            for track in self._last_failed:
+                reason = (getattr(track, "failure_reason", "") or "").strip()
+                label  = f"✗  {track.name}  —  {track.artist}"
                 if reason:
                     label += f"  ·  {reason[:48]}"
                 lst.controls.append(

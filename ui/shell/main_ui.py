@@ -49,14 +49,14 @@ from __future__ import annotations
 import asyncio
 import os
 import time
-from typing import Optional
+from typing import Any, Optional
 
 import flet as ft
 
 from core.models import Track, LoadState, TransferState
 from core.playback import is_streamable_track
 from core.state import AppState
-from core.config import EXPORT_DEST_LABEL, LOCAL_LIBRARY_LABEL
+from core.config import LOCAL_LIBRARY_LABEL
 from core.i18n import t, tn
 from services import settings_store
 from ui.components.song_row import (
@@ -211,7 +211,8 @@ class PlaylistManagerUI:
                         self._preview_skeleton_view.update()
                     except Exception:
                         pass
-                # si skeleton está visible, reinicia pulso con nuevo count
+                # si skeleton está visible, actualiza primero y luego reinicia pulso
+                self._skeleton_view.update()
                 if getattr(self, '_skeleton_view_wrap', None) and self._skeleton_view_wrap.visible:
                     try:
                         self._ensure_skeletons_pulsing()
@@ -222,7 +223,6 @@ class PlaylistManagerUI:
                         self._ensure_preview_skeletons_pulsing()
                     except Exception:
                         pass
-                self._skeleton_view.update()
         except Exception:
             pass
 
@@ -252,8 +252,8 @@ class PlaylistManagerUI:
             if show_left:
                 self._skeleton_view_wrap.visible = True
                 self._list_view_wrap.visible = False
-                self._ensure_skeletons_pulsing()
                 self._skeleton_view_wrap.update()
+                self._ensure_skeletons_pulsing()
                 try:
                     self._list_view_wrap.update()
                 except Exception:
@@ -262,8 +262,8 @@ class PlaylistManagerUI:
                 self._preview_skeleton_wrap.visible = True
                 self._preview_view_wrap.visible = False
                 self._preview_empty_wrap.visible = False
-                self._ensure_preview_skeletons_pulsing()
                 self._preview_skeleton_wrap.update()
+                self._ensure_preview_skeletons_pulsing()
                 try:
                     self._preview_view_wrap.update()
                     self._preview_empty_wrap.update()
@@ -764,7 +764,12 @@ class PlaylistManagerUI:
             player_bar=getattr(self, "player_bar", None),
             on_navigate=lambda idx: self._select_module(idx) if hasattr(self, "_select_module") else None,
             on_open_playlist=self._open_playlist_from_home,
+            on_open_album=self._navigate_to_album,
+            on_open_artist=self._navigate_to_artist,
             on_open_wizard=self._open_wizard_for_platform,
+            on_new_sync=self._open_new_sync_from_home,
+            on_import_favorites=self._open_import_favorites_from_home,
+            on_create_playlist=self._open_create_playlist_from_home,
         )
         home.visible = False
         self._panel_inicio = home
@@ -809,6 +814,8 @@ class PlaylistManagerUI:
             on_add=self._on_row_add_to_playlist,
             on_artist=self._navigate_to_artist, on_album=self._navigate_to_album,
             on_listening=listening, on_statistics=statistics,
+            file_picker=self._file_picker,
+            on_identity_changed=self._on_profile_identity_changed,
         )
         self._panel_sync = SyncView(
             self.page, self.state, library_state=getattr(self, "library_state", None),
@@ -828,6 +835,59 @@ class PlaylistManagerUI:
     def _follow_playlist(self, summary) -> None:
         self._select_module(SYNC_MODULE_IDX)
         self._panel_sync.open_new(summary)
+
+    def _on_profile_identity_changed(self) -> None:
+        refresh_rail_prof = getattr(self, "_refresh_rail_profile", None)
+        if callable(refresh_rail_prof):
+            try:
+                refresh_rail_prof(update=True)
+            except Exception:
+                pass
+        ms = getattr(self, "_mobile_shell", None)
+        if ms is not None and hasattr(ms, "refresh_profile_avatar"):
+            try:
+                ms.refresh_profile_avatar()
+                safe_update(ms.header)
+            except Exception:
+                pass
+        home = getattr(self, "_panel_inicio", None) or getattr(self, "_panel_home", None)
+        if home is not None and hasattr(home, "refresh"):
+            try:
+                home.refresh()
+            except Exception:
+                pass
+
+    def _open_profile_dialog(self) -> None:
+        picker = getattr(self, "_file_picker", None)
+        on_identity_changed = self._on_profile_identity_changed
+
+        flow_panel = getattr(self, "_panel_flow", None)
+        if flow_panel is not None and hasattr(flow_panel, "open_profile_dialog"):
+            flow_panel.open_profile_dialog(
+                picker=picker,
+                on_identity_changed=on_identity_changed,
+            )
+            return
+
+        async def _open() -> None:
+            from ui.dialogs.flow_profile_dialog import show_flow_profile_dialog
+
+            insights = self.state.insights
+            playlists = (
+                await asyncio.to_thread(insights.flow_profile_playlists)
+                if hasattr(insights, "flow_profile_playlists")
+                else []
+            )
+            show_flow_profile_dialog(
+                self.page,
+                insights,
+                on_changed=None,
+                playlists=playlists,
+                picker=picker,
+                on_identity_changed=on_identity_changed,
+            )
+
+        self.page.run_task(_open)
 
     def _mount_search_view(self) -> None:
         """Construye SearchView (Buscar 3.11) y lo registra en ``SEARCH_MODULE_IDX``."""
@@ -946,6 +1006,54 @@ class PlaylistManagerUI:
         opener = getattr(lib_panel, "_on_open_playlist", None) if lib_panel is not None else None
         if callable(opener) and summary is not None:
             opener(summary)
+
+    def _open_new_sync_from_home(self) -> None:
+        """Abre directamente el diálogo de nueva sincronización desde Inicio."""
+        from ui.dialogs.sync_link import open_link_dialog
+
+        runner = getattr(self.state, "playlist_sync", None)
+        if runner is None:
+            return
+        panel_sync = getattr(self, "_panel_sync", None)
+        refresh = panel_sync.refresh if panel_sync is not None and hasattr(panel_sync, "refresh") else (lambda: None)
+        self.page.run_task(
+            open_link_dialog,
+            self.page,
+            runner,
+            getattr(self, "library_state", None),
+            refresh,
+            None,
+            getattr(self, "_file_picker", None),
+        )
+
+    def _open_import_favorites_from_home(self) -> None:
+        """Abre directamente la importación de favoritos desde Inicio."""
+        from ui.dialogs.favorite_import import show_favorite_import
+
+        show_favorite_import(
+            self.page,
+            getattr(self, "_file_picker", None),
+            getattr(self.state, "service", None),
+        )
+
+    def _open_create_playlist_from_home(self) -> None:
+        """Abre directamente el diálogo de crear playlist desde Inicio."""
+        from ui.dialogs.create_playlist_dialog import show_create_playlist_dialog
+
+        def _on_created(platform: str, _pid: str) -> None:
+            lib_panel = getattr(self, "_panel_biblioteca", None)
+            cb = getattr(lib_panel, "_on_created_playlist", None) if lib_panel is not None else None
+            if callable(cb):
+                cb(platform, _pid)
+
+        show_create_playlist_dialog(
+            self.page,
+            service=getattr(self.state, "service", None),
+            library_state=getattr(self, "library_state", None),
+            default_platform=LOCAL_LIBRARY_LABEL,
+            picker=getattr(self, "_file_picker", None),
+            on_created=_on_created,
+        )
 
     def _setup_keyboard_and_regions(self) -> None:
         """Configura foco por regiones (2+2 px a 0 ms) y atajos globales."""
@@ -1404,6 +1512,8 @@ class PlaylistManagerUI:
         panel = getattr(self, "_panel_gestion", None)
         if not safe_update(panel):
             self.page.update()
+        if is_loading:
+            self._ensure_skeletons_pulsing()
 
     def _sync_platform_ui(self, s, is_local_src: bool) -> None:
         """Actualiza selectores y hint segun fuente (regla 6 SRP)."""
@@ -1503,8 +1613,6 @@ class PlaylistManagerUI:
             self._catalog_panel.visible = catalog_open
         if is_error:
             self._error_text.value = s.load_error
-        if is_loading:
-            self._ensure_skeletons_pulsing()
         if is_ready:
             self._stop_skeleton_pulse()
             # SOURCE|RESULT: izq = base original cuando hay transformación, si no display (lista única)

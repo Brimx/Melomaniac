@@ -19,14 +19,14 @@ from PIL import Image
 from core.models import Track
 from core.playback import PlayableTrack, PlayQueue
 from services import settings_store
-from ui.player.now_playing_scene import (
-    NowPlayingScene,
+from ui.player.cover_art import (
     _OLED_MAX_Y,
     _rgb_luminance_y,
     extract_ambient_pair,
 )
+from ui.player.now_playing_scene import NowPlayingScene
 from ui.player.player_bar import PlayerBar
-from ui.player.player_queue import LyricsPane, PlayerQueuePanel
+from ui.player.player_queue import LyricsPane
 
 
 @dataclass(frozen=True)

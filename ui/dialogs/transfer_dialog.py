@@ -8,7 +8,7 @@ from collections import Counter
 import flet as ft
 
 from core.config import EXPORT_DEST_LABEL
-from core.i18n import t, tn
+from core.i18n import t
 from core.state import AppState
 from ui.components.widgets import (
     show_dialog,
@@ -205,8 +205,9 @@ async def open_transfer_dialog(host, *, has_divisions: bool = False) -> None:
         [],
         "",
         t("dialogs.transfer.existing_playlist_label"),
-        width=460,
+        width=None,
     )
+    existing_dd.expand = True
     existing_help = ft.Text(
         "",
         size=FS_META,
@@ -214,8 +215,19 @@ async def open_transfer_dialog(host, *, has_divisions: bool = False) -> None:
         font_family=FONT_TEXT,
         visible=False,
     )
-    new_box = ft.Column([title_field, desc_field, delete_chk], spacing=SPACE_2, tight=True)
-    existing_box = ft.Column([existing_dd, existing_help], spacing=SPACE_2, tight=True, visible=False)
+    new_box = ft.Column(
+        [title_field, desc_field, delete_chk],
+        spacing=SPACE_2,
+        tight=True,
+        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+    )
+    existing_box = ft.Column(
+        [ft.Row([existing_dd]), existing_help],
+        spacing=SPACE_2,
+        tight=True,
+        visible=False,
+        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+    )
 
     confirm_btn = _primary_btn(
         t("dialogs.transfer.transfer_btn"),
@@ -285,9 +297,10 @@ async def open_transfer_dialog(host, *, has_divisions: bool = False) -> None:
         ],
         default_dest,
         t("dialogs.transfer.dest_platform_label"),
-        width=460,
+        width=None,
         on_select=_on_dest_select,
     )
+    dest_dd.expand = True
 
     def _on_mode_change(e) -> None:
         try:
@@ -395,7 +408,13 @@ async def open_transfer_dialog(host, *, has_divisions: bool = False) -> None:
             per_div_dests=per_div_override,
         )
 
-    confirm_btn.on_click = lambda e: asyncio.create_task(_confirm_transfer(e))
+    def _launch_confirm(e=None) -> None:
+        if hasattr(host.page, "run_task"):
+            host.page.run_task(_confirm_transfer, e)
+        else:
+            asyncio.create_task(_confirm_transfer(e))
+
+    confirm_btn.on_click = _launch_confirm
 
     _refresh_existing_options(default_dest)
     _sync_mode_visibility(default_dest)
@@ -405,7 +424,7 @@ async def open_transfer_dialog(host, *, has_divisions: bool = False) -> None:
         ft.Column(
             [
                 kicker(t("dialogs.transfer.kicker_dest_session")),
-                dest_dd,
+                ft.Row([dest_dd]),
                 preflight_banner,
                 mode_row,
                 new_box,
@@ -413,13 +432,16 @@ async def open_transfer_dialog(host, *, has_divisions: bool = False) -> None:
             ],
             spacing=SPACE_3,
             tight=True,
+            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
         ),
         [
             _ghost_btn(t("dialogs.common.cancel"), None, lambda _: host._close_dlg(dlg), height=36),
             confirm_btn,
         ],
-        width=500,
+        width=480,
         icon=PIcons.ARROWS_LEFT_RIGHT,
+        scrollable=True,
+        page=host.page,
     )
     dlg_ref["dlg"] = dlg
     show_dialog(host.page, dlg)

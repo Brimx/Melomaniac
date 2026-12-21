@@ -11,7 +11,7 @@ import flet as ft
 
 from core.i18n import t, tn
 from core.library_models import LibraryLoadState, PlaylistSummary
-from ui.theme.fonts import FONT_HEADLINE_BOLD, FONT_TEXT, font_family_for, mono_family
+from ui.theme.fonts import FONT_HEADLINE_BOLD, font_family_for, mono_family
 from ui.theme.icons import PIcons
 from ui.components.song_row import _thumb_content_for
 from ui.theme.tokens import (

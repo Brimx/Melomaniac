@@ -108,7 +108,7 @@ async def _run() -> None:
         assert len(sk._reveal_text.spans) == 3
         seen_bands = []
         touched_cells = set()
-        for phase in range(60):
+        for phase in range(max(60, sk._wave_span + 16)):
             sk.render_ascii_frame(phase)
             if sk._span_band.text:
                 seen_bands.append((sk._span_left.text, sk._span_band.text, sk._span_right.text))

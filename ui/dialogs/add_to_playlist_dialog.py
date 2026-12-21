@@ -147,6 +147,10 @@ def show_add_to_playlist_dialog(
         if library_state is not None and plat:
             try:
                 for summ in library_state.get_playlists(plat) or []:
+                    if str(getattr(summ, "id", "") or "").startswith("collection:"):
+                        continue
+                    if getattr(summ, "is_owned", None) is False:
+                        continue
                     opts.append((summ.id, f"{summ.name} ({summ.track_count})"))
                     dest_pl_names[summ.id] = summ.name
             except Exception:

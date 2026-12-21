@@ -31,7 +31,6 @@ from services.updater import (
     detect_channel,
     read_current,
     resolve_install_root,
-    sha256_file,
 )
 
 

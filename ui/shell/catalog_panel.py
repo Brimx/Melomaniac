@@ -23,7 +23,6 @@ from ui.theme.fonts import FONT_HEADLINE, FONT_HEADLINE_BOLD, FONT_TEXT, mono_fa
 from ui.theme.icons import PIcons, app_icon_button
 from ui.theme.tokens import (
     BG_INSET,
-    BG_LIST,
     BG_SURFACE,
     BORDER_CONTROL,
     BORDER_MUTED,
@@ -162,7 +161,7 @@ class CatalogController:
         return ft.Container(
             visible=False,
             expand=True,
-            bgcolor=BG_LIST,
+            bgcolor=ft.Colors.TRANSPARENT,
             border=ft.Border.all(0.8, BORDER_CONTROL),
             border_radius=RADIUS_SHARP,
             padding=ft.Padding.all(SPACE_3),

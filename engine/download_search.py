@@ -27,7 +27,6 @@ import yt_dlp
 
 from engine.download_cookies import _load_cookie_jar
 from engine.download_matching import (
-    DURATION_MARGIN_S as DURATION_MARGIN_S,
     MAX_VIDEO_DURATION_S as MAX_VIDEO_DURATION_S,
     _accept_result,
     _entry_matches_track,
@@ -51,6 +50,18 @@ from core.config import (
 
 
 logger = logging.getLogger(__name__)
+
+__all__ = [
+    "MAX_VIDEO_DURATION_S",
+    "cleanup_stream_temp_cache",
+    "mark_active_stream_file",
+    "search_candidates",
+    "clear_stream_cache",
+    "invalidate_stream_cache",
+    "resolve_stream_info",
+    "_has_unwanted_version_marker",
+    "_score_entry",
+]
 
 # Selector estricto de solo audio cuando falta FFmpeg para remuxear contenedores con vídeo (p. ej. itag 18).
 _AUDIO_ONLY_STREAM_FORMAT_SELECTOR: str = (

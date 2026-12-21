@@ -338,20 +338,20 @@ class YouTubeClient:
         raw   = pl.get("tracks", [])
         total = len(raw)
         tracks = []
-        for i, t in enumerate(raw, 1):
-            thumbs = t.get("thumbnails", [])
-            vid = t.get("videoId") or ""
-            dur_str = t.get("duration") or "0:00"
-            dur_s = int(t.get("duration_seconds") or 0) or (duration_to_seconds(dur_str) or 0)
+        for i, tr in enumerate(raw, 1):
+            thumbs = tr.get("thumbnails", [])
+            vid = tr.get("videoId") or ""
+            dur_str = tr.get("duration") or "0:00"
+            dur_s = int(tr.get("duration_seconds") or 0) or (duration_to_seconds(dur_str) or 0)
             tracks.append(Track(
-                id=vid, name=t["title"],
-                artist=", ".join(a["name"] for a in t.get("artists", [])),
-                album=(t.get("album") or {}).get("name", "Single"),
+                id=vid, name=tr["title"],
+                artist=", ".join(a["name"] for a in tr.get("artists", [])),
+                album=(tr.get("album") or {}).get("name", "Single"),
                 duration=dur_str,
                 img_url=thumbs[-1]["url"] if thumbs else "",
                 platform="YouTube Music",
                 duration_ms=dur_s * 1000 if dur_s > 0 else 0,
-                isrc=normalize_isrc(t.get("isrc")),
+                isrc=normalize_isrc(tr.get("isrc")),
                 source_url=f"https://music.youtube.com/watch?v={vid}" if vid else "",
                 genre="",  # §10 pendiente fuente externa para YTM
             ))
@@ -827,11 +827,10 @@ class YouTubeClient:
             if self._yt_add_succeeded(status):
                 return True, playlist_id
             message = self._yt_status_message(status)
-            self.auth_error = message
             return False, message
         except Exception as exc:  # pylint: disable=broad-exception-caught
-            self.auth_error = str(exc)
             if _is_ytm_unauthorized(exc):
+                self.auth_error = str(exc)
                 raise RuntimeError("Sesion YouTube Music expirada (401).") from exc
             raise
 
@@ -857,14 +856,12 @@ class YouTubeClient:
                 # toda la tanda (la API no añade nada si rechaza duplicados).
                 status = self._ytm.add_playlist_items(playlist_id, chunk, duplicates=True)
             except Exception as exc:  # pylint: disable=broad-exception-caught
-                self.auth_error = str(exc)
                 if _is_ytm_unauthorized(exc):
+                    self.auth_error = str(exc)
                     raise RuntimeError("Sesion YouTube Music expirada (401).") from exc
                 raise
             if self._yt_add_succeeded(status):
                 added += len(chunk)
-            else:
-                self.auth_error = self._yt_status_message(status)
         return added
 
     def _yt_create(self, title: str, ids: list[str], description: str = "", *,

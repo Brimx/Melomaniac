@@ -317,7 +317,7 @@ class TransferRunner:
             return match.track_id if track.transfer_status == "found" else None
 
         async def _transfer_one(track: Track) -> Optional[str] | object:
-            nonlocal completed_count, batch_pending
+            nonlocal completed_count
 
             if abort_event.is_set():
                 return _TRANSFER_ABORTED
@@ -822,14 +822,26 @@ class TransferRunner:
                     continue
                 raise RuntimeError("Comprueba el destino antes de repetir la operación anterior")
 
-            before = await service.read_playlist_ids(platform, playlist_id) if playlist_id else []
+            before_sets: list[set[str]] | None = None
             if playlist_id:
+                use_apple_sets = (
+                    platform == "Apple Music"
+                    and callable(getattr(type(service), "read_playlist_id_sets", None))
+                )
+                if use_apple_sets:
+                    before_sets = await service.read_playlist_id_sets(platform, playlist_id)
+                    before = [next(iter(sorted(s)), "") for s in before_sets]
+                    present = {alias for aliases in before_sets for alias in aliases}
+                else:
+                    before = await service.read_playlist_ids(platform, playlist_id)
+                    present = set(before)
                 # El destino puede cambiar entre la prelectura de UI y el bloqueo.
-                present = set(before)
                 tracks = [tr for tr in tracks if tr.id not in present]
                 ids = [tr.id for tr in tracks]
                 if not ids:
                     return True, playlist_id, 0, []
+            else:
+                before = []
             job = await asyncio.to_thread(journal.create, "mutation", {
                 "target": target, "remote": playlist_id, "request": digest(ids),
                 "expected": digest(before + ids),
@@ -838,14 +850,55 @@ class TransferRunner:
             await asyncio.to_thread(journal.update, job, "submitted")
             if playlist_id:
                 await service.add_tracks_to_playlist(platform, playlist_id, tracks)
-                observed = await service.read_playlist_ids(platform, playlist_id)
-                tail = observed[len(before):] if observed[:len(before)] == before else None
-                if platform == "Apple Music" and (tail is None or Counter(tail) != Counter(ids)):
-                    # Apple refleja POST /tracks con consistencia eventual (~1–2 s).
-                    await asyncio.sleep(1.5)
-                    observed = await service.read_playlist_ids(platform, playlist_id)
-                    tail = observed[len(before):] if observed[:len(before)] == before else None
-                if tail is None or Counter(tail) != Counter(ids):
+
+                def _matches_tail(obs_ids: list[str], obs_sets: list[set[str]] | None) -> bool:
+                    if obs_sets is not None and before_sets is not None:
+                        if len(obs_sets) != len(before_sets) + len(ids):
+                            return False
+                        # Aceptar inserción al final o al inicio usando cualquier alias Apple (i.xxx / catalogId).
+                        if all(b & o for b, o in zip(before_sets, obs_sets[:len(before_sets)])):
+                            tail_sets = obs_sets[len(before_sets):]
+                        elif all(b & o for b, o in zip(before_sets, obs_sets[len(ids):])):
+                            tail_sets = obs_sets[:len(ids)]
+                        else:
+                            return False
+                        remaining = list(tail_sets)
+                        for tid in ids:
+                            idx = next((i for i, aliases in enumerate(remaining) if tid in aliases), -1)
+                            if idx < 0:
+                                return False
+                            remaining.pop(idx)
+                        return True
+                    tail = obs_ids[len(before):] if obs_ids[:len(before)] == before else None
+                    if tail is not None and Counter(tail) == Counter(ids):
+                        return True
+                    # Algunas playlists (ordenadas por fecha reciente) insertan al principio.
+                    if obs_ids[len(ids):] == before:
+                        head = obs_ids[:len(ids)]
+                        if Counter(head) == Counter(ids):
+                            return True
+                    return False
+
+                async def _read_after() -> tuple[list[str], list[set[str]] | None]:
+                    if before_sets is not None:
+                        sets = await service.read_playlist_id_sets(platform, playlist_id)
+                        return [next(iter(sorted(s)), "") for s in sets], sets
+                    return await service.read_playlist_ids(platform, playlist_id), None
+
+                observed, observed_sets = await _read_after()
+                confirmed_ok = _matches_tail(observed, observed_sets)
+                if platform == "Apple Music" and not confirmed_ok:
+                    # Apple refleja POST /tracks con consistencia eventual (~1.5–3.5 s en listas grandes).
+                    for delay in (1.5, 2.0):
+                        await asyncio.sleep(delay)
+                        observed, observed_sets = await _read_after()
+                        if _matches_tail(observed, observed_sets):
+                            confirmed_ok = True
+                            break
+                        if len(observed) != len(before):
+                            # Ya cambió el tamaño sin coincidir; no repetir espera innecesaria.
+                            break
+                if not confirmed_ok:
                     await asyncio.to_thread(journal.update, job, "review")
                     raise RuntimeError("La playlist cambió o no confirmó todas las inserciones")
                 result = (True, playlist_id, len(ids), [])

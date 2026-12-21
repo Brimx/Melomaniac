@@ -13,7 +13,7 @@ import flet as ft
 
 from core.i18n import t
 from core.models import LoadState, Track, TransferState
-from ui.components.widgets import adapt_dialog_for_compact, app_dialog
+from ui.components.widgets import app_dialog
 from ui.mobile import (
     is_android,
     is_compact,
@@ -33,7 +33,6 @@ from ui.mobile.shell import (
 from ui.shell.catalog_panel import CatalogController
 from ui.shell.main_layout import LayoutController
 from ui.shell.nav_rail import FLOW_MODULE_IDX, HOME_MODULE_IDX, SEARCH_MODULE_IDX, SYNC_MODULE_IDX
-from ui.theme.tokens import MOBILE_TOUCH_TARGET
 
 
 def _fake_page(width: float = 390, height: float = 844, platform: str = "linux") -> MagicMock:
@@ -1006,6 +1005,48 @@ class TestBlock4PolishB10B3C5I2(unittest.TestCase):
         self.assertTrue(sk._album.visible)
         sk.set_album_visible(False, update=False)
         self.assertFalse(sk._album.visible)
+
+        # 5) Offsets ASCII de SkeletonRow crecen de izquierda a derecha y FlowSkeletonCard anima celdas
+        from ui.components.skeletons import FlowSkeletonCard
+
+        offsets = [c.offset for c in sk._ascii_cells]
+        self.assertEqual(offsets, sorted(offsets))
+        self.assertEqual(sk._chk_cell.offset, 0)
+        self.assertGreater(sk._status_cell.offset, sk._primary_cell.offset)
+        self.assertEqual(sk._primary_cell.text.overflow, ft.TextOverflow.CLIP)
+        self.assertEqual(sk._primary_cell.text.max_lines, 1)
+
+        flow_sk_desk = FlowSkeletonCard(compact=False, reduced_motion=False)
+        flow_sk_mob = FlowSkeletonCard(compact=True, reduced_motion=False)
+        self.assertIsInstance(flow_sk_desk.content.controls[0].content, ft.Row)
+        self.assertIsInstance(flow_sk_mob.content.controls[0].content, ft.Column)
+        flow_sk_desk.render_ascii_frame(6)
+        self.assertTrue(any(c.span_band.text for c in flow_sk_desk._ascii_cells))
+        flow_sk_desk.render_ascii_frame(0, static=True)
+        self.assertFalse(any(c.span_band.text for c in flow_sk_desk._ascii_cells))
+
+        # 6) PlaylistDetailView asigna _skeletons a un solo padre (_list_view, no _skeleton_list)
+        self.assertEqual(detail._skeleton_list.controls, [])
+        self.assertTrue(all(sk in detail._list_view.controls for sk in detail._skeletons))
+
+    def test_start_skeleton_pulse_tasks_restarts_after_done_task(self) -> None:
+        import asyncio
+        from ui.components.skeletons import SkeletonRow, start_skeleton_pulse_tasks, stop_skeleton_pulse_tasks
+
+        async def _run() -> None:
+            done_task = asyncio.create_task(asyncio.sleep(0))
+            await done_task
+            self.assertTrue(done_task.done())
+            tasks: list[asyncio.Task] = [done_task]
+            sk = SkeletonRow(0, reduced_motion=False)
+            start_skeleton_pulse_tasks([sk], tasks)
+            self.assertEqual(len(tasks), 1)
+            self.assertIsNot(tasks[0], done_task)
+            self.assertFalse(tasks[0].done())
+            stop_skeleton_pulse_tasks([sk], tasks)
+            self.assertEqual(tasks, [])
+
+        asyncio.run(_run())
 
 
 if __name__ == "__main__":

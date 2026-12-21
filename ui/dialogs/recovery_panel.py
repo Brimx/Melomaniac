@@ -432,7 +432,7 @@ class AlternativeSearchPanel(ft.Column):
             ], spacing=SPACE_1, tight=True),
             padding=ft.Padding.symmetric(horizontal=8, vertical=6),
             bgcolor=BG_PANEL,
-            border=ft.Border.only(bottom=ft.BorderSide(0.5, BORDER_ROW)),
+            border=ft.Border.only(bottom=ft.BorderSide(1, BORDER_ROW)),
         )
 
     def _set_actions_disabled(self, disabled: bool) -> None:

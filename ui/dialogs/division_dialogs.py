@@ -74,7 +74,6 @@ class DivisionController:
         except Exception as exc:
             # fallback legacy mínimo — incluye Mantener orden para agrupar
             try:
-                from engine.organizer import group_tracks_stable
                 _dd = organize_dropdown(
                     [
                         ("artist", t("dialogs.organize.sort_artist")),
@@ -339,7 +338,7 @@ class DivisionController:
             ft.Container(
                 content=ft.Column([
                     search_field,
-                    ft.Divider(height=1, color=BORDER_MUTED, thickness=0.5),
+                    ft.Divider(height=1, color=BORDER_MUTED, thickness=1),
                     ft.Container(content=list_view, min_height=180, max_height=260),
                 ], tight=True, spacing=SPACE_2),
                 min_width=300,
@@ -425,14 +424,14 @@ class DivisionController:
                     left_lv.controls.append(chk)
             else:
                 matches = []
-                for t in src_tracks:
-                    label = f"{t.name[:24]} — {t.artist[:16]}"
+                for track in src_tracks:
+                    label = f"{track.name[:24]} — {track.artist[:16]}"
                     if not ql or ql in label.lower():
-                        matches.append((t, label))
+                        matches.append((track, label))
                 shown = matches[:DIALOG_OPTION_LIMIT]
                 left_limit.value = limit_label(len(shown), len(matches))
-                for t, label in shown:
-                    chk = ft.Checkbox(label=label, value=t.id in left_sel, fill_color={ft.ControlState.SELECTED: ACCENT}, check_color=TEXT_PRIMARY, label_style=ft.TextStyle(size=FS_META, color=TEXT_PRIMARY if t.id in left_sel else TEXT_MUTED), border_side=ft.BorderSide(1.0, ACCENT if t.id in left_sel else DECOR_LINE), data=t.id, on_change=lambda e, _tid=t.id: (left_sel.add(_tid) if e.control.value else left_sel.discard(_tid)))
+                for track, label in shown:
+                    chk = ft.Checkbox(label=label, value=track.id in left_sel, fill_color={ft.ControlState.SELECTED: ACCENT}, check_color=TEXT_PRIMARY, label_style=ft.TextStyle(size=FS_META, color=TEXT_PRIMARY if track.id in left_sel else TEXT_MUTED), border_side=ft.BorderSide(1.0, ACCENT if track.id in left_sel else DECOR_LINE), data=track.id, on_change=lambda e, _tid=track.id: (left_sel.add(_tid) if e.control.value else left_sel.discard(_tid)))
                     left_lv.controls.append(chk)
             try: left_lv.update(); left_limit.update()
             except: pass
@@ -467,14 +466,14 @@ class DivisionController:
                     right_lv.controls.append(chk)
             else:
                 matches = []
-                for t in div_tracks:
-                    label = f"{t.name[:24]} — {t.artist[:16]}"
+                for track in div_tracks:
+                    label = f"{track.name[:24]} — {track.artist[:16]}"
                     if not ql or ql in label.lower():
-                        matches.append((t, label))
+                        matches.append((track, label))
                 shown = matches[:DIALOG_OPTION_LIMIT]
                 right_limit.value = limit_label(len(shown), len(matches))
-                for t, label in shown:
-                    chk = ft.Checkbox(label=label, value=t.id in right_sel, fill_color={ft.ControlState.SELECTED: ACCENT}, check_color=TEXT_PRIMARY, label_style=ft.TextStyle(size=FS_META, color=TEXT_PRIMARY if t.id in right_sel else TEXT_MUTED), border_side=ft.BorderSide(1.0, ACCENT if t.id in right_sel else DECOR_LINE), data=t.id, on_change=lambda e, _tid=t.id: (right_sel.add(_tid) if e.control.value else right_sel.discard(_tid)))
+                for track, label in shown:
+                    chk = ft.Checkbox(label=label, value=track.id in right_sel, fill_color={ft.ControlState.SELECTED: ACCENT}, check_color=TEXT_PRIMARY, label_style=ft.TextStyle(size=FS_META, color=TEXT_PRIMARY if track.id in right_sel else TEXT_MUTED), border_side=ft.BorderSide(1.0, ACCENT if track.id in right_sel else DECOR_LINE), data=track.id, on_change=lambda e, _tid=track.id: (right_sel.add(_tid) if e.control.value else right_sel.discard(_tid)))
                     right_lv.controls.append(chk)
             try: right_lv.update(); right_limit.update()
             except: pass

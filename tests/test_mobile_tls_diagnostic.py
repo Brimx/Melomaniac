@@ -1,4 +1,3 @@
-import asyncio
 import os
 from pathlib import Path
 import subprocess
@@ -6,7 +5,7 @@ import sys
 import tempfile
 import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 from core import platform as core_platform
 from services.mobile.auth_webview import (

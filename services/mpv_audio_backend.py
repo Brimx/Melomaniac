@@ -10,6 +10,8 @@ Activación opt-in mediante ``MELOMANIAC_AUDIO_BACKEND=mpv``.
 from __future__ import annotations
 
 import asyncio
+import importlib
+import locale
 import logging
 import os
 import sys
@@ -61,7 +63,7 @@ def mpv_available() -> bool:
     """Devuelve ``True`` si ``python-mpv`` y ``libmpv`` se pueden cargar."""
     _register_mpv_dll_dirs()
     try:
-        import mpv  # noqa: F401
+        importlib.import_module("mpv")
         return True
     except Exception:
         return False
@@ -125,6 +127,11 @@ class MpvAudioBackend:
         self._applied_pitch: bool | None = None
         self._applied_channels: str | None = None
         self._applied_device: str | None = None
+        try:
+            if locale.setlocale(locale.LC_NUMERIC, None) != "C":
+                locale.setlocale(locale.LC_NUMERIC, "C")
+        except locale.Error:
+            pass
         self._mpv = mpv.MPV(
             video=False,
             ytdl=False,

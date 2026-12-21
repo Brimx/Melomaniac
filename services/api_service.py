@@ -56,7 +56,7 @@ from functools import partial
 import json
 import os
 from threading import Lock
-from typing import Callable, Optional
+from typing import Any, Callable, Optional
 
 import httpx
 
@@ -721,6 +721,16 @@ class MusicApiService:
                 return await asyncio.to_thread(client.playlist_ids, normalize_playlist_id(platform, playlist_id))
         _, tracks = await self.fetch_playlist(platform, playlist_id, use_cache=False)
         return [track.id for track in tracks]
+
+    async def read_playlist_id_sets(self, platform: str, playlist_id: str) -> list[set[str]]:
+        """Lectura de alias completos (biblioteca + catálogo) para verificar inserciones Apple."""
+        if platform == "Apple Music":
+            client = await asyncio.to_thread(self._require_client, platform)
+            self._cb[platform].check_or_raise()
+            async with GLOBAL_API_SEMAPHORE:
+                return await asyncio.to_thread(client.playlist_id_sets, normalize_playlist_id(platform, playlist_id))
+        ids = await self.read_playlist_ids(platform, playlist_id)
+        return [{tid} for tid in ids]
 
     def sync_session(self, platform: str):
         client = self._require_client(platform)

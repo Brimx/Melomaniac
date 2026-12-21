@@ -25,7 +25,7 @@ import flet as ft
 
 from core.i18n import t
 from ui.theme.tokens import (
-    BG_PANEL, BG_INPUT, BORDER_LIGHT,
+    BG_INPUT,
     ACCENT, DECOR_LINE, FS_META, SPACE_2, TEXT_PRIMARY, TEXT_MUTED,
 )
 from ui.theme.icons import PIcons

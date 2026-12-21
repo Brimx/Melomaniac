@@ -152,7 +152,7 @@ def _step_prefs(view: "OnboardingView") -> list[ft.Control]:
 
     nick_field = app_text_field(
         value=settings_store.get_profile_nick(),
-        hint_text="Tu apodo o nick (opcional)",
+        hint_text=t("setup.onboarding.prefs.nick_hint"),
         expand=True,
         on_submit=lambda e: settings_store.set_profile_nick(str(e.control.value or "")),
         on_blur=lambda e: settings_store.set_profile_nick(str(e.control.value or "")),
@@ -161,7 +161,7 @@ def _step_prefs(view: "OnboardingView") -> list[ft.Control]:
         controls=[
             app_icon(PIcons.USER, size=18, color=TEXT_MUTED),
             nick_field,
-            _ghost_btn("Foto", PIcons.IMAGE, view.pick_avatar, width=96, height=36),
+            _ghost_btn(t("flow.profile.photo_btn"), PIcons.IMAGE, view.pick_avatar, width=96, height=36),
         ],
         spacing=SPACE_2,
         vertical_alignment=ft.CrossAxisAlignment.CENTER,

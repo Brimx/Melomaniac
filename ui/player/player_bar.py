@@ -19,7 +19,7 @@ import time
 from collections import deque
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import Callable
+from typing import Any, Callable
 
 import flet as ft
 import flet_audio as fta
@@ -30,7 +30,6 @@ from core.playback import (
     PlayableTrack,
     PlayQueue,
     RepeatMode,
-    build_pending_stream_track,
     build_playable_track,
     build_stream_playable_track,
     build_playable_for_track,
@@ -43,35 +42,25 @@ from services.radio import get_radio_candidates
 from services.mpris_service import MPRISService
 from services import settings_store
 from ui.theme.fonts import (
-    FONT_HEADLINE_BOLD, FONT_TEXT, FONT_PHOSPHOR, FONT_PHOSPHOR_FILL,
-    font_family_for, mono_family
+    FONT_HEADLINE_BOLD, FONT_TEXT, FONT_PHOSPHOR_FILL,
+    font_family_for,
 )
-from ui.theme.icons import PIcons, app_icon, app_icon_button, set_icon_button_state
+from ui.theme.icons import PIcons, set_icon_button_state
 from ui.theme.tokens import (
     ACCENT,
-    BG_HOVER,
     BG_PANEL,
     BG_SURFACE,
-    BORDER_MUTED,
-    CHIP_BG,
-    OVERLAY_08,
     PLAYER_BAR_H,
     PLAYER_PROGRESS_ANIM_MS,
-    PLAYER_PROGRESS_H,
     PLAYER_THUMB_SIZE,
     PLAYER_TITLE_MARQUEE_HOLD_MS,
     PLAYER_TITLE_MARQUEE_PARK_MS,
     PLAYER_TITLE_MARQUEE_SLIDE_MS,
     RADIUS_NONE,
-    SPACE_2,
-    SPACE_4,
     TEXT_MUTED,
-    TEXT_PRIMARY,
-    MOTION_HOVER_MS,
 )
-from ui.components.song_row import _thumb_content_for
+from ui.components.song_row import update_thumb_content
 from ui.components.widgets import (
-    app_text,
     fmt_ms as _fmt_ms,
     notify,
     safe_update,
@@ -152,7 +141,11 @@ class PlayerBar(ft.Container):
         super().__init__(
             height=PLAYER_BAR_H,
             bgcolor=BG_PANEL,
-            border=ft.Border.only(top=ft.BorderSide(1, BORDER_MUTED)),
+            gradient=ft.LinearGradient(
+                begin=ft.Alignment.TOP_CENTER,
+                end=ft.Alignment.BOTTOM_CENTER,
+                colors=[BG_SURFACE, BG_PANEL],
+            ),
             border_radius=RADIUS_NONE,
             padding=0,
         )
@@ -3231,8 +3224,8 @@ class PlayerBar(ft.Container):
             img_url = tr.img_url or ""
             if img_url != self._last_thumb_url:
                 self._last_thumb_url = img_url
-                self._thumb_box.content = _thumb_content_for(
-                    img_url, box=PLAYER_THUMB_SIZE, icon_size=18
+                update_thumb_content(
+                    self._thumb_box, img_url, box=PLAYER_THUMB_SIZE, icon_size=18
                 )
             if img_url != self._ambient_loaded_url or playing != self._ambient_playing:
                 self._refresh_bar_ambient(img_url, has_track=True, playing=playing)
@@ -3263,8 +3256,8 @@ class PlayerBar(ft.Container):
                 self._title_marquee_task = None
             if self._last_thumb_url != "":
                 self._last_thumb_url = ""
-                self._thumb_box.content = _thumb_content_for(
-                    "", box=PLAYER_THUMB_SIZE, icon_size=18
+                update_thumb_content(
+                    self._thumb_box, "", box=PLAYER_THUMB_SIZE, icon_size=18
                 )
             if self._ambient_loaded_url is not None or self._ambient_playing is not False:
                 self._refresh_bar_ambient("", has_track=False, playing=False)

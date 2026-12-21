@@ -100,7 +100,7 @@ def _stub_missing_spotapi_optionals() -> None:
 
 _SPOTIFY_IMPORT_ERROR: str = ""
 try:
-    from spotapi import AlbumError, Artist, ArtistError, Config, Login, PrivatePlaylist, PublicAlbum, PublicPlaylist, Song
+    from spotapi import Artist, BaseClientError, Config, Login, LoginError, PrivatePlaylist, PublicAlbum, PublicPlaylist, Song
     from spotapi.utils.logger import NoopLogger
     HAS_SPOTIFY = True
 except ImportError as _exc:
@@ -112,7 +112,7 @@ except ImportError as _exc:
     if _should_stub:
         _stub_missing_spotapi_optionals()
         try:
-            from spotapi import AlbumError, Artist, ArtistError, Config, Login, PrivatePlaylist, PublicAlbum, PublicPlaylist, Song
+            from spotapi import Artist, BaseClientError, Config, Login, LoginError, PrivatePlaylist, PublicAlbum, PublicPlaylist, Song
             from spotapi.utils.logger import NoopLogger
             HAS_SPOTIFY = True
         except ImportError as _exc2:
@@ -244,6 +244,39 @@ def _format_spotify_exc(exc: Exception) -> str:
     return f"{base} ({detail})" if detail and detail not in base else base
 
 
+_SPOTIFY_AUTH_TOKENS = (
+    "401",
+    "403",
+    "unauthorized",
+    "forbidden",
+    "expired",
+    "login",
+    "revoked",
+    "invalid_grant",
+    "session auth tokens",
+    "could not get session",
+    "client token",
+    "accesstoken",
+    "sp_dc",
+    "unauthenticated",
+)
+
+
+def _is_spotify_auth_exc(exc: BaseException) -> bool:
+    """Detecta rechazos de sesión/token/hash de Spotify y SpotAPI."""
+    if isinstance(exc, SessionRejectedError):
+        return True
+    if HAS_SPOTIFY and isinstance(exc, LoginError):
+        return True
+    if type(exc).__name__ == "LoginError":
+        return True
+    msg_low = f"{exc} {getattr(exc, 'error', '') or ''}".lower()
+    if (HAS_SPOTIFY and isinstance(exc, BaseClientError)) or type(exc).__name__ == "BaseClientError":
+        if any(tok in msg_low for tok in ("auth", "session", "token", "hash")):
+            return True
+    return any(tok in msg_low for tok in _SPOTIFY_AUTH_TOKENS)
+
+
 class SpotifyClient:
     """Cliente de Spotify encapsulado tras ``MusicApiService``."""
 
@@ -340,7 +373,7 @@ class SpotifyClient:
                 return True
             except Exception as exc:  # pylint: disable=broad-exception-caught
                 formatted = _format_spotify_exc(exc)
-                last_err = RejectedCredentialsMessage(formatted) if isinstance(exc, SessionRejectedError) else formatted
+                last_err = RejectedCredentialsMessage(formatted) if _is_spotify_auth_exc(exc) else formatted
                 print(f"[Spotify] init failed ({source}): {formatted}")
                 self._sp_login = None
                 self.library_session = object()
@@ -881,9 +914,10 @@ class SpotifyClient:
         except RateLimitError:
             raise
         except Exception as exc:  # pylint: disable=broad-exception-caught
-            self.auth_error = str(exc)
             if self._sp_is_rate_limited(exc):
                 raise RateLimitError("Spotify", 60) from exc
+            if _is_spotify_auth_exc(exc):
+                self.auth_error = RejectedCredentialsMessage(_format_spotify_exc(exc))
             raise
 
     def _sp_fetch_album_sync(self, album_id: str) -> tuple[PlaylistMeta, list[Track]]:
@@ -934,9 +968,10 @@ class SpotifyClient:
         except RateLimitError:
             raise
         except Exception as exc:  # pylint: disable=broad-exception-caught
-            self.auth_error = str(exc)
             if self._sp_is_rate_limited(exc):
                 raise RateLimitError("Spotify", 60) from exc
+            if _is_spotify_auth_exc(exc):
+                self.auth_error = RejectedCredentialsMessage(_format_spotify_exc(exc))
             raise
 
     def _sp_fetch_artist_sync(self, artist_id: str) -> dict:
@@ -1024,9 +1059,10 @@ class SpotifyClient:
         except RateLimitError:
             raise
         except Exception as exc:  # pylint: disable=broad-exception-caught
-            self.auth_error = str(exc)
             if self._sp_is_rate_limited(exc):
                 raise RateLimitError("Spotify", 60) from exc
+            if _is_spotify_auth_exc(exc):
+                self.auth_error = RejectedCredentialsMessage(_format_spotify_exc(exc))
             raise
 
     @staticmethod
@@ -1120,9 +1156,10 @@ class SpotifyClient:
                 except RateLimitError:
                     raise
                 except Exception as exc:  # pylint: disable=broad-exception-caught
-                    self.auth_error = str(exc)
                     if self._sp_is_rate_limited(exc):
                         raise RateLimitError("Spotify", 60) from exc
+                    if _is_spotify_auth_exc(exc):
+                        self.auth_error = RejectedCredentialsMessage(_format_spotify_exc(exc))
                     raise
             if not items:
                 continue
@@ -1196,9 +1233,10 @@ class SpotifyClient:
         except RateLimitError:
             raise
         except Exception as exc:  # pylint: disable=broad-exception-caught
-            self.auth_error = str(exc)
             if self._sp_is_rate_limited(exc):
                 raise RateLimitError("Spotify", 60) from exc
+            if _is_spotify_auth_exc(exc):
+                self.auth_error = RejectedCredentialsMessage(_format_spotify_exc(exc))
             raise
 
     def _sp_create(self, title: str, ids: list[str], description: str = "", *,
@@ -1223,9 +1261,10 @@ class SpotifyClient:
             if not pl_id:
                 return False, "Spotify no devolvió un ID de playlist válido", 0, []
         except Exception as exc:  # pylint: disable=broad-exception-caught
-            self.auth_error = str(exc)
             if self._sp_is_rate_limited(exc):
                 raise RateLimitError("Spotify", 60) from exc
+            if _is_spotify_auth_exc(exc):
+                self.auth_error = RejectedCredentialsMessage(_format_spotify_exc(exc))
             raise
         try:
             if on_created:

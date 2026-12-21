@@ -103,6 +103,7 @@ PAPER_CANTO_PX    = 2  # Filete interior inferior (grosor de la hoja)
 FOCUS_RING_WIDTH  = 2  # Grosor del anillo de foco (2 px)
 FOCUS_RING_OFFSET = 2  # Aire exterior alrededor del elemento enfocado (2 px)
 SELECTION_BAR_W   = 2  # Marca lateral izquierda de selección en filas
+ROW_DIVIDER_W     = 1.5  # Divisor inferior de fila (evita aliasing subpíxel en scroll Skia)
 
 # Movimiento — duración por propósito (una sola fuente)
 # Curva por propósito: hover/press usa EASE_OUT; el resto EASE_IN_OUT.

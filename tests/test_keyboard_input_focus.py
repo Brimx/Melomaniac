@@ -1,8 +1,6 @@
 import types
 import unittest
 
-import flet as ft
-
 from ui.components.widgets import app_text_field
 from ui.shell.keymap import is_editable_control
 

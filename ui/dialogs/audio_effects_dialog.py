@@ -28,7 +28,6 @@ from core.i18n import t
 from services import settings_store
 from ui.components.widgets import (
     popover_shadow,
-    _ghost_btn,
     app_switch,
     app_text,
     organize_dropdown,

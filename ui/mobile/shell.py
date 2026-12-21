@@ -18,7 +18,7 @@ from typing import Any, Callable
 import flet as ft
 
 from core.i18n import t
-from ui.components.widgets import app_text, close_dialog, safe_update
+from ui.components.widgets import app_text, close_dialog, fade_hairline, safe_update
 from ui.mobile.mini_player import MobileMiniPlayer
 from ui.shell.nav_rail import (
     ACTIVITY_MODULE_IDX, FLOW_MODULE_IDX, HOME_MODULE_IDX, LISTENING_MODULE_IDX,
@@ -31,21 +31,16 @@ from ui.theme.icons import PIcons, app_icon, app_icon_button
 from ui.theme.tokens import (
     ACCENT,
     ACCENT_HALO,
-    BG_HOVER,
-    BG_LIST,
     BG_PANEL,
     BORDER_CONTROL,
-    BORDER_MUTED,
     FS_BODY,
     FS_META,
     MOBILE_HEADER_H,
     MOBILE_NAV_BAR_H,
     MOBILE_TOUCH_TARGET,
-    MOTION_ENTER_MS,
     MOTION_HOVER_MS,
     RADIUS_SHARP,
     SPACE_0,
-    SPACE_1,
     SPACE_2,
     SPACE_3,
     TEXT_MUTED,
@@ -264,14 +259,22 @@ class MobileNavBar(ft.Container):
             self._icons.append(ico)
             self.destinations.append(item)
 
+        nav_hairline = fade_hairline(center_color=BORDER_CONTROL, halo_color=ACCENT_HALO)
         super().__init__(
             height=MOBILE_NAV_BAR_H,
             bgcolor=BG_PANEL,
-            border=ft.Border.only(top=ft.BorderSide(1, BORDER_MUTED)),
-            content=ft.Row(
-                controls=self.destinations,
+            content=ft.Column(
+                controls=[
+                    nav_hairline,
+                    ft.Row(
+                        controls=self.destinations,
+                        spacing=SPACE_0,
+                        vertical_alignment=ft.CrossAxisAlignment.STRETCH,
+                        expand=True,
+                    ),
+                ],
                 spacing=SPACE_0,
-                vertical_alignment=ft.CrossAxisAlignment.STRETCH,
+                expand=True,
             ),
         )
 
@@ -305,10 +308,12 @@ class MobileShell(ft.SafeArea):
         player_bar: Any,
         *,
         on_select_module: Callable[[int], None],
+        on_open_profile: Callable[[], None] | None = None,
     ) -> None:
         self._ui = ui
         self._page_ref = ui.page
         self._on_select_module = on_select_module
+        self._on_open_profile = on_open_profile
         self._prev_non_config_module: int = HOME_MODULE_IDX
 
         self._route = [getattr(ui, "_current_module", HOME_MODULE_IDX)]
@@ -340,7 +345,7 @@ class MobileShell(ft.SafeArea):
             alignment=ft.Alignment.CENTER,
             ink=True,
             tooltip=t("nav.local_profile"),
-            on_click=self._on_config_tap,
+            on_click=self._on_profile_tap,
         )
         self.refresh_profile_avatar()
 
@@ -377,23 +382,33 @@ class MobileShell(ft.SafeArea):
             width=MOBILE_TOUCH_TARGET, height=MOBILE_TOUCH_TARGET, icon_size=22,
             tooltip=t("nav.sections"),
         )
+        header_hairline = fade_hairline(center_color=BORDER_CONTROL, halo_color=ACCENT_HALO)
         self.header = ft.Container(
             height=MOBILE_HEADER_H,
             bgcolor=BG_PANEL,
-            border=ft.Border.only(bottom=ft.BorderSide(1, BORDER_MUTED)),
-            padding=ft.Padding.only(left=SPACE_3, right=SPACE_2),
-            content=ft.Row(
+            content=ft.Column(
                 controls=[
-                    logo_ctrl,
-                    self._back_btn,
-                    self._header_title,
-                    self._download_btn,
-                    self._avatar_slot,
-                    self._more_btn,
-                    self._config_btn,
+                    ft.Container(
+                        expand=True,
+                        padding=ft.Padding.only(left=SPACE_3, right=SPACE_2),
+                        content=ft.Row(
+                            controls=[
+                                logo_ctrl,
+                                self._back_btn,
+                                self._header_title,
+                                self._download_btn,
+                                self._avatar_slot,
+                                self._more_btn,
+                                self._config_btn,
+                            ],
+                            spacing=SPACE_0,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        ),
+                    ),
+                    header_hairline,
                 ],
                 spacing=SPACE_0,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                expand=True,
             ),
         )
 
@@ -405,7 +420,7 @@ class MobileShell(ft.SafeArea):
         )
 
         body = ft.Container(
-            bgcolor=BG_LIST,
+            bgcolor=None,
             expand=True,
             content=ft.Column(
                 controls=[
@@ -507,6 +522,16 @@ class MobileShell(ft.SafeArea):
         panel = getattr(self._ui, "_panel_config", None)
         if panel is not None and hasattr(panel, "select_section"):
             panel.select_section("acerca")
+
+    def _on_profile_tap(self, _e=None) -> None:
+        if self._on_open_profile is not None:
+            self._on_open_profile()
+            return
+        open_fn = getattr(self._ui, "_open_profile_dialog", None)
+        if callable(open_fn):
+            open_fn()
+            return
+        self._on_config_tap()
 
     def _on_config_tap(self, _e=None) -> None:
         cur = getattr(self._ui, "_current_module", HOME_MODULE_IDX)

@@ -18,7 +18,6 @@ from services import settings_store
 from ui.components.widgets import apply_region_focus, safe_update
 from ui.theme.fonts import (
     FONT_HEADLINE,
-    FONT_HEADLINE_BOLD,
     FONT_HEADLINE_MEDIUM,
     brand_family,
     mono_family,
@@ -27,9 +26,7 @@ from ui.theme.icons import FONT_PHOSPHOR, FONT_PHOSPHOR_FILL, PIcons, app_icon, 
 from ui.theme.tokens import (
     ACCENT,
     ACCENT_HALO,
-    BG_DEEP,
     BG_HOVER,
-    BORDER_LIGHT,
     BORDER_MUTED,
     DECOR_LINE,
     FOCUS_RING_WIDTH,
@@ -95,7 +92,7 @@ MODULES = {
 def _seigaiha_image() -> ft.DecorationImage | None:
     from ui.components.widgets import seigaiha_decoration
 
-    return seigaiha_decoration(opacity=0.14)
+    return seigaiha_decoration(opacity=settings_store.get_bg_texture_opacity())
 
 
 @lru_cache(maxsize=2)
@@ -115,12 +112,59 @@ def _brand_logo_bytes() -> bytes:
 
 
 def apply_bg_texture(layer: ft.Container | None) -> None:
-    """Aplica o quita la textura Seigaiha de fondo global con opacidad baja."""
+    """Aplica atmósfera difusa amplia (Tier A) y textura Seigaiha global."""
     if layer is None:
         return
     enabled = settings_store.get_bg_texture() == "sei"
+    light = is_light_theme()
+    # Base atmosférica amplia y suave (sin foco puntual, 0 saveLayer, 0 CPU/frame).
+    base_wash = ft.Container(
+        expand=True,
+        gradient=ft.LinearGradient(
+            begin=ft.Alignment.TOP_LEFT,
+            end=ft.Alignment.BOTTOM_RIGHT,
+            colors=[
+                ft.Colors.with_opacity(0.0 if light else 0.32, BG_HOVER),
+                ft.Colors.with_opacity(0.0 if light else 0.16, SIDEBAR_BG),
+                ft.Colors.TRANSPARENT,
+            ],
+            stops=[0.0, 0.52, 1.0],
+        ),
+    )
+    top_glow = ft.Container(
+        expand=True,
+        gradient=ft.RadialGradient(
+            center=ft.Alignment(0.75, -0.65),
+            radius=2.15,
+            colors=[
+                ft.Colors.with_opacity(0.04 if light else 0.085, ACCENT),
+                ft.Colors.with_opacity(0.02 if light else 0.045, ACCENT_HALO),
+                ft.Colors.with_opacity(0.008 if light else 0.015, ACCENT_HALO),
+                ft.Colors.TRANSPARENT,
+            ],
+            stops=[0.0, 0.35, 0.7, 1.0],
+        ),
+    )
+    bottom_glow = ft.Container(
+        expand=True,
+        gradient=ft.RadialGradient(
+            center=ft.Alignment(-0.75, 0.85),
+            radius=1.95,
+            colors=[
+                ft.Colors.with_opacity(0.03 if light else 0.06, ACCENT_HALO),
+                ft.Colors.with_opacity(0.01 if light else 0.02, ACCENT_HALO),
+                ft.Colors.TRANSPARENT,
+            ],
+            stops=[0.0, 0.5, 1.0],
+        ),
+    )
+    layer.content = ft.Stack(
+        controls=[base_wash, top_glow, bottom_glow],
+        expand=True,
+        fit=ft.StackFit.EXPAND,
+    )
     layer.image = _seigaiha_image() if enabled else None
-    layer.visible = enabled
+    layer.visible = True
 
 
 def apply_rail_texture(header: ft.Container) -> None:
@@ -675,17 +719,14 @@ def build_nav_rail(ui) -> None:
     )
     ui._rail_label_boxes.append(profile_label_box)
     def _open_profile(_e) -> None:
-        ui._select_module(3)
-        panel = getattr(ui, "_panel_config", None)
-        if panel is not None and hasattr(panel, "select_section"):
-            panel.select_section("apariencia")
+        ui._open_profile_dialog()
 
     profile_item = ft.Container(
         height=38,
         padding=ft.Padding.symmetric(horizontal=SPACE_2),
         border_radius=RADIUS_SHARP,
         ink=True,
-        tooltip="Perfil local",
+        tooltip=t("flow.profile.identity_title"),
         on_click=_open_profile,
         content=ft.Row(
             controls=[profile_avatar_box, profile_label_box],
@@ -697,7 +738,7 @@ def build_nav_rail(ui) -> None:
     def _refresh_rail_profile(*, update: bool = False) -> None:
         avatar = settings_store.get_profile_avatar()
         nick = settings_store.get_profile_nick()
-        profile_nick_txt.value = nick or "Perfil"
+        profile_nick_txt.value = nick or t("nav.profile_fallback")
         if avatar:
             profile_avatar_box.content = ft.Image(src=avatar, width=28, height=28, fit=ft.BoxFit.COVER)
             profile_item.visible = True

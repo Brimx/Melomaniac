@@ -262,16 +262,28 @@ async def add_tracks_to_existing_destination(
         host._snack(t("dialogs.transfer_helpers.select_valid_playlist"), error=True)
         return 0
     init_map = {
-        "YouTube Music": "init_youtube",
-        "Apple Music": "init_apple",
-        "Spotify": "init_spotify",
+        "YouTube Music": ("init_youtube", "youtube_auth_error"),
+        "Apple Music": ("init_apple", "apple_auth_error"),
+        "Spotify": ("init_spotify", "spotify_auth_error"),
     }
-    init_name = init_map.get(dest)
-    if init_name and callable(getattr(service, init_name, None)):
-        ok_auth = await getattr(service, init_name)()
-        if not ok_auth:
-            host._snack(t("dialogs.transfer_helpers.auth_failed", dest=dest), error=True)
-            return 0
+    init_pair = init_map.get(dest)
+    if init_pair:
+        init_name, err_attr = init_pair
+        has_sess_fn = getattr(type(service), "has_library_session", None)
+        already_ready = bool(
+            callable(has_sess_fn)
+            and has_sess_fn(service, dest) is True
+            and not getattr(service, err_attr, "")
+        )
+        if not already_ready and callable(getattr(service, init_name, None)):
+            try:
+                ok_auth = await getattr(service, init_name)()
+            except Exception as exc:  # pylint: disable=broad-exception-caught
+                host._snack(t("dialogs.transfer_helpers.add_error", error=exc), error=True)
+                return 0
+            if not ok_auth:
+                host._snack(t("dialogs.transfer_helpers.auth_failed", dest=dest), error=True)
+                return 0
 
     state = host.state
     if getattr(state, "transfer_state", TransferState.IDLE) == TransferState.RUNNING:
@@ -314,9 +326,12 @@ async def add_tracks_to_existing_destination(
 
         # Solo se anexan las que faltan: reinsertar las ya presentes hacía
         # fallar la verificación del diario y bloqueaba reintentos.
+        # Cuando hay diario activo, ``append_remote_tracks`` ya hace esta
+        # lectura dentro del bloqueo y filtra las presentes sin duplicar GETs.
         to_add = resolved
+        journaled = getattr(state, "job_journal", None) is not None
         reader = getattr(service, "read_playlist_ids", None)
-        if callable(reader):
+        if not journaled and callable(reader):
             try:
                 present = {str(i) for i in await reader(dest, playlist_id)}
             except Exception as exc:  # pylint: disable=broad-exception-caught
@@ -340,7 +355,6 @@ async def add_tracks_to_existing_destination(
         batch_fn = getattr(service, "add_tracks_to_playlist", None)
         if callable(batch_fn):
             try:
-                journaled = getattr(state, "job_journal", None) is not None
                 if journaled:
                     batch_fn = state.append_remote_tracks
                 added = int(await batch_fn(dest, playlist_id, to_add))
@@ -396,6 +410,10 @@ async def add_tracks_to_existing_destination(
             )
         )
         return added
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        state.log(f"[ERROR] add_tracks_to_existing_destination({dest}): {exc}")
+        host._snack(t("dialogs.transfer_helpers.add_error", error=exc), error=True)
+        return 0
     finally:
         state.transfer_state = TransferState.IDLE
         _notify_state()

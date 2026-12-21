@@ -31,7 +31,6 @@ except ImportError:  # pragma: no cover
 
 try:
     from mutagen.id3 import APIC, ID3, TIT2
-    from mutagen.mp3 import MP3
     HAS_MUTAGEN = True
 except ImportError:  # pragma: no cover
     HAS_MUTAGEN = False

@@ -963,14 +963,14 @@ class AppleClient:
             if exact_isrc in exact and exact[exact_isrc].track_id:
                 return exact[exact_isrc]
         terms: list[str] = []
-        for t in (
+        for term in (
             build_search_query(ct, ca),
             build_search_query(_normalize_title(orig_name), _normalize_title(orig_artist)),
             _normalize_title(orig_name),
         ):
-            t = t.strip()
-            if t and t not in terms:
-                terms.append(t)
+            term = term.strip()
+            if term and term not in terms:
+                terms.append(term)
 
         best: Optional[tuple] = None
         best_comb = -1
@@ -1152,30 +1152,70 @@ class AppleClient:
         except Exception:
             return False
 
+    def _apple_extract_id_entry(self, item: dict, *, canonical: bool):
+        if canonical:
+            params = (item.get("attributes") or {}).get("playParams") or {}
+            tid = params.get("catalogId") or params.get("id") or item.get("id")
+            if not tid:
+                raise ValueError("Pista de Apple sin identificador")
+            return str(tid)
+        return self._apple_identity_ids(item)
+
     def _am_playlist_track_ids(self, playlist_id: str, *, expected: int = 0,
                                canonical: bool = False) -> list:
-        """Lee los IDs reales de una playlist de biblioteca paginando por offset."""
+        """Lee los IDs reales de una playlist de biblioteca (en paralelo si > 100 pistas)."""
         url = f"{APPLE_API_BASE}/me/library/playlists/{playlist_id}/tracks"
-        found = []
-        offset = 0
-        while True:
+        try:
+            first_page = self._apple_track_page(url, 0)
+        except Exception as exc:
+            if self._is_empty_apple_playlist(playlist_id, exc):
+                return []
+            raise
+        if not first_page:
+            return []
+        found = [self._apple_extract_id_entry(item, canonical=canonical) for item in first_page]
+        if len(first_page) < APPLE_PAGE_SIZE:
+            return found
+
+        # Para playlists grandes (>100 pistas), consultar meta.total y paginar en paralelo.
+        total = int(expected or 0)
+        if total <= len(first_page):
             try:
-                page = self._apple_track_page(url, offset)
-            except Exception as exc:
-                if offset == 0 and self._is_empty_apple_playlist(playlist_id, exc):
-                    return []
+                meta_resp = self._am_request(
+                    "get",
+                    f"{APPLE_API_BASE}/me/library/playlists/{playlist_id}",
+                    params={"include": "tracks"},
+                    timeout=15,
+                )
+                if getattr(meta_resp, "status_code", 0) == 200:
+                    data = (meta_resp.json() or {}).get("data") or []
+                    if data:
+                        rel_tracks = (data[0].get("relationships") or {}).get("tracks") or {}
+                        meta_total = (rel_tracks.get("meta") or {}).get("total")
+                        if isinstance(meta_total, int) and meta_total > len(first_page):
+                            total = meta_total
+            except (RateLimitError, AppleAuthError):
                 raise
+            except Exception:
+                total = 0
+
+        if total > len(first_page):
+            offsets = list(range(len(first_page), total, APPLE_PAGE_SIZE))
+            with ThreadPoolExecutor(max_workers=APPLE_PAGE_WORKERS) as pool:
+                for page in pool.map(lambda off: self._apple_track_page(url, off), offsets):
+                    if not page:
+                        continue
+                    for item in page:
+                        found.append(self._apple_extract_id_entry(item, canonical=canonical))
+            return found
+
+        offset = APPLE_PAGE_SIZE
+        while True:
+            page = self._apple_track_page(url, offset)
             if not page:
                 break
             for item in page:
-                if canonical:
-                    params = (item.get("attributes") or {}).get("playParams") or {}
-                    tid = params.get("catalogId") or params.get("id") or item.get("id")
-                    if not tid:
-                        raise ValueError("Pista de Apple sin identificador")
-                    found.append(str(tid))
-                else:
-                    found.append(self._apple_identity_ids(item))
+                found.append(self._apple_extract_id_entry(item, canonical=canonical))
             if len(page) < APPLE_PAGE_SIZE:
                 break
             offset += APPLE_PAGE_SIZE
@@ -1185,6 +1225,9 @@ class AppleClient:
 
     def playlist_ids(self, playlist_id: str) -> list[str]:
         return self._am_playlist_track_ids(playlist_id, canonical=True)
+
+    def playlist_id_sets(self, playlist_id: str) -> list[set[str]]:
+        return self._am_playlist_track_ids(playlist_id, canonical=False)
 
     def _am_delete(self, pid: str) -> tuple[bool, str]:
         try:

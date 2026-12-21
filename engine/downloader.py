@@ -47,11 +47,9 @@ from contextlib import contextmanager
 import hashlib
 import json
 import os
-import re
 import shutil
 import tempfile
 import threading
-import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -63,22 +61,17 @@ from core.config import (
     AUDIO_BITRATES,
     DEFAULT_AUDIO_FORMAT,
     DOWNLOAD_MIN_BYTES,
-    YOUTUBE_PLAYER_CLIENT,
     YTDLP_FORMAT_SELECTOR,
     YTDLP_STREAM_PLAYER_CLIENTS,
 )
+from core.models import Track
 from engine.download_cookies import _apply_cookie_jar, _load_cookie_jar
 from engine.download_paths import (
-    PLAYLIST_MANIFEST_NAME,
-    _ILLEGAL_CHARS,
     _target_stem,
     ffmpeg_available,
-    open_in_file_manager,
-    playlist_folder_name,
     read_playlist_manifest,
     resolve_download_dir,
     resolve_ffmpeg_path,
-    resolve_playlist_dir,
     sanitize_filename,
     write_playlist_manifest,
 )
@@ -96,8 +89,10 @@ __all__ = [
     "DOWNLOAD_ERROR_NO_FFMPEG",
     "DOWNLOAD_SKIPPED",
     "ffmpeg_available",
+    "read_playlist_manifest",
     "resolve_download_dir",
     "sanitize_filename",
+    "write_playlist_manifest",
     "build_audio_opts",
     "search_video_id",
     "download_audio",

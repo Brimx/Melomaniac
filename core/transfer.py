@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Callable, Iterable, Optional
 
 from core.models import SearchResult, Track
-from engine.normalizer import normalize_playlist_id, playlist_url  # noqa: F401 - re-export compat
+from engine.normalizer import normalize_playlist_id
 from services.circuit_breaker import RateLimitError
 
 

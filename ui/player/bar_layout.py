@@ -30,7 +30,6 @@ from ui.theme.tokens import (
     BG_SURFACE,
     BORDER_LIGHT,
     BORDER_MUTED,
-    CHIP_BG,
     FS_META,
     MOTION_DISC_SPAN_MS,
     MOTION_DISC_SPIN_TURNS,
@@ -49,6 +48,7 @@ from ui.theme.tokens import (
     FADER_TRACK_H,
     RADIUS_NONE,
     RADIUS_PILL,
+    RADIUS_SHARP,
     SIDEBAR_BG,
     SPACE_0,
     SPACE_1,
@@ -1026,7 +1026,13 @@ def _build_transport_and_progress_section(bar, *, default_track_width: float = 2
         width=0,
         height=PLAYER_PROGRESS_H,
         bgcolor=ACCENT,
-        border_radius=RADIUS_NONE,
+        gradient=ft.LinearGradient(
+            begin=ft.Alignment.CENTER_LEFT,
+            end=ft.Alignment.CENTER_RIGHT,
+            colors=[ACCENT_DIM, ACCENT, ACCENT_HOVER],
+            stops=[0.0, 0.65, 1.0],
+        ),
+        border_radius=RADIUS_SHARP,
         animate=ft.Animation(PLAYER_PROGRESS_ANIM_MS, ft.AnimationCurve.EASE_IN_OUT),
     )
     bar._progress_track = ft.Container(
@@ -1125,48 +1131,57 @@ class NeoVolumeFader(ft.Container):
         on_change_end: Callable | None = None,
         describe: Callable[[float], str] | None = None,
         stops: list[float] | None = None,
+        track_height: float = _FADER_TRACK_H,
+        knob_width: float = _FADER_KNOB_W,
+        knob_height: float = _FADER_KNOB_H,
+        hit_height: float = _FADER_HIT_H,
     ) -> None:
         self._value = self._clamp(value)
         self._track_width = float(width) if width else 120.0
+        self._track_height = float(track_height)
+        self._knob_width = float(knob_width)
+        self._knob_height = float(knob_height)
+        self._hit_height = float(hit_height)
         self._on_change_cb = on_change
         self._on_change_end_cb = on_change_end
         self._describe = describe
         self._stops = sorted({self._clamp(stop) for stop in stops}) if stops else []
+        tick_h = max(SPACE_2 * 2, self._knob_height - 4)
         self._ticks = [
-            ft.Container(width=1, height=SPACE_2 * 2, bgcolor=TEXT_MUTED, left=0,
-                         top=(_FADER_HIT_H - SPACE_2 * 2) / 2)
+            ft.Container(width=1, height=tick_h, bgcolor=TEXT_MUTED, left=0,
+                         top=(self._hit_height - tick_h) / 2)
             for _ in self._stops
         ]
 
         self._fill = ft.Container(
             width=0,
-            height=_FADER_TRACK_H,
+            height=self._track_height,
             bgcolor=ACCENT,
             border_radius=RADIUS_NONE,
         )
         self._knob = ft.Container(
-            width=_FADER_KNOB_W,
-            height=_FADER_KNOB_H,
+            width=self._knob_width,
+            height=self._knob_height,
             bgcolor=TEXT_PRIMARY,
             border=ft.Border.all(0.8, ACCENT),
             border_radius=RADIUS_NONE,
             left=0,
-            top=(_FADER_HIT_H - _FADER_KNOB_H) / 2,
+            top=(self._hit_height - self._knob_height) / 2,
         )
         self._rail = ft.Container(
-            height=_FADER_TRACK_H,
+            height=self._track_height,
             bgcolor=BG_SURFACE,
-            border=ft.Border.all(0.5, BORDER_MUTED),
+            border=ft.Border.all(1, BORDER_MUTED),
             border_radius=RADIUS_NONE,
             alignment=ft.Alignment.CENTER_LEFT,
             content=self._fill,
             left=0,
             right=0,
-            top=(_FADER_HIT_H - _FADER_TRACK_H) / 2,
+            top=(self._hit_height - self._track_height) / 2,
         )
         self._stack = ft.Stack(
             controls=[self._rail, *self._ticks, self._knob],
-            height=_FADER_HIT_H,
+            height=self._hit_height,
             width=width,
             expand=True if expand else None,
         )
@@ -1186,7 +1201,7 @@ class NeoVolumeFader(ft.Container):
         super().__init__(
             content=self._semantics,
             width=width,
-            height=_FADER_HIT_H,
+            height=self._hit_height,
             expand=True if expand else None,
             tooltip=self._fmt_tooltip(self._value),
             on_size_change=self._on_size_change,
@@ -1222,13 +1237,14 @@ class NeoVolumeFader(ft.Container):
         self._sync_geometry()
 
     def _sync_geometry(self) -> None:
-        w = max(float(_FADER_KNOB_W), self._track_width)
-        usable = max(0.0, w - _FADER_KNOB_W)
+        kw = self._knob_width
+        w = max(float(kw), self._track_width)
+        usable = max(0.0, w - kw)
         fill_w = min(w, w * self._value)
         self._fill.width = fill_w
         self._knob.left = max(0.0, min(usable, usable * self._value))
         for tick, stop in zip(self._ticks, self._stops):
-            tick.left = max(0.0, min(w - 1, usable * stop + _FADER_KNOB_W / 2 - 0.5))
+            tick.left = max(0.0, min(w - 1, usable * stop + kw / 2 - 0.5))
 
     def _on_size_change(self, e) -> None:
         w = getattr(e, "width", None)
@@ -1438,6 +1454,8 @@ def _assemble_bar_row(
         expand=True,
     )
 
+    from ui.components.widgets import fade_hairline
+
     bar.content = ft.Stack(
         controls=[
             bar._ambient_wash,
@@ -1448,6 +1466,13 @@ def _assemble_bar_row(
                 top=0,
                 bottom=0,
                 padding=ft.Padding.symmetric(horizontal=SPACE_4, vertical=SPACE_2),
+            ),
+            ft.Container(
+                content=fade_hairline(center_color=BORDER_LIGHT, halo_color=ACCENT_HALO),
+                left=0,
+                right=0,
+                top=0,
+                ignore_interactions=True,
             ),
         ],
         expand=True,

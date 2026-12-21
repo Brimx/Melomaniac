@@ -12,6 +12,7 @@ bajo el mismo contrato ``AudioBackend`` que ``MpvAudioBackend``:
 from __future__ import annotations
 
 import asyncio
+import importlib
 import json
 import os
 from types import SimpleNamespace
@@ -25,7 +26,7 @@ from core.playback import PlaybackState, normalize_playback_state
 def media3_available() -> bool:
     """Devuelve ``True`` si la extensión Python ``flet_media3_audio`` está instalada."""
     try:
-        import flet_media3_audio  # noqa: F401
+        importlib.import_module("flet_media3_audio")
         return True
     except Exception:
         return False

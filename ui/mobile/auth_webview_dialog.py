@@ -19,7 +19,6 @@ from services.mobile.auth_webview import (
     tls_ca_diagnostic,
 )
 from ui.components.widgets import (
-    _ghost_btn,
     _primary_btn,
     app_text,
     notify,
