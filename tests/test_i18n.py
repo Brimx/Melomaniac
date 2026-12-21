@@ -190,6 +190,7 @@ class I18nCatalogParityTests(unittest.TestCase):
             self.assertIsInstance(en_data[key], str)
             self.assertTrue(es_data[key].strip(), f"Valor vacío en es.json para {key}")
             self.assertTrue(en_data[key].strip(), f"Valor vacío en en.json para {key}")
+            self.assertNotIn("禁", es_data[key], f"Carácter '禁' no permitido en es.json para {key}")
             self.assertEqual(
                 _extract_placeholders(es_data[key]),
                 _extract_placeholders(en_data[key]),
