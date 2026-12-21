@@ -12,7 +12,7 @@ from core.listening import ExternalListen
 from services import settings_store
 from services.listening_import import personal_export_ref
 from ui.components.widgets import (
-    _ghost_btn, _primary_btn, app_dialog, app_segmented_control, app_text, close_dialog,
+    _ghost_btn, _primary_btn, app_dialog, app_segmented_control, app_text, apply_paper_relief, close_dialog,
     dialog_action, empty_state, fmt_ms, notify, organize_dropdown, safe_update, show_dialog,
 )
 from ui.dialogs.listening_import import open_listening_import, source_label
@@ -360,14 +360,21 @@ class InsightsView(ft.Container):
 
     @staticmethod
     def _metrics(*values):
-        return ft.ResponsiveRow([
-            ft.Container(ft.Column([
-                app_text(str(value), size=tk.FS_SEC, font_family=mono_family()),
-                _text(t(f"insights.metric.{label}"), size=tk.FS_SM, muted=True),
-            ], spacing=tk.SPACE_1), col={"xs": 12, "sm": 6, "md": 4}, bgcolor=tk.BG_SURFACE,
-                         border_radius=tk.RADIUS_SHARP, padding=tk.SPACE_3)
-            for label, value in values
-        ], spacing=tk.SPACE_2, run_spacing=tk.SPACE_2)
+        cards = []
+        for label, value in values:
+            card = ft.Container(
+                ft.Column([
+                    app_text(str(value), size=tk.FS_SEC, font_family=mono_family()),
+                    _text(t(f"insights.metric.{label}"), size=tk.FS_SM, muted=True),
+                ], spacing=tk.SPACE_1),
+                col={"xs": 12, "sm": 6, "md": 4},
+                bgcolor=tk.BG_SURFACE,
+                border_radius=tk.RADIUS_SHARP,
+                padding=tk.SPACE_3,
+            )
+            apply_paper_relief(card, border_color=tk.BORDER_MUTED)
+            cards.append(card)
+        return ft.ResponsiveRow(cards, spacing=tk.SPACE_2, run_spacing=tk.SPACE_2)
 
     @staticmethod
     def _rankings(**groups):
@@ -384,9 +391,15 @@ class InsightsView(ft.Container):
                              ft.ProgressBar(value=count / ranked[0][1], bar_height=tk.SPACE_1,
                                             color=tk.ACCENT, bgcolor=tk.BG_LIST,
                                             semantics_label=title, semantics_value=amount)))
-            panels.append(ft.Container(ft.Column(rows, spacing=tk.SPACE_2),
-                                       col={"xs": 12, "md": 6}, padding=tk.SPACE_3,
-                                       bgcolor=tk.BG_PANEL, border_radius=tk.RADIUS_SHARP))
+            panel = ft.Container(
+                ft.Column(rows, spacing=tk.SPACE_2),
+                col={"xs": 12, "md": 6},
+                padding=tk.SPACE_3,
+                bgcolor=tk.BG_PANEL,
+                border_radius=tk.RADIUS_SHARP,
+            )
+            apply_paper_relief(panel, border_color=tk.BORDER_MUTED)
+            panels.append(panel)
         return ft.ResponsiveRow(panels, spacing=tk.SPACE_2, run_spacing=tk.SPACE_2, visible=bool(panels))
 
     def _library_statistics(self, data):

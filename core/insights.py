@@ -195,16 +195,54 @@ class MusicInsights:
         return sorted(self.history.read(), key=lambda event: event.started_at_utc,
                       reverse=True)[offset:offset + limit]
 
+    def flow_profile_playlists(self):
+        """Lista las playlists elegibles para incluir o excluir del perfil de Flow."""
+        from core.library_store import load_library
+        from services.library_state import LibraryState
+        from services.playlist_profile import can_set_profile_inclusion, profile_weight
+
+        items = []
+        seen = set()
+
+        def add(summary):
+            if summary is None or not can_set_profile_inclusion(summary):
+                return
+            key = (summary.platform, summary.account_ref, summary.id)
+            if key in seen:
+                return
+            seen.add(key)
+            items.append((summary, profile_weight(summary) > 0))
+
+        for snapshot in load_library().values():
+            for summary in snapshot.items:
+                add(summary)
+        for manifest in list_local_manifests():
+            add(LibraryState._summary_for_manifest(manifest))
+        library = LibraryState()
+        for summary in library.local_folder_summaries() + library.downloaded_playlist_summaries():
+            add(summary)
+        return items
+
     def catalog(self, candidates=None, *, seeds=(), external_source=None,
                 use_local=True, now: datetime | None = None, extra_candidates=(),
                 artist_refs=None, related=None, **features):
         """Un único historial externo elegido para cubrir el período previo al registro local."""
-        favorites = favorites_store.favorite_tracks_for_flow()
+        sources = settings_store.get_flow_sources()
+        use_local = bool(use_local and sources.get("local_listening", True))
+        use_favorites = sources.get("favorites", True)
+        use_playlists = sources.get("playlists", True)
+        favorites = favorites_store.favorite_tracks_for_flow() if use_favorites else ()
         library_tracks = favorites_store.favorite_tracks_for_exclusion()
         playlist_weights = {}
-        groups, _ = library_collections(for_flow=True, verified_details=self._session_details(),
-                                        library_tracks=library_tracks, playlist_weights=playlist_weights)
-        library = [track for group in groups for track in (group.tracks or ()) if track.platform != "Spotify"]
+        groups, _ = library_collections(
+            for_flow=True, verified_details=self._session_details(),
+            library_tracks=library_tracks,
+            playlist_weights=playlist_weights if use_playlists else None,
+        )
+        library = (
+            [track for group in groups for track in (group.tracks or ()) if track.platform != "Spotify"]
+            if use_playlists else []
+        )
         candidates = [*library, *favorites, *(candidates or ()), *extra_candidates]
         rows = []
         first = None

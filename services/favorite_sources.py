@@ -12,8 +12,10 @@ from pathlib import Path
 
 from core.models import Track
 from engine.normalizer import normalize_isrc
+from services.authentication import SessionRejectedError
 from services.listening_import import account_reference
 from services.platforms._common import GLOBAL_API_SEMAPHORE
+from services.platforms.apple import AppleAuthError
 from services.sync_identity import AccountVerifier, account_id_for
 
 SPOTIFY_EXPORT = "spotify-export"
@@ -21,7 +23,9 @@ APPLE_CSV = "apple-csv"
 SPOTIFY = "spotify"
 APPLE_MUSIC = "apple-music"
 YOUTUBE_MUSIC = "youtube-music"
+ALL_CONNECTED = "all-connected"
 DIRECT_SOURCES = frozenset({SPOTIFY, APPLE_MUSIC, YOUTUBE_MUSIC})
+_DIRECT_ORDER = (SPOTIFY, YOUTUBE_MUSIC, APPLE_MUSIC)
 _YOUTUBE_PLATFORM = "YouTube Music"
 _MAX_BYTES = 32 * 1024 * 1024
 _SPOTIFY_URI = re.compile(r"spotify:track:([A-Za-z0-9]{22})")
@@ -36,6 +40,12 @@ class FavoriteSourceBatch:
     tracks: tuple[Track, ...]
     skipped: int
     session_marker: object | None = None
+
+
+@dataclass(frozen=True)
+class ConnectedFavoritesBatch:
+    batches: tuple[FavoriteSourceBatch, ...]
+    errors: tuple[tuple[str, str], ...] = ()
 
 
 class FavoritePlaylistUnavailable(ValueError):
@@ -223,3 +233,44 @@ async def verify_direct_favorite_account(service, batch: FavoriteSourceBatch) ->
         raise ValueError("Fuente directa desconocida")
     if account != batch.account_ref or client.library_session is not batch.session_marker:
         raise PermissionError("La cuenta de favoritos cambió")
+
+
+def connected_direct_sources(service) -> list[str]:
+    """Detecta qué fuentes directas tienen sesión activa en ``service`` sin login interactivo."""
+    if service is None:
+        return []
+    connected: list[str] = []
+    for source in _DIRECT_ORDER:
+        if source == SPOTIFY:
+            client = getattr(service, "_spotify", None)
+            login = getattr(client, "_sp_login", None)
+            if login and getattr(login, "logged_in", False) and not getattr(service, "spotify_auth_error", ""):
+                connected.append(source)
+        elif source == YOUTUBE_MUSIC:
+            client = getattr(service, "_youtube", None)
+            session = getattr(client, "_ytm", None)
+            if (session is not None and callable(getattr(session, "get_liked_songs", None))
+                    and not getattr(service, "youtube_auth_error", "")):
+                connected.append(source)
+        elif source == APPLE_MUSIC:
+            client = getattr(service, "_apple", None)
+            headers = getattr(client, "_am_headers", None)
+            if headers and not getattr(service, "apple_auth_error", ""):
+                connected.append(source)
+    return connected
+
+
+async def load_all_connected_favorites(service) -> ConnectedFavoritesBatch:
+    """Lee favoritos de todas las plataformas conectadas tolerando fallos parciales."""
+    batches: list[FavoriteSourceBatch] = []
+    errors: list[tuple[str, str]] = []
+    for source in connected_direct_sources(service):
+        try:
+            batches.append(await load_direct_favorites(service, source))
+        except FavoritePlaylistUnavailable:
+            errors.append((source, "apple_unavailable"))
+        except (PermissionError, AppleAuthError, SessionRejectedError):
+            errors.append((source, "session_error"))
+        except Exception:
+            errors.append((source, "network_error"))
+    return ConnectedFavoritesBatch(tuple(batches), tuple(errors))

@@ -70,6 +70,46 @@ class TestProjections(unittest.TestCase):
         self.assertEqual(stats, inventory([Collection("local", "a", 3, tracks[::-1])]))
         self.assertEqual((stats.recordings, stats.conflicts), (2, 1))
 
+    def test_inventory_deduplicates_tracks_and_normalizes_artist_album_genre_across_platforms(self):
+        sp = Track("sp1", "Crying Lightning", "Arctic Monkeys", "Humbug", "3:43", "", "Spotify",
+                   duration_ms=223000, isrc="GBCEL0900321", genre="Indie Rock")
+        am = Track("am1", "Crying Lightning (Remastered)", "Arctic Monkeys", "Humbug (Deluxe Edition)",
+                   "3:44", "", "Apple Music", duration_ms=224000, genre="Indie-Rock")
+        yt = Track("yt1", "Crying Lightning (Official Video)", "arctic monkeys", "Humbug",
+                   "3:42", "", "YouTube Music", duration_ms=222000, genre="indie rock")
+        other = Track("sp2", "505", "Arctic Monkeys", "Favourite Worst Nightmare", "4:13", "", "Spotify",
+                      duration_ms=253000, genre="Indie Rock")
+        result = inventory([
+            Collection("Spotify", "pl-sp", 2, (sp, other)),
+            Collection("Apple Music", "pl-am", 1, (am,)),
+            Collection("YouTube Music", "pl-yt", 1, (yt,)),
+        ])
+        self.assertEqual(result.occurrences, 4)
+        self.assertEqual(result.recordings, 2)
+        self.assertEqual(result.artists, {"Arctic Monkeys": 2})
+        self.assertEqual(result.albums, {("Arctic Monkeys", "Humbug"): 1, ("Arctic Monkeys", "Favourite Worst Nightmare"): 1})
+        self.assertEqual(result.genres, {"Indie Rock": 2})
+
+    def test_inventory_merges_collaborations_with_ampersand_comma_or_order(self):
+        a = Track("am1", "Ready", "Canserbero & Apache", "Apa y Can", "3:10", "", "Apple Music",
+                  duration_ms=190000, genre="Hip-Hop/Rap")
+        b = Track("sp1", "Ready", "Canserbero, Apache", "Apa y Can", "3:10", "", "Spotify",
+                  duration_ms=190000, genre="Hip Hop, Rap")
+        c = Track("yt1", "Stupid Love Story", "Apache y Canserbero", "Apa y Can", "4:00", "", "YouTube Music",
+                  duration_ms=240000, genre="Rap / Hip-Hop")
+        result = inventory([
+            Collection("Apple Music", "pl1", 1, (a,)),
+            Collection("Spotify", "pl2", 1, (b,)),
+            Collection("YouTube Music", "pl3", 1, (c,)),
+        ])
+        self.assertEqual(result.recordings, 2)
+        self.assertEqual(len(result.artists), 1)
+        self.assertEqual(next(iter(result.artists.values())), 2)
+        self.assertEqual(len(result.albums), 1)
+        self.assertEqual(next(iter(result.albums.values())), 2)
+        self.assertEqual(len(result.genres), 1)
+        self.assertEqual(next(iter(result.genres.values())), 2)
+
     def test_time_windows_streak_and_unknown_external_duration(self):
         start = datetime(2026, 2, 3, 2, tzinfo=timezone.utc)
         a = event("a", start)
@@ -126,6 +166,7 @@ class TestRecorder(unittest.TestCase):
         self.root = Path(tmp.name)
         for module, name, filename in [
             (authentication, "PLAY_HISTORY_JSONL", "play_history.jsonl"),
+            (authentication, "TRANSFER_HISTORY_JSONL", "transfer_history.jsonl"),
             (authentication, "LISTENING_DB", "listening.sqlite3"),
             (authentication, "FLOW_FEEDBACK_JSON", "feedback.json"),
             (settings_store, "SETTINGS_JSON", "settings.json"),
@@ -254,6 +295,11 @@ class TestHeadless(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await verifier.account_for("Spotify"), account_id_for("Spotify", "b"))
         self.assertEqual(await verifier.account_for("YouTube Music"), account_id_for("YouTube Music", "UCverified"))
         self.assertIsNone(await verifier.account_for("Apple Music"))
+        api._apple = SimpleNamespace(_am_headers={"media-user-token": "am-session-token"})
+        self.assertEqual(
+            await verifier.account_for("Apple Music"),
+            account_id_for("Apple Music/library", "am-session-token"),
+        )
 
     async def test_scheduler_sleeps_until_local_signal_and_cancels_cleanly(self):
         import asyncio

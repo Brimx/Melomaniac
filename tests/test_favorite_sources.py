@@ -7,10 +7,13 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
 
+from core.models import Track
+from services import favorites_store
 from services.favorite_sources import (
-    APPLE_CSV, APPLE_MUSIC, SPOTIFY, SPOTIFY_EXPORT, FavoritePlaylistUnavailable,
-    load_direct_favorites, load_favorite_file, load_youtube_favorites,
-    verify_direct_favorite_account, verify_youtube_favorite_account,
+    ALL_CONNECTED, APPLE_CSV, APPLE_MUSIC, SPOTIFY, SPOTIFY_EXPORT, YOUTUBE_MUSIC,
+    FavoritePlaylistUnavailable, FavoriteSourceBatch, connected_direct_sources,
+    load_all_connected_favorites, load_direct_favorites, load_favorite_file,
+    load_youtube_favorites, verify_direct_favorite_account, verify_youtube_favorite_account,
 )
 from services.platforms.apple import AppleClient
 from services.platforms.spotify import SpotifyClient
@@ -165,3 +168,116 @@ class DirectFavoritesTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(FavoritePlaylistUnavailable):
             await load_direct_favorites(service, APPLE_MUSIC)
         apple._apple_favorite_tracks.assert_not_called()
+
+
+class AllConnectedFavoritesTest(unittest.IsolatedAsyncioTestCase):
+    def _service(self, *, spotify=False, youtube=False, apple=False, errors=()):
+        return SimpleNamespace(
+            _spotify=SimpleNamespace(_sp_login=SimpleNamespace(logged_in=True) if spotify else None,
+                                     library_session=object()),
+            _youtube=SimpleNamespace(_ytm=SimpleNamespace(get_liked_songs=Mock()) if youtube else None,
+                                     library_session=object()),
+            _apple=SimpleNamespace(_am_headers={"media-user-token": "t"} if apple else None,
+                                   library_session=object()),
+            spotify_auth_error="err" if SPOTIFY in errors else "",
+            youtube_auth_error="err" if YOUTUBE_MUSIC in errors else "",
+            apple_auth_error="err" if APPLE_MUSIC in errors else "",
+        )
+
+    def test_connected_direct_sources_detects_zero_one_and_multiple(self):
+        self.assertEqual(connected_direct_sources(None), [])
+        self.assertEqual(connected_direct_sources(self._service()), [])
+        self.assertEqual(connected_direct_sources(self._service(youtube=True)), [YOUTUBE_MUSIC])
+        self.assertEqual(
+            connected_direct_sources(self._service(spotify=True, youtube=True, apple=True)),
+            [SPOTIFY, YOUTUBE_MUSIC, APPLE_MUSIC],
+        )
+        self.assertEqual(
+            connected_direct_sources(self._service(spotify=True, youtube=True, apple=True, errors=(APPLE_MUSIC,))),
+            [SPOTIFY, YOUTUBE_MUSIC],
+        )
+        self.assertEqual(ALL_CONNECTED, "all-connected")
+
+    async def test_load_all_connected_returns_all_valid_batches(self):
+        service = self._service(spotify=True, youtube=True, apple=True)
+        batches_by_source = {
+            SPOTIFY: FavoriteSourceBatch(SPOTIFY, "sp-ref", (Track("sp1", "Song", "Artist", "", "", "", "Spotify"),), 0),
+            YOUTUBE_MUSIC: FavoriteSourceBatch(YOUTUBE_MUSIC, "yt-ref", (Track("yt1", "Song", "Artist", "", "", "", "YouTube Music"),), 1),
+            APPLE_MUSIC: FavoriteSourceBatch(APPLE_MUSIC, "am-ref", (Track("am1", "Song", "Artist", "", "", "", "Apple Music"),), 0),
+        }
+
+        async def fake_load(_service, source):
+            return batches_by_source[source]
+
+        with patch("services.favorite_sources.load_direct_favorites", side_effect=fake_load):
+            result = await load_all_connected_favorites(service)
+
+        self.assertEqual([b.source for b in result.batches], [SPOTIFY, YOUTUBE_MUSIC, APPLE_MUSIC])
+        self.assertEqual(result.errors, ())
+
+    async def test_load_all_connected_tolerates_partial_platform_failure(self):
+        service = self._service(spotify=True, youtube=True, apple=True)
+
+        async def fake_load(_service, source):
+            if source == APPLE_MUSIC:
+                raise FavoritePlaylistUnavailable("no playlist")
+            return FavoriteSourceBatch(source, f"{source}-ref", (), 0)
+
+        with patch("services.favorite_sources.load_direct_favorites", side_effect=fake_load):
+            result = await load_all_connected_favorites(service)
+
+        self.assertEqual([b.source for b in result.batches], [SPOTIFY, YOUTUBE_MUSIC])
+        self.assertEqual(result.errors, ((APPLE_MUSIC, "apple_unavailable"),))
+
+    def test_applying_multiple_platform_batches_deduplicates_without_losing_versions(self):
+        studio_sp = Track("sp1", "Song", "Artist", "Album", "3:00", "", "Spotify",
+                          duration_ms=180000, isrc="USRC17607839")
+        studio_yt = Track("yt1", "Song", "Artist", "Album", "3:00", "", "YouTube Music",
+                          duration_ms=181000, isrc="us-rc1-76-07839")
+        live_am = Track("am1", "Song (en vivo)", "Artist", "Live", "3:00", "", "Apple Music",
+                        duration_ms=180000, isrc="USRC17607839")
+        batches = (
+            FavoriteSourceBatch(SPOTIFY, "sp-ref", (studio_sp,), 0),
+            FavoriteSourceBatch(YOUTUBE_MUSIC, "yt-ref", (studio_yt,), 0),
+            FavoriteSourceBatch(APPLE_MUSIC, "am-ref", (live_am,), 0),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            fav_path = Path(directory) / "favorites.json"
+            with patch.object(favorites_store, "FAVORITES_JSON", fav_path), \
+                    patch.object(favorites_store, "ensure_config_dir", lambda: None):
+                favorites_store._CACHE = None
+                try:
+                    for item in batches:
+                        favorites_store.apply_favorite_import(item.source, item.account_ref, item.tracks)
+                    entries = favorites_store.list_favorite_tracks()
+                finally:
+                    favorites_store._CACHE = None
+
+        self.assertEqual(len(entries), 2)
+        self.assertEqual({e["id"] for e in entries}, {"sp1", "am1"})
+        studio_entry = next(e for e in entries if e["id"] == "sp1")
+        self.assertEqual({p["source"] for p in studio_entry["provenance"]}, {SPOTIFY, YOUTUBE_MUSIC})
+
+    def test_platform_select_expand_placeholder_and_disabled(self):
+        from ui.components.widgets import platform_select
+        from ui.theme.icons import PIcons
+        from ui.theme.tokens import BORDER_CONTROL, BORDER_MUTED, TEXT_MUTED
+
+        opts = [("sp", "Spotify", PIcons.SPOTIFY_LOGO), ("yt", "YouTube Music", PIcons.YOUTUBE_LOGO)]
+        empty = platform_select(opts, None, lambda _k: None, label="ORIGEN", expand=True, placeholder="Elegir...")
+        row = empty.content.content
+        self.assertFalse(row.tight)
+        self.assertTrue(row.controls[2].expand)
+        self.assertEqual(row.controls[2].value, "Elegir...")
+        self.assertEqual(row.controls[2].color, TEXT_MUTED)
+        self.assertEqual(row.controls[0].value, PIcons.LINK)
+        self.assertEqual(row.controls[0].color, TEXT_MUTED)
+        self.assertEqual(empty.content.border.left.color, BORDER_CONTROL)
+        self.assertTrue(bool(empty.content.shadow))
+        self.assertFalse(empty.disabled)
+
+        off = platform_select(opts, "sp", lambda _k: None, label="ORIGEN", expand=True, disabled=True)
+        self.assertTrue(off.disabled)
+        self.assertEqual(off.content.border.left.color, BORDER_MUTED)
+        self.assertIsNone(off.content.shadow)
+        self.assertEqual(off.content.content.controls[2].color, TEXT_MUTED)
