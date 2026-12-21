@@ -610,6 +610,35 @@ def search_candidates(
     return {"query": query, "candidates": candidates, "error": ""}
 
 
+def _loose_playback_entries(track: Any, timeout_s: int) -> list[dict[str, Any]]:
+    """Candidatos sin filtro estricto para reproducir (no descargar ni transferir).
+
+    Excepción del endpoint de YouTube: si la búsqueda estricta no encuentra
+    coincidencia, se incluyen las «Canciones» del catálogo de YouTube Music
+    aunque el título esté traducido o cambie el crédito de artista (habitual
+    en clásica y recopilaciones), junto con la búsqueda ancha de yt-dlp.
+    ``_loose_best_entry`` sigue exigiendo puntuación mínima y descartando
+    directos o vídeos demasiado largos. Descarga y transferencia mantienen el
+    filtro estricto de ``search_candidates``.
+    """
+    query = _search_query(track)
+    if not query:
+        return []
+    catalogs = _search_ytmusic_songs(query, timeout_s)
+    wide_entries, _wide_error = _search_entries(
+        track, timeout_s, prefer_ytmusic=False, result_count=15,
+    )
+    entries: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for entry in (*catalogs, *wide_entries):
+        video_id = str(entry.get("id") or "")
+        if not video_id or video_id in seen:
+            continue
+        seen.add(video_id)
+        entries.append(entry)
+    return entries
+
+
 def clear_stream_cache() -> None:
     """Limpia la caché en memoria de URLs de streaming resueltas."""
     with _STREAM_CACHE_LOCK:
@@ -1180,11 +1209,10 @@ def resolve_stream_info(
             candidates = search.get("candidates") or []
             if not candidates:
                 # Reproducir ≠ transferir: sin versión estricta, se acepta la
-                # mejor disponible para escuchar ahora (vídeo oficial/lyric).
-                wide_entries, _wide_err = _search_entries(
-                    track, timeout_s, prefer_ytmusic=False, result_count=15,
-                )
-                best = _loose_best_entry(track, wide_entries)
+                # mejor disponible para escuchar ahora (vídeo oficial, lyric o
+                # «Canción» de YouTube Music con otro crédito/título traducido).
+                loose_entries = _loose_playback_entries(track, timeout_s)
+                best = _loose_best_entry(track, loose_entries)
                 if best is None:
                     return {"url": "", "error": search.get("error") or "Sin resultados en YouTube"}
                 loose_url = f"https://www.youtube.com/watch?v={best['id']}"

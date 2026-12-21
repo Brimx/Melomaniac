@@ -375,6 +375,83 @@ class SearchCandidatesTest(unittest.TestCase):
 
         self.assertEqual([candidate["video_id"] for candidate in result["candidates"]], ["studio"])
 
+    def test_playback_exception_accepts_ytmusic_song_with_translated_title(self) -> None:
+        # Excepción del endpoint de YouTube (solo reproducción): una pista de
+        # Spotify/Apple cuya grabación solo está en YouTube Music con título
+        # traducido u otro crédito de artista (clásica/recopilaciones) se
+        # reproduce por la mejor «Canción» aunque la búsqueda estricta falle.
+        # La descarga/transferencia conserva el filtro estricto.
+        track = Track(
+            id="t", name="Concierto Para Piano N°2 En DO Menor Op. 18. Adagio Sostenuto",
+            artist="Orquesta Sinfónica de Radio Berlin", album="Rachmaninov",
+            duration="10:30", img_url="", platform="Spotify", duration_ms=630000,
+        )
+        ytm = [{
+            "id": "KtsXkr9onMY",
+            "title": "Piano Concerto No. 2 in C Minor, Op. 18: II. Adagio sostenuto",
+            "channel": "Münchner Symphoniker, Henry Adolph, Dieter Goldmann, Sergei Rachmaninov",
+            "artists": ["Münchner Symphoniker", "Henry Adolph", "Dieter Goldmann", "Sergei Rachmaninov"],
+            "duration": 630,
+            "is_live": False,
+            "is_ytmusic_song": True,
+        }]
+        wide = [{
+            "id": "fullconcert1", "title": "Rachmaninoff Piano Concerto No. 2 Full Concert",
+            "channel": "Some Channel", "duration": 2300, "is_live": False,
+        }]
+        attempts: list[tuple[str, bool]] = []
+
+        def _fake_resolve(url, *_args, **kwargs):
+            attempts.append((url, bool(kwargs.get("loose"))))
+            return {"url": "https://cdn.example/audio.m4a", "error": ""}, "", False
+
+        self.addCleanup(download_search.clear_stream_cache)
+        with (
+            mock.patch.object(download_search, "_search_ytmusic_songs", return_value=ytm),
+            mock.patch.object(download_search, "_search_entries", return_value=(wide, "")),
+            mock.patch.object(download_search, "_load_cookie_jar", return_value=None),
+            mock.patch.object(download_search, "_resolve_watch_url", side_effect=_fake_resolve),
+        ):
+            strict = downloader.search_candidates(track)
+            result = download_search.resolve_stream_info(track, timeout_s=5, force_refresh=True)
+
+        self.assertEqual(strict["candidates"], [])
+        self.assertIn("Ningún resultado coincide", strict["error"])
+        self.assertEqual(attempts, [("https://www.youtube.com/watch?v=KtsXkr9onMY", True)])
+        self.assertEqual(result["url"], "https://cdn.example/audio.m4a")
+        self.assertEqual(result["error"], "")
+
+    def test_loose_innertube_accepts_metadata_of_playback_exception(self) -> None:
+        track = Track(
+            id="t", name="Concierto Para Piano N°2 En DO Menor Op. 18. Adagio Sostenuto",
+            artist="Orquesta Sinfónica de Radio Berlin", album="Rachmaninov",
+            duration="10:30", img_url="", platform="Spotify", duration_ms=630000,
+        )
+        innertube = {
+            "url": "https://rr1.googlevideo.com/videoplayback?expire=9999999999",
+            "ext": "m4a", "acodec": "mp4a.40.2", "abr": 128,
+            "title": "Piano Concerto No. 2 in C Minor, Op. 18: II. Adagio sostenuto",
+            "author": "Münchner Symphoniker, Sergei Rachmaninov", "duration_s": 630,
+        }
+
+        class _NoYDL:
+            def __init__(self, _opts):
+                raise AssertionError("yt-dlp no debía invocarse si Innertube resuelve el flujo laxo")
+
+        with (
+            mock.patch.object(download_search, "_direct_innertube_audio_url", return_value=innertube),
+            mock.patch.object(download_search.yt_dlp, "YoutubeDL", _NoYDL),
+        ):
+            payload, err, hard = download_search._resolve_watch_url(
+                "https://www.youtube.com/watch?v=KtsXkr9onMY", track,
+                is_direct=False, timeout_s=5, jar=None, loose=True,
+            )
+        self.assertIsNotNone(payload)
+        self.assertEqual(payload["url"], innertube["url"])
+        self.assertEqual(payload["duration_ms"], 630000)
+        self.assertEqual(err, "")
+        self.assertFalse(hard)
+
     def test_stream_uses_ytdlp_search_when_verified_ytmusic_match_cannot_play(self) -> None:
         track = Track(id="t", name="Song", artist="Band", album="", duration="",
                       img_url="", platform="Spotify", duration_ms=200000)
