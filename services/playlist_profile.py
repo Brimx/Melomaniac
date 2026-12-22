@@ -8,7 +8,10 @@ from services import settings_store
 def can_set_profile_inclusion(summary: PlaylistSummary) -> bool:
     return bool(summary.id) and (
         summary.platform == LOCAL_LIBRARY_LABEL
-        or (summary.platform in {"Apple Music", "YouTube Music"} and bool(summary.account_ref))
+        or (
+            summary.platform in {"Apple Music", "YouTube Music", "Spotify"}
+            and bool(summary.account_ref)
+        )
     )
 
 
@@ -30,6 +33,8 @@ def profile_weight(summary: PlaylistSummary) -> float:
             return 1.0
         if canonical_id.startswith("RD"):
             return 0.0
+    if summary.platform == "Spotify" and summary.id == "collection:tracks":
+        return 1.0
     if summary.profile_kind == "favorites":
         return 1.0
     if summary.profile_kind in {"automatic", "editorial", "foreign"}:

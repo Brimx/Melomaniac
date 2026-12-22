@@ -40,7 +40,7 @@ class LibraryService:
 
 
 class TestLibraryPersistence(unittest.IsolatedAsyncioTestCase):
-    async def test_flow_excludes_foreign_and_spotify_without_learning_from_them(self):
+    async def test_flow_learns_from_owned_spotify_but_still_excludes_library_songs(self):
         from core.library_models import LibrarySnapshot
         from services import favorites_store
         from services.flow import FlowService
@@ -55,21 +55,27 @@ class TestLibraryPersistence(unittest.IsolatedAsyncioTestCase):
         }
         snapshots = {p: LibrarySnapshot(p, items=rows, account_ref=rows[0].account_ref)
                      for p, rows in playlists.items()}
+        details = {(p, r.id): [song(r.id, r.name, p)] for p, rows in playlists.items() for r in rows}
+        from types import SimpleNamespace
+
+        def _cached(platform, playlist_id, *, account_ref=""):
+            tracks = details.get((platform, playlist_id))
+            return SimpleNamespace(tracks=tracks) if tracks is not None else None
+
         self.enterContext(patch.object(library_store, "load_library", return_value=snapshots))
-        self.enterContext(patch.object(playlist_cache, "load", return_value=None))
+        self.enterContext(patch.object(playlist_cache, "load", side_effect=_cached))
         self.enterContext(patch.object(insights, "list_local_manifests", return_value=[]))
         self.enterContext(patch.object(LibraryState, "local_folder_summaries", return_value=[]))
         self.enterContext(patch.object(LibraryState, "downloaded_playlist_summaries", return_value=[]))
         self.enterContext(patch("services.settings_store.playlist_profile_inclusion", return_value=None))
         self.enterContext(patch.object(favorites_store, "favorite_tracks_for_flow", return_value=[]))
         self.enterContext(patch.object(favorites_store, "favorite_tracks_for_exclusion", return_value=[]))
-        details = {(p, r.id): [song(r.id, r.name, p)] for p, rows in playlists.items() for r in rows}
         service = insights.MusicInsights(None, session_details=lambda: details)
         service.flow = FlowService(Path(self.enterContext(TemporaryDirectory())) / "feedback.json")
         candidates = [song("new" + name, name) for name in ("Own", "Other", "Saved", "Fresh")]
         catalog = service.catalog(extra_candidates=candidates, seeds=[song("seed", "Seed")], use_local=False)
         self.assertEqual([r.track.name for r in catalog.build().songs], ["Fresh"])
-        self.assertEqual([a.track.name for a in catalog.profile.affinities], ["Seed"])
+        self.assertEqual({a.track.name for a in catalog.profile.affinities}, {"Seed", "Own", "Saved"})
 
     async def test_remote_copy_requires_a_complete_refresh(self):
         from unittest.mock import AsyncMock

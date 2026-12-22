@@ -31,7 +31,9 @@ class PlaylistProfileTest(unittest.TestCase):
             (replace(self.apple, profile_kind="editorial", is_owned=True), 0.0),
             (replace(self.apple, platform="YouTube Music", id="VLLM"), 1.0),
             (replace(self.apple, platform="YouTube Music", id="RD123", is_owned=True), 0.0),
-            (replace(self.apple, platform="Spotify", is_owned=True), 0.0),
+            (replace(self.apple, platform="Spotify", is_owned=True), 1.0),
+            (replace(self.apple, platform="Spotify", account_ref=""), 0.0),
+            (replace(self.apple, platform="Spotify", id="collection:tracks"), 1.0),
             (replace(self.apple, platform=LOCAL_LIBRARY_LABEL, account_ref=""), 1.0),
         ):
             with self.subTest(summary=summary):
@@ -45,9 +47,13 @@ class PlaylistProfileTest(unittest.TestCase):
         toggle_profile_inclusion(self.apple)
         self.assertEqual(profile_weight(replace(self.apple, is_owned=True)), 0.0)
 
-    def test_spotify_override_cannot_enable_profile_weight(self):
-        settings_store.set_playlist_profile_inclusion("Spotify", "a", "playlist", True)
-        self.assertEqual(profile_weight(replace(self.apple, platform="Spotify")), 0.0)
+    def test_spotify_override_can_enable_and_disable_profile_weight(self):
+        spotify = replace(self.apple, platform="Spotify")
+        self.assertEqual(profile_weight(spotify), 0.0)
+        toggle_profile_inclusion(spotify)
+        self.assertEqual(profile_weight(spotify), 1.0)
+        toggle_profile_inclusion(spotify)
+        self.assertEqual(profile_weight(spotify), 0.0)
 
     def test_profile_kind_survives_library_cache_round_trip(self):
         summary = replace(self.apple, profile_kind="collaborative")

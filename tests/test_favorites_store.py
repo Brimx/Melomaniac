@@ -126,7 +126,7 @@ class FavoritesStoreTests(unittest.TestCase):
         favorites_store.apply_favorite_import("user-file", "second", [rebuilt])
         self.assertEqual(len(favorites_store.list_favorite_tracks()), 2)
 
-    def test_flow_omits_spotify_even_when_library_chooses_it_as_representative(self) -> None:
+    def test_flow_includes_spotify_favorites_when_library_chooses_it_as_representative(self) -> None:
         youtube = self._track()
         spotify = replace(youtube, id="spotify", platform="Spotify")
         favorites_store.toggle_favorite_track(spotify)
@@ -134,9 +134,11 @@ class FavoritesStoreTests(unittest.TestCase):
         favorites_store.apply_favorite_import("youtube-music", "second", [youtube])
 
         self.assertEqual([item["id"] for item in favorites_store.list_favorite_tracks()], ["spotify"])
-        self.assertEqual([track.id for track in favorites_store.favorite_tracks_for_flow()], ["video"])
+        self.assertEqual([track.id for track in favorites_store.favorite_tracks_for_flow()], ["spotify"])
         favorites_store.revoke_favorite_import("youtube-music", "second")
-        self.assertEqual(favorites_store.favorite_tracks_for_flow(), [])
+        self.assertEqual([track.id for track in favorites_store.favorite_tracks_for_flow()], ["spotify"])
+        favorites_store.revoke_favorite_import("spotify-export", "first")
+        self.assertEqual([track.id for track in favorites_store.favorite_tracks_for_flow()], ["spotify"])
 
     def test_batch_uses_one_atomic_write_and_schedules_notification(self) -> None:
         template = self._track()

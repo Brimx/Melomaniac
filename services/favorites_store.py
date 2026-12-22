@@ -370,17 +370,15 @@ def _favorite_index(
 ) -> FavoriteIndex:
     index = FavoriteIndex()
     for entry in _manual_tracks(data):
-        if not for_flow or canonical(str(entry.get("platform") or "")) != "spotify":
-            index.add(entry, entry_to_track(entry))
+        index.add(entry, entry_to_track(entry))
     if include_imports:
         for scope, snapshot in _import_snapshots(data):
-            if scope == excluding or (for_flow and scope[0].casefold().startswith("spotify")):
+            if scope == excluding:
                 continue
             for entry in snapshot["tracks"]:
                 if not isinstance(entry, dict) or not entry.get("key"):
                     continue
-                if not for_flow or canonical(str(entry.get("platform") or "")) != "spotify":
-                    index.add(entry, entry_to_track(entry), scope)
+                index.add(entry, entry_to_track(entry), scope)
     return index
 
 

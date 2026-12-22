@@ -668,6 +668,7 @@ class SpotifyClient:
                     track_count=count,
                     cover_urls=[cover] if cover else [],
                     external_url="https://open.spotify.com/collection/tracks",
+                    profile_kind="favorites",
                 ))
                 continue
             if inner_tn != "PlaylistResponseWrapper" or data_tn not in ("Playlist", "PrivatePlaylist"):

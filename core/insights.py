@@ -36,7 +36,7 @@ def library_collections(*, snapshots=None, verified_details=None, for_flow=False
     def collect(group, summary, *, verified=True):
         if library_tracks is not None:
             library_tracks.extend(group.tracks or ())
-        if group.platform == "Spotify":
+        if group.platform == "Spotify" and not for_flow:
             return
         if for_flow:
             weight = profile_weight(summary) if verified else 0
@@ -44,8 +44,6 @@ def library_collections(*, snapshots=None, verified_details=None, for_flow=False
                 return
             if playlist_weights is not None:
                 for track in group.tracks or ():
-                    if track.platform == "Spotify":
-                        continue
                     ref = recording_ref(track)
                     playlist_weights[ref] = max(playlist_weights.get(ref, 0), weight)
         groups.append(group)
@@ -53,8 +51,8 @@ def library_collections(*, snapshots=None, verified_details=None, for_flow=False
     snapshots = load_library() if snapshots is None else snapshots
     details = verified_details or {}
     for platform, snapshot in snapshots.items():
-        # Biblioteca sigue mostrando Spotify. No derivar métricas o perfiles
-        # de su catálogo remoto (Spotify Developer Policy, III.13).
+        # Estadísticas/inventario mantienen fuera el catálogo remoto de Spotify;
+        # Flow lo usa como fuente de perfil para playlists y favoritos.
         if platform == "Spotify" and library_tracks is None:
             continue
         for summary in snapshot.items:
@@ -240,7 +238,7 @@ class MusicInsights:
             playlist_weights=playlist_weights if use_playlists else None,
         )
         library = (
-            [track for group in groups for track in (group.tracks or ()) if track.platform != "Spotify"]
+            [track for group in groups for track in (group.tracks or ())]
             if use_playlists else []
         )
         candidates = [*library, *favorites, *(candidates or ()), *extra_candidates]
