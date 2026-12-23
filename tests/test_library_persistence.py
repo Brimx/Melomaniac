@@ -77,6 +77,45 @@ class TestLibraryPersistence(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([r.track.name for r in catalog.build().songs], ["Fresh"])
         self.assertEqual({a.track.name for a in catalog.profile.affinities}, {"Seed", "Own", "Saved"})
 
+    async def test_flow_includes_spotify_collections_without_library_tracks_argument(self):
+        from core.library_models import LibrarySnapshot
+        from services import favorites_store
+
+        spotify_track = Track("sp1", "Spotify Song", "Spotify Artist", "Album", "3:00", "", "Spotify")
+        summary = PlaylistSummary(
+            "Spotify", "sp-own", "Spotify Owned", is_owned=True, account_ref="spotify-account",
+        )
+        snapshots = {
+            "Spotify": LibrarySnapshot("Spotify", items=[summary], account_ref="spotify-account"),
+        }
+        from types import SimpleNamespace
+
+        self.enterContext(patch.object(library_store, "load_library", return_value=snapshots))
+        self.enterContext(patch.object(
+            playlist_cache, "load",
+            return_value=SimpleNamespace(tracks=[spotify_track]),
+        ))
+        self.enterContext(patch.object(insights, "list_local_manifests", return_value=[]))
+        self.enterContext(patch.object(LibraryState, "local_folder_summaries", return_value=[]))
+        self.enterContext(patch.object(LibraryState, "downloaded_playlist_summaries", return_value=[]))
+        self.enterContext(patch("services.settings_store.playlist_profile_inclusion", return_value=None))
+        self.enterContext(patch.object(favorites_store, "favorite_tracks_for_flow", return_value=[]))
+        self.enterContext(patch.object(favorites_store, "favorite_tracks_for_exclusion", return_value=[]))
+        service = insights.MusicInsights(
+            None, session_details=lambda: {("Spotify", "sp-own"): [spotify_track]},
+        )
+
+        groups, _ = insights.library_collections(for_flow=True)
+        self.assertEqual([group.platform for group in groups], ["Spotify"])
+        self.assertEqual([track.id for track in groups[0].tracks], ["sp1"])
+
+        profile_playlists = service.flow_profile_playlists()
+        self.assertEqual([(item.id, included) for item, included in profile_playlists],
+                         [("sp-own", True)])
+        # Estadísticas/inventario siguen sin derivar del catálogo remoto de Spotify.
+        stats_groups, _ = insights.library_collections(verified_details={("Spotify", "sp-own"): [spotify_track]})
+        self.assertEqual(stats_groups, [])
+
     async def test_remote_copy_requires_a_complete_refresh(self):
         from unittest.mock import AsyncMock
         from engine.local_manifests import load_local_manifest

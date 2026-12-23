@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Any
 
 from core.config import ARTIST_EXACT_MIN
@@ -19,6 +20,18 @@ MAX_VIDEO_DURATION_S: int = 20 * 60
 _TITLE_MATCH_MIN = 92
 
 
+def _fold_match_text(text: str) -> str:
+    """Minúsculas sin diacríticos para comparar títulos y artistas entre catálogos.
+
+    Equivale al ``norm`` de ytm-rs: «¿Quién Tú Eres?» y «¿Quien Tu Eres?» deben
+    ser la misma pista; sin esto el score de título caía a 86 y la búsqueda
+    estricta la mandaba a la excepción laxa.
+    """
+    folded = unicodedata.normalize("NFKD", str(text or "").replace("&", " and "))
+    folded = "".join(c for c in folded if not unicodedata.combining(c))
+    return " ".join(folded.casefold().split())
+
+
 def _accept_result(
     track: Any,
     title: str,
@@ -33,19 +46,20 @@ def _accept_result(
     if not original_title or not title:
         return False
     raw_title = title
+    fold = _fold_match_text
     prefix, sep, song = title.partition(" - ")
     if sep:
         if original_artist and _same_artist(original_artist, prefix):
             title = song
         else:
-            _, p_score, _ = _fuzzy_scores_triple(original_title, "", prefix, "")
-            _, s_score, _ = _fuzzy_scores_triple(original_title, "", song, "")
+            _, p_score, _ = _fuzzy_scores_triple(fold(original_title), "", fold(prefix), "")
+            _, s_score, _ = _fuzzy_scores_triple(fold(original_title), "", fold(song), "")
             if max(p_score, s_score) >= _TITLE_MATCH_MIN:
                 title = prefix if p_score >= s_score else song
     _, title_score, _ = _fuzzy_scores_triple(
-        _core_title(original_title), "", _core_title(title), ""
+        _core_title(fold(original_title)), "", _core_title(fold(title)), ""
     )
-    if title_score < _TITLE_MATCH_MIN or _recording_qualifiers(raw_title) != _recording_qualifiers(original_title):
+    if title_score < _TITLE_MATCH_MIN or _recording_qualifiers(fold(raw_title)) != _recording_qualifiers(fold(original_title)):
         return False
     # None: el candidato ya fue validado y el extractor no declara artista.
     if artists is not None and original_artist and not any(
@@ -98,7 +112,7 @@ _NEUTRAL_RECORDING_QUALIFIERS = frozenset({
 
 
 def _artist_parts(raw: str) -> list[str]:
-    cleaned = _ARTIST_SUFFIX_RE.sub("", str(raw or "").strip()).strip()
+    cleaned = _ARTIST_SUFFIX_RE.sub("", _fold_match_text(raw).strip()).strip()
     if not cleaned:
         return []
     parts = [p.strip() for p in _ARTIST_SPLIT_RE.split(cleaned) if p.strip()]
@@ -106,10 +120,12 @@ def _artist_parts(raw: str) -> list[str]:
 
 
 def _artist_words(text: str) -> list[str]:
-    return re.findall(r"[a-z0-9]+", text.casefold())
+    return re.findall(r"[a-z0-9]+", _fold_match_text(text))
 
 
 def _same_artist(original: str, candidate: str) -> bool:
+    original = _fold_match_text(original)
+    candidate = _fold_match_text(candidate)
     artist = _ARTIST_SUFFIX_RE.sub("", candidate.strip()).strip()
     if not artist:
         return False
@@ -162,6 +178,11 @@ _UNWANTED_VERSION_RE: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
         ("en vivo", r"\ben\s+vivo\b"),
         ("karaoke", r"\bkaraoke\b"),
         ("cover", r"\bcover\b"),
+        ("instrumental", r"\binstrumental\b"),
+        ("acoustic", r"\bacoustic\b|\bacústic[oa]\b|\bacustic[oa]?\b"),
+        ("unplugged", r"\bunplugged\b"),
+        ("demo", r"\bdemo\b"),
+        ("sped up", r"\bsped\s+up\b"),
         ("remix", r"\bremix\b"),
         ("slowed", r"\bslowed\b"),
         ("nightcore", r"\bnightcore\b"),
@@ -174,20 +195,34 @@ _OFFICIAL_AUDIO_RE = re.compile(
 )
 _RECORDING_MARKER_RE = re.compile(
     r"\b(?:live|en vivo|cover|karaoke|tribute|parody|remix|mix|slowed|sped up|nightcore|"
-    r"version|versión|edit|edition|part|parte|instrumental|acoustic|acústic[oa]|demo|"
+    r"version|versión|edit|edition|part|parte|instrumental|acoustic|acústic[oa]|unplugged|demo|"
     r"reaction|teaser)\b",
     re.IGNORECASE,
+    # `_recording_qualifiers` pliega acentos antes de buscar, pero se conserva
+    # `acústic[oa]` por si se invoca con texto sin plegar desde otro lugar.
 )
 
 
 def _recording_qualifiers(title: str) -> set[str]:
-    """Conserva descriptores que el normalizador general borra para transferencias."""
-    parts = re.split(r"[\[\]()]|\s+[-–—]\s+", title.casefold().replace("’", "'"))
+    """Marcadores de grabación distintos (remix, instrumental, cover…).
+
+    Se compara el tipo de marcador, no el fragmento completo: «Loca - Remix»
+    y «Loca (Remix)» son la misma grabación; «WYA REMIX RED» y
+    «WYA (REMIX RED)» también. Un instrumental, un cover o un directo ausente
+    en el original sí añade un marcador y rechaza el candidato.
+    """
+    source = _fold_match_text(title).replace("’", "'")
+    parts = re.split(r"[\[\]()]|\s+[-–—]\s+", source)
     qualifiers: set[str] = set()
     for part in parts:
         norm = " ".join(part.split())
-        if norm and norm not in _NEUTRAL_RECORDING_QUALIFIERS and _RECORDING_MARKER_RE.search(norm):
-            qualifiers.add(norm)
+        if not norm or norm in _NEUTRAL_RECORDING_QUALIFIERS:
+            continue
+        for match in _RECORDING_MARKER_RE.finditer(norm):
+            token = match.group(0).casefold()
+            if token in ("acustica", "acustico"):
+                token = "acoustic"
+            qualifiers.add(token)
     return qualifiers
 
 
@@ -222,7 +257,27 @@ def _entry_matches_track(track: Any, entry: dict[str, Any]) -> bool:
         if not (entry.get("is_ytmusic_song") and edition is not None):
             return False
     artist = str(entry.get("artist") or entry.get("channel") or entry.get("uploader") or "")
-    artists = entry.get("artists") or [artist]
+    artists = entry.get("artists") or ([artist] if artist else None)
+    return not _reject_live(entry) and _accept_result(
+        track,
+        title,
+        int(entry.get("duration") or 0),
+        artists,
+        is_ytmusic_song=bool(entry.get("is_ytmusic_song")),
+    )
+
+
+def _entry_playback_matches(track: Any, entry: dict[str, Any]) -> bool:
+    """Valida una entrada de la excepción de reproducción igual que una búsqueda estricta.
+
+    La excepción laxa solo amplía de dónde salen los candidatos (catálogo de
+    YouTube Music y búsqueda ancha); no puede aceptar covers, instrumentales ni
+    canciones de otro artista con título parecido. Mismo criterio que ``same_song``
+    de ytm-rs: título, artista/duración y calificadores de grabación.
+    """
+    title = str(entry.get("title") or "")
+    artist = str(entry.get("artist") or entry.get("channel") or entry.get("uploader") or "")
+    artists = entry.get("artists") or ([artist] if artist else None)
     return not _reject_live(entry) and _accept_result(
         track,
         title,
@@ -257,12 +312,12 @@ def _score_entry(track: Any, entry: dict[str, Any]) -> float:
     pistas de audio de estudio (YouTube Music ``songs``, canales ``- Topic``,
     ``Official Audio``) y penalizando videos musicales o versiones alternas.
     """
-    original_title = str(getattr(track, "name", "") or "")
-    title = str(entry.get("title") or "")
-    channel = str(entry.get("channel") or entry.get("uploader") or "")
+    original_title = _fold_match_text(str(getattr(track, "name", "") or ""))
+    title = _fold_match_text(str(entry.get("title") or ""))
+    channel = _fold_match_text(str(entry.get("channel") or entry.get("uploader") or ""))
     combined, title_score, _ = _fuzzy_scores_triple(
         original_title,
-        str(getattr(track, "artist", "") or ""),
+        _fold_match_text(str(getattr(track, "artist", "") or "")),
         title,
         channel,
     )
@@ -325,18 +380,18 @@ def rank_candidates(
     return found, rejected
 
 
-def _loose_best_entry(track: Any, entries: list[dict[str, Any]], *, min_score: float = 70.0) -> dict[str, Any] | None:
+def _loose_best_entry(track: Any, entries: list[dict[str, Any]], *, min_score: float = 0.0) -> dict[str, Any] | None:
     """Mejor entrada para *reproducir* sin candidatas estrictas (solo streaming).
 
-    Reproducir no es transferir: para escuchar ahora basta la mejor versión
-    disponible (vídeo oficial, lyric del canal correcto), sin exigir
-    título/artista/duración de descarga. Se filtra en directo/duración anómala
-    y se exige un score mínimo para no sonar cualquier cosa. Descarga y
-    transferencia siguen usando el filtro estricto de ``search_candidates``.
+    La excepción amplía la procedencia de candidatos (catálogo de YouTube Music
+    y búsqueda ancha), pero exige la misma identidad de canción que una
+    búsqueda estricta: título equivalentes, artista correcto, calificadores de
+    grabación compatibles y duración dentro del margen. Reproducir un cover o
+    otra canción con título parecido no es una excepción válida.
     """
     usable = [
         e for e in entries
-        if str(e.get("id") or "") and not _reject_live(e)
+        if str(e.get("id") or "") and _entry_playback_matches(track, e)
     ]
     if not usable:
         return None

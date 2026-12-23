@@ -189,7 +189,47 @@ class SearchCandidatesTest(unittest.TestCase):
                      "duration": 3600, "is_live": True}],
         ))
 
-    def test_loose_resolve_skips_strict_acceptance(self) -> None:
+    def test_loose_best_entry_rejects_cover_instrumental_and_other_song(self) -> None:
+        # Los falsos positivos que motivaron alinear la excepción con same_song
+        # de ytm-rs: mismo título pero cover/instrumental, otro artista u otra
+        # duración no son la pista aunque el score fuzzy sea alto.
+        despacito = Track(id="t1", name="Despacito", artist="Luis Fonsi, Daddy Yankee",
+                          album="", duration="", img_url="", platform="Spotify",
+                          duration_ms=229000, is_explicit=False)
+        self.assertIsNone(download_search._loose_best_entry(despacito, [{
+            "id": "instr", "title": "Despacito (Instrumental)", "channel": "The Muses - Topic",
+            "duration": 232, "is_ytmusic_song": True,
+        }]))
+        alright = Track(id="t2", name="Alright", artist="Kendrick Lamar", album="",
+                        duration="", img_url="", platform="Spotify", duration_ms=219000)
+        self.assertIsNone(download_search._loose_best_entry(alright, [{
+            "id": "logic", "title": "Alright", "channel": "Logic - Topic",
+            "duration": 218, "is_ytmusic_song": True,
+        }]))
+        danza = Track(id="t3", name="Danza Kuduro", artist="Don Omar, Lucenzo", album="",
+                      duration="", img_url="", platform="Spotify", duration_ms=199000)
+        self.assertIsNone(download_search._loose_best_entry(danza, [{
+            "id": "cover", "title": "Danza Kuduro", "channel": "Julio Martinez - Topic",
+            "duration": 198, "is_ytmusic_song": True,
+        }]))
+        traenen = Track(id="t4", name="Tränen", artist="Lucio101, Brasco", album="",
+                        duration="", img_url="", platform="Spotify", duration_ms=100000)
+        self.assertIsNone(download_search._loose_best_entry(traenen, [{
+            "id": "ambient", "title": "Tränen (Marcielo Ambient Mix Instrumental)",
+            "channel": "Pacator - Topic", "duration": 386, "is_ytmusic_song": True,
+        }]))
+        # Con acentos, otro guion gráfico y duración compatible sí es la misma pista.
+        queres = Track(id="t5", name="¿Quien Tu Eres?", artist="Bad Bunny", album="",
+                       duration="", img_url="", platform="Spotify", duration_ms=159000,
+                       is_explicit=True)
+        best = download_search._loose_best_entry(queres, [{
+            "id": "ok", "title": "¿Quién Tú Eres?", "channel": "Bad Bunny - Topic",
+            "duration": 160, "is_ytmusic_song": True,
+        }])
+        self.assertIsNotNone(best)
+        self.assertEqual(best["id"], "ok")
+
+    def test_loose_resolve_rejects_candidate_with_wrong_artist(self) -> None:
         class _FakeYDL:
             def __init__(self, opts):
                 self.cookiejar = None
@@ -215,16 +255,11 @@ class SearchCandidatesTest(unittest.TestCase):
             mock.patch("engine.download_search._verify_stream_url", return_value=True),
             mock.patch("engine.download_search._ensure_android_tls", return_value=None),
         ):
-            strict, _err, hard = download_search._resolve_watch_url(
-                url, track, is_direct=False, timeout_s=10, jar=None,
-            )
-            loose, _err2, _hard2 = download_search._resolve_watch_url(
+            loose, err, _hard = download_search._resolve_watch_url(
                 url, track, is_direct=False, timeout_s=10, jar=None, loose=True,
             )
-        self.assertIsNone(strict)
-        self.assertTrue(hard)
-        self.assertIsNotNone(loose)
-        self.assertEqual(loose["url"], "https://cdn.example/x.m4a")
+        self.assertIsNone(loose)
+        self.assertIn("Ningún candidato verificado", err)
 
     def test_wide_retry_recovers_candidate_when_first_pass_empty(self) -> None:
         track = Track(id="t", name="Song", artist="Band", album="", duration="",
@@ -286,6 +321,31 @@ class SearchCandidatesTest(unittest.TestCase):
         self.assertEqual(err, "")
         self.assertEqual(entries[0]["id"], "ytm12345678")
         ydl_mock.assert_not_called()
+
+    def test_ytmusic_search_uses_lead_artist_before_full_credit_list(self) -> None:
+        track = Track(id="t", name="Kemba Walker", artist="Eladio Carrion, Bad Bunny",
+                      album="", duration="", img_url="", platform="Spotify", duration_ms=153000)
+        good = [{
+            "id": "kemba123456", "title": "Kemba Walker", "channel": "Eladio Carrion, Bad Bunny",
+            "artists": ["Eladio Carrion", "Bad Bunny"], "duration": 153,
+            "is_live": False, "is_ytmusic_song": True,
+        }]
+        junk = [{
+            "id": "other123456", "title": "Sauceboy (Freestyle)", "channel": "Eladio Carrion",
+            "artists": ["Eladio Carrion"], "duration": 143,
+            "is_live": False, "is_ytmusic_song": True,
+        }]
+        calls: list[str] = []
+
+        def _fake_search(query: str, _timeout: int):
+            calls.append(query)
+            return good if query == "Eladio Carrion Kemba Walker" else junk
+
+        with mock.patch.object(download_search, "_search_ytmusic_songs", side_effect=_fake_search):
+            result = downloader.search_candidates(track)
+
+        self.assertEqual([c["video_id"] for c in result["candidates"]], ["kemba123456"])
+        self.assertEqual(calls, ["Eladio Carrion Kemba Walker"])
 
     def test_unrelated_ytmusic_results_do_not_hide_verified_ytdlp_match(self) -> None:
         track = Track(id="t", name="Aerodynamic", artist="Daft Punk", album="Discovery",
@@ -375,12 +435,11 @@ class SearchCandidatesTest(unittest.TestCase):
 
         self.assertEqual([candidate["video_id"] for candidate in result["candidates"]], ["studio"])
 
-    def test_playback_exception_accepts_ytmusic_song_with_translated_title(self) -> None:
-        # Excepción del endpoint de YouTube (solo reproducción): una pista de
-        # Spotify/Apple cuya grabación solo está en YouTube Music con título
-        # traducido u otro crédito de artista (clásica/recopilaciones) se
-        # reproduce por la mejor «Canción» aunque la búsqueda estricta falle.
-        # La descarga/transferencia conserva el filtro estricto.
+    def test_playback_exception_rejects_unverified_translated_title(self) -> None:
+        # La excepción de reproducción amplía la búsqueda, no la validación.
+        # Un título traducido con otro crédito y sin señal de artista/título
+        # equivalente queda para revisión manual en vez de sonar otra orquesta
+        # (mismo criterio que `same_song` de ytm-rs).
         track = Track(
             id="t", name="Concierto Para Piano N°2 En DO Menor Op. 18. Adagio Sostenuto",
             artist="Orquesta Sinfónica de Radio Berlin", album="Rachmaninov",
@@ -417,11 +476,95 @@ class SearchCandidatesTest(unittest.TestCase):
 
         self.assertEqual(strict["candidates"], [])
         self.assertIn("Ningún resultado coincide", strict["error"])
-        self.assertEqual(attempts, [("https://www.youtube.com/watch?v=KtsXkr9onMY", True)])
+        self.assertEqual(attempts, [])
+        self.assertEqual(result["url"], "")
+        self.assertTrue(result["error"])
+        self.assertTrue(result.get("needs_review"))
+
+    def test_weak_remasterizado_title_still_matches(self) -> None:
+        track = Track(id="t", name="Oye Mi Amor", artist="Maná", album="",
+                      duration="4:23", img_url="", platform="Spotify", duration_ms=263000)
+        self.assertTrue(download_search._accept_result(
+            track, "Oye Mi Amor (2019 Remasterizado)", 274, ["Maná"],
+        ))
+
+    def test_search_entries_retries_once_when_ytmusic_results_are_unstable(self) -> None:
+        track = Track(id="t", name="Song", artist="Band", album="", duration="",
+                      img_url="", platform="", duration_ms=200000)
+        unrelated = [{
+            "id": "wrong", "title": "Other Song", "channel": "Other Artist",
+            "duration": 180, "is_live": False, "is_ytmusic_song": True,
+        }]
+        good = [{
+            "id": "right", "title": "Song", "channel": "Band",
+            "artists": ["Band"], "duration": 200, "is_live": False,
+            "is_ytmusic_song": True,
+        }]
+        calls: list[str] = []
+
+        def _fake_ytm(query: str, _timeout: int):
+            calls.append(query)
+            return good if len(calls) == 3 else unrelated
+
+        with (
+            mock.patch.object(download_search, "_search_ytmusic_songs", side_effect=_fake_ytm),
+            mock.patch.object(download_search, "_search_ytdlp_query") as ytdlp_mock,
+        ):
+            entries, err = download_search._search_entries(track, timeout_s=10)
+
+        self.assertEqual(err, "")
+        self.assertEqual([e["id"] for e in entries], ["right"])
+        self.assertEqual(calls[-1], calls[0])
+        self.assertEqual(len(calls), 3)
+        ytdlp_mock.assert_not_called()
+
+    def test_search_playback_candidates_filters_live_and_long_only(self) -> None:
+        ytm = [
+            {"id": "ok1", "title": "Song", "channel": "Band", "duration": 200,
+             "is_live": False, "is_ytmusic_song": True},
+            {"id": "live", "title": "Song live", "channel": "Band", "duration": 200,
+             "is_live": True, "is_ytmusic_song": True},
+            {"id": "long", "title": "Song full concert", "channel": "Band", "duration": 2400,
+             "is_live": False, "is_ytmusic_song": True},
+        ]
+        wide = [{"id": "ok2", "title": "Song (video)", "channel": "BandVEVO", "duration": 201}]
+        with (
+            mock.patch.object(download_search, "_search_ytmusic_songs", return_value=ytm),
+            mock.patch.object(download_search, "_search_ytdlp_query", return_value=(wide, "")),
+        ):
+            candidates = download_search.search_playback_candidates("Band Song", 5)
+        self.assertEqual([c["video_id"] for c in candidates], ["ok1", "ok2"])
+        self.assertEqual(candidates[0]["url"], "https://www.youtube.com/watch?v=ok1")
+
+    def test_loose_accepts_valid_candidate_by_equivalent_title_and_artist(self) -> None:
+        track = Track(id="t", name="¿Quien Tu Eres?", artist="Bad Bunny", album="",
+                      duration="", img_url="", platform="Spotify", duration_ms=159000,
+                      is_explicit=True)
+        ytm = [{
+            "id": "kk0paA3Q1wA", "title": "¿Quién Tú Eres?", "channel": "Bad Bunny",
+            "artists": ["Bad Bunny"], "duration": 160, "is_live": False,
+            "is_ytmusic_song": True,
+        }]
+        attempts: list[tuple[str, bool]] = []
+
+        def _fake_resolve(url, *_args, **kwargs):
+            attempts.append((url, bool(kwargs.get("loose"))))
+            return {"url": "https://cdn.example/audio.m4a", "error": ""}, "", False
+
+        self.addCleanup(download_search.clear_stream_cache)
+        with (
+            mock.patch.object(download_search, "_search_ytmusic_songs", return_value=ytm),
+            mock.patch.object(download_search, "_search_entries", return_value=([], "")),
+            mock.patch.object(download_search, "_load_cookie_jar", return_value=None),
+            mock.patch.object(download_search, "_resolve_watch_url", side_effect=_fake_resolve),
+        ):
+            result = download_search.resolve_stream_info(track, timeout_s=5, force_refresh=True)
+
+        self.assertEqual(attempts, [("https://www.youtube.com/watch?v=kk0paA3Q1wA", True)])
         self.assertEqual(result["url"], "https://cdn.example/audio.m4a")
         self.assertEqual(result["error"], "")
 
-    def test_loose_innertube_accepts_metadata_of_playback_exception(self) -> None:
+    def test_loose_innertube_rejects_wrong_song_and_accepts_verified_metadata(self) -> None:
         track = Track(
             id="t", name="Concierto Para Piano N°2 En DO Menor Op. 18. Adagio Sostenuto",
             artist="Orquesta Sinfónica de Radio Berlin", album="Rachmaninov",
@@ -442,13 +585,27 @@ class SearchCandidatesTest(unittest.TestCase):
             mock.patch.object(download_search, "_direct_innertube_audio_url", return_value=innertube),
             mock.patch.object(download_search.yt_dlp, "YoutubeDL", _NoYDL),
         ):
-            payload, err, hard = download_search._resolve_watch_url(
+            payload, err, _hard = download_search._resolve_watch_url(
                 "https://www.youtube.com/watch?v=KtsXkr9onMY", track,
                 is_direct=False, timeout_s=5, jar=None, loose=True,
             )
+        self.assertIsNone(payload)
+        self.assertTrue(err)
+
+        # La misma ruta acepta cuando Innertube confirma título y artista.
+        verified = dict(innertube, title="Hotline Bling", author="Drake", duration_s=267)
+        hotline = Track(id="t2", name="Hotline Bling", artist="Drake", album="",
+                        duration="", img_url="", platform="Spotify", duration_ms=267000)
+        with (
+            mock.patch.object(download_search, "_direct_innertube_audio_url", return_value=verified),
+            mock.patch.object(download_search.yt_dlp, "YoutubeDL", _NoYDL),
+        ):
+            payload, err, hard = download_search._resolve_watch_url(
+                "https://www.youtube.com/watch?v=abc12345678", hotline,
+                is_direct=False, timeout_s=5, jar=None, loose=True,
+            )
         self.assertIsNotNone(payload)
-        self.assertEqual(payload["url"], innertube["url"])
-        self.assertEqual(payload["duration_ms"], 630000)
+        self.assertEqual(payload["url"], verified["url"])
         self.assertEqual(err, "")
         self.assertFalse(hard)
 
@@ -1404,6 +1561,14 @@ class Ola4AudioAndSettingsTest(unittest.TestCase):
 
 
 class DirectInnertubeTest(unittest.TestCase):
+    def test_innertube_clients_include_ios_producer_fallback(self) -> None:
+        names = [client[0] for client in download_search._INNERTUBE_CLIENTS]
+        self.assertEqual(names[0], "VISIONOS")
+        ios = next(client for client in download_search._INNERTUBE_CLIENTS
+                   if client[0] == "IOS_PRODUCER")
+        self.assertEqual(ios[2], "92")
+        self.assertIn("com.google.ios.youtubeproducer", ios[4])
+
     def test_pick_prefers_plain_mp4_over_higher_bitrate_webm(self) -> None:
         data = {"playabilityStatus": {"status": "OK"}, "streamingData": {"adaptiveFormats": [
             {"url": "https://cdn.example/hi.webm", "mimeType": 'audio/webm; codecs="opus"', "bitrate": 160000},

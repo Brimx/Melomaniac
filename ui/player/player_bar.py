@@ -31,13 +31,18 @@ from core.playback import (
     PlayQueue,
     RepeatMode,
     build_playable_track,
+    build_pending_stream_track,
     build_stream_playable_track,
     build_playable_for_track,
     deserialize_playback_item,
     serialize_playback_item,
 )
 from core.radio import select_radio_tracks
-from engine.download_search import invalidate_stream_cache, resolve_stream_info
+from engine.download_search import (
+    invalidate_stream_cache,
+    resolve_stream_info,
+    search_playback_candidates,
+)
 from services.radio import get_radio_candidates
 from services.mpris_service import MPRISService
 from services import settings_store
@@ -80,7 +85,8 @@ _DEFAULT_TRACK_WIDTH = 240.0
 _MAX_PERSISTED_QUEUE = 2000
 _SPECTRUM_CACHE_MAX = 12
 _AMBIENT_CACHE_MAX = 64
-_STREAM_PREFETCH_AHEAD = 2
+_STREAM_PREFETCH_AHEAD = 4
+_STREAM_PREFETCH_CONCURRENCY = 2
 _STREAM_PREFETCH_DELAY_S = 0.35
 _POS_LOG_ENV = "MELOMANIAC_AUDIO_POS_LOG"
 _DEFAULT_POS_LOG_PATH = "/tmp/melomaniac_audio_pos.log"
@@ -1163,6 +1169,96 @@ class PlayerBar(ft.Container):
             self._notify_listeners()
         return True
 
+    @staticmethod
+    def _track_from_review_candidate(entry: dict) -> Track:
+        """Convierte una entrada cruda de búsqueda en ``Track`` reproducible."""
+        duration_s = int(entry.get("duration_s") or 0)
+        return Track(
+            id=str(entry.get("video_id") or ""),
+            name=str(entry.get("title") or ""),
+            artist=str(entry.get("channel") or ""),
+            album="",
+            duration=f"{duration_s // 60}:{duration_s % 60:02d}" if duration_s else "",
+            img_url="",
+            platform="YouTube",
+            duration_ms=duration_s * 1000,
+            source_url=str(entry.get("url") or ""),
+        )
+
+    async def _open_playback_review(self, track: Track, reason: str = "") -> Track | None:
+        """Abre búsqueda manual de candidatos cuando el matching no es seguro."""
+        from ui.components.widgets import (
+            app_dialog, close_dialog, dialog_action, show_dialog,
+        )
+        from ui.dialogs.recovery_panel import (
+            AlternativeSearchPanel, RecoveryCandidate, default_search_query,
+        )
+        from ui.theme.icons import PIcons
+
+        loop = asyncio.get_running_loop()
+        fut: asyncio.Future[Track | None] = loop.create_future()
+        panel_ref: dict[str, AlternativeSearchPanel] = {}
+        dlg_ref: dict[str, ft.AlertDialog] = {}
+
+        def _finish(value: Track | None) -> None:
+            if not fut.done():
+                fut.set_result(value)
+
+        async def _search(query: str):
+            raw = await asyncio.to_thread(search_playback_candidates, query, 15)
+            return [self._track_from_review_candidate(entry) for entry in raw]
+
+        def _pick(candidate: RecoveryCandidate) -> None:
+            _finish(candidate.track)
+            panel = panel_ref.get("panel")
+            if panel is not None:
+                panel.close()
+            close_dialog(self._page_ref, dlg_ref.get("dlg"))
+
+        def _close(_event=None) -> None:
+            _finish(None)
+            panel = panel_ref.get("panel")
+            if panel is not None:
+                panel.close()
+            close_dialog(self._page_ref, dlg_ref.get("dlg"))
+
+        panel = AlternativeSearchPanel(
+            self._page_ref,
+            track,
+            reason=reason,
+            search_fn=_search,
+            on_select=_pick,
+            action_label=t("player.bar.review_play"),
+            action_icon=PIcons.PLAY,
+            initial_query=default_search_query(track.name, track.artist),
+        )
+        panel_ref["panel"] = panel
+        dlg = app_dialog(
+            t("player.bar.review_title"),
+            panel,
+            [dialog_action(t("dialogs.common.close"), _close, kind="muted")],
+            width=560,
+            icon=PIcons.MAGNIFYING_GLASS,
+            scrollable=True,
+            page=self._page_ref,
+        )
+        dlg_ref["dlg"] = dlg
+        dlg.on_dismiss = lambda _event: _finish(None)
+        show_dialog(self._page_ref, dlg)
+        run_task = getattr(self._page_ref, "run_task", None)
+        if callable(run_task):
+            try:
+                run_task(panel.run_search)
+            except Exception:
+                pass
+        else:
+            self._spawn_ui_task(panel.run_search())
+        try:
+            return await fut
+        finally:
+            panel.close()
+            close_dialog(self._page_ref, dlg)
+
     async def play_remote_track(self, track: Track) -> bool:
         """Resuelve con yt-dlp el stream de ``track`` sin descargar y lo reproduce."""
         if not bool(getattr(settings_store, "get_stream_without_download", lambda: True)()):
@@ -1176,6 +1272,14 @@ class PlayerBar(ft.Container):
             return False
         url = str(info.get("url") or "")
         if not url:
+            if info.get("needs_review"):
+                selected = await self._open_playback_review(
+                    track, t("player.bar.stream_review_reason"),
+                )
+                if self._disposed or req_seq != self._stream_req_seq:
+                    return False
+                if selected is not None:
+                    return await self.play_remote_track(selected)
             err = t(str(info.get("error") or "player.bar.stream_resolve_failed"))
             notify(self._page_ref, err, kind="error")
             return False
@@ -1755,6 +1859,25 @@ class PlayerBar(ft.Container):
             return
         url = str(info.get("url") or "")
         if not url:
+            if info.get("needs_review"):
+                selected = await self._open_playback_review(
+                    item.track, t("player.bar.stream_review_reason"),
+                )
+                if (
+                    self._disposed
+                    or req_seq != self._stream_req_seq
+                    or self.queue.current is not item
+                ):
+                    return
+                if selected is not None:
+                    replacement = build_pending_stream_track(selected)
+                    if item.queued_by_user:
+                        replacement = replace(replacement, queued_by_user=True)
+                    idx = self.queue._find_track_index(item)
+                    if idx >= 0:
+                        self.queue.tracks[idx] = replacement
+                    self._load_and_play_current(seek_ms=seek_ms)
+                    return
             err = t(str(info.get("error") or "player.bar.stream_resolve_failed"))
             self._skip_unresolvable(f"{item.track.name}: {err}")
             return
@@ -1806,7 +1929,13 @@ class PlayerBar(ft.Container):
         return pending
 
     def _schedule_stream_prefetch(self, *, delay_s: float = _STREAM_PREFETCH_DELAY_S) -> None:
-        """Precarga en segundo plano las próximas pistas remotas para evitar espera al avanzar."""
+        """Precarga en segundo plano las próximas pistas remotas (búsqueda + URL de audio).
+
+        ``resolve_stream_info`` hace el matching de la canción y resuelve el stream;
+        guardarlo en la cola y en ``_STREAM_CACHE`` evita pagar búsqueda/extracción al
+        avanzar. Se precargan hasta 4 pistas con 2 resoluciones simultáneas para que
+        una pista lenta (excepción laxa o yt-dlp) no bloquee a la siguiente.
+        """
         self._cancel_stream_prefetch()
         if self._disposed:
             return
@@ -1817,37 +1946,45 @@ class PlayerBar(ft.Container):
             return
         seq = self._prefetch_seq
 
+        async def _resolve_one(item: PlayableTrack) -> None:
+            if self._disposed or seq != self._prefetch_seq:
+                return
+            idx = self.queue._find_track_index(item)
+            if idx < 0 or self.queue.tracks[idx] is not item:
+                return
+            if not (item.is_stream and item.is_stream_expired()):
+                return
+            try:
+                info = await asyncio.to_thread(resolve_stream_info, item.track)
+            except asyncio.CancelledError:
+                return
+            except Exception:
+                return
+            if self._disposed or seq != self._prefetch_seq:
+                return
+            url = str((info or {}).get("url") or "")
+            if not url:
+                return
+            fresh = build_stream_playable_track(url, item.track, info)
+            if fresh is None:
+                return
+            idx = self.queue._find_track_index(item)
+            if idx >= 0 and self.queue.tracks[idx] is item:
+                if item.queued_by_user:
+                    fresh = replace(fresh, queued_by_user=True)
+                self.queue.tracks[idx] = fresh
+
         async def _prefetch() -> None:
+            semaphore = asyncio.Semaphore(_STREAM_PREFETCH_CONCURRENCY)
             try:
                 if delay_s > 0:
                     await asyncio.sleep(delay_s)
-                for item in candidates:
-                    if self._disposed or seq != self._prefetch_seq:
-                        return
-                    idx = self.queue._find_track_index(item)
-                    if idx < 0 or self.queue.tracks[idx] is not item:
-                        continue
-                    if not (item.is_stream and item.is_stream_expired()):
-                        continue
-                    try:
-                        info = await asyncio.to_thread(resolve_stream_info, item.track)
-                    except asyncio.CancelledError:
-                        return
-                    except Exception:
-                        continue
-                    if self._disposed or seq != self._prefetch_seq:
-                        return
-                    url = str((info or {}).get("url") or "")
-                    if not url:
-                        continue
-                    fresh = build_stream_playable_track(url, item.track, info)
-                    if fresh is None:
-                        continue
-                    idx = self.queue._find_track_index(item)
-                    if idx >= 0 and self.queue.tracks[idx] is item:
-                        if item.queued_by_user:
-                            fresh = replace(fresh, queued_by_user=True)
-                        self.queue.tracks[idx] = fresh
+
+                async def _run(item: PlayableTrack) -> None:
+                    async with semaphore:
+                        await _resolve_one(item)
+
+                await asyncio.gather(*(_run(item) for item in candidates))
             except asyncio.CancelledError:
                 return
             finally:

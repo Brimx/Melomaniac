@@ -261,8 +261,8 @@ def clean_metadata(title: str, artist: str) -> tuple[str, str]:
 # aquí a propósito: recortarlos producía falsos perfectos («Suite - Playing
 # With Fire» == «Suite - The Arrival of the King»).
 _WEAK_QUALIFIER_RE = re.compile(
-    r"^(?:demo(?:\s+version)?|versions?|versión|remaster(?:ed)?(?:\s+\d{4})?|"
-    r"\d{4}(?:\s+remaster(?:ed)?)?|radio\s+edit|edit|edition|edición|"
+    r"^(?:demo(?:\s+version)?|versions?|versión|remaster(?:ed|izad[oa])?(?:\s+\d{4})?|"
+    r"\d{4}(?:\s+remaster(?:ed|izad[oa])?)?|radio\s+edit|edit|edition|edición|"
     r"album\s+version|original\s+version|single\s+version|"
     r"explicit(?:\s+version)?|clean(?:\s+version)?|"
     r"official\s+(?:audio|video|lyric\s+video|music\s+video|visualizer))$",
@@ -278,11 +278,11 @@ def _is_weak_qualifier(segment: str) -> bool:
 # Crédito feat./ft.: entre plataformas se mueve entre el título («peekaboo
 # (feat. AZ Chike)», Apple) y la lista de artistas (YouTube), sin cambiar la
 # grabación. Dejarlo hundía el título a ~59 y ningún candidato pasaba.
-_FEAT_SEGMENT_RE = re.compile(r"^(?:feat\.?|ft\.?)\b.*$", re.IGNORECASE)
+_FEAT_SEGMENT_RE = re.compile(r"^(?:feat\.?|ft\.?|featuring)\b.*$", re.IGNORECASE)
 # «(with X)» es la misma colaboración que feat.: Spotify lo escribe en el título
 # («luther (with sza)») y YouTube lo mueve a la lista de artistas.
 _WITH_SEGMENT_RE = re.compile(r"^with\b.*$", re.IGNORECASE)
-_FEAT_TRAILING_RE = re.compile(r"\s+(?:feat\.?|ft\.?)\s+.+$", re.IGNORECASE)
+_FEAT_TRAILING_RE = re.compile(r"\s+(?:feat\.?|ft\.?|featuring)\s+.+$", re.IGNORECASE)
 
 
 def core_title(text: str) -> str:

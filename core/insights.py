@@ -53,7 +53,7 @@ def library_collections(*, snapshots=None, verified_details=None, for_flow=False
     for platform, snapshot in snapshots.items():
         # Estadísticas/inventario mantienen fuera el catálogo remoto de Spotify;
         # Flow lo usa como fuente de perfil para playlists y favoritos.
-        if platform == "Spotify" and library_tracks is None:
+        if platform == "Spotify" and not for_flow:
             continue
         for summary in snapshot.items:
             cached = (playlist_cache.load(platform, summary.id, account_ref=snapshot.account_ref)

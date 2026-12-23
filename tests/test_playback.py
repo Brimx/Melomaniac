@@ -1670,6 +1670,42 @@ class TestPlayerBarLifecycleAndEdgeCases(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(panel._row_gen, gen_closed)
         bar.release()
 
+    async def test_play_remote_track_opens_manual_review_when_ambiguous(self) -> None:
+        from unittest.mock import patch
+
+        bar, _calls = self._make_bar()
+        tr = Track(
+            id="amb1", name="Ambiguous", artist="Artist", album="",
+            duration="3:00", img_url="", platform="Spotify", duration_ms=180_000,
+        )
+        chosen = Track(
+            id="ytpick", name="Ambiguous", artist="Artist", album="",
+            duration="3:00", img_url="", platform="YouTube", duration_ms=180_000,
+            source_url="https://www.youtube.com/watch?v=abcdefghijk",
+        )
+        reviewed: list[Track] = []
+
+        async def _fake_review(track_arg, _reason=""):
+            reviewed.append(track_arg)
+            return chosen
+
+        def _fake_resolve(track_arg):
+            if track_arg.id == "amb1":
+                return {"url": "", "error": "Ningún resultado coincide", "needs_review": True}
+            return {"url": "https://cdn.example/manual.opus", "ext": "webm",
+                    "acodec": "opus", "error": ""}
+
+        with (
+            patch("ui.player.player_bar.resolve_stream_info", side_effect=_fake_resolve),
+            patch.object(bar, "_open_playback_review", side_effect=_fake_review),
+        ):
+            ok = await bar.play_remote_track(tr)
+        self.assertTrue(ok)
+        self.assertEqual(len(reviewed), 1)
+        self.assertEqual(reviewed[0].id, "amb1")
+        self.assertEqual(bar.audio.src, "https://cdn.example/manual.opus")
+        bar.release()
+
     async def test_stream_prefetch_resolves_upcoming_tracks_in_background(self) -> None:
         from unittest.mock import patch
         from core.playback import build_pending_stream_track
@@ -1681,7 +1717,7 @@ class TestPlayerBarLifecycleAndEdgeCases(unittest.IsolatedAsyncioTestCase):
                 id=f"pf_{i}", name=f"Next {i}", artist="Artist", album="",
                 duration="3:00", img_url="", platform="Spotify", duration_ms=180_000,
             )
-            for i in range(4)
+            for i in range(5)
         ]
         items = [local_item] + [build_pending_stream_track(tr) for tr in pending_tracks]
         bar.queue.set_tracks(items, start_index=0)
@@ -1703,14 +1739,15 @@ class TestPlayerBarLifecycleAndEdgeCases(unittest.IsolatedAsyncioTestCase):
             self.assertIsNotNone(bar._prefetch_task)
             await bar._prefetch_task
 
-        # Solo precarga las próximas 2 pistas (pf_0 y pf_1), sin tocar pf_2 ni pf_3
-        self.assertEqual(resolved_ids, ["pf_0", "pf_1"])
+        # Precarga las próximas 4 pistas (pf_0..pf_3) con 2 en paralelo; pf_4 sigue pendiente.
+        self.assertEqual(sorted(resolved_ids), ["pf_0", "pf_1", "pf_2", "pf_3"])
         nxt = bar.queue.peek_next()
         self.assertIsNotNone(nxt)
         self.assertFalse(nxt.is_pending)
         self.assertEqual(nxt.path, "https://cdn.example/pf_0.opus")
-        self.assertEqual(bar.queue.tracks[2].path, "https://cdn.example/pf_1.opus")
-        self.assertTrue(bar.queue.tracks[3].is_pending)
+        for i in range(4):
+            self.assertEqual(bar.queue.tracks[i + 1].path, f"https://cdn.example/pf_{i}.opus")
+        self.assertTrue(bar.queue.tracks[5].is_pending)
         bar.release()
 
     async def test_stream_prefetch_cancelled_on_stop(self) -> None:

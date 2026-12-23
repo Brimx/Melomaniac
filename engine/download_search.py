@@ -30,6 +30,7 @@ from engine.download_matching import (
     MAX_VIDEO_DURATION_S as MAX_VIDEO_DURATION_S,
     _accept_result,
     _entry_matches_track,
+    _entry_playback_matches,
     _explicit_edition,
     _has_unwanted_version_marker as _has_unwanted_version_marker,
     _loose_best_entry,
@@ -433,8 +434,26 @@ def _youtube_video_id(track: Any) -> str:
     return ""
 
 
-def _search_query(track: Any) -> str:
-    """Consulta de búsqueda ``artista título`` sin ruido de metadatos."""
+_LEAD_ARTIST_RE = re.compile(
+    r"\s*(?:,|;|&|/|\bfeat\.?\b|\bft\.?\b|\bfeaturing\b|\band\b|\bx\b)\s*",
+    re.IGNORECASE,
+)
+
+
+def _lead_artist(artist: str) -> str:
+    """Primer crédito de una lista de artistas para la consulta de YouTube Music."""
+    parts = [p.strip() for p in _LEAD_ARTIST_RE.split(str(artist or "")) if p.strip()]
+    return parts[0] if parts else str(artist or "").strip()
+
+
+def _ytmusic_search_queries(track: Any) -> list[str]:
+    """Consultas para YouTube Music al estilo ytm-rs.
+
+    La consulta con todos los créditos («Eladio Carrion, Bad Bunny Kemba
+    Walker») desordena los resultados del catálogo; el artista principal
+    suele encontrar la canción al primero. Se conservan variantes con el
+    crédito completo y con el título delante por si la principal falla.
+    """
     original_title = str(getattr(track, "name", "") or "")
     title, artist = clean_metadata(
         original_title,
@@ -442,23 +461,47 @@ def _search_query(track: Any) -> str:
     )
     if _recording_qualifiers(original_title):
         title = original_title
-    query = f"{artist} {title}".strip()
-    return query or str(getattr(track, "name", "") or "")
+    lead = _lead_artist(artist)
+    queries: list[str] = []
+    for candidate in (
+        f"{lead} {title}".strip(),
+        f"{artist} {title}".strip(),
+        f"{title} {lead}".strip(),
+    ):
+        if candidate and candidate.casefold() not in {q.casefold() for q in queries}:
+            queries.append(candidate)
+    return queries or [str(original_title or "").strip()]
+
+
+def _search_query(track: Any) -> str:
+    """Consulta de búsqueda principal (artista principal + título, sin ruido)."""
+    return _ytmusic_search_queries(track)[0]
 
 
 def _search_ytmusic_songs(query: str, timeout_s: int) -> list[dict[str, Any]]:
-    """Busca pistas de audio de estudio en YouTube Music (``filter='songs'``)."""
-    try:
-        import requests
-        from ytmusicapi import YTMusic
+    """Busca pistas de audio de estudio en YouTube Music (``filter='songs'``).
 
-        with requests.Session() as session:
-            session.verify = _ensure_android_tls()
-            session.request = partial(session.request, timeout=timeout_s)
-            client = YTMusic(requests_session=session)
-            raw_items = client.search(query, filter="songs", limit=SEARCH_RESULT_COUNT) or []
-    except Exception:
-        return []
+    Reintenta una vez si la búsqueda devuelve vacío o lanza un error
+    transitorio: YouTube Music a veces responde sin elementos aunque la
+    canción exista (visto en pruebas en vivo con pistas populares).
+    """
+    raw_items: list[Any] = []
+    for attempt in range(2):
+        try:
+            import requests
+            from ytmusicapi import YTMusic
+
+            with requests.Session() as session:
+                session.verify = _ensure_android_tls()
+                session.request = partial(session.request, timeout=timeout_s)
+                client = YTMusic(requests_session=session)
+                raw_items = client.search(query, filter="songs", limit=SEARCH_RESULT_COUNT) or []
+        except Exception:
+            raw_items = []
+        if raw_items:
+            break
+        if attempt == 0:
+            time.sleep(0.15)
 
     entries: list[dict[str, Any]] = []
     for item in raw_items:
@@ -502,10 +545,33 @@ def _search_entries(
         return [], "Metadatos vacíos"
 
     if prefer_ytmusic:
-        ytm_entries = [e for e in _search_ytmusic_songs(query, timeout_s) if _entry_matches_track(track, e)]
-        if ytm_entries:
-            return ytm_entries, ""
+        queries = _ytmusic_search_queries(track)
+        had_items = False
+        for ytm_query in queries:
+            found = _search_ytmusic_songs(ytm_query, timeout_s)
+            if found:
+                had_items = True
+            ytm_entries = [e for e in found if _entry_matches_track(track, e)]
+            if ytm_entries:
+                return ytm_entries, ""
+        if had_items:
+            # Respuesta no vacía pero inestable (resultados de otra canción):
+            # un último intento con la consulta principal, como ytm-rs.
+            found = _search_ytmusic_songs(queries[0], timeout_s)
+            ytm_entries = [e for e in found if _entry_matches_track(track, e)]
+            if ytm_entries:
+                return ytm_entries, ""
 
+    entries, err = _search_ytdlp_query(query, timeout_s, result_count)
+    if entries:
+        return entries, ""
+    return [], err
+
+
+def _search_ytdlp_query(
+    query: str, timeout_s: int, result_count: int = 15,
+) -> tuple[list[dict[str, Any]], str]:
+    """Búsqueda ancha ``ytsearchN:`` sin validar; devuelve entradas crudas o error."""
     opts: dict[str, Any] = {
         "quiet": True,
         "no_warnings": True,
@@ -617,14 +683,19 @@ def _loose_playback_entries(track: Any, timeout_s: int) -> list[dict[str, Any]]:
     coincidencia, se incluyen las «Canciones» del catálogo de YouTube Music
     aunque el título esté traducido o cambie el crédito de artista (habitual
     en clásica y recopilaciones), junto con la búsqueda ancha de yt-dlp.
-    ``_loose_best_entry`` sigue exigiendo puntuación mínima y descartando
-    directos o vídeos demasiado largos. Descarga y transferencia mantienen el
-    filtro estricto de ``search_candidates``.
+    ``_loose_best_entry`` valida título, artista, calificadores y duración
+    como una búsqueda estricta, y descarta directos o vídeos demasiado largos.
+    Descarga y transferencia mantienen el filtro de ``search_candidates``.
     """
-    query = _search_query(track)
-    if not query:
+    queries = _ytmusic_search_queries(track)
+    if not queries:
         return []
-    catalogs = _search_ytmusic_songs(query, timeout_s)
+    catalogs: list[dict[str, Any]] = []
+    for query in queries:
+        found = _search_ytmusic_songs(query, timeout_s)
+        catalogs.extend(found)
+        if any(_entry_playback_matches(track, e) for e in found):
+            break
     wide_entries, _wide_error = _search_entries(
         track, timeout_s, prefer_ytmusic=False, result_count=15,
     )
@@ -637,6 +708,59 @@ def _loose_playback_entries(track: Any, timeout_s: int) -> list[dict[str, Any]]:
         seen.add(video_id)
         entries.append(entry)
     return entries
+
+
+def search_playback_candidates(
+    query: str, timeout_s: int = 15, limit: int = 10,
+) -> list[dict[str, Any]]:
+    """Candidatos crudos para revisión manual de reproducción (sin filtro estricto).
+
+    Devuelve pistas de YouTube Music y de la búsqueda ancha de yt-dlp para que
+    el usuario elija cuando el matching automático no tiene una coincidencia
+    segura. No descarta por título/artista/versión; solo directos y vídeos
+    demasiado largos.
+    """
+    q = str(query or "").strip()
+    if not q:
+        return []
+    entries: list[dict[str, Any]] = []
+    entries.extend(_search_ytmusic_songs(q, timeout_s))
+    wide, _err = _search_ytdlp_query(q, timeout_s, result_count=15)
+    entries.extend(wide)
+
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        video_id = str(entry.get("id") or "").strip()
+        title = str(entry.get("title") or "").strip()
+        if not video_id or not title or video_id in seen:
+            continue
+        if _reject_live(entry):
+            continue
+        duration_s = int(
+            entry.get("duration")
+            or duration_to_seconds(entry.get("duration_string") or "")
+            or 0
+        )
+        if duration_s > MAX_VIDEO_DURATION_S:
+            continue
+        seen.add(video_id)
+        artist = str(
+            entry.get("channel") or entry.get("uploader") or entry.get("artist") or ""
+        ).strip()
+        out.append({
+            "video_id": video_id,
+            "title": title,
+            "channel": artist,
+            "duration_s": duration_s,
+            "url": f"https://www.youtube.com/watch?v={video_id}",
+            "is_ytmusic_song": bool(entry.get("is_ytmusic_song")),
+        })
+        if len(out) >= limit:
+            break
+    return out
 
 
 def clear_stream_cache() -> None:
@@ -801,20 +925,31 @@ _INNERTUBE_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
-_INNERTUBE_CLIENTS: tuple[tuple[str, dict[str, Any], str, bool], ...] = (
+_IOS_PRODUCER_UA = (
+    "com.google.ios.youtubeproducer/0.147.945 "
+    "(iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+)
+_INNERTUBE_CLIENTS: tuple[tuple[str, dict[str, Any], str, bool, str], ...] = (
     ("VISIONOS", {
         "clientName": "VISIONOS", "clientVersion": "1.02",
         "deviceMake": "Apple", "deviceModel": "RealityDevice17,1",
         "osName": "visionOS", "osVersion": "26.5.23O471",
-    }, "101", False),
+    }, "101", False, _INNERTUBE_UA),
     ("ANDROID_VR", {
         "clientName": "ANDROID_VR", "clientVersion": "1.61.48",
         "deviceMake": "Oculus", "deviceModel": "Quest 3",
         "androidSdkVersion": 32, "osName": "Android", "osVersion": "12L",
-    }, "28", False),
+    }, "28", False, _INNERTUBE_UA),
     ("TVHTML5_SIMPLY_EMBEDDED_PLAYER", {
         "clientName": "TVHTML5_SIMPLY_EMBEDDED_PLAYER", "clientVersion": "2.0",
-    }, "85", True),
+    }, "85", True, _INNERTUBE_UA),
+    # Mismo último recurso que ytm-rs para canciones «Made for Kids»: visionOS
+    # responde UNPLAYABLE y este cliente devuelve AAC directo sin PO token.
+    ("IOS_PRODUCER", {
+        "clientName": "IOS_PRODUCER", "clientVersion": "0.147.945",
+        "deviceMake": "Apple", "deviceModel": "iPhone16,2",
+        "osName": "iPhone", "osVersion": "18.3.2.22D82",
+    }, "92", False, _IOS_PRODUCER_UA),
 )
 
 
@@ -875,7 +1010,7 @@ def _direct_innertube_audio_url(video_id: str, timeout_s: float) -> dict[str, An
     try:
         with httpx.Client(timeout=request_timeout, follow_redirects=True) as client:
             visitor = _innertube_visitor_data(client)
-            for _name, base_payload, client_id, embedded in _INNERTUBE_CLIENTS:
+            for _name, base_payload, client_id, embedded, client_ua in _INNERTUBE_CLIENTS:
                 payload = dict(base_payload)
                 payload["hl"] = "en"
                 payload["gl"] = "US"
@@ -886,7 +1021,7 @@ def _direct_innertube_audio_url(video_id: str, timeout_s: float) -> dict[str, An
                     context["thirdParty"] = {"embedUrl": "https://www.youtube.com/"}
                 headers = {
                     "Content-Type": "application/json",
-                    "User-Agent": _INNERTUBE_UA,
+                    "User-Agent": client_ua,
                     "X-Goog-Api-Format-Version": "2",
                     "X-YouTube-Client-Name": client_id,
                     "X-YouTube-Client-Version": payload["clientVersion"],
@@ -956,7 +1091,7 @@ def _resolve_watch_url(
     if vid_match:
         direct = _direct_innertube_audio_url(vid_match.group(1), timeout_s)
         if direct:
-            direct_ok = is_direct or loose or is_ytmusic_song
+            direct_ok = is_direct or is_ytmusic_song
             if not direct_ok:
                 direct_ok = _accept_result(
                     track,
@@ -1027,7 +1162,7 @@ def _resolve_watch_url(
             continue
         if _reject_live(info):
             return None, "Directo o vídeo demasiado largo descartado", True
-        if not is_direct and not loose:
+        if not is_direct:
             cand_title = str(info.get("title") or getattr(track, "name", "") or "")
             edition = _explicit_edition(cand_title, info.get("isExplicit"))
             requested = _track_edition(track)
@@ -1214,7 +1349,11 @@ def resolve_stream_info(
                 loose_entries = _loose_playback_entries(track, timeout_s)
                 best = _loose_best_entry(track, loose_entries)
                 if best is None:
-                    return {"url": "", "error": search.get("error") or "Sin resultados en YouTube"}
+                    return {
+                        "url": "",
+                        "error": search.get("error") or "Sin resultados en YouTube",
+                        "needs_review": True,
+                    }
                 loose_url = f"https://www.youtube.com/watch?v={best['id']}"
                 targets = [(loose_url, False, False)]
             else:
