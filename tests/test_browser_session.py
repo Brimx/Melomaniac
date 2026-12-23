@@ -476,6 +476,84 @@ class TestWindowsDiscoveryAndPublicPlaylists(unittest.TestCase):
             self.assertEqual(browser_session.derive_apple_public_bearer(), token)
             self.assertEqual(http.get.call_count, 3)
 
+    def test_apple_public_bearer_ignores_expired_env_token(self) -> None:
+        from unittest import mock
+        import httpx
+        import time
+
+        browser_session.clear_cache()
+        expired = _make_jwt(
+            {"kid": "WebPlayKid"},
+            {"iss": "AMPWebPlay", "exp": int(time.time()) - 60},
+        )
+        fresh = _make_jwt(
+            {"kid": "WebPlayKid"},
+            {"iss": "AMPWebPlay", "exp": int(time.time()) + 3600},
+        )
+        with (
+            mock.patch.object(
+                browser_session, "read_env_values",
+                return_value={"APPLE_AUTH_BEARER": expired},
+            ),
+            mock.patch.object(browser_session.httpx, "Client") as constructor,
+        ):
+            http = constructor.return_value.__enter__.return_value
+            http.get.side_effect = [
+                httpx.Response(200, text='<script src="/assets/music.js"></script>'),
+                httpx.Response(200, text=fresh),
+            ]
+            self.assertEqual(browser_session.derive_apple_public_bearer(), fresh)
+
+    def test_apple_public_bearer_uses_valid_env_token_without_fetching_bundle(self) -> None:
+        from unittest import mock
+        import time
+
+        browser_session.clear_cache()
+        valid = _make_jwt(
+            {"kid": "WebPlayKid"},
+            {"iss": "AMPWebPlay", "exp": int(time.time()) + 3600},
+        )
+        with (
+            mock.patch.object(
+                browser_session, "read_env_values",
+                return_value={"APPLE_AUTH_BEARER": valid},
+            ),
+            mock.patch.object(browser_session.httpx, "Client") as constructor,
+        ):
+            self.assertEqual(browser_session.derive_apple_public_bearer(), valid)
+            constructor.assert_not_called()
+
+    def test_apple_candidates_replaces_expired_env_bearer_with_fresh(self) -> None:
+        from unittest import mock
+        import time
+
+        browser_session.clear_cache()
+        expired = _make_jwt(
+            {"kid": "WebPlayKid"},
+            {"iss": "AMPWebPlay", "exp": int(time.time()) - 60},
+        )
+        firefox = BrowserProfile("firefox", "firefox", "Firefox · default-release", Path("/tmp/ff"), "default")
+        with (
+            mock.patch.object(browser_session, "detect", return_value=[firefox]),
+            mock.patch.object(
+                browser_session, "_profile_cookies",
+                return_value=[(".music.apple.com", "media-user-token", "ff_tok")],
+            ),
+            mock.patch.object(
+                browser_session, "read_env_values",
+                return_value={"APPLE_AUTH_BEARER": expired},
+            ),
+            mock.patch.object(
+                browser_session, "derive_apple_public_bearer",
+                return_value="fresh_bundle_bearer",
+            ) as derive,
+        ):
+            cands = list(browser_session.apple_candidates(None))
+        self.assertEqual(len(cands), 1)
+        self.assertEqual(cands[0][1]["bearer"], "fresh_bundle_bearer")
+        self.assertEqual(cands[0][1]["user_token"], "ff_tok")
+        derive.assert_called_once_with()
+
     def test_apple_public_catalog_playlist_uses_public_bearer_without_session(self) -> None:
         from unittest import mock
         from services.platforms import apple as am_mod

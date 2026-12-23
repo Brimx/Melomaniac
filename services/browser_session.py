@@ -660,16 +660,41 @@ def select_apple_jwt(js_text: str) -> str | None:
     return None
 
 
+def _apple_bearer_expired(bearer: str, *, leeway_s: float = 300.0) -> bool:
+    """``True`` si el JWT del bearer ya caducó (o caduca dentro del margen).
+
+    Apple rota el JWT público ``WebPlayKid``/``AMPWebPlay``; un valor viejo en
+    ``config/.env`` provoca 401 aunque la cookie ``media-user-token`` siga
+    activa. Un token opaco o sin ``exp`` no se descarta aquí.
+    """
+    raw = str(bearer or "").strip()
+    if raw.lower().startswith("bearer "):
+        raw = raw[7:].strip()
+    parts = raw.split(".")
+    if len(parts) != 3:
+        return False
+    try:
+        payload = json.loads(base64.urlsafe_b64decode(parts[1] + "==="))
+        exp = payload.get("exp") if isinstance(payload, dict) else None
+    except Exception:
+        return False
+    if not isinstance(exp, (int, float)):
+        return False
+    return float(exp) <= time.time() + max(0.0, leeway_s)
+
+
 def derive_apple_public_bearer() -> str | None:
-    """Obtiene el bearer de ``config/.env`` si existe; si no, lo deriva del bundle público."""
+    """Obtiene un bearer válido de ``config/.env`` o del bundle público actual."""
     env = read_env_values()
     env_bearer = env.get("APPLE_AUTH_BEARER", "").strip()
-    if env_bearer:
+    if env_bearer and not _apple_bearer_expired(env_bearer):
         return env_bearer
 
     global _APPLE_BUNDLE_BEARER
     if _APPLE_BUNDLE_BEARER is not None:
-        return _APPLE_BUNDLE_BEARER
+        if not _apple_bearer_expired(_APPLE_BUNDLE_BEARER):
+            return _APPLE_BUNDLE_BEARER
+        _APPLE_BUNDLE_BEARER = None
 
     ua = (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -789,6 +814,8 @@ def apple_candidates(
 
     env = read_env_values()
     env_bearer = env.get("APPLE_AUTH_BEARER", "").strip()
+    if env_bearer and _apple_bearer_expired(env_bearer):
+        env_bearer = ""
     env_utok = env.get("APPLE_MUSIC_USER_TOKEN", "").strip()
 
     items: list[tuple[str, dict]] = []
