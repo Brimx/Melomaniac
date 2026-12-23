@@ -73,29 +73,29 @@ I later added a local library and a built-in player. I use Linux and wanted to l
 
 | Home | Management |
 |---|---|
-| ![Melomaniac Home](assets/screenshots/inicio.webp) | ![Playlist management](assets/screenshots/gestion.webp) |
+| ![Melomaniac Home](assets/screenshots/inicio.png) | ![Playlist management](assets/screenshots/gestion.png) |
 
 | Library | Playlist details and lyrics |
 |---|---|
-| ![Music Library](assets/screenshots/biblioteca.webp) | ![Playlist details with synchronized lyrics](assets/screenshots/detalle-playlist-letras.webp) |
+| ![Music Library](assets/screenshots/biblioteca.png) | ![Playlist details with synchronized lyrics](assets/screenshots/detalle-playlist-letras.png) |
 
 | Downloads | Now Playing |
 |---|---|
-| ![Downloads](assets/screenshots/descargas.webp) | ![Now Playing scene](assets/screenshots/reproduciendo.webp) |
+| ![Downloads](assets/screenshots/descargas.png) | ![Now Playing scene](assets/screenshots/reproduciendo.png) |
 
 | Organize tracks | Transfer report |
 |---|---|
-| ![Organize dialog sorting tracks by artist](assets/screenshots/organizar-dialog.webp) | ![Transfer report showing tracks confirmed on Spotify](assets/screenshots/transfer-report.webp) |
+| ![Organize dialog sorting tracks by artist](assets/screenshots/organizar-dialog.png) | ![Transfer report showing tracks confirmed on Spotify](assets/screenshots/transfer-report.webp) |
 
 ### Android
 
 | Home | Library | Manage |
 |---|---|---|
-| ![Melomaniac Home on Android](assets/screenshots/android-inicio.webp) | ![Melomaniac Library on Android](assets/screenshots/android-biblioteca.webp) | ![Melomaniac Manage view on Android](assets/screenshots/android-gestion.webp) |
+| ![Melomaniac Home on Android](assets/screenshots/android-inicio.png) | ![Melomaniac Library on Android](assets/screenshots/android-biblioteca.png) | ![Melomaniac Manage view on Android](assets/screenshots/android-gestion.png) |
 
 | Now Playing | Lyrics | Downloads |
 |---|---|---|
-| ![Now Playing on Android](assets/screenshots/android-reproduciendo.webp) | ![Synced lyrics on Android](assets/screenshots/android-letras.webp) | ![Downloads on Android](assets/screenshots/android-descargas.webp) |
+| ![Now Playing on Android](assets/screenshots/android-reproduciendo.png) | ![Synced lyrics on Android](assets/screenshots/android-letras.png) | ![Downloads on Android](assets/screenshots/android-descargas.png) |
 
 [See the full feature tour and seven themes on the website](https://melomaniac.dev/?lang=en#funciones).
 

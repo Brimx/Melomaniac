@@ -73,29 +73,29 @@ Después le añadí una biblioteca local y un reproductor integrado. Uso Linux y
 
 | Inicio | Gestión |
 |---|---|
-| ![Inicio de Melomaniac](assets/screenshots/inicio.webp) | ![Gestión de playlists](assets/screenshots/gestion.webp) |
+| ![Inicio de Melomaniac](assets/screenshots/inicio.png) | ![Gestión de playlists](assets/screenshots/gestion.png) |
 
 | Biblioteca | Detalle de playlist y letras |
 |---|---|
-| ![Biblioteca musical](assets/screenshots/biblioteca.webp) | ![Detalle de playlist con letras sincronizadas](assets/screenshots/detalle-playlist-letras.webp) |
+| ![Biblioteca musical](assets/screenshots/biblioteca.png) | ![Detalle de playlist con letras sincronizadas](assets/screenshots/detalle-playlist-letras.png) |
 
 | Descargas | Reproduciendo |
 |---|---|
-| ![Descargas](assets/screenshots/descargas.webp) | ![Escena Reproduciendo](assets/screenshots/reproduciendo.webp) |
+| ![Descargas](assets/screenshots/descargas.png) | ![Escena Reproduciendo](assets/screenshots/reproduciendo.png) |
 
 | Organizar pistas | Reporte de transferencia |
 |---|---|
-| ![Diálogo Organizar con orden por artista](assets/screenshots/organizar-dialog.webp) | ![Reporte de transferencia con pistas confirmadas en Spotify](assets/screenshots/transfer-report.webp) |
+| ![Diálogo Organizar con orden por artista](assets/screenshots/organizar-dialog.png) | ![Reporte de transferencia con pistas confirmadas en Spotify](assets/screenshots/transfer-report.webp) |
 
 ### Android
 
 | Inicio | Biblioteca | Gestión |
 |---|---|---|
-| ![Inicio de Melomaniac en Android](assets/screenshots/android-inicio.webp) | ![Biblioteca de Melomaniac en Android](assets/screenshots/android-biblioteca.webp) | ![Vista Gestión de Melomaniac en Android](assets/screenshots/android-gestion.webp) |
+| ![Inicio de Melomaniac en Android](assets/screenshots/android-inicio.png) | ![Biblioteca de Melomaniac en Android](assets/screenshots/android-biblioteca.png) | ![Vista Gestión de Melomaniac en Android](assets/screenshots/android-gestion.png) |
 
 | Reproduciendo | Letras | Descargas |
 |---|---|---|
-| ![Reproduciendo en Android](assets/screenshots/android-reproduciendo.webp) | ![Letras sincronizadas en Android](assets/screenshots/android-letras.webp) | ![Descargas en Android](assets/screenshots/android-descargas.webp) |
+| ![Reproduciendo en Android](assets/screenshots/android-reproduciendo.png) | ![Letras sincronizadas en Android](assets/screenshots/android-letras.png) | ![Descargas en Android](assets/screenshots/android-descargas.png) |
 
 [Ver el recorrido de funciones y los siete temas en el sitio oficial](https://melomaniac.dev/?lang=es#funciones).
 
