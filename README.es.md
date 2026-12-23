@@ -42,7 +42,7 @@ Aplicación de escritorio y Android para **transferir playlists entre YouTube Mu
 
 ---
 
-**5.10.0** incorpora **Flow** personalizable (perfil local, interruptores de fuente, semillas, exclusión de artistas y renovación instantánea por mezcla), **lanzamientos recientes en Inicio** mediante Deezer, **sincronización de playlists** con modo espejo para manifiestos locales, **importación de favoritos multi-cuenta**, niveles de intensidad para la textura Seigaiha y fondo difuminado en Reproduciendo, además de mejoras de estabilidad en `libmpv`, Android Media3 e i18n. Consulta el [historial de cambios](CHANGELOG.es.md).
+**5.10.1** mejora la precisión y la velocidad del streaming: matching más estricto con búsqueda por artista principal, el respaldo `IOS_PRODUCER` de Innertube, precarga de 4 pistas en la cola y revisión manual de versiones, además de playlists y favoritos de Spotify en Flow. Consulta el [historial de cambios](CHANGELOG.es.md).
 
 ## Por qué existe Melomaniac
 

@@ -2,6 +2,12 @@
 
 **English** · [Español](CHANGELOG.es.md)
 
+## 5.10.1 — 2026-12-23
+
+- **Playback matching & streaming.** Normalize accents and recording qualifiers, validate the playback exception (title, artist, version and duration) instead of accepting covers or wrong songs, retry YouTube Music once on empty/unstable results, and search by lead artist before the full credit list. The direct Innertube path adds the `IOS_PRODUCER` client as a last resort, cutting yt-dlp fallbacks.
+- **Queue prefetch & manual review.** Background prefetch now resolves matching and stream URLs for the next 4 queued tracks with 2 concurrent workers. Ambiguous tracks open a manual candidate picker instead of failing silently, and `remasterizado` titles count as weak qualifiers.
+- **Flow with Spotify.** Spotify-owned playlists and favorites feed the Flow profile; fixed the `for_flow` collection condition, profile inclusion/override handling, and the Flow profile scope copy in ES/EN.
+
 ## 5.10.0 — 2026-12-21
 
 - **Flow profile & discovery.** Added a customizable local Flow profile (nickname and avatar), source toggles, seed selection, artist exclusions separated from Library exclusions, and a mix slider that renews recommendations on the fly while reusing the base catalog, alongside related artists and expanded Essentials from artist catalogs.

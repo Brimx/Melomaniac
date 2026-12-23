@@ -2,9 +2,17 @@
 
 **English** · [Español](RELEASE_NOTES.es.md)
 
-The current documented stable version is `5.10.0`. See the [changelog](CHANGELOG.md) for technical details. Packages are available on GitHub Releases.
+The current documented stable version is `5.10.1`. See the [changelog](CHANGELOG.md) for technical details. Packages are available on GitHub Releases.
 
 ---
+
+## v5.10.1 — Playback matching, streaming fallback & Flow Spotify fixes (2026-12-23)
+
+[Download Melomaniac 5.10.1](https://github.com/Brimx/Melomaniac/releases/tag/v5.10.1)
+
+- **Playback accuracy & speed.** Accent-insensitive matching, strict validation of playback exceptions, lead-artist YouTube Music queries and the `IOS_PRODUCER` Innertube client reduce wrong songs and yt-dlp fallbacks; queue prefetch now warms the next four tracks with two parallel workers.
+- **Manual review.** Ambiguous tracks open a candidate picker instead of failing silently, and `remasterizado` titles are recognized as weak qualifiers.
+- **Flow with Spotify.** Owned Spotify playlists and favorites feed the Flow profile, with corrected profile scope copy in Spanish and English.
 
 ## Melomaniac v5.10.0 — Flow, Playlist Sync, Home Releases & Listening Insights (2026-12-21)
 

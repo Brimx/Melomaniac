@@ -2,6 +2,12 @@
 
 [English](CHANGELOG.md) · **Español**
 
+## 5.10.1 — 2026-12-23
+
+- **Matching y streaming de reproducción.** Normalización de acentos y calificadores de grabación, validación de la excepción de reproducción (título, artista, versión y duración) en lugar de aceptar covers o canciones equivocadas, reintento de YouTube Music ante resultados vacíos o inestables y búsqueda por artista principal antes del crédito completo. La ruta directa de Innertube añade el cliente `IOS_PRODUCER` como último recurso y reduce los fallbacks a yt-dlp.
+- **Precarga de cola y revisión manual.** La precarga en segundo plano resuelve el matching y la URL de las próximas 4 pistas de la cola con 2 trabajadores en paralelo. Las pistas ambiguas abren un selector manual de candidatos en vez de fallar en silencio, y los títulos con `remasterizado` cuentan como calificadores débiles.
+- **Flow con Spotify.** Las playlists propias y los favoritos de Spotify alimentan el perfil de Flow; corregida la condición de colecciones `for_flow`, la inclusión/override del perfil y el texto del alcance del perfil en ES/EN.
+
 ## 5.10.0 — 2026-12-21
 
 - **Perfil Flow y descubrimiento.** Nuevo perfil local de Flow personalizable (apodo y avatar), interruptores de fuente, selección de semillas, exclusiones de artistas separadas de las de Biblioteca y deslizador de mezcla con renovación instantánea reutilizando el catálogo base, junto con artistas relacionados y ampliación de Esenciales desde el catálogo del artista.

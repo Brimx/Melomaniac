@@ -1,4 +1,28 @@
 {
+  "5.10.1": {
+    "headline": "More accurate streaming and Flow with Spotify",
+    "summary": "This patch tightens song matching, speeds up queue playback and brings Spotify playlists and favorites into your Flow profile.",
+    "items": [
+      {
+        "kind": "fix",
+        "icon": "WRENCH",
+        "title": "More accurate playback matching",
+        "body": "Playback no longer accepts covers, instrumentals or other artists by mistake: titles, artists, versions and durations are validated, accents are normalized and YouTube Music is queried by lead artist."
+      },
+      {
+        "kind": "improvement",
+        "icon": "SPARKLE",
+        "title": "Queue prefetch and manual version picker",
+        "body": "The next four queued tracks resolve their match and stream in advance with two parallel workers. If a track is still ambiguous, you can choose the right version instead of getting a silent failure."
+      },
+      {
+        "kind": "feat",
+        "icon": "HEART",
+        "title": "Spotify in your Flow profile",
+        "body": "Included Spotify playlists and favorites now shape your Flow profile alongside your other sources."
+      }
+    ]
+  },
   "5.10.0": {
     "headline": "Tailored discovery and smarter playlist sync",
     "summary": "This update refreshes Flow, brings recent artist releases to Home, and makes playlist synchronization safer across shared folders.",

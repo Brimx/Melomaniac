@@ -1,4 +1,28 @@
 {
+  "5.10.1": {
+    "headline": "Streaming más preciso y Flow con Spotify",
+    "summary": "Este parche afina el matching de canciones, acelera la reproducción de la cola e integra playlists y favoritos de Spotify en tu perfil de Flow.",
+    "items": [
+      {
+        "kind": "fix",
+        "icon": "WRENCH",
+        "title": "Matching de reproducción más preciso",
+        "body": "La reproducción ya no acepta covers, instrumentales ni otros artistas por error: se validan título, artista, versión y duración, se normalizan los acentos y YouTube Music se consulta por el artista principal."
+      },
+      {
+        "kind": "improvement",
+        "icon": "SPARKLE",
+        "title": "Precarga de cola y selector manual de versión",
+        "body": "Las próximas cuatro pistas de la cola resuelven su coincidencia y su stream por adelantado con dos trabajadores en paralelo. Si una pista sigue siendo ambigua, puedes elegir la versión correcta en vez de recibir un fallo silencioso."
+      },
+      {
+        "kind": "feat",
+        "icon": "HEART",
+        "title": "Spotify en tu perfil de Flow",
+        "body": "Las playlists de Spotify incluidas y tus favoritos ya cuentan para tu perfil de Flow junto con tus otras fuentes."
+      }
+    ]
+  },
   "5.10.0": {
     "headline": "Descubrimiento a tu medida y biblioteca sincronizada",
     "summary": "Esta actualización renueva Flow, suma lanzamientos recientes en Inicio y hace más segura la sincronización de tus playlists.",

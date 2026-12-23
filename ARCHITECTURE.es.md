@@ -1,10 +1,10 @@
-# Melomaniac v5.10.0 — Arquitectura
+# Melomaniac v5.10.1 — Arquitectura
 
 [← README](README.es.md) · [English](ARCHITECTURE.md) · [Diseño](DESIGN.es.md) · [Cambios](CHANGELOG.es.md)
 
 Melomaniac separa la interfaz Flet, el estado de la aplicación, los servicios de plataforma y el motor de normalización/matching. La versión actual integra YouTube Music, Apple Music y Spotify con archivos/texto locales, Biblioteca local, reproducción de audio y streaming de pistas compatibles.
 
-Este documento describe el código de `5.10.0` (escritorio y la app de Android). Consulta `APP_VERSION` en [`core/config.py`](core/config.py) para la versión actual de la app, y el [changelog](CHANGELOG.es.md) y las [notas de versión](RELEASE_NOTES.es.md) para los cambios por versión.
+Este documento describe el código de `5.10.1` (escritorio y la app de Android). Consulta `APP_VERSION` en [`core/config.py`](core/config.py) para la versión actual de la app, y el [changelog](CHANGELOG.es.md) y las [notas de versión](RELEASE_NOTES.es.md) para los cambios por versión.
 
 ## Capas y dependencias
 
