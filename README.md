@@ -42,7 +42,7 @@ Desktop and Android application to **transfer playlists between YouTube Music, A
 
 ---
 
-**5.10.1** improves streaming accuracy and responsiveness: stricter song matching with lead-artist search, the Innertube `IOS_PRODUCER` fallback, 4-track queue prefetch and manual version review, plus Spotify playlists and favorites in Flow. See the [changelog](CHANGELOG.md).
+**5.10.2** improves streaming accuracy and responsiveness: stricter song matching with lead-artist search, the Innertube `IOS_PRODUCER` fallback, 4-track queue prefetch and manual version review, plus Spotify playlists and favorites in Flow and refreshed Apple Music public bearers. See the [changelog](CHANGELOG.md).
 
 ## Why Melomaniac exists
 

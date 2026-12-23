@@ -42,7 +42,7 @@ Aplicación de escritorio y Android para **transferir playlists entre YouTube Mu
 
 ---
 
-**5.10.1** mejora la precisión y la velocidad del streaming: matching más estricto con búsqueda por artista principal, el respaldo `IOS_PRODUCER` de Innertube, precarga de 4 pistas en la cola y revisión manual de versiones, además de playlists y favoritos de Spotify en Flow. Consulta el [historial de cambios](CHANGELOG.es.md).
+**5.10.2** mejora la precisión y la velocidad del streaming: matching más estricto con búsqueda por artista principal, el respaldo `IOS_PRODUCER` de Innertube, precarga de 4 pistas en la cola y revisión manual de versiones, además de playlists y favoritos de Spotify en Flow y renovación del bearer público de Apple Music. Consulta el [historial de cambios](CHANGELOG.es.md).
 
 ## Por qué existe Melomaniac
 

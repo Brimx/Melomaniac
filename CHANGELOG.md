@@ -2,11 +2,13 @@
 
 **English** · [Español](CHANGELOG.es.md)
 
-## 5.10.1 — 2026-12-23
+## 5.10.2 — 2026-12-23
 
 - **Playback matching & streaming.** Normalize accents and recording qualifiers, validate the playback exception (title, artist, version and duration) instead of accepting covers or wrong songs, retry YouTube Music once on empty/unstable results, and search by lead artist before the full credit list. The direct Innertube path adds the `IOS_PRODUCER` client as a last resort, cutting yt-dlp fallbacks.
 - **Queue prefetch & manual review.** Background prefetch now resolves matching and stream URLs for the next 4 queued tracks with 2 concurrent workers. Ambiguous tracks open a manual candidate picker instead of failing silently, and `remasterizado` titles count as weak qualifiers.
 - **Flow with Spotify.** Spotify-owned playlists and favorites feed the Flow profile; fixed the `for_flow` collection condition, profile inclusion/override handling, and the Flow profile scope copy in ES/EN.
+- **Apple Music sessions.** Ignore expired `WebPlayKid` public bearer values from `config/.env` and derive a fresh one from the current `music.apple.com` bundle, so active `media-user-token` sessions are no longer rejected with HTTP 401.
+- **Native extension security.** Bump `pyo3` to 0.29.0 in `native/Cargo.toml` and `native/Cargo.lock` to address GHSA-36hh-v3qg-5jq4 (#14).
 
 ## 5.10.0 — 2026-12-21
 

@@ -1,5 +1,5 @@
 {
-  "5.10.1": {
+  "5.10.2": {
     "headline": "More accurate streaming and Flow with Spotify",
     "summary": "This patch tightens song matching, speeds up queue playback and brings Spotify playlists and favorites into your Flow profile.",
     "items": [
@@ -20,6 +20,12 @@
         "icon": "HEART",
         "title": "Spotify in your Flow profile",
         "body": "Included Spotify playlists and favorites now shape your Flow profile alongside your other sources."
+      },
+      {
+        "kind": "fix",
+        "icon": "ARROWS_CLOCKWISE",
+        "title": "Apple Music sessions stay active",
+        "body": "Expired public bearer values in config/.env are ignored and refreshed from Apple's current bundle, so your media-user-token session is accepted again."
       }
     ]
   },

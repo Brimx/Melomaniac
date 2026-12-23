@@ -1,5 +1,5 @@
 {
-  "5.10.1": {
+  "5.10.2": {
     "headline": "Streaming más preciso y Flow con Spotify",
     "summary": "Este parche afina el matching de canciones, acelera la reproducción de la cola e integra playlists y favoritos de Spotify en tu perfil de Flow.",
     "items": [
@@ -20,6 +20,12 @@
         "icon": "HEART",
         "title": "Spotify en tu perfil de Flow",
         "body": "Las playlists de Spotify incluidas y tus favoritos ya cuentan para tu perfil de Flow junto con tus otras fuentes."
+      },
+      {
+        "kind": "fix",
+        "icon": "ARROWS_CLOCKWISE",
+        "title": "Las sesiones de Apple Music siguen activas",
+        "body": "Los bearer públicos caducados de config/.env se ignoran y renuevan desde el bundle actual de Apple, así tu sesión con media-user-token vuelve a aceptarse."
       }
     ]
   },
