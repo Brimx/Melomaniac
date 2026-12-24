@@ -1114,6 +1114,17 @@ class NowPlayingScene(ft.Container):
                 _read_setting("get_scene_right_open", "scene_right_panel_open", True)
             )
 
+    def _set_background_host_visible(self, visible: bool) -> None:
+        """Oculta la app de fondo en Android mientras la escena cubre 100 % de pantalla."""
+        from ui.mobile import is_android
+
+        if not is_android(self._page_ref):
+            return
+        host = getattr(self._page_ref, "_ui_scale_host", None)
+        if host is not None and getattr(host, "visible", True) != visible:
+            host.visible = visible
+            safe_update(host)
+
     def open(self) -> None:
         if self._disposed:
             return
@@ -1126,6 +1137,7 @@ class NowPlayingScene(ft.Container):
             sync_bar()
         self._install_page_hooks()
         self._reload_motion_settings()
+        self._set_background_host_visible(False)
 
         overlay = getattr(self._page_ref, "overlay", None)
         if isinstance(overlay, list) and self not in overlay:
@@ -1214,6 +1226,7 @@ class NowPlayingScene(ft.Container):
         self._open_gen += 1
         gen = self._open_gen
         self._is_open = False
+        self._set_background_host_visible(True)
         self._last_cover_url = None
         self._stop_title_marquee()
         self._letra_view.set_active_visibility(False)
@@ -1263,6 +1276,7 @@ class NowPlayingScene(ft.Container):
     def dispose(self) -> None:
         self._disposed = True
         self._is_open = False
+        self._set_background_host_visible(True)
         cava_task = getattr(self, "_scene_cava_task", None)
         if cava_task is not None and not cava_task.done():
             cava_task.cancel()
@@ -1335,8 +1349,11 @@ class NowPlayingScene(ft.Container):
             self._amb_a.opacity = 1.0
             self._amb_b.opacity = 0.0
             self._amb_b.visible = False
+            from ui.mobile import is_android
+
             want_blur_spin = (
-                self._is_open
+                not is_android(self._page_ref)
+                and self._is_open
                 and self._window_focused
                 and bool(getattr(self.player_bar, "is_playing", False))
                 and not reduce
@@ -1829,10 +1846,17 @@ class NowPlayingScene(ft.Container):
             return
 
         async def _load() -> None:
+            from ui.mobile import is_android
+
+            android = is_android(self._page_ref)
+
             def _worker() -> tuple[tuple[str, str] | None, str | None, bytes | None]:
                 path = _resolve_local_cover(img_url)
                 if path is None:
                     return None, None, None
+                if android:
+                    # En Android evita rasterizar blur de pantalla completa y ASCII pesado.
+                    return extract_ambient_pair(path), None, None
                 return (
                     extract_ambient_pair(path),
                     extract_ascii_art(path),
@@ -2769,12 +2793,15 @@ class NowPlayingScene(ft.Container):
         safe_update(self._page_ref)
 
     def _sync_scene_cava(self) -> None:
-        """Activa o detiene el CAVA simulado compacto (0 CPU en pausa o cerrada)."""
+        """Activa o detiene el CAVA simulado compacto (0 CPU en pausa, cerrada o Android)."""
         cava = getattr(self, "_scene_cava", None)
         if cava is None:
             return
+        from ui.mobile import is_android
+
         want = (
-            self._is_open
+            not is_android(self._page_ref)
+            and self._is_open
             and self._window_focused
             and bool(getattr(self.player_bar, "is_playing", False))
             and not self._reduce_motion_setting

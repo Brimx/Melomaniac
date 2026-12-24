@@ -34,7 +34,7 @@ class PcmSpectrumSink(
     }
 
     @Volatile
-    var enabled: Boolean = true
+    var enabled: Boolean = false
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var sampleRate = 44100
@@ -61,63 +61,70 @@ class PcmSpectrumSink(
     }
 
     override fun flush(sampleRateHz: Int, channelCount: Int, encoding: Int) {
-        this.sampleRate = max(8000, sampleRateHz)
-        this.channelCount = max(1, channelCount)
-        this.encoding = encoding
-        this.coeffs = buildCoeffs(this.sampleRate)
-        this.peakEnv = 0.25
+        try {
+            this.sampleRate = max(8000, sampleRateHz)
+            this.channelCount = max(1, channelCount)
+            this.encoding = encoding
+            this.coeffs = buildCoeffs(this.sampleRate)
+            this.peakEnv = 0.25
+        } catch (_: Throwable) {
+        }
     }
 
     override fun handleBuffer(buffer: ByteBuffer) {
         if (!enabled || encoding != C.ENCODING_PCM_16BIT) return
-        val now = SystemClock.elapsedRealtime()
-        if (now - lastEmitMs < MIN_EMIT_INTERVAL_MS) return
+        try {
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastEmitMs < MIN_EMIT_INTERVAL_MS) return
 
-        val dup = buffer.slice().order(ByteOrder.LITTLE_ENDIAN)
-        val ch = channelCount
-        val bytesPerFrame = 2 * ch
-        val totalFrames = dup.remaining() / bytesPerFrame
-        if (totalFrames < WIN_SIZE) return
+            val dup = buffer.slice().order(ByteOrder.LITTLE_ENDIAN)
+            val ch = channelCount
+            val bytesPerFrame = 2 * ch
+            if (bytesPerFrame <= 0) return
+            val totalFrames = dup.remaining() / bytesPerFrame
+            if (totalFrames < WIN_SIZE) return
 
-        // Submuestrea uniformemente si el bloque es grande para mantener O(WIN_SIZE)
-        val stride = max(1, totalFrames / WIN_SIZE)
-        val invScale = 1.0 / (32768.0 * ch)
-        for (k in 0 until WIN_SIZE) {
-            val frameIdx = min(totalFrames - 1, k * stride)
-            val byteOff = frameIdx * bytesPerFrame
-            var sum = 0.0
-            for (c in 0 until ch) {
-                sum += dup.getShort(byteOff + c * 2).toDouble()
-            }
-            windowBuf[k] = sum * invScale * hann[k]
-        }
-
-        val raw = DoubleArray(BANDS)
-        var framePeak = 0.0
-        for (b in 0 until BANDS) {
-            val coeff = coeffs[b]
-            var s1 = 0.0
-            var s2 = 0.0
+            // Submuestrea uniformemente si el bloque es grande para mantener O(WIN_SIZE)
+            val stride = max(1, totalFrames / WIN_SIZE)
+            val invScale = 1.0 / (32768.0 * ch)
             for (k in 0 until WIN_SIZE) {
-                val s0 = windowBuf[k] + coeff * s1 - s2
-                s2 = s1
-                s1 = s0
+                val frameIdx = min(totalFrames - 1, k * stride)
+                val byteOff = frameIdx * bytesPerFrame
+                var sum = 0.0
+                for (c in 0 until ch) {
+                    sum += dup.getShort(byteOff + c * 2).toDouble()
+                }
+                windowBuf[k] = sum * invScale * hann[k]
             }
-            val power = s1 * s1 + s2 * s2 - coeff * s1 * s2
-            val mag = if (power > 0.0) sqrt(power) else 0.0
-            val v = ln1p(mag * 4.5)
-            raw[b] = v
-            if (v > framePeak) framePeak = v
-        }
 
-        peakEnv = max(max(framePeak, peakEnv * 0.96), 0.12)
-        val norm = peakEnv
-        val out = ArrayList<Double>(BANDS)
-        for (b in 0 until BANDS) {
-            val level = max(0.05, min(1.0, raw[b] / norm))
-            out.add(level)
+            val raw = DoubleArray(BANDS)
+            var framePeak = 0.0
+            for (b in 0 until BANDS) {
+                val coeff = coeffs[b]
+                var s1 = 0.0
+                var s2 = 0.0
+                for (k in 0 until WIN_SIZE) {
+                    val s0 = windowBuf[k] + coeff * s1 - s2
+                    s2 = s1
+                    s1 = s0
+                }
+                val power = s1 * s1 + s2 * s2 - coeff * s1 * s2
+                val mag = if (power > 0.0) sqrt(power) else 0.0
+                val v = ln1p(mag * 4.5)
+                raw[b] = v
+                if (v > framePeak) framePeak = v
+            }
+
+            peakEnv = max(max(framePeak, peakEnv * 0.96), 0.12)
+            val norm = peakEnv
+            val out = ArrayList<Double>(BANDS)
+            for (b in 0 until BANDS) {
+                val level = max(0.05, min(1.0, raw[b] / norm))
+                out.add(level)
+            }
+            lastEmitMs = now
+            mainHandler.post { onBands(out) }
+        } catch (_: Throwable) {
         }
-        lastEmitMs = now
-        mainHandler.post { onBands(out) }
     }
 }

@@ -38,6 +38,7 @@ _KEY_ONBOARDING_DONE = "onboarding_done"
 _KEY_LAST_SEEN_WHATS_NEW = "last_seen_whats_new_version"
 _KEY_QUEUE_OPEN = "queue_panel_open"
 _KEY_QUEUE_TAB = "queue_panel_tab"
+_KEY_LAST_MODULE = "last_active_module"
 _KEY_QUEUE_MODE = "queue_mode"
 _KEY_LYRICS_ENABLED = "lyrics_enabled"
 _KEY_LYRICS_PROVIDER = "lyrics_provider"
@@ -761,6 +762,31 @@ def get_queue_tab() -> str:
 def set_queue_tab(tab: str) -> None:
     """Persiste la pestaña activa del panel lateral ('cola' o 'letra')."""
     _set_choice(_KEY_QUEUE_TAB, tab, "cola", _VALID_QUEUE_TABS)
+
+
+def get_last_module(default: int = 4) -> int:
+    """Último módulo principal abierto (por defecto Inicio = 4)."""
+    raw = load_settings().get(_KEY_LAST_MODULE)
+    try:
+        idx = int(raw)
+    except (TypeError, ValueError):
+        return default
+    return idx if 0 <= idx <= 10 else default
+
+
+def set_last_module(idx: int) -> None:
+    """Persiste el último módulo principal abierto."""
+    try:
+        val = int(idx)
+    except (TypeError, ValueError):
+        return
+    if not (0 <= val <= 10):
+        return
+    data = load_settings()
+    if data.get(_KEY_LAST_MODULE) == val:
+        return
+    data[_KEY_LAST_MODULE] = val
+    save_settings(data)
 
 
 def get_queue_mode() -> str:

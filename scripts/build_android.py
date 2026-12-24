@@ -132,6 +132,7 @@ def stage_project(project: Path) -> None:
             shutil.copy2(ROOT / name, target)
     (project / "assets").mkdir(exist_ok=True)
     shutil.copy2(project / "resources" / "icon.png", project / "assets" / "icon.png")
+    shutil.copy2(project / "resources" / "icon.png", project / "assets" / "splash_android.png")
 
 
 def _check_elf(path: str, data: bytes, readelf: str, temporary: Path) -> None:

@@ -1,8 +1,11 @@
 package com.brimx.media3
 
+import android.app.ActivityManager
+import android.app.ApplicationExitInfo
 import android.app.Notification
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.audiofx.Equalizer
@@ -19,11 +22,14 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.TeeAudioProcessor
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaController
@@ -34,6 +40,13 @@ import androidx.media3.session.SessionToken
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.ListenableFuture
 import java.io.File
+import java.io.PrintWriter
+import java.io.StringWriter
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
 
 /**
@@ -52,10 +65,198 @@ object Media3AudioEngine {
 
     private var eqEnabled: Boolean = false
     private var eqBandsDb: List<Double> = List(10) { 0.0 }
+    private var equalizerSessionId: Int = C.AUDIO_SESSION_ID_UNSET
     private var lastReportedDurationMs: Long = 0L
     private var lastEmittedState: String? = null
     private var preparingNewItem: Boolean = false
     private var controllerFuture: ListenableFuture<MediaController>? = null
+    private val crashHandlerInstalled = AtomicBoolean(false)
+    private val recentErrors = ArrayDeque<String>(8)
+    private const val CRASH_FILE_NAME = "last_android_crash.txt"
+    private const val MAX_ERRORS = 8
+    private const val POSITION_PUSH_INTERVAL_MS = 1000L
+    private var positionTickerActive: Boolean = false
+    private val positionTicker = object : Runnable {
+        override fun run() {
+            val exo = player
+            if (!positionTickerActive || exo == null || !exo.isPlaying) {
+                positionTickerActive = false
+                return
+            }
+            try {
+                val pos = exo.currentPosition.coerceAtLeast(0L)
+                val dur = exo.duration.coerceAtLeast(0L)
+                emit(mapOf("type" to "position", "position_ms" to pos, "duration_ms" to dur))
+            } catch (_: Throwable) {
+            }
+            mainHandler.postDelayed(this, POSITION_PUSH_INTERVAL_MS)
+        }
+    }
+
+    private fun startPositionTicker() {
+        if (positionTickerActive) return
+        positionTickerActive = true
+        mainHandler.removeCallbacks(positionTicker)
+        mainHandler.postDelayed(positionTicker, POSITION_PUSH_INTERVAL_MS)
+    }
+
+    private fun stopPositionTicker() {
+        positionTickerActive = false
+        mainHandler.removeCallbacks(positionTicker)
+    }
+
+    fun getSystemVolume(context: Context?): Float {
+        val ctx = context ?: appContext ?: return 1.0f
+        return try {
+            val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return 1.0f
+            val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            if (max <= 0) return 1.0f
+            val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+            (cur.toFloat() / max.toFloat()).coerceIn(0f, 1f)
+        } catch (_: Throwable) {
+            1.0f
+        }
+    }
+
+    fun emitSystemVolume(context: Context? = null) {
+        val vol = getSystemVolume(context)
+        emit(mapOf("type" to "volume", "volume" to vol.toDouble()))
+    }
+
+    private fun utcTimestamp(ms: Long = System.currentTimeMillis()): String {
+        return try {
+            val fmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
+            fmt.timeZone = TimeZone.getTimeZone("UTC")
+            fmt.format(Date(ms))
+        } catch (_: Throwable) {
+            ms.toString()
+        }
+    }
+
+    @Synchronized
+    fun recordError(contextLabel: String, err: Throwable? = null, detail: String? = null) {
+        val parts = mutableListOf("[${utcTimestamp()}] $contextLabel")
+        if (!detail.isNullOrBlank()) {
+            parts.add(detail.take(240))
+        }
+        if (err != null) {
+            val msg = err.message?.take(200).orEmpty()
+            val cause = err.cause?.let { "${it.javaClass.simpleName}: ${it.message?.take(120).orEmpty()}" }
+            parts.add(
+                buildString {
+                    append(err.javaClass.simpleName)
+                    if (msg.isNotEmpty()) append(": ").append(msg)
+                    if (!cause.isNullOrBlank()) append(" | cause=").append(cause)
+                }
+            )
+        }
+        val entry = parts.joinToString(" — ")
+        if (recentErrors.size >= MAX_ERRORS) {
+            recentErrors.removeFirst()
+        }
+        recentErrors.addLast(entry)
+    }
+
+    fun installCrashHandler(context: Context) {
+        if (!crashHandlerInstalled.compareAndSet(false, true)) return
+        val appCtx = context.applicationContext
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            try {
+                val sw = StringWriter()
+                throwable.printStackTrace(PrintWriter(sw))
+                val trace = sw.toString().take(6000)
+                val report = buildString {
+                    appendLine("Timestamp: ${utcTimestamp()}")
+                    appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT})")
+                    appendLine("Thread: ${thread.name} (id=${thread.id})")
+                    appendLine("Exception: ${throwable.javaClass.name}: ${throwable.message.orEmpty()}")
+                    appendLine("Traceback:")
+                    append(trace)
+                }
+                File(appCtx.filesDir, CRASH_FILE_NAME).writeText(report, Charsets.UTF_8)
+            } catch (_: Throwable) {
+            }
+            previous?.uncaughtException(thread, throwable)
+        }
+    }
+
+    private fun exitReasonName(reason: Int): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return reason.toString()
+        return when (reason) {
+            ApplicationExitInfo.REASON_EXIT_SELF -> "EXIT_SELF"
+            ApplicationExitInfo.REASON_SIGNALED -> "SIGNALED"
+            ApplicationExitInfo.REASON_LOW_MEMORY -> "LOW_MEMORY"
+            ApplicationExitInfo.REASON_CRASH -> "CRASH"
+            ApplicationExitInfo.REASON_CRASH_NATIVE -> "CRASH_NATIVE"
+            ApplicationExitInfo.REASON_ANR -> "ANR"
+            ApplicationExitInfo.REASON_INITIALIZATION_FAILURE -> "INIT_FAILURE"
+            ApplicationExitInfo.REASON_PERMISSION_CHANGE -> "PERMISSION_CHANGE"
+            ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "EXCESSIVE_RESOURCE"
+            ApplicationExitInfo.REASON_USER_REQUESTED -> "USER_REQUESTED"
+            ApplicationExitInfo.REASON_USER_STOPPED -> "USER_STOPPED"
+            ApplicationExitInfo.REASON_DEPENDENCY_DIED -> "DEPENDENCY_DIED"
+            ApplicationExitInfo.REASON_OTHER -> "OTHER"
+            else -> "REASON_$reason"
+        }
+    }
+
+    fun getDiagnostics(context: Context): Map<String, Any?> {
+        val ctx = context.applicationContext
+        val out = mutableMapOf<String, Any?>(
+            "device" to "${Build.MANUFACTURER} ${Build.MODEL}".trim(),
+            "android" to "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
+            "abi" to (Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"),
+        )
+        try {
+            val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            if (am != null) {
+                val mi = ActivityManager.MemoryInfo()
+                am.getMemoryInfo(mi)
+                out["mem_avail_mb"] = (mi.availMem / (1024L * 1024L)).toInt()
+                out["mem_total_mb"] = (mi.totalMem / (1024L * 1024L)).toInt()
+                out["low_memory"] = mi.lowMemory
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    val reasons = mutableListOf<String>()
+                    val history = am.getHistoricalProcessExitReasons(ctx.packageName, 0, 6)
+                    for (info in history) {
+                        if (info.reason == ApplicationExitInfo.REASON_USER_REQUESTED ||
+                            info.reason == ApplicationExitInfo.REASON_EXIT_SELF
+                        ) {
+                            continue
+                        }
+                        val pssMb = info.pss / 1024L
+                        val rssMb = info.rss / 1024L
+                        val desc = info.description?.trim()?.take(200).orEmpty()
+                        val line = buildString {
+                            append("[${utcTimestamp(info.timestamp)}] ")
+                            append(exitReasonName(info.reason))
+                            append(" (pss=${pssMb}MB, rss=${rssMb}MB)")
+                            if (desc.isNotEmpty()) append(" — ").append(desc)
+                        }
+                        reasons.add(line)
+                        if (reasons.size >= 3) break
+                    }
+                    out["exit_reasons"] = reasons
+                }
+            }
+        } catch (_: Throwable) {
+        }
+        synchronized(this) {
+            out["media3_errors"] = recentErrors.toList()
+        }
+        try {
+            val crashFile = File(ctx.filesDir, CRASH_FILE_NAME)
+            if (crashFile.isFile) {
+                val text = crashFile.readText(Charsets.UTF_8).trim()
+                if (text.isNotEmpty()) {
+                    out["native_crash"] = if (text.length > 3500) text.takeLast(3500) else text
+                }
+            }
+        } catch (_: Throwable) {
+        }
+        return out
+    }
 
     fun emitMediaAction(action: String, positionMs: Long? = null) {
         val payload = mutableMapOf<String, Any?>("type" to "media_action", "action" to action)
@@ -66,12 +267,27 @@ object Media3AudioEngine {
     }
 
     private fun ensureMediaServiceBound(context: Context) {
-        if (controllerFuture != null) return
+        val existing = controllerFuture
+        if (existing != null) {
+            if (!existing.isDone) return
+            val alive = try {
+                !existing.isCancelled && existing.get().isConnected
+            } catch (_: Throwable) {
+                false
+            }
+            if (alive) return
+            try {
+                MediaController.releaseFuture(existing)
+            } catch (_: Throwable) {
+            }
+            controllerFuture = null
+        }
         try {
             val ctx = context.applicationContext
             val token = SessionToken(ctx, ComponentName(ctx, MelomaniacMediaService::class.java))
             controllerFuture = MediaController.Builder(ctx, token).buildAsync()
-        } catch (_: Throwable) {
+        } catch (err: Throwable) {
+            recordError("bind_service", err)
         }
     }
 
@@ -117,9 +333,18 @@ object Media3AudioEngine {
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
+        val httpFactory = DefaultHttpDataSource.Factory()
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(15_000)
+            .setReadTimeoutMs(20_000)
+        val mediaSourceFactory = DefaultMediaSourceFactory(ctx)
+            .setDataSourceFactory(DefaultDataSource.Factory(ctx, httpFactory))
+
         val exo = ExoPlayer.Builder(ctx, renderersFactory)
+            .setMediaSourceFactory(mediaSourceFactory)
             .setAudioAttributes(attrs, true)
             .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
 
         exo.addListener(object : Player.Listener {
@@ -152,13 +377,17 @@ object Media3AudioEngine {
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) {
+                    startPositionTicker()
                     emitState("playing")
-                } else if (
-                    exo.playbackState == Player.STATE_READY &&
-                    (!exo.playWhenReady ||
-                        exo.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE)
-                ) {
-                    emitState("paused")
+                } else {
+                    stopPositionTicker()
+                    if (
+                        exo.playbackState == Player.STATE_READY &&
+                        (!exo.playWhenReady ||
+                            exo.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE)
+                    ) {
+                        emitState("paused")
+                    }
                 }
             }
 
@@ -177,6 +406,9 @@ object Media3AudioEngine {
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                val detail = "${error.errorCodeName}: ${error.message.orEmpty()}"
+                recordError("exo_player", error, detail)
+                emit(mapOf("type" to "player_error", "code" to error.errorCodeName, "message" to detail))
                 emitState("stopped")
             }
 
@@ -205,12 +437,15 @@ object Media3AudioEngine {
         emit(mapOf("type" to "state", "state" to state))
     }
 
-    fun emitCurrentSnapshot() {
+    fun emitCurrentSnapshot(context: Context? = null) {
+        emitSystemVolume(context)
         val exo = player ?: return
         val dur = exo.duration
         if (dur > 0) {
             emit(mapOf("type" to "duration", "duration_ms" to dur))
         }
+        val pos = exo.currentPosition.coerceAtLeast(0L)
+        emit(mapOf("type" to "position", "position_ms" to pos, "duration_ms" to dur.coerceAtLeast(0L)))
         val state = when (exo.playbackState) {
             Player.STATE_READY -> if (
                 exo.playWhenReady &&
@@ -222,18 +457,39 @@ object Media3AudioEngine {
         }
         lastEmittedState = state
         emit(mapOf("type" to "state", "state" to state))
+        if (exo.isPlaying) {
+            startPositionTicker()
+        }
     }
 
     private fun attachEqualizer(sessionId: Int) {
+        if (!eqEnabled) {
+            if (equalizer != null) {
+                try {
+                    equalizer?.release()
+                } catch (_: Throwable) {
+                }
+                equalizer = null
+                equalizerSessionId = C.AUDIO_SESSION_ID_UNSET
+            }
+            return
+        }
         if (sessionId == C.AUDIO_SESSION_ID_UNSET || sessionId <= 0) return
+        if (equalizer != null && equalizerSessionId == sessionId) {
+            applyEqualizerBands()
+            return
+        }
         try {
             equalizer?.release()
             equalizer = Equalizer(0, sessionId).apply {
-                enabled = eqEnabled
+                enabled = true
             }
+            equalizerSessionId = sessionId
             applyEqualizerBands()
-        } catch (_: Throwable) {
+        } catch (err: Throwable) {
+            recordError("equalizer_attach", err)
             equalizer = null
+            equalizerSessionId = C.AUDIO_SESSION_ID_UNSET
         }
     }
 
@@ -313,6 +569,18 @@ object Media3AudioEngine {
         player?.pause()
     }
 
+    fun stop() {
+        stopPositionTicker()
+        try {
+            player?.stop()
+            player?.clearMediaItems()
+        } catch (err: Throwable) {
+            recordError("stop", err)
+        }
+        lastReportedDurationMs = 0L
+        emitState("stopped")
+    }
+
     fun resume() {
         player?.play()
     }
@@ -321,8 +589,20 @@ object Media3AudioEngine {
         player?.seekTo(positionMs.coerceAtLeast(0L))
     }
 
-    fun setVolume(volume: Float) {
-        player?.volume = volume.coerceIn(0f, 1f)
+    fun setVolume(context: Context?, volume: Float) {
+        val clamped = volume.coerceIn(0f, 1f)
+        player?.volume = 1.0f
+        val ctx = context ?: appContext ?: return
+        try {
+            val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            if (max > 0) {
+                val target = (clamped * max).roundToInt().coerceIn(0, max)
+                am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+            }
+        } catch (err: Throwable) {
+            recordError("set_volume", err)
+        }
     }
 
     fun setSpeed(speed: Float, pitchCorrection: Boolean) {
@@ -336,7 +616,8 @@ object Media3AudioEngine {
         if (bandsDb.isNotEmpty()) {
             eqBandsDb = bandsDb
         }
-        applyEqualizerBands()
+        val sessionId = player?.audioSessionId ?: C.AUDIO_SESSION_ID_UNSET
+        attachEqualizer(sessionId)
     }
 
     fun setPcmEnabled(enabled: Boolean) {
@@ -385,12 +666,14 @@ object Media3AudioEngine {
 
     @Synchronized
     fun release() {
+        stopPositionTicker()
         try {
             controllerFuture?.let { MediaController.releaseFuture(it) }
         } catch (_: Throwable) {}
         controllerFuture = null
         try { equalizer?.release() } catch (_: Throwable) {}
         equalizer = null
+        equalizerSessionId = C.AUDIO_SESSION_ID_UNSET
         try { player?.release() } catch (_: Throwable) {}
         player = null
         pcmSink = null
@@ -409,14 +692,17 @@ internal class PlaybackNotificationProvider(
         onNotificationChangedCallback: MediaNotification.Provider.Callback,
     ): MediaNotification {
         fun updateFlags(media: MediaNotification): MediaNotification {
-            val player = mediaSession.player
-            val active = player.playWhenReady &&
-                (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING)
-            val flags = media.notification.flags
-            media.notification.flags = if (active) {
-                flags or Notification.FLAG_ONGOING_EVENT
-            } else {
-                flags and Notification.FLAG_ONGOING_EVENT.inv()
+            try {
+                val player = mediaSession.player
+                val active = player.playWhenReady &&
+                    (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING)
+                val flags = media.notification.flags
+                media.notification.flags = if (active) {
+                    flags or Notification.FLAG_ONGOING_EVENT
+                } else {
+                    flags and Notification.FLAG_ONGOING_EVENT.inv()
+                }
+            } catch (_: Throwable) {
             }
             return media
         }
@@ -433,6 +719,15 @@ class MelomaniacMediaService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        Media3AudioEngine.installCrashHandler(this)
+        setListener(object : Listener {
+            override fun onForegroundServiceStartNotAllowedException() {
+                Media3AudioEngine.recordError(
+                    "media_service",
+                    detail = "ForegroundServiceStartNotAllowedException"
+                )
+            }
+        })
         setMediaNotificationProvider(PlaybackNotificationProvider(DefaultMediaNotificationProvider(this)))
         val exo = Media3AudioEngine.ensurePlayer(this)
         // Envuelve ExoPlayer en ForwardingPlayer para exponer Siguiente/Anterior en la
@@ -473,7 +768,28 @@ class MelomaniacMediaService : MediaSessionService() {
                 Media3AudioEngine.emitMediaAction("previous")
             }
         }
-        mediaSession = MediaSession.Builder(this, sessionPlayer).build()
+        try {
+            mediaSession?.release()
+            mediaSession = MediaSession.Builder(this, sessionPlayer).build()
+        } catch (err: Throwable) {
+            Media3AudioEngine.recordError("media_service_create", err)
+            mediaSession = null
+        }
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        try {
+            Media3AudioEngine.pause()
+            Media3AudioEngine.release()
+        } catch (_: Throwable) {
+        }
+        try {
+            mediaSession?.release()
+            mediaSession = null
+        } catch (_: Throwable) {
+        }
+        stopSelf()
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {

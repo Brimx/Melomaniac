@@ -297,6 +297,8 @@ class PlayerBar(ft.Container):
                         on_seek_complete=self._on_seek_complete,
                         on_pcm_bands=self._live_spectrum.feed_bands,
                         on_media_action=self._on_media3_action,
+                        on_player_error=self._on_media3_error,
+                        on_volume_change=self._on_media3_volume_change,
                     )
                     try:
                         backend.apply_effects(self.get_audio_effects())
@@ -354,17 +356,18 @@ class PlayerBar(ft.Container):
         y recibir la fuente más tarde mediante ``update()`` + ``play(0)``.
         """
         audio = self.audio
-        if audio is None:
+        if audio is None or getattr(audio, "_disposed", False):
             audio = self._create_audio_instance()
             self.audio = audio
 
         if src is not None:
             audio.src = src
-            audio.volume = (
-                float(initial_volume)
-                if initial_volume is not None
-                else (0.0 if self._muted else self._volume)
-            )
+            if not getattr(audio, "uses_system_volume", False):
+                audio.volume = (
+                    float(initial_volume)
+                    if initial_volume is not None
+                    else (0.0 if self._muted else self._volume)
+                )
             audio.release_mode = fta.ReleaseMode.STOP
             try:
                 audio.update()
@@ -773,7 +776,7 @@ class PlayerBar(ft.Container):
         if self._volume > 0 and self._muted:
             self._muted = False
         self._vol_slider.value = 0.0 if self._muted else self._volume
-        self._apply_volume()
+        self._apply_volume(user_initiated=True)
         self._sync_volume_icon()
         if persist:
             set_vol = getattr(settings_store, "set_volume", None)
@@ -1813,6 +1816,7 @@ class PlayerBar(ft.Container):
         self._pending_seek_ms = pos_ms
         self._duration_ms = dur_ms
         self._crossfade_triggered = False
+        self._backend_loaded_src: str | None = None
         self._audio_state = fta.AudioState.PAUSED
         self._ensure_audio(None if cur.is_stream else os.path.abspath(cur.path))
         self._sync_ui()
@@ -2167,6 +2171,7 @@ class PlayerBar(ft.Container):
                 self._notify_mpris()
 
         self._schedule_audio(audio.play, start_pos, on_error=_retry_or_revert_play)
+        self._backend_loaded_src = src
         self._spawn_ui_task(
             self._ensure_playback_started(load_id, audio, start_pos, is_stream=bool(cur.is_stream))
         )
@@ -2191,14 +2196,21 @@ class PlayerBar(ft.Container):
         self._pending_seek_ms = None
         self._post_play_seek_ms = None
         self._expected_playing_stream = None
+        self._backend_loaded_src = None
         self._stream_req_seq += 1
         self._audio_state = fta.AudioState.STOPPED
         self._position_ms = 0
         self._duration_ms = 0
         self._stop_ticker()
-        self._call_audio("release")
+        if self.audio is not None and callable(getattr(self.audio, "stop", None)):
+            self._call_audio("stop")
+        else:
+            self._call_audio("release")
         if self._xfade_audio is not None:
-            self._schedule_audio(self._xfade_audio.release)
+            if callable(getattr(self._xfade_audio, "stop", None)):
+                self._schedule_audio(self._xfade_audio.stop)
+            else:
+                self._schedule_audio(self._xfade_audio.release)
         self._sync_ui()
         self._notify_listeners()
         self._notify_mpris()
@@ -2285,14 +2297,19 @@ class PlayerBar(ft.Container):
                 self._call_audio("pause")
         elif self._audio_state == fta.AudioState.PAUSED:
             audio_src = getattr(self.audio, "src", None) if self.audio is not None else None
-            if cur.is_stream and (cur.is_stream_expired() or not audio_src or audio_src != cur.path):
+            expected_src = cur.path if cur.is_stream else os.path.abspath(cur.path)
+            backend_unloaded = getattr(self, "_backend_loaded_src", None) != expected_src
+            if (
+                (cur.is_stream and (cur.is_stream_expired() or not audio_src or audio_src != cur.path))
+                or backend_unloaded
+            ):
                 resume_pos = (
                     int(self._pending_seek_ms)
                     if self._pending_seek_ms is not None
                     else max(0, int(self._position_ms))
                 )
                 self._pending_seek_ms = None
-                self._load_and_play_current(seek_ms=resume_pos, _is_retry=True)
+                self._load_and_play_current(seek_ms=resume_pos, _is_retry=bool(cur.is_stream))
                 return
             self._cancel_fade()
             self._audio_state = fta.AudioState.PLAYING
@@ -2480,7 +2497,7 @@ class PlayerBar(ft.Container):
 
     def _on_mute_click(self, _e=None) -> None:
         self._muted = not self._muted
-        self._apply_volume()
+        self._apply_volume(user_initiated=True)
         self._vol_slider.value = 0.0 if self._muted else self._volume
         setter = getattr(settings_store, "set_mute", None)
         if callable(setter):
@@ -2496,19 +2513,41 @@ class PlayerBar(ft.Container):
         self._volume = max(0.0, min(1.0, val))
         if self._volume > 0 and self._muted:
             self._muted = False
-        self._apply_volume()
+        self._apply_volume(user_initiated=True)
         self._sync_volume_icon()
 
-    def _apply_volume(self) -> None:
+    def _apply_volume(self, *, user_initiated: bool = False) -> None:
         """Propaga volumen/silencio al servicio; sin servicio solo guarda el valor."""
         audio = self.audio
         if audio is None:
+            return
+        if getattr(audio, "uses_system_volume", False):
+            if not user_initiated:
+                return
+            fn = getattr(audio, "set_user_volume", None)
+            if callable(fn):
+                fn(0.0 if self._muted else self._volume)
             return
         audio.volume = 0.0 if self._muted else self._volume
         try:
             audio.update()
         except Exception as exc:  # noqa: BLE001
             self._log(f"[AUDIO] No se pudo aplicar volumen: {exc}")
+
+    def _on_media3_volume_change(self, volume: float) -> None:
+        """Sincroniza la UI con el volumen multimedia real del dispositivo Android."""
+        if self._disposed:
+            return
+        clamped = max(0.0, min(1.0, float(volume)))
+        if abs(clamped - self._volume) < 0.005 and self._muted == (clamped <= 0.0):
+            return
+        self._volume = clamped
+        self._muted = clamped <= 0.0
+        if getattr(self, "_vol_slider", None) is not None:
+            self._vol_slider.value = 0.0 if self._muted else self._volume
+            safe_update(self._vol_slider)
+        self._sync_volume_icon()
+        self._notify_listeners()
 
     def _on_volume_change_end(self, _e: ft.ControlEvent) -> None:
         set_vol = getattr(settings_store, "set_volume", None)
@@ -2604,6 +2643,50 @@ class PlayerBar(ft.Container):
     ) -> None:
         """Verifica que el backend nativo arrancó realmente; destraba GStreamer/Android si quedó pausado."""
         if getattr(audio, "manages_own_startup", False):
+            # Watchdog ligero para Media3 / libmpv: evita que la UI quede en
+            # PLAYING indefinidamente si el backend nunca arrancó realmente.
+            try:
+                await asyncio.sleep(6.0 if is_stream else 2.5)
+            except asyncio.CancelledError:
+                return
+            if (
+                self._disposed
+                or load_id != self._playback_load_id
+                or self._audio_state != fta.AudioState.PLAYING
+                or self._playback_confirmed_playing
+                or self.audio is not audio
+            ):
+                return
+            try:
+                pos = await asyncio.wait_for(audio.get_current_position(), timeout=1.0)
+                if _to_ms(pos) > start_pos:
+                    self._playback_confirmed_playing = True
+                    return
+            except Exception:
+                pass
+            cur_item = self.queue.current
+            if is_stream and cur_item is not None and self._stream_retry_count < 1:
+                self._stream_retry_count += 1
+                self._expected_playing_stream = None
+                self._stream_req_seq += 1
+                self._log("[AUDIO] Stream sin avance inicial; reintentando resolución.")
+                self._spawn_ui_task(
+                    self._refresh_stream_and_play(
+                        cur_item,
+                        self._stream_req_seq,
+                        seek_ms=start_pos,
+                        is_retry=True,
+                    )
+                )
+                return
+            self._log("[AUDIO] La reproducción no arrancó a tiempo; revirtiendo a pausa.")
+            self._audio_state = fta.AudioState.PAUSED
+            self._expected_playing_stream = None
+            self._backend_loaded_src = None
+            self._stop_ticker()
+            self._sync_ui()
+            self._notify_listeners()
+            self._notify_mpris()
             return
         def _still_waiting() -> bool:
             return (
@@ -2909,6 +2992,24 @@ class PlayerBar(ft.Container):
         self._window_focused = want
         self._sync_bar_motion(refresh_progress=want)
 
+    def _on_media3_error(self, data: dict) -> None:
+        if self._disposed or not isinstance(data, dict):
+            return
+        code = str(data.get("code") or "").strip()
+        msg = str(data.get("message") or "").strip()
+        detail = msg or code or "unknown"
+        self._log(f"[AUDIO][Media3] {detail}")
+
+    async def get_android_diagnostics(self) -> dict:
+        fn = getattr(getattr(self, "audio", None), "get_diagnostics", None)
+        if not callable(fn):
+            return {}
+        try:
+            res = await fn()
+            return dict(res) if isinstance(res, dict) else {}
+        except Exception:
+            return {}
+
     def set_ui_suspended(self, suspended: bool) -> None:
         want = bool(suspended)
         if want == getattr(self, "_ui_suspended", False):
@@ -2916,7 +3017,7 @@ class PlayerBar(ft.Container):
         self._ui_suspended = want
         pcm_fn = getattr(getattr(self, "audio", None), "set_pcm_enabled", None)
         if callable(pcm_fn):
-            pcm_fn(not want)
+            pcm_fn((not want) and self._cava_can_animate())
         self._sync_bar_motion(refresh_progress=not want)
         if not want and not self._scrubbing and self._is_scene_covering_bar():
             self._last_notified_pos = (-1, -1)

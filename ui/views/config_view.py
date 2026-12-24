@@ -1721,39 +1721,43 @@ class ConfigView(ft.Container):
         open_feedback_dialog(self._page_ref)
 
     @staticmethod
-    def _build_diagnostics_text() -> str:
-        """Recopila información técnica del entorno sin incluir secretos ni credenciales."""
-        import platform as _plat
-        import shutil as _shutil
-        from engine.download_paths import resolve_ffmpeg_path
-        from engine.native_audio import is_available as _native_available
-        from services.updater import detect_channel
+    def _build_diagnostics_text(
+        *,
+        log_lines: list[str] | None = None,
+        audio_backend: str = "",
+        android_diag: dict[str, Any] | None = None,
+    ) -> str:
+        """Recopila entorno, tracebacks de fallos recientes y log sin credenciales."""
+        from services.crash_report import build_diagnostics_text
 
-        try:
-            import yt_dlp as _yt_dlp
-            ytdlp_ver = str(getattr(getattr(_yt_dlp, "version", None), "__version__", "unknown"))
-        except Exception:
-            ytdlp_ver = "unavailable"
-        ffmpeg_ok = bool(_shutil.which("ffmpeg") or resolve_ffmpeg_path())
-        lines = [
-            f"Melomaniac: v{APP_VERSION}",
-            f"Channel: {detect_channel().value}",
-            f"OS: {_plat.system()} {_plat.release()} ({_plat.machine()})",
-            f"Python: {sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}",
-            f"Flet: {getattr(ft, '__version__', 'unknown')}",
-            f"Desktop flavor: {os.environ.get('FLET_DESKTOP_FLAVOR', 'default')}",
-            f"AppImage: {'yes' if os.environ.get('APPIMAGE') else 'no'}",
-            f"yt-dlp: {ytdlp_ver}",
-            f"ffmpeg: {'available' if ffmpeg_ok else 'missing'}",
-            f"Native reader: {'available' if _native_available() else 'mutagen'}",
-        ]
-        return "\n".join(lines)
+        return build_diagnostics_text(
+            log_lines=log_lines,
+            audio_backend=audio_backend,
+            android_diag=android_diag,
+        )
 
     async def _on_copy_diagnostics(self, e=None) -> None:
         from ui.dialogs.feedback_dialog import _ensure_clipboard
 
         try:
-            text = await asyncio.to_thread(self._build_diagnostics_text)
+            pb = self._player_bar
+            audio_obj = getattr(pb, "audio", None) if pb is not None else None
+            audio_backend = type(audio_obj).__name__ if audio_obj is not None else ""
+            app_state = getattr(pb, "app_state", None) if pb is not None else None
+            log_lines = list(getattr(app_state, "log_lines", ()) or ())
+            android_diag: dict[str, Any] | None = None
+            diag_fn = getattr(pb, "get_android_diagnostics", None) if pb is not None else None
+            if callable(diag_fn):
+                try:
+                    android_diag = await diag_fn()
+                except Exception:
+                    android_diag = None
+            text = await asyncio.to_thread(
+                self._build_diagnostics_text,
+                log_lines=log_lines,
+                audio_backend=audio_backend,
+                android_diag=android_diag,
+            )
             clip = _ensure_clipboard(self._page_ref)
             await clip.set(text)
             notify(self._page_ref, t("config.about.diagnostics.copied"))

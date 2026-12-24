@@ -60,6 +60,23 @@ class _Media3AudioControlState extends State<Media3AudioControl> {
           'position_ms': raw['position_ms'],
         });
         break;
+      case 'player_error':
+        widget.control.triggerEvent('player_error', {
+          'code': raw['code'],
+          'message': raw['message'],
+        });
+        break;
+      case 'position':
+        widget.control.triggerEvent('position_change', {
+          'position_ms': raw['position_ms'],
+          'duration_ms': raw['duration_ms'],
+        });
+        break;
+      case 'volume':
+        widget.control.triggerEvent('volume_change', {
+          'volume': raw['volume'],
+        });
+        break;
     }
   }
 

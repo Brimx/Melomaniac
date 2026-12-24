@@ -125,6 +125,7 @@ def open_feedback_dialog(
     log_lines: Sequence[str] | None = None,
     last_action: str = "",
     on_log: Callable[[str], None] | None = None,
+    android_diag_loader: Callable[[], Any] | None = None,
 ) -> ft.AlertDialog | None:
     """Abre el diálogo modal de feedback in-app, evitando instancias duplicadas."""
     active_dlg = getattr(page, "_feedback_dialog_active", None)
@@ -663,6 +664,31 @@ def open_feedback_dialog(
 
     _set_page_attr(page, "_feedback_dialog_active", dlg)
     page.show_dialog(dlg)
+
+    if callable(android_diag_loader):
+        async def _enrich_android_diag() -> None:
+            try:
+                diag = await android_diag_loader()
+            except Exception:
+                return
+            if not isinstance(diag, dict) or not diag:
+                return
+            if getattr(page, "_feedback_dialog_active", None) is not dlg:
+                return
+            updated = collect_context(
+                log_lines=log_lines,
+                last_action=last_action,
+                android_diag=diag,
+            )
+            ctx.so = updated.so
+            env_summary_text.value = ctx.format_summary()
+            if (log_preview_field.value or "") == ctx.log_tail and updated.log_tail:
+                ctx.log_tail = updated.log_tail
+                log_preview_field.value = updated.log_tail
+            safe_update(preview_panel)
+
+        spawn_task(_enrich_android_diag())
+
     return dlg
 
 

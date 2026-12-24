@@ -290,6 +290,10 @@ def build_nav_rail(ui) -> None:
             if not refreshed_self:
                 if not safe_update(curr_panel):
                     safe_update(ui._module_stack)
+            try:
+                settings_store.set_last_module(idx)
+            except Exception:
+                pass
         except Exception:
             log.exception("No se pudo abrir el módulo %s", idx)
             ui._current_module = prev_idx

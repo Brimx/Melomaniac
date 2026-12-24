@@ -153,6 +153,13 @@ async def main(page: ft.Page) -> None:
     """
     try:
         config_dir = ensure_config_dir()
+        from services.crash_report import (
+            install_crash_hooks,
+            record_asyncio_exception,
+            record_exception,
+        )
+
+        install_crash_hooks(config_dir)
         load_runtime_env()
         i18n.set_language(settings_store.get_language())
         # ──────────────────────────────────────────────────────────────
@@ -224,6 +231,10 @@ async def main(page: ft.Page) -> None:
             msg = context.get("message", "")
             if "_call_connection_lost" in msg or "shutdown" in msg:
                 return
+            try:
+                record_asyncio_exception(context, config_dir=config_dir)
+            except Exception:
+                pass
             loop.default_exception_handler(context)
 
         asyncio.get_event_loop().set_exception_handler(_exception_handler)
@@ -238,6 +249,36 @@ async def main(page: ft.Page) -> None:
         oled_theme = build_oled_theme()
         page.theme = oled_theme
         page.dark_theme = oled_theme
+
+        # Pantalla de carga inmediata mientras se inicializan estado, SQLite y vistas.
+        from ui.theme.tokens import ACCENT, TEXT_MUTED
+
+        logo_file = ASSETS_DIR / ("logo-light.png" if is_light_theme() else "logo-dark.png")
+        splash_items: list[ft.Control] = []
+        if logo_file.is_file():
+            splash_items.append(
+                ft.Image(src=str(logo_file), width=56, height=56, fit=ft.BoxFit.CONTAIN)
+            )
+        splash_items.append(
+            ft.ProgressRing(width=20, height=20, stroke_width=2.5, color=ACCENT)
+        )
+        splash_items.append(
+            ft.Text(t("app.loading"), size=13, color=TEXT_MUTED)
+        )
+        boot_splash = ft.Container(
+            expand=True,
+            bgcolor=BG_LIST,
+            alignment=ft.Alignment.CENTER,
+            content=ft.Column(
+                controls=splash_items,
+                alignment=ft.MainAxisAlignment.CENTER,
+                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                spacing=14,
+                tight=True,
+            ),
+        )
+        page.add(boot_splash)
+        await asyncio.sleep(0)
 
         # ──────────────────────────────────────────────────────────────
         # INICIALIZACIÓN DE COMPONENTES DEL SISTEMA
@@ -354,6 +395,7 @@ async def main(page: ft.Page) -> None:
             expand=True,
             clip_behavior=ft.ClipBehavior.HARD_EDGE,
         )
+        page.controls.clear()
         page.add(viewport_host)
         background_jobs = None
         if on_android and getattr(ui, "player_bar", None) is not None:
@@ -753,7 +795,6 @@ async def main(page: ft.Page) -> None:
             if event.state in (
                 ft.AppLifecycleState.PAUSE,
                 ft.AppLifecycleState.HIDE,
-                ft.AppLifecycleState.INACTIVE,
             ):
                 state.insights.recorder.checkpoint()
                 if hasattr(ui, "set_ui_suspended"):
@@ -782,8 +823,14 @@ async def main(page: ft.Page) -> None:
     except asyncio.CancelledError:
         # Cierre normal de la aplicación, no requiere acción
         pass
-    except Exception:
+    except Exception as exc:
         import traceback
+        try:
+            from services.crash_report import record_exception as _record_exc
+
+            _record_exc("app.main", exc)
+        except Exception:
+            pass
         traceback.print_exc()
     finally:
         # Último recurso: forzar salida del proceso en escritorio (en Android lo gestiona el sistema)

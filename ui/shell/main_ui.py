@@ -686,14 +686,16 @@ class PlaylistManagerUI:
                 self.player_bar._sync_ui()
             self._inject_config_dependencies()
             if (
-                self.on_show_welcome is not None
-                and getattr(self, "_current_module", 0) == 0
+                getattr(self, "_current_module", 0) == 0
                 and self.state.load_state == LoadState.IDLE
                 and not self.state.tracks
                 and hasattr(self, "_select_module")
-                and len(getattr(self, "_module_panels", ())) > HOME_MODULE_IDX
             ):
-                self._select_module(HOME_MODULE_IDX)
+                saved_mod = settings_store.get_last_module(default=HOME_MODULE_IDX)
+                panels = getattr(self, "_module_panels", ())
+                target_mod = saved_mod if 0 <= saved_mod < len(panels) else HOME_MODULE_IDX
+                if target_mod != 0 and target_mod < len(panels):
+                    self._select_module(target_mod)
             self._telemetry.sync_mode()
             self.page.update()
 
@@ -1316,11 +1318,14 @@ class PlaylistManagerUI:
 
         logs = list(getattr(self.state, "log_lines", ()) or ())
         last_action = logs[-1] if logs else ""
+        pb = getattr(self, "player_bar", None)
+        diag_loader = getattr(pb, "get_android_diagnostics", None) if pb is not None else None
         open_feedback_dialog(
             self.page,
             log_lines=logs,
             last_action=last_action,
             on_log=self.state.log,
+            android_diag_loader=diag_loader,
         )
 
     # ── Auth helpers ───────────────────────────────────────────────────

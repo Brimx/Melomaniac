@@ -263,6 +263,17 @@ class MpvAudioBackend:
             self._mpv.pause = True
             self._emit_state(PlaybackState.PAUSED)
 
+    def stop(self) -> None:
+        with self._lock:
+            if self._disposed or self._mpv is None:
+                return
+            self._paused = False
+            try:
+                self._mpv.command("stop")
+            except Exception:
+                self._mpv.pause = True
+            self._emit_state(PlaybackState.STOPPED)
+
     def resume(self) -> None:
         with self._lock:
             if self._disposed or self._mpv is None:

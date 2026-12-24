@@ -1,8 +1,13 @@
 package com.brimx.media3
 
 import android.app.Activity
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.Configuration
+import android.media.AudioManager
+import android.os.Build
 import androidx.media3.common.util.UnstableApi
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.embedding.engine.plugins.activity.ActivityAware
@@ -23,6 +28,7 @@ class Media3AudioPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCall
     private lateinit var methodChannel: MethodChannel
     private lateinit var eventChannel: EventChannel
     private var eventSink: EventChannel.EventSink? = null
+    private var volumeReceiver: BroadcastReceiver? = null
 
     private fun clampFontScale(activity: Activity) {
         try {
@@ -51,24 +57,62 @@ class Media3AudioPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCall
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         appContext = binding.applicationContext
+        Media3AudioEngine.installCrashHandler(appContext)
         methodChannel = MethodChannel(binding.binaryMessenger, "com.brimx.media3/audio")
         methodChannel.setMethodCallHandler(this)
         eventChannel = EventChannel(binding.binaryMessenger, "com.brimx.media3/events")
         eventChannel.setStreamHandler(this)
+        registerVolumeReceiver()
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        unregisterVolumeReceiver()
         methodChannel.setMethodCallHandler(null)
         eventChannel.setStreamHandler(null)
+        eventSink = null
         Media3AudioEngine.setEventEmitter(null)
+    }
+
+    private fun registerVolumeReceiver() {
+        if (volumeReceiver != null) return
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                val streamType = intent?.getIntExtra("android.media.EXTRA_VOLUME_STREAM_TYPE", -1) ?: -1
+                if (streamType == -1 || streamType == AudioManager.STREAM_MUSIC) {
+                    Media3AudioEngine.emitSystemVolume(appContext)
+                }
+            }
+        }
+        try {
+            val filter = IntentFilter("android.media.VOLUME_CHANGED_ACTION")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                appContext.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                appContext.registerReceiver(receiver, filter)
+            }
+            volumeReceiver = receiver
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun unregisterVolumeReceiver() {
+        val receiver = volumeReceiver ?: return
+        volumeReceiver = null
+        try {
+            appContext.unregisterReceiver(receiver)
+        } catch (_: Throwable) {
+        }
     }
 
     override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
         eventSink = events
         Media3AudioEngine.setEventEmitter { payload ->
-            eventSink?.success(payload)
+            try {
+                eventSink?.success(payload)
+            } catch (_: Throwable) {
+            }
         }
-        Media3AudioEngine.emitCurrentSnapshot()
+        Media3AudioEngine.emitCurrentSnapshot(appContext)
     }
 
     override fun onCancel(arguments: Any?) {
@@ -77,70 +121,85 @@ class Media3AudioPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCall
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
-        when (call.method) {
-            "play" -> {
-                val src = call.argument<String>("src").orEmpty()
-                val pos = (call.argument<Number>("position_ms") ?: 0).toLong()
-                val title = call.argument<String>("title").orEmpty()
-                val artist = call.argument<String>("artist").orEmpty()
-                val album = call.argument<String>("album").orEmpty()
-                val artwork = call.argument<String>("artwork_url").orEmpty()
-                Media3AudioEngine.play(appContext, src, pos, title, artist, album, artwork)
-                result.success(true)
+        try {
+            when (call.method) {
+                "play" -> {
+                    val src = call.argument<String>("src").orEmpty()
+                    val pos = (call.argument<Number>("position_ms") ?: 0).toLong()
+                    val title = call.argument<String>("title").orEmpty()
+                    val artist = call.argument<String>("artist").orEmpty()
+                    val album = call.argument<String>("album").orEmpty()
+                    val artwork = call.argument<String>("artwork_url").orEmpty()
+                    Media3AudioEngine.play(appContext, src, pos, title, artist, album, artwork)
+                    result.success(true)
+                }
+                "pause" -> {
+                    Media3AudioEngine.pause()
+                    result.success(true)
+                }
+                "stop" -> {
+                    Media3AudioEngine.stop()
+                    result.success(true)
+                }
+                "resume" -> {
+                    Media3AudioEngine.resume()
+                    result.success(true)
+                }
+                "seek" -> {
+                    val pos = (call.argument<Number>("position_ms") ?: 0).toLong()
+                    Media3AudioEngine.seek(pos)
+                    result.success(true)
+                }
+                "set_volume" -> {
+                    val vol = (call.argument<Number>("volume") ?: 1.0).toFloat()
+                    Media3AudioEngine.setVolume(appContext, vol)
+                    result.success(true)
+                }
+                "get_volume" -> {
+                    result.success(Media3AudioEngine.getSystemVolume(appContext).toDouble())
+                }
+                "set_speed" -> {
+                    val speed = (call.argument<Number>("speed") ?: 1.0).toFloat()
+                    val pitch = call.argument<Boolean>("pitch_correction") ?: true
+                    Media3AudioEngine.setSpeed(speed, pitch)
+                    result.success(true)
+                }
+                "set_eq" -> {
+                    val enabled = call.argument<Boolean>("enabled") ?: false
+                    val rawBands = call.argument<List<Number>>("bands_db") ?: emptyList()
+                    Media3AudioEngine.setEq(enabled, rawBands.map { it.toDouble() })
+                    result.success(true)
+                }
+                "set_audio_device" -> {
+                    val devId = call.argument<String>("device_id") ?: "auto"
+                    result.success(Media3AudioEngine.setAudioDevice(appContext, devId))
+                }
+                "list_audio_devices" -> {
+                    result.success(Media3AudioEngine.listAudioDevices(appContext))
+                }
+                "get_position" -> {
+                    result.success(Media3AudioEngine.getPositionMs())
+                }
+                "get_duration" -> {
+                    result.success(Media3AudioEngine.getDurationMs())
+                }
+                "set_pcm_enabled" -> {
+                    val enabled = call.argument<Boolean>("enabled") ?: false
+                    Media3AudioEngine.setPcmEnabled(enabled)
+                    result.success(true)
+                }
+                "get_diagnostics" -> {
+                    result.success(Media3AudioEngine.getDiagnostics(appContext))
+                }
+                "release" -> {
+                    Media3AudioEngine.release()
+                    result.success(true)
+                }
+                else -> result.notImplemented()
             }
-            "pause" -> {
-                Media3AudioEngine.pause()
-                result.success(true)
-            }
-            "resume" -> {
-                Media3AudioEngine.resume()
-                result.success(true)
-            }
-            "seek" -> {
-                val pos = (call.argument<Number>("position_ms") ?: 0).toLong()
-                Media3AudioEngine.seek(pos)
-                result.success(true)
-            }
-            "set_volume" -> {
-                val vol = (call.argument<Number>("volume") ?: 1.0).toFloat()
-                Media3AudioEngine.setVolume(vol)
-                result.success(true)
-            }
-            "set_speed" -> {
-                val speed = (call.argument<Number>("speed") ?: 1.0).toFloat()
-                val pitch = call.argument<Boolean>("pitch_correction") ?: true
-                Media3AudioEngine.setSpeed(speed, pitch)
-                result.success(true)
-            }
-            "set_eq" -> {
-                val enabled = call.argument<Boolean>("enabled") ?: false
-                val rawBands = call.argument<List<Number>>("bands_db") ?: emptyList()
-                Media3AudioEngine.setEq(enabled, rawBands.map { it.toDouble() })
-                result.success(true)
-            }
-            "set_audio_device" -> {
-                val devId = call.argument<String>("device_id") ?: "auto"
-                result.success(Media3AudioEngine.setAudioDevice(appContext, devId))
-            }
-            "list_audio_devices" -> {
-                result.success(Media3AudioEngine.listAudioDevices(appContext))
-            }
-            "get_position" -> {
-                result.success(Media3AudioEngine.getPositionMs())
-            }
-            "get_duration" -> {
-                result.success(Media3AudioEngine.getDurationMs())
-            }
-            "set_pcm_enabled" -> {
-                val enabled = call.argument<Boolean>("enabled") ?: true
-                Media3AudioEngine.setPcmEnabled(enabled)
-                result.success(true)
-            }
-            "release" -> {
-                Media3AudioEngine.release()
-                result.success(true)
-            }
-            else -> result.notImplemented()
+        } catch (err: Throwable) {
+            Media3AudioEngine.recordError("method:${call.method}", err)
+            result.error("MEDIA3_ERROR", err.message ?: err.javaClass.simpleName, null)
         }
     }
 }

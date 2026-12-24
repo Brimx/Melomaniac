@@ -39,15 +39,35 @@ class Media3ActionEvent(ft.Event["Media3Audio"]):
     position_ms: Optional[int] = None
 
 
+@dataclass
+class Media3ErrorEvent(ft.Event["Media3Audio"]):
+    code: Optional[str] = None
+    message: Optional[str] = None
+
+
+@dataclass
+class Media3PositionEvent(ft.Event["Media3Audio"]):
+    position_ms: int = 0
+    duration_ms: int = 0
+
+
+@dataclass
+class Media3VolumeEvent(ft.Event["Media3Audio"]):
+    volume: float = 1.0
+
+
 @ft.control("Media3Audio")
 class Media3Audio(ft.LayoutControl):
     """Control invisible que opera ExoPlayer / Media3 en Android."""
 
     on_state_change: Optional[ft.EventHandler[Media3StateEvent]] = None
     on_duration_change: Optional[ft.EventHandler[Media3DurationEvent]] = None
+    on_position_change: Optional[ft.EventHandler[Media3PositionEvent]] = None
+    on_volume_change: Optional[ft.EventHandler[Media3VolumeEvent]] = None
     on_seek_complete: Optional[ft.ControlEventHandler["Media3Audio"]] = None
     on_pcm_bands: Optional[ft.EventHandler[Media3PcmEvent]] = None
     on_media_action: Optional[ft.EventHandler[Media3ActionEvent]] = None
+    on_player_error: Optional[ft.EventHandler[Media3ErrorEvent]] = None
 
     async def play(
         self,
@@ -76,6 +96,9 @@ class Media3Audio(ft.LayoutControl):
     async def pause(self) -> bool:
         return bool(await self._invoke_method("pause", {}, timeout=_METHOD_TIMEOUT))
 
+    async def stop(self) -> bool:
+        return bool(await self._invoke_method("stop", {}, timeout=_METHOD_TIMEOUT))
+
     async def resume(self) -> bool:
         return bool(await self._invoke_method("resume", {}, timeout=_METHOD_TIMEOUT))
 
@@ -96,6 +119,13 @@ class Media3Audio(ft.LayoutControl):
                 timeout=_METHOD_TIMEOUT,
             )
         )
+
+    async def get_volume(self) -> float:
+        res = await self._invoke_method("get_volume", {}, timeout=_METHOD_TIMEOUT)
+        try:
+            return max(0.0, min(1.0, float(res)))
+        except (TypeError, ValueError):
+            return 1.0
 
     async def set_speed(self, speed: float, *, pitch_correction: bool = True) -> bool:
         return bool(
@@ -156,6 +186,10 @@ class Media3Audio(ft.LayoutControl):
                 timeout=_METHOD_TIMEOUT,
             )
         )
+
+    async def get_diagnostics(self) -> dict:
+        res = await self._invoke_method("get_diagnostics", {}, timeout=_METHOD_TIMEOUT)
+        return dict(res) if isinstance(res, dict) else {}
 
     async def release(self) -> bool:
         return bool(await self._invoke_method("release", {}, timeout=_METHOD_TIMEOUT))

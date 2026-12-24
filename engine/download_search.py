@@ -1154,6 +1154,20 @@ def _resolve_watch_url(
                     ydl.cookiejar = cookie_jar
                 info = ydl.extract_info(watch_url, download=False)
         except Exception as exc:  # yt-dlp lanza DownloadError y variantes
+            msg_low = str(exc).lower()
+            if any(
+                token in msg_low
+                for token in (
+                    "failed to resolve",
+                    "no address associated with hostname",
+                    "name or service not known",
+                    "temporary failure in name resolution",
+                    "network is unreachable",
+                    "getaddrinfo failed",
+                    "failed to establish a new connection",
+                )
+            ):
+                return None, "player.bar.stream_offline", False
             last_error = f"No se pudo resolver el stream: {exc}"
             continue
 

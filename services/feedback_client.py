@@ -192,11 +192,25 @@ def collect_context(
     last_action: str = "",
     *,
     max_log_lines: int = FEEDBACK_DEFAULT_LOG_LINES,
+    android_diag: dict[str, Any] | None = None,
+    include_crash_logs: bool = True,
 ) -> FeedbackContext:
     """Recopila entorno y log reciente ya redactados para previsualización editable."""
     lines = [str(line) for line in (log_lines or ()) if str(line).strip()]
     tail_lines = lines[-max_log_lines:] if max_log_lines > 0 else []
-    log_tail = _trim_tail(redact_text("\n".join(tail_lines)), FEEDBACK_MAX_LOG_CHARS)
+    log_sections: list[str] = []
+    if include_crash_logs:
+        try:
+            from services.crash_report import build_crash_excerpt
+
+            excerpt = build_crash_excerpt(android_diag=android_diag)
+            if excerpt:
+                log_sections.append(excerpt)
+        except Exception:
+            pass
+    if tail_lines:
+        log_sections.append("\n".join(tail_lines))
+    log_tail = _trim_tail(redact_text("\n\n".join(log_sections)), FEEDBACK_MAX_LOG_CHARS)
 
     inferred_action = last_action.strip()
     if not inferred_action and tail_lines:
@@ -204,6 +218,9 @@ def collect_context(
     safe_action = _clean_field(redact_text(inferred_action), FEEDBACK_MAX_LAST_ACTION_CHARS)
 
     so_label = f"{platform.system()} {platform.release()}".strip()
+    if isinstance(android_diag, dict) and android_diag.get("android"):
+        device = str(android_diag.get("device") or "").strip()
+        so_label = f"Android {android_diag['android']}" + (f" · {device}" if device else "")
     return FeedbackContext(
         version=APP_VERSION,
         so=_clean_field(so_label, 64),

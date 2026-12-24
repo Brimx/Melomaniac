@@ -991,12 +991,13 @@ class TestPlayerBarLifecycleAndEdgeCases(unittest.IsolatedAsyncioTestCase):
         self.assertIn(outgoing.pause, paused_fns)
         self.assertFalse(bar._crossfade_triggered)
 
-        # Limpiar cola libera ambos decks
+        # Limpiar cola detiene ambos decks sin desechar el backend reutilizable
         calls.clear()
         bar.clear_queue()
-        released_fns = [fn for fn, _ in calls]
-        self.assertIn(bar.audio.release, released_fns)
-        self.assertIn(outgoing.release, released_fns)
+        stopped_fns = [fn for fn, _ in calls]
+        self.assertIn(getattr(bar.audio, "stop", bar.audio.release), stopped_fns)
+        self.assertIn(getattr(outgoing, "stop", outgoing.release), stopped_fns)
+        self.assertFalse(getattr(bar.audio, "_disposed", False))
         bar.release()
 
     async def test_position_events_do_not_fight_ticker_and_backsteps_are_ignored(self) -> None:
@@ -1224,7 +1225,8 @@ class TestPlayerBarLifecycleAndEdgeCases(unittest.IsolatedAsyncioTestCase):
         calls.clear()
         bar._load_and_play_current()
         self.assertEqual(bar._audio_state, fta.AudioState.STOPPED)
-        self.assertIn(bar.audio.release, [fn for fn, _ in calls])
+        self.assertIn(getattr(bar.audio, "stop", bar.audio.release), [fn for fn, _ in calls])
+        self.assertFalse(getattr(bar.audio, "_disposed", False))
 
     async def test_stream_expiry_and_remote_race_and_search_fallback(self) -> None:
         import time
