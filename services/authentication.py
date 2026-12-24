@@ -264,6 +264,32 @@ def write_spotify_cookies(identifier: str, sp_dc: str, sp_key: str) -> None:
     write_credential_bytes(SPOTIFY_COOKIES_JSON, json.dumps(data, indent=4, ensure_ascii=False).encode())
 
 
+def clear_platform_credentials(platform: str) -> None:
+    """Borra las credenciales manuales guardadas en ``config/`` para ``platform``."""
+    plat = str(platform or "").strip()
+    if plat == "YouTube Music":
+        try:
+            if BROWSER_JSON.exists():
+                BROWSER_JSON.unlink()
+        except OSError:
+            pass
+    elif plat == "Spotify":
+        try:
+            if SPOTIFY_COOKIES_JSON.exists():
+                SPOTIFY_COOKIES_JSON.unlink()
+        except OSError:
+            pass
+    elif plat == "Apple Music":
+        if ENV_FILE.exists():
+            try:
+                for key in ENV_KEYS_APPLE:
+                    unset_key(str(ENV_FILE), key)
+            except Exception:
+                pass
+        for key in ENV_KEYS_APPLE:
+            os.environ.pop(key, None)
+
+
 class AuthFailureCode:
     """Stable authentication failure codes consumed by the UI."""
 

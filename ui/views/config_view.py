@@ -996,6 +996,40 @@ class ConfigView(ft.Container):
                 refs["verify_btn"].disabled = False
             safe_update(self)
 
+    def _on_sign_out_platform(self, platform: str) -> None:
+        try:
+            self._page_ref.run_task(self._sign_out_platform_async, platform)
+        except Exception:
+            asyncio.create_task(self._sign_out_platform_async(platform))
+
+    async def _sign_out_platform_async(self, platform: str) -> None:
+        from services.authentication import clear_platform_credentials
+
+        def _clear() -> None:
+            clear_platform_credentials(platform)
+            browser_session.clear_cache()
+
+        await asyncio.to_thread(_clear)
+        svc = self._resolve_service()
+        clients = getattr(svc, "_clients", None) if svc is not None else None
+        if isinstance(clients, dict) and platform in clients:
+            cl = clients[platform]
+            for attr in ("_ytm", "_sp_login", "_apple_headers", "_apple_token"):
+                if hasattr(cl, attr):
+                    setattr(cl, attr, None)
+        if self._auth_manager is not None:
+            st = getattr(self._auth_manager, "state", None)
+            if st is not None and hasattr(st, "auth_session_ok"):
+                st.auth_session_ok[platform] = False
+        self._provider_status[platform] = {
+            "ok": False,
+            "source": "",
+            "error": t("manage.sidebar.signed_out_one", platform=platform),
+        }
+        self._apply_provider_status_ui(platform)
+        safe_update(self)
+        notify(self._page_ref, t("manage.sidebar.signed_out_one", platform=platform), kind="info")
+
     def _on_open_platform_wizard(self, platform: str | None) -> None:
         if self._on_open_wizard is not None:
             self._on_open_wizard(platform)

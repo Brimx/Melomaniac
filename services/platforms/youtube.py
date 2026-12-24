@@ -910,12 +910,30 @@ class YouTubeClient:
             self._sync_init_youtube()
         if not self._ytm:
             return False, "YouTube Music no disponible"
-        try:
-            # ytmusicapi delete_playlist returns status
-            self._ytm.delete_playlist(pid)
-            return True, pid
-        except Exception as exc:
-            return False, str(exc)
+        clean_pid = (pid or "").strip()
+        if clean_pid.startswith("VL"):
+            clean_pid = clean_pid[2:]
+        last_exc: Exception | None = None
+        for attempt in range(2):
+            try:
+                self._ytm.delete_playlist(clean_pid)
+                return True, clean_pid
+            except Exception as exc:  # pylint: disable=broad-exception-caught
+                last_exc = exc
+                msg = str(exc)
+                if attempt == 0 and ("403" in msg or "401" in msg or _is_ytm_unauthorized(exc)):
+                    self._ytm = None
+                    self._sync_init_youtube()
+                    if self._ytm is not None:
+                        continue
+                break
+        if last_exc is not None and "403" in str(last_exc) and self._ytm is not None:
+            try:
+                self._ytm.rate_playlist(clean_pid, "INDIFFERENT")
+                return True, clean_pid
+            except Exception:  # pylint: disable=broad-exception-caught
+                pass
+        return False, str(last_exc) if last_exc is not None else "No se pudo eliminar la playlist"
 
     # Interfaz uniforme para MusicApiService
     init = init_youtube

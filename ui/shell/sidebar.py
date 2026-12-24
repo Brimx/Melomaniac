@@ -115,6 +115,16 @@ def build_sidebar(ui) -> None:
     """Construye el panel izquierdo de fuente y carga sobre ``ui``."""
     s = ui.state
 
+    ui.btn_sign_out = app_icon_button(
+        PIcons.LOCK,
+        icon_color=TEXT_MUTED,
+        hover_color_icon=ERROR_COL,
+        size=15,
+        tooltip=t("manage.sidebar.sign_out_tooltip"),
+        on_click=ui._on_sign_out_click,
+        width=28,
+        height=28,
+    )
     ui.btn_wizard = app_icon_button(
         PIcons.GEAR,
         icon_color=TEXT_MUTED,
@@ -214,9 +224,10 @@ def build_sidebar(ui) -> None:
         controls=[
             kicker(t("manage.sidebar.source_kicker")),
             ft.Container(expand=True),
+            ui.btn_sign_out,
             ui.btn_wizard,
         ],
-        spacing=SPACE_2,
+        spacing=SPACE_1,
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
     )
 

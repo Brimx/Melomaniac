@@ -267,16 +267,22 @@ def build_conexiones_section(view: Any) -> list[ft.Control]:
             lambda _e, p=plat: view._on_open_platform_wizard(p),
             width=120, height=34,
         )
+        sign_out_btn = _ghost_btn(
+            t("manage.sidebar.sign_out_tooltip"), PIcons.LOCK,
+            lambda _e, p=plat: view._on_sign_out_platform(p),
+            height=34,
+        )
         view._provider_ui[plat] = {
             "badge": badge_host,
             "meta": meta_text,
             "spinner": spinner,
             "verify_btn": verify_btn,
+            "sign_out_btn": sign_out_btn,
         }
         view._apply_provider_status_ui(plat)
 
         actions = ft.Row(
-            controls=[spinner, verify_btn, wizard_btn],
+            controls=[spinner, verify_btn, wizard_btn, sign_out_btn],
             spacing=SPACE_2,
             wrap=True,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,

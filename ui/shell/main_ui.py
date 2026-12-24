@@ -1361,6 +1361,76 @@ class PlaylistManagerUI:
             return
         am.open_wizard()
 
+    def _on_sign_out_click(self, e: ft.ControlEvent) -> None:
+        """Menú rápido para cerrar sesión en una plataforma o en todas desde Gestión."""
+        from ui.components.context_menu import ContextMenuAction, show_context_menu
+
+        active = [
+            p for p in AppState.PLATFORMS
+            if getattr(self.state, "auth_session_ok", {}).get(p)
+        ]
+        targets = active or list(AppState.PLATFORMS)
+        actions = [
+            ContextMenuAction(
+                t("manage.sidebar.sign_out_platform", platform=plat),
+                icon=PIcons.LOCK,
+                danger=True,
+                on_click=lambda p=plat: self._sign_out_platforms([p]),
+            )
+            for plat in targets
+        ]
+        if len(targets) > 1:
+            actions.append(
+                ContextMenuAction(
+                    t("manage.sidebar.sign_out_all"),
+                    icon=PIcons.TRASH,
+                    danger=True,
+                    on_click=lambda: self._sign_out_platforms(list(AppState.PLATFORMS)),
+                )
+            )
+        gx, gy = None, None
+        pos = getattr(e, "global_position", None)
+        if pos is not None:
+            gx, gy = getattr(pos, "x", None), getattr(pos, "y", None)
+        show_context_menu(self.page, actions, x=gx, y=gy)
+
+    def _sign_out_platforms(self, platforms: list[str]) -> None:
+        """Desconecta y borra credenciales locales de las plataformas indicadas."""
+        async def _run() -> None:
+            from services import browser_session
+            from services.authentication import clear_platform_credentials
+
+            def _clear_sync() -> None:
+                for p in platforms:
+                    clear_platform_credentials(p)
+                browser_session.clear_cache()
+
+            await asyncio.to_thread(_clear_sync)
+            svc = getattr(self.state, "service", None)
+            clients = getattr(svc, "_clients", None) if svc is not None else None
+            for p in platforms:
+                if hasattr(self.state, "auth_session_ok"):
+                    self.state.auth_session_ok[p] = False
+                if isinstance(clients, dict) and p in clients:
+                    cl = clients[p]
+                    for attr in ("_ytm", "_sp_login", "_apple_headers", "_apple_token"):
+                        if hasattr(cl, attr):
+                            setattr(cl, attr, None)
+            if len(platforms) == 1:
+                self._snack(t("manage.sidebar.signed_out_one", platform=platforms[0]))
+            else:
+                self._snack(t("manage.sidebar.signed_out_all"))
+            try:
+                self._refresh_playlist_picker(self.state.source)
+            except Exception:
+                pass
+            try:
+                self.state.notify()
+            except Exception:
+                pass
+
+        self.page.run_task(_run)
+
     def _close_postmortem_dialog(self) -> None:
         """Limpia el estado de post-mortem sin cerrar diálogos (manejado por telemetry)."""
         s = self.state

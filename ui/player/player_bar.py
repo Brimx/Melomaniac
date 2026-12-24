@@ -1817,6 +1817,12 @@ class PlayerBar(ft.Container):
         self._ensure_audio(None if cur.is_stream else os.path.abspath(cur.path))
         self._sync_ui()
         self._notify_listeners()
+        # Precargar en segundo plano la pista restaurada (si es remota/stream) y las
+        # próximas en cola para que al pulsar Reproducir arranque de inmediato.
+        if cur.is_stream and cur.is_stream_expired():
+            self._schedule_stream_prefetch(delay_s=0.35, include_current=True)
+        else:
+            self._schedule_stream_prefetch()
         return True
 
     def _skip_unresolvable(self, message: str) -> None:
@@ -1928,13 +1934,17 @@ class PlayerBar(ft.Container):
                 pending.append(item)
         return pending
 
-    def _schedule_stream_prefetch(self, *, delay_s: float = _STREAM_PREFETCH_DELAY_S) -> None:
+    def _schedule_stream_prefetch(
+        self,
+        *,
+        delay_s: float = _STREAM_PREFETCH_DELAY_S,
+        include_current: bool = False,
+    ) -> None:
         """Precarga en segundo plano las próximas pistas remotas (búsqueda + URL de audio).
 
-        ``resolve_stream_info`` hace el matching de la canción y resuelve el stream;
-        guardarlo en la cola y en ``_STREAM_CACHE`` evita pagar búsqueda/extracción al
-        avanzar. Se precargan hasta 4 pistas con 2 resoluciones simultáneas para que
-        una pista lenta (excepción laxa o yt-dlp) no bloquee a la siguiente.
+        Con ``include_current=True`` (p. ej. tras restaurar la última pista en pausa
+        al abrir la app) resuelve también ``queue.current`` primero para que al
+        pulsar Play arranque sin esperar búsqueda ni extracción.
         """
         self._cancel_stream_prefetch()
         if self._disposed:
@@ -1942,6 +1952,10 @@ class PlayerBar(ft.Container):
         if not bool(getattr(settings_store, "get_stream_without_download", lambda: True)()):
             return
         candidates = self._upcoming_pending_streams(_STREAM_PREFETCH_AHEAD)
+        if include_current:
+            cur = self.queue.current
+            if cur is not None and cur.is_stream and cur.is_stream_expired():
+                candidates = [cur, *[c for c in candidates if c is not cur]]
         if not candidates:
             return
         seq = self._prefetch_seq
@@ -2270,7 +2284,8 @@ class PlayerBar(ft.Container):
             else:
                 self._call_audio("pause")
         elif self._audio_state == fta.AudioState.PAUSED:
-            if cur.is_stream and cur.is_stream_expired():
+            audio_src = getattr(self.audio, "src", None) if self.audio is not None else None
+            if cur.is_stream and (cur.is_stream_expired() or not audio_src or audio_src != cur.path):
                 resume_pos = (
                     int(self._pending_seek_ms)
                     if self._pending_seek_ms is not None
