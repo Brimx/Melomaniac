@@ -278,6 +278,87 @@ class TestMatchingFlagsAndValidation(unittest.IsolatedAsyncioTestCase):
                 {"title": "夜に駆ける", "artists": [{"name": "YOASOBI"}]},
             )
         )
+        # Variantes alteradas de YouTube (sped up, reverb, remix, bass boosted, nightcore,
+        # live, acoustic, demo, tutorial, 1 hour, piano) rechazadas cuando el original no las pide,
+        # pero SIEMPRE permitidas si la pista de origen ya las tiene (sin override).
+        for bad_title in (
+            "i like the way you kiss me (feat. sped x)",
+            "i like the way you kiss me (Speedup)",
+            "i like the way you kiss me (Slowed + Reverb)",
+            "i like the way you kiss me (Bass Boosted)",
+            "i like the way you kiss me (Nightcore)",
+            "i like the way you kiss me (Remix)",
+            "i like the way you kiss me (Instrumental)",
+            "i like the way you kiss me (Live)",
+            "i like the way you kiss me (Acoustic)",
+            "i like the way you kiss me (Demo)",
+            "i like the way you kiss me (Piano Version)",
+            "i like the way you kiss me (1 Hour)",
+            "i like the way you kiss me Guitar Tutorial",
+        ):
+            self.assertFalse(
+                validar_match(
+                    "i like the way you kiss me",
+                    "Artemas",
+                    {"title": bad_title, "artists": [{"name": "Artemas"}]},
+                ),
+                f"No debió aceptar variante no pedida: {bad_title}",
+            )
+        for orig_t, cand_t in (
+            ("i like the way you kiss me (Slowed + Reverb)", "i like the way you kiss me (Slowed + Reverb)"),
+            ("Miranda - Demo Version", "Miranda (Demo)"),
+            ("Creep (Acoustic)", "Creep (Acústico)"),
+            ("Hotel California (Live)", "Hotel California (En Vivo)"),
+        ):
+            self.assertTrue(
+                validar_match(
+                    orig_t,
+                    "Band",
+                    {"title": cand_t, "artists": [{"name": "Band"}]},
+                ),
+                f"Debió permitir variante presente en origen: {orig_t} -> {cand_t}",
+            )
+        # Puerta de duración extrema: rechaza snippet (25s) y loop 1h (3600s) frente a 180s
+        self.assertFalse(
+            validar_match(
+                "i like the way you kiss me",
+                "Artemas",
+                {"title": "i like the way you kiss me", "artists": [{"name": "Artemas"}], "duration": "0:25"},
+                180,
+            )
+        )
+        self.assertFalse(
+            validar_match(
+                "i like the way you kiss me",
+                "Artemas",
+                {"title": "i like the way you kiss me", "artists": [{"name": "Artemas"}], "duration_seconds": 3600},
+                180,
+            )
+        )
+        self.assertFalse(
+            validar_match(
+                "i like the way you kiss me (Slowed + Reverb)",
+                "Artemas",
+                {"title": "i like the way you kiss me", "artists": [{"name": "Artemas"}]},
+            )
+        )
+        from engine.match import pack_search_result
+        res_var = pack_search_result(
+            "yt_1",
+            "i like the way you kiss me",
+            "Artemas",
+            "i like the way you kiss me (Reverb)",
+            "Artemas",
+        )
+        self.assertTrue(res_var.needs_review)
+        # Artista distinto con título largo no pasa L3 ni ideal_pass_hunter
+        self.assertFalse(
+            validar_match(
+                "i like the way you kiss me",
+                "Artemas",
+                {"title": "i like the way you kiss me", "artists": [{"name": "Abtmelody"}]},
+            )
+        )
 
 
 class TestSpotifyPartialChunksAndRateLimits(unittest.TestCase):

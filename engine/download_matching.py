@@ -182,21 +182,27 @@ _UNWANTED_VERSION_RE: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
         ("acoustic", r"\bacoustic\b|\bacústic[oa]\b|\bacustic[oa]?\b"),
         ("unplugged", r"\bunplugged\b"),
         ("demo", r"\bdemo\b"),
-        ("sped up", r"\bsped\s+up\b"),
-        ("remix", r"\bremix\b"),
+        ("sped up", r"\bsped\s*(?:up|x)?\b|\bspedup\b|\bspeed\s*up\b|\bspeedup\b"),
+        ("remix", r"\bremix\b|\bmashup\b|\bbootleg\b"),
         ("slowed", r"\bslowed\b"),
-        ("nightcore", r"\bnightcore\b"),
-        ("reaction", r"\breaction\b"),
-        ("teaser", r"\bteaser\b"),
+        ("reverb", r"\breverb(?:ed)?\b"),
+        ("nightcore", r"\bnightcore\b|\bdaycore\b"),
+        ("bass boosted", r"\bbass\s*boost(?:ed)?\b|\b(?:8d|16d|3d)\s*audio\b"),
+        ("acapella", r"\ba\s*cappella\b|\bacapella\b|\bvocals?\s*only\b|\bbacking\s*track\b"),
+        ("reaction", r"\breaction\b|\btutorial\b|\bhow\s+to\s+play\b"),
+        ("teaser", r"\bteaser\b|\bsnippet\b|\b1\s*hour\b|\b10\s*hours?\b|\bfull\s*album\b"),
     )
 )
 _OFFICIAL_AUDIO_RE = re.compile(
     r"\bofficial\s+audio\b|[\(\[]\s*audio\s*[\)\]]", re.IGNORECASE
 )
 _RECORDING_MARKER_RE = re.compile(
-    r"\b(?:live|en vivo|cover|karaoke|tribute|parody|remix|mix|slowed|sped up|nightcore|"
-    r"version|versión|edit|edition|part|parte|instrumental|acoustic|acústic[oa]|unplugged|demo|"
-    r"reaction|teaser)\b",
+    r"\b(?:live|en vivo|directo|cover|karaoke|tribute|parody|remix|mix|mashup|bootleg|"
+    r"slowed|sped\s*(?:up|x)?|spedup|speed\s*up|speedup|reverb(?:ed)?|nightcore|daycore|"
+    r"bass\s*boost(?:ed)?|(?:8d|16d|3d)\s*audio|pitched|lo[\-\s]?fi|"
+    r"version|versión|edit|edition|part|parte|instrumental|a\s*cappella|acapella|"
+    r"acoustic|acústic[oa]|unplugged|demo|piano|music\s*box|8[\-\s]?bit|lullaby|"
+    r"reaction|tutorial|teaser|snippet|1\s*hour|10\s*hours?|full\s*album)\b",
     re.IGNORECASE,
     # `_recording_qualifiers` pliega acentos antes de buscar, pero se conserva
     # `acústic[oa]` por si se invoca con texto sin plegar desde otro lugar.

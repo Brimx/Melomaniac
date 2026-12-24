@@ -57,6 +57,53 @@ from engine.normalizer import (
 # Filtro letal con límites de palabra: como subcadena, «cover» también
 # rechazaba títulos legítimos como «Covert».
 _LETHAL_RE = re.compile(r"\b(?:%s)\b" % "|".join(sorted(map(re.escape, _LETHAL_WORDS))))
+# Versiones alteradas / remezclas / efectos / contenido no musical que abundan
+# en YouTube y NO deben aceptarse cuando el título original no las pide.
+# Regla simétrica: si el título original ya incluye la variante (p. ej. Demo,
+# Acoustic, Live, Remix, Slowed + Reverb), nunca se bloquea.
+_UNREQUESTED_VARIANT_RE = re.compile(
+    r"\b(?:"
+    r"sped\s*(?:up|x)?|spedup|speed\s*up|speedup"
+    r"|slowed(?:\s*(?:down|\+?\s*reverb))?"
+    r"|reverb(?:ed)?|nightcore|daycore|pitched|pitch\s*(?:up|down)"
+    r"|(?:8d|16d|3d)\s*audio|bass\s*boost(?:ed)?|muffled"
+    r"|chopped\s*(?:&|and)\s*screwed|lo[\-\s]?fi\s*(?:version|remix|mix)?"
+    r"|mashup|bootleg|flip|fan\s*made|tiktok\s*(?:version|remix|edit)?"
+    r"|remix|instrumental|a\s*cappella|acapella|vocals?\s*only|backing\s*track"
+    r"|live|en\s+vivo|directo|unplugged|acoustic|ac[uú]stic[oa]|demo"
+    r"|piano\s*(?:version|cover)?|music\s*box|8[\-\s]?bit|chiptune|lullaby|ringtone|fingerstyle|orchestral"
+    r"|reaction|review|tutorial|how\s+to\s+play|chords|tabs|lesson"
+    r"|teaser|trailer|snippet|1\s*hour|10\s*hours?|full\s*album|podcast|interview"
+    r"|kidz\s*bop"
+    r")\b",
+    re.I,
+)
+
+
+def _canonical_variant_token(raw: str) -> str:
+    """Agrupa sinónimos de variantes para comparación simétrica (p. ej. acustico == acoustic)."""
+    tok = unicodedata.normalize("NFKD", raw.casefold())
+    tok = "".join(c for c in tok if not unicodedata.combining(c))
+    tok = " ".join(tok.split())
+    if tok in ("acustico", "acustica"):
+        return "acoustic"
+    if tok in ("en vivo", "directo"):
+        return "live"
+    if tok in ("spedup", "speed up", "speedup", "sped x", "sped"):
+        return "sped up"
+    if tok in ("reverbed",):
+        return "reverb"
+    if tok in ("a cappella",):
+        return "acapella"
+    if tok in ("bass boost",):
+        return "bass boosted"
+    if tok.startswith("slowed"):
+        return "slowed"
+    return tok
+# Piso mínimo de similitud de artista para evitar que un título largo arrastre
+# `comb >= 85` cuando el artista es completamente distinto (ej. Artemas vs Abtmelody).
+_ARTIST_IDEAL_MIN = 60
+_TITLE_IDEAL_MIN = 55
 
 # Intento de importación de RapidFuzz (dependencia opcional)
 try:
@@ -131,7 +178,10 @@ def _fuzzy_scores_triple(
     found_t = core_title(found_t)
     comb = int(_fuzz.token_sort_ratio(f"{ct} {ca}".lower(), f"{found_t} {fa}".lower()))
     tit  = int(_fuzz.token_sort_ratio(ct.lower(), found_t.lower()))
-    art  = int(_fuzz.token_sort_ratio(ca.lower(), fa.lower()))
+    if not ca.strip() and not fa.strip():
+        art = 100
+    else:
+        art = int(_fuzz.token_sort_ratio(ca.lower(), fa.lower()))
     return comb, tit, art
 
 
@@ -140,25 +190,10 @@ def _ideal_pass_hunter(comb: int, tit: int, art: int) -> bool:
     Determina si un match cumple criterios de paso ideal del sistema Hunter.
     
     Implementa la lógica de aceptación automática con dos estrategias:
-    1. Score combinado ≥85% (FUZZY_IDEAL)
+    1. Score combinado ≥85% (FUZZY_IDEAL) con artista ≥60% y título ≥55%
     2. Artista perfecto/casi perfecto + título ≥60% (salvamento)
-    
-    Args:
-        comb: Score combinado 0-100.
-        tit: Score de título 0-100.
-        art: Score de artista 0-100.
-    
-    Returns:
-        True si el match es aceptable automáticamente, False en caso contrario.
-    
-    Note:
-        La estrategia de salvamento (artista exacto + título ≥60%) es crítica
-        para manejar casos donde el título varía por versiones/ediciones pero
-        el artista es inequívoco. Ejemplos:
-        - "Imagine" vs "Imagine (Remastered 2010)" - mismo artista
-        - "Let It Be" vs "Let It Be - Remastered 2009" - mismo artista
     """
-    if comb >= FUZZY_IDEAL:
+    if comb >= FUZZY_IDEAL and art >= _ARTIST_IDEAL_MIN and tit >= _TITLE_IDEAL_MIN:
         return True
     if art == ARTIST_PERFECT and tit >= FUZZY_TITLE_IDEAL_WHEN_ARTIST_EXACT:
         return True
@@ -172,26 +207,18 @@ def _fuzzy_flags_elastic(comb: int, tit: int, art: int) -> tuple[bool, bool]:
     Calcula flags de confianza para un match: needs_review y low_confidence.
 
     Implementa la lógica de clasificación de matches en tres categorías:
-    1. Alta confianza: needs_review=False, low_confidence=False (comb ≥85% y título ≥85% si artista ≥99%)
-    2. Confianza baja/media: needs_review=False, low_confidence=True (comb <85% sin requerir revisión, o salvado)
-    3. Requiere revisión: needs_review=True (score <40% sin salvamento)
-
-    Args:
-        comb: Score combinado 0-100.
-        tit: Score de título 0-100.
-        art: Score de artista 0-100.
-
-    Returns:
-        Tupla (needs_review, low_confidence).
-        - needs_review: True si requiere revisión manual
-        - low_confidence: True si comb < FUZZY_IDEAL o título < FUZZY_IDEAL con artista exacto
+    1. Alta confianza: needs_review=False, low_confidence=False
+    2. Confianza baja/media: needs_review=False, low_confidence=True
+    3. Requiere revisión: needs_review=True (comb <40% sin salvamento, o artista <40%)
     """
     salvaged = (art >= ARTIST_EXACT_MIN and tit >= FUZZY_TITLE_IDEAL_WHEN_ARTIST_EXACT)
-    needs_review = comb < FUZZY_REVISION_THRESHOLD and not salvaged
+    artist_mismatch = art < FUZZY_REVISION_THRESHOLD
+    needs_review = artist_mismatch or (comb < FUZZY_REVISION_THRESHOLD and not salvaged)
     low_conf = (
         not needs_review
         and (
             comb < FUZZY_IDEAL
+            or art < _ARTIST_IDEAL_MIN
             or (art >= ARTIST_EXACT_MIN and tit < FUZZY_IDEAL)
         )
     )
@@ -219,6 +246,20 @@ def pack_search_result(
         return _SR(None, False)
     comb, tit, art = _fuzzy_scores_triple(orig_title, orig_artist, found_title, found_artist)
     needs, low = _fuzzy_flags_elastic(comb, tit, art)
+    # Simetría bidireccional de variantes: si el origen pide una variante (p. ej.
+    # Reverb, Demo, Live, Acoustic) y el destino no la tiene —o viceversa—, marcar
+    # revisión manual para que el reporte muestre la incertidumbre.
+    orig_v = {
+        _canonical_variant_token(m.group(0))
+        for m in _UNREQUESTED_VARIANT_RE.finditer(str(orig_title or ""))
+    }
+    found_v = {
+        _canonical_variant_token(m.group(0))
+        for m in _UNREQUESTED_VARIANT_RE.finditer(str(found_title or ""))
+    }
+    if orig_v != found_v:
+        needs = True
+        low = False
     return _SR(track_id, needs, low_confidence=low, isrc=isrc)
 
 
@@ -325,6 +366,31 @@ def validar_match(
     # Con límites de palabra: como subcadena, «cover» rechazaba «Covert».
     if _LETHAL_RE.search(r_title):
         return False
+    # Regla simétrica bidireccional: las variantes del origen y del candidato
+    # deben coincidir en ambos sentidos (ni el destino añade variantes no
+    # pedidas ni sustituye silenciosamente una variante pedida por la normal).
+    orig_variants = {
+        _canonical_variant_token(m.group(0))
+        for m in _UNREQUESTED_VARIANT_RE.finditer(str(local_title))
+    }
+    cand_variants = {
+        _canonical_variant_token(m.group(0))
+        for m in _UNREQUESTED_VARIANT_RE.finditer(str(r_title_raw))
+    }
+    if orig_variants != cand_variants:
+        return False
+
+    # Puerta de duración extrema: evita snippets (20s) o loops "1 hour" (3600s)
+    # cuando conocemos la duración real de ambas pistas.
+    if _local_duration_s and _local_duration_s >= 30:
+        remote_s = (
+            remote_result.get("duration_seconds")
+            or duration_to_seconds(remote_result.get("duration", ""))
+        )
+        if remote_s and abs(remote_s - _local_duration_s) > 45:
+            ratio = remote_s / _local_duration_s
+            if ratio < 0.45 or ratio > 2.2:
+                return False
 
     # L1: Prueba de ácido (exige título y artista no vacíos)
     title_match: bool = bool(l_title and r_title) and ((l_title in r_title) or (r_title in l_title))
@@ -336,7 +402,11 @@ def validar_match(
     if title_match and artist_match:
         return True
 
-    # L3: Fuzzy safety net
+    # L3: Fuzzy safety net — si ambos artistas existen, exigir también similitud
+    # mínima de artista para que un título largo no enmascare un artista ajeno.
+    if l_artist and r_artist_str and not artist_match:
+        if SequenceMatcher(None, l_artist, r_artist_str).ratio() < 0.50:
+            return False
     l_full = unicodedata.normalize("NFKC", f"{l_title} {l_artist}")
     r_full = unicodedata.normalize("NFKC", f"{r_title} {r_artist_str}")
     return SequenceMatcher(None, l_full, r_full).ratio() >= 0.65
