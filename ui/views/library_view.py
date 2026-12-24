@@ -17,7 +17,7 @@ from engine.local_manifests import detect_platform_from_url
 from services import settings_store
 from services.library_state import LibraryState, visible_library_sources
 from services.playlist_profile import can_set_profile_inclusion, profile_weight, toggle_profile_inclusion
-from ui.components.context_menu import ContextMenuAction
+from ui.components.context_menu import ContextMenuAction, show_context_menu
 from ui.theme.fonts import FONT_HEADLINE, FONT_HEADLINE_BOLD, FONT_TEXT, mono_family
 from ui.components.playlist_card import PlaylistCard
 from ui.views.playlist_detail_view import PlaylistDetailView
@@ -45,6 +45,25 @@ from ui.components.widgets import (
     spawn_task,
 )
 
+
+from ui.views.library_catalog_view import (
+    ALBUMS_TAB_KEY,
+    ARTISTS_TAB_KEY,
+    CATALOG_TAB_KIND,
+    CATALOG_TAB_META,
+    GENRES_TAB_KEY,
+    HOME_MENU_ITEMS_META,
+    HOME_MENU_SECTION_ORDER,
+    YEARS_TAB_KEY,
+    build_alphabet_scrubber,
+    build_catalog_header,
+    build_catalog_sectioned_rows,
+    compute_catalog_layout,
+    default_sort_for_kind,
+    hydrate_artist_photos,
+    make_catalog_summary_and_loader,
+    open_library_menu_editor_dialog,
+)
 
 HOME_TAB_KEY = "__home__"
 ALL_PLAYLISTS_TAB_KEY = "__all_playlists__"
@@ -130,6 +149,13 @@ class LibraryView(ft.Container):
         self._local_registered_folders: set[str] = set()
         self._local_dirty = True
         self._local_loading = False
+        self._catalog = None
+        self._catalog_loading = False
+        self._catalog_dirty = True
+        self._catalog_sort: dict[str, str] = {}
+        self._catalog_limit: dict[str, int] = {}
+        self._catalog_query_sig: tuple[str, str, str] = ("", "", "")
+        self._catalog_gen: int = 0
         self._card_cache: dict[tuple[str, str, str], tuple[tuple, ft.Container]] = {}
         self._last_home_sig: tuple | None = None
         self._build()
@@ -176,6 +202,39 @@ class LibraryView(ft.Container):
             tight=not compact,
             scroll=ft.ScrollMode.AUTO if compact else None,
         )
+        self._top_import_btn = app_icon_button(
+            PIcons.FOLDER_PLUS,
+            size=18,
+            icon_color=TEXT_PRIMARY,
+            hover_color_icon=ACCENT,
+            tooltip=t("library.home.import_menu_tooltip"),
+            on_click=self._open_top_import_menu,
+            width=36,
+            height=36,
+            bgcolor=BG_SURFACE,
+            hover_bgcolor=BG_HOVER,
+            border=ft.Border.all(1, BORDER_MUTED),
+            hover_border=ft.Border.all(1, ACCENT),
+            border_radius=RADIUS_SHARP,
+        )
+        self._edit_home_menu_btn = app_icon_button(
+            PIcons.SLIDERS_HORIZONTAL,
+            size=18,
+            icon_color=TEXT_PRIMARY,
+            hover_color_icon=ACCENT,
+            tooltip=t("library.home.edit_menu_title"),
+            on_click=lambda _e: open_library_menu_editor_dialog(
+                self._page_ref,
+                on_saved=lambda: self._refresh(),
+            ),
+            width=36,
+            height=36,
+            bgcolor=BG_SURFACE,
+            hover_bgcolor=BG_HOVER,
+            border=ft.Border.all(1, BORDER_MUTED),
+            hover_border=ft.Border.all(1, ACCENT),
+            border_radius=RADIUS_SHARP,
+        )
         self._create_playlist_btn = app_icon_button(
             PIcons.LIST_PLUS,
             size=18,
@@ -194,6 +253,8 @@ class LibraryView(ft.Container):
         self._top_tabs_bar = ft.Row(
             controls=[
                 ft.Container(content=self._platform_row, expand=True),
+                self._edit_home_menu_btn,
+                self._top_import_btn,
                 self._create_playlist_btn,
             ],
             spacing=SPACE_2,
@@ -325,6 +386,24 @@ class LibraryView(ft.Container):
             horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
             visible=True,
         )
+        # Lista virtualizada por filas para Artistas, Álbumes, Géneros y Años:
+        # soporta separadores por letra (A-Z #) y salto rápido con barra lateral.
+        self._catalog_list = ft.ListView(
+            expand=True,
+            spacing=SPACE_3,
+            cache_extent=360,
+        )
+        self._catalog_stack = ft.Stack(
+            controls=[self._catalog_list],
+            expand=True,
+        )
+        self._catalog_pane = ft.Column(
+            controls=[self._catalog_stack],
+            expand=True,
+            spacing=SPACE_2,
+            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+            visible=False,
+        )
         empty_col = empty_state(
             PIcons.BOOKS,
             t("library.empty.title"),
@@ -355,7 +434,7 @@ class LibraryView(ft.Container):
         self._loading_bar = ft.ProgressBar(value=0, visible=False, color=ACCENT, bgcolor=BG_SURFACE)
 
         self._list_stack = ft.Column(
-            controls=[self._grid, self._empty, self._filter_empty],
+            controls=[self._grid, self._catalog_pane, self._empty, self._filter_empty],
             expand=True,
             spacing=SPACE_0,
         )
@@ -478,9 +557,10 @@ class LibraryView(ft.Container):
         sources = self._visible_sources()
         all_tabs = [HOME_TAB_KEY, *sources]
         self._visible_sources_cache = tuple(sources)
-        if not self._platform or (self._platform not in all_tabs and self._platform != ALL_PLAYLISTS_TAB_KEY):
+        is_home_sub = self._platform == ALL_PLAYLISTS_TAB_KEY or self._platform in CATALOG_TAB_KIND
+        if not self._platform or (self._platform not in all_tabs and not is_home_sub):
             self._platform = HOME_TAB_KEY
-        active_key = HOME_TAB_KEY if self._platform == ALL_PLAYLISTS_TAB_KEY else self._platform
+        active_key = HOME_TAB_KEY if is_home_sub else self._platform
         controls: list[ft.Control] = []
         for plat in all_tabs:
             active = plat == active_key
@@ -551,7 +631,7 @@ class LibraryView(ft.Container):
         if plat != self._platform:
             self._reset_filters_state()
         self._platform = plat
-        if plat not in (HOME_TAB_KEY, ALL_PLAYLISTS_TAB_KEY, LOCAL_LIBRARY_LABEL):
+        if plat not in (HOME_TAB_KEY, ALL_PLAYLISTS_TAB_KEY, LOCAL_LIBRARY_LABEL) and plat not in CATALOG_TAB_KIND:
             self.library_state.select_platform(plat)
             if getattr(self.app_state, "auth_session_ok", {}).get(plat) is not False:
                 spawn_task(self.library_state.ensure_synced(plat))
@@ -570,8 +650,11 @@ class LibraryView(ft.Container):
             notify(self._page_ref, t("library.notify.folder_already_added"))
 
     def _on_refresh(self) -> None:
-        if self._platform in (LOCAL_LIBRARY_LABEL, HOME_TAB_KEY, ALL_PLAYLISTS_TAB_KEY):
+        if self._platform in (LOCAL_LIBRARY_LABEL, HOME_TAB_KEY, ALL_PLAYLISTS_TAB_KEY) or self._platform in CATALOG_TAB_KIND:
+            self._catalog_dirty = True
             self._invalidate_local()
+            if self._platform in CATALOG_TAB_KIND:
+                self._request_catalog(force=True)
             return
         if not self._platform:
             return
@@ -793,6 +876,27 @@ class LibraryView(ft.Container):
         if platform == LOCAL_LIBRARY_LABEL:
             self._local_tab = "playlists"
         self._on_platform_select(platform)
+
+    def _open_top_import_menu(self, e=None) -> None:
+        """Menú rápido de importación (playlist o favoritas) accesible desde cualquier pestaña."""
+        actions = [
+            ContextMenuAction(
+                t("library.local.import_playlist_btn"),
+                icon=PIcons.PLAYLIST,
+                on_click=self._open_import_dialog,
+            ),
+            ContextMenuAction(
+                t("library.favorite_import.title"),
+                icon=PIcons.HEART,
+                on_click=self._open_favorite_import,
+            ),
+        ]
+        gx, gy = None, None
+        if e is not None:
+            pos = getattr(e, "global_position", None)
+            if pos is not None:
+                gx, gy = getattr(pos, "x", None), getattr(pos, "y", None)
+        show_context_menu(self._page_ref, actions, x=gx, y=gy)
 
     def _open_favorite_import(self) -> None:
         from ui.dialogs.favorite_import import show_favorite_import
@@ -1592,6 +1696,10 @@ class LibraryView(ft.Container):
 
     def _invalidate_local(self) -> None:
         self._local_dirty = True
+        self._catalog_dirty = True
+        if self.visible and self._platform in CATALOG_TAB_KIND and self._detail is None:
+            self._request_catalog(force=True)
+            return
         if self.visible and self._platform == LOCAL_LIBRARY_LABEL and self._detail is None:
             # Conservar las tarjetas hasta que la lectura confirme cambios locales.
             self._request_local_sections()
@@ -1665,12 +1773,19 @@ class LibraryView(ft.Container):
             self._sync_filter_btn_label()
         # rebuild grid for selected platform
         plat = self._platform or HOME_TAB_KEY
+        if getattr(self, "_edit_home_menu_btn", None) is not None:
+            self._edit_home_menu_btn.visible = plat == HOME_TAB_KEY
+        if getattr(self, "_catalog_pane", None) is not None and plat not in CATALOG_TAB_KIND:
+            self._catalog_pane.visible = False
         if plat == HOME_TAB_KEY:
             self._refresh_home()
             return
         self._last_home_sig = None
         if plat == ALL_PLAYLISTS_TAB_KEY:
             self._refresh_all_playlists()
+            return
+        if plat in CATALOG_TAB_KIND:
+            self._refresh_catalog(plat)
             return
         self._lib_bar.visible = True
         if plat == LOCAL_LIBRARY_LABEL:
@@ -1681,6 +1796,8 @@ class LibraryView(ft.Container):
         self._import_manifest_btn.visible = False
         self._local_seg.visible = False
         self._local_legend.visible = False
+        for btn in self._filter_chip_btns.values():
+            btn.visible = True
         if "today" in self._filter_chip_btns:
             self._filter_chip_btns["today"].visible = True
         self._empty_title.value = t("library.empty.title")
@@ -1862,53 +1979,71 @@ class LibraryView(ft.Container):
                 ),
             )
 
-        access_rows: list[ft.Control] = [
-            _access_row(
-                PIcons.PLAYLIST,
-                t("library.home.playlists"),
+        cat = self._catalog
+        menu_cfg = settings_store.get_library_home_menu()
+        item_handlers: dict[str, tuple[int | None, Any]] = {
+            "playlists": (
                 total_playlists if total_playlists > 0 else local_count,
                 lambda: self._on_platform_select(ALL_PLAYLISTS_TAB_KEY),
             ),
-            _access_row(
-                PIcons.HEART,
-                t("library.home.favorite_songs"),
-                fav_tracks_count,
-                self._open_favorite_tracks,
+            "artists": (
+                len(cat.artists) if cat is not None else None,
+                lambda: self._on_platform_select(ARTISTS_TAB_KEY),
             ),
-            _access_row(
-                PIcons.ARROW_DOWN,
-                t("library.favorite_import.title"),
-                None,
-                self._open_favorite_import,
+            "albums": (
+                len(cat.albums) if cat is not None else None,
+                lambda: self._on_platform_select(ALBUMS_TAB_KEY),
             ),
-            _access_row(
-                PIcons.DOWNLOAD_SIMPLE,
-                t("library.home.downloads"),
-                None,
-                self._open_all_downloaded_tracks,
+            "genres": (
+                len(cat.genres) if cat is not None else None,
+                lambda: self._on_platform_select(GENRES_TAB_KEY),
             ),
-            _access_row(
-                PIcons.FOLDER,
-                t("library.source.local"),
-                local_count,
-                lambda: self._on_platform_select(LOCAL_LIBRARY_LABEL),
-                divider=False,
+            "years": (
+                len(cat.years) if cat is not None else None,
+                lambda: self._on_platform_select(YEARS_TAB_KEY),
             ),
-        ]
-        sections.append(
-            apply_paper_relief(
-                ft.Container(
-                    bgcolor=BG_SURFACE,
-                    border_radius=RADIUS_SM,
-                    clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
-                    content=ft.Column(controls=access_rows, spacing=SPACE_0, tight=True),
-                ),
-                layers=1,
-                lift=PAPER_LIFT_SM,
-                border_color=BORDER_MUTED,
-                canto_color=BORDER_LIGHT,
+            "favorite_songs": (fav_tracks_count, self._open_favorite_tracks),
+            "downloads": (None, self._open_all_downloaded_tracks),
+            "local": (local_count, lambda: self._on_platform_select(LOCAL_LIBRARY_LABEL)),
+        }
+
+        for sec_key, sec_i18n in HOME_MENU_SECTION_ORDER:
+            sec_visible = [
+                it["id"] for it in menu_cfg
+                if it.get("visible", True)
+                and HOME_MENU_ITEMS_META.get(it["id"], ("", "", "catalog"))[2] == sec_key
+                and it["id"] in item_handlers
+            ]
+            if not sec_visible:
+                continue
+            rows_ctrl: list[ft.Control] = []
+            for idx_r, item_id in enumerate(sec_visible):
+                glyph, lbl_i18n, _ = HOME_MENU_ITEMS_META[item_id]
+                count_val, handler = item_handlers[item_id]
+                rows_ctrl.append(
+                    _access_row(
+                        glyph,
+                        t(lbl_i18n),
+                        count_val,
+                        handler,
+                        divider=idx_r < len(sec_visible) - 1,
+                    )
+                )
+            sections.append(section_label(t(sec_i18n)))
+            sections.append(
+                apply_paper_relief(
+                    ft.Container(
+                        bgcolor=BG_SURFACE,
+                        border_radius=RADIUS_SM,
+                        clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+                        content=ft.Column(controls=rows_ctrl, spacing=SPACE_0, tight=True),
+                    ),
+                    layers=1,
+                    lift=PAPER_LIFT_SM,
+                    border_color=BORDER_MUTED,
+                    canto_color=BORDER_LIGHT,
+                )
             )
-        )
 
         # 3. Recientes globales (últimas playlists abiertas o sincronizadas en todas las plataformas)
         recent_items: list[PlaylistSummary] = []
@@ -1951,6 +2086,12 @@ class LibraryView(ft.Container):
             total_playlists if total_playlists > 0 else local_count,
             fav_tracks_count,
             local_count,
+            tuple((it["id"], bool(it.get("visible", True))) for it in menu_cfg),
+            (
+                (len(cat.artists), len(cat.albums), len(cat.genres), len(cat.years))
+                if cat is not None
+                else None
+            ),
             tuple(
                 (
                     s.platform,
@@ -2103,6 +2244,167 @@ class LibraryView(ft.Container):
         self._empty.visible = show_empty
         self._filter_empty.visible = show_filter_empty
 
+    def _request_catalog(self, *, force: bool = False) -> None:
+        if self._catalog_loading:
+            return
+        if not force and not self._catalog_dirty and self._catalog is not None:
+            return
+        self._catalog_loading = True
+
+        async def _load() -> None:
+            from core.library_catalog import load_library_catalog
+
+            try:
+                catalog = await asyncio.to_thread(load_library_catalog)
+            except Exception:
+                catalog = None
+            finally:
+                self._catalog_loading = False
+            if catalog is not None:
+                self._catalog = catalog
+                self._catalog_dirty = False
+            if self.visible and self._detail is None and (
+                self._platform in CATALOG_TAB_KIND or self._platform == HOME_TAB_KEY
+            ):
+                self._refresh()
+
+        spawn_task(_load())
+
+    def _set_catalog_sort(self, tab_key: str, mode: str) -> None:
+        self._catalog_sort[tab_key] = mode
+        if self._platform == tab_key:
+            self._refresh()
+
+    def _open_catalog_group(self, group) -> None:
+        summary, loader = make_catalog_summary_and_loader(group)
+        self._detail = PlaylistDetailView(
+            self._page_ref,
+            summary,
+            self.service,
+            on_back=self._on_back_from_detail,
+            app_state=self.app_state,
+            library_state=self.library_state,
+            loader=loader,
+            on_open_downloads=self._on_open_downloads,
+            on_open_gestion=self._on_open_gestion,
+            player_bar=getattr(self, "player_bar", None),
+            is_imported_manifest=True,
+        )
+        self._show_playlist_detail()
+
+    def _refresh_catalog(self, tab_key: str) -> None:
+        """Vista agrupada de Biblioteca (Artistas, Álbumes, Géneros o Años) con orden alfabético."""
+        from core.library_catalog import filter_catalog_groups
+
+        self._rebuild_platform_selector()
+        self._lib_bar.visible = True
+        self._add_folder_btn.visible = False
+        self._import_manifest_btn.visible = False
+        self._local_seg.visible = False
+        self._local_legend.visible = False
+        for btn in self._filter_chip_btns.values():
+            btn.visible = False
+
+        kind = CATALOG_TAB_KIND[tab_key]
+        sort_mode = self._catalog_sort.get(tab_key) or default_sort_for_kind(kind)
+
+        if self._catalog is None or self._catalog_dirty:
+            self._loading_bar.value = None
+            self._loading_bar.visible = True
+            self._status_text.value = t("library.catalog.loading")
+            if getattr(self, "_status_row", None) is not None:
+                self._status_row.visible = True
+            self._request_catalog()
+            if self._catalog is None:
+                self._catalog_list.controls = []
+                self._catalog_stack.controls = [self._catalog_list]
+                self._catalog_pane.controls = [
+                    build_catalog_header(
+                        tab_key,
+                        0,
+                        sort_mode=sort_mode,
+                        on_back=lambda: self._on_platform_select(HOME_TAB_KEY),
+                        on_sort_change=lambda m, k=tab_key: self._set_catalog_sort(k, m),
+                    ),
+                    self._catalog_stack,
+                ]
+                self._grid.visible = False
+                self._catalog_pane.visible = True
+                self._empty.visible = False
+                self._filter_empty.visible = False
+                return
+        else:
+            self._loading_bar.value = 0
+            self._loading_bar.visible = False
+            self._status_text.value = ""
+            if getattr(self, "_status_row", None) is not None:
+                self._status_row.visible = False
+
+        from ui.mobile import is_compact
+
+        all_groups = self._catalog.for_kind(kind)
+        filtered = filter_catalog_groups(all_groups, self._search_query, sort_mode=sort_mode)
+        self._result_count_text.value = tn("library.results.one", "library.results.other", len(filtered))
+
+        header = build_catalog_header(
+            tab_key,
+            len(filtered),
+            sort_mode=sort_mode,
+            on_back=lambda: self._on_platform_select(HOME_TAB_KEY),
+            on_sort_change=lambda m, k=tab_key: self._set_catalog_sort(k, m),
+        )
+
+        self._catalog_gen += 1
+        gen = self._catalog_gen
+        pending_artists: list[tuple[str, ft.Container]] = []
+        cols, art_box = compute_catalog_layout(self._page_ref)
+        use_letter_headers = kind in ("artists", "albums", "genres") and sort_mode in ("alpha_asc", "alpha_desc")
+        rows_ctrl, letters, section_offsets = build_catalog_sectioned_rows(
+            filtered,
+            cols=cols,
+            art_box=art_box,
+            use_letter_headers=use_letter_headers,
+            on_open=self._open_catalog_group,
+            pending_artist_slots=pending_artists if kind == "artists" else None,
+        )
+        show_scrubber = use_letter_headers and len(letters) >= 2
+        compact = is_compact(self._page_ref)
+        self._catalog_list.padding = ft.Padding.only(right=(34 if compact else 30) if show_scrubber else 0)
+        self._catalog_list.controls = rows_ctrl
+
+        stack_controls: list[ft.Control] = [self._catalog_list]
+        if show_scrubber:
+            strip, bubble = build_alphabet_scrubber(
+                self._page_ref,
+                self._catalog_list,
+                letters,
+                section_offsets,
+                haptic_enabled=compact,
+            )
+            stack_controls.extend([strip, bubble])
+        self._catalog_stack.controls = stack_controls
+        self._catalog_pane.controls = [header, self._catalog_stack]
+
+        has_any = bool(all_groups)
+        show_empty = not has_any
+        show_filter_empty = has_any and not filtered
+        self._empty_title.value = t("library.catalog.empty_title")
+        self._empty_sub.value = t("library.catalog.empty_subtitle")
+        self._grid.visible = False
+        self._catalog_pane.visible = not show_empty and not show_filter_empty
+        self._empty.visible = show_empty
+        self._filter_empty.visible = show_filter_empty
+
+        if pending_artists:
+            spawn_task(
+                hydrate_artist_photos(
+                    pending_artists,
+                    is_stale=lambda g=gen, k=tab_key: (
+                        self._catalog_gen != g or self._platform != k or self._detail is not None
+                    ),
+                )
+            )
+
     def _refresh_local(self) -> None:
         """Fuente Local: separa Carpetas (3.3) y Playlists locales (descargadas + importadas)."""
         self._rebuild_platform_selector()
@@ -2112,8 +2414,8 @@ class LibraryView(ft.Container):
         self._import_manifest_btn.visible = True
         self._local_seg.visible = True
         self._local_legend.visible = self._local_tab == "playlists"
-        if "today" in self._filter_chip_btns:
-            self._filter_chip_btns["today"].visible = False
+        for k_chip, btn in self._filter_chip_btns.items():
+            btn.visible = k_chip != "today"
         self._loading_bar.value = 0
         self._loading_bar.visible = False
 

@@ -190,6 +190,42 @@ def _album_index_key(album_key: str) -> str:
     return f"album:{album_key}"
 
 
+def _artist_index_key(artist_key: str) -> str:
+    """Clave de índice para la foto de perfil de un artista."""
+    return f"artist:{artist_key}"
+
+
+def get_artist_cover(artist_key: str) -> Optional[Path]:
+    """Foto cacheada para ``artist_key``, o ``None`` si no existe."""
+    if not artist_key:
+        return None
+    entry = _index_load().get(_artist_index_key(artist_key))
+    if not isinstance(entry, dict):
+        return None
+    p = entry.get("local_path") or ""
+    if not p:
+        return None
+    path = Path(p) if Path(p).is_absolute() else CACHE_DIR / Path(p).name
+    return path if path.exists() else None
+
+
+def set_artist_cover(artist_key: str, local_path: Path | str, *, source: str = "") -> None:
+    """Asocia ``artist_key`` a una foto de perfil ya guardada en ``CACHE_DIR``."""
+    if not artist_key:
+        return
+    path = Path(local_path)
+    if not path.exists():
+        return
+    with _LOCK:
+        idx = _index_load()
+        idx[_artist_index_key(artist_key)] = {
+            "local_path": str(path),
+            "source": source,
+            "cached_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        }
+        _index_save(idx)
+
+
 def get_album_cover(album_key: str) -> Optional[Path]:
     """Portada cacheada para ``album_key``, o ``None`` si no hay o el archivo faltó."""
     if not album_key:

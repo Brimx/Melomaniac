@@ -1318,3 +1318,65 @@ def clear_playlist_custom_cover(platform: str, playlist_id: str) -> None:
             os.unlink(old_path)
         except OSError:
             pass
+
+
+_KEY_LIBRARY_HOME_MENU = "library_home_menu"
+
+DEFAULT_LIBRARY_HOME_MENU: tuple[str, ...] = (
+    "playlists",
+    "artists",
+    "albums",
+    "genres",
+    "years",
+    "favorite_songs",
+    "downloads",
+    "local",
+)
+
+
+def get_library_home_menu() -> list[dict[str, Any]]:
+    """Orden y visibilidad de accesos en Biblioteca → Inicio (estilo Apple Music)."""
+    raw = load_settings().get(_KEY_LIBRARY_HOME_MENU)
+    valid = set(DEFAULT_LIBRARY_HOME_MENU)
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    if isinstance(raw, list):
+        for entry in raw:
+            if not isinstance(entry, dict):
+                continue
+            item_id = str(entry.get("id") or "").strip()
+            if item_id not in valid or item_id in seen:
+                continue
+            seen.add(item_id)
+            out.append({"id": item_id, "visible": bool(entry.get("visible", True))})
+    for item_id in DEFAULT_LIBRARY_HOME_MENU:
+        if item_id not in seen:
+            out.append({"id": item_id, "visible": True})
+    return out
+
+
+def set_library_home_menu(entries: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    """Guarda orden y visibilidad del menú de Biblioteca → Inicio (``None`` restablece)."""
+    valid = set(DEFAULT_LIBRARY_HOME_MENU)
+    with _LOCK:
+        data = load_settings()
+        if not entries:
+            data.pop(_KEY_LIBRARY_HOME_MENU, None)
+            save_settings(data)
+            return [{"id": i, "visible": True} for i in DEFAULT_LIBRARY_HOME_MENU]
+        clean: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            item_id = str(entry.get("id") or "").strip()
+            if item_id not in valid or item_id in seen:
+                continue
+            seen.add(item_id)
+            clean.append({"id": item_id, "visible": bool(entry.get("visible", True))})
+        for item_id in DEFAULT_LIBRARY_HOME_MENU:
+            if item_id not in seen:
+                clean.append({"id": item_id, "visible": True})
+        data[_KEY_LIBRARY_HOME_MENU] = clean
+        save_settings(data)
+        return clean

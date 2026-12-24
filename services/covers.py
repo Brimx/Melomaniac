@@ -32,6 +32,9 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import os
+import re
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -76,6 +79,7 @@ __all__ = [
 
 _ITUNES_SEARCH_URL = "https://itunes.apple.com/search"
 _DEEZER_SEARCH_URL = "https://api.deezer.com/search/album"
+_DEEZER_ARTIST_SEARCH_URL = "https://api.deezer.com/search/artist"
 _MUSICBRAINZ_RELEASE_URL = "https://musicbrainz.org/ws/2/release"
 _COVERART_URL = "https://coverartarchive.org/release/{mbid}/front-500"
 
@@ -99,6 +103,42 @@ class CoverResolution:
 
     def __bool__(self) -> bool:
         return bool(self.data)
+
+
+_ARTIST_NEGATIVE_CACHE: set[str] = set()
+_ARTIST_RESOLVER_LOCK = threading.Lock()
+_SHARED_ARTIST_RESOLVER: Optional["CoverResolver"] = None
+
+
+def artist_key(artist_name: str) -> str:
+    """Clave canónica estable para la caché de fotos de perfil de artista."""
+    norm = _norm(artist_name)
+    if not norm:
+        return ""
+    digest = hashlib.sha1(norm.encode("utf-8")).hexdigest()[:16]
+    return f"{digest}:{norm}"
+
+
+def cached_artist_photo_path(artist_name: str) -> Optional[Path]:
+    """Devuelve la foto de artista si ya está en caché local (sin red)."""
+    key = artist_key(artist_name)
+    return cover_cache.get_artist_cover(key) if key else None
+
+
+def resolve_artist_photo_path(artist_name: str) -> Optional[Path]:
+    """Resuelve la foto de perfil de un artista (caché local primero, Deezer después).
+
+    Bloqueante cuando requiere red: llamar desde ``asyncio.to_thread``.
+    """
+    global _SHARED_ARTIST_RESOLVER
+    cached = cached_artist_photo_path(artist_name)
+    if cached is not None:
+        return cached
+    with _ARTIST_RESOLVER_LOCK:
+        if _SHARED_ARTIST_RESOLVER is None:
+            _SHARED_ARTIST_RESOLVER = CoverResolver()
+        resolver = _SHARED_ARTIST_RESOLVER
+    return resolver.resolve_artist_photo(artist_name)
 
 
 def album_key(track: Track) -> str:
@@ -322,6 +362,116 @@ class CoverResolver:
                 if cover:
                     return CoverResolution(cover, "deezer")
         return CoverResolution()
+
+    def _from_deezer_artist(self, artist_name: str) -> CoverResolution:
+        want = _norm(artist_name)
+        if not want:
+            return CoverResolution()
+        data = self._get_json(
+            _DEEZER_ARTIST_SEARCH_URL,
+            provider="deezer",
+            params={"q": artist_name, "limit": "5"},
+            interval=COVER_DEEZER_INTERVAL,
+        )
+        for item in data.get("data") or []:
+            got_name = str(item.get("name") or "")
+            if not got_name:
+                continue
+            # Exigir coincidencia exacta normalizada y un mínimo de seguidores
+            # para evitar perfiles fantasma o memes ajenos en Deezer.
+            if _norm(got_name) != want:
+                continue
+            if int(item.get("nb_fan") or 0) < 50:
+                continue
+            raw_url = (
+                item.get("picture_big")
+                or item.get("picture_xl")
+                or item.get("picture_medium")
+                or ""
+            )
+            if not raw_url or "/artist//" in raw_url or "default" in raw_url.lower():
+                continue
+            payload = self._get_bytes(
+                raw_url, provider="deezer", interval=COVER_DEEZER_INTERVAL
+            )
+            if payload:
+                cover = normalize_cover(payload)
+                if cover:
+                    return CoverResolution(cover, "deezer_artist")
+        return CoverResolution()
+
+    def _from_ytmusic_artist(self, artist_name: str) -> CoverResolution:
+        """Respaldo público sin credenciales vía catálogo de artistas de YouTube Music."""
+        want = _norm(artist_name)
+        if not want:
+            return CoverResolution()
+        try:
+            from ytmusicapi import YTMusic
+        except ImportError:
+            return CoverResolution()
+        self._throttle("ytmusic_artist", COVER_DEEZER_INTERVAL)
+        try:
+            items = YTMusic().search(artist_name, filter="artists", limit=5) or []
+        except Exception:
+            return CoverResolution()
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            got_name = str(item.get("artist") or item.get("name") or "").strip()
+            if not got_name or _norm(got_name) != want:
+                continue
+            thumbs = item.get("thumbnails") or []
+            if not isinstance(thumbs, list) or not thumbs:
+                continue
+            best = max(
+                (th for th in thumbs if isinstance(th, dict) and th.get("url")),
+                key=lambda th: int(th.get("width") or 0) * int(th.get("height") or 0),
+                default=None,
+            )
+            raw_url = str((best or {}).get("url") or "").strip()
+            if not raw_url:
+                continue
+            # Pedir tamaño cuadrado razonable si es URL de Google/YT (lh3.googleusercontent.com)
+            raw_url = re.sub(r"=w\d+-h\d+[^=]*$", "=w544-h544-l90-rj", raw_url)
+            payload = self._get_bytes(raw_url, provider="ytmusic_artist", interval=COVER_DEEZER_INTERVAL)
+            if payload:
+                cover = normalize_cover(payload)
+                if cover:
+                    return CoverResolution(cover, "ytmusic_artist")
+        return CoverResolution()
+
+    def resolve_artist_photo(self, artist_name: str) -> Optional[Path]:
+        """Devuelve la ruta en disco de la foto de perfil del artista (caché -> Deezer -> YT Music)."""
+        key = artist_key(artist_name)
+        if not key:
+            return None
+        cached = cover_cache.get_artist_cover(key)
+        if cached is not None:
+            return cached
+        if key in _ARTIST_NEGATIVE_CACHE:
+            return None
+        res = self._from_deezer_artist(artist_name)
+        if not res.data:
+            res = self._from_ytmusic_artist(artist_name)
+        if not res.data:
+            _ARTIST_NEGATIVE_CACHE.add(key)
+            return None
+        cover_cache.CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        digest = hashlib.sha1(key.encode("utf-8")).hexdigest()[:20]
+        target = cover_cache.CACHE_DIR / f"artist_{digest}.jpg"
+        tmp = target.with_suffix(".tmp")
+        try:
+            tmp.write_bytes(res.data)
+            os.replace(tmp, target)
+            cover_cache.set_artist_cover(key, target, source=res.source)
+            return target
+        except OSError:
+            try:
+                if tmp.exists():
+                    tmp.unlink()
+            except OSError:
+                pass
+            return None
 
     def _from_isrc(self, track: Track) -> CoverResolution:
         """MusicBrainz por ISRC → Cover Art Archive. Solo si el Track trae ISRC."""
