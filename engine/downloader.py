@@ -719,6 +719,20 @@ def _apply_playlist_metadata(track: Any, audio_path: Path, artwork: bytes | None
         "isrc": str(getattr(track, "isrc", "") or ""),
     }
     try:
+        from engine.tag_repair import propose_metadata_repair
+
+        prop = propose_metadata_repair(
+            metadata,
+            filename=audio_path.name,
+            path=str(audio_path),
+        )
+        if prop.has_changes:
+            for field_name in prop.changed_fields:
+                if prop.after.get(field_name):
+                    metadata[field_name] = prop.after[field_name]
+    except Exception:
+        pass
+    try:
         return write_audio_metadata(str(audio_path), metadata, artwork=artwork)
     except Exception:
         return False

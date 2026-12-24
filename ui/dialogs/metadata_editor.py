@@ -354,12 +354,42 @@ def open_metadata_editor_dialog(
         "isrc": isrc_field,
     }
 
+    def _on_quick_clean(_e: Any = None) -> None:
+        if state["saving"] or state["loading"]:
+            return
+        from engine.tag_repair import propose_metadata_repair
+
+        current_meta = {k: str(f.value or "").strip() for k, f in meta_fields.items()}
+        prop = propose_metadata_repair(
+            current_meta,
+            filename=file_name,
+            path=audio_path,
+        )
+        if not prop.has_changes:
+            _set_status("info", t("dialogs.tag_repair.none_found"))
+            return
+        for field_name in prop.changed_fields:
+            ctrl = meta_fields.get(field_name)
+            if ctrl is not None:
+                ctrl.value = prop.after[field_name]
+                safe_update(ctrl)
+        _on_form_change()
+        _set_status("info", t("dialogs.metadata.cleaned_preview_notice"))
+
+    clean_btn = _ghost_btn(
+        t("dialogs.metadata.clean_btn"),
+        PIcons.SPARKLE,
+        _on_quick_clean,
+        height=30,
+    )
+
     metadata_pane = ft.Column(
         controls=[
             ft.Row(controls=[title_field], spacing=SPACE_2),
             ft.Row(controls=[artist_field, album_field], spacing=SPACE_2),
             ft.Row(controls=[album_artist_field, genre_field], spacing=SPACE_2),
             ft.Row(controls=[year_field, track_num_field, isrc_field], spacing=SPACE_2),
+            ft.Row(controls=[clean_btn], alignment=ft.MainAxisAlignment.END),
         ],
         spacing=SPACE_3,
         tight=True,

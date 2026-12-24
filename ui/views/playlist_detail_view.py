@@ -249,6 +249,12 @@ class PlaylistDetailView(ft.Container):
             self._on_export_audios,
             visible=False,
         )
+        self._repair_tags_btn = _header_icon_btn(
+            PIcons.WRENCH,
+            t("playlist_detail.btn.repair_tags"),
+            self._on_repair_tags,
+            visible=False,
+        )
 
         right_actions: list[ft.Control] = []
         if self._is_manifest:
@@ -269,6 +275,7 @@ class PlaylistDetailView(ft.Container):
             )
             right_actions = [
                 self._download_btn,
+                self._repair_tags_btn,
                 self._export_audio_btn,
                 self._select_mode_btn,
                 self._create_btn,
@@ -291,6 +298,7 @@ class PlaylistDetailView(ft.Container):
                 disabled=True,
             )
             right_actions = [
+                self._repair_tags_btn,
                 self._export_audio_btn,
                 self._select_mode_btn,
                 self._create_btn,
@@ -322,6 +330,7 @@ class PlaylistDetailView(ft.Container):
             )
             right_actions = [
                 self._download_btn,
+                self._repair_tags_btn,
                 self._export_audio_btn,
                 self._select_mode_btn,
             ]
@@ -685,6 +694,14 @@ class PlaylistDetailView(ft.Container):
                     t("playlist_detail.btn.select"),
                     icon=PIcons.CHECK_CIRCLE,
                     on_click=self._toggle_selection_mode,
+                )
+            )
+        if getattr(self, "_repair_tags_btn", None) is not None and self._repair_tags_btn.visible and not self._repair_tags_btn.disabled:
+            actions.append(
+                ContextMenuAction(
+                    t("playlist_detail.btn.repair_tags"),
+                    icon=PIcons.WRENCH,
+                    on_click=lambda: self._on_repair_tags(None),
                 )
             )
         if self._export_audio_btn.visible and not self._export_audio_btn.disabled:
@@ -1292,7 +1309,29 @@ class PlaylistDetailView(ft.Container):
         if getattr(self, "_export_audio_btn", None) is not None:
             self._export_audio_btn.visible = downloaded > 0
             self._export_audio_btn.disabled = downloaded == 0
+        if getattr(self, "_repair_tags_btn", None) is not None:
+            self._repair_tags_btn.visible = downloaded > 0
+            self._repair_tags_btn.disabled = downloaded == 0
         self._select_mode_btn.disabled = total == 0
+
+    def _on_repair_tags(self, _e=None) -> None:
+        """Abre el diálogo de reparación de metadatos con vista previa Antes -> Después."""
+        from ui.dialogs.tag_repair_dialog import open_tag_repair_dialog
+
+        target_tracks = [t for t in self._tracks if self._has_disk_file(t)]
+        if not target_tracks:
+            notify(self._page_ref, t("dialogs.tag_repair.no_local_files"), kind="info")
+            return
+
+        def _after_repair(_count: int) -> None:
+            try:
+                self._render_tracks()
+                if getattr(self, "library_state", None) is not None:
+                    self.library_state.notify()
+            except Exception:
+                pass
+
+        open_tag_repair_dialog(self._page_ref, target_tracks, on_applied=_after_repair)
 
     def _on_export_audios(self, _e=None) -> None:
         """Copia los archivos descargados de esta playlist a una carpeta elegida."""

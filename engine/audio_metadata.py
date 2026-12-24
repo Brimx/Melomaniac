@@ -446,7 +446,13 @@ def write_audio_metadata(
                 picture.data = artwork
                 audio.clear_pictures()
                 audio.add_picture(picture)
-        audio.save()
+        if isinstance(tags, ID3):
+            try:
+                audio.save(v2_version=3)
+            except TypeError:
+                audio.save()
+        else:
+            audio.save()
         ext = os.path.splitext(path)[1].lower().lstrip(".")
         if artwork and (
             ext in SIDECAR_COVER_FORMATS
