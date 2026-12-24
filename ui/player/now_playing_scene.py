@@ -1349,11 +1349,8 @@ class NowPlayingScene(ft.Container):
             self._amb_a.opacity = 1.0
             self._amb_b.opacity = 0.0
             self._amb_b.visible = False
-            from ui.mobile import is_android
-
             want_blur_spin = (
-                not is_android(self._page_ref)
-                and self._is_open
+                self._is_open
                 and self._window_focused
                 and bool(getattr(self.player_bar, "is_playing", False))
                 and not reduce
@@ -1846,17 +1843,10 @@ class NowPlayingScene(ft.Container):
             return
 
         async def _load() -> None:
-            from ui.mobile import is_android
-
-            android = is_android(self._page_ref)
-
             def _worker() -> tuple[tuple[str, str] | None, str | None, bytes | None]:
                 path = _resolve_local_cover(img_url)
                 if path is None:
                     return None, None, None
-                if android:
-                    # En Android evita rasterizar blur de pantalla completa y ASCII pesado.
-                    return extract_ambient_pair(path), None, None
                 return (
                     extract_ambient_pair(path),
                     extract_ascii_art(path),
@@ -2793,15 +2783,12 @@ class NowPlayingScene(ft.Container):
         safe_update(self._page_ref)
 
     def _sync_scene_cava(self) -> None:
-        """Activa o detiene el CAVA simulado compacto (0 CPU en pausa, cerrada o Android)."""
+        """Activa o detiene el CAVA simulado compacto (0 CPU en pausa o cerrada)."""
         cava = getattr(self, "_scene_cava", None)
         if cava is None:
             return
-        from ui.mobile import is_android
-
         want = (
-            not is_android(self._page_ref)
-            and self._is_open
+            self._is_open
             and self._window_focused
             and bool(getattr(self.player_bar, "is_playing", False))
             and not self._reduce_motion_setting
@@ -2828,6 +2815,9 @@ class NowPlayingScene(ft.Container):
             return
         self._scene_cava_seq += 1
         seq = self._scene_cava_seq
+        from ui.mobile import is_android
+
+        cava_interval = _SCENE_CAVA_INTERVAL_S * (1.6 if is_android(self._page_ref) else 1.0)
 
         async def _loop() -> None:
             phase = 0.0
@@ -2853,7 +2843,7 @@ class NowPlayingScene(ft.Container):
                     else:
                         safe_update(cava)
                     phase += 0.28
-                    await asyncio.sleep(_SCENE_CAVA_INTERVAL_S)
+                    await asyncio.sleep(cava_interval)
             except asyncio.CancelledError:
                 return
             except Exception:
