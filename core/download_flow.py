@@ -262,7 +262,9 @@ class DownloadRunner:
 
     def _on_network_change(self, net_state) -> None:
         """Pausa descargas al entrar en red medida y las reanuda al volver a red no medida."""
-        if not bool(getattr(settings_store, "get_download_only_unmetered", lambda: True)()):
+        from services import settings_store
+
+        if not settings_store.get_download_only_unmetered():
             return
         if net_state.metered and self._state.download_state == TransferState.RUNNING:
             self._paused_by_network = True
@@ -270,7 +272,7 @@ class DownloadRunner:
             self.pause_downloads()
         elif not net_state.metered and net_state.connected and self._paused_by_network:
             self._paused_by_network = False
-            if self._state.download_state == TransferState.PAUSED:
+            if self._state.download_paused:
                 self._state.log("[INFO] Red no medida disponible; reanudando descargas.")
                 try:
                     self.resume_downloads()
@@ -749,6 +751,9 @@ class DownloadRunner:
             return None
         if self._resume_task is not None and not self._resume_task.done():
             return self._resume_task
+        # Reanudar a mano en red medida anula la pausa automática: si no, una
+        # pausa posterior del usuario se desharía sola al volver al Wi-Fi.
+        self._paused_by_network = False
 
         async def _resume_after_pause() -> None:
             # El task pausado puede seguir vivo unos instantes mientras las

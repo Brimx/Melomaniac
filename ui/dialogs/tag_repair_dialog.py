@@ -39,7 +39,6 @@ from ui.theme.tokens import (
     BG_INSET,
     BORDER_CONTROL,
     BORDER_MUTED,
-    ERROR_COL,
     FS_BODY,
     FS_META,
     FS_SM,

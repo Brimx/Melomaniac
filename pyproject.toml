@@ -11,9 +11,9 @@ dependencies = [
     "flet-media3-audio",
     "httpx==0.29.0",
     "requests==2.34.2",
-    "ytmusicapi==1.12.4",
+    "ytmusicapi==1.12.5",
     "spotapi==1.2.8",
-    "yt-dlp==2026.12.6",
+    "yt-dlp==2026.12.12",
     "yt-dlp-ejs==0.9.0",
     "mutagen==1.48.1",
     "pillow==12.3.0",
@@ -101,3 +101,8 @@ foregroundServiceType = "mediaPlayback"
 
 [tool.flet.android.deep_linking]
 scheme = "melomaniac"
+
+[tool.ruff.lint.per-file-ignores]
+# Las anotaciones de dbus-next son firmas D-Bus ("s", "a{sv}"), no tipos.
+"services/mpris_service.py" = ["F722", "F821"]
+"services/linux_tray.py" = ["F722", "F821"]

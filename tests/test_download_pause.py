@@ -12,9 +12,11 @@ import asyncio
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from core.audio_quality import NetworkState
 from core.models import TransferState
 from core.state import AppState
 
@@ -85,6 +87,45 @@ class PauseTransitionTest(unittest.TestCase):
             self.assertFalse(dead_ytdl.exists())
             self.assertTrue(alive_part.exists())
             self.assertTrue(unrelated.exists())
+
+
+class NetworkPauseTest(unittest.IsolatedAsyncioTestCase):
+    """La red medida pausa la cola y el Wi-Fi solo reanuda lo que pausó la red."""
+
+    def setUp(self) -> None:
+        self.state = AppState(service=None)
+        self.state.download_state = TransferState.RUNNING
+        self.state.download_items = _items()
+        self.state._download_pause = asyncio.Event()
+        self.runner = self.state._download_runner
+        self.cellular = NetworkState(transport="cellular", metered=True, connected=True)
+        self.wifi = NetworkState(transport="wifi", metered=False, connected=True)
+
+    def _only_unmetered(self, enabled: bool):
+        return patch("services.settings_store.get_download_only_unmetered", return_value=enabled)
+
+    async def test_metered_pauses_and_unmetered_resumes(self) -> None:
+        with self._only_unmetered(True), patch.object(self.runner, "resume_downloads") as resume:
+            self.runner._on_network_change(self.cellular)
+            self.assertTrue(self.state.download_paused)
+            self.state.download_state = TransferState.DONE  # la sesión pausada termina así
+            self.runner._on_network_change(self.wifi)
+            resume.assert_called_once_with()
+
+    async def test_disabled_preference_does_not_pause(self) -> None:
+        with self._only_unmetered(False):
+            self.runner._on_network_change(self.cellular)
+        self.assertFalse(self.state.download_paused)
+
+    async def test_user_pause_is_not_resumed_by_wifi(self) -> None:
+        with self._only_unmetered(True):
+            self.runner._on_network_change(self.cellular)
+            await self.runner.resume_downloads()
+            self.state.download_state = TransferState.RUNNING
+            self.runner.pause_downloads()
+            with patch.object(self.runner, "resume_downloads") as resume:
+                self.runner._on_network_change(self.wifi)
+            resume.assert_not_called()
 
 
 if __name__ == "__main__":

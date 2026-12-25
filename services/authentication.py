@@ -18,7 +18,7 @@ import threading
 from contextlib import contextmanager
 from pathlib import Path
 
-from dotenv import dotenv_values, load_dotenv, set_key
+from dotenv import dotenv_values, load_dotenv, set_key, unset_key
 
 from core.config import PLATFORM_ORDER
 from core.i18n import t

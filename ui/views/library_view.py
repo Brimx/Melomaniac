@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import date
+from typing import Any
 
 import flet as ft
 
@@ -50,7 +51,6 @@ from ui.views.library_catalog_view import (
     ALBUMS_TAB_KEY,
     ARTISTS_TAB_KEY,
     CATALOG_TAB_KIND,
-    CATALOG_TAB_META,
     GENRES_TAB_KEY,
     HOME_MENU_ITEMS_META,
     HOME_MENU_SECTION_ORDER,

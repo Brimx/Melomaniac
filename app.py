@@ -156,7 +156,6 @@ async def main(page: ft.Page) -> None:
         from services.crash_report import (
             install_crash_hooks,
             record_asyncio_exception,
-            record_exception,
         )
 
         install_crash_hooks(config_dir)

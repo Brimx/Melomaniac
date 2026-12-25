@@ -20,7 +20,7 @@ from typing import Any, Callable, Iterable
 from core.library_models import PlaylistSummary
 from core.listening import opaque_ref
 from core.models import Track
-from core.music_identity import canonical, recording_ref
+from core.music_identity import recording_ref
 from engine.normalizer import normalize_isrc
 from services.authentication import CONFIG_DIR, ensure_config_dir
 from services.favorite_import import (

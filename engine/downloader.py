@@ -61,7 +61,6 @@ from core.config import (
     AUDIO_BITRATES,
     DEFAULT_AUDIO_FORMAT,
     DOWNLOAD_MIN_BYTES,
-    YTDLP_FORMAT_SELECTOR,
     YTDLP_STREAM_PLAYER_CLIENTS,
 )
 from core.models import Track

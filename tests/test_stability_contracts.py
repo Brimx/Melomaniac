@@ -58,6 +58,15 @@ class TestCredentialWrites(unittest.TestCase):
         for key in values:
             self.assertEqual(auth.read_env_values()[key], "test")
 
+    def test_apple_logout_removes_credentials_from_env_file(self):
+        auth.ENV_FILE.write_text("other=keep\n", encoding="utf-8")
+        with patch.dict(auth.os.environ):
+            auth.write_env_values(dict.fromkeys(auth.ENV_KEYS_APPLE, "secret"))
+            auth.clear_platform_credentials("Apple Music")
+        text = auth.ENV_FILE.read_text(encoding="utf-8")
+        self.assertNotIn("secret", text)
+        self.assertIn("other=keep", text)
+
     def test_stale_undo_cannot_overwrite_newer_session(self):
         ok, _, undo = save_webview_session("Spotify", {"sp_dc": "first"})
         self.assertTrue(ok)
