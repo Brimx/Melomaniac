@@ -520,12 +520,18 @@ def show_context_menu(
 
 
 def dismiss_context_menu(page: ft.Page | None) -> bool:
-    """Cierra el menú contextual abierto en ``page``; False si no había ninguno."""
+    """Cierra el menú contextual o la hoja inferior de ``page``; False si no había."""
     menu = getattr(page, "_active_context_menu", None)
-    if not isinstance(menu, ft.Control) or not callable(getattr(menu, "dismiss", None)):
-        return False
-    menu.dismiss()
-    return True
+    if isinstance(menu, ft.Control) and callable(getattr(menu, "dismiss", None)):
+        menu.dismiss()
+        return True
+    overlay = getattr(page, "overlay", None)
+    for ctrl in reversed(overlay if isinstance(overlay, list) else []):
+        if isinstance(ctrl, ft.BottomSheet) and ctrl.open:
+            ctrl.open = False
+            page.update()
+            return True
+    return False
 
 
 def wrap_with_context_menu(

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 from types import SimpleNamespace
 from typing import Callable, Sequence
 
@@ -589,7 +590,13 @@ class AppSwitch(ft.Row):
             return
         self.value = not self._value
         if self._on_change is not None:
-            self._on_change(SimpleNamespace(control=self, page=control_page(self), data=self._value))
+            page = control_page(self)
+            event = SimpleNamespace(control=self, page=page, data=self._value)
+            if inspect.iscoroutinefunction(self._on_change):
+                if page is not None:
+                    page.run_task(self._on_change, event)
+            else:
+                self._on_change(event)
 
 
 def app_switch(

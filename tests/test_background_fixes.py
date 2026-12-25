@@ -65,6 +65,24 @@ class DesktopFixesTests(unittest.TestCase):
         self.assertEqual(_native_outputs(devices), [("pipewire/a", "A")])
         self.assertEqual(_native_outputs(devices[3:]), devices[3:])
 
+    def test_outputs_of_one_card_keep_the_distinctive_part(self):
+        card = "Core Ultra 200V Series Processors HD Audio"
+        devices = [("pipewire/m", "Mono"), ("pipewire/h", f"{card} HDMI 1"), ("pipewire/s", f"{card} Speaker")]
+        self.assertEqual([d for _n, d in _native_outputs(devices)], ["Mono", "HDMI 1", "Speaker"])
+
+    def test_switch_runs_async_handlers(self):
+        from ui.components.buttons import app_switch
+
+        async def handler(_event):
+            return None
+
+        page = Mock()
+        with patch("ui.components.buttons.control_page", return_value=page):
+            app_switch(False, on_change=handler)._toggle()
+        page.run_task.assert_called_once()
+        self.assertIs(page.run_task.call_args.args[0], handler)
+        self.assertTrue(page.run_task.call_args.args[1].data)
+
     def test_escape_closes_menu_before_scene(self):
         from ui.components.context_menu import dismiss_context_menu
         from ui.player.now_playing_scene import NowPlayingScene
@@ -77,6 +95,11 @@ class DesktopFixesTests(unittest.TestCase):
         scene = SimpleNamespace(_is_open=True, _page_ref=page, close=Mock())
         press = SimpleNamespace(key="Escape")
         NowPlayingScene._on_keyboard_event(scene, press)
+        scene.close.assert_not_called()
+        sheet = ft.BottomSheet(content=ft.Text("x"), open=True)
+        page.overlay, page.update = [sheet], Mock()
+        NowPlayingScene._on_keyboard_event(scene, press)
+        self.assertFalse(sheet.open)
         scene.close.assert_not_called()
         NowPlayingScene._on_keyboard_event(scene, press)
         scene.close.assert_called_once()

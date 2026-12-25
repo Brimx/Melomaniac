@@ -110,8 +110,20 @@ def _native_outputs(devices: list[tuple[str, str]]) -> list[tuple[str, str]]:
     for driver in _OUTPUT_DRIVERS:
         native = [device for device in devices if device[0].startswith(f"{driver}/")]
         if native:
-            return native
+            return _short_output_names(native)
     return devices
+
+
+def _short_output_names(devices: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """Quita el nombre de tarjeta repetido, que al cortarse hacía iguales las salidas."""
+    result = []
+    for name, desc in devices:
+        words = desc.split()
+        group = [d.split() for _n, d in devices if d.split()[:3] == words[:3]]
+        shared = len(os.path.commonprefix(group)) if len(group) > 1 else 0
+        short = words[shared:] if 3 <= shared < min(map(len, group)) else words
+        result.append((name, " ".join(short)))
+    return result
 
 
 def audio_selftest(timeout: float = 15.0) -> int:
