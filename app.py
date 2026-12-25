@@ -62,6 +62,11 @@ if __name__ == "__main__" and "--sync-once" in sys.argv[1:]:
 
     raise SystemExit(run_sync_cli())
 
+if __name__ == "__main__" and "--audio-selftest" in sys.argv[1:]:
+    from services.mpv_audio_backend import audio_selftest
+
+    raise SystemExit(audio_selftest())
+
 import flet as ft
 
 from core import i18n

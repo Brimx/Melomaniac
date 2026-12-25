@@ -5,11 +5,14 @@ from __future__ import annotations
 import asyncio
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from core.playback import AudioBackend, PlaybackState, normalize_playback_state
+from services import mpv_audio_backend
 from services.mpv_audio_backend import MpvAudioBackend, mpv_available
 
 
@@ -139,6 +142,32 @@ class TestPlaybackStateContract(unittest.TestCase):
         self.assertEqual(len(out2 or []), 8)
         analyzer.clear()
         self.assertIsNone(analyzer.sample(8))
+
+
+class MacosLibmpvTest(unittest.TestCase):
+    """El .app incluye ``libmpv.2.dylib``, que ``find_library`` no encuentra solo."""
+
+    def test_bundled_versioned_library_reaches_python_mpv(self) -> None:
+        import ctypes.util
+
+        original = ctypes.util.find_library
+        seen: list[str | None] = []
+        with tempfile.TemporaryDirectory() as folder:
+            library = Path(folder) / "libmpv.2.dylib"
+            library.touch()
+            modules = {k: v for k, v in sys.modules.items() if k != "mpv"}
+            with (
+                patch.object(sys, "platform", "darwin"),
+                patch.object(sys, "_MEIPASS", folder, create=True),
+                patch.dict(sys.modules, modules, clear=True),
+                patch.object(
+                    mpv_audio_backend.importlib, "import_module",
+                    side_effect=lambda _name: seen.append(ctypes.util.find_library("mpv")),
+                ),
+            ):
+                mpv_audio_backend._import_mpv()
+            self.assertEqual(seen, [str(library)])
+        self.assertIs(ctypes.util.find_library, original)
 
 
 @unittest.skipUnless(mpv_available(), "libmpv no disponible en este entorno")

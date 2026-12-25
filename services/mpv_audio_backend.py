@@ -10,12 +10,16 @@ Activación opt-in mediante ``MELOMANIAC_AUDIO_BACKEND=mpv``.
 from __future__ import annotations
 
 import asyncio
+import ctypes.util
 import importlib
 import locale
 import logging
 import os
 import sys
+import tempfile
 import threading
+import time
+import wave
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable
@@ -59,11 +63,77 @@ def _register_mpv_dll_dirs() -> None:
         _DLL_DIR_REGISTERED = True
 
 
+def _macos_libmpv() -> str | None:
+    """Ruta absoluta de ``libmpv`` en macOS: primero la del .app, luego Homebrew.
+
+    ``ctypes.util.find_library("mpv")`` solo prueba ``libmpv.dylib`` y no mira
+    dentro del bundle ni en ``/opt/homebrew/lib``, así que no ve la
+    ``libmpv.2.dylib`` empaquetada.
+    """
+    directories = [Path("/opt/homebrew/lib"), Path("/usr/local/lib")]
+    bundled = getattr(sys, "_MEIPASS", None)
+    if bundled:
+        directories.insert(0, Path(bundled))
+    for directory in directories:
+        for name in ("libmpv.2.dylib", "libmpv.dylib"):
+            if (directory / name).is_file():
+                return str(directory / name)
+    return None
+
+
+def _import_mpv() -> Any:
+    """Importa ``python-mpv`` resolviendo antes dónde está ``libmpv``."""
+    _register_mpv_dll_dirs()
+    if sys.platform != "darwin" or "mpv" in sys.modules:
+        return importlib.import_module("mpv")
+    library = _macos_libmpv()
+    if library is None:
+        return importlib.import_module("mpv")
+    with _DLL_LOCK:
+        original = ctypes.util.find_library
+        ctypes.util.find_library = lambda name: library if name == "mpv" else original(name)
+        try:
+            return importlib.import_module("mpv")
+        finally:
+            ctypes.util.find_library = original
+
+
+def audio_selftest(timeout: float = 15.0) -> int:
+    """Reproduce un tono sin dispositivo de audio; 0 si ``libmpv`` avanza.
+
+    Lo usa el CI sobre el paquete final: que la app siga viva no prueba que
+    ``libmpv`` cargue, porque en ese caso cae en silencio a ``flet-audio``.
+    """
+    try:
+        mpv = _import_mpv()
+        with tempfile.TemporaryDirectory(prefix="melomaniac-audio-") as folder:
+            tone = Path(folder) / "tone.wav"
+            with wave.open(str(tone), "wb") as out:
+                out.setnchannels(1)
+                out.setsampwidth(2)
+                out.setframerate(8000)
+                out.writeframes(b"\x00\x10" * 8000 * 3)
+            player = mpv.MPV(video=False, ytdl=False, ao="null")
+            try:
+                player.play(str(tone))
+                deadline = time.monotonic() + timeout
+                while (player.time_pos or 0) < 0.5:
+                    if time.monotonic() > deadline:
+                        raise TimeoutError("la reproducción no avanza")
+                    time.sleep(0.05)
+                print(f"audio-selftest OK: {player.mpv_version} ({mpv.backend._name})", flush=True)
+            finally:
+                player.terminate()
+        return 0
+    except Exception as exc:
+        print(f"audio-selftest ERROR: {type(exc).__name__}: {exc}", flush=True)
+        return 1
+
+
 def mpv_available() -> bool:
     """Devuelve ``True`` si ``python-mpv`` y ``libmpv`` se pueden cargar."""
-    _register_mpv_dll_dirs()
     try:
-        importlib.import_module("mpv")
+        _import_mpv()
         return True
     except Exception:
         return False
@@ -97,8 +167,7 @@ class MpvAudioBackend:
         on_seek_complete: Callable[[Any], None] | None = None,
         loop: asyncio.AbstractEventLoop | None = None,
     ) -> None:
-        _register_mpv_dll_dirs()
-        import mpv
+        mpv = _import_mpv()
 
         self.src: str | None = None
         self._volume: float = max(0.0, min(1.0, float(volume)))

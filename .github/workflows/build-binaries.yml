@@ -322,6 +322,11 @@ jobs:
           Remove-Item $tmp -Force
           if (-not (Test-Path "dist\Melomaniac\libmpv-2.dll")) { Write-Error "libmpv-2.dll no se extrajo"; exit 1 }
 
+      - name: Play audio with the bundled libmpv
+        run: |
+          $p = Start-Process "dist\Melomaniac\Melomaniac.exe" -ArgumentList "--audio-selftest" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Write-Error "libmpv no carga o no reproduce en el paquete"; exit 1 }
+
       - name: Bundle zstd.exe for delta updates
         run: |
           $zstd = (Get-Command zstd -ErrorAction SilentlyContinue).Source
@@ -376,7 +381,9 @@ jobs:
   build-macos:
     name: Build macOS (Apple Silicon .dmg)
     if: github.event_name != 'workflow_dispatch' || !inputs.android_only
-    runs-on: macos-latest
+    # Las dylib de Homebrew exigen como mínimo el macOS donde se compilan:
+    # construir en la versión soportada más antigua y probar también en la nueva.
+    runs-on: macos-15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -457,6 +464,7 @@ jobs:
           cp -R "$MOUNT_DIR/Melomaniac.app" "$SMOKE_DIR/Melomaniac.app"
           APP_BIN="$SMOKE_DIR/Melomaniac.app/Contents/MacOS/Melomaniac"
           test -x "$APP_BIN"
+          "$APP_BIN" --audio-selftest
           "$APP_BIN" >/tmp/macos-smoke.log 2>&1 &
           APP_PID=$!
           sleep 8
@@ -478,6 +486,35 @@ jobs:
         with:
           name: macos-binaries
           path: dist-release/*-macos-arm64.dmg
+
+  test-macos:
+    name: Test macOS DMG (${{ matrix.os }})
+    needs: [build-macos]
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Download macOS artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: macos-binaries
+
+      # Sin instalar mpv: solo puede sonar con la libmpv incluida en el .app.
+      - name: Play audio with the bundled libmpv
+        run: |
+          set -euo pipefail
+          sw_vers
+          if [ -e /opt/homebrew/lib/libmpv.2.dylib ]; then
+            echo "::error::El runner ya trae libmpv; la prueba no sería concluyente"
+            exit 1
+          fi
+          MOUNT_DIR="$RUNNER_TEMP/dmg"
+          mkdir -p "$MOUNT_DIR"
+          hdiutil attach ./*-macos-arm64.dmg -mountpoint "$MOUNT_DIR" -nobrowse -readonly
+          trap 'hdiutil detach "$MOUNT_DIR" -force || true' EXIT
+          "$MOUNT_DIR/Melomaniac.app/Contents/MacOS/Melomaniac" --audio-selftest
 
   build-android:
     name: Build Android (arm64-v8a .apk)
@@ -624,7 +661,7 @@ jobs:
 
   publish-to-release:
     name: Upload Binaries to GitHub Release
-    needs: [unit-tests, build-linux, build-windows, build-macos, build-android, test-packages]
+    needs: [unit-tests, build-linux, build-windows, build-macos, test-macos, build-android, test-packages]
     runs-on: ubuntu-latest
     if: >-
       !cancelled() &&
@@ -632,6 +669,7 @@ jobs:
       needs.build-linux.result == 'success' &&
       needs.build-windows.result == 'success' &&
       needs.build-macos.result == 'success' &&
+      needs.test-macos.result == 'success' &&
       needs.test-packages.result == 'success' &&
       (needs.build-android.result == 'success' ||
         (github.ref == 'refs/tags/v5.5.1' && needs.build-android.result == 'skipped')) &&
