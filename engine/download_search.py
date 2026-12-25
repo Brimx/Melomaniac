@@ -25,6 +25,7 @@ from urllib.parse import parse_qs, urlparse
 import httpx
 import yt_dlp
 
+from core.platform import share_requests_tls, shared_httpx_verify
 from engine.download_cookies import _load_cookie_jar
 from engine.download_matching import (
     MAX_VIDEO_DURATION_S as MAX_VIDEO_DURATION_S,
@@ -344,7 +345,7 @@ def _cache_audio_stream(
     part = tmp_dir / f"{digest}.{os.getpid()}.tmp.{safe_ext}"
     # 1. Descarga rápida por chunks con Range (~500 KB/s - 2 MB/s, cero subprocess)
     try:
-        tls_verify = _ensure_android_tls()
+        tls_verify = shared_httpx_verify()
         hdrs = {str(k): str(v) for k, v in (http_headers or {}).items() if v is not None}
         chunk_size = 512 * 1024
         start = 0
@@ -493,6 +494,7 @@ def _search_ytmusic_songs(query: str, timeout_s: int) -> list[dict[str, Any]]:
 
             with requests.Session() as session:
                 session.verify = _ensure_android_tls()
+                share_requests_tls(session)
                 session.request = partial(session.request, timeout=timeout_s)
                 client = YTMusic(requests_session=session)
                 raw_items = client.search(query, filter="songs", limit=SEARCH_RESULT_COUNT) or []
@@ -835,7 +837,9 @@ def _verify_stream_url(
     if not url.startswith(("http://", "https://")):
         return False
     try:
-        with httpx.Client(follow_redirects=True, timeout=timeout_s) as client:
+        with httpx.Client(
+            follow_redirects=True, timeout=timeout_s, verify=shared_httpx_verify(),
+        ) as client:
             with client.stream("GET", url) as resp:
                 return resp.status_code in (200, 206)
     except Exception:
@@ -1033,7 +1037,9 @@ def _direct_innertube_audio_url(
     """URL de audio directa vía Innertube para ``video_id``; ``None`` si ningún cliente la da."""
     request_timeout = max(2.0, min(6.0, float(timeout_s or 6)))
     try:
-        with httpx.Client(timeout=request_timeout, follow_redirects=True) as client:
+        with httpx.Client(
+            timeout=request_timeout, follow_redirects=True, verify=shared_httpx_verify(),
+        ) as client:
             visitor = _innertube_visitor_data(client)
             for _name, base_payload, client_id, embedded, client_ua in _INNERTUBE_CLIENTS:
                 payload = dict(base_payload)

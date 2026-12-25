@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import re
 import sys
+import threading
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -299,6 +300,65 @@ def android_tls_verify() -> str | bool:
     return True
 
 
+_HTTPX_CONTEXT: Any = None
+_HTTPX_CONTEXT_LOCK = threading.Lock()
+
+
+def shared_httpx_verify() -> Any:
+    """Valor de ``verify`` para ``httpx`` con un único contexto TLS por proceso.
+
+    Cada ``httpx.Client`` sin ``verify`` relee el almacén de ``certifi``: unos
+    0,3 s de CPU por cliente en Windows. En Android conserva la ruta CA propia.
+    """
+    global _HTTPX_CONTEXT
+    if is_android():
+        return android_tls_verify()
+    with _HTTPX_CONTEXT_LOCK:
+        if _HTTPX_CONTEXT is None:
+            import httpx
+
+            _HTTPX_CONTEXT = httpx.create_ssl_context()
+        return _HTTPX_CONTEXT
+
+
+_REQUESTS_ADAPTER: Any = None
+
+
+def share_requests_tls(session: Any) -> Any:
+    """Hace que ``session`` valide TLS con un contexto común y la devuelve.
+
+    ``requests`` relee ``certifi`` en cada conexión nueva. No se aplica en
+    Android ni con un almacén CA propio en el entorno, que conservan su ruta.
+    """
+    global _REQUESTS_ADAPTER
+    if is_android() or any(os.environ.get(var) for var in _CA_ENV_VARS):
+        return session
+    with _HTTPX_CONTEXT_LOCK:
+        if _REQUESTS_ADAPTER is None:
+            import ssl
+
+            import certifi
+            from requests.adapters import HTTPAdapter
+
+            context = ssl.create_default_context(cafile=certifi.where())
+
+            class _SharedTlsAdapter(HTTPAdapter):
+                def init_poolmanager(self, *args: Any, **kwargs: Any) -> None:
+                    super().init_poolmanager(*args, ssl_context=context, **kwargs)
+
+                def cert_verify(self, conn: Any, url: str, verify: Any, cert: Any) -> None:
+                    # Otro valor modificaría el contexto que usan las demás sesiones.
+                    if verify is not True or cert:
+                        raise ValueError("La sesión TLS compartida exige verify=True")
+                    super().cert_verify(conn, url, verify, cert)
+                    conn.ca_certs = None  # ya cargados en ``context``
+
+            _REQUESTS_ADAPTER = _SharedTlsAdapter
+        adapter = _REQUESTS_ADAPTER
+    session.mount("https://", adapter())
+    return session
+
+
 def parse_mobile_args(argv: Sequence[str] | None = None) -> tuple[int, int] | None:
     """Parsea ``--mobile`` y ``--mobile=WxH`` desde argumentos CLI.
 
@@ -349,6 +409,8 @@ def is_compact(page: Any = None, threshold: int = 600) -> bool:
 __all__ = [
     "DEFAULT_MOBILE_SIZE",
     "android_tls_verify",
+    "share_requests_tls",
+    "shared_httpx_verify",
     "classify_ca_path",
     "ensure_android_ca_bundle",
     "get_storage_cache_dir",

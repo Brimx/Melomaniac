@@ -481,7 +481,9 @@ class MobileShell(ft.SafeArea):
         except Exception:
             avatar, nick = "", ""
         if avatar:
-            self._avatar_slot.content = ft.Image(src=avatar, width=28, height=28, fit=ft.BoxFit.COVER)
+            self._avatar_slot.content = ft.Image(
+                src=avatar, width=28, height=28, cache_width=84, fit=ft.BoxFit.COVER,
+            )
             self._avatar_slot.visible = True
         elif nick:
             self._avatar_slot.content = app_text(nick[:1].upper(), size=FS_META, color=ACCENT, font_family=FONT_HEADLINE_BOLD)

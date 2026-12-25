@@ -16,6 +16,7 @@ from typing import Iterable, Sequence
 
 import requests
 
+from core.platform import share_requests_tls
 from engine.flow import artist_key
 from services.authentication import CONFIG_DIR, RELEASES_CACHE_JSON
 
@@ -213,7 +214,7 @@ def fetch_artist_images(
         return resolved
 
     own_session = session is None
-    sess = session or requests.Session()
+    sess = session or share_requests_tls(requests.Session())
     updates: dict[str, dict] = {}
     try:
         for key, name in to_fetch:
@@ -345,7 +346,7 @@ def fetch_recent_releases(
     updates: dict[str, dict] = {}
     if to_fetch:
         own_session = session is None
-        http = session or requests.Session()
+        http = session or share_requests_tls(requests.Session())
         try:
             for key, name, stale_entry in to_fetch:
                 try:

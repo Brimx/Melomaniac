@@ -24,6 +24,10 @@ _PROCESS_T0 = time.perf_counter()
 # cliente ligero ("light") es suficiente y evita cargar plugins innecesarios.
 # Debe fijarse antes de que flet_desktop resuelva el flavor al arrancar.
 os.environ.setdefault("FLET_DESKTOP_FLAVOR", "light")
+if sys.platform == "win32":
+    # Impeller retiene ~1 GB en flet.exe con gráficas Intel (Skia: ~0,3 GB) y
+    # pinta lo mismo. Medido el 2026-12-25 con Flet 1.1.4.
+    os.environ.setdefault("FLET_NO_IMPELLER", "true")
 if sys.platform.startswith("linux"):
     # Impeller (renderer por defecto desde Flet 1.1.4) deja la ventana en
     # negro en VMs y renderizado por software (Xvfb/llvmpipe), como el test

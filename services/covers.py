@@ -55,6 +55,7 @@ from core.config import (
     COVER_USER_AGENT,
 )
 from core.models import Track
+from core.platform import share_requests_tls
 from engine.covers import (
     _GOOGLE_CDN_HOSTS, is_acceptable_cover, is_video_thumbnail_url,
     normalize_cover, probe_cover, upscale_cover_url,
@@ -231,7 +232,7 @@ class CoverResolver:
 
     def _sess(self) -> requests.Session:
         if self._session is None:
-            self._session = requests.Session()
+            self._session = share_requests_tls(requests.Session())
             self._session.headers.update({"User-Agent": COVER_USER_AGENT})
         return self._session
 

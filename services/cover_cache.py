@@ -19,6 +19,7 @@ import requests
 
 from core.config import COVER_HTTP_TIMEOUT as TIMEOUT
 from core.config import COVER_MAX_BYTES as MAX_BYTES
+from core.platform import share_requests_tls
 from services.authentication import CONFIG_DIR, ensure_config_dir
 
 CACHE_DIR = CONFIG_DIR / "cover_cache"
@@ -35,6 +36,10 @@ _INDEX_MEMO: tuple[Path, int, int, dict] | None = None
 _MEMO_MAX = 64
 _DATA_URI_MEMO: dict[tuple[str, int, int], str] = {}
 _BYTES_MEMO: dict[tuple[str, int, int], bytes] = {}
+
+# Sesión común: abrir una por portada relee los certificados CA (~0,3 s de CPU
+# en Windows) y repite el saludo TLS con el mismo CDN.
+_SESSION: Optional[requests.Session] = None
 
 # Ext por MIME
 MIME_EXT = {
@@ -260,6 +265,14 @@ def set_album_cover(album_key: str, local_path: Path | str, *, source: str = "")
         _index_save(idx)
 
 
+def _shared_session() -> requests.Session:
+    global _SESSION
+    with _LOCK:
+        if _SESSION is None:
+            _SESSION = share_requests_tls(requests.Session())
+        return _SESSION
+
+
 def download_image_to(
     url: str,
     dest_dir: Path | str,
@@ -275,7 +288,8 @@ def download_image_to(
         return None
     target_dir = Path(dest_dir)
     target_dir.mkdir(parents=True, exist_ok=True)
-    sess = session or requests.Session()
+    sess = session or _shared_session()
+    resp = None
     tmp_path: Optional[Path] = None
     try:
         resp = sess.get(url, timeout=TIMEOUT, stream=True)
@@ -315,11 +329,8 @@ def download_image_to(
                 tmp_path.unlink(missing_ok=True)
             except OSError:
                 pass
-        if session is None:
-            try:
-                sess.close()
-            except Exception:
-                pass
+        if resp is not None:
+            resp.close()  # devuelve la conexión aunque el cuerpo no se leyera
 
 
 def ensure_cached(url: str, session: Optional[requests.Session] = None) -> Optional[Path]:

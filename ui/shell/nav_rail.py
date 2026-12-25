@@ -744,7 +744,9 @@ def build_nav_rail(ui) -> None:
         nick = settings_store.get_profile_nick()
         profile_nick_txt.value = nick or t("nav.profile_fallback")
         if avatar:
-            profile_avatar_box.content = ft.Image(src=avatar, width=28, height=28, fit=ft.BoxFit.COVER)
+            profile_avatar_box.content = ft.Image(
+                src=avatar, width=28, height=28, cache_width=84, fit=ft.BoxFit.COVER,
+            )
             profile_item.visible = True
         elif nick:
             profile_avatar_box.content = ft.Text(nick[:1].upper(), size=12, color=ACCENT, font_family=FONT_HEADLINE)

@@ -26,7 +26,7 @@ from typing import Iterator
 import httpx
 
 from core.i18n import t
-from core.platform import is_android
+from core.platform import is_android, shared_httpx_verify
 from services.authentication import (
     BROWSER_JSON_FIXED,
     read_browser_json,
@@ -505,6 +505,28 @@ def _classify_chromium_read_error(exc: BaseException) -> str:
     return t("services.auth.cookie_read_failed")
 
 
+def _limit_ytdlp_profile_scan(cookies_module) -> None:
+    """Evita que yt-dlp recorra el perfil Chromium entero para hallar dos archivos.
+
+    ``Cookies`` y ``Local State`` tienen ubicación fija; el recorrido abarca
+    miles de archivos de caché. Si no están ahí, se usa la búsqueda original.
+    """
+    original = getattr(cookies_module, "_find_files", None)
+    if original is None or getattr(original, "_melomaniac_limited", False):
+        return
+
+    def _find_files(root, filename, logger):
+        known = [
+            path
+            for path in (os.path.join(root, filename), os.path.join(root, "Network", filename))
+            if os.path.isfile(path)
+        ]
+        return iter(known) if known else original(root, filename, logger)
+
+    _find_files._melomaniac_limited = True  # type: ignore[attr-defined]
+    cookies_module._find_files = _find_files
+
+
 def _read_chromium_cookies(
     profile: BrowserProfile,
     allowed_names: tuple[str, ...] = ALL_ALLOWED_COOKIES,
@@ -512,7 +534,10 @@ def _read_chromium_cookies(
     if is_android():
         return []
     try:
-        from yt_dlp.cookies import extract_cookies_from_browser
+        from yt_dlp import cookies as ytdlp_cookies
+
+        _limit_ytdlp_profile_scan(ytdlp_cookies)
+        extract_cookies_from_browser = ytdlp_cookies.extract_cookies_from_browser
     except Exception:
         _PROFILE_READ_ERRORS[profile.label] = t("services.auth.cookie_read_failed")
         return []
@@ -706,6 +731,7 @@ def derive_apple_public_bearer() -> str | None:
             timeout=8.0,
             follow_redirects=True,
             headers={"User-Agent": ua},
+            verify=shared_httpx_verify(),
         ) as client:
             resp = client.get("https://music.apple.com/")
             if not resp.is_success:
