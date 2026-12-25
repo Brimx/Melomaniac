@@ -1,8 +1,26 @@
 {
   "5.11.0": {
-    "headline": "Network-aware quality, grouped catalog & duplicate-free sync",
-    "summary": "Melomaniac 5.11.0 brings Artists/Albums/Genres/Years views, Wi-Fi & mobile-data quality with data estimates, incremental playlist imports without duplicates, local tag repair, and major Android stability upgrades.",
+    "headline": "Less memory, reliable transfers and optional lossless",
+    "summary": "Melomaniac 5.11.0 cuts memory use on Windows, stops adding wrong songs when transferring, supports lossless extensions, and brings per-network quality, a grouped catalogue and a big stability jump on Android.",
     "items": [
+      {
+        "kind": "improvement",
+        "icon": "SPARKLE",
+        "title": "Up to 60% less memory on Windows",
+        "body": "In the same test Melomaniac went from 1,237 to 473 MB, and it starts with far less work. On Linux it also frees temporary artwork memory."
+      },
+      {
+        "kind": "fix",
+        "icon": "ARROWS_CLOCKWISE",
+        "title": "Transfers without wrong songs",
+        "body": "Anything that does not match in title, artist or duration is left for you to review instead of being added. Classical music is recognised by performers and work, and every operation ends with a clear report."
+      },
+      {
+        "kind": "feat",
+        "icon": "DISC",
+        "title": "Lossless audio through extensions",
+        "body": "In Settings → Playback you can paste the address of a compatible addon or connect your Navidrome server to listen and download in FLAC. Without an extension, audio still comes from YouTube."
+      },
       {
         "kind": "feat",
         "icon": "SLIDERS_HORIZONTAL",

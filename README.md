@@ -42,7 +42,7 @@ Desktop and Android application to **transfer playlists between YouTube Music, A
 
 ---
 
-**5.11.0** adds grouped Library catalog views (Artists, Albums, Genres, Years), local tag repair with ID3v2.3/iOS compatibility, Wi-Fi/mobile-data audio quality with live streaming format/bitrate badges and `≈MB/h` estimates, duplicate-free incremental playlist sync and local file import in Library, background tray sync, faster parallel Spotify loading, system theme detection (Sala/Washi), and Android Media3 1.11.2 stability and crash diagnostics. See the [changelog](CHANGELOG.md).
+**5.11.0** cuts memory use on Windows by up to 60%, avoids wrong songs when transferring, supports optional lossless extensions and adds grouped Library catalog views (Artists, Albums, Genres, Years), local tag repair with ID3v2.3/iOS compatibility, Wi-Fi/mobile-data audio quality with live streaming format/bitrate badges and `≈MB/h` estimates, duplicate-free incremental playlist sync and local file import in Library, background tray sync, faster parallel Spotify loading, system theme detection (Sala/Washi), and Android Media3 1.11.2 stability and crash diagnostics. See the [changelog](CHANGELOG.md).
 
 ## Why Melomaniac exists
 

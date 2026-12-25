@@ -15,6 +15,10 @@ The current documented stable version is `5.11.0`. See the [changelog](CHANGELOG
 - **Incremental playlist sync & file import in Library.** Re-importing an existing playlist or tapping **Check for new tracks** adds only new songs with ISRC-, album-, and version-aware deduplication (`Demo`, `Live`, `Remix`, `Radio Edit`, `Clean`, `Explicit`). Library → Import playlist also supports `M3U`, `M3U8`, `TXT`, `CSV`, `PLS`, `WPL`, `XSPF`, and `XML` with a conflict prompt.
 - **Background sync & faster Spotify.** Optional `--background` desktop tray resident for silent sync, resilient Apple Music session linking across rotating tokens, and parallel Spotify pagination (343 tracks/page).
 - **Android Media3 1.11.2, diagnostics & desktop fixes.** Upgraded Media3 to 1.11.2 with decoder fallback, lazy `Equalizer` creation (fixes Motorola Dolby Atmos crashes), runtime permissions, native splash screen, persistent Python/Android crash diagnostics (F2 redacted diagnostics enabled by default), real System theme detection (Sala/Washi), MPRIS real playback position on `libmpv`, Linux memory trimming, macOS bundled `libmpv` fix, and modular UI architecture.
+- **More reliable transfers.** Transferring to YouTube Music no longer adds wrong songs: anything doubtful is left for you to review. Classical music is recognised far better too.
+- **Lossless audio through extensions (optional).** Paste the address of a compatible addon or connect your Navidrome server to listen and download in FLAC. Without an extension, audio still comes from YouTube. Melomaniac ships no providers.
+- **Up to 60% less memory on Windows.** From 1,237 to 473 MB in the same test on Intel graphics, plus a lighter startup. Linux also frees temporary artwork memory.
+- **Clear reports.** Transfers, imports and syncs show what was added, what was already there and what needs review.
 
 ## v5.10.2 — Playback matching, streaming fallback & Flow Spotify fixes (2026-12-23)
 

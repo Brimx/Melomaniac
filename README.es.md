@@ -42,7 +42,7 @@ Aplicación de escritorio y Android para **transferir playlists entre YouTube Mu
 
 ---
 
-**5.11.0** incorpora vistas de catálogo agrupado en Biblioteca (Artistas, Álbumes, Géneros y Años), reparador de tags locales compatible con ID3v2.3/iOS, calidad de audio por red Wi-Fi/datos con insignia dinámica de formato/bitrate y consumo `≈MB/h`, sincronización incremental sin duplicados e importación de archivos en Biblioteca, sincronización en segundo plano, carga paralela rápida en Spotify, tema del sistema (Sala/Washi) y mejoras de estabilidad y diagnóstico en Android Media3 1.11.2. Consulta el [historial de cambios](CHANGELOG.es.md).
+**5.11.0** reduce hasta un 60 % la memoria en Windows, evita canciones equivocadas al transferir, admite extensiones lossless opcionales e incorpora vistas de catálogo agrupado en Biblioteca (Artistas, Álbumes, Géneros y Años), reparador de tags locales compatible con ID3v2.3/iOS, calidad de audio por red Wi-Fi/datos con insignia dinámica de formato/bitrate y consumo `≈MB/h`, sincronización incremental sin duplicados e importación de archivos en Biblioteca, sincronización en segundo plano, carga paralela rápida en Spotify, tema del sistema (Sala/Washi) y mejoras de estabilidad y diagnóstico en Android Media3 1.11.2. Consulta el [historial de cambios](CHANGELOG.es.md).
 
 ## Por qué existe Melomaniac
 

@@ -15,6 +15,10 @@ La versión estable documentada es `5.11.0`. El detalle técnico está en [`CHAN
 - **Sincronización incremental e importación de archivos en Biblioteca.** Volver a importar una playlist o pulsar **Buscar canciones nuevas** añade únicamente las pistas nuevas con deduplicación que respeta ISRC, álbum y versiones (`Demo`, `Live`, `Remix`, `Radio Edit`, `Clean`, `Explicit`). Biblioteca → Importar playlist admite además `M3U`, `M3U8`, `TXT`, `CSV`, `PLS`, `WPL`, `XSPF` y `XML` con confirmación ante duplicados.
 - **Sincronización en segundo plano y Spotify más rápido.** Residente opcional `--background` en la bandeja del escritorio, validación de vínculos de Apple Music ante rotación de tokens y paginación paralela en Spotify (343 pistas/página).
 - **Android Media3 1.11.2, diagnóstico y mejoras de escritorio.** Actualización a Media3 1.11.2 con fallback de decodificadores, `Equalizer` bajo demanda (corrige cierres en Motorola con Dolby Atmos), permisos runtime, pantalla de inicio nativa, diagnóstico persistente de cierres Python/Android (con envío redactado activo por defecto en F2), detección real del tema del sistema (Sala/Washi), posición real en MPRIS con `libmpv`, liberación de memoria en Linux, `libmpv` empaquetado en macOS y arquitectura UI modular.
+- **Transferencias más fiables.** Transferir a YouTube Music ya no añade canciones equivocadas: lo dudoso queda para que lo revises. También reconoce mucho mejor la música clásica.
+- **Audio lossless con extensiones (opcional).** Pega la dirección de un addon compatible o conecta tu servidor Navidrome para escuchar y descargar en FLAC. Sin una extensión, el audio sigue saliendo de YouTube. Melomaniac no incluye proveedores.
+- **Hasta un 60 % menos de memoria en Windows.** De 1.237 a 473 MB en la misma prueba con gráfica Intel, y un arranque más ligero. Linux libera además la memoria temporal de portadas.
+- **Informes claros.** Al transferir, importar o sincronizar verás qué se añadió, qué ya estaba y qué falta por revisar.
 
 ## v5.10.2 — Matching de reproducción, respaldo de streaming y Flow con Spotify (2026-12-23)
 
