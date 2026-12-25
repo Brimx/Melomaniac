@@ -350,6 +350,10 @@ async def _ticker_loop(bar) -> None:
                     bar._playback_confirmed_playing = True
                 if ms >= 0 and bar._accept_polled_position(ms):
                     bar._position_ms = ms
+                    # libmpv no emite eventos de posición: sin esto MPRIS se queda
+                    # en el instante en que empezó a sonar.
+                    if bar._dbus_mpris is not None:
+                        bar._dbus_mpris.set_position(ms)
                     if (bar.listening and generation == bar.listening.generation
                             and cur_before is not None and not bar._scrubbing):
                         bar.listening.observe(cur_before.track, ms, bar._duration_ms, load_before)
