@@ -63,6 +63,7 @@ import httpx
 from core.cache import SingleFlight, make_cache_key, make_search_flight_key
 from core.library_models import PlaylistSummary
 from core.models import PlaylistMeta, SearchResult, Track
+from core.platform import shared_httpx_verify
 from core.config import (
     NETWORK_CONCURRENCY as CFG_NETWORK_CONCURRENCY,
     RATE_LIMIT_BACKOFF_STEPS as CFG_RATE_LIMIT_BACKOFF_STEPS,
@@ -192,6 +193,7 @@ class MusicApiService:
             headers={"User-Agent": _am_ua},
             timeout=10.0,
             follow_redirects=True,
+            verify=shared_httpx_verify(),
         )
         self._clients = _PlatformClients(self._http_session)
         self._library_identity = AccountVerifier(self)
@@ -707,6 +709,15 @@ class MusicApiService:
             options["privacy_status"] = privacy_status
         return await asyncio.to_thread(client.create_playlist, title, track_ids, description, **options)
 
+    async def _invalidate_library_copy(self, platform: str, playlist_id: str) -> None:
+        """Tras escribir, obliga a releer la playlist. Nunca interrumpe la escritura."""
+        try:
+            with self._details_lock:
+                self._details.pop((platform, playlist_id), None)
+            await asyncio.to_thread(playlist_cache.invalidate, platform, playlist_id)
+        except Exception:  # pylint: disable=broad-exception-caught
+            pass
+
     async def add_track(self, platform: str, playlist_id: str,
                         track_id: str) -> tuple[bool, str]:
         """Inserta una sola canción en una playlist ya creada."""
@@ -717,7 +728,10 @@ class MusicApiService:
         playlist_id = normalize_playlist_id(platform, playlist_id)
         if not playlist_id or not track_id:
             return False, "Playlist o canción sin identificador"
-        return await asyncio.to_thread(client.add_track, playlist_id, track_id)
+        try:
+            return await asyncio.to_thread(client.add_track, playlist_id, track_id)
+        finally:  # un fallo también puede dejar la escritura aplicada
+            await self._invalidate_library_copy(platform, playlist_id)
 
     async def read_playlist_ids(self, platform: str, playlist_id: str) -> list[str]:
         """Lectura de conciliación sin caché, en el espacio de IDs de escritura."""
@@ -754,10 +768,13 @@ class MusicApiService:
         playlist_id = normalize_playlist_id(platform, playlist_id)
         if not playlist_id or not ids:
             raise ValueError("Destino o lote vacío")
-        async with GLOBAL_API_SEMAPHORE:
-            if session is None or self.sync_session(platform) is not session:
-                raise PermissionError("Cambió la sesión de sincronización")
-            return await asyncio.to_thread(client.add_verified_tracks, playlist_id, ids, session)
+        try:
+            async with GLOBAL_API_SEMAPHORE:
+                if session is None or self.sync_session(platform) is not session:
+                    raise PermissionError("Cambió la sesión de sincronización")
+                return await asyncio.to_thread(client.add_verified_tracks, playlist_id, ids, session)
+        finally:
+            await self._invalidate_library_copy(platform, playlist_id)
 
     async def add_tracks_to_playlist(
         self,
@@ -809,8 +826,11 @@ class MusicApiService:
             self.save_search_cache()
         if not resolved_ids:
             return 0
-        async with GLOBAL_API_SEMAPHORE:
-            return await asyncio.to_thread(client.add_tracks, playlist_id, resolved_ids)
+        try:
+            async with GLOBAL_API_SEMAPHORE:
+                return await asyncio.to_thread(client.add_tracks, playlist_id, resolved_ids)
+        finally:
+            await self._invalidate_library_copy(platform, playlist_id)
 
     # ── Playlist Deletion (reemplazar) §11 ───────────────────────────────
     async def delete_playlist(self, platform: str, playlist_id: str) -> tuple[bool, str]:
@@ -821,4 +841,7 @@ class MusicApiService:
         playlist_id = normalize_playlist_id(platform, playlist_id)
         if not playlist_id:
             return False, "Playlist sin identificador"
-        return await asyncio.to_thread(client.delete_playlist, playlist_id)
+        try:
+            return await asyncio.to_thread(client.delete_playlist, playlist_id)
+        finally:
+            await self._invalidate_library_copy(platform, playlist_id)

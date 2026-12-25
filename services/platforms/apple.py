@@ -7,6 +7,7 @@ import random
 import re
 import threading
 import time
+from collections import deque
 from typing import Callable, Optional
 from concurrent.futures import ThreadPoolExecutor
 
@@ -75,20 +76,23 @@ class AppleRequestLimiter:
     def __init__(self, burst: int = APPLE_REQUEST_BURST, pause: int = APPLE_REQUEST_PAUSE):
         self.burst = burst
         self.pause = pause
-        self.count = 0
+        self._sent: deque[float] = deque()
         self._next_allowed = 0.0
         self._lock = threading.Lock()
 
     def wait_turn(self) -> None:
         with self._lock:
-            delay = max(0.0, self._next_allowed - time.monotonic())
-            if self.count >= self.burst:
+            now = time.monotonic()
+            # Lo enviado hace más de ``pause`` ya no forma parte de la ráfaga.
+            while self._sent and now - self._sent[0] >= self.pause:
+                self._sent.popleft()
+            delay = max(0.0, self._next_allowed - now)
+            if len(self._sent) >= self.burst:
                 delay = max(delay, float(self.pause))
+                self._sent.clear()
             if delay:
                 time.sleep(delay)
-            if self.count >= self.burst:
-                self.count = 0
-            self.count += 1
+            self._sent.append(time.monotonic())
 
     def penalize(self, seconds: int) -> None:
         with self._lock:
@@ -531,17 +535,15 @@ class AppleClient:
 
     def _sync_list_apple(self) -> list[PlaylistSummary]:
         url = f"{APPLE_API_BASE}/me/library/playlists"
-        params = {"limit": 100}
+        # Sin ``extend`` el listado omite el total y cuesta una petición por playlist.
+        params = {"limit": 100, "extend": "trackCount"}
         out: list[PlaylistSummary] = []
         favorites: dict[str, PlaylistSummary] = {}
         next_url: Optional[str] = url
         while next_url:
             full = next_url if next_url.startswith("http") else f"https://amp-api.music.apple.com{next_url}"
-            # primera página con params, siguientes ya traen query
-            if next_url == url:
-                r = self._am_request("get", full, params=params, timeout=10)
-            else:
-                r = self._am_request("get", full, timeout=10)
+            # ``next`` solo conserva ``offset``: ``limit`` y ``extend`` van en cada página.
+            r = self._am_request("get", str(httpx.URL(full).copy_merge_params(params)), timeout=10)
             self._am_check_status(r)
             r.raise_for_status()
             data = r.json()
@@ -574,6 +576,7 @@ class AppleClient:
                     track_count=count,
                     cover_urls=cover_urls,
                     external_url=ext,
+                    modified_at=str(attrs.get("lastModifiedDate") or ""),
                 )
                 out.append(summary)
                 if _is_apple_favorite_playlist(item):

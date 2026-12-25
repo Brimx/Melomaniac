@@ -47,6 +47,7 @@ from services.platforms._common import (
 from services.circuit_breaker import RateLimitError
 from core.config import (
     SPOTIFY_ADD_CHUNK as CFG_SPOTIFY_ADD_CHUNK,
+    SPOTIFY_PAGE_WORKERS,
     SPOTIFY_HTTP_TIMEOUT as CFG_SPOTIFY_HTTP_TIMEOUT,
 )
 
@@ -160,6 +161,10 @@ def _install_spotapi_totp_fallback_cache() -> None:
 
 if HAS_SPOTIFY:
     _install_spotapi_totp_fallback_cache()
+    from spotapi import client as _spotapi_client
+    from services.platforms import _spotapi_runtime
+
+    _spotapi_runtime.install(_spotapi_client)
 
 
 def _make_spotify_config() -> Config:
@@ -318,6 +323,18 @@ class SpotifyClient:
             self._sp_base = BaseClient(client=http_client)
             return self._sp_base
 
+    def _sp_share_base(self, song):
+        """Hace que ``song`` use la sesión ya abierta en vez de abrir otra."""
+        base = self._sp_base
+        # Con otro cliente TLS (sesión anterior o renovada) no se comparte nada.
+        if (base is not None and type(getattr(song, "base", None)) is type(base)
+                and song.base.client is base.client):
+            song.base = base
+            # Crear ``Song`` apuntó la autenticación del cliente a su propia base.
+            base.client.authenticate = base._auth_rule
+            base.client.on_auth_failure = base._handle_auth_failure
+        return song
+
     def _make_public_playlist(self, pid: str):
         """Construye ``PublicPlaylist`` reutilizando ``BaseClient`` si no está mockeado."""
         is_real_cls = isinstance(PublicPlaylist, type) and not hasattr(PublicPlaylist, "assert_called")
@@ -392,7 +409,7 @@ class SpotifyClient:
                 self._spotify_library_page(limit=1, offset=0)
                 # Song cacheado sobre el MISMO TLSClient del login: el setup de
                 # sesión/token/hashes se paga una sola vez, no por búsqueda.
-                self._sp_song  = Song(client=cfg.client)
+                self._sp_song  = self._sp_share_base(Song(client=cfg.client))
                 self.auth_error = ""
                 self.session_source = source
                 return True
@@ -520,7 +537,7 @@ class SpotifyClient:
                 from concurrent.futures import ThreadPoolExecutor
 
                 pages = {}
-                with ThreadPoolExecutor(max_workers=min(3, len(remaining_offsets))) as pool:
+                with ThreadPoolExecutor(max_workers=min(SPOTIFY_PAGE_WORKERS, len(remaining_offsets))) as pool:
                     futs = {off: pool.submit(fetch_page, off) for off in remaining_offsets}
                     for off, fut in futs.items():
                         pages[off] = fut.result()
@@ -621,10 +638,15 @@ class SpotifyClient:
     def _spotify_favorite_tracks(self, login, marker, cb=None) -> tuple[list[Track], int]:
         offset, total, skipped = 0, None, 0
         tracks = []
-        while total is None or offset < total:
+
+        def fetch(at: int) -> dict:
             if self._sp_login is not login or self.library_session is not marker:
                 raise PermissionError("La sesión de Spotify cambió")
-            page = self._spotify_favorite_page(login, offset)
+            return self._spotify_favorite_page(login, at)
+
+        ahead: dict[int, dict] = {}
+        while total is None or offset < total:
+            page = ahead.pop(offset, None) or fetch(offset)
             count, rows = page.get("totalCount"), page.get("items")
             if (type(count) is not int or count < 0 or not isinstance(rows, list)
                     or total not in (None, count) or offset + len(rows) > count
@@ -641,9 +663,17 @@ class SpotifyClient:
                     skipped += 1
                     continue
                 tracks.append(self._sp_track_from_item({**data, "id": uri.rsplit(":", 1)[1]}))
+            first = offset == 0
             offset += len(rows)
             if cb:
                 cb(offset, total, t("services.spotify.liked_songs"))
+            if first and total > offset + len(rows):
+                from concurrent.futures import ThreadPoolExecutor
+
+                # Una página corta cambia los offsets: el bucle pide entonces la que falte.
+                pending = range(offset, total, len(rows))
+                with ThreadPoolExecutor(max_workers=SPOTIFY_PAGE_WORKERS) as pool:
+                    ahead = dict(zip(pending, pool.map(fetch, pending)))
         if self._sp_login is not login or self.library_session is not marker:
             raise PermissionError("La sesión de Spotify cambió")
         return tracks, skipped
@@ -1258,7 +1288,8 @@ class SpotifyClient:
             if session is None or session is not self._sp_login:
                 raise PermissionError("Cambió la sesión de Spotify")
             # Song compartido puede pertenecer a una sesión renovada.
-            rejected = self._sp_add_tracks(PrivatePlaylist(session, playlist_id), ids)
+            pl = PrivatePlaylist(session, playlist_id)
+            rejected = self._sp_add_tracks(pl, ids, song=self._sp_share_base(Song(pl)))
             return len(ids) - len(rejected)
 
     def _sp_add_tracks_to_playlist(self, playlist_id: str, track_ids: list[str]) -> int:
@@ -1329,7 +1360,7 @@ class SpotifyClient:
             if on_created:
                 on_created(pl_id)
             pl.set_playlist(pl_id)
-            self._sp_add_tracks(pl, ids)
+            self._sp_add_tracks(pl, ids, song=self._sp_share_base(Song(pl)) if ids else None)
         except Exception as exc:  # pylint: disable=broad-exception-caught
             # La playlist ya existe aunque un lote posterior falle: adjunta el
             # contexto para enlazarla y reportar qué pistas quedaron pendientes.

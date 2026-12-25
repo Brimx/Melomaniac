@@ -7,10 +7,11 @@ from __future__ import annotations
 
 import asyncio
 import time
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, Optional
 
-from core.config import LOCAL_LIBRARY_LABEL, PLATFORM_ORDER
+from core.config import LOCAL_LIBRARY_LABEL, PLATFORM_ORDER, PLAYLIST_CACHE_MAX_UNVERIFIED_S
 from core.library_models import LibraryLoadState, LibrarySnapshot, PlaylistSummary
 from core.library_store import load_library, load_library_account, save_library
 from engine.parsers import _folder_cover, _sidecar_data_uri
@@ -948,7 +949,8 @@ class LibraryState:
             raise ValueError("La sesión cambió durante la lectura de Biblioteca")
         if meta.read_complete is not True or meta.source_total != len(tracks) or meta.from_stale_cache:
             return meta, tracks  # Mostrar lo disponible sin sustituir la copia completa.
-        await asyncio.to_thread(playlist_cache.save, platform, summary.id, meta, tracks, account_ref=account)
+        await asyncio.to_thread(playlist_cache.save, platform, summary.id, meta, tracks, account_ref=account,
+                                modified_at=summary.modified_at)
         snap = self.get_snapshot(platform)
         if snap.account_ref == account:
             from engine.local_manifests import refresh_linked_manifest
@@ -992,6 +994,17 @@ class LibraryState:
                 if not refresh and cached is not None and cached.is_fresh() and (
                     summary.track_count is None or summary.track_count == len(cached.tracks)
                 ):
+                    continue
+                if (not refresh and cached is not None and summary.is_owned and summary.modified_at
+                        and cached.modified_at == summary.modified_at
+                        and summary.track_count == len(cached.tracks)
+                        and 0 <= time.time() - cached.downloaded_at < PLAYLIST_CACHE_MAX_UNVERIFIED_S):
+                    # La plataforma no registra cambios: renovar la copia sin volver a pedirla.
+                    await asyncio.to_thread(
+                        playlist_cache.save, platform, summary.id, cached.meta, cached.tracks,
+                        account_ref=snap.account_ref, modified_at=cached.modified_at,
+                        downloaded_at=cached.downloaded_at,
+                    )
                     continue
                 try:
                     meta, _ = await self.fetch_playlist_detail(summary, refresh=True)

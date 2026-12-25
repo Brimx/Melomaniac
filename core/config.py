@@ -59,6 +59,8 @@ SEARCH_CACHE_FLUSH_EVERY: int = 25
 # Dentro del TTL se sirve sin red; vencida se devuelve al instante y se
 # refresca en segundo plano. El tope de archivos se poda al guardar.
 PLAYLIST_CACHE_TTL_S: int = 600
+# Tope sin descarga real aunque la plataforma no declare cambios.
+PLAYLIST_CACHE_MAX_UNVERIFIED_S: int = 24 * 60 * 60
 PLAYLIST_CACHE_MAX_FILES: int = 200
 # Errores de red consecutivos tras agotar reintentos antes de abortar el lote.
 TRANSFER_MAX_CONSECUTIVE_ERRORS: int = 8
@@ -75,6 +77,8 @@ def get_transfer_concurrency(destination: str) -> int:
 # ── Spotify chunks ───────────────────────────────────────────────────
 SPOTIFY_ADD_CHUNK: int = 50
 SPOTIFY_HTTP_TIMEOUT: int = 10
+# Páginas de playlist o favoritos que se piden a la vez.
+SPOTIFY_PAGE_WORKERS: int = 3
 YOUTUBE_HTTP_TIMEOUT: int = 30
 
 # ── Apple Music web endpoint / protección de ráfagas ────────────────

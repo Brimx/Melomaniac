@@ -36,12 +36,16 @@ class CachedPlaylist:
     meta: PlaylistMeta
     tracks: list[Track]
     fetched_at: float
+    modified_at: str = ""
+    downloaded_at: float = 0.0  # última descarga real; renovar la copia no la cambia
 
     @property
     def age_s(self) -> float:
         return max(0.0, time.time() - self.fetched_at)
 
     def is_fresh(self, ttl: int = PLAYLIST_CACHE_TTL_S) -> bool:
+        if self.fetched_at > time.time() + 60:
+            return False  # guardada con el reloj adelantado: no se sabe su edad
         return self.age_s <= max(0, int(ttl))
 
 
@@ -76,6 +80,10 @@ def load(platform: str, playlist_id: str, *, account_ref: str = "") -> CachedPla
         fetched_at = float(raw.get("fetched_at") or 0.0)
     except (TypeError, ValueError):
         fetched_at = 0.0
+    try:
+        downloaded_at = float(raw.get("downloaded_at", fetched_at))
+    except (TypeError, ValueError):
+        downloaded_at = 0.0
     source_total = meta_raw.get("source_total")
     if account_ref and (source_total != len(tracks) or meta_raw.get("read_complete") is not True):
         return None
@@ -92,18 +100,23 @@ def load(platform: str, playlist_id: str, *, account_ref: str = "") -> CachedPla
         ),
         tracks=tracks,
         fetched_at=fetched_at,
+        modified_at=str(raw.get("modified_at") or ""),
+        downloaded_at=downloaded_at,
     )
 
 
-def save(platform: str, playlist_id: str, meta, tracks, *, account_ref: str = "") -> None:
+def save(platform: str, playlist_id: str, meta, tracks, *, account_ref: str = "",
+         modified_at: str = "", downloaded_at: float | None = None) -> None:
     """Escribe la entrada de forma atómica y poda el caché si supera el tope."""
     if meta is None:
         return
+    now = time.time()
     payload = {
         "version": CACHE_VERSION,
         "platform": platform,
         "playlist_id": playlist_id,
-        "fetched_at": time.time(),
+        "fetched_at": now,
+        "downloaded_at": now if downloaded_at is None else downloaded_at,
         "meta": {
             "name": str(getattr(meta, "name", "") or ""),
             "description": str(getattr(meta, "description", "") or ""),
@@ -116,6 +129,7 @@ def save(platform: str, playlist_id: str, meta, tracks, *, account_ref: str = ""
         payload["meta"].update(source_total=meta.source_total, read_complete=True,
                                entry_ids=list(meta.entry_ids), can_edit=meta.can_edit,
                                owner_id=meta.owner_id)
+        payload["modified_at"] = modified_at
         path = _library_detail_path(platform, playlist_id, account_ref)
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -138,6 +152,22 @@ def save(platform: str, playlist_id: str, meta, tracks, *, account_ref: str = ""
             pass
         return
     prune()
+
+
+def invalidate(platform: str, playlist_id: str) -> None:
+    """Marca como vencidas las copias de una playlist sin borrar sus canciones (lectura offline)."""
+    suffix = f"-{manifest_key(platform, playlist_id)}.json"
+    try:
+        paths = [_cache_path(platform, playlist_id), *LIBRARY_DETAIL_DIR.glob(f"*{suffix}")]
+    except OSError:
+        return
+    for path in paths:
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            raw.update(fetched_at=0.0, modified_at="")
+            write_credential_bytes(path, json.dumps(raw, ensure_ascii=False).encode())
+        except (OSError, ValueError, AttributeError):
+            continue
 
 
 def prune(max_files: int = PLAYLIST_CACHE_MAX_FILES) -> None:

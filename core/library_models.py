@@ -36,6 +36,7 @@ class PlaylistSummary:
     is_owned: bool | None = None
     account_ref: str = ""
     profile_kind: str = ""
+    modified_at: str = ""  # marca de última edición de la plataforma, si la da
 
 
 @dataclass
