@@ -22,6 +22,7 @@ from typing import Any, Sequence
 
 from core.config import APP_VERSION
 from services.authentication import CONFIG_DIR, ensure_config_dir
+from services.tombstone import summarize_tombstone
 
 _MAX_CRASH_FILE_CHARS = 8000
 _MAX_DIAG_TRACE_CHARS = 4000
@@ -267,6 +268,12 @@ def format_android_diagnostics(diag: dict[str, Any] | None) -> list[str]:
         lines.append("--- Last Android JVM crash traceback ---")
         lines.append(_safe_redact(native_crash)[-3500:])
 
+    native_trace = summarize_tombstone(str(diag.get("native_trace_b64") or ""))
+    if native_trace:
+        lines.append("")
+        lines.append("--- Last Android native crash (tombstone) ---")
+        lines.append(_safe_redact(native_trace)[:3500])
+
     return lines
 
 
@@ -288,6 +295,9 @@ def build_crash_excerpt(
             sections.append("[Media3 errors]\n" + "\n".join(str(x) for x in media3_errors[-3:]))
         if native_crash:
             sections.append("[Android crash]\n" + _safe_redact(native_crash)[-1200:])
+        native_trace = summarize_tombstone(str(android_diag.get("native_trace_b64") or ""), max_frames=12)
+        if native_trace:
+            sections.append("[Android native crash]\n" + _safe_redact(native_trace)[:1200])
 
     py_crash = read_last_crash(config_dir=config_dir, max_chars=1400)
     if py_crash:

@@ -15,6 +15,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.Base64
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
@@ -41,6 +42,7 @@ import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionToken
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.ListenableFuture
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter
@@ -76,6 +78,7 @@ object Media3AudioEngine {
     private val recentErrors = ArrayDeque<String>(8)
     private const val CRASH_FILE_NAME = "last_android_crash.txt"
     private const val MAX_ERRORS = 8
+    private const val MAX_TRACE_BYTES = 2 * 1024 * 1024
     private const val POSITION_PUSH_INTERVAL_MS = 1000L
     private var positionTickerActive: Boolean = false
     private val positionTicker = object : Runnable {
@@ -238,6 +241,25 @@ object Media3AudioEngine {
         }
     }
 
+    /** Tombstone (protobuf) de un cierre nativo; el sistema solo lo entrega desde Android 12. */
+    private fun readNativeTrace(info: ApplicationExitInfo): String? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
+        return try {
+            info.traceInputStream?.use { input ->
+                val out = ByteArrayOutputStream()
+                val chunk = ByteArray(16 * 1024)
+                while (out.size() < MAX_TRACE_BYTES) {
+                    val read = input.read(chunk)
+                    if (read < 0) break
+                    out.write(chunk, 0, read)
+                }
+                Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     fun getDiagnostics(context: Context): Map<String, Any?> {
         val ctx = context.applicationContext
         val out = mutableMapOf<String, Any?>(
@@ -261,6 +283,11 @@ object Media3AudioEngine {
                             info.reason == ApplicationExitInfo.REASON_EXIT_SELF
                         ) {
                             continue
+                        }
+                        if (info.reason == ApplicationExitInfo.REASON_CRASH_NATIVE &&
+                            out["native_trace_b64"] == null
+                        ) {
+                            out["native_trace_b64"] = readNativeTrace(info)
                         }
                         val pssMb = info.pss / 1024L
                         val rssMb = info.rss / 1024L
