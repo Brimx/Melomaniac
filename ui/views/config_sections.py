@@ -80,6 +80,17 @@ def _swatch(*codes: str) -> tuple[str, ...]:
 # Paletas del demo («Sala de escucha» + 6 temas) con sus 4 muestras estáticas.
 THEMES: tuple[dict[str, Any], ...] = (
     {
+        "id": "system",
+        "name": "config.theme.system.name",
+        "note": "config.theme.system.note",
+        "sw": (
+            _BASE_THEME_TOKENS["BG_DEEP"],
+            *_swatch("FFF6F1E6"),
+            _BASE_THEME_TOKENS["ACCENT"],
+            *_swatch("FF2F5D8A"),
+        ),
+    },
+    {
         "id": "sala",
         "name": "config.theme.sala.name",
         "note": "config.theme.sala.note",

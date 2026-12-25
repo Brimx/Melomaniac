@@ -11,6 +11,7 @@ from core.i18n import t, tn
 from engine.local_manifests import detect_platform_from_url
 from ui.components.context_menu import ContextMenuAction, show_context_menu
 from ui.components.widgets import (
+    _ghost_btn,
     app_dialog,
     app_text,
     app_text_field,
@@ -18,6 +19,7 @@ from ui.components.widgets import (
     dialog_action,
     notify,
     organize_dropdown,
+    safe_update,
     show_dialog,
     spawn_task,
 )
@@ -272,8 +274,38 @@ def _remove_manifest(view, summary) -> bool:
     return removed
 
 
+def _notify_manifest_import_result(
+    page,
+    manifest,
+    *,
+    added: int,
+    existing_count: int,
+    was_updated: bool,
+    from_card: bool = False,
+) -> None:
+    """Notifica si la playlist fue importada por primera vez o actualizada sin duplicados."""
+    if not was_updated:
+        one_key = "library.notify.saved_manifest_one" if from_card else "library.notify.imported_manifest_one"
+        other_key = "library.notify.saved_manifest_other" if from_card else "library.notify.imported_manifest_other"
+        notify(page, tn(one_key, other_key, len(manifest.tracks), name=manifest.name))
+        return
+    if added > 0:
+        notify(
+            page,
+            tn(
+                "library.notify.synced_manifest_added_one",
+                "library.notify.synced_manifest_added_other",
+                added,
+                name=manifest.name,
+                existing=existing_count,
+            ),
+        )
+    else:
+        notify(page, t("library.notify.synced_manifest_uptodate", name=manifest.name))
+
+
 def _save_remote_as_manifest(view, summary) -> None:
-    """Guarda una playlist remota como manifiesto local sin descargar audio."""
+    """Guarda una playlist remota como manifiesto local o añade solo pistas nuevas."""
     if not hasattr(view.library_state, "import_summary_as_manifest"):
         return
     if view.service is None:
@@ -282,18 +314,23 @@ def _save_remote_as_manifest(view, summary) -> None:
 
     async def _do_save() -> None:
         try:
-            manifest = await view.library_state.import_summary_as_manifest(summary)
+            if hasattr(view.library_state, "import_or_sync_summary_as_manifest"):
+                manifest, added, existing_count, was_updated = (
+                    await view.library_state.import_or_sync_summary_as_manifest(summary)
+                )
+            else:
+                manifest = await view.library_state.import_summary_as_manifest(summary)
+                added, existing_count, was_updated = len(manifest.tracks), 0, False
         except Exception as exc:  # noqa: BLE001
             notify(view._page_ref, t("library.notify.import_error", error=exc), kind="error")
             return
-        notify(
+        _notify_manifest_import_result(
             view._page_ref,
-            tn(
-                "library.notify.saved_manifest_one",
-                "library.notify.saved_manifest_other",
-                len(manifest.tracks),
-                name=manifest.name,
-            ),
+            manifest,
+            added=added,
+            existing_count=existing_count,
+            was_updated=was_updated,
+            from_card=True,
         )
 
     try:
@@ -303,7 +340,9 @@ def _save_remote_as_manifest(view, summary) -> None:
 
 
 def _open_import_dialog(view) -> None:
-    """Abre diálogo para importar una playlist remota como manifiesto local."""
+    """Abre diálogo para importar una playlist remota o un archivo local como manifiesto."""
+    import os
+
     entries_by_plat: dict[str, list[tuple[str, object]]] = {}
     cached_by_key: dict[str, object] = {}
     for plat in PLATFORM_ORDER:
@@ -321,8 +360,9 @@ def _open_import_dialog(view) -> None:
         if getattr(view, "_platform", None) in PLATFORM_ORDER
         else (PLATFORM_ORDER[0] if PLATFORM_ORDER else "Spotify")
     )
+    _FILE_MODE_KEY = "__file__"
     platform_dd = organize_dropdown(
-        [(p, p) for p in PLATFORM_ORDER],
+        [(p, p) for p in PLATFORM_ORDER] + [(_FILE_MODE_KEY, t("library.import_dialog.mode_file"))],
         value=default_plat,
         label=t("library.import_dialog.platform_label"),
         width=380,
@@ -337,6 +377,68 @@ def _open_import_dialog(view) -> None:
         hint_text=t("library.import_dialog.owner_hint"),
     )
     status_txt = app_text("", size=11, color=TEXT_MUTED, font_family=FONT_TEXT)
+
+    # Controles del modo archivo local (M3U/M3U8/TXT/CSV/PLS/WPL/XSPF/XML)
+    chosen_file: dict[str, str] = {"path": "", "name": ""}
+    file_selected_txt = app_text(
+        t("library.import_dialog.file_none_selected"),
+        size=11,
+        color=TEXT_MUTED,
+        font_family=FONT_TEXT,
+        max_lines=2,
+        overflow=ft.TextOverflow.ELLIPSIS,
+    )
+    file_name_input = app_text_field(
+        label=t("library.import_dialog.file_name_label"),
+        hint_text=t("library.import_dialog.file_name_hint"),
+    )
+    default_order = getattr(view.app_state, "local_parse_order", "artist-title") or "artist-title"
+    order_dd = organize_dropdown(
+        [
+            ("artist-title", t("library.import_dialog.file_order_artist_title")),
+            ("title-artist", t("library.import_dialog.file_order_title_artist")),
+        ],
+        value=default_order if default_order in ("artist-title", "title-artist") else "artist-title",
+        label=t("library.import_dialog.file_order_label"),
+        width=380,
+    )
+    file_hint_txt = app_text(
+        t("library.import_dialog.file_formats_hint"),
+        size=11,
+        color=TEXT_MUTED,
+        font_family=FONT_TEXT,
+    )
+
+    async def _pick_playlist_file(_e=None) -> None:
+        try:
+            files = await view._picker.pick_files(
+                dialog_title=t("library.import_dialog.file_picker_title"),
+                allowed_extensions=["m3u", "m3u8", "txt", "csv", "pls", "wpl", "xspf", "xml"],
+            )
+        except Exception:
+            files = None
+        if not files:
+            return
+        picked = files[0]
+        if not getattr(picked, "path", None):
+            return
+        chosen_file["path"] = str(picked.path)
+        chosen_file["name"] = str(picked.name or os.path.basename(picked.path))
+        file_selected_txt.value = chosen_file["name"]
+        file_selected_txt.color = TEXT_PRIMARY
+        if not (file_name_input.value or "").strip():
+            file_name_input.value = os.path.splitext(chosen_file["name"])[0]
+        status_txt.value = ""
+        safe_update(file_selected_txt)
+        safe_update(file_name_input)
+        safe_update(status_txt)
+
+    pick_file_btn = _ghost_btn(
+        t("library.import_dialog.file_btn"),
+        PIcons.FOLDER_OPEN,
+        lambda _e: view._page_ref.run_task(_pick_playlist_file),
+        width=380,
+    )
 
     selected_summary: dict[str, object | None] = {"item": None}
 
@@ -373,7 +475,18 @@ def _open_import_dialog(view) -> None:
 
     def _on_platform_change(e) -> None:
         plat = str(getattr(e.control, "value", "") or default_plat)
-        _sync_cached_for_platform(plat, clear_pick=True)
+        is_file = plat == _FILE_MODE_KEY
+        url_input.visible = not is_file
+        file_section.visible = is_file
+        if is_file:
+            cached_dd.visible = False
+            safe_update(cached_dd)
+        else:
+            _sync_cached_for_platform(plat, clear_pick=True)
+        status_txt.value = ""
+        safe_update(url_input)
+        safe_update(file_section)
+        safe_update(status_txt)
 
     def _on_pick_cached(e) -> None:
         chosen = cached_by_key.get(str(e.control.value or ""))
@@ -397,6 +510,13 @@ def _open_import_dialog(view) -> None:
                 pass
             _sync_cached_for_platform(detected, clear_pick=True)
 
+    file_section = ft.Column(
+        controls=[pick_file_btn, file_selected_txt, file_hint_txt, file_name_input, order_dd],
+        spacing=SPACE_3,
+        tight=True,
+        visible=False,
+    )
+
     platform_dd.on_select = _on_platform_change
     cached_dd.on_select = _on_pick_cached
     url_input.on_change = _on_url_change
@@ -404,7 +524,7 @@ def _open_import_dialog(view) -> None:
     controls: list[ft.Control] = [platform_dd]
     if has_any_cached:
         controls.append(cached_dd)
-    controls.extend([url_input, owner_input, status_txt])
+    controls.extend([url_input, file_section, owner_input, status_txt])
     dlg_body = ft.Column(controls=controls, spacing=SPACE_3, tight=True)
 
     dlg: ft.AlertDialog | None = None
@@ -417,9 +537,115 @@ def _open_import_dialog(view) -> None:
         nonlocal busy
         if busy:
             return
+        is_file = str(platform_dd.value or default_plat) == _FILE_MODE_KEY
+        owner = (owner_input.value or "").strip()
+
+        if is_file:
+            if not chosen_file["path"]:
+                status_txt.value = t("library.import_dialog.error_empty_file")
+                status_txt.color = ERROR_COL
+                safe_update(status_txt)
+                return
+
+            custom_name = (file_name_input.value or "").strip()
+            order_val = str(order_dd.value or "artist-title")
+
+            def _launch_file_import(conflict_mode: str) -> None:
+                nonlocal busy
+                busy = True
+                import_btn.disabled = True
+                status_txt.value = t("library.import_dialog.importing")
+                status_txt.color = TEXT_MUTED
+                safe_update(import_btn)
+                safe_update(status_txt)
+
+                async def _run_file_import() -> None:
+                    nonlocal busy
+                    try:
+                        manifest, added, existing_count, was_updated = (
+                            await view.library_state.import_playlist_from_file(
+                                chosen_file["path"],
+                                name=custom_name,
+                                owner=owner,
+                                order=order_val,
+                                conflict_mode=conflict_mode,
+                            )
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        busy = False
+                        import_btn.disabled = False
+                        status_txt.value = t("library.import_dialog.error_import", error=exc)
+                        status_txt.color = ERROR_COL
+                        safe_update(import_btn)
+                        safe_update(status_txt)
+                        return
+                    close_dialog(view._page_ref, dlg)
+                    _notify_manifest_import_result(
+                        view._page_ref,
+                        manifest,
+                        added=added,
+                        existing_count=existing_count,
+                        was_updated=was_updated,
+                    )
+
+                try:
+                    view._page_ref.run_task(_run_file_import)
+                except Exception:
+                    spawn_task(_run_file_import())
+
+            existing_file = (
+                view.library_state.find_existing_file_manifest(chosen_file["path"], name=custom_name)
+                if hasattr(view.library_state, "find_existing_file_manifest")
+                else None
+            )
+            if existing_file is not None:
+                conflict_dlg: ft.AlertDialog | None = None
+
+                def _close_conflict(_ev=None) -> None:
+                    close_dialog(view._page_ref, conflict_dlg)
+
+                def _choose(mode: str) -> None:
+                    close_dialog(view._page_ref, conflict_dlg)
+                    _launch_file_import(mode)
+
+                conflict_dlg = app_dialog(
+                    t("library.import_dialog.file_conflict_title"),
+                    app_text(
+                        t(
+                            "library.import_dialog.file_conflict_body",
+                            name=existing_file.name,
+                            count=len(existing_file.tracks),
+                        ),
+                        size=12,
+                        color=TEXT_PRIMARY,
+                        font_family=FONT_TEXT,
+                    ),
+                    [
+                        dialog_action(t("library.import_dialog.cancel"), _close_conflict, kind="muted", icon=PIcons.X),
+                        dialog_action(
+                            t("library.import_dialog.file_conflict_create"),
+                            lambda _ev: _choose("create_new"),
+                            kind="muted",
+                            icon=PIcons.PLUS,
+                        ),
+                        dialog_action(
+                            t("library.import_dialog.file_conflict_merge"),
+                            lambda _ev: _choose("merge"),
+                            kind="primary",
+                            icon=PIcons.ARROWS_CLOCKWISE,
+                        ),
+                    ],
+                    width=420,
+                    icon=PIcons.PLAYLIST,
+                )
+                show_dialog(view._page_ref, conflict_dlg)
+                return
+
+            _launch_file_import("create_new")
+            return
+
         raw_id = (url_input.value or "").strip()
         plat = str(platform_dd.value or default_plat)
-        owner = (owner_input.value or "").strip()
         if not raw_id:
             status_txt.value = t("library.import_dialog.error_empty_id")
             status_txt.color = ERROR_COL
@@ -451,14 +677,27 @@ def _open_import_dialog(view) -> None:
             nonlocal busy
             chosen = selected_summary["item"]
             try:
-                manifest = await view.library_state.import_playlist_manifest(
-                    plat,
-                    raw_id,
-                    owner=owner,
-                    name=str(getattr(chosen, "name", "") or "") if chosen is not None else "",
-                    cover_urls=list(getattr(chosen, "cover_urls", None) or []) if chosen is not None else None,
-                    external_url=str(getattr(chosen, "external_url", "") or "") if chosen is not None else "",
-                )
+                if hasattr(view.library_state, "import_or_sync_playlist_manifest"):
+                    manifest, added, existing_count, was_updated = (
+                        await view.library_state.import_or_sync_playlist_manifest(
+                            plat,
+                            raw_id,
+                            owner=owner,
+                            name=str(getattr(chosen, "name", "") or "") if chosen is not None else "",
+                            cover_urls=list(getattr(chosen, "cover_urls", None) or []) if chosen is not None else None,
+                            external_url=str(getattr(chosen, "external_url", "") or "") if chosen is not None else "",
+                        )
+                    )
+                else:
+                    manifest = await view.library_state.import_playlist_manifest(
+                        plat,
+                        raw_id,
+                        owner=owner,
+                        name=str(getattr(chosen, "name", "") or "") if chosen is not None else "",
+                        cover_urls=list(getattr(chosen, "cover_urls", None) or []) if chosen is not None else None,
+                        external_url=str(getattr(chosen, "external_url", "") or "") if chosen is not None else "",
+                    )
+                    added, existing_count, was_updated = len(manifest.tracks), 0, False
             except Exception as exc:  # noqa: BLE001
                 busy = False
                 import_btn.disabled = False
@@ -471,14 +710,12 @@ def _open_import_dialog(view) -> None:
                     pass
                 return
             close_dialog(view._page_ref, dlg)
-            notify(
+            _notify_manifest_import_result(
                 view._page_ref,
-                tn(
-                    "library.notify.imported_manifest_one",
-                    "library.notify.imported_manifest_other",
-                    len(manifest.tracks),
-                    name=manifest.name,
-                ),
+                manifest,
+                added=added,
+                existing_count=existing_count,
+                was_updated=was_updated,
             )
 
         try:

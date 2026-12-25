@@ -274,6 +274,7 @@ DARK_THEME_OVERRIDES: dict[str, dict[str, str]] = {
     "washi": {
         "ACCENT": "#FF2F5D8A", "ACCENT_HOVER": "#FF23496E", "ACCENT_DIM": "#FF4E78A3", "ACCENT_HALO": "#FFDCE6F0",
         "ON_ACCENT": "#FFFAF7F0",
+        "PAPER_BG": "#FFFCF9F3",
         "BG_DEEP": "#FFF6F1E6", "BG_PANEL": "#FFEDE6D6", "BG_SURFACE": "#FFFAF7F0", "SIDEBAR_BG": "#FFEFE8D9",
         "BG_LIST": "#FFF1EBDC", "BG_INPUT": "#FFFCF9F3", "BG_HOVER": "#FFE5DEC9", "CHIP_BG": "#FFE8E1D0",
         "SKELETON_DARK": "#FFE6DFCE", "BG_INSET": "#FFE9E2D0",
@@ -289,6 +290,45 @@ DARK_THEME_OVERRIDES: dict[str, dict[str, str]] = {
 
 LIGHT_THEMES: frozenset[str] = frozenset({"washi"})
 IMPLEMENTED_THEMES: tuple[str, ...] = ("sala", "bermellon", "matcha", "valvula", "glicina", "hielo", "washi")
+_PLATFORM_BRIGHTNESS_OVERRIDE: str | None = None
+
+
+def set_platform_brightness_override(brightness: str | None) -> None:
+    """Guarda el brillo del SO reportado por Android/eventos nativos ('light' | 'dark')."""
+    global _PLATFORM_BRIGHTNESS_OVERRIDE
+    raw = str(brightness or "").strip().lower()
+    if raw in ("light", "dark"):
+        _PLATFORM_BRIGHTNESS_OVERRIDE = raw
+    elif raw.endswith(".light"):
+        _PLATFORM_BRIGHTNESS_OVERRIDE = "light"
+    elif raw.endswith(".dark"):
+        _PLATFORM_BRIGHTNESS_OVERRIDE = "dark"
+    else:
+        _PLATFORM_BRIGHTNESS_OVERRIDE = None
+
+
+def _detect_linux_desktop_brightness() -> str | None:
+    """Fallback ligero en Linux cuando Flet aún no informa ``page.platform_brightness``."""
+    if not sys.platform.startswith("linux"):
+        return None
+    import shutil
+    import subprocess
+
+    if shutil.which("gsettings"):
+        try:
+            out = subprocess.check_output(
+                ["gsettings", "get", "org.gnome.desktop.interface", "color-scheme"],
+                text=True,
+                timeout=1.0,
+                stderr=subprocess.DEVNULL,
+            ).strip().lower()
+            if "dark" in out:
+                return "dark"
+            if "light" in out or "default" in out:
+                return "light"
+        except Exception:
+            pass
+    return None
 
 
 def is_light_theme(theme_id: str | None = None) -> bool:
@@ -297,15 +337,27 @@ def is_light_theme(theme_id: str | None = None) -> bool:
     return tid in LIGHT_THEMES
 
 
-def resolve_effective_theme(theme_id: str | None, page=None) -> str:
-    """Resuelve ``'system'`` según ``page.platform_brightness`` (claro → ``washi``, oscuro/desconocido → ``sala``)."""
+def resolve_effective_theme(theme_id: str | None, page=None, *, brightness: str | None = None) -> str:
+    """Resuelve ``'system'`` según el brillo real del SO (claro → ``washi``, oscuro → ``sala``)."""
     tid = str(theme_id or "").strip().lower()
     if tid == "system":
-        brightness = getattr(page, "platform_brightness", None)
-        if brightness is not None:
-            b_str = str(getattr(brightness, "value", brightness)).strip().lower()
+        candidates = (
+            brightness,
+            getattr(page, "platform_brightness", None) if page is not None else None,
+            getattr(getattr(page, "media", None), "platform_brightness", None) if page is not None else None,
+            _PLATFORM_BRIGHTNESS_OVERRIDE,
+        )
+        for cand in candidates:
+            if cand is None:
+                continue
+            b_str = str(getattr(cand, "value", cand)).strip().lower()
             if b_str == "light" or b_str.endswith(".light"):
                 return "washi"
+            if b_str == "dark" or b_str.endswith(".dark"):
+                return "sala"
+        linux_b = _detect_linux_desktop_brightness()
+        if linux_b == "light":
+            return "washi"
         return "sala"
     if tid in IMPLEMENTED_THEMES:
         return tid
@@ -324,7 +376,7 @@ def get_theme_swatches(theme_id: str) -> tuple[str, str, str]:
 
 
 _THEME_TOKEN_KEYS: tuple[str, ...] = (
-    "ACCENT", "ACCENT_HOVER", "ACCENT_DIM", "ACCENT_HALO", "ON_ACCENT",
+    "ACCENT", "ACCENT_HOVER", "ACCENT_DIM", "ACCENT_HALO", "ON_ACCENT", "PAPER_BG",
     "BG_DEEP", "BG_PANEL", "BG_SURFACE", "SIDEBAR_BG",
     "BG_LIST", "BG_INPUT", "BG_HOVER", "CHIP_BG",
     "SKELETON_DARK", "BG_INSET",
@@ -462,6 +514,13 @@ def _recolor_control_tree(roots: list, color_map: dict[str, str]) -> int:
         seen.add(nid)
         if getattr(node, "_skip_theme_recolor", False):
             continue
+        retheme_fn = getattr(node, "retheme", None)
+        if callable(retheme_fn):
+            try:
+                retheme_fn()
+                updated += 1
+            except Exception:
+                pass
         for attr in (
             "bgcolor",
             "color",
@@ -626,7 +685,7 @@ def _remap_module_function_defaults(mod_name: str, mod_dict: dict, color_map: di
                     _remap_callable_defaults(member, color_map)
 
 
-def reload_theme_live(page, theme_id: str) -> str:
+def reload_theme_live(page, theme_id: str, *, brightness: str | None = None) -> str:
     """Aplica ``theme_id`` en vivo sobre tokens, módulos ``ui.*`` y la página activa.
 
     1) Actualiza los tokens del módulo vía ``apply_theme_tokens(theme_id)``.
@@ -635,8 +694,10 @@ def reload_theme_live(page, theme_id: str) -> str:
     3) Actualiza ``page.bgcolor``, ``page.theme``, ``page.dark_theme``,
        repinta controles ya montados y refresca la página.
     """
+    if brightness is not None:
+        set_platform_brightness_override(brightness)
     old_tokens = {k: globals()[k] for k in _THEME_TOKEN_KEYS}
-    effective_id = resolve_effective_theme(theme_id, page=page)
+    effective_id = resolve_effective_theme(theme_id, page=page, brightness=brightness)
     resolved = apply_theme_tokens(effective_id)
     new_tokens = {k: globals()[k] for k in _THEME_TOKEN_KEYS}
     color_map = {

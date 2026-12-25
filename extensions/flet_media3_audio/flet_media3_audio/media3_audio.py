@@ -63,6 +63,11 @@ class Media3NetworkEvent(ft.Event["Media3Audio"]):
     connected: bool = True
 
 
+@dataclass
+class Media3BrightnessEvent(ft.Event["Media3Audio"]):
+    brightness: Optional[str] = None
+
+
 @ft.control("Media3Audio")
 class Media3Audio(ft.LayoutControl):
     """Control invisible que opera ExoPlayer / Media3 en Android."""
@@ -72,6 +77,7 @@ class Media3Audio(ft.LayoutControl):
     on_position_change: Optional[ft.EventHandler[Media3PositionEvent]] = None
     on_volume_change: Optional[ft.EventHandler[Media3VolumeEvent]] = None
     on_network_change: Optional[ft.EventHandler[Media3NetworkEvent]] = None
+    on_brightness_change: Optional[ft.EventHandler[Media3BrightnessEvent]] = None
     on_seek_complete: Optional[ft.ControlEventHandler["Media3Audio"]] = None
     on_pcm_bands: Optional[ft.EventHandler[Media3PcmEvent]] = None
     on_media_action: Optional[ft.EventHandler[Media3ActionEvent]] = None

@@ -21,7 +21,12 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
 from core.models import Track
-from engine.normalizer import normalize_playlist_id, playlist_url
+from engine.normalizer import (
+    clean_metadata,
+    normalize_isrc,
+    normalize_playlist_id,
+    playlist_url,
+)
 
 LOCAL_PLAYLISTS_DIR: Path | None = None
 MANIFEST_VERSION = 1
@@ -671,37 +676,234 @@ def update_manifest_track_paths(
     return changed
 
 
+_SYNC_REMASTER_SEG_RE = re.compile(
+    r"^(?:(?:\d{4}\s+)?remaster(?:ed|izad[oa])?(?:\s+\d{4})?|"
+    r"(?:feat\.?|ft\.?|featuring|with)\b.*)$",
+    re.IGNORECASE,
+)
+_SYNC_FEAT_TAIL_RE = re.compile(r"\s+(?:feat\.?|ft\.?|featuring)\s+.+$", re.IGNORECASE)
+
+
+def _normalize_sync_title(raw_title: str) -> str:
+    """Normaliza el título para sincronización incremental sin perder versiones.
+
+    Elimina únicamente etiquetas de remasterización/año y créditos ``feat./ft./with``.
+    Conserva ``Demo``, ``Radio Edit``, ``Clean``, ``Explicit``, ``Live``, ``Remix``,
+    ``Acoustic`` e ``Instrumental`` para no fusionar grabaciones distintas.
+    """
+    raw = str(raw_title or "").strip()
+    if not raw:
+        return ""
+    parts = re.split(r"[\[\]()]|\s+[-–—]\s+", raw)
+    kept = [parts[0].strip()] if parts else []
+    for seg in parts[1:]:
+        cleaned = seg.strip()
+        if cleaned and not _SYNC_REMASTER_SEG_RE.match(cleaned):
+            kept.append(cleaned)
+    joined = " ".join(p for p in kept if p).strip()
+    joined = _SYNC_FEAT_TAIL_RE.sub("", joined).strip()
+    return " ".join((joined or raw).casefold().split())
+
+
+def _normalize_sync_artist(raw_title: str, raw_artist: str) -> str:
+    artist = str(raw_artist or "").strip()
+    if not artist:
+        return ""
+    _, clean_a = clean_metadata(str(raw_title or ""), artist)
+    primary = (clean_a or artist).split(",")[0].strip()
+    return " ".join(primary.casefold().split())
+
+
+def _normalize_sync_album(raw_album: str) -> str:
+    return " ".join(str(raw_album or "").casefold().split())
+
+
+def tracks_match(
+    existing: Track,
+    incoming: Track,
+    *,
+    default_platform: str = "",
+    match_fuzzy: bool = False,
+) -> bool:
+    """Indica si ``incoming`` representa la misma grabación que ``existing``.
+
+    Reglas:
+    - ID exacto de la misma plataforma -> coinciden.
+    - Si ambas tienen ISRC válido: solo coinciden si el ISRC es igual (si
+      difieren, siempre son distintas aunque coincidan artista y título).
+    - Con ``match_fuzzy=False`` (añadir a mano): solo compara ID o ISRC (y
+      título/artista/álbum exactos únicamente cuando ninguna tiene ID ni ISRC).
+    - Con ``match_fuzzy=True`` (sincronización incremental): cuando falta ISRC
+      en alguna pista, compara ``(artista_principal, título_sin_remaster)``,
+      exigiendo álbum igual si ambas traen álbum y duración dentro de ±5 s.
+    """
+    plat_a = str(getattr(existing, "platform", "") or default_platform or "").strip().lower()
+    plat_b = str(getattr(incoming, "platform", "") or default_platform or "").strip().lower()
+    id_a = str(getattr(existing, "id", "") or "").strip()
+    id_b = str(getattr(incoming, "id", "") or "").strip()
+    if id_a and id_b and plat_a == plat_b and id_a == id_b:
+        return True
+
+    isrc_a = normalize_isrc(getattr(existing, "isrc", ""))
+    isrc_b = normalize_isrc(getattr(incoming, "isrc", ""))
+    if isrc_a and isrc_b:
+        return isrc_a == isrc_b
+
+    if not match_fuzzy:
+        if id_a or id_b or isrc_a or isrc_b:
+            return False
+        name_a = " ".join(str(getattr(existing, "name", "") or "").casefold().split())
+        name_b = " ".join(str(getattr(incoming, "name", "") or "").casefold().split())
+        art_a = " ".join(str(getattr(existing, "artist", "") or "").casefold().split())
+        art_b = " ".join(str(getattr(incoming, "artist", "") or "").casefold().split())
+        alb_a = _normalize_sync_album(getattr(existing, "album", ""))
+        alb_b = _normalize_sync_album(getattr(incoming, "album", ""))
+        return bool(name_a) and name_a == name_b and art_a == art_b and alb_a == alb_b
+
+    title_a = _normalize_sync_title(getattr(existing, "name", ""))
+    title_b = _normalize_sync_title(getattr(incoming, "name", ""))
+    if not title_a or title_a != title_b:
+        return False
+    artist_a = _normalize_sync_artist(getattr(existing, "name", ""), getattr(existing, "artist", ""))
+    artist_b = _normalize_sync_artist(getattr(incoming, "name", ""), getattr(incoming, "artist", ""))
+    if artist_a != artist_b:
+        return False
+    alb_a = _normalize_sync_album(getattr(existing, "album", ""))
+    alb_b = _normalize_sync_album(getattr(incoming, "album", ""))
+    if alb_a and alb_b and alb_a != alb_b:
+        return False
+    dur_a = int(getattr(existing, "duration_ms", 0) or 0)
+    dur_b = int(getattr(incoming, "duration_ms", 0) or 0)
+    if dur_a > 0 and dur_b > 0 and abs(dur_a - dur_b) > 5000:
+        return False
+    return True
+
+
+def count_new_tracks(
+    before_tracks: Iterable[Track],
+    after_tracks: Iterable[Track],
+    *,
+    default_platform: str = "",
+    match_fuzzy: bool = True,
+) -> int:
+    """Cuenta cuántas pistas en ``after_tracks`` no existían en ``before_tracks``."""
+    base = list(before_tracks)
+    seen_ids: set[tuple[str, str]] = set()
+    seen_isrcs: set[str] = set()
+    buckets: dict[tuple[str, str], list[Track]] = {}
+
+    for tr in base:
+        plat = str(getattr(tr, "platform", "") or default_platform or "").strip().lower()
+        tid = str(getattr(tr, "id", "") or "").strip()
+        if tid:
+            seen_ids.add((plat, tid))
+        isrc = normalize_isrc(getattr(tr, "isrc", ""))
+        if isrc:
+            seen_isrcs.add(isrc)
+        bkey = (
+            _normalize_sync_artist(getattr(tr, "name", ""), getattr(tr, "artist", "")),
+            _normalize_sync_title(getattr(tr, "name", "")),
+        )
+        if bkey[1]:
+            buckets.setdefault(bkey, []).append(tr)
+
+    added = 0
+    for tr in after_tracks:
+        plat = str(getattr(tr, "platform", "") or default_platform or "").strip().lower()
+        tid = str(getattr(tr, "id", "") or "").strip()
+        isrc = normalize_isrc(getattr(tr, "isrc", ""))
+        if tid and (plat, tid) in seen_ids:
+            continue
+        if isrc and isrc in seen_isrcs:
+            continue
+        bkey = (
+            _normalize_sync_artist(getattr(tr, "name", ""), getattr(tr, "artist", "")),
+            _normalize_sync_title(getattr(tr, "name", "")),
+        )
+        candidates = buckets.get(bkey, ())
+        if any(
+            tracks_match(ex, tr, default_platform=default_platform, match_fuzzy=match_fuzzy)
+            for ex in candidates
+        ):
+            continue
+        added += 1
+        if tid:
+            seen_ids.add((plat, tid))
+        if isrc:
+            seen_isrcs.add(isrc)
+        if bkey[1]:
+            buckets.setdefault(bkey, []).append(tr)
+    return added
+
+
 def append_tracks_to_manifest(
     identifier: str | Path,
     tracks: Iterable[Track],
     *,
     manifests_dir: Path | str | None = None,
+    match_fuzzy: bool = False,
 ) -> tuple[Optional[LocalPlaylistManifest], int]:
-    """Añade ``tracks`` a un manifiesto local existente evitando duplicados exactos.
+    """Añade ``tracks`` a un manifiesto local existente evitando duplicados.
 
-    Devuelve ``(manifest_actualizado, cantidad_añadida)``. Si no existe el
-    manifiesto, devuelve ``(None, 0)``.
+    Con ``match_fuzzy=False`` (añadir a mano) solo deduplica por ID o ISRC.
+    Con ``match_fuzzy=True`` (sincronización incremental) añade respaldo por
+    artista + título sin remaster, respetando ISRC distintos y álbum distinto.
+    Devuelve ``(manifest_actualizado, cantidad_añadida)``.
     """
-    def _track_key(tr: Track) -> tuple[str, str]:
-        tid = str(getattr(tr, "id", "") or "").strip()
-        plat = str(getattr(tr, "platform", "") or "").strip().lower()
-        if tid:
-            return ("id", f"{plat}::{tid}")
-        name = str(getattr(tr, "name", "") or "").strip().lower()
-        artist = str(getattr(tr, "artist", "") or "").strip().lower()
-        return ("pair", f"{name}::{artist}")
-
     added = 0
     entries = tuple(tracks)
 
     def append(manifest: LocalPlaylistManifest) -> bool:
         nonlocal added
-        seen = {_track_key(t) for t in manifest.tracks}
+        seen_ids: set[tuple[str, str]] = set()
+        seen_isrcs: set[str] = set()
+        buckets: dict[tuple[str, str], list[Track]] = {}
+
+        def _index_track(tr: Track) -> None:
+            plat = str(getattr(tr, "platform", "") or manifest.platform or "").strip().lower()
+            tid = str(getattr(tr, "id", "") or "").strip()
+            if tid:
+                seen_ids.add((plat, tid))
+            isrc = normalize_isrc(getattr(tr, "isrc", ""))
+            if isrc:
+                seen_isrcs.add(isrc)
+            bkey = (
+                _normalize_sync_artist(getattr(tr, "name", ""), getattr(tr, "artist", ""))
+                if match_fuzzy
+                else " ".join(str(getattr(tr, "artist", "") or "").casefold().split()),
+                _normalize_sync_title(getattr(tr, "name", ""))
+                if match_fuzzy
+                else " ".join(str(getattr(tr, "name", "") or "").casefold().split()),
+            )
+            if bkey[1]:
+                buckets.setdefault(bkey, []).append(tr)
+
+        for existing in manifest.tracks:
+            _index_track(existing)
+
         for tr in entries:
-            key = _track_key(tr)
-            if key in seen:
+            plat = str(getattr(tr, "platform", "") or manifest.platform or "").strip().lower()
+            tid = str(getattr(tr, "id", "") or "").strip()
+            isrc = normalize_isrc(getattr(tr, "isrc", ""))
+            if tid and (plat, tid) in seen_ids:
                 continue
-            seen.add(key)
+            if isrc and isrc in seen_isrcs:
+                continue
+            bkey = (
+                _normalize_sync_artist(getattr(tr, "name", ""), getattr(tr, "artist", ""))
+                if match_fuzzy
+                else " ".join(str(getattr(tr, "artist", "") or "").casefold().split()),
+                _normalize_sync_title(getattr(tr, "name", ""))
+                if match_fuzzy
+                else " ".join(str(getattr(tr, "name", "") or "").casefold().split()),
+            )
+            candidates = buckets.get(bkey, ())
+            if any(
+                tracks_match(ex, tr, default_platform=manifest.platform, match_fuzzy=match_fuzzy)
+                for ex in candidates
+            ):
+                continue
+            _index_track(tr)
             manifest.tracks.append(tr)
             if tr.img_url and tr.img_url not in manifest.cover_urls and len(manifest.cover_urls) < 4:
                 manifest.cover_urls.append(tr.img_url)

@@ -383,6 +383,290 @@ class LibraryState:
         self.notify()
         return manifest
 
+    async def import_or_sync_playlist_manifest(
+        self,
+        platform: str,
+        playlist_id_or_url: str,
+        *,
+        owner: str = "",
+        name: str = "",
+        img_url: str = "",
+        cover_urls: Optional[list[str]] = None,
+        external_url: str = "",
+        summary: PlaylistSummary | None = None,
+        target_manifest_id: str = "",
+    ) -> tuple[object, int, int, bool]:
+        """Importa una playlist remota o añade solo las canciones nuevas si ya existe.
+
+        Devuelve ``(manifest, added_count, existing_count, was_updated)``.
+        Si el manifiesto no existía (y no se indicó ``target_manifest_id``), lo
+        crea completo (``was_updated=False``). Si ya existía, compara antes y
+        después de la lectura remota para contar las pistas nuevas reales —
+        incluyendo copias vinculadas cuya lectura ya actualizó el archivo — y
+        evita duplicar canciones.
+        """
+        from core.i18n import t
+        from engine.local_manifests import (
+            _track_digest,
+            append_tracks_to_manifest,
+            count_new_tracks,
+            get_local_manifests_dir,
+            load_local_manifest,
+            manifest_key,
+        )
+        from engine.normalizer import normalize_playlist_id
+
+        if self.service is None:
+            raise RuntimeError("service no disponible")
+        pid = normalize_playlist_id(platform, playlist_id_or_url)
+        if not pid and not target_manifest_id:
+            raise ValueError("Playlist sin identificador válido")
+
+        manifests_dir = get_local_manifests_dir()
+        if target_manifest_id:
+            existing = await asyncio.to_thread(
+                load_local_manifest, target_manifest_id, manifests_dir=manifests_dir
+            )
+            if existing is None:
+                raise FileNotFoundError("Manifiesto no encontrado")
+            target_key = existing.manifest_id
+            pid = existing.id or pid
+        else:
+            target_key = manifest_key(platform, pid, name)
+            existing = await asyncio.to_thread(
+                load_local_manifest, target_key, manifests_dir=manifests_dir
+            )
+            if existing is None:
+                manifest = await self.import_playlist_manifest(
+                    platform,
+                    playlist_id_or_url,
+                    owner=owner,
+                    name=name,
+                    img_url=img_url,
+                    cover_urls=cover_urls,
+                    external_url=external_url,
+                    summary=summary,
+                )
+                return manifest, len(manifest.tracks), 0, False
+
+        before_tracks = list(existing.tracks)
+        before_count = len(before_tracks)
+        before_digest = _track_digest(before_tracks, platform)
+
+        source = playlist_id_or_url if platform == "Apple Music" else pid
+        snap = self.get_snapshot(platform)
+        if summary is None:
+            summary = next((item for item in snap.items if item.id == pid), None)
+        account = snap.account_ref if summary is not None else ""
+        if account and summary is not None:
+            meta, tracks = await self.fetch_playlist_detail(summary, refresh=True)
+            if (
+                meta.read_complete is not True
+                or meta.source_total != len(tracks)
+                or meta.from_stale_cache
+                or self.get_snapshot(platform).account_ref != account
+            ):
+                raise ValueError(t("sync.reason.incomplete_playlist"))
+        else:
+            _, tracks = await self.service.fetch_playlist(platform, source, None, use_cache=False)
+
+        # ``fetch_playlist_detail`` ya puede haber actualizado una copia vinculada
+        # sin editar vía ``refresh_linked_manifest``: releemos para detectarlo y
+        # comparar contra ``before_tracks``.
+        after_fetch = await asyncio.to_thread(
+            load_local_manifest, target_key, manifests_dir=manifests_dir
+        )
+        linked_refreshed = (
+            after_fetch is not None
+            and _track_digest(after_fetch.tracks, platform) != before_digest
+        )
+
+        if linked_refreshed and after_fetch is not None:
+            final_manifest = after_fetch
+            added = count_new_tracks(
+                before_tracks,
+                final_manifest.tracks,
+                default_platform=platform,
+                match_fuzzy=True,
+            )
+            self.notify()
+            return final_manifest, added, before_count, True
+
+        if not tracks:
+            return existing, 0, before_count, True
+
+        updated, added = await asyncio.to_thread(
+            append_tracks_to_manifest,
+            target_key,
+            tracks,
+            manifests_dir=manifests_dir,
+            match_fuzzy=True,
+        )
+        final_manifest = updated or existing
+        if added > 0:
+            self.notify()
+        return final_manifest, added, before_count, True
+
+    def can_sync_manifest(self, identifier: str) -> bool:
+        """Indica si un manifiesto local proviene de una plataforma remota sincronizable."""
+        manifest = self.load_local_manifest(identifier)
+        if manifest is None:
+            return False
+        return (
+            manifest.platform in PLATFORM_ORDER
+            and bool(str(manifest.id or manifest.external_url or "").strip())
+        )
+
+    async def sync_imported_manifest(self, identifier: str) -> tuple[object, int, int]:
+        """Actualiza el manifiesto abierto añadiendo pistas nuevas sin crear copias."""
+        manifest = await asyncio.to_thread(self.load_local_manifest, identifier)
+        if manifest is None:
+            raise FileNotFoundError("Manifiesto no encontrado")
+        if manifest.platform not in PLATFORM_ORDER:
+            raise ValueError("Esta playlist local no proviene de una plataforma remota")
+        source = (
+            manifest.external_url
+            if manifest.platform == "Apple Music" and manifest.external_url
+            else (manifest.id or manifest.external_url)
+        )
+        if not source:
+            raise ValueError("La playlist no tiene identificador remoto")
+        updated, added, existing_count, _ = await self.import_or_sync_playlist_manifest(
+            manifest.platform,
+            source,
+            name=manifest.name,
+            owner=manifest.owner,
+            external_url=manifest.external_url,
+            target_manifest_id=manifest.manifest_id,
+        )
+        return updated, added, existing_count
+
+    def find_existing_file_manifest(self, file_path: str, *, name: str = ""):
+        """Devuelve el manifiesto existente para un archivo local si ya existe."""
+        from engine.local_manifests import get_local_manifests_dir, load_local_manifest, manifest_key
+
+        path_str = str(file_path or "").strip()
+        if not path_str:
+            return None
+        src = Path(path_str)
+        resolved_name = (name or "").strip() or src.stem or "Playlist importada"
+        pid = f"file_{resolved_name}_{src.name}"
+        key = manifest_key("", pid, resolved_name)
+        return load_local_manifest(key, manifests_dir=get_local_manifests_dir())
+
+    async def import_playlist_from_file(
+        self,
+        file_path: str,
+        *,
+        name: str = "",
+        owner: str = "",
+        order: str = "artist-title",
+        conflict_mode: str = "error",
+    ):
+        """Importa un archivo de playlist (M3U/M3U8/TXT/CSV/PLS/WPL/XSPF/XML) como manifiesto local.
+
+        ``conflict_mode`` controla qué hacer si ya existe un manifiesto con el mismo nombre/archivo:
+        - ``"error"`` (defecto): lanza ``ManifestConflictError`` y devuelve ``manifest``.
+        - ``"merge"``: añade solo pistas nuevas al manifiesto existente y devuelve
+          ``(manifest, added, existing_count, True)``.
+        - ``"create_new"``: crea un manifiesto independiente y devuelve
+          ``(manifest, len(tracks), 0, False)``.
+        """
+        from uuid import uuid4
+        from core.i18n import t
+        from engine.local_manifests import (
+            ManifestConflictError,
+            append_tracks_to_manifest,
+            get_local_manifests_dir,
+            list_local_manifests,
+            load_local_manifest,
+            manifest_key,
+            save_local_manifest,
+        )
+        from engine.parsers import build_local_tracks, parse_local_playlist_with_paths
+
+        path_str = str(file_path or "").strip()
+        if not path_str:
+            raise ValueError(t("library.import_dialog.error_empty_file"))
+        src = Path(path_str)
+        if not src.is_file():
+            raise FileNotFoundError(path_str)
+
+        def _parse_file() -> tuple[str, list]:
+            text = src.read_text(encoding="utf-8", errors="replace")
+            pairs = parse_local_playlist_with_paths(
+                text,
+                filename=str(src),
+                order=order or "artist-title",
+            )
+            parsed_tracks = build_local_tracks(pairs) if pairs else []
+            resolved_name = (name or "").strip() or src.stem or "Playlist importada"
+            return resolved_name, parsed_tracks
+
+        resolved_name, tracks = await asyncio.to_thread(_parse_file)
+        if not tracks:
+            raise ValueError(t("manage.actions.no_tracks_in_file"))
+
+        pid = f"file_{resolved_name}_{src.name}"
+        key = manifest_key("", pid, resolved_name)
+        manifests_dir = get_local_manifests_dir()
+        existing = await asyncio.to_thread(load_local_manifest, key, manifests_dir=manifests_dir)
+        if existing is not None:
+            if conflict_mode == "merge":
+                existing_count = len(existing.tracks)
+                updated, added = await asyncio.to_thread(
+                    append_tracks_to_manifest,
+                    existing.manifest_id,
+                    tracks,
+                    manifests_dir=manifests_dir,
+                    match_fuzzy=True,
+                )
+                if added > 0:
+                    self.notify()
+                return (updated or existing), added, existing_count, True
+            if conflict_mode == "create_new":
+                existing_names = {
+                    m.name.casefold()
+                    for m in await asyncio.to_thread(list_local_manifests, manifests_dir=manifests_dir)
+                }
+                suffix_n = 2
+                cand_name = f"{resolved_name} ({suffix_n})"
+                while cand_name.casefold() in existing_names:
+                    suffix_n += 1
+                    cand_name = f"{resolved_name} ({suffix_n})"
+                resolved_name = cand_name
+                pid = f"file_{resolved_name}_{src.name}_{uuid4().hex[:6]}"
+                key = manifest_key("", pid, resolved_name)
+            else:
+                raise ManifestConflictError(t("library.notify.copy_exists"))
+
+        manifest = await asyncio.to_thread(
+            save_local_manifest,
+            create_only=True,
+            platform="",
+            playlist_id=pid,
+            name=resolved_name,
+            owner=(owner or "").strip(),
+            description=src.name,
+            tracks=tracks,
+            manifest_id=key,
+        )
+        self.notify()
+        if conflict_mode in ("merge", "create_new"):
+            return manifest, len(manifest.tracks), 0, False
+        return manifest
+
+    async def import_or_sync_summary_as_manifest(self, summary: PlaylistSummary):
+        """Importa o actualiza incrementalmente una playlist sincronizada en Biblioteca."""
+        return await self.import_or_sync_playlist_manifest(
+            summary.platform,
+            summary.id,
+            summary=summary,
+            name=summary.name,
+            cover_urls=list(summary.cover_urls or []),
+            external_url=summary.external_url or "",
+        )
+
     async def import_summary_as_manifest(self, summary: PlaylistSummary):
         """Importa una playlist ya sincronizada en Biblioteca como manifiesto local."""
         return await self.import_playlist_manifest(

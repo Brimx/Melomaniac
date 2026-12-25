@@ -75,12 +75,14 @@ class Media3AudioPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCall
     override fun onAttachedToActivity(binding: ActivityPluginBinding) {
         clampFontScale(binding.activity)
         requestRuntimePermissionsIfNeeded(binding.activity)
+        Media3AudioEngine.emitSystemBrightness(binding.activity)
     }
 
     override fun onDetachedFromActivityForConfigChanges() {}
 
     override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) {
         clampFontScale(binding.activity)
+        Media3AudioEngine.emitSystemBrightness(binding.activity)
     }
 
     override fun onDetachedFromActivity() {}

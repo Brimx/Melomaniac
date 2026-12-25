@@ -324,6 +324,8 @@ class VinylDisc(ft.Stack):
             rot_layer = cv.Canvas(
                 shapes=self._build_rotating_shapes(center, size, compact), width=size, height=size
             )
+        self._static_layer = static_layer
+        self._rot_layer = rot_layer
         self._rotator = ft.Container(
             width=size,
             height=size,
@@ -343,6 +345,33 @@ class VinylDisc(ft.Stack):
             controls=[static_layer, self._rotator],
         )
         self._isolated = True
+
+    def retheme(self) -> None:
+        """Re-renderiza las capas PNG del vinilo al cambiar de tema en vivo."""
+        from ui.theme.tokens import (
+            ACCENT as _ACC,
+            ACCENT_DIM as _ACC_DIM,
+            ACCENT_HALO as _ACC_HALO,
+            ACCENT_HOVER as _ACC_HOV,
+            BG_DEEP as _BGD,
+            BG_INPUT as _BGI,
+            BG_PANEL as _BGP,
+            BORDER_LIGHT as _BL,
+            BORDER_MUTED as _BM,
+            SIDEBAR_BG as _SBG,
+            TEXT_PRIMARY as _TP,
+            VINYL_LIGHT_BODY_COLORS as _VL_BODY,
+            VINYL_LIGHT_TEXT as _VL_TXT,
+            is_light_theme as _is_light,
+        )
+
+        if _is_light():
+            palette = (*_VL_BODY, _ACC, _ACC_DIM, _ACC_HALO, _ACC_HOV, _VL_TXT)
+        else:
+            palette = (_BGD, _BGP, _BGI, _SBG, _BL, _BM, _ACC, _ACC_DIM, _ACC_HALO, _ACC_HOV, _TP)
+        pngs = _render_vinyl_pngs(self._size, self._compact, palette)
+        if pngs is not None and isinstance(self._static_layer, ft.Image) and isinstance(self._rot_layer, ft.Image):
+            self._static_layer.src, self._rot_layer.src = pngs
 
     @staticmethod
     def _build_static_shapes(center: float, size: int, compact: bool) -> list[cv.Shape]:

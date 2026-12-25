@@ -349,13 +349,15 @@ class MobileShell(ft.SafeArea):
         )
         self.refresh_profile_avatar()
 
+        self._logo_img: ft.Image | None = None
         try:
-            logo_ctrl: ft.Control = ft.Image(
+            self._logo_img = ft.Image(
                 src=brand_logo_bytes(),
                 width=24,
                 height=24,
                 fit=ft.BoxFit.CONTAIN,
             )
+            logo_ctrl: ft.Control = self._logo_img
         except Exception:
             logo_ctrl = app_icon(PIcons.DISC, size=22, color=ACCENT)
         logo_ctrl = ft.Container(
@@ -486,6 +488,14 @@ class MobileShell(ft.SafeArea):
             self._avatar_slot.visible = True
         else:
             self._avatar_slot.visible = False
+
+    def retheme(self) -> None:
+        """Actualiza el logo de cabecera (tinta oscura en Washi, clara en temas oscuros)."""
+        if self._logo_img is not None:
+            try:
+                self._logo_img.src = brand_logo_bytes()
+            except Exception:
+                pass
 
     def _on_nav_idx(self, idx: int) -> None:
         if 0 <= idx < len(MOBILE_NAV_DESTS):

@@ -78,6 +78,8 @@ class PlayableTrack:
     expires_at: float = 0.0
     is_pending: bool = False
     webpage_url: str = ""
+    lossless: bool = False
+    provider: str = ""
     # Marcada por PlayQueue al entrar por «poner en cola»/«reproducir siguiente»:
     # forma el bloque inmediato tras la pista actual, antes del resto de la lista.
     queued_by_user: bool = False
@@ -97,21 +99,49 @@ class PlayableTrack:
             return (cur_ts - self.resolved_at) >= (4 * 3600)
         return False
 
+    @staticmethod
+    def normalize_codec_label(codec: str) -> str:
+        raw = str(codec or "").strip().lower()
+        if not raw:
+            return ""
+        if raw.startswith("mp4a.40.5") or raw.startswith("mp4a.40.29"):
+            return "HE-AAC"
+        if raw.startswith("mp4a"):
+            return "AAC"
+        if raw == "vorbis":
+            return "VORBIS"
+        return raw.upper()
+
     @property
     def badge_text(self) -> str:
+        if self.is_pending:
+            return "STREAM"
         container = (self.container or "").strip().upper()
-        codec = (self.codec or "").strip().upper()
-        if container and codec and codec != container:
-            return f"{container} · {codec}"
-        return container or codec or "AUDIO"
+        codec = self.normalize_codec_label(self.codec)
+        if container == "STREAM":
+            container = ""
+        is_lossless = bool(self.lossless) or container in ("FLAC", "ALAC", "WAV", "AIFF")
+        base = (
+            f"{container} · {codec}"
+            if container and codec and codec != container
+            else (container or codec or "AUDIO")
+        )
+        if self.is_stream:
+            if is_lossless:
+                return f"{container or codec or 'FLAC'} · LOSSLESS"
+            if self.bitrate_kbps:
+                return f"{base} · {int(self.bitrate_kbps)}k"
+        return base
 
     @property
     def stream_tooltip(self) -> str:
         parts = [self.badge_text]
-        if self.bitrate_kbps:
+        if self.bitrate_kbps and f"{int(self.bitrate_kbps)}k" not in self.badge_text:
             parts.append(f"{self.bitrate_kbps} kbps")
         if self.sample_rate:
             parts.append(f"{self.sample_rate} Hz")
+        if self.provider:
+            parts.append(self.provider)
         return " · ".join(parts)
 
 
@@ -758,7 +788,9 @@ def build_stream_playable_track(
     codec = str(meta.get("acodec") or container or "opus").lower()
     duration_ms = int(meta.get("duration_ms") or track.duration_ms or 0)
     abr = meta.get("abr")
-    asr = meta.get("asr")
+    asr = meta.get("asr") or meta.get("sample_rate")
+    lossless = bool(meta.get("lossless")) or container in ("flac", "alac", "wav", "aiff")
+    provider = str(meta.get("provider") or "").strip()
     resolved_at = float(meta.get("resolved_at") or time.time())
     expires_at = float(meta.get("expires_at") or 0.0)
     if expires_at <= 0.0:
@@ -780,4 +812,6 @@ def build_stream_playable_track(
         resolved_at=resolved_at,
         expires_at=expires_at,
         webpage_url=str(meta.get("webpage_url") or ""),
+        lossless=lossless,
+        provider=provider,
     )

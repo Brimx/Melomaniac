@@ -251,11 +251,24 @@ class PlaylistDetailView(ft.Container):
             visible=False,
         )
 
+        self._sync_manifest_btn: Optional[ft.Container] = None
         right_actions: list[ft.Control] = []
         if self._is_manifest:
             self._play_all_btn = _primary_btn(t("playlist_detail.btn.play"), PIcons.PLAY, self._on_play_all, height=40)
             self._play_all_btn.visible = False
             self._shuffle_btn.visible = False
+            can_sync_manifest = (
+                self.service is not None
+                and self.library_state is not None
+                and callable(getattr(self.library_state, "can_sync_manifest", None))
+                and bool(self.library_state.can_sync_manifest(self.summary.id))
+            )
+            self._sync_manifest_btn = _header_icon_btn(
+                PIcons.ARROWS_CLOCKWISE,
+                t("playlist_detail.btn.sync_manifest"),
+                self._on_sync_manifest,
+                visible=can_sync_manifest,
+            )
             self._download_btn = _header_icon_btn(
                 PIcons.DOWNLOAD_SIMPLE,
                 t("playlist_detail.btn.download_playlist"),
@@ -269,6 +282,7 @@ class PlaylistDetailView(ft.Container):
                 disabled=True,
             )
             right_actions = [
+                self._sync_manifest_btn,
                 self._download_btn,
                 self._repair_tags_btn,
                 self._export_audio_btn,
@@ -745,6 +759,14 @@ class PlaylistDetailView(ft.Container):
                     on_click=_toggle_pin,
                 )
             )
+        if self._sync_manifest_btn is not None and self._sync_manifest_btn.visible:
+            actions.append(
+                ContextMenuAction(
+                    t("playlist_detail.btn.sync_manifest"),
+                    icon=PIcons.ARROWS_CLOCKWISE,
+                    on_click=self._on_sync_manifest,
+                )
+            )
         if self.summary.external_url:
             actions.append(
                 ContextMenuAction(
@@ -790,6 +812,7 @@ class PlaylistDetailView(ft.Container):
     _download_context = playlist_detail_downloads._download_context
     _on_download = playlist_detail_downloads._on_download
     _download_once = playlist_detail_downloads._download_once
+    _on_sync_manifest = playlist_detail_downloads._on_sync_manifest
 
     def _launch(self, url: str) -> None:
         """Delega en ``ui.components.widgets.open_external``."""

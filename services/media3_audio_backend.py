@@ -103,6 +103,7 @@ class Media3AudioBackend:
                 on_position_change=self._handle_position_event,
                 on_volume_change=self._handle_volume_event,
                 on_network_change=self._handle_network_event,
+                on_brightness_change=self._handle_brightness_event,
                 on_seek_complete=self._handle_seek_event,
                 on_pcm_bands=self._handle_pcm_event,
                 on_media_action=self._handle_media_action_event,
@@ -234,6 +235,26 @@ class Media3AudioBackend:
                 get_network_monitor().update_from_android(payload)
             except Exception:
                 pass
+
+    def _handle_brightness_event(self, e: Any) -> None:
+        if self._disposed:
+            return
+        brightness = getattr(e, "brightness", None)
+        if brightness is None:
+            data = self._parse_event_data(e)
+            brightness = data.get("brightness") if isinstance(data, dict) else data
+        b_str = str(brightness or "").strip().lower()
+        if b_str not in ("light", "dark"):
+            return
+        try:
+            from services import settings_store
+            from ui.theme.tokens import reload_theme_live, set_platform_brightness_override
+
+            set_platform_brightness_override(b_str)
+            if settings_store.get_theme() == "system":
+                reload_theme_live(self._page, "system", brightness=b_str)
+        except Exception:
+            pass
 
     def _handle_seek_event(self, _e: Any) -> None:
         if not self._disposed and callable(self._on_seek_complete):

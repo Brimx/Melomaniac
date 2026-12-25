@@ -1,6 +1,6 @@
 """
 ╔══════════════════════════════════════════════════════════════════════╗
-║                         Melomaniac v5.10.2                           ║
+║                         Melomaniac v5.11.0                           ║
 ║                 Transferencia Universal de Playlists                 ║
 ╚══════════════════════════════════════════════════════════════════════╝
 
@@ -269,7 +269,7 @@ async def main(page: ft.Page) -> None:
         # Pantalla de carga inmediata mientras se inicializan estado, SQLite y vistas.
         from ui.theme.tokens import ACCENT, TEXT_MUTED
 
-        logo_file = ASSETS_DIR / ("logo-light.png" if is_light_theme() else "logo-dark.png")
+        logo_file = ASSETS_DIR / ("logo-dark.png" if is_light_theme() else "logo-light.png")
         splash_items: list[ft.Control] = []
         if logo_file.is_file():
             splash_items.append(

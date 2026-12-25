@@ -1,4 +1,46 @@
 {
+  "5.11.0": {
+    "headline": "Calidad por red, catálogo agrupado y sincronización sin duplicados",
+    "summary": "Melomaniac 5.11.0 suma vistas por Artistas/Álbumes/Géneros/Años, calidad Wi-Fi/datos con consumo estimado, importación incremental sin repetidos, reparador de tags y un gran salto de estabilidad en Android.",
+    "items": [
+      {
+        "kind": "feat",
+        "icon": "SLIDERS_HORIZONTAL",
+        "title": "Calidad por red y consumo estimado",
+        "body": "Elige calidades distintas para Wi-Fi y datos móviles, activa el ahorro de datos o pausa descargas en redes medidas. En Reproduciendo verás el formato, bitrate, frecuencia real y el consumo estimado (≈MB/h)."
+      },
+      {
+        "kind": "feat",
+        "icon": "ARROWS_CLOCKWISE",
+        "title": "Playlists incrementales e importación de archivos",
+        "body": "Al volver a importar una playlist o pulsar «Buscar canciones nuevas», Melomaniac añade solo las pistas nuevas sin repetir las que ya tienes. También puedes importar archivos M3U, M3U8, CSV, TXT, PLS, WPL y XSPF directo en Biblioteca."
+      },
+      {
+        "kind": "feat",
+        "icon": "DISC",
+        "title": "Catálogo agrupado y reparador de tags",
+        "body": "Explora tu biblioteca por Artistas, Álbumes, Géneros y Años con fotos de artista, y limpia los metadatos de tus archivos locales con vista previa y compatibilidad ID3v2.3 / Apple Music iOS."
+      },
+      {
+        "kind": "improvement",
+        "icon": "SPARKLE",
+        "title": "Spotify más rápido y sincronización en segundo plano",
+        "body": "Las playlists grandes de Spotify cargan varias veces más rápido con paginación paralela. En escritorio puedes activar la sincronización silenciosa en segundo plano desde la bandeja del sistema."
+      },
+      {
+        "kind": "fix",
+        "icon": "WRENCH",
+        "title": "Estabilidad en Android Media3 1.11.2",
+        "body": "Corregidos cierres inesperados al pulsar Play (incluidos equipos Motorola), añadido fallback de decodificadores, permisos en tiempo de ejecución, pantalla de inicio nativa, diagnóstico de cierres y volumen sincronizado sin parpadeo."
+      },
+      {
+        "kind": "improvement",
+        "icon": "EYE",
+        "title": "Tema del sistema y pulido de Washi",
+        "body": "El modo «Sistema» alterna automáticamente entre Sala (oscuro) y Washi (claro) según tu dispositivo, actualizando vinilo, logotipo y superficies en vivo."
+      }
+    ]
+  },
   "5.10.2": {
     "headline": "Streaming más preciso y Flow con Spotify",
     "summary": "Este parche afina el matching de canciones, acelera la reproducción de la cola e integra playlists y favoritos de Spotify en tu perfil de Flow.",

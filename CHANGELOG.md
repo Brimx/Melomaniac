@@ -2,6 +2,15 @@
 
 **English** · [Español](CHANGELOG.es.md)
 
+## 5.11.0 — 2026-12-25
+
+- **Grouped Library catalog & local tag repair.** Added grouped catalog views in Library (**Artists**, **Albums**, **Genres**, and **Years**) with artist photos, and a local metadata repair tool with preview and ID3v2.3 compatibility, plus cleaner Apple Music iOS tag defaults (redundant artist prefix stripping and non-empty album fallback).
+- **Network-aware audio quality & live streaming badge.** Separate Wi-Fi and mobile-data streaming quality tiers (`auto`, `high`, `medium`, `low`), Data Saver mode, unmetered-only download auto-pause/resume with native Android `ConnectivityManager` detection, estimated `≈MB/h` consumption in Now Playing, and a dynamic streaming format badge (`M4A · HE-AAC · 51k`, `M4A · AAC · 131k`, `FLAC · LOSSLESS`) with real sample rate.
+- **Incremental playlist sync & file import in Library.** Re-importing an existing playlist (by link, platform card, or **Check for new tracks** in playlist detail) now adds only new tracks with ISRC-, album-, and version-aware deduplication without duplicating existing songs. Library → Import playlist also supports local playlist files (`M3U`, `M3U8`, `TXT`, `CSV`, `PLS`, `WPL`, `XSPF`, `XML`) with conflict prompt (**Add to existing** vs **Create new**).
+- **Background sync & Apple Music session resilience.** Added a headless `--background` resident mode for desktop auto-start/tray sync (opt-in in Settings), refreshed Apple Music session linking across rotating tokens, and faster parallel Spotify playlist loading (page size 343, reused `BaseClient`).
+- **Android Media3 1.11.2, crash diagnostics & smooth playback.** Upgraded Android Media3 from 1.5.1 to 1.11.2, enabled decoder fallback, lazy `Equalizer` creation (fixes Motorola Dolby Atmos crashes), runtime `POST_NOTIFICATIONS` / audio storage permissions, hardware volume sync without slider flicker, native splash screen, persistent Python + Android JVM/ANR crash diagnostics (with redacted F2 feedback enabled by default), and restored vinyl spin on open.
+- **System theme, Washi polish & desktop/macOS fixes.** Real system theme detection (`system` → Sala / Washi) on Android (`UI_MODE_NIGHT_MASK`) and Linux (`gsettings`), live vinyl/logo/paper retheming in Washi, MPRIS real playback position on `libmpv`, Linux memory trim after cover/catalog release, bundled `libmpv` fix on macOS, Escape closing menus/sheets, and modular UI refactoring across major views.
+
 ## 5.10.2 — 2026-12-23
 
 - **Playback matching & streaming.** Normalize accents and recording qualifiers, validate the playback exception (title, artist, version and duration) instead of accepting covers or wrong songs, retry YouTube Music once on empty/unstable results, and search by lead artist before the full credit list. The direct Innertube path adds the `IOS_PRODUCER` client as a last resort, cutting yt-dlp fallbacks.

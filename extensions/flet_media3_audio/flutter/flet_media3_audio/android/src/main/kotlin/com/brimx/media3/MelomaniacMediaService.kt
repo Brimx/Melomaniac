@@ -6,6 +6,7 @@ import android.app.Notification
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.audiofx.Equalizer
@@ -161,6 +162,20 @@ object Media3AudioEngine {
                 "connected" to info["connected"],
             )
         )
+    }
+
+    fun getSystemBrightness(context: Context? = null): String {
+        val ctx = context ?: appContext ?: return "dark"
+        return try {
+            val mode = ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+            if (mode == Configuration.UI_MODE_NIGHT_YES) "dark" else "light"
+        } catch (_: Throwable) {
+            "dark"
+        }
+    }
+
+    fun emitSystemBrightness(context: Context? = null) {
+        emit(mapOf("type" to "brightness", "brightness" to getSystemBrightness(context)))
     }
 
     private fun utcTimestamp(ms: Long = System.currentTimeMillis()): String {
@@ -490,6 +505,7 @@ object Media3AudioEngine {
     fun emitCurrentSnapshot(context: Context? = null) {
         emitSystemVolume(context)
         emitNetworkState(context)
+        emitSystemBrightness(context)
         val exo = player ?: return
         val dur = exo.duration
         if (dur > 0) {

@@ -1,4 +1,46 @@
 {
+  "5.11.0": {
+    "headline": "Network-aware quality, grouped catalog & duplicate-free sync",
+    "summary": "Melomaniac 5.11.0 brings Artists/Albums/Genres/Years views, Wi-Fi & mobile-data quality with data estimates, incremental playlist imports without duplicates, local tag repair, and major Android stability upgrades.",
+    "items": [
+      {
+        "kind": "feat",
+        "icon": "SLIDERS_HORIZONTAL",
+        "title": "Network-aware quality & data estimates",
+        "body": "Pick separate streaming qualities for Wi-Fi and mobile data, enable Data Saver, or auto-pause downloads on metered networks. Now Playing displays the live format, bitrate, sample rate, and estimated ≈MB/h."
+      },
+      {
+        "kind": "feat",
+        "icon": "ARROWS_CLOCKWISE",
+        "title": "Incremental playlist sync & file import",
+        "body": "Re-importing a playlist or tapping “Check for new tracks” adds only new songs without duplicating existing ones. Library also imports local M3U, M3U8, CSV, TXT, PLS, WPL, and XSPF playlist files."
+      },
+      {
+        "kind": "feat",
+        "icon": "DISC",
+        "title": "Grouped catalog & local tag repair",
+        "body": "Browse your Library by Artists, Albums, Genres, and Years with artist photos, and clean up local file metadata with preview and ID3v2.3 / Apple Music iOS compatibility."
+      },
+      {
+        "kind": "improvement",
+        "icon": "SPARKLE",
+        "title": "Faster Spotify loading & background sync",
+        "body": "Large Spotify playlists load significantly faster with parallel pagination. On desktop, opt into silent background synchronization from the system tray."
+      },
+      {
+        "kind": "fix",
+        "icon": "WRENCH",
+        "title": "Android Media3 1.11.2 stability",
+        "body": "Fixed unexpected crashes on Play (including Motorola devices), added decoder fallback, runtime permissions, native splash screen, persistent crash diagnostics, and flicker-free hardware volume sync."
+      },
+      {
+        "kind": "improvement",
+        "icon": "EYE",
+        "title": "System theme & Washi polish",
+        "body": "The “System” appearance mode automatically switches between Sala (dark) and Washi (light) to match your device, live-retheming the vinyl disc, logo, and surfaces."
+      }
+    ]
+  },
   "5.10.2": {
     "headline": "More accurate streaming and Flow with Spotify",
     "summary": "This patch tightens song matching, speeds up queue playback and brings Spotify playlists and favorites into your Flow profile.",

@@ -481,3 +481,59 @@ def _download_single_track(view, track: Track, action_container: ft.Control) -> 
     except Exception:
         if spawn_task(_do_download()) is None:
             view._downloading_track_ids.discard(tid)
+
+
+def _on_sync_manifest(view, _e=None) -> None:
+    """Busca canciones nuevas en la plataforma origen del manifiesto sin duplicar."""
+    if not view._is_manifest or view.library_state is None:
+        return
+    if not hasattr(view.library_state, "sync_imported_manifest"):
+        return
+    if getattr(view, "_syncing_manifest", False):
+        return
+    view._syncing_manifest = True
+    sync_btn = getattr(view, "_sync_manifest_btn", None)
+    if sync_btn is not None:
+        sync_btn.disabled = True
+        safe_update(sync_btn)
+    notify(view._page_ref, t("playlist_detail.notify.syncing_manifest", name=view.summary.name))
+
+    async def _do_sync() -> None:
+        try:
+            manifest, added, existing_count = await view.library_state.sync_imported_manifest(
+                view.summary.id
+            )
+        except Exception as exc:  # noqa: BLE001
+            notify(view._page_ref, t("playlist_detail.notify.sync_manifest_error", error=exc), kind="error")
+            return
+        finally:
+            view._syncing_manifest = False
+            if sync_btn is not None:
+                sync_btn.disabled = False
+                safe_update(sync_btn)
+
+        changed = added > 0 or len(manifest.tracks) != len(view._tracks)
+        if added > 0:
+            notify(
+                view._page_ref,
+                tn(
+                    "library.notify.synced_manifest_added_one",
+                    "library.notify.synced_manifest_added_other",
+                    added,
+                    name=manifest.name,
+                    existing=existing_count,
+                ),
+            )
+        else:
+            notify(view._page_ref, t("library.notify.synced_manifest_uptodate", name=manifest.name))
+        if changed:
+            await view.reload()
+
+    try:
+        view._page_ref.run_task(_do_sync)
+    except Exception:
+        if spawn_task(_do_sync()) is None:
+            view._syncing_manifest = False
+            if sync_btn is not None:
+                sync_btn.disabled = False
+                safe_update(sync_btn)

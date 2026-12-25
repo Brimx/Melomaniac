@@ -2,9 +2,19 @@
 
 **English** · [Español](RELEASE_NOTES.es.md)
 
-The current documented stable version is `5.10.2`. See the [changelog](CHANGELOG.md) for technical details. Packages are available on GitHub Releases.
+The current documented stable version is `5.11.0`. See the [changelog](CHANGELOG.md) for technical details. Packages are available on GitHub Releases.
 
 ---
+
+## v5.11.0 — Network-aware quality, grouped catalog, incremental sync & Android Media3 1.11.2 (2026-12-25)
+
+[Download Melomaniac 5.11.0](https://github.com/Brimx/Melomaniac/releases/tag/v5.11.0)
+
+- **Grouped Library catalog & local tag repair.** Browse your Library by **Artists**, **Albums**, **Genres**, and **Years** with cached artist photos, and clean local metadata in bulk or individually with preview and ID3v2.3 / Apple Music iOS compatibility.
+- **Network-aware audio quality & live streaming badge.** Choose separate streaming qualities for Wi-Fi and mobile data, enable Data Saver or auto-pause downloads on metered networks via Android `ConnectivityManager`, view estimated `≈MB/h` usage, and see the live format, codec, bitrate, and sample rate in Now Playing.
+- **Incremental playlist sync & file import in Library.** Re-importing an existing playlist or tapping **Check for new tracks** adds only new songs with ISRC-, album-, and version-aware deduplication (`Demo`, `Live`, `Remix`, `Radio Edit`, `Clean`, `Explicit`). Library → Import playlist also supports `M3U`, `M3U8`, `TXT`, `CSV`, `PLS`, `WPL`, `XSPF`, and `XML` with a conflict prompt.
+- **Background sync & faster Spotify.** Optional `--background` desktop tray resident for silent sync, resilient Apple Music session linking across rotating tokens, and parallel Spotify pagination (343 tracks/page).
+- **Android Media3 1.11.2, diagnostics & desktop fixes.** Upgraded Media3 to 1.11.2 with decoder fallback, lazy `Equalizer` creation (fixes Motorola Dolby Atmos crashes), runtime permissions, native splash screen, persistent Python/Android crash diagnostics (F2 redacted diagnostics enabled by default), real System theme detection (Sala/Washi), MPRIS real playback position on `libmpv`, Linux memory trimming, macOS bundled `libmpv` fix, and modular UI architecture.
 
 ## v5.10.2 — Playback matching, streaming fallback & Flow Spotify fixes (2026-12-23)
 

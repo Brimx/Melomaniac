@@ -2,9 +2,19 @@
 
 [English](RELEASE_NOTES.md) · **Español**
 
-La versión estable documentada es `5.10.2`. El detalle técnico está en [`CHANGELOG.es.md`](CHANGELOG.es.md). Los paquetes se publican en GitHub Releases.
+La versión estable documentada es `5.11.0`. El detalle técnico está en [`CHANGELOG.es.md`](CHANGELOG.es.md). Los paquetes se publican en GitHub Releases.
 
 ---
+
+## v5.11.0 — Calidad por red, catálogo agrupado, sync incremental y Android Media3 1.11.2 (2026-12-25)
+
+[Descargar Melomaniac 5.11.0](https://github.com/Brimx/Melomaniac/releases/tag/v5.11.0)
+
+- **Catálogo agrupado en Biblioteca y reparador de tags.** Explora tu Biblioteca por **Artistas**, **Álbumes**, **Géneros** y **Años** con fotos de artista en caché, y limpia los metadatos locales por lote o pista individual con vista previa y compatibilidad ID3v2.3 / Apple Music iOS.
+- **Calidad de audio por red e insignia dinámica.** Elige calidades distintas para Wi-Fi y datos móviles, activa el ahorro de datos o pausa automáticamente descargas en redes medidas mediante `ConnectivityManager` en Android, consulta el consumo estimado (`≈MB/h`) y ve en vivo el formato, códec, bitrate y frecuencia en Reproduciendo.
+- **Sincronización incremental e importación de archivos en Biblioteca.** Volver a importar una playlist o pulsar **Buscar canciones nuevas** añade únicamente las pistas nuevas con deduplicación que respeta ISRC, álbum y versiones (`Demo`, `Live`, `Remix`, `Radio Edit`, `Clean`, `Explicit`). Biblioteca → Importar playlist admite además `M3U`, `M3U8`, `TXT`, `CSV`, `PLS`, `WPL`, `XSPF` y `XML` con confirmación ante duplicados.
+- **Sincronización en segundo plano y Spotify más rápido.** Residente opcional `--background` en la bandeja del escritorio, validación de vínculos de Apple Music ante rotación de tokens y paginación paralela en Spotify (343 pistas/página).
+- **Android Media3 1.11.2, diagnóstico y mejoras de escritorio.** Actualización a Media3 1.11.2 con fallback de decodificadores, `Equalizer` bajo demanda (corrige cierres en Motorola con Dolby Atmos), permisos runtime, pantalla de inicio nativa, diagnóstico persistente de cierres Python/Android (con envío redactado activo por defecto en F2), detección real del tema del sistema (Sala/Washi), posición real en MPRIS con `libmpv`, liberación de memoria en Linux, `libmpv` empaquetado en macOS y arquitectura UI modular.
 
 ## v5.10.2 — Matching de reproducción, respaldo de streaming y Flow con Spotify (2026-12-23)
 

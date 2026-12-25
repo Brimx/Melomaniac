@@ -84,6 +84,11 @@ class _Media3AudioControlState extends State<Media3AudioControl> {
           'connected': raw['connected'],
         });
         break;
+      case 'brightness':
+        widget.control.triggerEvent('brightness_change', {
+          'brightness': raw['brightness'],
+        });
+        break;
     }
   }
 

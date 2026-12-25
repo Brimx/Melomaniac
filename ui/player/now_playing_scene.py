@@ -1193,11 +1193,7 @@ class NowPlayingScene(ft.Container):
         if getattr(cur, "is_pending", False):
             return t("player.scene.tech.streaming")
         container = str(getattr(cur, "container", "") or "").strip().upper()
-        codec_raw = str(getattr(cur, "codec", "") or "").strip().lower()
-        if codec_raw.startswith("mp4a"):
-            codec = "AAC"
-        else:
-            codec = codec_raw.upper()
+        codec = PlayableTrack.normalize_codec_label(str(getattr(cur, "codec", "") or ""))
         parts: list[str] = []
         if container and codec and codec != container and container != "STREAM":
             parts.append(f"{container} · {codec}")
@@ -1205,6 +1201,8 @@ class NowPlayingScene(ft.Container):
             parts.append(container)
         elif codec:
             parts.append(codec)
+        if getattr(cur, "lossless", False) and "LOSSLESS" not in " ".join(parts).upper():
+            parts.append("Lossless")
         bitrate = getattr(cur, "bitrate_kbps", None)
         if bitrate:
             parts.append(f"{int(bitrate)} kbps")
@@ -1212,11 +1210,15 @@ class NowPlayingScene(ft.Container):
         if sr:
             parts.append(f"{sr / 1000:.1f} kHz" if sr % 1000 else f"{sr // 1000} kHz")
         is_stream = bool(getattr(cur, "is_stream", False))
-        origin = (
-            t("player.scene.tech.streaming")
-            if is_stream
-            else t("player.scene.tech.local")
-        )
+        provider = str(getattr(cur, "provider", "") or "").strip()
+        if is_stream and provider:
+            origin = f"{t('player.scene.tech.streaming')} · {provider.capitalize()}"
+        else:
+            origin = (
+                t("player.scene.tech.streaming")
+                if is_stream
+                else t("player.scene.tech.local")
+            )
         parts.append(origin)
         if is_stream and bitrate:
             from core.audio_quality import format_mb_per_hour
@@ -1291,7 +1293,7 @@ class NowPlayingScene(ft.Container):
                         self._schedule_hi_local_cover(
                             cur.path, tr.img_url, display_cover, self._cover_gen
                         )
-                if is_stream:
+                if is_stream and getattr(cur, "is_pending", False):
                     self._format_badge.visible = False
                 else:
                     self._format_badge_txt.value = cur.badge_text

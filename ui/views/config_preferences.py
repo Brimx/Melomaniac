@@ -201,12 +201,12 @@ def _on_apply_theme(view, e=None) -> None:
     val = (view._selected_theme_id or settings_store.get_theme() or "sala").strip().lower()
     settings_store.set_theme(val)
     resolved = reload_theme_live(view._page_ref, val)
-    view._selected_theme_id = resolved
+    view._selected_theme_id = val
     view._rebuild_shell_layout()
     view._rebuild_active_section()
     safe_update(view)
     safe_update(view._page_ref)
-    name = next((t(th["name"]) for th in THEMES if th["id"] == resolved), resolved)
+    name = next((t(th["name"]) for th in THEMES if th["id"] == val), resolved)
     notify(view._page_ref, t("config.appearance.theme.notify_applied", name=name))
     view._changed()
 

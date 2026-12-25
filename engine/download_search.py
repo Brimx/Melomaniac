@@ -1011,11 +1011,16 @@ def _pick_innertube_audio(data: dict[str, Any], *, quality: str = "high") -> dic
         chosen = max(pool, key=lambda f: int(f.get("bitrate") or 0))
     mime = str(chosen.get("mimeType") or "")
     codec = mime.split("codecs=")[-1].strip().strip('"') if "codecs=" in mime else ""
+    try:
+        asr = int(chosen.get("audioSampleRate") or 0) or None
+    except (TypeError, ValueError):
+        asr = None
     return {
         "url": str(chosen["url"]),
         "ext": "m4a" if "mp4" in mime else "webm" if "webm" in mime else "opus",
         "acodec": codec or ("mp4a.40.2" if "mp4" in mime else "opus"),
         "abr": int(round(int(chosen.get("bitrate") or 0) / 1000)) or None,
+        "asr": asr,
     }
 
 
@@ -1154,7 +1159,7 @@ def _resolve_watch_url(
                         "ext": direct_ext,
                         "acodec": direct["acodec"],
                         "abr": direct["abr"],
-                        "asr": None,
+                        "asr": direct.get("asr"),
                         "duration_ms": direct["duration_s"] * 1000
                         or int(getattr(track, "duration_ms", 0) or 0),
                         "webpage_url": watch_url,
