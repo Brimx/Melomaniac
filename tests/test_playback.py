@@ -874,6 +874,25 @@ class TestPlayerBarLifecycleAndEdgeCases(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(bar._effective_autoplay())
             self.assertFalse(bar.autoplay)
 
+    def test_autoplay_toggle_repaints_queue_and_next_works_without_listening(self):
+        from unittest.mock import Mock, patch
+
+        bar, _ = self._make_bar()
+        item, = self._make_files(1)
+        bar.autoplay = False
+        bar.queue.repeat = RepeatMode.ALL
+        bar.queue.set_tracks([item])
+        repaint = Mock()
+        bar._listeners.append(repaint)
+        with patch("services.settings_store.set_autoplay"), patch("services.settings_store.set_repeat") as repeat, \
+                patch.object(bar, "_finish_with_autoplay") as finish:
+            bar.toggle_autoplay()
+            repeat.assert_called_once_with("off")
+            repaint.assert_called()
+            bar._last_radio_seed = None
+            bar._on_next_click()
+            finish.assert_called_once_with(item)
+
     def test_flow_station_suppresses_radio_only_for_its_queue(self):
         from unittest.mock import patch
 

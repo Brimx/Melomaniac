@@ -455,7 +455,7 @@ def _refresh_queue_view(scene, *, update: bool = True) -> None:
     cur: PlayableTrack | None = q.current
     cur_pos = int(getattr(q, "pos", -1))
 
-    ap_on = bool(getattr(scene.player_bar, "autoplay", False))
+    ap_on = scene.player_bar._effective_autoplay()
     if hasattr(scene, "_queue_autoplay_btn"):
         scene._queue_autoplay_btn.icon_text.color = ACCENT if ap_on else TEXT_MUTED
         scene._queue_autoplay_btn.icon_text.font_family = FONT_TEXT

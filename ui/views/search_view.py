@@ -125,6 +125,7 @@ class SearchView(ft.Container):
         self._detail_stack: list[dict] = []
         self._detail_current: dict | None = None
         self._detail_req_seq: int = 0
+        self._artist_shuffle_loading = False
         self._platform_btn: ft.Container | None = None
         self._platform_icon: ft.Control | None = None
         self._platform_label: ft.Text | None = None
@@ -837,6 +838,11 @@ class SearchView(ft.Container):
         pb = self.player_bar
         if pb is None or not self._detail_tracks or not hasattr(pb, "play_tracks"):
             return
+        if self._detail_is_artist:
+            if not self._artist_shuffle_loading:
+                self._artist_shuffle_loading = True
+                spawn_task(self._play_artist_shuffle())
+            return
         n = pb.play_tracks(list(self._detail_tracks), include_remote=True, shuffle=True)
         if n:
             notify(self._page_ref, tn("search.notify.playing_one", "search.notify.playing_other", n))
@@ -851,6 +857,7 @@ class SearchView(ft.Container):
     _open_artist_by_name = search_detail._open_artist_by_name
     _artist_more_actions = search_detail._artist_more_actions
     _collect_artist_songs = search_detail._collect_artist_songs
+    _play_artist_shuffle = search_detail._play_artist_shuffle
     _open_artist_section = search_detail._open_artist_section
     _show_artist_section_view = search_detail._show_artist_section_view
     _restore_detail_snapshot = search_detail._restore_detail_snapshot

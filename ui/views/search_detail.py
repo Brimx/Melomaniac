@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
+import random
+
 import flet as ft
 
 from core.i18n import t, tn
@@ -28,6 +31,11 @@ from ui.theme.tokens import (
     TEXT_PRIMARY,
 )
 from ui.views.search_results import _PLATFORM_ICONS, _search_thumb
+
+
+# Lanzamientos que se consultan al barajar un artista; acota peticiones y espera.
+_SHUFFLE_RELEASES = 8
+_SHUFFLE_TIMEOUT_S = 12
 
 
 def _restore_failed_detail(view) -> None:
@@ -356,6 +364,41 @@ async def _collect_artist_songs(view) -> list[Track]:
     return merged
 
 
+async def _play_artist_shuffle(view) -> None:
+    """Baraja el catálogo del artista: su top, la búsqueda ampliada y lanzamientos al azar."""
+    try:
+        artist = (view._detail_title_str or "").strip().lower()
+        platform = view._resolve_catalog_platform(view._detail_platform or view._platform)
+        releases = [str(a["id"]) for a in view._detail_albums if isinstance(a, dict) and a.get("id")]
+        fetch = getattr(getattr(view.app_state, "service", None), "fetch_album_tracks", None)
+        picked = random.sample(releases, min(len(releases), _SHUFFLE_RELEASES)) if callable(fetch) else []
+        notify(view._page_ref, t("search.notify.artist_shuffle_loading", name=view._detail_title_str))
+
+        async def _release(album_id: str) -> list[Track]:
+            _meta, tracks = await asyncio.wait_for(fetch(platform, album_id), _SHUFFLE_TIMEOUT_S)
+            return [
+                tr for tr in tracks or ()
+                if artist in f"{tr.artist or ''} {tr.album_artist or ''}".lower()
+            ]
+
+        songs, *albums = await asyncio.gather(
+            view._collect_artist_songs(), *(_release(aid) for aid in picked), return_exceptions=True,
+        )
+        # El mismo tema suele venir en sencillo y álbum con identificadores distintos.
+        pool: dict[str, Track] = {}
+        for group in (songs, *albums):
+            if isinstance(group, list):
+                for tr in group:
+                    pool.setdefault((tr.name or "").strip().casefold(), tr)
+        if view.player_bar is None or not pool:
+            return
+        n = view.player_bar.play_tracks(list(pool.values()), include_remote=True, shuffle=True)
+        if n:
+            notify(view._page_ref, tn("search.notify.playing_one", "search.notify.playing_other", n))
+    finally:
+        view._artist_shuffle_loading = False
+
+
 async def _open_artist_section(view, kind: str) -> None:
     """Abre una subvista dedicada de Canciones o Álbumes dentro del perfil del artista."""
     artist_name = (view._detail_title_str or "").strip()
@@ -371,8 +414,11 @@ async def _open_artist_section(view, kind: str) -> None:
     norm_artist = artist_name.lower()
 
     if kind == "songs":
+        top_count = len(view._detail_tracks)
         merged = await view._collect_artist_songs()
-        view._show_artist_section_view(artist_name, platform, kind="songs", tracks=merged, albums=[])
+        view._show_artist_section_view(
+            artist_name, platform, kind="songs", tracks=merged, albums=[], top_count=top_count,
+        )
         return
 
     merged_albums: list[dict] = list(base_albums)
@@ -409,6 +455,7 @@ def _show_artist_section_view(
     kind: str,
     tracks: list[Track],
     albums: list[dict],
+    top_count: int = 0,
 ) -> None:
     """Renderiza la subvista completa de Canciones o Álbumes dentro del detalle del artista."""
     from ui.mobile import is_compact as _is_compact_sec
@@ -420,6 +467,7 @@ def _show_artist_section_view(
         "kind": kind,
         "tracks": list(tracks),
         "albums": list(albums),
+        "top_count": top_count,
     }
     view._detail_loading = False
     view._detail_tracks = list(tracks)
@@ -482,10 +530,18 @@ def _show_artist_section_view(
         )
     ]
     if kind != "albums":
-        rows.extend(
-            view._build_song_result_row(tr, platform=platform, collection_index=index)
-            for index, tr in enumerate(tracks)
-        )
+        # Solo el top trae orden de popularidad; el resto sale de la búsqueda.
+        for index, tr in enumerate(tracks):
+            if index == 0 and top_count:
+                rows.append(kicker(f"TOP {top_count}"))
+            elif index == top_count and top_count:
+                rows.append(kicker(t("search.detail.more_songs").upper()))
+            rows.append(view._build_song_result_row(
+                tr,
+                platform=platform,
+                collection_index=index,
+                rank_number=(index + 1) if index < top_count else None,
+            ))
     else:
         compact = _is_compact_sec(view._page_ref)
         card_w = 132 if compact else 156
@@ -527,6 +583,7 @@ def _restore_detail_snapshot(view, snap: dict) -> None:
             kind=str(snap.get("kind") or "songs"),
             tracks=list(snap.get("tracks") or ()),
             albums=list(snap.get("albums") or ()),
+            top_count=int(snap.get("top_count") or 0),
         )
         return
     view._detail_artist_external_url = str(snap.get("external_url") or "")

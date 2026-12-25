@@ -164,7 +164,7 @@ def _on_next_click(bar, _e=None) -> None:
     if bar._radio_pending_at_end():
         seed = cur
     elif bar._can_autoplay():
-        seed = bar._last_radio_seed
+        seed = bar._last_radio_seed or cur
     if seed is not None:
         if bar._audio_state is fta.AudioState.PLAYING:
             bar._call_audio("pause")

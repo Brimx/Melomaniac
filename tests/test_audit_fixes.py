@@ -725,6 +725,47 @@ class TestContextMenuLibraryAndSettingsCoercion(unittest.TestCase):
 
         asyncio.run(_run())
 
+    def test_artist_songs_keep_top_numbers_and_shuffle_uses_the_catalog(self) -> None:
+        from ui.views.search_view import SearchView
+
+        def _track(tid: str, name: str, artist: str = "Daft Punk") -> Track:
+            return Track(id=tid, name=name, artist=artist, album="", duration="3:00",
+                         img_url="", platform="YouTube Music")
+
+        top = [_track("t0", "Top 0"), _track("t1", "Top 1")]
+
+        async def _search(platform, query, *, kind="songs", limit=20):
+            return [{"id": "x0", "name": "Extra", "artist": "Daft Punk"}] if kind == "songs" else []
+
+        async def _album(platform, album_id):
+            if album_id == "roto":
+                raise RuntimeError("sin red")
+            return None, [_track("a0", "Profunda"), _track("a1", "TOP 0"), _track("a2", "Ajena", "Otro")]
+
+        sv = SearchView(_mock_page(), SimpleNamespace(
+            service=SimpleNamespace(search_catalog=_search, fetch_album_tracks=_album)))
+        sv.player_bar = MagicMock()
+        sv.player_bar.play_tracks.return_value = 4
+        sv._show_detail("Daft Punk", top, platform="YouTube Music", is_artist=True,
+                        albums=[{"id": "alb", "name": "A"}, {"id": "roto", "name": "B"}])
+
+        async def _run() -> None:
+            await sv._play_artist_shuffle()
+            queued = sv.player_bar.play_tracks.call_args
+            self.assertEqual({tr.name for tr in queued.args[0]}, {"Top 0", "Top 1", "Extra", "Profunda"})
+            self.assertTrue(queued.kwargs["shuffle"])
+
+            ranks = []
+            build = sv._build_song_result_row
+            sv._build_song_result_row = lambda tr, **kw: ranks.append(kw["rank_number"]) or build(tr, **kw)
+            await sv._open_artist_section("songs")
+            self.assertEqual(ranks, [1, 2, None])
+            ranks.clear()
+            sv._restore_detail_snapshot(dict(sv._detail_current))
+            self.assertEqual(ranks, [1, 2, None])
+
+        asyncio.run(_run())
+
     def test_artist_related_cards_and_essentials_expand_beyond_top_tracks(self) -> None:
         from ui.views.search_view import SearchView
 

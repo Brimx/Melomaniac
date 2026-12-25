@@ -342,13 +342,13 @@ class PlayerQueuePanel(ft.Container):
         self._autoplay_btn = app_icon_button(
             glyph="∞",
             size=16,
-            icon_color=ACCENT if getattr(player_bar, "autoplay", False) else TEXT_MUTED,
-            tooltip=t("player.radio.on" if getattr(player_bar, "autoplay", False) else "player.radio.off"),
+            icon_color=ACCENT if player_bar._effective_autoplay() else TEXT_MUTED,
+            tooltip=t("player.radio.on" if player_bar._effective_autoplay() else "player.radio.off"),
             on_click=lambda _e: getattr(self.player_bar, "toggle_autoplay", lambda: None)(),
             width=30,
             height=30,
             bgcolor=BG_SURFACE,
-            border=ft.Border.all(1, ACCENT if getattr(player_bar, "autoplay", False) else BORDER_MUTED),
+            border=ft.Border.all(1, ACCENT if player_bar._effective_autoplay() else BORDER_MUTED),
             border_radius=RADIUS_SHARP,
         )
         self._autoplay_btn.icon_text.font_family = FONT_TEXT
@@ -781,7 +781,7 @@ class PlayerQueuePanel(ft.Container):
         if base_sig != self._last_queue_base_sig:
             self._last_queue_base_sig = base_sig
 
-        ap_on = bool(getattr(self.player_bar, "autoplay", False))
+        ap_on = self.player_bar._effective_autoplay()
         set_icon_button_state(self._autoplay_btn, color=ACCENT if ap_on else TEXT_MUTED)
         self._autoplay_btn.icon_text.font_family = FONT_TEXT
         self._autoplay_btn.border = ft.Border.all(1, ACCENT if ap_on else BORDER_MUTED)

@@ -456,7 +456,6 @@ class PlaylistDetailView(ft.Container):
         # Barra de acciones por lote (modo selección múltiple)
         self._select_all_chk = ft.Checkbox(
             value=False,
-            tristate=True,
             fill_color={
                 ft.ControlState.SELECTED: ACCENT,
                 ft.ControlState.DEFAULT: BG_SURFACE,
@@ -643,7 +642,11 @@ class PlaylistDetailView(ft.Container):
             ),
         ]
         if not _compact_view:
-            top_controls.append(app_text(t("playlist_detail.btn.back"), size=12, color=TEXT_MUTED))
+            top_controls.append(ft.GestureDetector(
+                content=app_text(t("playlist_detail.btn.back"), size=12, color=TEXT_MUTED),
+                mouse_cursor=ft.MouseCursor.CLICK,
+                on_tap=lambda e: on_back(),
+            ))
             top_controls.append(ft.Container(expand=True))
         top_controls.extend([self._search_count, self._search_field])
         top_row = ft.Row(

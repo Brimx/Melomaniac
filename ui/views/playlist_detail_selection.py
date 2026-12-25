@@ -230,6 +230,8 @@ def _sync_selection_ui(view, *, notify_ui: bool = False) -> None:
     view._selected_count_label.value = label
 
     view._select_all_chk.disabled = vis_total == 0
+    # Con tristate, Flet no envía ``False`` (valor por defecto) y el cliente pinta «parcial».
+    view._select_all_chk.tristate = 0 < vis_selected < vis_total
     if vis_total == 0 or vis_selected == 0:
         view._select_all_chk.value = False
     elif vis_selected == vis_total:

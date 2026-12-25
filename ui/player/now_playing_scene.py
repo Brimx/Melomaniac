@@ -680,7 +680,7 @@ class NowPlayingScene(ft.Container):
             color=TEXT_MUTED,
             font_family=FONT_TEXT,
         )
-        ap_init = bool(getattr(player_bar, "autoplay", False))
+        ap_init = player_bar._effective_autoplay()
         self._queue_autoplay_btn = app_icon_button(
             glyph="∞",
             size=16,

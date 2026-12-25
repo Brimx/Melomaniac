@@ -231,6 +231,10 @@ def toggle_autoplay(bar, _e=None) -> None:
     bar._context_autoplay = None
     bar.autoplay = enabled
     settings_store.set_autoplay(enabled)
+    if enabled and bar.queue.repeat is not RepeatMode.OFF:
+        # Con repetir activo la cola nunca termina y ∞ quedaría encendido sin efecto.
+        bar.queue.repeat = RepeatMode.OFF
+        settings_store.set_repeat(RepeatMode.OFF.name.lower())
     request = bar._radio_request
     if not enabled and request is not None and not request.explicit:
         bar._radio_request = None
@@ -238,3 +242,5 @@ def toggle_autoplay(bar, _e=None) -> None:
             bar._advance_after_finish()
     bar._prepare_autoplay()
     bar._sync_ui()
+    # El botón ∞ vive en la cola y en la escena, que solo se repintan por aviso.
+    bar._notify_listeners()

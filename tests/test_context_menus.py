@@ -384,7 +384,9 @@ class TestPlaylistDetailViewFeatures(unittest.TestCase):
         tracks = [_make_track(i) for i in range(4)]
         view, page, player_bar, _queue, _app_state = self._build_detail_with_tracks(tracks, local=False)
         view._playable_context = lambda: (tracks, True)
-        catalog = SimpleNamespace(player_bar=player_bar, _detail_tracks=tracks, _page_ref=page)
+        catalog = SimpleNamespace(
+            player_bar=player_bar, _detail_tracks=tracks, _page_ref=page, _detail_is_artist=False,
+        )
         player_bar.play_tracks.return_value = len(tracks)
 
         with patch.object(view, "_record_recent"):

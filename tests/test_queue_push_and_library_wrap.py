@@ -35,6 +35,9 @@ class _DummyPage:
 
 
 class _DummyPlayerBar:
+    def _effective_autoplay(self) -> bool:
+        return False
+
     def __init__(self) -> None:
         self.queue = PlayQueue([])
         self._subs = []

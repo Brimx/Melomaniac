@@ -470,7 +470,7 @@ def _build_rotation_card(
     def _play(_e=None) -> None:
         pb = view.player_bar
         if pb is not None and hasattr(pb, "play_tracks"):
-            pb.play_tracks(tracks, start_index=index, autoplay=False)
+            pb.play_tracks(tracks, start_index=index)
 
     title = str(track.name or t("home.favorites.untitled"))
     artist = str(track.artist or t("home.favorites.unknown_artist"))

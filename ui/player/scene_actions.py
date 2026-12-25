@@ -267,7 +267,7 @@ def _on_more_options_click(scene, _e=None) -> None:
     if is_compact(scene._page_ref):
         opts.append(_opt(
             PIcons.ARROWS_CLOCKWISE,
-            t("player.radio.on" if scene.player_bar.autoplay else "player.radio.off"),
+            t("player.radio.on" if scene.player_bar._effective_autoplay() else "player.radio.off"),
             scene.player_bar.toggle_autoplay,
         ))
     if callable(getattr(scene.player_bar, "_on_add_to_playlist", None)):
