@@ -35,8 +35,14 @@ class MusicSyncAdapter:
         self.account_for = account_for
 
     async def verify_account(self, ref: PlaylistRef) -> None:
-        if await self.account_for(ref.platform) != ref.account_id:
-            raise SyncBlocked(SyncStatus.PERMISSION, "account_changed_or_unverified")
+        account = await self.account_for(ref.platform)
+        if account == ref.account_id:
+            return
+        # Apple Music: la referencia deriva de un token que rota con cada renovación de sesión.
+        if (account and ref.platform == "Apple Music"
+                and await self.api.owns_library_playlist(ref.platform, ref.playlist_id)):
+            return
+        raise SyncBlocked(SyncStatus.PERMISSION, "account_changed_or_unverified")
 
     async def _read(self, ref: PlaylistRef) -> tuple[PlaylistMeta, list[Track]]:
         await self.verify_account(ref)

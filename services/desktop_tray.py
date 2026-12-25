@@ -9,6 +9,9 @@ import threading
 from core.i18n import get_language, set_language, t
 
 
+BACKGROUND_FLAG = "--background"
+
+
 def command():
     if getattr(sys, "frozen", False):
         return [os.environ.get("APPIMAGE") or sys.executable] if sys.platform == "linux" else [sys.executable]
@@ -36,6 +39,16 @@ async def launch(config_dir):
         await process.wait()
         raise
     return process
+
+
+def start_background(config_dir):
+    """Deja el residente sin ventana al cerrar la aplicación."""
+    env = dict(os.environ, MELOMANIAC_CONFIG_DIR=str(config_dir))
+    if getattr(sys, "frozen", False):
+        env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    kwargs = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {"start_new_session": True}
+    subprocess.Popen([*command(), BACKGROUND_FLAG, get_language()], stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env, **kwargs)
 
 
 async def wait_for_handoff(process, state):
@@ -66,10 +79,12 @@ async def wait_for_handoff(process, state):
 
 
 class Tray:
-    def __init__(self, config_dir):
+    def __init__(self, config_dir, *, background=False):
         from services.tray_runtime import TrayRuntime
 
-        self.runtime = TrayRuntime(config_dir, command(), on_exit=lambda: self.stop(), notify=self.notify)
+        self.runtime = TrayRuntime(config_dir, command(), on_exit=lambda: self.stop(), notify=self.notify,
+                                   startup=background)
+        self.background = background
         self._send_notice = lambda message: None
         self.attached = True
         self.stop = lambda: None
@@ -115,6 +130,14 @@ class Tray:
                 self.runtime.open_app(downloads=action == "downloads")
 
     def ready(self):
+        if self.background:
+            # Sin ventana que entregue el control. Si ya hay otro residente, este termina.
+            if self.runtime.start():
+                self.attached = False
+                self.refresh()
+            else:
+                self.stop()
+            return
         print("ready", flush=True)
 
         def transfer():
@@ -169,10 +192,15 @@ class Tray:
         icon.run(setup)
 
 
-def main(language):
+def main(language, *, background=False):
     set_language(language)
-    config_dir = Path(os.environ["MELOMANIAC_CONFIG_DIR"])
-    tray = Tray(config_dir)
+    if background:
+        from services.authentication import CONFIG_DIR as config_dir
+
+        config_dir.mkdir(parents=True, exist_ok=True)
+    else:
+        config_dir = Path(os.environ["MELOMANIAC_CONFIG_DIR"])
+    tray = Tray(config_dir, background=background)
     tray.run()
     if not tray.attached:
         tray.runtime.stop()

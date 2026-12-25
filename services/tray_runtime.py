@@ -37,6 +37,14 @@ def next_due(path: Path) -> float | None:
         raise
 
 
+def _online() -> bool:
+    """Sin red, la ejecución fallaría la verificación de cuenta y esperaría otro intervalo."""
+    try:
+        return bool(socket.getaddrinfo("music.apple.com", 443, type=socket.SOCK_STREAM))
+    except OSError:
+        return False
+
+
 def _message(port: int, token: str, action: str) -> None:
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
         sender.sendto(f"{token} {action}".encode("ascii"), ("127.0.0.1", port))
@@ -64,7 +72,9 @@ def stop_running_tray(config_dir: Path, *, downloads: bool = False) -> bool:
 
 
 class TrayRuntime:
-    def __init__(self, config_dir: Path, command: list[str], *, on_exit=None, notify=None) -> None:
+    def __init__(self, config_dir: Path, command: list[str], *, on_exit=None, notify=None,
+                 startup: bool = False) -> None:
+        self._startup = startup
         self._journal = JobJournal(config_dir / "jobs.sqlite3")
         self._endpoint = config_dir / _ENDPOINT
         self._command = command
@@ -136,9 +146,12 @@ class TrayRuntime:
     def _watch(self, listener: socket.socket, token: str) -> list[str] | None:
         prefix = token.encode("ascii") + b" "
         retry_at = 0.0
+        startup = self._startup
         while True:
             timeout = None
-            if not self.paused:
+            if startup and not self.paused:
+                timeout = max(0, retry_at - time.time())
+            elif not self.paused:
                 try:
                     due = next_due(self._journal.path)
                     if due is not None:
@@ -149,7 +162,7 @@ class TrayRuntime:
             try:
                 message = listener.recv(256)
             except (socket.timeout, BlockingIOError):
-                message = prefix + b"due"
+                message = prefix + (b"startup" if startup else b"due")
             if not message.startswith(prefix):
                 continue
             action = message[len(prefix):]
@@ -159,9 +172,17 @@ class TrayRuntime:
                 return ["--show-downloads"]
             if action == b"stop":
                 return None
-            if self.paused or action not in (b"sync", b"due"):
+            if self.paused or action not in (b"sync", b"due", b"startup"):
                 continue
-            options = ["--sync-once", "--while-open"]
+            if action != b"sync" and not _online():
+                retry_at = time.time() + _RETRY_SECONDS
+                continue
+            # El arranque cuenta como apertura: incluye los vínculos «al abrir» vencidos.
+            options = ["--sync-once"]
+            if action == b"startup":
+                startup = False
+            else:
+                options.append("--while-open")
             if action == b"sync":
                 options.append("--force")
             try:

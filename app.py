@@ -60,6 +60,11 @@ if __name__ == "__main__" and sys.argv[1:2] == ["--tray"]:
 
     raise SystemExit(run_tray(sys.argv[2] if len(sys.argv) > 2 else "auto"))
 
+if __name__ == "__main__" and sys.argv[1:2] == ["--background"]:
+    from services.desktop_tray import main as run_tray
+
+    raise SystemExit(run_tray(sys.argv[2] if len(sys.argv) > 2 else "auto", background=True))
+
 if __name__ == "__main__" and "--sync-once" in sys.argv[1:]:
     from core.sync_runtime import main as run_sync_cli
 
@@ -734,6 +739,13 @@ async def main(page: ft.Page) -> None:
             if _shutdown_once[0] or closing_to_tray:
                 return
             if mobile_size is not None or not settings_store.get_close_to_tray():
+                if mobile_size is None and settings_store.get_background_sync():
+                    from services.desktop_tray import start_background
+
+                    try:
+                        start_background(config_dir)
+                    except OSError as exc:
+                        state.log(f"[WARN] background ({type(exc).__name__})")
                 await _on_close(None)
                 return
             from services import desktop_tray

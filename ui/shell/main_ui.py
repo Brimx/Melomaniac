@@ -1217,6 +1217,10 @@ class PlaylistManagerUI:
                     pass
 
         def _close_overlay() -> None:
+            from ui.components.context_menu import dismiss_context_menu
+
+            if dismiss_context_menu(self.page):
+                return
             overlay = list(getattr(self.page, "overlay", []) or [])
             active_meta = getattr(self.page, "_metadata_editor_active", None)
             if active_meta is not None and active_meta not in overlay:

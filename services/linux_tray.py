@@ -90,11 +90,27 @@ async def run(tray):
         tray.refresh = lambda: loop.call_soon_threadsafe(menu.refresh)
         bus.export("/StatusNotifierItem", Item(tray))
         bus.export(_MENU, menu)
-        response = await bus.call(Message(
-            destination=_WATCHER, path="/StatusNotifierWatcher", interface=_WATCHER,
-            member="RegisterStatusNotifierItem", signature="s", body=[bus.unique_name],
+
+        def registration():
+            return Message(
+                destination=_WATCHER, path="/StatusNotifierWatcher", interface=_WATCHER,
+                member="RegisterStatusNotifierItem", signature="s", body=[bus.unique_name],
+            )
+
+        def on_message(message):
+            # La barra puede arrancar después del residente o reiniciarse.
+            if (message.message_type == MessageType.SIGNAL and message.member == "NameOwnerChanged"
+                    and message.body[0] == _WATCHER and message.body[2]):
+                bus.send(registration())
+
+        bus.add_message_handler(on_message)
+        await bus.call(Message(
+            destination="org.freedesktop.DBus", path="/org/freedesktop/DBus",
+            interface="org.freedesktop.DBus", member="AddMatch", signature="s",
+            body=[f"type='signal',sender='org.freedesktop.DBus',member='NameOwnerChanged',arg0='{_WATCHER}'"],
         ))
-        if response.message_type == MessageType.ERROR:
+        response = await bus.call(registration())
+        if response.message_type == MessageType.ERROR and not tray.background:
             raise RuntimeError("StatusNotifierWatcher unavailable")
         def send_notice(message):
             loop.call_soon_threadsafe(bus.send, Message(

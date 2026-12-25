@@ -699,13 +699,14 @@ def auto_sync_if_installed() -> bool:
 
 _WIN_RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 _WIN_RUN_NAME = "Melomaniac"
+_WIN_RUN_NAME_BACKGROUND = "MelomaniacSync"
 
 
-def get_linux_autostart_path() -> Path:
-    """Ruta del archivo XDG autostart en Linux (~/.config/autostart/melomaniac.desktop)."""
+def get_linux_autostart_path(*, background: bool = False) -> Path:
+    """Entrada XDG autostart de la ventana o del residente de sincronización."""
     xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
     base = Path(xdg) if xdg else (Path.home() / ".config")
-    return base / "autostart" / "melomaniac.desktop"
+    return base / "autostart" / ("melomaniac-sync.desktop" if background else "melomaniac.desktop")
 
 
 def is_autostart_supported() -> bool:
@@ -733,29 +734,30 @@ def is_autostart_enabled() -> bool:
     return False
 
 
-def _build_autostart_command(env: RuntimeEnvironment) -> str:
+def _build_autostart_command(env: RuntimeEnvironment, *, background: bool = False) -> str:
+    suffix = " --background" if background else ""
     if env.is_frozen:
-        return f'"{env.executable_path}"'
+        return f'"{env.executable_path}"{suffix}'
     app_py = Path(__file__).resolve().parent.parent / "app.py"
-    return f'"{sys.executable}" "{app_py}"'
+    return f'"{sys.executable}" "{app_py}"{suffix}'
 
 
-def set_autostart_enabled(enabled: bool) -> Tuple[bool, str]:
-    """Activa o desactiva el inicio automático de Melomaniac al iniciar sesión."""
+def set_autostart_enabled(enabled: bool, *, background: bool = False) -> Tuple[bool, str]:
+    """Activa o desactiva el inicio con la sesión de la ventana o del residente sin ventana."""
     if not is_autostart_supported():
         return False, t("services.desktop.unsupported")
     env = get_runtime_environment()
 
     if sys.platform.startswith("linux"):
-        path = get_linux_autostart_path()
+        path = get_linux_autostart_path(background=background)
         try:
             if enabled:
                 path.parent.mkdir(parents=True, exist_ok=True)
-                exec_cmd = _build_autostart_command(env)
+                exec_cmd = _build_autostart_command(env, background=background)
                 content = (
                     "[Desktop Entry]\n"
                     "Type=Application\n"
-                    "Name=Melomaniac\n"
+                    f"Name={'Melomaniac Sync' if background else 'Melomaniac'}\n"
                     f"Exec={exec_cmd}\n"
                     "Icon=melomaniac\n"
                     "Terminal=false\n"
@@ -773,11 +775,13 @@ def set_autostart_enabled(enabled: bool) -> Tuple[bool, str]:
             import winreg  # type: ignore[import-not-found]
 
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _WIN_RUN_KEY, 0, winreg.KEY_SET_VALUE) as key:
+                name = _WIN_RUN_NAME_BACKGROUND if background else _WIN_RUN_NAME
                 if enabled:
-                    winreg.SetValueEx(key, _WIN_RUN_NAME, 0, winreg.REG_SZ, _build_autostart_command(env))
+                    winreg.SetValueEx(key, name, 0, winreg.REG_SZ,
+                                      _build_autostart_command(env, background=background))
                 else:
                     try:
-                        winreg.DeleteValue(key, _WIN_RUN_NAME)
+                        winreg.DeleteValue(key, name)
                     except FileNotFoundError:
                         pass
             return True, ""

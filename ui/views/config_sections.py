@@ -547,6 +547,14 @@ def build_reproduccion_section(view: Any) -> list[ft.Control]:
                 on_change=getattr(view, "_on_autostart_change", lambda _e: None),
             ),
         ))
+        sistema_rows.append(cfg_row(
+            t("config.playback.system.background_sync_label"),
+            t("config.playback.system.background_sync_desc"),
+            app_switch(
+                value=settings_store.get_background_sync(),
+                on_change=getattr(view, "_on_background_sync_change", lambda _e: None),
+            ),
+        ))
     sistema_card = cfg_card(t("config.playback.system.card_title"), "", sistema_rows)
     return [escena_card, audio_card, sistema_card]
 

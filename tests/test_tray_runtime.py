@@ -105,3 +105,38 @@ class TrayRuntimeTests(unittest.TestCase):
         finally:
             tray.stop()
             tray.join()
+
+    @patch("services.tray_runtime._online", side_effect=[False, True])
+    @patch("services.tray_runtime._RETRY_SECONDS", 0)
+    @patch("services.tray_runtime.subprocess.run")
+    def test_background_start_waits_for_network_and_runs_startup_links_once(self, run, online):
+        ran = Event()
+        run.return_value.stdout = b""
+        run.side_effect = lambda *a, **k: (ran.set(), Mock(stdout=b""))[1]
+        tray = TrayRuntime(self.config, ["melomaniac"], startup=True)
+        self.assertTrue(tray.start())
+        try:
+            self.assertTrue(ran.wait(3))
+        finally:
+            tray.stop()
+            tray.join()
+        self.assertEqual(online.call_count, 2)
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0], ["melomaniac", "--sync-once"])
+
+    def test_second_background_resident_exits(self):
+        from services.desktop_tray import Tray
+
+        first, second = (Tray(self.config, background=True) for _ in range(2))
+        for tray in (first, second):
+            tray.runtime._startup = False
+            tray.stop = Mock()
+        first.ready()
+        try:
+            self.assertFalse(first.attached)
+            second.ready()
+            self.assertTrue(second.attached)
+            second.stop.assert_called()
+        finally:
+            first.runtime.stop()
+            first.runtime.join()

@@ -519,6 +519,15 @@ def show_context_menu(
     return overlay_ctrl
 
 
+def dismiss_context_menu(page: ft.Page | None) -> bool:
+    """Cierra el menú contextual abierto en ``page``; False si no había ninguno."""
+    menu = getattr(page, "_active_context_menu", None)
+    if not isinstance(menu, ft.Control) or not callable(getattr(menu, "dismiss", None)):
+        return False
+    menu.dismiss()
+    return True
+
+
 def wrap_with_context_menu(
     control: ft.Control,
     actions: Sequence[ContextMenuAction] | Callable[[], Sequence[ContextMenuAction]],

@@ -1787,6 +1787,27 @@ class ConfigView(ft.Container):
             t("config.playback.system.autostart_on" if enabled else "config.playback.system.autostart_off"),
         )
 
+    async def _on_background_sync_change(self, e) -> None:
+        enabled = bool(getattr(e.control, "value", False))
+        ok, err = await asyncio.to_thread(
+            desktop_integration.set_autostart_enabled, enabled, background=True,
+        )
+        if not ok:
+            e.control.value = not enabled
+            safe_update(e.control)
+            notify(
+                self._page_ref,
+                t("config.playback.system.autostart_error", error=err or "error"),
+                kind="error",
+            )
+            return
+        settings_store.set_background_sync(enabled)
+        notify(
+            self._page_ref,
+            t("config.playback.system.background_sync_on" if enabled
+              else "config.playback.system.background_sync_off"),
+        )
+
     async def _on_install_shortcut(self, e=None) -> None:
         ok, msg = await asyncio.to_thread(desktop_integration.install_shortcut)
         notify(self._page_ref, msg, kind="info" if ok else "error")

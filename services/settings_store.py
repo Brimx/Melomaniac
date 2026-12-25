@@ -1153,6 +1153,18 @@ def set_close_to_tray(enabled: bool) -> None:
     _set_bool(_KEY_CLOSE_TO_TRAY, enabled)
 
 
+_KEY_BACKGROUND_SYNC = "background_sync"
+
+
+def get_background_sync() -> bool:
+    """Residente sin ventana que ejecuta las sincronizaciones automáticas."""
+    return _get_bool(_KEY_BACKGROUND_SYNC, False)
+
+
+def set_background_sync(enabled: bool) -> None:
+    _set_bool(_KEY_BACKGROUND_SYNC, enabled)
+
+
 def get_check_updates_on_start() -> bool:
     """Si debe buscar actualizaciones automáticamente al abrir (por defecto False)."""
     return _get_bool(_KEY_CHECK_UPDATES_ON_START, False)

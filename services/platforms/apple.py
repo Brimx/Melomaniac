@@ -108,6 +108,39 @@ class AppleClient:
         self.auth_error: str = ""
         self.session_source: str = ""
         self.preferred_source: Optional[str] = None
+        self._owned_playlists: tuple[object, set[str]] = (None, set())
+
+    def owns_library_playlist(self, playlist_id: str) -> bool:
+        """Comprueba con Apple que la lista pertenece a la biblioteca de esta sesión.
+
+        El ``media-user-token`` rota al renovar la sesión y Apple no expone un ID de
+        cuenta. Los IDs ``p.`` solo existen en la biblioteca de su dueño, y ``canEdit``
+        sin colaboración descarta listas ajenas añadidas a ella.
+        """
+        headers, session = self._am_headers, self.library_session
+        if not headers or not playlist_id.startswith("p."):
+            return False
+        if self._owned_playlists[0] is not session:
+            self._owned_playlists = (session, set())
+        owned = self._owned_playlists[1]
+        if playlist_id not in owned:
+            try:
+                response = self._am_request(
+                    "get", f"{APPLE_API_BASE}/me/library/playlists/{playlist_id}",
+                    headers=headers, timeout=10,
+                )
+            except AppleAuthError:
+                return False
+            if response.status_code == 404:
+                return False
+            response.raise_for_status()
+            item = (response.json().get("data") or [{}])[0]
+            attrs = item.get("attributes") or {}
+            if (item.get("id") != playlist_id or attrs.get("canEdit") is not True
+                    or attrs.get("hasCollaboration") is not False):
+                return False
+            owned.add(playlist_id)
+        return self.library_session is session
 
     def cleanup(self) -> None:
         """Limpia credenciales HTTP en memoria de Apple Music."""

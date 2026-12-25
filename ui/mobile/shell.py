@@ -99,9 +99,9 @@ def handle_mobile_back(ui: Any) -> str:
                     pass
             return "dialog"
 
-    menu = getattr(page, "_active_context_menu", None)
-    if isinstance(menu, ft.Control) and callable(getattr(menu, "dismiss", None)):
-        menu.dismiss()
+    from ui.components.context_menu import dismiss_context_menu
+
+    if dismiss_context_menu(page):
         return "dialog"
 
     dismiss_onboarding = getattr(ui, "_dismiss_onboarding", None)

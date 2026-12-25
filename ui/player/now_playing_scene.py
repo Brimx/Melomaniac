@@ -1095,7 +1095,10 @@ class NowPlayingScene(ft.Container):
 
     def _on_keyboard_event(self, e: ft.KeyboardEvent) -> None:
         if self._is_open and getattr(e, "key", None) == "Escape":
-            self.close()
+            from ui.components.context_menu import dismiss_context_menu
+
+            if not dismiss_context_menu(self._page_ref):
+                self.close()
             return
         if callable(self._prev_key_handler):
             self._prev_key_handler(e)

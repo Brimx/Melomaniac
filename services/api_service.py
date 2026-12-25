@@ -365,6 +365,13 @@ class MusicApiService:
             return account_ref
         return ""
 
+    async def owns_library_playlist(self, platform: str, playlist_id: str) -> bool:
+        """Acredita la cuenta por posesión de la lista cuando la sesión no da un ID estable."""
+        if platform != "Apple Music" or self.apple_auth_error:
+            return False
+        async with GLOBAL_API_SEMAPHORE:
+            return await asyncio.to_thread(self._apple.owns_library_playlist, playlist_id)
+
     def session_details(self):
         """Solo lecturas completas de red. El caché de disco no identifica al propietario."""
         with self._details_lock:

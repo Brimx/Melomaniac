@@ -98,6 +98,22 @@ def _import_mpv() -> Any:
             ctypes.util.find_library = original
 
 
+_OUTPUT_DRIVERS = ("pipewire", "pulse", "wasapi", "coreaudio")
+
+
+def _native_outputs(devices: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """Deja las salidas del servidor de audio del sistema.
+
+    ``libmpv`` enumera cada salida una vez por controlador (PipeWire, Pulse, ALSA…) y
+    añade conversores y complementos de ALSA que no son dispositivos.
+    """
+    for driver in _OUTPUT_DRIVERS:
+        native = [device for device in devices if device[0].startswith(f"{driver}/")]
+        if native:
+            return native
+    return devices
+
+
 def audio_selftest(timeout: float = 15.0) -> int:
     """Reproduce un tono sin dispositivo de audio; 0 si ``libmpv`` avanza.
 
@@ -460,6 +476,7 @@ class MpvAudioBackend:
                 raw_list = self._mpv.audio_device_list or []
             except Exception:
                 raw_list = []
+        found: list[tuple[str, str]] = []
         for entry in raw_list:
             if not isinstance(entry, dict):
                 continue
@@ -467,8 +484,8 @@ class MpvAudioBackend:
             desc = str(entry.get("description") or name).strip()
             if name and name not in seen:
                 seen.add(name)
-                devices.append((name, desc))
-        return devices
+                found.append((name, desc))
+        return devices + _native_outputs(found)
 
     def release(self) -> None:
         with self._lock:
