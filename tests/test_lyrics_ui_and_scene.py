@@ -355,7 +355,7 @@ class TestLyricsPaneAndSync(unittest.TestCase):
         pane._apply_result(_FakeLyricsResult(lines=lines, synced=True))
         page = mock.Mock()
         with (
-            mock.patch("ui.player.player_queue.is_mounted", side_effect=lambda ctrl: ctrl is pane),
+            mock.patch("ui.player.lyrics_pane.is_mounted", side_effect=lambda ctrl: ctrl is pane),
             mock.patch.object(LyricsPane, "page", new_callable=mock.PropertyMock, return_value=page),
             mock.patch.object(pane, "_safe_update") as whole,
             mock.patch.object(pane, "_request_scroll") as scroll,
@@ -396,9 +396,9 @@ class TestLyricsPaneAndSync(unittest.TestCase):
             synced=True,
         )
         with (
-            mock.patch("ui.player.player_queue._lyrics_enabled", return_value=True),
+            mock.patch("ui.player.lyrics_pane._lyrics_enabled", return_value=True),
             mock.patch.object(pane, "_request_scroll") as scroll,
-            mock.patch("ui.player.player_queue.safe_update") as update,
+            mock.patch("ui.player.lyrics_pane.safe_update") as update,
         ):
             pane.refresh_track()
             self.assertEqual(pane._status, "empty")
@@ -424,7 +424,7 @@ class TestLyricsPaneAndSync(unittest.TestCase):
             bar = SimpleNamespace(queue=PlayQueue([]), position_ms=0)
             pane = LyricsPane(SimpleNamespace(), bar, initially_visible=True)
             with (
-                mock.patch("ui.player.player_queue.is_mounted", return_value=True),
+                mock.patch("ui.player.lyrics_pane.is_mounted", return_value=True),
                 mock.patch.object(pane._scroll_col, "scroll_to", new_callable=mock.AsyncMock) as scroll,
             ):
                 pane._request_scroll("one", 120)
@@ -496,7 +496,7 @@ class TestLyricsPaneAndSync(unittest.TestCase):
         pane._apply_result(_FakeLyricsResult(instrumental=True))
         self.assertEqual(pane._status, "instrumental")
 
-        with mock.patch("ui.player.player_queue._import_lyrics_service", return_value=None):
+        with mock.patch("ui.player.lyrics_pane._import_lyrics_service", return_value=None):
             pane.refresh_track(force_reload=True)
             self.assertEqual(pane._status, "none")
 
@@ -516,7 +516,7 @@ class TestLyricsPaneAndSync(unittest.TestCase):
             with (
                 mock.patch.object(settings_store, "SETTINGS_JSON", settings_path),
                 mock.patch.object(settings_store, "ensure_config_dir", lambda: None),
-                mock.patch("ui.player.player_queue._import_lyrics_service", return_value=fake_svc),
+                mock.patch("ui.player.lyrics_pane._import_lyrics_service", return_value=fake_svc),
             ):
                 pane = LyricsPane(page, bar, initially_visible=True)
                 settings_store.save_settings({"lyrics_enabled": False})
@@ -553,7 +553,7 @@ class TestLyricsPaneAndSync(unittest.TestCase):
                 active_line_index=lambda lines, pos_ms: 1 if pos_ms >= 2000 else 0,
             )
             page = _FakePage()
-            with mock.patch("ui.player.player_queue._import_lyrics_service", return_value=fake_svc):
+            with mock.patch("ui.player.lyrics_pane._import_lyrics_service", return_value=fake_svc):
                 pane = LyricsPane(page, bar, initially_visible=True)
                 pane.refresh_track()
                 await asyncio.sleep(0.05)

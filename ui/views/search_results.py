@@ -1,0 +1,426 @@
+"""ui/views/search_results.py — Resultados de búsqueda y tarjetas de álbum y canción."""
+
+from __future__ import annotations
+
+import asyncio
+
+import flet as ft
+
+from core.i18n import t, tn
+from core.models import Track
+from ui.components.context_menu import (
+    ContextMenuAction,
+    build_context_menu_button,
+    wrap_with_context_menu,
+)
+from ui.components.song_row import ITEM_H, _thumb_content_for
+from ui.components.widgets import (
+    app_text,
+    notify,
+    safe_update,
+    spawn_task,
+    title_line_with_explicit,
+)
+from ui.theme.fonts import FONT_HEADLINE, FONT_TEXT, mono_family
+from ui.theme.icons import PIcons, app_icon, app_icon_button
+from ui.theme.tokens import (
+    BORDER_ROW,
+    FS_META,
+    RADIUS_SM,
+    ROW_DIVIDER_W,
+    SKELETON_DARK,
+    SPACE_0,
+    SPACE_2,
+    TEXT_MUTED,
+    TEXT_PRIMARY,
+)
+
+_PLATFORM_ICONS = {
+    "YouTube Music": PIcons.YOUTUBE_LOGO,
+    "Apple Music": PIcons.APPLE_LOGO,
+    "Spotify": PIcons.SPOTIFY_LOGO,
+}
+
+
+def _search_thumb(img_url: str, *, box: int = 44, icon_size: int = 18) -> ft.Container:
+    return ft.Container(
+        width=box,
+        height=box,
+        border_radius=RADIUS_SM,
+        bgcolor=SKELETON_DARK,
+        clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+        content=_thumb_content_for(img_url, box=box, icon_size=icon_size),
+    )
+
+
+def _build_album_card(
+    view,
+    alb: dict,
+    *,
+    platform: str,
+    card_width: int,
+    compact_footer: bool,
+) -> ft.Control:
+    from core.library_models import PlaylistSummary
+    from ui.components.playlist_card import PlaylistCard
+
+    aid = str(alb.get("id") or "")
+    aname = str(alb.get("name") or "")
+    yr = view._extract_release_year(alb)
+    sub_raw = str(alb.get("year") or alb.get("subtitle") or "").strip()
+    year_label = yr or sub_raw
+    acov = str(alb.get("img_url") or "")
+    alb_summary = PlaylistSummary(
+        platform=platform,
+        id=aid,
+        name=aname,
+        cover_urls=[acov] if acov else [],
+        track_count=None,
+        external_url=str(alb.get("external_url") or ""),
+    )
+    extra: list[ContextMenuAction] = []
+    if aid:
+        extra.append(
+            ContextMenuAction(
+                t("search.detail.save_to_library"),
+                icon=PIcons.BOOKS,
+                on_click=lambda xid=aid, xname=aname, xcov=acov, xp=platform: spawn_task(
+                    view._import_album_to_library(xp, xid, xname, xcov)
+                ),
+            )
+        )
+    if aid and callable(view._on_load_in_gestion):
+        extra.append(
+            ContextMenuAction(
+                t("search.detail.load_in_gestion"),
+                icon=PIcons.ARROWS_LEFT_RIGHT,
+                on_click=lambda xid=aid, xname=aname, xp=platform: spawn_task(
+                    view._send_album_to_gestion(xp, xid, xname)
+                ),
+            )
+        )
+    return PlaylistCard(
+        alb_summary,
+        on_tap=lambda _s, xid=aid, xname=aname, xcov=acov, xp=platform: spawn_task(
+            view._open_album(xp, xid, xname, xcov, push_history=True)
+        ),
+        subtitle_line2=year_label,
+        compact_subtitle=year_label,
+        show_count=False,
+        extra_actions=extra,
+        card_width=card_width,
+        compact_footer=compact_footer,
+    )
+
+
+async def _run_search(view) -> None:
+    view._reset_compact_header()
+    query = str(view._search_field.value or "").strip()
+    if not query:
+        notify(view._page_ref, t("search.notify.empty_query"), kind="warn")
+        return
+    service = getattr(view.app_state, "service", None)
+    if service is None:
+        notify(view._page_ref, t("search.notify.service_unavailable"), kind="error")
+        return
+
+    plat = view._platform
+    kind = view._kind
+    view._close_detail()
+    view._set_status(t("search.status.searching", query=query, platform=plat))
+    view._empty_box.visible = False
+    safe_update(view)
+
+    try:
+        search_catalog = getattr(service, "search_catalog", None)
+        if callable(search_catalog):
+            results = await search_catalog(plat, query, kind=kind, limit=25)
+        elif kind == "songs" and callable(getattr(service, "search_candidates", None)):
+            cands = await service.search_candidates(plat, query, limit=15)
+            results = [
+                {
+                    "id": tr.id,
+                    "name": tr.name,
+                    "subtitle": tr.artist,
+                    "artist": tr.artist,
+                    "img_url": tr.img_url,
+                    "kind": "songs",
+                    "external_url": tr.source_url,
+                    "track": tr,
+                }
+                for tr in (cands or [])
+            ]
+        else:
+            results = []
+    except asyncio.CancelledError:
+        return
+    except Exception as exc:  # noqa: BLE001
+        view._set_status(t("search.status.error", platform=plat, error=exc))
+        safe_update(view._status_txt)
+        return
+
+    view._render_results(results or [], kind=kind, platform=plat)
+
+
+def _render_results(view, results: list[dict], *, kind: str, platform: str) -> None:
+    lv = view._results_lv
+    lv.controls.clear()
+    if view._compact_filter_wrap is not None:
+        lv.controls.append(view._compact_filter_wrap)
+    if not results:
+        view._set_status(t("search.status.no_results", platform=platform))
+        view._empty_box.visible = True
+        if view._compact_filter_wrap is not None:
+            lv.controls.append(view._empty_box)
+        safe_update(view)
+        return
+
+    view._empty_box.visible = False
+    view._set_status(tn(
+        "search.status.results_one",
+        "search.status.results_other",
+        len(results),
+        platform=platform,
+    ))
+    for item in results:
+        item_id = str(item.get("id") or "")
+        name = str(item.get("name") or t("search.item.untitled"))
+        subtitle = str(item.get("subtitle") or item.get("artist") or "")
+        img_url = str(item.get("img_url") or "")
+        thumb = _search_thumb(img_url, box=44, icon_size=18)
+        info = ft.Column(
+            controls=[
+                ft.Text(
+                    name,
+                    size=13,
+                    color=TEXT_PRIMARY,
+                    font_family=FONT_HEADLINE,
+                    max_lines=1,
+                    overflow=ft.TextOverflow.ELLIPSIS,
+                ),
+                ft.Text(
+                    subtitle,
+                    size=11,
+                    color=TEXT_MUTED,
+                    font_family=FONT_TEXT,
+                    max_lines=1,
+                    overflow=ft.TextOverflow.ELLIPSIS,
+                ),
+            ],
+            spacing=SPACE_0,
+            expand=True,
+            tight=True,
+        )
+
+        if kind == "songs":
+            tr = item.get("track")
+            if not isinstance(tr, Track):
+                tr = Track(
+                    id=item_id,
+                    name=name,
+                    artist=str(item.get("artist") or subtitle),
+                    album=str(item.get("album") or ""),
+                    duration=str(item.get("duration") or ""),
+                    platform=platform,
+                    img_url=img_url,
+                    source_url=str(item.get("external_url") or ""),
+                )
+            lv.controls.append(view._build_song_result_row(tr, platform=platform))
+            continue
+
+        if kind == "albums":
+            on_open_row = lambda _e, aid=item_id, aname=name, p=platform, cov=img_url: spawn_task(
+                view._open_album(p, aid, aname, cov)
+            )
+            row_tip = t("search.btn.view_album")
+        else:
+            on_open_row = lambda _e, arid=item_id, arname=name, p=platform, cov=img_url: spawn_task(
+                view._open_artist(p, arid, arname, cov)
+            )
+            row_tip = t("search.btn.view_artist")
+
+        chevron = ft.Container(
+            width=32,
+            height=32,
+            alignment=ft.Alignment.CENTER,
+            tooltip=row_tip,
+            content=app_icon(PIcons.CARET_RIGHT, size=16, color=TEXT_MUTED),
+        )
+
+        lv.controls.append(
+            ft.Container(
+                height=ITEM_H,
+                bgcolor=ft.Colors.TRANSPARENT,
+                border=ft.Border.only(bottom=ft.BorderSide(ROW_DIVIDER_W, BORDER_ROW)),
+                padding=ft.Padding.symmetric(horizontal=12, vertical=8),
+                ink=True,
+                on_click=on_open_row,
+                content=ft.Row(
+                    controls=[thumb, info, chevron],
+                    spacing=SPACE_2,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+            )
+        )
+    safe_update(view)
+
+
+def _build_song_result_row(
+    view,
+    tr: Track,
+    *,
+    platform: str,
+    collection_index: int | None = None,
+    rank_number: int | None = None,
+) -> ft.Container:
+    def _play(_e=None) -> None:
+        if collection_index is None:
+            view._play_single_track(tr)
+        else:
+            view._play_detail_all(start_index=collection_index)
+
+    thumb = _search_thumb(tr.img_url, box=44, icon_size=18)
+    title_text = ft.Text(
+        tr.name,
+        size=13,
+        color=TEXT_PRIMARY,
+        font_family=FONT_HEADLINE,
+        max_lines=1,
+        overflow=ft.TextOverflow.ELLIPSIS,
+    )
+    artist_text = ft.Text(
+        tr.artist or platform,
+        size=11,
+        color=TEXT_MUTED,
+        font_family=FONT_TEXT,
+        max_lines=1,
+        overflow=ft.TextOverflow.ELLIPSIS,
+    )
+    info = ft.Column(
+        controls=[
+            title_line_with_explicit(title_text, bool(tr.is_explicit)),
+            artist_text,
+        ],
+        spacing=SPACE_0,
+        expand=True,
+        tight=True,
+    )
+
+    def _ctx_actions() -> list[ContextMenuAction]:
+        items: list[ContextMenuAction] = []
+        if view.player_bar is not None:
+            items.extend([
+                ContextMenuAction(
+                    t("search.menu.play"),
+                    icon=PIcons.PLAY,
+                    on_click=_play,
+                ),
+                ContextMenuAction(
+                    t("player.radio.start"),
+                    icon=PIcons.BROADCAST,
+                    on_click=lambda: view.player_bar.start_radio(tr),
+                ),
+                ContextMenuAction(
+                    t("search.menu.play_next"),
+                    icon=PIcons.SKIP_FORWARD,
+                    on_click=lambda: view._play_next_track(tr),
+                ),
+                ContextMenuAction(
+                    t("search.menu.enqueue"),
+                    icon=PIcons.QUEUE,
+                    on_click=lambda: view._enqueue_track(tr),
+                ),
+            ])
+        items.extend([
+            ContextMenuAction(
+                t("search.menu.add_to_playlist"),
+                icon=PIcons.PLAYLIST,
+                on_click=lambda: view._open_add_dialog([tr]),
+            ),
+            ContextMenuAction(
+                t("search.menu.download_track"),
+                icon=PIcons.DOWNLOAD_SIMPLE,
+                on_click=lambda: view._download_tracks([tr], tr.name, platform),
+            ),
+            ContextMenuAction(
+                t("search.menu.load_in_gestion"),
+                icon=PIcons.ARROWS_LEFT_RIGHT,
+                on_click=lambda: view._send_to_gestion([tr], tr.name, platform),
+            ),
+        ])
+        if tr.artist:
+            items.append(
+                ContextMenuAction(
+                    t("search.btn.view_artist"),
+                    icon=PIcons.MUSIC_NOTES,
+                    on_click=lambda a=tr.artist, p=platform: spawn_task(view._open_artist_by_name(p, a)),
+                    divider_before=True,
+                )
+            )
+        if tr.album:
+            items.append(
+                ContextMenuAction(
+                    t("search.btn.view_album"),
+                    icon=PIcons.DISC,
+                    on_click=lambda alb=tr.album, a=tr.artist, p=platform: spawn_task(
+                        view._open_album_by_name(p, alb, a)
+                    ),
+                )
+            )
+        return items
+
+    add_btn = app_icon_button(
+        PIcons.PLUS,
+        size=16,
+        icon_color=TEXT_MUTED,
+        hover_color_icon=TEXT_PRIMARY,
+        tooltip=t("search.btn.add"),
+        on_click=lambda _e: view._open_add_dialog([tr]),
+        width=30,
+        height=30,
+    )
+    menu_btn = build_context_menu_button(
+        _ctx_actions,
+        width=30,
+        height=30,
+        compact_target=False,
+        icon_size=16,
+        title=tr.name,
+        get_page=lambda: view._page_ref,
+    )
+    row_controls: list[ft.Control] = []
+    if rank_number is not None:
+        row_controls.append(
+            ft.Container(
+                width=22,
+                alignment=ft.Alignment.CENTER,
+                content=app_text(
+                    str(rank_number),
+                    size=FS_META,
+                    color=TEXT_MUTED,
+                    font_family=mono_family("medium"),
+                ),
+            )
+        )
+    row_controls.extend([thumb, info, add_btn, menu_btn])
+    row_inner = ft.Row(
+        controls=row_controls,
+        spacing=SPACE_2,
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+    )
+    from ui.mobile import is_compact as _is_compact_row
+
+    return ft.Container(
+        height=ITEM_H,
+        bgcolor=ft.Colors.TRANSPARENT,
+        border=ft.Border.only(bottom=ft.BorderSide(ROW_DIVIDER_W, BORDER_ROW)),
+        padding=ft.Padding.symmetric(horizontal=8 if _is_compact_row(view._page_ref) else 12, vertical=8),
+        ink=True,
+        on_click=_play,
+        content=wrap_with_context_menu(
+            row_inner,
+            _ctx_actions,
+            title=tr.name,
+            get_page=lambda: view._page_ref,
+        ),
+    )

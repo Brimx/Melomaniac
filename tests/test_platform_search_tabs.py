@@ -808,7 +808,7 @@ class SearchDetailRecoveryTests(unittest.TestCase):
                 view._set_status = mock.Mock()
                 view._show_detail_loading = mock.Mock()
                 view._restore_failed_detail = mock.Mock()
-                with mock.patch("ui.views.search_view.notify"):
+                with mock.patch("ui.views.search_detail.notify"):
                     asyncio.run(getattr(view, method)(*args))
                 view._restore_failed_detail.assert_called_once()
 

@@ -863,7 +863,7 @@ class TestPlayerBarLifecycleAndEdgeCases(unittest.IsolatedAsyncioTestCase):
         bar.autoplay = True
         bar.queue.repeat = RepeatMode.OFF
         with patch.object(bar, "_load_and_play_current"), patch.object(bar, "_prepare_autoplay"), \
-                patch.object(bar, "_sync_ui"), patch("ui.player.player_bar.settings_store.set_autoplay") as save:
+                patch.object(bar, "_sync_ui"), patch("services.settings_store.set_autoplay") as save:
             bar.play_tracks([item.track], autoplay=False)
             self.assertFalse(bar._effective_autoplay())
             bar.toggle_autoplay()
@@ -1038,7 +1038,7 @@ class TestPlayerBarLifecycleAndEdgeCases(unittest.IsolatedAsyncioTestCase):
             resolved.append(tr.id)
             return {"url": "https://cdn.example/r1.webm", "ext": "webm", "acodec": "opus", "error": ""}
 
-        with patch("ui.player.player_bar.resolve_stream_info", side_effect=_fake_resolve):
+        with patch("ui.player.bar_playback.resolve_stream_info", side_effect=_fake_resolve):
             n = bar.play_tracks(
                 [files[0].track, t_remote, files[1].track], start_index=0, include_remote=True,
             )
@@ -1067,8 +1067,8 @@ class TestPlayerBarLifecycleAndEdgeCases(unittest.IsolatedAsyncioTestCase):
                 bar.queue._rng.seed(seed)
                 with (
                     patch.object(bar, "_load_and_play_current") as load,
-                    patch("ui.player.player_bar.settings_store.get_smart_shuffle", return_value=smart),
-                    patch("ui.player.player_bar.settings_store.set_shuffle") as persist,
+                    patch("services.settings_store.get_smart_shuffle", return_value=smart),
+                    patch("services.settings_store.set_shuffle") as persist,
                 ):
                     self.assertEqual(bar.play_tracks(tracks, include_remote=True, shuffle=True), len(tracks))
 
@@ -1088,7 +1088,7 @@ class TestPlayerBarLifecycleAndEdgeCases(unittest.IsolatedAsyncioTestCase):
         t_remote = Track("r2", "Broken", "Artist", "", "3:00", "", "Spotify")
 
         with patch(
-            "ui.player.player_bar.resolve_stream_info",
+            "ui.player.bar_playback.resolve_stream_info",
             return_value={"url": "", "error": "sin resultados"},
         ):
             bar.play_tracks([t_remote, files[0].track], include_remote=True)
@@ -1273,7 +1273,7 @@ class TestPlayerBarLifecycleAndEdgeCases(unittest.IsolatedAsyncioTestCase):
                 return {"url": "https://cdn.example/first.opus", "ext": "webm", "acodec": "opus", "error": ""}
             return {"url": "https://cdn.example/second.opus", "ext": "webm", "acodec": "opus", "error": ""}
 
-        with patch("ui.player.player_bar.resolve_stream_info", side_effect=_fake_resolve):
+        with patch("ui.player.bar_playback.resolve_stream_info", side_effect=_fake_resolve):
             t1 = asyncio.create_task(bar.play_remote_track(tr))
             await asyncio.sleep(0.01)
             t2 = asyncio.create_task(bar.play_remote_track(tr2))
@@ -1420,7 +1420,7 @@ class TestPlayerBarLifecycleAndEdgeCases(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(bar2.position_ms, 55_000)
 
         with patch(
-            "ui.player.player_bar.resolve_stream_info",
+            "ui.player.bar_playback.resolve_stream_info",
             return_value={"url": "https://cdn.example/fresh.opus", "ext": "webm", "acodec": "opus", "duration_ms": 180_000, "error": ""},
         ):
             bar2._on_play_pause_click()
@@ -1455,7 +1455,7 @@ class TestPlayerBarLifecycleAndEdgeCases(unittest.IsolatedAsyncioTestCase):
         bar._position_ms = 45_000
 
         with patch(
-            "ui.player.player_bar.resolve_stream_info",
+            "ui.player.bar_playback.resolve_stream_info",
             return_value={"url": "https://cdn.example/v2.opus", "ext": "webm", "acodec": "opus", "duration_ms": 180_000, "error": ""},
         ):
             bar._on_state_change(SimpleNamespace(control=bar.audio, state=fta.AudioState.STOPPED))
@@ -1490,7 +1490,7 @@ class TestPlayerBarLifecycleAndEdgeCases(unittest.IsolatedAsyncioTestCase):
         pending = build_pending_stream_track(tr)
         bar.queue.set_tracks([pending], start_index=0)
 
-        with patch("ui.player.player_bar.resolve_stream_info") as mock_resolve:
+        with patch("ui.player.bar_playback.resolve_stream_info") as mock_resolve:
             bar._load_and_play_current()
         mock_resolve.assert_not_called()
         self.assertIsNotNone(bar.queue.current)
@@ -1698,7 +1698,7 @@ class TestPlayerBarLifecycleAndEdgeCases(unittest.IsolatedAsyncioTestCase):
                     "acodec": "opus", "error": ""}
 
         with (
-            patch("ui.player.player_bar.resolve_stream_info", side_effect=_fake_resolve),
+            patch("ui.player.bar_playback.resolve_stream_info", side_effect=_fake_resolve),
             patch.object(bar, "_open_playback_review", side_effect=_fake_review),
         ):
             ok = await bar.play_remote_track(tr)
@@ -1736,7 +1736,7 @@ class TestPlayerBarLifecycleAndEdgeCases(unittest.IsolatedAsyncioTestCase):
                 "error": "",
             }
 
-        with patch("ui.player.player_bar.resolve_stream_info", side_effect=_fake_resolve):
+        with patch("ui.player.bar_playback.resolve_stream_info", side_effect=_fake_resolve):
             bar._schedule_stream_prefetch(delay_s=0)
             self.assertIsNotNone(bar._prefetch_task)
             await bar._prefetch_task
@@ -1764,7 +1764,7 @@ class TestPlayerBarLifecycleAndEdgeCases(unittest.IsolatedAsyncioTestCase):
         )
         bar.queue.set_tracks([local_item, build_pending_stream_track(tr)], start_index=0)
 
-        with patch("ui.player.player_bar.resolve_stream_info") as mock_resolve:
+        with patch("ui.player.bar_playback.resolve_stream_info") as mock_resolve:
             bar._schedule_stream_prefetch(delay_s=0.2)
             task = bar._prefetch_task
             self.assertIsNotNone(task)

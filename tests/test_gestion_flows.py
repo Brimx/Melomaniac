@@ -768,6 +768,7 @@ class TestGestionFlowsSuite(unittest.TestCase):
         anim_re = re.compile(r"ft\.Animation\(\s*[0-9]+|animation_duration\s*=\s*[0-9]+")
         for rel in (
             "ui/shell/main_layout.py",
+            "ui/shell/registro_drawer.py",
             "ui/shell/main_actions.py",
             "ui/shell/main_ui.py",
             "ui/shell/catalog_panel.py",

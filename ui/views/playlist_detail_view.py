@@ -14,44 +14,37 @@ from typing import Callable, Optional
 
 import flet as ft
 
-from core.config import AUDIO_FORMATS, DEFAULT_AUDIO_FORMAT, LOCAL_LIBRARY_LABEL
+from core.config import LOCAL_LIBRARY_LABEL
 from core.i18n import t, tn
 from core.library_models import PlaylistSummary
-from core.models import Track, TransferState, filter_tracks
+from core.models import Track, filter_tracks
 from core.playback import is_streamable_track
 from engine.download_paths import open_in_file_manager
 from services import settings_store
-from ui.views.download_recovery import (
-    candidate_to_recovery,
-    open_youtube_recovery_dialog,
-    search_youtube_alternatives,
-)
 from ui.views.playlist_detail_rows import (
     apply_row_visual_state,
     build_detail_track_row,
     build_track_context_actions,
 )
 from ui.theme.fonts import FONT_HEADLINE, FONT_HEADLINE_BOLD, FONT_TEXT, mono_family
-from ui.theme.icons import PIcons, app_icon, app_icon_button, set_icon_button_state
+from ui.theme.icons import PIcons, app_icon, app_icon_button
 from ui.components.song_row import (
     ITEM_H,
     _thumb_content_for,
 )
 from ui.components.skeletons import LibrarySkeletonRow
 from ui.theme.tokens import (
-    ACCENT, ACCENT_HALO, BG_HOVER, BG_PANEL, BG_SURFACE,
+    ACCENT, BG_HOVER, BG_PANEL, BG_SURFACE,
     BORDER_CONTROL, BORDER_MUTED, BORDER_ROW,
     DECOR_LINE, FS_META, RADIUS_SHARP, RADIUS_SM, SKELETON_DARK,
     SPACE_0, SPACE_1, SPACE_2, SPACE_4, TEXT_MUTED, TEXT_PRIMARY,
 )
-from ui.dialogs.recovery_panel import AlternativeSearchPanel, RecoveryCandidate
 from ui.components.widgets import (
     _ghost_btn,
     _primary_btn,
     app_text,
     app_text_field,
     apply_paper_relief,
-    close_dialog,
     empty_state,
     kicker,
     notify,
@@ -64,9 +57,11 @@ from ui.components.context_menu import (
     ContextMenuAction,
     build_context_menu_button,
 )
+from ui.views import playlist_detail_downloads, playlist_detail_selection
+from ui.views.playlist_detail_selection import (
+    _ROW_CHUNK_SIZE,
+)
 
-_INITIAL_ROW_BATCH = 40
-_ROW_CHUNK_SIZE = 40
 
 _DETAIL_PLATFORM_ICONS = {
     "YouTube Music": PIcons.YOUTUBE_LOGO,
@@ -783,174 +778,15 @@ class PlaylistDetailView(ft.Container):
         if not open_in_file_manager(self.summary.id):
             notify(self._page_ref, t("playlist_detail.notify.open_folder_error"), kind="error")
 
-    def _on_create_playlist(self) -> None:
-        """Manda la carpeta local a Gestión como playlist con origen preparado.
-
-        Gestión es la única vista que tiene destino, Organizar/Dividir y el
-        diálogo de nombre; duplicar ese flujo aquí dejaría dos caminos para la
-        misma operación. Por eso cede los datos al callback en vez de tocar
-        ``AppState`` directamente: allí también hay que alinear el selector de
-        origen.
-        """
-        if not self._tracks or self._on_open_gestion is None:
-            notify(self._page_ref, t("playlist_detail.notify.no_tracks_for_playlist"), kind="error")
-            return
-        plat = "" if (self._is_local or self._is_manifest) else str(self.summary.platform or "")
-        try:
-            self._on_open_gestion(self.summary.name, list(self._tracks), platform=plat)
-        except TypeError:
-            self._on_open_gestion(self.summary.name, list(self._tracks))
-
-    def _playlist_download_identity(self) -> tuple[str, str]:
-        """Nombre base y plataforma de origen para subcarpeta de descargas."""
-        if not self._is_manifest and not self._is_local:
-            return str(self.summary.name or "").strip(), str(self.summary.platform or "").strip()
-        pl_plat = next(
-            (
-                str(getattr(tr, "platform", "") or "").strip()
-                for tr in self._tracks
-                if getattr(tr, "platform", "") and tr.platform != LOCAL_LIBRARY_LABEL
-            ),
-            "",
-        )
-        raw_name = str(self._manifest_base_name or self.summary.name or "").strip()
-        if pl_plat and raw_name.endswith(f" · {pl_plat}"):
-            raw_name = raw_name[: -len(f" · {pl_plat}")].strip()
-        elif not pl_plat and " · " in raw_name:
-            base, maybe_plat = raw_name.rsplit(" · ", 1)
-            if maybe_plat.strip() in {"Spotify", "YouTube Music", "Apple Music"}:
-                raw_name, pl_plat = base.strip(), maybe_plat.strip()
-        return raw_name, pl_plat
-
-    def _persist_manifest_downloads(self, tracks: list[Track]) -> None:
-        """Guarda rutas descargadas dentro del manifiesto importado para preservarlas al reabrir."""
-        if not self._is_manifest or not tracks:
-            return
-        try:
-            from engine.local_manifests import update_manifest_track_paths
-
-            update_manifest_track_paths(self.summary.id, tracks)
-        except Exception:
-            pass
-
-    def _mark_tracks_downloading(self, tracks: list[Track]) -> None:
-        for tr in tracks:
-            tid = id(tr)
-            self._downloading_track_ids.add(tid)
-            ic = self._action_containers.get(tid)
-            if ic is not None:
-                ic.content = ft.ProgressRing(width=16, height=16, stroke_width=2, color=ACCENT)
-                safe_update(ic)
-
-    def _apply_downloaded_tracks(self, downloaded_tracks: list[Track]) -> None:
-        """Sincroniza filas y cabecera tras terminar una descarga de lote o playlist."""
-        updated: list[Track] = []
-        for tr in downloaded_tracks:
-            tid = id(tr)
-            self._downloading_track_ids.discard(tid)
-            ic = self._action_containers.get(tid)
-            if tr.source_path and os.path.isfile(tr.source_path):
-                self._has_file_by_id[tid] = True
-                updated.append(tr)
-                if ic is not None:
-                    ic.content = app_icon(PIcons.PLAY, size=16, color=ACCENT, fill=True)
-                    safe_update(ic)
-            elif ic is not None:
-                ic.content = app_icon(PIcons.DOWNLOAD_SIMPLE, size=16, color=TEXT_MUTED)
-                safe_update(ic)
-        if updated:
-            self._persist_manifest_downloads(updated)
-            self._update_header_play_count()
-            safe_update(self._play_all_btn)
-            safe_update(self._shuffle_btn)
-
-    def _watch_download_task(self, task: asyncio.Task, target_tracks: list[Track]) -> None:
-        """Espera el cierre de una tarea de descarga sin bloquear para refrescar el detalle."""
-        async def _wait() -> None:
-            try:
-                await task
-            except Exception:
-                for tr in target_tracks:
-                    self._downloading_track_ids.discard(id(tr))
-                return
-            if not self._unmounted:
-                self._apply_downloaded_tracks(target_tracks)
-
-        try:
-            self._page_ref.run_task(_wait)
-        except Exception:
-            spawn_task(_wait())
-
-    def _download_context(self) -> dict[str, str]:
-        """Destino de descarga común para lote, pista individual y recuperación."""
-        pl_name, pl_plat = self._playlist_download_identity()
-        return {
-            "destination_dir": settings_store.get_download_dir(),
-            "playlist_name": pl_name,
-            "platform": pl_plat,
-        }
-
-    def _on_download(self, _e=None) -> None:
-        from core.config import PLATFORM_ORDER
-        from core.jobs import opaque_id
-        from ui.dialogs.sync_link import open_download_link_dialog
-
-        runner = getattr(self.app_state, "playlist_sync", None)
-        if (runner is not None and not self._is_manifest and not self._is_local
-                and self.summary.platform in PLATFORM_ORDER and opaque_id(self.summary.id)
-                and not self.summary.id.startswith("__")):
-            open_download_link_dialog(self._page_ref, runner, self.summary,
-                                      self._download_context(), self._download_once)
-            return
-        self._download_once()
-
-    def _download_once(self, *, audio_format="", context=None, tracks=None) -> None:
-        """Encola las pistas faltantes de la playlist en la cola de Descargas."""
-        st = self.app_state
-        if st is None or not (tracks if tracks is not None else self._tracks):
-            return
-        was_running = getattr(st, "download_state", None) == TransferState.RUNNING
-        self._match_local_files()
-        if tracks is None:
-            tracks = self._tracks
-        else:
-            displayed = {(track.platform, track.id): track for track in self._tracks if track.id}
-            tracks = [displayed.get((track.platform, track.id), track) for track in tracks]
-        missing = [
-            t for t in tracks
-            if not (t.source_path and os.path.isfile(t.source_path))
-        ]
-        if not missing:
-            self._update_header_play_count()
-            safe_update(self._play_all_btn)
-            safe_update(self._shuffle_btn)
-            notify(self._page_ref, t("playlist_detail.notify.all_downloaded"))
-            return
-        self._mark_tracks_downloading(missing)
-        try:
-            task = st.download_tracks(
-                missing,
-                audio_format=audio_format,
-                **(context if context is not None else self._download_context()),
-            )
-        except Exception as exc:  # noqa: BLE001
-            for tr in missing:
-                self._downloading_track_ids.discard(id(tr))
-            notify(self._page_ref, t("playlist_detail.notify.download_start_error", error=exc), kind="error")
-            return
-        if task is not None:
-            self._watch_download_task(task, list(missing))
-        cb = self._on_open_downloads
-        msg = (
-            tn("playlist_detail.notify.queued_tracks_one", "playlist_detail.notify.queued_tracks_other", len(missing))
-            if was_running
-            else tn("playlist_detail.notify.downloading_tracks_one", "playlist_detail.notify.downloading_tracks_other", len(missing))
-        )
-        notify(
-            self._page_ref, msg,
-            action=t("playlist_detail.notify.action_view") if cb else None,
-            on_action=(lambda e: cb()) if cb else None,
-        )
+    _on_create_playlist = playlist_detail_downloads._on_create_playlist
+    _playlist_download_identity = playlist_detail_downloads._playlist_download_identity
+    _persist_manifest_downloads = playlist_detail_downloads._persist_manifest_downloads
+    _mark_tracks_downloading = playlist_detail_downloads._mark_tracks_downloading
+    _apply_downloaded_tracks = playlist_detail_downloads._apply_downloaded_tracks
+    _watch_download_task = playlist_detail_downloads._watch_download_task
+    _download_context = playlist_detail_downloads._download_context
+    _on_download = playlist_detail_downloads._on_download
+    _download_once = playlist_detail_downloads._download_once
 
     def _launch(self, url: str) -> None:
         """Delega en ``ui.components.widgets.open_external``."""
@@ -1314,282 +1150,11 @@ class PlaylistDetailView(ft.Container):
             self._repair_tags_btn.disabled = downloaded == 0
         self._select_mode_btn.disabled = total == 0
 
-    def _on_repair_tags(self, _e=None) -> None:
-        """Abre el diálogo de reparación de metadatos con vista previa Antes -> Después."""
-        from ui.dialogs.tag_repair_dialog import open_tag_repair_dialog
-
-        target_tracks = [t for t in self._tracks if self._has_disk_file(t)]
-        if not target_tracks:
-            notify(self._page_ref, t("dialogs.tag_repair.no_local_files"), kind="info")
-            return
-
-        def _after_repair(_count: int) -> None:
-            try:
-                self._render_tracks()
-                if getattr(self, "library_state", None) is not None:
-                    self.library_state.notify()
-            except Exception:
-                pass
-
-        open_tag_repair_dialog(self._page_ref, target_tracks, on_applied=_after_repair)
-
-    def _on_export_audios(self, _e=None) -> None:
-        """Copia los archivos descargados de esta playlist a una carpeta elegida."""
-        if not any(self._has_disk_file(t) for t in self._tracks):
-            notify(self._page_ref, t("playlist_detail.notify.no_downloaded_tracks"), kind="warn")
-            return
-        if self._page_ref is None:
-            return
-
-        async def _pick_and_export() -> None:
-            from engine.downloader import export_playlist_audio_files
-
-            picker = ft.FilePicker()
-            try:
-                dest = await picker.get_directory_path(
-                    dialog_title=t("playlist_detail.dialog.export_title"),
-                )
-            except Exception as exc:  # noqa: BLE001
-                notify(self._page_ref, t("playlist_detail.notify.picker_error", error=exc), kind="error")
-                return
-            if not dest:
-                return
-            pl_name, _ = self._playlist_download_identity()
-            notify(self._page_ref, t("playlist_detail.notify.exporting", name=pl_name or self.summary.name))
-            result = await asyncio.to_thread(
-                export_playlist_audio_files,
-                list(self._tracks),
-                dest,
-                playlist_name=pl_name or self.summary.name,
-                numbered=True,
-            )
-            copied = int(result.get("copied", 0))
-            skipped = int(result.get("skipped", 0))
-            out_dir = str(result.get("dest_dir") or dest)
-            if copied <= 0:
-                notify(self._page_ref, t("playlist_detail.notify.export_empty"), kind="error")
-                return
-            extra = (
-                tn("playlist_detail.notify.export_skipped_one", "playlist_detail.notify.export_skipped_other", skipped)
-                if skipped
-                else ""
-            )
-            notify(
-                self._page_ref,
-                tn("playlist_detail.notify.exported_one", "playlist_detail.notify.exported_other", copied, extra=extra),
-                action=t("playlist_detail.btn.open_folder"),
-                on_action=lambda _ev, p=out_dir: open_in_file_manager(p),
-            )
-
-        try:
-            self._page_ref.run_task(_pick_and_export)
-        except Exception:
-            spawn_task(_pick_and_export())
-
-    def _download_recovered_track(
-        self,
-        track: Track,
-        action_container: ft.Control | None = None,
-        *,
-        video_id: str = "",
-        candidate_url: str = "",
-        audio_format: str = "",
-        dlg: ft.AlertDialog | None = None,
-    ) -> None:
-        """Reencola la descarga de una pista de Biblioteca con alternativa o formato nuevo."""
-        st = self.app_state
-        if st is None:
-            notify(self._page_ref, t("playlist_detail.notify.app_state_unavailable"), kind="error")
-            return
-        if dlg is not None:
-            close_dialog(self._page_ref, dlg)
-
-        fmt = str(audio_format or settings_store.get_download_format() or DEFAULT_AUDIO_FORMAT).lower().lstrip(".")
-        if fmt not in AUDIO_FORMATS:
-            fmt = DEFAULT_AUDIO_FORMAT
-        vid = str(video_id or "").strip()
-        url = str(candidate_url or "").strip()
-        if not url and vid:
-            url = f"https://www.youtube.com/watch?v={vid}"
-        target = Track(
-            id=vid or track.id,
-            name=track.name,
-            artist=track.artist,
-            album=track.album,
-            duration=track.duration,
-            duration_ms=track.duration_ms,
-            img_url=track.img_url,
-            source_url=url or track.source_url,
-            platform=track.platform or getattr(self.summary, "platform", "") or "",
-        )
-
-        async def _run_recovery_download() -> None:
-            if action_container is not None:
-                action_container.content = ft.ProgressRing(width=16, height=16, stroke_width=2, color=ACCENT)
-                try:
-                    action_container.update()
-                except Exception:
-                    pass
-            notify(self._page_ref, t("playlist_detail.notify.downloading_format", name=track.name, fmt=fmt.upper()))
-            try:
-                await st.download_tracks(
-                    [target],
-                    audio_format=fmt,
-                    **self._download_context(),
-                )
-            except Exception as exc:  # noqa: BLE001
-                notify(self._page_ref, t("playlist_detail.notify.download_error", error=exc), kind="error")
-                if action_container is not None:
-                    action_container.content = app_icon(PIcons.DOWNLOAD_SIMPLE, size=16, color=TEXT_MUTED)
-                    try:
-                        action_container.update()
-                    except Exception:
-                        pass
-                return
-
-            if target.source_path and os.path.isfile(target.source_path):
-                track.source_path = target.source_path
-                self._has_file_by_id[id(track)] = True
-                self._persist_manifest_downloads([track])
-                if action_container is not None:
-                    action_container.content = app_icon(PIcons.PLAY, size=16, color=ACCENT, fill=True)
-                    safe_update(action_container)
-                self._update_header_play_count()
-                safe_update(self._play_all_btn)
-                safe_update(self._shuffle_btn)
-                notify(
-                    self._page_ref,
-                    t("playlist_detail.notify.download_ready", artist=track.artist, name=track.name),
-                    action=t("playlist_detail.btn.play"),
-                    on_action=lambda _e: self._play_single_track(track, 1),
-                )
-            elif action_container is not None:
-                action_container.content = app_icon(PIcons.DOWNLOAD_SIMPLE, size=16, color=TEXT_MUTED)
-                try:
-                    action_container.update()
-                except Exception:
-                    pass
-
-        self._page_ref.run_task(_run_recovery_download)
-
-    async def _open_track_recovery(
-        self,
-        track: Track,
-        action_container: ft.Control | None = None,
-    ) -> AlternativeSearchPanel:
-        """Abre el diálogo 2.6 de recuperación para una pista faltante en Biblioteca."""
-        initial_fmt = str(settings_store.get_download_format() or DEFAULT_AUDIO_FORMAT)
-
-        async def _search(query: str) -> tuple[list[RecoveryCandidate], str]:
-            found = await search_youtube_alternatives(track, query, app_state=self.app_state)
-            candidates = [
-                candidate_to_recovery(c)
-                for c in (found.get("candidates") or [])[:5]
-            ]
-            return candidates, str(found.get("error") or "")
-
-        def _pick(cand: RecoveryCandidate, fmt: str, dlg: ft.AlertDialog) -> None:
-            payload = cand.payload if isinstance(cand.payload, dict) else {}
-            vid = str(payload.get("video_id") or cand.track.id or "")
-            url = str(payload.get("url") or cand.track.source_url or "")
-            self._download_recovered_track(
-                track,
-                action_container,
-                video_id=vid,
-                candidate_url=url,
-                audio_format=fmt,
-                dlg=dlg,
-            )
-
-        dlg, panel = await open_youtube_recovery_dialog(
-            self._page_ref,
-            track,
-            initial_format=initial_fmt,
-            reason=t("playlist_detail.recovery.reason_missing"),
-            search_fn=_search,
-            on_select=_pick,
-            on_retry_format=lambda fmt, dlg: self._download_recovered_track(
-                track, action_container, audio_format=fmt, dlg=dlg,
-            ),
-            fixed_width=620,
-        )
-        self._recovery_dialog = dlg
-        self._recovery_panel = panel
-        return panel
-
-    def _download_single_track(self, track: Track, action_container: ft.Control) -> None:
-        """Descarga o encola una pista individual y al completarse habilita su reproducción inmediata."""
-        st = self.app_state
-        if st is None:
-            notify(self._page_ref, t("playlist_detail.notify.app_state_unavailable"), kind="error")
-            return
-        tid = id(track)
-        if tid in self._downloading_track_ids:
-            notify(self._page_ref, t("playlist_detail.notify.already_in_queue", name=track.name))
-            return
-        was_running = getattr(st, "download_state", None) == TransferState.RUNNING
-        self._downloading_track_ids.add(tid)
-
-        async def _do_download() -> None:
-            try:
-                action_container.content = ft.ProgressRing(width=16, height=16, stroke_width=2, color=ACCENT)
-                try:
-                    action_container.update()
-                except Exception:
-                    pass
-
-                notify(
-                    self._page_ref,
-                    t("playlist_detail.notify.queued_single", name=track.name)
-                    if was_running
-                    else t("playlist_detail.notify.downloading_single", name=track.name),
-                )
-                try:
-                    task = st.download_tracks(
-                        [track],
-                        audio_format=settings_store.get_download_format(),
-                        **self._download_context(),
-                    )
-                    if task is not None:
-                        await task
-                except Exception as exc:  # noqa: BLE001
-                    notify(self._page_ref, t("playlist_detail.notify.download_error", error=exc), kind="error")
-                    action_container.content = app_icon(PIcons.DOWNLOAD_SIMPLE, size=16, color=TEXT_MUTED)
-                    try:
-                        action_container.update()
-                    except Exception:
-                        pass
-                    return
-
-                if track.source_path and os.path.isfile(track.source_path):
-                    self._has_file_by_id[tid] = True
-                    self._persist_manifest_downloads([track])
-                    notify(
-                        self._page_ref,
-                        t("playlist_detail.notify.download_ready", artist=track.artist, name=track.name),
-                        action=t("playlist_detail.btn.play"),
-                        on_action=lambda e: self._play_single_track(track, 1),
-                    )
-                    action_container.content = app_icon(PIcons.PLAY, size=16, color=ACCENT, fill=True)
-                    safe_update(action_container)
-                    self._update_header_play_count()
-                    safe_update(self._play_all_btn)
-                    safe_update(self._shuffle_btn)
-                else:
-                    notify(self._page_ref, t("playlist_detail.notify.download_failed_single", name=track.name), kind="error")
-                    action_container.content = app_icon(PIcons.DOWNLOAD_SIMPLE, size=16, color=TEXT_MUTED)
-                    try:
-                        action_container.update()
-                    except Exception:
-                        pass
-            finally:
-                self._downloading_track_ids.discard(tid)
-
-        try:
-            self._page_ref.run_task(_do_download)
-        except Exception:
-            if spawn_task(_do_download()) is None:
-                self._downloading_track_ids.discard(tid)
+    _on_repair_tags = playlist_detail_downloads._on_repair_tags
+    _on_export_audios = playlist_detail_downloads._on_export_audios
+    _download_recovered_track = playlist_detail_downloads._download_recovered_track
+    _open_track_recovery = playlist_detail_downloads._open_track_recovery
+    _download_single_track = playlist_detail_downloads._download_single_track
 
     def _record_recent(self) -> None:
         try:
@@ -1638,20 +1203,7 @@ class PlaylistDetailView(ft.Container):
 
     # ── Selección múltiple y acciones por lote ─────────────────────────
 
-    def _reset_selection_state(self) -> None:
-        self._selection_mode = False
-        self._selected_ids.clear()
-        self._row_checkboxes.clear()
-        self._row_containers.clear()
-        self._action_containers.clear()
-        self._downloading_track_ids.clear()
-        if hasattr(self, "_batch_bar"):
-            self._batch_bar.visible = False
-        if hasattr(self, "_select_all_chk"):
-            self._select_all_chk.value = False
-        if hasattr(self, "_select_mode_btn"):
-            self._select_mode_btn.disabled = True
-        self._sync_selection_ui(notify_ui=False)
+    _reset_selection_state = playlist_detail_selection._reset_selection_state
 
     def selected_tracks(self) -> list[Track]:
         """Devuelve las pistas seleccionadas preservando su orden en la lista."""
@@ -1661,301 +1213,26 @@ class PlaylistDetailView(ft.Container):
     def _apply_row_visual_state(row: ft.Container, *, selected: bool, hovering: bool = False) -> None:
         apply_row_visual_state(row, selected=selected, hovering=hovering)
 
-    def set_selection_mode(self, enabled: bool) -> None:
-        """Activa o desactiva el modo de selección múltiple."""
-        target = bool(enabled) and bool(self._tracks)
-        self._selection_mode = target
-        if not target:
-            self._selected_ids.clear()
-        for tid, chk in self._row_checkboxes.items():
-            is_sel = tid in self._selected_ids if target else False
-            chk.visible = target
-            chk.value = is_sel
-            row = self._row_containers.get(tid)
-            if row is not None:
-                self._apply_row_visual_state(row, selected=is_sel)
-                safe_update(row)
-        self._batch_bar.visible = target
-        self._header_chk_spacer.visible = target
-        if hasattr(self, "_select_mode_btn"):
-            set_icon_button_state(
-                self._select_mode_btn,
-                color=ACCENT if target else TEXT_MUTED,
-                fill=target,
-            )
-            self._select_mode_btn.bgcolor = ACCENT_HALO if target else BG_PANEL
-            self._select_mode_btn.border = ft.Border.all(1, ACCENT if target else BORDER_MUTED)
-            safe_update(self._select_mode_btn)
-        self._sync_selection_ui(notify_ui=False)
-        for ctrl in (self._batch_bar, self._header_chk_spacer, self._list_view):
-            try:
-                ctrl.update()
-            except Exception:
-                pass
-        safe_update(self)
+    set_selection_mode = playlist_detail_selection.set_selection_mode
 
     def _toggle_selection_mode(self) -> None:
         self.set_selection_mode(not self._selection_mode)
 
-    def toggle_track_selection(self, track: Track) -> None:
-        """Alterna la selección de una pista individual."""
-        tid = id(track)
-        if tid in self._selected_ids:
-            self._selected_ids.remove(tid)
-        else:
-            self._selected_ids.add(tid)
-        is_sel = tid in self._selected_ids
-        chk = self._row_checkboxes.get(tid)
-        if chk is not None:
-            chk.value = is_sel
-        row = self._row_containers.get(tid)
-        if row is not None:
-            self._apply_row_visual_state(row, selected=is_sel)
-            try:
-                row.update()
-            except Exception:
-                pass
-        self._sync_selection_ui(notify_ui=False)
-        try:
-            self._batch_bar.update()
-        except Exception:
-            pass
-
-    def _start_selection_with(self, track: Track) -> None:
-        if not self._selection_mode:
-            self.set_selection_mode(True)
-        if id(track) not in self._selected_ids:
-            self.toggle_track_selection(track)
+    toggle_track_selection = playlist_detail_selection.toggle_track_selection
+    _start_selection_with = playlist_detail_selection._start_selection_with
 
     def _visible_tracks(self) -> list[Track]:
         return filter_tracks(self._tracks, self._search_query)
 
-    def _on_search_change(self, e) -> None:
-        self._search_query = str(getattr(e.control, "value", "") or "")
-        if not self._loading:
-            if len(self._tracks) > 40:
-                from ui.components.widgets import debounce
-
-                debounce(
-                    f"pl_detail_search_{id(self)}",
-                    lambda: self._render_visible_tracks(update_ui=True) if not self._loading else None,
-                    0.18,
-                )
-            else:
-                self._render_visible_tracks(update_ui=True)
-
-    def _clear_search(self) -> None:
-        self._search_query = ""
-        self._search_field.value = ""
-        if not self._loading:
-            self._render_visible_tracks(update_ui=True)
-        else:
-            safe_update(self._search_field)
-
-    def _render_visible_tracks(self, *, gen: int | None = None, update_ui: bool = True) -> None:
-        self._cancel_batch_task()
-        if hasattr(self, "_reset_compact_header"):
-            self._reset_compact_header()
-        self._row_checkboxes.clear()
-        self._row_containers.clear()
-        self._action_containers.clear()
-        load_gen = self._load_gen if gen is None else gen
-        visible = self._visible_tracks()
-        has_query = bool(self._search_query.strip())
-        self._search_count.value = (
-            t("playlist_detail.search.count", visible=len(visible), total=len(self._tracks))
-            if has_query and self._tracks
-            else ""
-        )
-        if self._tracks and not visible and has_query:
-            self._filter_empty_box.visible = True
-            self._list_view.visible = True
-            self._list_view.controls = [self._detail_header, self._filter_empty_box]
-        else:
-            self._filter_empty_box.visible = False
-            self._list_view.visible = True
-            has_file_snapshot = dict(self._has_file_by_id)
-            initial_tracks = visible[:_INITIAL_ROW_BATCH]
-            remaining_tracks = visible[_INITIAL_ROW_BATCH:]
-            self._list_view.controls = [
-                self._detail_header,
-                self._tracks_header,
-                *[
-                    self._build_track_row(tr, i, has_file=has_file_snapshot.get(id(tr), False))
-                    for i, tr in enumerate(initial_tracks, 1)
-                ],
-            ]
-            if remaining_tracks and load_gen == self._load_gen and not self._unmounted:
-                try:
-                    asyncio.get_running_loop()
-                    self._batch_task = asyncio.create_task(
-                        self._append_remaining_rows(
-                            remaining_tracks,
-                            start_index=_INITIAL_ROW_BATCH + 1,
-                            gen=load_gen,
-                            has_file_map=has_file_snapshot,
-                        )
-                    )
-                except RuntimeError:
-                    self._list_view.controls.extend(
-                        self._build_track_row(tr, i, has_file=has_file_snapshot.get(id(tr), False))
-                        for i, tr in enumerate(remaining_tracks, _INITIAL_ROW_BATCH + 1)
-                    )
-        self._sync_selection_ui(notify_ui=False)
-        if update_ui:
-            safe_update(self)
-
-    def select_all(self, selected: bool = True) -> None:
-        """Selecciona o deselecciona las pistas visibles (o todas si no hay filtro)."""
-        if selected:
-            self._selected_ids.update(id(t) for t in self._visible_tracks())
-        else:
-            visible_ids = {id(t) for t in self._visible_tracks()}
-            self._selected_ids.difference_update(visible_ids)
-        for tid, chk in self._row_checkboxes.items():
-            is_sel = tid in self._selected_ids
-            chk.value = is_sel
-            row = self._row_containers.get(tid)
-            if row is not None:
-                self._apply_row_visual_state(row, selected=is_sel)
-        self._sync_selection_ui(notify_ui=False)
-        for ctrl in (self._batch_bar, self._list_view):
-            try:
-                ctrl.update()
-            except Exception:
-                pass
-
-    def _on_select_all_change(self, _e=None) -> None:
-        visible = self._visible_tracks()
-        if not visible:
-            self._sync_selection_ui(notify_ui=True)
-            return
-        vis_selected = sum(1 for tr in visible if id(tr) in self._selected_ids)
-        all_visible_selected = vis_selected == len(visible)
-        self.select_all(not all_visible_selected)
-
-    def _sync_selection_ui(self, *, notify_ui: bool = False) -> None:
-        if not hasattr(self, "_selected_count_label"):
-            return
-        selected = self.selected_tracks()
-        count = len(selected)
-        visible = self._visible_tracks()
-        vis_total = len(visible)
-        vis_selected = sum(1 for tr in visible if id(tr) in self._selected_ids)
-        hidden_selected = max(0, count - vis_selected)
-
-        label = tn(
-            "playlist_detail.batch.selected_one",
-            "playlist_detail.batch.selected_other",
-            count,
-        )
-        if hidden_selected > 0:
-            label = f"{label} {tn('playlist_detail.batch.hidden_one', 'playlist_detail.batch.hidden_other', hidden_selected)}"
-        self._selected_count_label.value = label
-
-        self._select_all_chk.disabled = vis_total == 0
-        if vis_total == 0 or vis_selected == 0:
-            self._select_all_chk.value = False
-        elif vis_selected == vis_total:
-            self._select_all_chk.value = True
-        else:
-            self._select_all_chk.value = None
-        has_playable = any(
-            self._has_file_by_id.get(id(t), False)
-            or bool(t.source_path and os.path.isfile(t.source_path))
-            for t in selected
-        )
-        self._batch_play_btn.disabled = not has_playable
-        self._batch_queue_btn.disabled = not has_playable
-        self._batch_download_btn.disabled = count == 0 or self.app_state is None
-        if notify_ui:
-            try:
-                self.update()
-            except Exception:
-                pass
-
-    def _on_batch_play(self, _e=None) -> None:
-        selected = self.selected_tracks()
-        pb = self.player_bar
-        is_pure_local = self._is_local and not self._is_manifest
-        has_remote = any(
-            not self._has_disk_file(t) and is_streamable_track(t)
-            for t in selected
-        )
-        if not is_pure_local and has_remote and self._stream_enabled() and pb is not None and hasattr(pb, "play_tracks"):
-            playable = [t for t in selected if self._has_disk_file(t) or is_streamable_track(t)]
-            if playable:
-                n = pb.play_tracks(playable, start_index=0, include_remote=True)
-                if n:
-                    notify(self._page_ref, tn("playlist_detail.notify.playing_selected_one", "playlist_detail.notify.playing_selected_other", n))
-                return
-        items = [
-            (t.source_path, t)
-            for t in selected
-            if t.source_path and os.path.isfile(t.source_path)
-        ]
-        if not items:
-            notify(self._page_ref, t("playlist_detail.notify.selected_not_on_disk"), kind="error")
-            return
-        if pb is not None and hasattr(pb, "play_files"):
-            pb.play_files(items, start_index=0)
-            notify(self._page_ref, tn("playlist_detail.notify.playing_selected_one", "playlist_detail.notify.playing_selected_other", len(items)))
-        elif pb is not None and hasattr(pb, "play_file"):
-            pb.play_file(items[0][0], track=items[0][1])
-
-    def _on_batch_enqueue(self, _e=None) -> None:
-        items = [
-            (t.source_path, t)
-            for t in self.selected_tracks()
-            if t.source_path and os.path.isfile(t.source_path)
-        ]
-        if not items:
-            notify(self._page_ref, t("playlist_detail.notify.selected_not_on_disk"), kind="error")
-            return
-        pb = self.player_bar
-        if pb is None or not hasattr(pb, "enqueue_file"):
-            return
-        added = 0
-        for path, tr in items:
-            if pb.enqueue_file(path, track=tr, play_now=False):
-                added += 1
-        if added:
-            notify(self._page_ref, tn("playlist_detail.notify.enqueued_count_one", "playlist_detail.notify.enqueued_count_other", added))
-
-    def _on_batch_download(self, _e=None) -> None:
-        st = self.app_state
-        selected = self.selected_tracks()
-        if st is None or not selected:
-            return
-        was_running = getattr(st, "download_state", None) == TransferState.RUNNING
-        pl_name, pl_plat = self._playlist_download_identity()
-        self._mark_tracks_downloading(selected)
-        try:
-            task = st.download_tracks(
-                selected,
-                destination_dir=settings_store.get_download_dir(),
-                playlist_name=pl_name,
-                platform=pl_plat,
-            )
-        except Exception as exc:  # noqa: BLE001
-            for tr in selected:
-                self._downloading_track_ids.discard(id(tr))
-            notify(self._page_ref, t("playlist_detail.notify.download_start_error", error=exc), kind="error")
-            return
-        if task is not None:
-            self._watch_download_task(task, list(selected))
-        cb = self._on_open_downloads
-        msg = (
-            tn("playlist_detail.notify.queued_selected_one", "playlist_detail.notify.queued_selected_other", len(selected))
-            if was_running
-            else tn("playlist_detail.notify.downloading_selected_one", "playlist_detail.notify.downloading_selected_other", len(selected))
-        )
-        notify(
-            self._page_ref,
-            msg,
-            action=t("playlist_detail.notify.action_view") if cb else None,
-            on_action=(lambda _e: cb()) if cb else None,
-        )
+    _on_search_change = playlist_detail_selection._on_search_change
+    _clear_search = playlist_detail_selection._clear_search
+    _render_visible_tracks = playlist_detail_selection._render_visible_tracks
+    select_all = playlist_detail_selection.select_all
+    _on_select_all_change = playlist_detail_selection._on_select_all_change
+    _sync_selection_ui = playlist_detail_selection._sync_selection_ui
+    _on_batch_play = playlist_detail_selection._on_batch_play
+    _on_batch_enqueue = playlist_detail_selection._on_batch_enqueue
+    _on_batch_download = playlist_detail_selection._on_batch_download
 
     # ── Acciones contextuales por pista ────────────────────────────────
 

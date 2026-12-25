@@ -60,7 +60,7 @@ class TestPlayerPerfGuards(unittest.TestCase):
 
     def test_dedupes_text_and_subpixel_fill_updates(self) -> None:
         bar = _make_stub_bar()
-        with patch("ui.player.player_bar.settings_store.get_reduce_motion", return_value=False):
+        with patch("services.settings_store.get_reduce_motion", return_value=False):
             # 4 ticks dentro del mismo segundo (1100..1700 ms): ni pos ni restante cambian de mm:ss
             bar._update_progress_visual(1100)
             bar._update_progress_visual(1300)
@@ -80,7 +80,7 @@ class TestPlayerPerfGuards(unittest.TestCase):
         bar = _make_stub_bar()
         bar._viz_left.visible = True
         with (
-            patch("ui.player.player_bar.settings_store.get_reduce_motion", return_value=False),
+            patch("services.settings_store.get_reduce_motion", return_value=False),
             patch("ui.mobile.is_android", return_value=False),
             patch("ui.mobile.is_compact", return_value=False),
         ):
@@ -96,7 +96,7 @@ class TestPlayerPerfGuards(unittest.TestCase):
     def test_adaptive_ticker_fast_only_when_needed(self) -> None:
         bar = _make_stub_bar()
         with (
-            patch("ui.player.player_bar.settings_store.get_fade_seconds", return_value=0),
+            patch("services.settings_store.get_fade_seconds", return_value=0),
             patch("ui.mobile.is_android", return_value=False),
             patch("ui.mobile.is_compact", return_value=False),
         ):
@@ -139,7 +139,7 @@ class TestPlayerPerfGuards(unittest.TestCase):
 
     def test_title_marquee_respects_focus_scene_and_track(self) -> None:
         bar = _make_stub_bar()
-        with patch("ui.player.player_bar.settings_store.get_reduce_motion", return_value=False):
+        with patch("services.settings_store.get_reduce_motion", return_value=False):
             # Sin pista cargada no corre
             self.assertFalse(bar._title_marquee_can_run())
             bar.queue.current = SimpleNamespace(title="Track")
@@ -171,8 +171,8 @@ class TestPlayerPerfGuards(unittest.TestCase):
 
         bar.subscribe_position(_FakeLyrics().on_pos)
         with (
-            patch("ui.player.player_bar.settings_store.get_fade_seconds", return_value=0),
-            patch("ui.player.player_bar.settings_store.get_reduce_motion", return_value=False),
+            patch("services.settings_store.get_fade_seconds", return_value=0),
+            patch("services.settings_store.get_reduce_motion", return_value=False),
             patch("ui.mobile.is_android", return_value=False),
             patch("ui.mobile.is_compact", return_value=False),
         ):

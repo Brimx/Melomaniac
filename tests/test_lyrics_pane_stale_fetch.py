@@ -2,7 +2,7 @@ import types
 import unittest
 from unittest import mock
 
-from ui.player import player_queue as pq
+from ui.player import lyrics_pane as pq
 
 
 class StaleFetchRegression(unittest.TestCase):

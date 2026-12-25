@@ -572,7 +572,7 @@ class TestPlaylistDetailViewFeatures(unittest.TestCase):
                     }
 
                 with patch(
-                    "ui.views.playlist_detail_view.search_youtube_alternatives",
+                    "ui.views.playlist_detail_downloads.search_youtube_alternatives",
                     side_effect=_fake_search,
                 ):
                     panel = await view._open_track_recovery(tracks[0])
@@ -857,6 +857,8 @@ class TestContextMenus(unittest.TestCase):
             root / "ui/components/skeletons.py",
             root / "ui/components/playlist_card.py",
             root / "ui/views/playlist_detail_view.py",
+            root / "ui/views/playlist_detail_downloads.py",
+            root / "ui/views/playlist_detail_selection.py",
             root / "ui/views/playlist_detail_rows.py",
         ]
         hex_pat = re.compile(r"""["']#[0-9A-Fa-f]{6,8}["']""")
