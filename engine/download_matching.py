@@ -7,8 +7,9 @@ import unicodedata
 from typing import Any
 
 from core.config import ARTIST_EXACT_MIN
+from engine.classical import classical_match
 from engine.match import _fuzzy_scores_triple
-from engine.normalizer import core_title as _core_title
+from engine.normalizer import core_title as _core_title, guests_conflict
 
 # Margen de duración aceptable frente a la pista original. Un video con
 # diferencia mayor suele ser otra versión (live, remix, extended).
@@ -18,6 +19,8 @@ MAX_VIDEO_DURATION_S: int = 20 * 60
 
 
 _TITLE_MATCH_MIN = 92
+# Títulos parecidos pero no iguales: solo pasan si duran casi lo mismo.
+_TYPO_DURATION_MARGIN_S = 5
 
 
 def _fold_match_text(text: str) -> str:
@@ -45,6 +48,20 @@ def _accept_result(
     original_artist = str(getattr(track, "artist", "") or "").strip()
     if not original_title or not title:
         return False
+    original_s = int(getattr(track, "duration_ms", 0) or 0) // 1000
+    gap_s = abs(original_s - duration_s) if original_s and duration_s else None
+    if artists is not None:
+        found_artist = ", ".join(artists)
+        verdict = classical_match(
+            original_title, original_artist, title, found_artist, gap_s, original_s,
+        )
+        if verdict is not None:
+            return verdict
+        if guests_conflict(original_title, original_artist, title, found_artist):
+            return False
+    credits = [original_artist, *(artists or [])]
+    original_title = _strip_composer(original_title, credits)
+    title = _strip_composer(title, credits)
     raw_title = title
     fold = _fold_match_text
     prefix, sep, song = title.partition(" - ")
@@ -59,23 +76,33 @@ def _accept_result(
     _, title_score, _ = _fuzzy_scores_triple(
         _core_title(fold(original_title)), "", _core_title(fold(title)), ""
     )
-    if title_score < _TITLE_MATCH_MIN or _recording_qualifiers(fold(raw_title)) != _recording_qualifiers(fold(original_title)):
+    ours, theirs = _core_title(fold(original_title)), _core_title(fold(title))
+    # Iguales salvo puntuación («H.I.M.»/«H.I.M»), con el título entero o ya recortado.
+    same_title = bool(_letters(ours)) and _letters(ours) in (
+        _letters(theirs), _letters(_core_title(fold(raw_title))),
+    )
+    if _recording_qualifiers(fold(raw_title)) != _recording_qualifiers(fold(original_title)):
         return False
+    if not same_title:
+        if title_score < _TITLE_MATCH_MIN:
+            return False
+        # Parecido no es igual: «Song For The Dead»/«…Deaf» o «No. 5»/«No. 6». Una
+        # errata conserva los números y dura casi lo mismo.
+        if re.findall(r"\d+", ours) != re.findall(r"\d+", theirs):
+            return False
+        if gap_s is not None and gap_s > _TYPO_DURATION_MARGIN_S:
+            return False
     # None: el candidato ya fue validado y el extractor no declara artista.
     if artists is not None and original_artist and not any(
         _same_artist(original_artist, artist) for artist in [*artists, ", ".join(artists)]
-    ):
+    ) and not (same_title and gap_s is not None and _compatible_credit(original_artist, artists, gap_s)):
         return False
 
-    original_s = 0
-    duration_ms = int(getattr(track, "duration_ms", 0) or 0)
-    if duration_ms:
-        original_s = duration_ms // 1000
-    if original_s and duration_s:
+    if gap_s is not None:
         margin_s = DURATION_MARGIN_S
         if is_ytmusic_song and title_score >= 98 and duration_s >= 180:
             margin_s = max(DURATION_MARGIN_S, int(original_s * 0.20))
-        if abs(original_s - duration_s) > margin_s:
+        if gap_s > margin_s:
             return False
     return True
 
@@ -108,6 +135,9 @@ _NEUTRAL_RECORDING_QUALIFIERS = frozenset({
     "single version",
     "official video",
     "official music video",
+    "stereo version",
+    "mono version",
+    "vocal version",
 })
 
 
@@ -158,6 +188,45 @@ def _same_artist(original: str, candidate: str) -> bool:
     return False
 
 
+def _letters(text: str) -> str:
+    """Letras y números sin espacios ni puntuación, en cualquier escritura."""
+    return "".join(c for c in text if c.isalnum())
+
+
+def _strip_composer(title: str, credits: list[str]) -> str:
+    """Quita «Debussy: » del principio cuando ya figura entre los artistas.
+
+    Algunos catálogos repiten además la obra: «Suite, L. 75 : Debussy: Suite, L. 75: III…».
+    """
+    work, sep, rest = title.partition(" : ")
+    if sep and _letters(_fold_match_text(work)) in _letters(_fold_match_text(rest)):
+        title = rest
+    prefix, sep, rest = title.partition(": ")
+    words = _artist_words(prefix)
+    if sep and rest and words and any(set(words) <= set(_artist_words(c)) for c in credits):
+        return rest
+    return title
+
+
+def _is_latin(text: str) -> bool:
+    letters = [c for c in text if c.isalpha()]
+    return bool(letters) and all("LATIN" in unicodedata.name(c, "") for c in letters)
+
+
+def _compatible_credit(original: str, artists: list[str], gap_s: int) -> bool:
+    """Créditos que no coinciden pero no se contradicen. Exige mismo título y duración."""
+    names = [a for a in artists if a.strip()]
+    if not names:
+        return False
+    # «藤井 風» y «Fujii Kaze» no se pueden comparar letra a letra.
+    if gap_s <= 1 and _is_latin(original) != _is_latin(", ".join(names)):
+        return True
+    # El catálogo acredita solo a un colaborador o al intérprete, no al compositor.
+    ours = {_letters(p) for p in _artist_parts(_fold_match_text(original))}
+    theirs = {_letters(p) for n in names for p in _artist_parts(_fold_match_text(n))}
+    return gap_s <= 2 and bool(theirs) and theirs <= ours
+
+
 # Marcadores de video en directo o de duración anómala. Un live no tiene
 # duración fija y descargar sus horas de metraje es peor que no descargar.
 _LIVE_MARKERS = ("is_live", "isLive", "live_status")
@@ -201,12 +270,19 @@ _RECORDING_MARKER_RE = re.compile(
     r"slowed|sped\s*(?:up|x)?|spedup|speed\s*up|speedup|reverb(?:ed)?|nightcore|daycore|"
     r"bass\s*boost(?:ed)?|(?:8d|16d|3d)\s*audio|pitched|lo[\-\s]?fi|"
     r"version|versión|edit|edition|part|parte|instrumental|a\s*cappella|acapella|"
-    r"acoustic|acústic[oa]|unplugged|demo|piano|music\s*box|8[\-\s]?bit|lullaby|"
+    r"acoustic|ac[uú]stic[oa]|unplugged|demo|sessions?|sesion(?:es)?|colors\s+show|piano|music\s*box|8[\-\s]?bit|lullaby|"
     r"reaction|tutorial|teaser|snippet|1\s*hour|10\s*hours?|full\s*album)\b",
     re.IGNORECASE,
     # `_recording_qualifiers` pliega acentos antes de buscar, pero se conserva
     # `acústic[oa]` por si se invoca con texto sin plegar desde otro lugar.
 )
+
+
+_MARKER_ALIASES = {
+    "acustica": "acoustic", "acustico": "acoustic",
+    "en vivo": "live", "directo": "live",
+    "sessions": "session", "sesion": "session", "sesiones": "session",
+}
 
 
 def _recording_qualifiers(title: str) -> set[str]:
@@ -226,9 +302,7 @@ def _recording_qualifiers(title: str) -> set[str]:
             continue
         for match in _RECORDING_MARKER_RE.finditer(norm):
             token = match.group(0).casefold()
-            if token in ("acustica", "acustico"):
-                token = "acoustic"
-            qualifiers.add(token)
+            qualifiers.add(_MARKER_ALIASES.get(token, token))
     return qualifiers
 
 

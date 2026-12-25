@@ -52,7 +52,9 @@ from engine.normalizer import (
     clean_metadata, core_title,
     FUZZY_IDEAL, FUZZY_REVISION_THRESHOLD,
     FUZZY_TITLE_IDEAL_WHEN_ARTIST_EXACT, ARTIST_EXACT_MIN, ARTIST_PERFECT,
+    _is_weak_qualifier, guests_conflict, transliterate_cyrillic,
 )
+from engine.classical import classical_match
 
 # Filtro letal con límites de palabra: como subcadena, «cover» también
 # rechazaba títulos legítimos como «Covert».
@@ -70,7 +72,7 @@ _UNREQUESTED_VARIANT_RE = re.compile(
     r"|chopped\s*(?:&|and)\s*screwed|lo[\-\s]?fi\s*(?:version|remix|mix)?"
     r"|mashup|bootleg|flip|fan\s*made|tiktok\s*(?:version|remix|edit)?"
     r"|remix|instrumental|a\s*cappella|acapella|vocals?\s*only|backing\s*track"
-    r"|live|en\s+vivo|directo|unplugged|acoustic|ac[uú]stic[oa]|demo"
+    r"|live|en\s+vivo|directo|unplugged|acoustic|ac[uú]stic[oa]|demo|sessions?"
     r"|piano\s*(?:version|cover)?|music\s*box|8[\-\s]?bit|chiptune|lullaby|ringtone|fingerstyle|orchestral"
     r"|reaction|review|tutorial|how\s+to\s+play|chords|tabs|lesson"
     r"|teaser|trailer|snippet|1\s*hour|10\s*hours?|full\s*album|podcast|interview"
@@ -97,6 +99,8 @@ def _canonical_variant_token(raw: str) -> str:
         return "acapella"
     if tok in ("bass boost",):
         return "bass boosted"
+    if tok == "sessions":
+        return "session"
     if tok.startswith("slowed"):
         return "slowed"
     return tok
@@ -225,6 +229,176 @@ def _fuzzy_flags_elastic(comb: int, tit: int, art: int) -> tuple[bool, bool]:
     return needs_review, low_conf
 
 
+def _variants(title: str) -> set[str]:
+    return {_canonical_variant_token(m.group(0)) for m in _UNREQUESTED_VARIANT_RE.finditer(str(title or ""))}
+
+
+def _classical(title, artist, found_title, found_artist, duration_s, found_s) -> bool | None:
+    gap = abs(duration_s - found_s) if duration_s and found_s else None
+    return classical_match(title, artist, found_title, found_artist, gap, duration_s or 0.0)
+
+
+# ── Identidad de la grabación ───────────────────────────────────────────
+# Los scores fuzzy aceptaban otra canción del mismo artista (o un tributo con
+# nombre casi igual). Sin revisión solo pasa el mismo núcleo de título, un
+# artista en común y una duración cercana.
+_DURATION_REVIEW_S = 12
+_ARTIST_SPLIT_RE = re.compile(
+    r"\s*(?:[,&;+()\[\]]|\bfeat(?:uring|\.)?\s|\bft\.?\s|\band\b|\bwith\b|\sx\s)\s*", re.I,
+)
+_ARTIST_SAME_RATIO = 92  # erratas sí; «Eminescence» o «Jose Joel» no
+_DASH_RE = re.compile(r"\s+[-–—]\s+")
+# Sufijos tras guion que core_title conserva y no cambian la grabación.
+_EDITION_SEGMENT_RE = re.compile(
+    r"^(?:from\b.*|bonus\s+track|edited\s+version|(?:original\s+)?(?:\d{4}\s+)?version|"
+    r".*\bremasters?(?:\s+\d{4})?|"
+    r"(?:\d{4}\s+)?(?:digital(?:ly)?\s+)?(?:remaster(?:ed)?|stereo|mono|mix)"
+    r"(?:\s+(?:version|mix|\d{4}))?)$",
+    re.I,
+)
+_LATIN_RE = re.compile(r"[a-z]", re.I)
+
+
+def _loose(text: str) -> str:
+    """Solo letras y números, sin acentos, mayúsculas ni alfabeto cirílico."""
+    norm = unicodedata.normalize("NFKD", transliterate_cyrillic(text).casefold())
+    return "".join(c for c in norm.replace("&", "and") if c.isalnum())
+
+
+def _artist_parts(artist: str) -> list[str]:
+    text = re.sub(r"\s+-\s+topic\b|vevo\b", "", str(artist or ""), flags=re.I)
+    return [text, *_ARTIST_SPLIT_RE.split(text)]
+
+
+def _artist_names(artist: str) -> set[str]:
+    names = {_loose(part) for part in _artist_parts(artist)}
+    names |= {name[3:] for name in names if name.startswith("the") and len(name) > 5}
+    names.discard("")
+    return names
+
+
+def _same_artist(orig_artist: str, found_artist: str) -> bool:
+    if _LETHAL_RE.search(str(found_artist).casefold()) and not _LETHAL_RE.search(
+        str(orig_artist).casefold()
+    ):
+        return False
+    wanted = _artist_names(orig_artist)
+    if not wanted:
+        return True
+    found = _artist_names(found_artist)
+    if wanted & found:
+        return True
+    # «Juan Luis Guerra» / «Juan Luis Guerra 4.40»: mismo inicio de dos o más palabras.
+    words = [[[_loose(w) for w in re.sub(r"(?i)^\s*the\s+", "", p).split()] for p in _artist_parts(a)]
+             for a in (orig_artist, found_artist)]
+    if any(
+        min(len(a), len(b)) >= 2 and all(x == y for x, y in zip(a, b))
+        for a in words[0] for b in words[1]
+    ):
+        return True
+    return any(
+        SequenceMatcher(None, a, b).ratio() * 100 >= _ARTIST_SAME_RATIO
+        for a in wanted for b in found
+    )
+
+
+def _title_forms(title: str, artists: set[str]) -> set[str]:
+    """Núcleos equivalentes de un título: sin créditos, edición ni prefijos."""
+    raw = unicodedata.normalize("NFKC", str(title or ""))
+    head, colon, tail = raw.partition(":")
+    # «Debussy: …» — prefijo con el apellido de un artista acreditado.
+    if colon and tail.strip() and not re.search(r"[(\[]", head) and any(
+        len(word) >= 4 and any(_loose(word) in name for name in artists)
+        for word in head.split()
+    ):
+        raw = tail
+    first, *rest = _DASH_RE.split(raw)
+    parts = [first] + [
+        p for p in rest
+        if not all(_EDITION_SEGMENT_RE.match(q.strip()) or _is_weak_qualifier(q) for q in p.split("/"))
+    ]
+    # «Artista - Título»
+    if len(parts) > 1 and not re.search(r"[(\[]", parts[0]) and any(
+        len(n) >= 4 and n in _loose(parts[0]) for n in artists
+    ):
+        parts = parts[1:]
+    texts = [" - ".join(parts)]
+    # «original - Romanizado»: un lado sin letras latinas y el otro con ellas.
+    if len(parts) == 2 and bool(_LATIN_RE.search(parts[0])) != bool(_LATIN_RE.search(parts[1])):
+        texts += parts
+    texts = [re.sub(r"(?i)(?<=in)(?:g\b|['’])", "", t) for t in texts]  # Rockin' = Rocking
+    forms = {_loose(core_title(t)) for t in texts}
+    forms |= {_loose(core_title(clean_metadata(t, "")[0])) for t in texts}
+    forms.discard("")
+    return forms
+
+
+def same_recording(
+    orig_title: str,
+    orig_artist: str,
+    found_title: str,
+    found_artist: str,
+    orig_duration_s: float | None = None,
+    found_duration_s: float | None = None,
+) -> bool:
+    """¿El candidato puede aceptarse sin que el usuario lo revise?"""
+    verdict = _classical(
+        orig_title, orig_artist, found_title, found_artist, orig_duration_s, found_duration_s,
+    )
+    if verdict is not None:
+        return verdict
+    if guests_conflict(orig_title, orig_artist, found_title, found_artist):
+        return False
+    if _variants(orig_title) != _variants(found_title):
+        return False
+    if (
+        orig_duration_s and found_duration_s
+        and abs(orig_duration_s - found_duration_s) > _DURATION_REVIEW_S
+    ):
+        return False
+    if not _same_artist(orig_artist, found_artist):
+        return False
+    artists = _artist_names(orig_artist) | _artist_names(found_artist)
+    return bool(_title_forms(orig_title, artists) & _title_forms(found_title, artists))
+
+
+def demote_if_different(
+    result: "SearchResult",
+    orig_title: str,
+    orig_artist: str,
+    found_title: str,
+    found_artist: str,
+    orig_duration_s: float | None = None,
+    found_duration_s: float | None = None,
+) -> "SearchResult":
+    """Manda a revisión un resultado aceptable que no es la misma grabación.
+
+    Marca ``demoted`` para que Apple no gaste variantes extra de búsqueda. En clásica
+    también acepta la misma grabación aunque el título esté escrito de otra forma.
+    """
+    result.found = (found_title, found_artist, found_duration_s)
+    if result.track_id and _classical(
+        orig_title, orig_artist, found_title, found_artist, orig_duration_s, found_duration_s,
+    ):
+        result.needs_review = result.low_confidence = False
+        return result
+    same = same_recording(
+        orig_title, orig_artist, found_title, found_artist, orig_duration_s, found_duration_s,
+    )
+    if (
+        result.track_id and same and str(orig_artist or "").strip()
+        and orig_duration_s and found_duration_s and abs(orig_duration_s - found_duration_s) <= 2
+    ):
+        # «JID» y «JID, 21 Savage, Baby Tate»: la lista de invitados hundía el score de artista.
+        result.needs_review = False
+        return result
+    if result.track_id and not result.needs_review and not same:
+        result.needs_review = True
+        result.low_confidence = False
+        result.demoted = True
+    return result
+
+
 def pack_search_result(
     track_id: str | None,
     found_title: str,
@@ -232,6 +406,9 @@ def pack_search_result(
     orig_title: str,
     orig_artist: str,
     isrc: str | None = None,
+    *,
+    orig_duration_s: float | None = None,
+    found_duration_s: float | None = None,
 ) -> "SearchResult":
     """
     Helper DRY para los 3 hunters (regla 3).
@@ -249,18 +426,14 @@ def pack_search_result(
     # Simetría bidireccional de variantes: si el origen pide una variante (p. ej.
     # Reverb, Demo, Live, Acoustic) y el destino no la tiene —o viceversa—, marcar
     # revisión manual para que el reporte muestre la incertidumbre.
-    orig_v = {
-        _canonical_variant_token(m.group(0))
-        for m in _UNREQUESTED_VARIANT_RE.finditer(str(orig_title or ""))
-    }
-    found_v = {
-        _canonical_variant_token(m.group(0))
-        for m in _UNREQUESTED_VARIANT_RE.finditer(str(found_title or ""))
-    }
-    if orig_v != found_v:
+    if _variants(orig_title) != _variants(found_title):
         needs = True
         low = False
-    return _SR(track_id, needs, low_confidence=low, isrc=isrc)
+    return demote_if_different(
+        _SR(track_id, needs, low_confidence=low, isrc=isrc),
+        orig_title, orig_artist, found_title, found_artist,
+        orig_duration_s, found_duration_s,
+    )
 
 
 def score_spotify_match(
@@ -430,11 +603,28 @@ def _yt_select_best(
     for result in results:
         if not isinstance(result, dict) or not result.get('videoId'):
             continue
-        if validar_match(name, artist, result, local_duration_s):
+        if validar_match(name, artist, result, local_duration_s) or _classical(
+            name, artist, result.get('title', ''),
+            ", ".join(a.get('name') or '' for a in result.get('artists') or [] if isinstance(a, dict)),
+            local_duration_s,
+            result.get('duration_seconds') or duration_to_seconds(result.get('duration', '')),
+        ):
             candidates.append(result)
 
     if not candidates:
         return None
+
+    # Antes que el orden de YouTube, los que no necesitarían revisión.
+    accepted = [
+        c for c in candidates
+        if same_recording(
+            name, artist, c.get('title', ''),
+            ", ".join(a.get('name') or '' for a in c.get('artists') or [] if isinstance(a, dict)),
+            local_duration_s,
+            c.get('duration_seconds') or duration_to_seconds(c.get('duration', '')),
+        )
+    ]
+    candidates = accepted or candidates
 
     songs = [c for c in candidates if c.get('resultType') == 'song']
     pool  = songs if songs else candidates

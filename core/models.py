@@ -16,7 +16,7 @@ Fecha: 2026
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum, auto
 from typing import Iterable, Optional
 
@@ -127,6 +127,10 @@ class SearchResult:
     needs_review: bool = False
     low_confidence: bool = False
     isrc: Optional[str] = None
+    # Interno: pasó a revisión solo por el filtro de identidad (``engine.match``).
+    demoted: bool = field(default=False, compare=False, repr=False)
+    # Interno: (título, artista, segundos) del candidato, para compararlo con la pista original.
+    found: Optional[tuple] = field(default=None, compare=False, repr=False)
 
 
 class LoadState(Enum):

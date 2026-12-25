@@ -9,6 +9,7 @@ import unicodedata
 from collections.abc import Iterable
 
 from core.models import Track
+from engine.classical import classical_match
 from engine.download_matching import _artist_parts, _fold_match_text, _recording_qualifiers
 from engine.normalizer import core_title, normalize_isrc
 
@@ -91,6 +92,10 @@ def _compare(source: Track, other: Track) -> str | None:
     lead, other_lead = "".join(ours[0]), "".join(theirs[0])
     known = bool(source.duration_ms and other.duration_ms)
     gap = abs(source.duration_ms - other.duration_ms) if known else 0
+    # Misma obra con otros intérpretes: el compositor en común no la hace la misma pista.
+    # La duración se juzga abajo, con el margen propio de la sincronización.
+    if classical_match(source.name, source.artist, other.name, other.artist, 0.0) is False:
+        return None
     if lead not in map("".join, theirs) and other_lead not in map("".join, ours):
         # «Juan Luis Guerra» y «Juan Luis Guerra 4.40»: solo con la duración casi exacta.
         short, long = sorted((ours[0], theirs[0]), key=len)

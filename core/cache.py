@@ -57,8 +57,12 @@ class SingleFlight:
 
 
 def make_cache_key(name: str, artist: str, destination: str, *, source: Track | None = None) -> str:
-    """Las entradas antiguas sin identidad de edición quedan fuera de las consultas."""
-    return "v2:" + make_search_flight_key(
+    """Las entradas antiguas sin identidad de edición quedan fuera de las consultas.
+
+    YouTube Music usa v3: su v2 guardaba aciertos de la búsqueda con sesión.
+    """
+    version = "v3:" if destination == "YouTube Music" else "v2:"
+    return version + make_search_flight_key(
         destination, name, artist,
         duration_s=duration_to_seconds(getattr(source, "duration", "") or ""),
         duration_ms=getattr(source, "duration_ms", 0),

@@ -26,7 +26,7 @@ from core.i18n import t
 from core.config import TRANSFER_MAX_CONSECUTIVE_ERRORS, get_transfer_concurrency
 from core.cache import make_cache_key, unwrap_search_result
 from core.jobs import opaque_id, track_snapshot
-from engine.match import FUZZY_IDEAL, FUZZY_REVISION_THRESHOLD, duration_to_seconds
+from engine.match import FUZZY_IDEAL, duration_to_seconds
 from services.authentication import TRANSFER_HISTORY_JSONL, youtube_http_status
 from core.models import SearchResult, Track, TransferState
 from datetime import datetime
@@ -288,7 +288,7 @@ class TransferRunner:
                 track.failure_reason = kind_reason("revision")
                 _append_occurrence(self._state.pending_review_tracks, track)
                 self._state._log(
-                    f"[WARN]  ⚠ Revisión necesaria (fuzzy <{FUZZY_REVISION_THRESHOLD}%{suffix}): {track.name[:42]}"
+                    f"[WARN]  ⚠ Revisión necesaria{suffix}: {track.name[:42]}"
                 )
             elif match.track_id and match.low_confidence:
                 if getattr(track, "platform", "") == "local":

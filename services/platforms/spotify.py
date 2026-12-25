@@ -13,11 +13,13 @@ import time
 import types
 from typing import Callable, Optional
 
+from engine.classical import classical_match
 from engine.match import (
     _fuzzy_flags_elastic,
     _fuzzy_scores_triple,
     _ideal_pass_hunter,
     score_spotify_match,
+    demote_if_different,
 )
 from services.authentication import (
     MissingCredentialsMessage,
@@ -1188,6 +1190,12 @@ class SpotifyClient:
                 found_title, fa, sp_dur_ms, sp_explicit,
             )
             comb, tit, art = _fuzzy_scores_triple(orig_name, orig_artist, found_title, fa)
+            gap = abs(local_duration_ms - sp_dur_ms) / 1000 if local_duration_ms and sp_dur_ms else None
+            if classical_match(
+                orig_name, orig_artist, found_title, fa, gap, local_duration_ms / 1000,
+            ):
+                # Misma grabación clásica con el título escrito de otra forma.
+                sc, comb, tit, art = sc + 1000, 100, 100, 100
             scored.append((d, sc, comb, tit, art))
         if not scored:
             return None, 0, 0, 0
@@ -1195,13 +1203,23 @@ class SpotifyClient:
         best_d, _sc, comb, tit, art = scored[0]
         return best_d, comb, tit, art
 
-    def _sp_build_result(self, d, comb, tit, art) -> SearchResult:
+    def _sp_build_result(self, d, comb, tit, art, orig_name, orig_artist,
+                         local_duration_ms=0) -> SearchResult:
         # Spotify ya trae comb/tit/art de _sp_pick_best_item (scoring con
         # duración/explicit). Fuente única de flags es _fuzzy_flags_elastic.
         needs, low = _fuzzy_flags_elastic(comb, tit, art)
-        return SearchResult(
+        result = SearchResult(
             d.get("id"), needs, low_confidence=low,
             isrc=self._extract_spotify_isrc(d),
+        )
+        found_artist = ", ".join(
+            a["profile"]["name"] for a in (d.get("artists") or {}).get("items", [])
+            if a.get("profile", {}).get("name")
+        )
+        found_ms = (d.get("duration") or {}).get("totalMilliseconds", 0) or 0
+        return demote_if_different(
+            result, orig_name, orig_artist, d.get("name", ""), found_artist,
+            local_duration_ms / 1000, found_ms / 1000,
         )
 
     async def _sp_hunter_async(self, ct, ca, orig_name, orig_artist,
@@ -1258,13 +1276,15 @@ class SpotifyClient:
             if picked is None:
                 continue
             if comb >= FUZZY_IDEAL or _ideal_pass_hunter(comb, tit, art):
-                return self._sp_build_result(picked, comb, tit, art)
+                return self._sp_build_result(
+                    picked, comb, tit, art, orig_name, orig_artist, local_duration_ms
+                )
             if comb > best_comb:
                 best_comb, best = comb, (picked, comb, tit, art)
 
         if best is None:
             return SearchResult(None, False)
-        return self._sp_build_result(*best)
+        return self._sp_build_result(*best, orig_name, orig_artist, local_duration_ms)
 
     def _sp_add_track(self, playlist_id: str, track_id: str) -> tuple[bool, str]:
         playlist_id = normalize_playlist_id("Spotify", playlist_id)

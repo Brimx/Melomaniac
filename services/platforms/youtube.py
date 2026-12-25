@@ -148,24 +148,27 @@ class YouTubeClient:
         self.session_source: str = ""
         self.preferred_source: Optional[str] = None
         # ytmusicapi exige isinstance(requests_session, requests.Session) (ytmusic.py:226).
+        # El cliente anónimo lleva sesión propia: en una compartida, las cookies
+        # que Google devuelve a la cuenta viajarían en las búsquedas anónimas.
         self._yt_http_session = requests.Session()
+        self._yt_anon_session = requests.Session()
         self._sync_http_session_tls()
-        self._yt_http_session.request = partial(
-            self._yt_http_session.request, timeout=timeout
-        )
+        for session in (self._yt_http_session, self._yt_anon_session):
+            session.request = partial(session.request, timeout=timeout)
 
     def _sync_http_session_tls(self) -> None:
         from core.platform import android_tls_verify, is_android
 
         if is_android():
-            self._yt_http_session.verify = android_tls_verify()
+            self._yt_http_session.verify = self._yt_anon_session.verify = android_tls_verify()
 
     def cleanup(self) -> None:
         """Cierra la sesión HTTP y descarta el cliente autenticado."""
-        try:
-            self._yt_http_session.close()
-        except OSError:
-            pass
+        for session in (self._yt_http_session, self._yt_anon_session):
+            try:
+                session.close()
+            except OSError:
+                pass
         self._ytm = None
         self.library_session = object()
         self._ytm_anon = None
@@ -177,7 +180,7 @@ class YouTubeClient:
         with self._ytm_lock:
             self._sync_http_session_tls()
             if self._ytm_anon is None:
-                self._ytm_anon = YTMusic(requests_session=self._yt_http_session)
+                self._ytm_anon = YTMusic(requests_session=self._yt_anon_session)
             return self._ytm_anon
 
     def _ytm_public_client(self):
@@ -200,6 +203,33 @@ class YouTubeClient:
                 anon = self._ytm_anon_client()
                 if anon is not None:
                     return op(anon)
+            raise
+
+    def _search_anon_first(self, query: str, kind: str, limit: int) -> list:
+        """Búsqueda de canciones sin sesión; la cuenta queda de respaldo.
+
+        Con sesión, YouTube Music suele omitir la versión oficial de ``songs``.
+        El respaldo cubre bloqueos regionales o de consentimiento al anónimo.
+        """
+        signed = self._ytm
+        anon_answered = False
+        try:
+            anon = self._ytm_anon_client()
+            if anon is not None:
+                raw = anon.search(query, filter=kind, limit=limit)
+                anon_answered = True
+                if raw:
+                    return list(raw)
+        except Exception as exc:  # pylint: disable=broad-exception-caught
+            if signed is None or _is_ytm_rate_limited(exc):
+                raise
+        if signed is None:
+            return []
+        try:
+            return list(signed.search(query, filter=kind, limit=limit) or [])
+        except Exception as exc:  # pylint: disable=broad-exception-caught
+            if anon_answered and _is_ytm_unauthorized(exc):
+                return []
             raise
 
     def ensure_ready(self) -> None:
@@ -417,7 +447,8 @@ class YouTubeClient:
             ))
         return out
 
-    def _yt_pack_result(self, chosen: dict, orig_name: str, orig_artist: str) -> SearchResult:
+    def _yt_pack_result(self, chosen: dict, orig_name: str, orig_artist: str,
+                        local_duration_s: Optional[int] = None) -> SearchResult:
         from engine.match import pack_search_result
 
         found_title = chosen.get("title", "")
@@ -427,6 +458,10 @@ class YouTubeClient:
         return pack_search_result(
             chosen.get("videoId"), found_title, farts, orig_name, orig_artist,
             isrc=normalize_isrc(chosen.get("isrc")),
+            orig_duration_s=local_duration_s,
+            found_duration_s=(
+                chosen.get("duration_seconds") or duration_to_seconds(chosen.get("duration", ""))
+            ),
         )
 
     def _yt_sync_search_round(self, query, orig_name, orig_artist, local_duration_s, cached_results=None):
@@ -442,10 +477,7 @@ class YouTubeClient:
         return True, (chosen, comb, tit, art)
 
     def _yt_search_songs_sync(self, query: str) -> list:
-        if not self._ytm:
-            return []
-        r = self._ytm.search(query, filter="songs", limit=5)
-        return list(r) if r else []
+        return self._search_anon_first(query, "songs", 5)
 
     def _yt_track_from_search_item(
         self,
@@ -497,17 +529,13 @@ class YouTubeClient:
             return []
         capped = max(1, min(limit, 10))
         try:
-            raw = self._call_public_ytm(
-                lambda cli: cli.search(query, filter="songs", limit=capped)
-            )
+            raw = self._search_anon_first(query, "songs", capped)
             if not raw:
                 # Tras una transferencia grande la API devuelve vacío de
                 # forma transitoria; reintentar una vez evita el falso
                 # «no se encuentra» que obligaba a reescribir la búsqueda.
                 time.sleep(1)
-                raw = self._call_public_ytm(
-                    lambda cli: cli.search(query, filter="songs", limit=capped)
-                )
+                raw = self._search_anon_first(query, "songs", capped)
         except Exception as exc:  # pylint: disable=broad-exception-caught
             self.auth_error = str(exc)
             if _is_ytm_unauthorized(exc):
@@ -556,8 +584,9 @@ class YouTubeClient:
             return []
         capped = max(1, min(int(limit), 50))
         try:
-            raw = self._call_public_ytm(
-                lambda cli: cli.search(query, filter=kind, limit=capped)
+            raw = (
+                self._search_anon_first(query, kind, capped) if kind == "songs"
+                else self._call_public_ytm(lambda cli: cli.search(query, filter=kind, limit=capped))
             )
         except Exception as exc:  # pylint: disable=broad-exception-caught
             self.auth_error = str(exc)
@@ -730,16 +759,20 @@ class YouTubeClient:
             if q and q not in raw_q and q not in strict_q:
                 raw_q.append(q)
 
-        def _process_pack(pack):
-            if not pack:
-                return None
-            chosen, comb, tit, art = pack
-            if _ideal_pass_hunter(comb, tit, art):
-                return self._yt_pack_result(chosen, orig_name, orig_artist)
-            return None
+        best: Optional[SearchResult] = None
+        best_key = (False, -1)
 
-        best: Optional[dict] = None
-        best_comb = -1
+        def _process_pack(pack):
+            """Devuelve el resultado si ya es definitivo; si no, guarda el mejor."""
+            nonlocal best, best_key
+            chosen, comb, tit, art = pack
+            result = self._yt_pack_result(chosen, orig_name, orig_artist, local_duration_s)
+            if _ideal_pass_hunter(comb, tit, art) and not result.needs_review:
+                return result
+            key = (not result.needs_review, comb)
+            if key > best_key:
+                best, best_key = result, key
+            return None
 
         async def _search_round(query: str):
             async with GLOBAL_API_SEMAPHORE:
@@ -764,9 +797,6 @@ class YouTubeClient:
             ideal = _process_pack(pack)
             if ideal is not None:
                 return ideal
-            chosen, comb, _, _ = pack
-            if comb > best_comb:
-                best_comb, best = comb, chosen
 
         if best is None and raw_q:
             for query in raw_q:
@@ -776,13 +806,8 @@ class YouTubeClient:
                 ideal = _process_pack(pack)
                 if ideal is not None:
                     return ideal
-                chosen, comb, _, _ = pack
-                if comb > best_comb:
-                    best_comb, best = comb, chosen
 
-        if best is None:
-            return SearchResult(None, False)
-        return self._yt_pack_result(best, orig_name, orig_artist)
+        return best if best is not None else SearchResult(None, False)
 
     @staticmethod
     def _yt_add_succeeded(status) -> bool:

@@ -12,6 +12,7 @@ from typing import Callable, Optional
 from concurrent.futures import ThreadPoolExecutor
 
 import httpx
+from engine.classical import classical_match
 from engine.match import _fuzzy_scores_triple, _ideal_pass_hunter
 from core.i18n import t
 from core.models import PlaylistMeta, SearchResult, Track
@@ -960,6 +961,9 @@ class AppleClient:
             ]
             best_score = max(s[0] for s in scored)
             pool = [s for s in scored if s[0] >= best_score - 5]  # margen como _yt_select_best
+            # En clásica el texto engaña: si alguno es la misma grabación, gana.
+            pool = [s for s in scored if self._am_classical(
+                song_title, artist_name, s[2], local_duration_s)] or pool
             if local_duration_s is not None and len(pool) > 1:
                 local_ms = local_duration_s * 1000
                 def _delta(s):
@@ -974,20 +978,28 @@ class AppleClient:
             return None
         return best_id, best_meta
 
-    def _am_pack_result(self, tid, meta, orig_name, orig_artist) -> SearchResult:
+    @staticmethod
+    def _am_classical(title, artist, meta, local_duration_s) -> bool:
+        found_ms = meta[2] if len(meta) > 2 else 0
+        gap = abs(local_duration_s - found_ms / 1000) if local_duration_s and found_ms else None
+        return bool(classical_match(title, artist, meta[0], meta[1], gap, local_duration_s or 0.0))
+
+    def _am_pack_result(self, tid, meta, orig_name, orig_artist, local_duration_s=None) -> SearchResult:
         from engine.match import pack_search_result
 
         found_t, fa = meta[0], meta[1]
         return pack_search_result(
             tid, found_t, fa, orig_name, orig_artist,
             isrc=normalize_isrc(meta[3] if len(meta) > 3 else None),
+            orig_duration_s=local_duration_s,
+            found_duration_s=meta[2] / 1000 if len(meta) > 2 and meta[2] else None,
         )
 
     def _am_pick_catalog_best(self, song_title, artist_name, candidates, local_duration_s=None) -> SearchResult:
         sel = self._am_select_best(song_title, artist_name, candidates, local_duration_s)
         if not sel:
             return SearchResult(None, False)
-        return self._am_pack_result(sel[0], sel[1], song_title, artist_name)
+        return self._am_pack_result(sel[0], sel[1], song_title, artist_name, local_duration_s)
 
     async def _am_hunter_async(
         self, ct, ca, orig_name, orig_artist, local_duration_s=None,
@@ -1022,13 +1034,15 @@ class AppleClient:
                 continue
             tid, meta = sel
             comb, tit, art = _fuzzy_scores_triple(orig_name, orig_artist, meta[0], meta[1])
-            if _ideal_pass_hunter(comb, tit, art):
-                return self._am_pack_result(tid, meta, orig_name, orig_artist)
+            if _ideal_pass_hunter(comb, tit, art) or self._am_classical(
+                orig_name, orig_artist, meta, local_duration_s,
+            ):
+                return self._am_pack_result(tid, meta, orig_name, orig_artist, local_duration_s)
             if comb > best_comb:
                 best_comb, best = comb, (tid, meta)
         if best is None:
             return SearchResult(None, False)
-        return self._am_pack_result(best[0], best[1], orig_name, orig_artist)
+        return self._am_pack_result(best[0], best[1], orig_name, orig_artist, local_duration_s)
 
     @staticmethod
     def _apple_track_type(track_id: str) -> str:

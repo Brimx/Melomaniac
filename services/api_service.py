@@ -69,6 +69,7 @@ from core.config import (
     RATE_LIMIT_BACKOFF_STEPS as CFG_RATE_LIMIT_BACKOFF_STEPS,
     SEARCH_CACHE_FLUSH_EVERY,
 )
+from engine.match import demote_if_different
 from engine.normalizer import (
     apple_playlist_storefront,
     build_search_variants,
@@ -77,6 +78,7 @@ from engine.normalizer import (
 )
 from services.authentication import (
     SEARCH_CACHE_JSON as AUTH_SEARCH_CACHE_JSON,
+    TRANSFER_HISTORY_JSONL,
     ensure_config_dir,
     load_runtime_env,
 )
@@ -261,7 +263,17 @@ class MusicApiService:
         except Exception:  # pylint: disable=broad-exception-caught
             return {}
         cache: dict[str, SearchResult] = {}
+        manual = None
         for key, val in raw.items():
+            # v2 de YouTube Music: solo sobreviven las elecciones manuales.
+            if key.startswith("v2:YouTube Music|||"):
+                if manual is None:
+                    manual = self._manual_youtube_resolutions()
+                _, name, artist, *_rest = key.split("|||")
+                track_id = val.get("track_id") if isinstance(val, dict) else val
+                if (name, artist, track_id) not in manual:
+                    continue
+                key = "v3:" + key[3:]
             if isinstance(val, dict):
                 cache[key] = SearchResult(
                     track_id=val.get("track_id"),
@@ -272,6 +284,27 @@ class MusicApiService:
             elif isinstance(val, str):  # Legacy: solo track_id
                 cache[key] = SearchResult(val, False)
         return cache
+
+    @staticmethod
+    def _manual_youtube_resolutions() -> set[tuple[str, str, str]]:
+        """(título, artista, id) elegidos a mano, según el historial."""
+        found: set[tuple[str, str, str]] = set()
+        try:
+            with open(TRANSFER_HISTORY_JSONL, encoding="utf-8") as f:
+                for line in f:
+                    try:
+                        row = json.loads(line)
+                        if row["type"] == "resolution" and row["destination"] == "YouTube Music":
+                            found.add((
+                                row["original"]["name"].strip().casefold(),
+                                row["original"]["artist"].strip().casefold(),
+                                row["alternative"]["id"],
+                            ))
+                    except (ValueError, KeyError, TypeError, AttributeError):
+                        continue
+        except OSError:
+            pass
+        return found
 
     def remember_resolution(
         self, name: str, artist: str, destination: str,
@@ -630,6 +663,9 @@ class MusicApiService:
         duración, explicit e ISRC. Si otra tarea ya está buscando la misma
         identidad, comparte su resultado en lugar de consumir cuota extra.
         """
+        if local_duration_s is None and local_duration_ms:
+            # La sincronización solo da milisegundos; YouTube y Apple filtran por segundos.
+            local_duration_s = local_duration_ms // 1000
         flight_key = make_search_flight_key(
             platform,
             name,
@@ -677,11 +713,16 @@ class MusicApiService:
                 local_is_explicit=local_is_explicit,
                 local_isrc=local_isrc,
             )
+            if result.found:
+                # La variante buscada puede ir sin artista o sin «(Live)»: decide la original.
+                demote_if_different(result, name, artist, *result.found[:2], local_duration_s, result.found[2])
             rank = self._search_result_rank(result)
             if rank > best_rank:
                 best = result
                 best_rank = rank
-            if best_rank >= 2:
+            # Un degradado por identidad antes se aceptaba: en Apple (cuota
+            # limitada) no abre variantes que entonces no se pedían.
+            if best_rank >= 2 or (platform == "Apple Music" and result.demoted):
                 break
         return best
 

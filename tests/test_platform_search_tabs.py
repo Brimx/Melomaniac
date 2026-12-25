@@ -135,7 +135,7 @@ class YouTubeSearchAndOverviewTest(unittest.TestCase):
             return []
 
         ytm.search.side_effect = _fake_search
-        svc._youtube._ytm = ytm
+        svc._youtube._ytm = svc._youtube._ytm_anon = ytm
 
         async def _run():
             songs = await svc.search_catalog("YouTube Music", "Queen", kind="songs", limit=5)
@@ -327,7 +327,7 @@ class YouTubeSearchAndOverviewTest(unittest.TestCase):
                 "duration": "2:16", "duration_seconds": 136, "thumbnails": [],
             }],
         ]
-        svc._youtube._ytm = ytm
+        svc._youtube._ytm = svc._youtube._ytm_anon = ytm
         with mock.patch("services.platforms.youtube.time.sleep", return_value=None):
             out = svc._youtube._yt_search_candidates_sync("Glue Song beabadoobee", 5)
         self.assertEqual([t.id for t in out], ["vGlue"])

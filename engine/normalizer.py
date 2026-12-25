@@ -263,8 +263,11 @@ def clean_metadata(title: str, artist: str) -> tuple[str, str]:
 _WEAK_QUALIFIER_RE = re.compile(
     r"^(?:demo(?:\s+version)?|versions?|versión|remaster(?:ed|izad[oa])?(?:\s+\d{4})?|"
     r"\d{4}(?:\s+remaster(?:ed|izad[oa])?)?|radio\s+edit|edit|edition|edición|"
-    r"album\s+version|original\s+version|single\s+version|"
+    r"album\s+version|original\s+version|single(?:\s+version)?|"
     r"explicit(?:\s+version)?|clean(?:\s+version)?|"
+    # Etiquetas de catálogo: procedencia («From "Black Panther"»), mezcla de canal y pista extra.
+    r"(?:music\s+)?from\s+.+|de\s+la\s+(?:serie|pel[ií]cula)\s+.+|bonus\s+track|"
+    r"(?:stereo|mono|vocal)(?:\s+version)?|"
     r"official\s+(?:audio|video|lyric\s+video|music\s+video|visualizer))$",
     re.IGNORECASE,
 )
@@ -309,6 +312,28 @@ def core_title(text: str) -> str:
     core = " ".join(p for p in kept if p).strip()
     core = _FEAT_TRAILING_RE.sub("", core).strip()
     return core or str(text or "").strip()
+
+
+_GUEST_RE = re.compile(r"\b(?:feat\.?|ft\.?|featuring|with)\s+([^()\[\]]+)", re.IGNORECASE)
+
+
+def guests_conflict(title: str, artist: str, found_title: str, found_artist: str) -> bool:
+    """Los dos títulos nombran invitados y no comparten ninguno.
+
+    «Kiss Me More (feat. SZA)» no es «Kiss Me More (feat. Naomi Watanabe)».
+    """
+    def letters(text: str) -> str:
+        norm = unicodedata.normalize("NFKD", text.casefold())
+        return "".join(c for c in norm if c.isalnum())
+
+    ours, theirs = (
+        [letters(p) for m in _GUEST_RE.findall(str(t or "")) for p in re.split(r"[,&]|\band\b|\sx\s", m) if letters(p)]
+        for t in (title, found_title)
+    )
+    if not ours or not theirs:
+        return False
+    our_credits, their_credits = letters(f"{title} {artist}"), letters(f"{found_title} {found_artist}")
+    return not any(g in their_credits for g in ours) and not any(g in our_credits for g in theirs)
 
 
 def has_cyrillic(text: str) -> bool:
