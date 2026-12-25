@@ -314,11 +314,17 @@ class AlternativeSearchPanel(ft.Column):
             compact = _is_compact(self._page_ref)
         except Exception:  # noqa: BLE001
             compact = False
-        for index, cand in enumerate(candidates, 1):
-            score = (
-                cand.score if cand.score is not None
-                else compute_match_score(self.original, cand.track)
-            )
+        # El más parecido primero; ``sorted`` es estable y los empates (o los
+        # que puntúan 0 por no poder calcularse) conservan el orden recibido.
+        ranked = sorted(
+            (
+                (cand.score if cand.score is not None
+                 else compute_match_score(self.original, cand.track), cand)
+                for cand in candidates
+            ),
+            key=lambda item: -item[0],
+        )
+        for index, (score, cand) in enumerate(ranked, 1):
             preview = build_preview_row(cand.track, index)
             preview.bgcolor = BG_PANEL
             cand_status = app_text("", size=FS_META, color=TEXT_MUTED, font_family=FONT_TEXT, visible=False)

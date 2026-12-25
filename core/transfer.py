@@ -14,6 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Iterable, Optional
 
+from core.i18n import t, tn
 from core.models import SearchResult, Track
 from engine.normalizer import normalize_playlist_id
 from services.circuit_breaker import RateLimitError
@@ -23,19 +24,18 @@ from services.circuit_breaker import RateLimitError
 # REPORTE DE TRANSFERENCIA
 # ══════════════════════════════════════════════════════════════════════
 
-KIND_PRIORITY = {"error": 4, "api_rejected": 3, "not_found": 2, "revision": 1}
-KIND_LABELS = {
-    "not_found": "No encontradas",
-    "revision": "Revisión necesaria",
-    "api_rejected": "Rechazadas por la API",
-    "error": "Errores",
-}
-KIND_DEFAULT_REASON = {
-    "not_found": "Sin resultados en el destino",
-    "revision": "Confianza insuficiente; requiere revisión manual",
-    "api_rejected": "La API del destino no confirmó la inserción",
-    "error": "Error al procesar la canción",
-}
+# ``unverified``: se buscó y puede que esté en la playlist, pero no hay prueba.
+KIND_PRIORITY = {"error": 4, "api_rejected": 3, "not_found": 2, "revision": 1, "unverified": 0}
+KIND_ORDER = ("not_found", "revision", "api_rejected", "error", "unverified")
+
+
+def kind_label(kind: str) -> str:
+    return t(f"dialogs.transfer_report.kind_{kind}")
+
+
+def kind_reason(kind: str) -> str:
+    """Motivo genérico en el idioma activo (``""`` si el tipo es desconocido)."""
+    return t(f"dialogs.transfer_report.kind_reason_{kind}") if kind in KIND_PRIORITY else ""
 
 
 def _track_payload(track: Track) -> dict:
@@ -90,17 +90,61 @@ class TransferReport:
     recovery_id: str = ""
     recovery_phase: str = ""
     operation_id: str = ""
+    no_matches: bool = False
+    # Añadir a una playlist existente: ``already`` son las comprobadas como presentes.
+    added_to_existing: bool = False
+    already: int = 0
+    repeated: int = 0
+    # Las confirmadas, cuando se sabe cuáles son (no se persisten).
+    added_tracks: list[Track] = field(default_factory=list)
 
     @property
     def missing(self) -> list[TransferIssue]:
         return [issue for issue in self.issues if not issue.resolved]
+
+    @property
+    def attention(self) -> list[TransferIssue]:
+        """Pistas que seguro no entraron y piden una decisión."""
+        return [issue for issue in self.missing if issue.kind != "unverified"]
+
+    @property
+    def resolved(self) -> list[TransferIssue]:
+        return [issue for issue in self.issues if issue.resolved]
+
+    @property
+    def unverified(self) -> int:
+        """Resto sin prueba: así todos los números suman lo elegido."""
+        known = self.confirmed + self.already + self.repeated + len(self.attention)
+        return max(0, self.detected - known)
+
+    @property
+    def all_ok(self) -> bool:
+        return not self.attention and not self.unverified and self.outcome in ("all_added", "existing")
+
+    @property
+    def outcome(self) -> str:
+        if self.added_to_existing:
+            return "existing"
+        if self.no_matches:
+            return "no_matches"
+        if self.verification_pending and not self.confirmed:
+            return "unverified"
+        if self.status == "ERROR":
+            return "interrupted"
+        if (not self.confirmed and not self.playlist_id
+                and any(issue.kind == "revision" for issue in self.attention)):
+            return "review_only"
+        if not self.attention and not self.unverified:
+            return "all_added"
+        return "partial"
 
     def counts(self) -> dict:
         return {
             "detected": self.detected,
             "processed": self.processed,
             "confirmed": self.confirmed,
-            "missing": len(self.missing),
+            "missing": len(self.attention),
+            "unverified": self.unverified,
         }
 
     def to_dict(self) -> dict:
@@ -115,8 +159,12 @@ class TransferReport:
             "description": self.description,
             "playlist_id": self.playlist_id,
             "counts": self.counts(),
-            "issues": [issue.to_dict() for issue in self.issues],
+            # Las «sin confirmar» van aparte: el historial no las cuenta como fallo.
+            "issues": [i.to_dict() for i in self.issues if i.kind != "unverified"],
         }
+        unverified = [i.to_dict() for i in self.issues if i.kind == "unverified"]
+        if unverified:
+            data["unverified"] = unverified
         if self.verification_pending:
             data["verification_pending"] = True
         if self.operation_id:
@@ -150,6 +198,8 @@ def build_transfer_report(
     pending_review: Iterable[Track] = (),
     api_rejected: Iterable[Track] = (),
     errored: Iterable[Track] = (),
+    unverified: Iterable[Track] = (),
+    no_matches: bool = False,
     verification_pending: bool = False,
     by_occurrence: bool = False,
 ) -> TransferReport:
@@ -169,7 +219,7 @@ def build_transfer_report(
             key = (id(track),) if by_occurrence else _issue_key(track)
             reason = (getattr(track, "failure_reason", "") or "").strip()
             if not reason:
-                reason = KIND_DEFAULT_REASON.get(kind, "")
+                reason = kind_reason(kind)
             current = issues.get(key)
             if current is None or KIND_PRIORITY.get(kind, 0) > KIND_PRIORITY.get(current.kind, 0):
                 issues[key] = TransferIssue(track=track, kind=kind, reason=reason)
@@ -178,6 +228,7 @@ def build_transfer_report(
     add(pending_review, "revision")
     add(api_rejected, "api_rejected")
     add(errored, "error")
+    add(unverified, "unverified")
 
     ordered = sorted(
         issues.values(),
@@ -205,6 +256,7 @@ def build_transfer_report(
         confirmed=confirmed,
         issues=ordered,
         verification_pending=bool(verification_pending),
+        no_matches=bool(no_matches),
     )
 
 
@@ -256,37 +308,139 @@ def append_resolution_log(
     _append_jsonl(path, record)
 
 
+def _count(name: str, n: int, **kwargs) -> str:
+    key = f"dialogs.transfer_report.{name}"
+    return tn(f"{key}_one", f"{key}_other", n, **kwargs)
+
+
+def existing_summary(report: TransferReport) -> str:
+    """«12 añadidas · 3 ya estaban · 2 no encontradas…» sin omitir categorías."""
+    parts = [_count("part_added", report.confirmed)]
+    if report.already:
+        parts.append(_count("part_already", report.already))
+    kinds = [issue.kind for issue in report.attention]
+    for kind in KIND_ORDER:
+        if kind in kinds:
+            parts.append(_count(f"part_{kind}", kinds.count(kind)))
+    if report.unverified:
+        parts.append(_count("part_unverified", report.unverified))
+    if report.repeated:
+        parts.append(_count("part_repeated", report.repeated))
+    return " · ".join(parts)
+
+
+def report_headline(report: TransferReport) -> str:
+    """Frase principal del resultado; la usan pantalla, aviso, Registro y TXT."""
+    outcome = report.outcome
+    total, added = report.detected, report.confirmed
+    if outcome == "existing":
+        return existing_summary(report)
+    if outcome == "all_added":
+        return _count("head_all", added)
+    if outcome == "review_only":
+        return t("dialogs.transfer_report.head_review_only")
+    if outcome == "no_matches":
+        return t("dialogs.transfer_report.head_no_matches", dest=report.destination)
+    if outcome == "unverified":
+        key = "head_unverified" if report.playlist_id else "head_unverified_unknown"
+        parts = [t(f"dialogs.transfer_report.{key}")]
+    else:
+        parts = [_count("head_added", added, total=total)]
+        if outcome == "interrupted":
+            parts[0] = t("dialogs.transfer_report.head_interrupted", result=parts[0])
+    if report.attention:
+        parts.append(_count("head_attention", len(report.attention)))
+    if report.unverified and outcome != "unverified":
+        parts.append(_count("head_unverified_count", report.unverified))
+    return " · ".join(parts)
+
+
+def report_detail(report: TransferReport) -> str:
+    """Qué puede hacer el usuario ahora (``""`` si no hay nada que hacer)."""
+    outcome = report.outcome
+    if report.all_ok:
+        return ""
+    if outcome == "interrupted":
+        phase = report.recovery_phase
+        if phase in ("pending", "running", "prepared"):
+            key = "detail_resume"
+        elif phase in ("submitted", "review") or report.verification_pending:
+            key = "detail_verify"
+        else:
+            key = "detail_interrupted"
+    elif outcome == "unverified":
+        key = "detail_verify"
+    elif outcome in ("review_only", "no_matches"):
+        key = f"detail_{outcome}"
+    else:
+        key = "detail_partial"
+    # Sin listas abajo, lo único que queda es mirar la playlist.
+    if not report.attention and key in ("detail_partial", "detail_interrupted"):
+        key = "detail_verify"
+    return t(f"dialogs.transfer_report.{key}")
+
+
+def added_label(report: TransferReport) -> str:
+    """Sin verificación no se pinta un cero: no se sabe cuántas entraron."""
+    if report.verification_pending and not report.confirmed:
+        return t("dialogs.transfer_report.stat_pending")
+    return str(report.confirmed)
+
+
+def summary_figures(report: TransferReport) -> list[tuple[str, str]]:
+    """Los cuatro recuadros, siempre los mismos y en este orden."""
+    return [
+        ("confirmed", added_label(report)),
+        ("detected", str(report.detected)),
+        # Un informe restaurado o de «añadir» no midió tiempo.
+        ("time", format_elapsed(report.elapsed_s) if report.elapsed_s > 0 else "—"),
+        ("missing", str(len(report.attention))),
+    ]
+
+
+def extra_figures(report: TransferReport) -> str:
+    """Lo demás que hace cuadrar lo elegido; vacío si todo es cero."""
+    extras = (("already", report.already), ("unverified", report.unverified),
+              ("repeated", report.repeated))
+    return " · ".join(
+        f"{t(f'dialogs.transfer_report.stat_{key}')}: {value}" for key, value in extras if value
+    )
+
+
 def report_to_text(report: TransferReport) -> str:
     """Representación legible del reporte para exportación TXT."""
     lines = [
-        "# Melomaniac — Reporte de transferencia\n",
-        f"# Fecha: {report.finished_at}\n",
-        f"# Destino: {report.destination}\n",
+        f"# Melomaniac — {t('dialogs.transfer_report.title')}\n",
+        f"# {t('dialogs.transfer_report.txt_date')}: {report.finished_at}\n",
+        f"# {t('dialogs.transfer_report.txt_destination')}: {report.destination}\n",
         f"# Playlist: {report.title}\n",
     ]
     if report.description:
-        lines.append(f"# Descripción: {report.description}\n")
+        lines.append(f"# {t('dialogs.transfer_report.txt_description')}: {report.description}\n")
     if report.playlist_id:
         lines.append(f"# Playlist ID: {report.playlist_id}\n")
-    lines.append(
-        f"# Estado: {report.status} · Tiempo: {format_elapsed(report.elapsed_s)}\n"
-    )
-    lines.append(
-        f"# Detectadas: {report.detected} · Confirmadas: {report.confirmed} · "
-        f"Faltantes: {len(report.missing)}\n\n"
-    )
-    for kind, label in KIND_LABELS.items():
-        group = [issue for issue in report.issues if issue.kind == kind]
+    lines.append(f"# {report_headline(report)}\n")
+    if detail := report_detail(report):
+        lines.append(f"# {detail}\n")
+    figures = [
+        f"{t(f'dialogs.transfer_report.stat_{key}')}: {value}"
+        for key, value in summary_figures(report)
+    ]
+    if extras := extra_figures(report):
+        figures.append(extras)
+    lines.append(f"# {' · '.join(figures)}\n\n")
+    groups = [(kind_label(kind), [i for i in report.missing if i.kind == kind]) for kind in KIND_ORDER]
+    groups.append((t("dialogs.transfer_report.resolved_section"), report.resolved))
+    for label, group in groups:
         if not group:
             continue
         lines.append(f"[{label}] ({len(group)})\n")
         for issue in group:
             track = issue.track
-            mark = "✓ resuelta" if issue.resolved else "✗"
-            lines.append(
-                f"{mark} {track.name} | {track.artist} | "
-                f"{issue.reason or KIND_DEFAULT_REASON.get(kind, '—')}\n"
-            )
+            mark = "✓" if issue.resolved else "✗"
+            reason = (t("dialogs.transfer_report.resolved_reason") if issue.resolved
+                      else issue.reason or kind_reason(issue.kind) or "—")
+            lines.append(f"{mark} {track.name} | {track.artist} | {reason}\n")
         lines.append("\n")
     return "".join(lines)
 

@@ -54,6 +54,7 @@ import flet as ft
 
 from core.models import Track, LoadState, TransferState
 from core.state import AppState
+from core.transfer import report_headline
 from core.i18n import t, tn
 from services import settings_store
 from ui.dialogs.transfer_report import TransferReportDialog
@@ -653,16 +654,15 @@ class PlaylistManagerUI:
             self._playlist_divider.visible = not is_local_src
             self._playlist_section.update()
             self._playlist_divider.update()
-        _hint_map = {
-            "Archivo Local": t("manage.empty.hint_local_file"),
-            "Pegar Texto": t("manage.empty.hint_paste_text"),
-        }
-        default_hint = (
-            t("manage.empty.hint_url_mode")
-            if getattr(self, "_url_mode", False)
-            else t("manage.empty.subtitle")
-        )
-        new_hint = _hint_map.get(s.source, default_hint)
+        from ui.mobile import is_compact
+
+        hint_key = {
+            "Archivo Local": "manage.empty.hint_local_file",
+            "Pegar Texto": "manage.empty.hint_paste_text",
+        }.get(s.source, "manage.empty.hint_url_mode" if getattr(self, "_url_mode", False)
+              else "manage.empty.subtitle")
+        # En compacto no hay panel izquierdo: cada pista tiene su texto.
+        new_hint = t(f"{hint_key}_compact" if is_compact(self.page) else hint_key)
         if self._empty_hint_text.value != new_hint:
             self._empty_hint_text.value = new_hint
             safe_update(self._empty_hint_text)
@@ -720,16 +720,18 @@ class PlaylistManagerUI:
         self._content_progress_bar.value = min(1.0, frac)
         fallidas = len(s.failed_tracks)
         rechazadas = len(s.api_rejected_tracks)
-        ejec = len(s.transfer_error_tracks)
         porcentaje = int(frac * 100)
         if s.transfer_state == TransferState.DONE:
             self._content_prog_label.value = t("manage.progress.completed", pct=porcentaje)
             self._content_prog_label.color = _accent_ok
             self._content_eta_label.value = ""
             self._content_progress.border = ft.Border.all(0.9, _accent_ok)
-            if not self._completion_snack_shown:
+            # Con reporte, el aviso lo decide ``_sync_report_dialog``.
+            if not self._completion_snack_shown and getattr(s, "last_report", None) is None:
                 self._completion_snack_shown = True
-                fail_n = fallidas + rechazadas + ejec
+                # ``transfer_error_tracks`` repite las de ``failed_tracks``.
+                fail_n = len({id(track) for track in (
+                    *s.failed_tracks, *s.api_rejected_tracks, *s.transfer_error_tracks)})
                 notify(
                     self.page,
                     t("manage.progress.transfer_done_snack", confirmed=s.count_confirmed, fail=fail_n),
@@ -743,6 +745,10 @@ class PlaylistManagerUI:
                 fallidas + rechazadas,
                 pct=porcentaje,
             )
+            # Sin coincidencias no es un «error»: la misma frase del reporte.
+            report = getattr(s, "last_report", None)
+            if getattr(report, "no_matches", None) is True:
+                self._content_prog_label.value = report_headline(report)
             self._content_prog_label.color = WARNING
             self._content_eta_label.value = ""
             self._content_progress.border = ft.Border.all(0.8, WARNING)
@@ -790,8 +796,17 @@ class PlaylistManagerUI:
         if report is None:
             return
         self._report_dialog_shown = True
+        # Se abre siempre, también cuando todo entró.
+        self.open_last_report(s)
+
+    def open_last_report(self, state=None) -> None:
+        """Reabre el reporte de la última transferencia (única fuente)."""
+        state = state if state is not None else self.state
+        report = getattr(state, "last_report", None)
+        if report is None:
+            return
         try:
-            TransferReportDialog(self.page, s, report).show()
+            TransferReportDialog(self.page, state, report).show()
         except Exception as exc:  # pylint: disable=broad-exception-caught
             self.state.log(t("manage.progress.log_report_error", error=exc))
 
@@ -803,6 +818,8 @@ class PlaylistManagerUI:
             )
         self._telemetry.update_log(s.log_lines)
         report = getattr(s, "last_report", None)
+        self._telemetry.report = report
+        self._telemetry.on_view_report = self.open_last_report
         if report is not None:
             self._telemetry.update_postmortem(
                 report.missing,
@@ -813,10 +830,13 @@ class PlaylistManagerUI:
                 title=report.title,
             )
         elif s.transfer_state == TransferState.DONE:
+            # Sin reporte: cada pista una sola vez, aunque figure en dos listas.
             self._telemetry.update_postmortem(
-                list(getattr(s, "failed_tracks", []))
-                + list(getattr(s, "api_rejected_tracks", []))
-                + list(getattr(s, "transfer_error_tracks", [])),
+                list({id(track): track for track in (
+                    *getattr(s, "failed_tracks", []),
+                    *getattr(s, "api_rejected_tracks", []),
+                    *getattr(s, "transfer_error_tracks", []),
+                )}.values()),
                 destination=s.destination, confirmed=s.count_confirmed, detected=s.count_detected,
             )
         if is_loading and not self._pm_cleared_for_load:

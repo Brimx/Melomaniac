@@ -522,7 +522,7 @@ class DownloadsViewRecoveryTest(unittest.TestCase):
                 self.assertEqual(set(o.key for o in dds[0].options), set(AUDIO_FORMATS))
                 dds[0].value = "flac"
 
-                row2 = panel.results_column.controls[1]
+                row2 = panel.results_column.controls[0]  # 98 %: el mejor va primero
                 pick_btns = _find_controls(
                     row2,
                     lambda c: isinstance(c, ft.Button) and callable(getattr(c, "on_click", None)),

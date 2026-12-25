@@ -5,7 +5,7 @@ from __future__ import annotations
 import flet as ft
 
 from core.i18n import t, tn
-from core.transfer import KIND_DEFAULT_REASON, _track_payload
+from core.transfer import TransferReport, _track_payload, kind_reason, report_headline
 from ui.components.widgets import _ghost_btn, collapsible_drawer, notify, safe_update, tab_underline
 from ui.theme.fonts import mono_family
 from ui.theme.icons import PIcons
@@ -45,6 +45,16 @@ class _RegistroDrawer:
             height=30,
         )
         self._pm_export_btn.visible = False
+        # La ventana principal asigna el reporte y cómo reabrirlo.
+        self.report = None
+        self.on_view_report = None
+        self._pm_report_btn = _ghost_btn(
+            t("manage.progress.view_details"),
+            PIcons.LIST,
+            lambda _: self.on_view_report() if self.on_view_report else None,
+            height=30,
+        )
+        self._pm_report_btn.visible = False
         self._pm_rows: list[dict] = []
         self._pm_meta: dict[str, object] = {}
 
@@ -71,7 +81,7 @@ class _RegistroDrawer:
         drawer_content = ft.Column(
             controls=[
                 ft.Row(
-                    [self._tabs_wrap, ft.Container(expand=True), self._pm_export_btn],
+                    [self._tabs_wrap, ft.Container(expand=True), self._pm_report_btn, self._pm_export_btn],
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
                 self._body_panel,
@@ -104,6 +114,8 @@ class _RegistroDrawer:
         else:
             self._body_panel.content = self._pm_text
             self._pm_export_btn.visible = bool(self._pm_rows)
+        self._pm_report_btn.visible = key == "postmortem" and self.report is not None
+        safe_update(self._pm_report_btn)
         safe_update(self._tabs_wrap)
         safe_update(self._body_panel)
         safe_update(self._pm_export_btn)
@@ -141,6 +153,9 @@ class _RegistroDrawer:
         self._pm_meta = {}
         self._pm_text.value = t("manage.log_drawer.no_issues")
         self._pm_export_btn.visible = False
+        self.report = None
+        self._pm_report_btn.visible = False
+        safe_update(self._pm_report_btn)
         safe_update(self._pm_text)
         safe_update(self._pm_export_btn)
 
@@ -203,7 +218,7 @@ class _RegistroDrawer:
             row = dict(item)
             reason = str(row.get("reason") or row.get("failure_reason") or "").strip()
             if not reason:
-                reason = KIND_DEFAULT_REASON.get(str(row.get("kind") or ""), "")
+                reason = kind_reason(str(row.get("kind") or ""))
             row["reason"] = reason
             row.setdefault("name", "?")
             row.setdefault("artist", "?")
@@ -212,7 +227,7 @@ class _RegistroDrawer:
             row = dict(item.to_dict())
             reason = str(row.get("reason") or getattr(item.track, "failure_reason", "") or "").strip()
             if not reason:
-                reason = KIND_DEFAULT_REASON.get(str(row.get("kind") or ""), "")
+                reason = kind_reason(str(row.get("kind") or ""))
             row["reason"] = reason
             return row
         row = _track_payload(item)
@@ -243,30 +258,24 @@ class _RegistroDrawer:
             "title": title,
             "playlist_url": playlist_url,
         }
-        if not rows:
-            self._pm_text.value = t(
-                "manage.log_drawer.pm_summary_ok",
-                dest=destination or "—",
-                confirmed=confirmed,
-                attempted=total_attempted,
-            )
+        no_detail = t("manage.log_drawer.pm_no_detail")
+        preview = [
+            f"• {r.get('name') or '?'} — {r.get('artist') or '?'} ({r.get('reason') or no_detail})"
+            for r in rows[:20]
+        ]
+        figures = {"dest": destination or "—", "confirmed": confirmed, "attempted": total_attempted}
+        if isinstance(self.report, TransferReport):
+            summary = f"{figures['dest']} · {report_headline(self.report)}"
+        elif rows:
+            summary = t("manage.log_drawer.pm_summary_fail", failed=len(rows), **figures)
+        elif confirmed < total_attempted:
+            summary = t("manage.log_drawer.pm_summary_unconfirmed",
+                        missing=total_attempted - confirmed, **figures)
         else:
-            no_detail = t("manage.log_drawer.pm_no_detail")
-            preview = [
-                f"• {r.get('name') or '?'} — {r.get('artist') or '?'} ({r.get('reason') or no_detail})"
-                for r in rows[:20]
-            ]
-            self._pm_text.value = (
-                t(
-                    "manage.log_drawer.pm_summary_fail",
-                    dest=destination or "—",
-                    confirmed=confirmed,
-                    attempted=total_attempted,
-                    failed=len(rows),
-                )
-                + "\n"
-                + "\n".join(preview)
-            )
+            summary = t("manage.log_drawer.pm_summary_ok", **figures)
+        self._pm_text.value = "\n".join([summary, *preview])
+        self._pm_report_btn.visible = self.report is not None and self._tab == "postmortem"
+        safe_update(self._pm_report_btn)
         self._pm_export_btn.visible = bool(rows) and self._tab == "postmortem"
         safe_update(self._pm_text)
         safe_update(self._pm_export_btn)

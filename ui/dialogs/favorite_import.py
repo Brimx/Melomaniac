@@ -6,7 +6,7 @@ import asyncio
 
 import flet as ft
 
-from core.i18n import t
+from core.i18n import t, tn
 from services import favorites_store
 from services.authentication import SessionRejectedError
 from services.favorite_sources import (
@@ -25,6 +25,23 @@ from ui.theme.icons import PIcons
 from ui.theme.tokens import ACCENT, ACTION_BTN_H, ERROR_COL, FS_META, SPACE_2, SPACE_3, TEXT_MUTED
 
 _KEY = "library.favorite_import."
+
+
+def applied_message(summaries: list) -> str:
+    """«12 nuevas · 200 ya guardadas · 3 retiradas», o «Sin cambios»."""
+    if not all(isinstance(s, favorites_store.FavoriteImportSummary) for s in summaries):
+        return t(_KEY + "saved")
+    totals = {
+        name: sum(getattr(s, name) for s in summaries)
+        for name in ("added", "already_present", "removed", "skipped", "conflicts")
+    }
+    changed = totals["added"] or totals["removed"]
+    parts = [] if changed else [t(_KEY + "no_changes")]
+    for name, value in totals.items():
+        # Sin cambios, «N ya guardadas» no añade nada.
+        if value and (changed or name in ("skipped", "conflicts")):
+            parts.append(tn(f"{_KEY}applied_{name}_one", f"{_KEY}applied_{name}_other", value))
+    return " · ".join(parts)
 
 
 def show_favorite_import(page: ft.Page, picker: ft.FilePicker, service) -> None:
@@ -235,6 +252,7 @@ def show_favorite_import(page: ft.Page, picker: ft.FilePicker, service) -> None:
             set_status("saving")
             render()
             applied = 0
+            summaries = []
             failed: list[tuple[str, str]] = []
             try:
                 for item in multi_batches:
@@ -244,10 +262,10 @@ def show_favorite_import(page: ft.Page, picker: ft.FilePicker, service) -> None:
                         await verify_direct_favorite_account(service, item)
                         if dismissed:
                             return
-                        await asyncio.to_thread(
+                        summaries.append(await asyncio.to_thread(
                             favorites_store.apply_favorite_import, item.source, item.account_ref, item.tracks,
                             notify_on=asyncio.get_running_loop().call_soon_threadsafe,
-                        )
+                        ))
                         applied += 1
                     except (PermissionError, AppleAuthError, SessionRejectedError):
                         failed.append((item.source, "session_error"))
@@ -264,9 +282,14 @@ def show_favorite_import(page: ft.Page, picker: ft.FilePicker, service) -> None:
             else:
                 close_dialog(page, dialog)
                 if failed:
-                    notify(page, t(_KEY + "all_connected_partial", errors=_format_errors(failed)), kind="warning")
+                    notify(
+                        page,
+                        f"{applied_message(summaries)}. "
+                        + t(_KEY + "all_connected_partial", errors=_format_errors(failed)),
+                        kind="warning",
+                    )
                 else:
-                    notify(page, t(_KEY + "saved"), kind="success")
+                    notify(page, applied_message(summaries), kind="success")
             finally:
                 busy = False
                 render()
@@ -286,7 +309,7 @@ def show_favorite_import(page: ft.Page, picker: ft.FilePicker, service) -> None:
                     return
             if dismissed:
                 return
-            await asyncio.to_thread(
+            summary = await asyncio.to_thread(
                 favorites_store.apply_favorite_import, batch.source, batch.account_ref, batch.tracks,
                 notify_on=asyncio.get_running_loop().call_soon_threadsafe,
             )
@@ -294,7 +317,7 @@ def show_favorite_import(page: ft.Page, picker: ft.FilePicker, service) -> None:
             set_status("save_error", error=True)
         else:
             close_dialog(page, dialog)
-            notify(page, t(_KEY + "saved"), kind="success")
+            notify(page, applied_message([summary]), kind="success")
         finally:
             busy = False
             render()

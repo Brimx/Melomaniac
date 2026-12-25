@@ -369,6 +369,77 @@ def parse_local_playlist(text: str, filename: str = "", order: str = "artist-tit
     return pairs
 
 
+def unreadable_playlist_entries(
+    text: str, filename: str = "", order: str = "artist-title"
+) -> list[tuple[int, str]]:
+    """Entradas que ``parse_local_playlist`` descarta o lee dañadas.
+
+    Devuelve ``(línea, texto)``: líneas sin título utilizable y líneas con bytes
+    que no se pudieron decodificar (``\ufffd``). En XSPF/XML/WPL la «línea» es
+    el número de pista dentro del archivo.
+    """
+    ext = os.path.splitext(filename)[1].lower() if filename else ""
+    if ext in ('.xspf', '.xml', '.wpl'):
+        try:
+            root = ET.fromstring(text)
+        except ET.ParseError:
+            root = None
+        if root is not None:
+            if ext == '.wpl':
+                entries = [m.get('src', '') for m in root.findall('.//media')]
+                bad = [not _parse_local_line(os.path.basename(e.replace('\\', '/')), order=order)
+                       for e in entries]
+            else:
+                ns = {'s': 'http://xspf.org/ns/0/'}
+                found = root.findall('.//s:track', ns)
+                entries = [(t.findtext('s:location', default='', namespaces=ns) or
+                            t.findtext('s:creator', default='', namespaces=ns) or '') for t in found]
+                bad = [not (t.findtext('s:title', default='', namespaces=ns) or '').strip() for t in found]
+            if entries:
+                return [(n, entry.strip()) for n, (entry, skip) in enumerate(zip(entries, bad), 1)
+                        if skip or '\ufffd' in entry]
+
+    lines = text.splitlines()
+    is_pls = ext == '.pls' or any(l.strip().lower() == '[playlist]' for l in lines[:5])
+    result: list[tuple[int, str]] = []
+    if ext == '.csv' and not is_pls:
+        reader = csv.reader(io.StringIO(text))
+        rows = list(reader)
+        for number, row in enumerate(rows, 1):
+            if not any(cell.strip() for cell in row):
+                continue
+            joined = ",".join(row)
+            # La primera fila puede ser la cabecera: si no produce pista, no cuenta.
+            single = ",".join(rows[0]) + "\n" + joined if number > 1 else joined
+            if number == 1 and any(k in row[0].lower() for k in ('title', 'name', 'track', 'song', 'artis')):
+                continue
+            if not _parse_csv(single, order=order) or '\ufffd' in joined:
+                result.append((number, joined))
+        return result
+
+    pending = ""
+    for number, line in enumerate(lines, 1):
+        line = line.strip()
+        if not line:
+            continue
+        if is_pls:
+            m = re.match(r'^Title\d+=(.*)$', line, re.IGNORECASE)
+            if m and (not _parse_local_line(m.group(1), order=order) or '\ufffd' in line):
+                result.append((number, line))
+            continue
+        m = re.match(r'^#EXTINF\s*:\s*-?\d+\s*,\s*(.+)$', line, re.IGNORECASE)
+        if m:
+            pending = m.group(1)
+            continue
+        if line.startswith('#'):
+            continue
+        raw = pending if pending else os.path.basename(line.replace('\\', '/'))
+        pending = ""
+        if not _parse_local_line(raw, order=order) or '\ufffd' in raw:
+            result.append((number, line))
+    return result
+
+
 _LOCAL_AUDIO_EXTENSIONS = frozenset({
     ".mp3", ".flac", ".aac", ".ogg", ".wav", ".m4a", ".wma", ".opus", ".aiff", ".aif",
 })

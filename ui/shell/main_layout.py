@@ -691,10 +691,13 @@ class LayoutController:
             content=ui._skeleton_view, bgcolor=ft.Colors.TRANSPARENT, visible=False, **_sf
         )
 
+        from ui.mobile import is_compact
+
         empty_col = empty_state(
             PIcons.PLAYLIST,
             t("manage.empty.title"),
-            subtitle=t("manage.empty.subtitle"),
+            # En compacto no hay panel izquierdo: se abre desde la cabecera.
+            subtitle=t("manage.empty.subtitle_compact" if is_compact(ui.page) else "manage.empty.subtitle"),
             action_label=t("manage.empty.search_catalog"),
             on_action=lambda _: ui._on_toggle_catalog_search(),
         )

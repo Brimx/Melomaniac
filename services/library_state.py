@@ -47,6 +47,31 @@ def visible_library_sources(app_state=None, library_state=None) -> list[str]:
     return visible
 
 
+@dataclass
+class ImportStats:
+    """Qué pasó en la última importación; viaja en ``manifest.import_stats``."""
+
+    read: int = 0
+    added: int = 0
+    already: int = 0
+    skipped: list[tuple[int, str]] = field(default_factory=list)
+    incomplete: bool = False
+    missing: int = 0  # cuántas faltan por leer, si la plataforma dio el total
+
+
+def _missing_count(meta, tracks) -> int:
+    total = getattr(meta, "source_total", None)
+    return max(0, total - len(tracks)) if isinstance(total, int) else 0
+
+
+def _is_incomplete(meta, tracks) -> bool:
+    """La plataforma reconoce que faltan pistas por leer."""
+    total = getattr(meta, "source_total", None)
+    return (getattr(meta, "read_complete", None) is False
+            or getattr(meta, "from_stale_cache", False) is True
+            or (isinstance(total, int) and len(tracks) < total))
+
+
 class LibraryState:
     """Coordina sync_source / get_playlists / refresh. Persistencia atómica."""
 
@@ -298,7 +323,7 @@ class LibraryState:
             raise RuntimeError("service no disponible")
         pid = normalize_playlist_id(platform, playlist_id_or_url)
         if not pid:
-            raise ValueError("Playlist sin identificador válido")
+            raise ValueError(t("library.error.invalid_id"))
 
         source = playlist_id_or_url if platform == "Apple Music" else pid
         snap = self.get_snapshot(platform)
@@ -313,7 +338,8 @@ class LibraryState:
         else:
             meta, tracks = await self.service.fetch_playlist(platform, source, None, use_cache=False)
         if not tracks:
-            raise ValueError("La playlist no devolvió canciones; no se guardó el manifiesto")
+            raise ValueError(t("library.error.empty_playlist"))
+        incomplete = _is_incomplete(meta, tracks)
         meta_name = str(getattr(meta, "name", "") or "") if meta is not None else ""
         meta_desc = str(getattr(meta, "description", "") or "") if meta is not None else ""
         resolved_name = name or meta_name or f"Playlist {pid}"
@@ -381,6 +407,10 @@ class LibraryState:
             tracks=tracks,
             manifest_id=key,
         )
+        manifest.import_stats = ImportStats(
+            read=len(tracks), added=len(manifest.tracks), incomplete=incomplete,
+            missing=_missing_count(meta, tracks),
+        )
         self.notify()
         return manifest
 
@@ -421,7 +451,7 @@ class LibraryState:
             raise RuntimeError("service no disponible")
         pid = normalize_playlist_id(platform, playlist_id_or_url)
         if not pid and not target_manifest_id:
-            raise ValueError("Playlist sin identificador válido")
+            raise ValueError(t("library.error.invalid_id"))
 
         manifests_dir = get_local_manifests_dir()
         if target_manifest_id:
@@ -429,7 +459,7 @@ class LibraryState:
                 load_local_manifest, target_manifest_id, manifests_dir=manifests_dir
             )
             if existing is None:
-                raise FileNotFoundError("Manifiesto no encontrado")
+                raise FileNotFoundError(t("library.error.manifest_missing"))
             target_key = existing.manifest_id
             pid = existing.id or pid
         else:
@@ -469,7 +499,16 @@ class LibraryState:
             ):
                 raise ValueError(t("sync.reason.incomplete_playlist"))
         else:
-            _, tracks = await self.service.fetch_playlist(platform, source, None, use_cache=False)
+            meta, tracks = await self.service.fetch_playlist(platform, source, None, use_cache=False)
+        # Vacío o a medias: no se puede afirmar que la copia esté al día.
+        incomplete = not tracks or _is_incomplete(meta, tracks)
+
+        def _with_stats(manifest, added: int):
+            manifest.import_stats = ImportStats(
+                read=len(tracks), added=added, already=max(0, len(tracks) - added),
+                incomplete=incomplete, missing=_missing_count(meta, tracks),
+            )
+            return manifest
 
         # ``fetch_playlist_detail`` ya puede haber actualizado una copia vinculada
         # sin editar vía ``refresh_linked_manifest``: releemos para detectarlo y
@@ -491,10 +530,10 @@ class LibraryState:
                 match_fuzzy=True,
             )
             self.notify()
-            return final_manifest, added, before_count, True
+            return _with_stats(final_manifest, added), added, before_count, True
 
         if not tracks:
-            return existing, 0, before_count, True
+            return _with_stats(existing, 0), 0, before_count, True
 
         updated, added = await asyncio.to_thread(
             append_tracks_to_manifest,
@@ -506,7 +545,7 @@ class LibraryState:
         final_manifest = updated or existing
         if added > 0:
             self.notify()
-        return final_manifest, added, before_count, True
+        return _with_stats(final_manifest, added), added, before_count, True
 
     def can_sync_manifest(self, identifier: str) -> bool:
         """Indica si un manifiesto local proviene de una plataforma remota sincronizable."""
@@ -520,18 +559,20 @@ class LibraryState:
 
     async def sync_imported_manifest(self, identifier: str) -> tuple[object, int, int]:
         """Actualiza el manifiesto abierto añadiendo pistas nuevas sin crear copias."""
+        from core.i18n import t
+
         manifest = await asyncio.to_thread(self.load_local_manifest, identifier)
         if manifest is None:
-            raise FileNotFoundError("Manifiesto no encontrado")
+            raise FileNotFoundError(t("library.error.manifest_missing"))
         if manifest.platform not in PLATFORM_ORDER:
-            raise ValueError("Esta playlist local no proviene de una plataforma remota")
+            raise ValueError(t("library.error.not_remote"))
         source = (
             manifest.external_url
             if manifest.platform == "Apple Music" and manifest.external_url
             else (manifest.id or manifest.external_url)
         )
         if not source:
-            raise ValueError("La playlist no tiene identificador remoto")
+            raise ValueError(t("library.error.no_remote_id"))
         updated, added, existing_count, _ = await self.import_or_sync_playlist_manifest(
             manifest.platform,
             source,
@@ -584,7 +625,8 @@ class LibraryState:
             manifest_key,
             save_local_manifest,
         )
-        from engine.parsers import build_local_tracks, parse_local_playlist_with_paths
+        from engine.parsers import (build_local_tracks, parse_local_playlist_with_paths,
+                                    unreadable_playlist_entries)
 
         path_str = str(file_path or "").strip()
         if not path_str:
@@ -593,7 +635,7 @@ class LibraryState:
         if not src.is_file():
             raise FileNotFoundError(path_str)
 
-        def _parse_file() -> tuple[str, list]:
+        def _parse_file() -> tuple[str, list, list]:
             text = src.read_text(encoding="utf-8", errors="replace")
             pairs = parse_local_playlist_with_paths(
                 text,
@@ -602,9 +644,12 @@ class LibraryState:
             )
             parsed_tracks = build_local_tracks(pairs) if pairs else []
             resolved_name = (name or "").strip() or src.stem or "Playlist importada"
-            return resolved_name, parsed_tracks
+            unreadable = unreadable_playlist_entries(
+                text, filename=str(src), order=order or "artist-title"
+            )
+            return resolved_name, parsed_tracks, unreadable
 
-        resolved_name, tracks = await asyncio.to_thread(_parse_file)
+        resolved_name, tracks, unreadable = await asyncio.to_thread(_parse_file)
         if not tracks:
             raise ValueError(t("manage.actions.no_tracks_in_file"))
 
@@ -624,7 +669,11 @@ class LibraryState:
                 )
                 if added > 0:
                     self.notify()
-                return (updated or existing), added, existing_count, True
+                final = updated or existing
+                final.import_stats = ImportStats(
+                    read=len(tracks), added=added, already=len(tracks) - added, skipped=unreadable,
+                )
+                return final, added, existing_count, True
             if conflict_mode == "create_new":
                 existing_names = {
                     m.name.casefold()
@@ -651,6 +700,9 @@ class LibraryState:
             description=src.name,
             tracks=tracks,
             manifest_id=key,
+        )
+        manifest.import_stats = ImportStats(
+            read=len(tracks), added=len(manifest.tracks), skipped=unreadable,
         )
         self.notify()
         if conflict_mode in ("merge", "create_new"):

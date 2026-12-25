@@ -11,7 +11,9 @@ from engine.match import duration_to_seconds
 from core.i18n import t, tn
 from core.models import Track, TransferState
 from core.state import AppState
-from ui.components.widgets import _ghost_btn, paper_shadow, safe_update
+from core.transfer import TransferIssue, TransferReport, existing_summary, kind_reason
+from ui.components.widgets import _ghost_btn, notify, paper_shadow, safe_update
+from ui.dialogs.transfer_report import TransferReportDialog
 from ui.theme.fonts import FONT_TEXT
 from ui.theme.icons import PIcons, app_icon
 from ui.theme.tokens import (
@@ -183,22 +185,29 @@ def make_preflight_status_row(host, on_status_change=None):
 
 
 async def resolve_tracks_for_destination(
-    host, dest: str, tracks: list[Track], *, on_progress=None
+    host, dest: str, tracks: list[Track], *, on_progress=None, dropped: list | None = None
 ) -> list[Track]:
     """Resuelve pistas que no tengan ID en ``dest`` usando el servicio.
 
     ``on_progress(done, total)``, si se pasa, se invoca tras cada pista:
     resolver cientos de canciones sin ningún avance parecía una transferencia
-    colgada que nunca iniciaba.
+    colgada que nunca iniciaba. ``dropped``, si se pasa, recibe
+    ``(pista, motivo)`` por cada una que no sale: ``not_found``, ``revision``,
+    ``error`` o ``repeated``.
     """
     service = getattr(host.state, "service", None)
     sem = asyncio.Semaphore(1 if dest == "Apple Music" else get_transfer_concurrency(dest))
     done_count = 0
 
+    def _drop(tr: Track, kind: str) -> None:
+        if dropped is not None:
+            dropped.append((tr, kind))
+
     async def _resolve_one(tr: Track) -> Track | None:
         if tr.platform == dest and tr.id:
             return tr
         if service is None or not hasattr(service, "search_with_fallback"):
+            _drop(tr, "error")
             return None
         async with sem:
             try:
@@ -210,6 +219,7 @@ async def resolve_tracks_for_destination(
                 )
             except Exception as exc:
                 host.state.log(f"[WARN] {dest}: {type(exc).__name__}")
+                _drop(tr, "error")
                 return None
         if res and res.track_id and not res.needs_review and not res.low_confidence:
             return Track(
@@ -224,6 +234,7 @@ async def resolve_tracks_for_destination(
                 isrc=getattr(res, "isrc", "") or tr.isrc,
                 img_url=tr.img_url,
             )
+        _drop(tr, "revision" if res and res.track_id else "not_found")
         return None
 
     async def _tracked(tr: Track) -> Track | None:
@@ -244,6 +255,7 @@ async def resolve_tracks_for_destination(
             continue
         origin = (source.platform, source.id)
         if item.id in origins and (not source.id or origins[item.id] != origin):
+            _drop(source, "repeated")
             continue
         origins[item.id] = origin
         resolved.append(item)
@@ -304,6 +316,69 @@ async def add_tracks_to_existing_destination(
     state.transfer_total = len(tracks)
     state.transfer_progress = 0
     _notify_state()
+    # Cuentas sobre lo que pidió el usuario, no sobre lo que se pudo resolver.
+    dropped: list[tuple[Track, str]] = []
+    failures: list[tuple[Track, str]] = []
+
+    def _report(added: int, already: int) -> TransferReport:
+        issues = [
+            TransferIssue(track, kind, kind_reason(kind))
+            for track, kind in (*dropped, *failures) if kind != "repeated"
+        ]
+        return TransferReport(
+            started_at="", finished_at="", elapsed_s=0.0, destination=dest,
+            status="DONE", title=playlist_name, description="", playlist_id=playlist_id,
+            detected=len(tracks), processed=len(tracks), confirmed=added, issues=issues,
+            added_to_existing=True, already=already,
+            repeated=sum(kind == "repeated" for _, kind in dropped),
+        )
+
+    def _announce(report: TransferReport, message: str = "", *, error: bool = False) -> None:
+        """Aviso con «Ver detalles» cuando algo quedó sin hacer."""
+        message = message or f"«{playlist_name}»: {existing_summary(report)}"
+        page = getattr(host, "page", None)
+        if page is None:
+            host._snack(message, error=True)
+            return
+        notify(
+            page, message, kind="error" if error else "warning",
+            action=t("manage.progress.view_details"),
+            on_action=lambda _: TransferReportDialog(page, state, report).show(),
+        )
+
+    def _finish(added: int, already: int, sent: list[Track] = ()) -> None:
+        report = _report(added, already)
+        if added == len(sent):
+            report.added_tracks = list(sent)
+        # Escritura a medias sin saber cuáles: se pide revisar el destino.
+        if added < len(sent) and not failures and all(k == "repeated" for _, k in dropped):
+            state.log(f"[WARN] {added}/{len(sent)} pistas añadidas a «{playlist_name}» ({dest})")
+            host._snack(
+                t("dialogs.transfer_helpers.add_incomplete", added=added, total=len(sent),
+                  playlist=playlist_name, dest=dest),
+                error=True,
+            )
+            return
+        if not report.all_ok:
+            state.log(f"[WARN] «{playlist_name}» ({dest}): {existing_summary(report)}")
+            _announce(report)
+            return
+        state.log(f"[SUCCESS] «{playlist_name}» ({dest}): {existing_summary(report)}")
+        if not added and already and not report.repeated:
+            host._snack(t("dialogs.add_to_playlist.already_in_playlist", playlist=playlist_name))
+        elif not already and not report.repeated:
+            host._snack(
+                tn(
+                    "dialogs.transfer_helpers.added_tracks.one",
+                    "dialogs.transfer_helpers.added_tracks.other",
+                    added,
+                    playlist=playlist_name,
+                    dest=dest,
+                )
+            )
+        else:
+            host._snack(f"«{playlist_name}»: {existing_summary(report)}")
+
     try:
         def _on_resolve_progress(done: int, _total: int) -> None:
             state.transfer_progress = done
@@ -318,10 +393,10 @@ async def add_tracks_to_existing_destination(
             )
         )
         resolved = await resolve_tracks_for_destination(
-            host, dest, tracks, on_progress=_on_resolve_progress
+            host, dest, tracks, on_progress=_on_resolve_progress, dropped=dropped
         )
         if not resolved:
-            host._snack(t("dialogs.transfer_helpers.no_matches", dest=dest), error=True)
+            _announce(_report(0, 0), t("dialogs.transfer_helpers.no_matches", dest=dest), error=True)
             return 0
 
         # Solo se anexan las que faltan: reinsertar las ya presentes hacía
@@ -329,6 +404,7 @@ async def add_tracks_to_existing_destination(
         # Cuando hay diario activo, ``append_remote_tracks`` ya hace esta
         # lectura dentro del bloqueo y filtra las presentes sin duplicar GETs.
         to_add = resolved
+        already = 0
         journaled = getattr(state, "job_journal", None) is not None
         reader = getattr(service, "read_playlist_ids", None)
         if not journaled and callable(reader):
@@ -340,10 +416,9 @@ async def add_tracks_to_existing_destination(
                 return 0
             if present:
                 to_add = [tr for tr in resolved if str(tr.id) not in present]
+                already = len(resolved) - len(to_add)
                 if not to_add:
-                    host._snack(
-                        t("dialogs.add_to_playlist.already_in_playlist", playlist=playlist_name)
-                    )
+                    _finish(0, already)
                     return 0
 
         expected = len(to_add)
@@ -359,14 +434,18 @@ async def add_tracks_to_existing_destination(
                     batch_fn = state.append_remote_tracks
                 added = int(await batch_fn(dest, playlist_id, to_add))
                 if journaled:
-                    # El diario descarta altas concurrentes y lanza si la escritura es parcial.
-                    if added == 0:
-                        host._snack(t("dialogs.add_to_playlist.already_in_playlist", playlist=playlist_name))
-                        return 0
-                    expected = state.transfer_total = added
+                    # El diario descarta las ya presentes (comprobadas bajo el
+                    # bloqueo) y lanza si la escritura es parcial.
+                    already = len(to_add) - added
+                    state.transfer_total = added
             except Exception as exc:  # pylint: disable=broad-exception-caught
                 state.log(f"[ERROR] add_tracks_to_playlist({dest}): {exc}")
-                host._snack(t("dialogs.transfer_helpers.add_error", error=exc), error=True)
+                # Pudo entrar una parte: quedan «sin confirmar», no como fallidas.
+                failures.extend((tr, "unverified") for tr in to_add)
+                _announce(
+                    _report(0, already),
+                    t("dialogs.transfer_helpers.add_error", error=exc), error=True,
+                )
                 return 0
             state.transfer_progress = expected
         elif callable(getattr(service, "add_track", None)):
@@ -375,40 +454,18 @@ async def add_tracks_to_existing_destination(
                     ok, _msg = await service.add_track(dest, playlist_id, tr.id)
                     if ok:
                         added += 1
+                    else:
+                        failures.append((tr, "api_rejected"))
                 except Exception as exc:  # pylint: disable=broad-exception-caught
                     state.log(f"[WARN] add_track({tr.name}): {exc}")
+                    failures.append((tr, "unverified"))
                 state.transfer_progress += 1
                 _notify_state()
         else:
             host._snack(t("dialogs.transfer_helpers.add_not_supported"), error=True)
             return 0
 
-        if added < expected:
-            state.log(f"[WARN] {added}/{expected} pistas añadidas a «{playlist_name}» ({dest})")
-            host._snack(
-                t(
-                    "dialogs.transfer_helpers.add_incomplete",
-                    added=added,
-                    total=expected,
-                    playlist=playlist_name,
-                    dest=dest,
-                ),
-                error=True,
-            )
-            return added
-
-        state.log(
-            f"[SUCCESS] {added}/{expected} pistas añadidas a «{playlist_name}» ({dest})"
-        )
-        host._snack(
-            tn(
-                "dialogs.transfer_helpers.added_tracks.one",
-                "dialogs.transfer_helpers.added_tracks.other",
-                added,
-                playlist=playlist_name,
-                dest=dest,
-            )
-        )
+        _finish(added, already, [] if journaled and added < len(to_add) else to_add)
         return added
     except Exception as exc:  # pylint: disable=broad-exception-caught
         state.log(f"[ERROR] add_tracks_to_existing_destination({dest}): {exc}")

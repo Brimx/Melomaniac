@@ -16,6 +16,7 @@ from ui.components.widgets import close_dialog, notify, safe_update, spawn_task
 from ui.dialogs.recovery_panel import AlternativeSearchPanel, RecoveryCandidate
 from ui.theme.icons import PIcons, app_icon
 from ui.theme.tokens import ACCENT, TEXT_MUTED
+from ui.views.library_dialogs import _notify_manifest_import_result
 from ui.views.download_recovery import (
     candidate_to_recovery,
     open_youtube_recovery_dialog,
@@ -504,7 +505,11 @@ def _on_sync_manifest(view, _e=None) -> None:
                 view.summary.id
             )
         except Exception as exc:  # noqa: BLE001
-            notify(view._page_ref, t("playlist_detail.notify.sync_manifest_error", error=exc), kind="error")
+            notify(
+                view._page_ref, t("playlist_detail.notify.sync_manifest_error", error=exc),
+                kind="error", action=t("library.notify.retry"),
+                on_action=lambda _: _on_sync_manifest(view),
+            )
             return
         finally:
             view._syncing_manifest = False
@@ -513,19 +518,15 @@ def _on_sync_manifest(view, _e=None) -> None:
                 safe_update(sync_btn)
 
         changed = added > 0 or len(manifest.tracks) != len(view._tracks)
-        if added > 0:
-            notify(
-                view._page_ref,
-                tn(
-                    "library.notify.synced_manifest_added_one",
-                    "library.notify.synced_manifest_added_other",
-                    added,
-                    name=manifest.name,
-                    existing=existing_count,
-                ),
-            )
-        else:
-            notify(view._page_ref, t("library.notify.synced_manifest_uptodate", name=manifest.name))
+        _notify_manifest_import_result(
+            view._page_ref,
+            manifest,
+            added=added,
+            existing_count=existing_count,
+            was_updated=True,
+            view=view,
+            retry=lambda: _on_sync_manifest(view),
+        )
         if changed:
             await view.reload()
 

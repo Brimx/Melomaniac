@@ -22,10 +22,14 @@ from core.i18n import t
 from core.models import Track
 from core.transfer import (
     TransferIssue,
+    KIND_ORDER,
     TransferReport,
     append_resolution_log,
-    format_elapsed,
+    extra_figures,
+    report_detail,
+    report_headline,
     report_to_text,
+    summary_figures,
 )
 from engine.normalizer import playlist_url
 from services.authentication import TRANSFER_HISTORY_JSONL, TRANSFER_REPORTS_DIR
@@ -38,7 +42,6 @@ from ui.components.widgets import (
     app_text,
     close_dialog,
     dialog_action,
-    kicker,
     notify,
     open_external,
     paper_shadow,
@@ -78,13 +81,14 @@ from ui.theme.tokens import (
     WARNING,
 )
 
-_KIND_ORDER = ("not_found", "revision", "api_rejected", "error")
 _KIND_ICON_STATUS = {
     "not_found": "not_found",
     "revision": "revision_necesaria",
     "api_rejected": "error",
     "error": "error",
+    "unverified": "pending",
 }
+_ADDED_ROWS = 100
 
 
 class TransferReportDialog:
@@ -104,10 +108,13 @@ class TransferReportDialog:
         self._active_issue: TransferIssue | None = None
         self._search_panel: AlternativeSearchPanel | None = None
         self._last_query = ""
+        # Botonera en compacto: va dentro del cuerpo y sobrevive a los repintados.
+        self._footer: ft.Control | None = None
 
     # ── API pública ────────────────────────────────────────────────
 
     def show(self) -> None:
+        self._footer = None
         self._render_report()
         actions: list[ft.Control] = [
             _ghost_btn(
@@ -129,7 +136,7 @@ class TransferReportDialog:
             actions.append(_primary_btn(
                 t("dialogs.transfer_report.verify_job"), None, self._on_resume, height=36,
             ))
-        actions.append(_primary_btn(t("dialogs.common.close"), None, self._on_close, height=36))
+        actions.append(_primary_btn(t("dialogs.common.close"), None, self._on_close_button, height=36))
         # En compacto el cuerpo debe caber en la ventana: sin page= la
         # adaptación de app_dialog no se activa y un min_width fijo de 360 px
         # desborda en móvil, aplastando estadísticas y filas.
@@ -157,12 +164,12 @@ class TransferReportDialog:
                 )
                 for _i in range(0, len(actions), 2)
             ]
-            self._body.controls.append(
-                ft.Column(controls=_grid_rows, spacing=SPACE_2, tight=True)
-            )
+            self._footer = ft.Column(controls=_grid_rows, spacing=SPACE_2, tight=True)
+            self._body.controls.append(self._footer)
             actions = []
+        title_key = "title_add" if self.report.added_to_existing else "title"
         self._dlg = app_dialog(
-            t("dialogs.transfer_report.title"),
+            t(f"dialogs.transfer_report.{title_key}"),
             ft.Container(
                 content=self._body,
                 width=body_width,
@@ -171,7 +178,7 @@ class TransferReportDialog:
             ),
             actions,
             width=None,
-            icon=PIcons.CHECK_CIRCLE,
+            icon=PIcons.CHECK_CIRCLE if self.report.all_ok else PIcons.WARNING_CIRCLE,
             scrollable=True,
             page=self.page,
         )
@@ -188,36 +195,31 @@ class TransferReportDialog:
         self._search_panel = None
         controls: list[ft.Control] = [
             self._build_header(),
+            self._build_result_banner(),
             self._build_stats(),
         ]
-        phase = getattr(self.report, "recovery_phase", "")
-        if phase:
-            key = "review_job" if self.report.verification_pending else "resume_job_hint"
-            controls.append(self._build_warning_banner(t(f"dialogs.transfer_report.{key}")))
-        elif self.report.status == "ERROR":
-            controls.append(self._build_error_banner())
+        if extras := extra_figures(self.report):
+            controls.append(app_text(extras, size=FS_META, color=TEXT_MUTED, font_family=FONT_TEXT))
         missing = self.report.missing
-        if missing:
-            controls.append(kicker(t("dialogs.transfer_report.kicker_missing", count=len(missing))))
-            controls.append(self._build_sections(missing))
-        elif getattr(self.report, "verification_pending", False):
-            controls.append(self._build_warning_banner(
-                t("dialogs.transfer_report.verification_pending")
+        resolved = self.report.resolved
+        if not self._searchable() and self.report.attention:
+            key = "search_after_verify" if self.report.playlist_id else "search_no_playlist"
+            controls.append(app_text(
+                t(f"dialogs.transfer_report.{key}"),
+                size=FS_META, color=TEXT_MUTED, font_family=FONT_TEXT,
             ))
-        elif self.report.confirmed < self.report.detected:
-            controls.append(self._build_warning_banner(
-                t(
-                    "dialogs.transfer_report.unconfirmed_warning",
-                    count=self.report.detected - self.report.confirmed,
-                )
-            ))
-        else:
-            controls.append(self._build_success_banner())
+        if missing or resolved or self.report.added_tracks:
+            controls.append(self._build_sections(missing, resolved, self.report.added_tracks))
+        if self._footer is not None:
+            controls.append(self._footer)
         self._body.controls = controls
         self._refresh()
 
+    def _searchable(self) -> bool:
+        return bool(self.report.playlist_id) and not self.report.recovery_phase
+
     def _show_search(self, issue: TransferIssue) -> None:
-        if not self.report.playlist_id or getattr(self.report, "recovery_phase", ""):
+        if not self._searchable():
             notify(
                 self.page,
                 t("dialogs.transfer_report.no_dest_playlist"),
@@ -267,11 +269,18 @@ class TransferReportDialog:
         self._last_query = self._search_panel.last_query
         self._body.controls = [self._search_panel]
         self._refresh()
+        # El campo ya viene relleno: buscar sin pedir otro clic.
+        self.page.run_task(self._search_panel.run_search)
 
     # ── Cabecera y resumen ─────────────────────────────────────────
 
     def _build_header(self) -> ft.Control:
         description = (self.report.description or "").strip() or t("dialogs.transfer_report.no_description")
+        description_line = app_text(
+            description, size=FS_META, color=TEXT_MUTED, font_family=FONT_TEXT,
+            max_lines=2, overflow=ft.TextOverflow.ELLIPSIS,
+            visible=not self.report.added_to_existing,
+        )
         return ft.Container(
             content=ft.Column([
                 app_text(
@@ -279,12 +288,9 @@ class TransferReportDialog:
                     size=16, color=TEXT_PRIMARY, font_family=FONT_HEADLINE_BOLD,
                     max_lines=2, overflow=ft.TextOverflow.ELLIPSIS,
                 ),
+                description_line,
                 app_text(
-                    description, size=FS_META, color=TEXT_MUTED, font_family=FONT_TEXT,
-                    max_lines=2, overflow=ft.TextOverflow.ELLIPSIS,
-                ),
-                app_text(
-                    f"{self.report.destination} · {self.report.status}",
+                    self.report.destination,
                     size=FS_META, color=TEXT_MUTED, font_family=mono_family("light"),
                 ),
             ], spacing=SPACE_1, tight=True),
@@ -296,7 +302,7 @@ class TransferReportDialog:
         )
 
     def _build_stats(self) -> ft.Control:
-        def _stat(label: str, value: str, color: str) -> ft.Control:
+        def _stat(label: str, value: str, color: str, on_click=None) -> ft.Control:
             return ft.Container(
                 content=ft.Column([
                     app_text(
@@ -316,37 +322,57 @@ class TransferReportDialog:
                 bgcolor=BG_INSET,
                 border=ft.Border.all(1, BORDER_CONTROL),
                 border_radius=RADIUS_SHARP,
+                on_click=on_click,
+                ink=on_click is not None,
             )
 
-        missing = len(self.report.missing)
-        verif_pending = bool(getattr(self.report, "verification_pending", False))
+        pending = self.report.verification_pending and not self.report.confirmed
+        colors = {
+            "confirmed": WARNING if pending else SUCCESS,
+            "detected": ACCENT,
+            "time": TEXT_PRIMARY,
+            # Sin verificar, un «0 por revisar» no es una buena noticia.
+            "missing": (WARNING if self.report.attention
+                        else TEXT_MUTED if self.report.unverified else SUCCESS),
+        }
         stats = [
             _stat(
-                t("dialogs.transfer_report.stat_confirmed"),
-                t("dialogs.transfer_report.stat_pending") if verif_pending else str(self.report.confirmed),
-                WARNING if verif_pending else SUCCESS,
-            ),
-            _stat(t("dialogs.transfer_report.stat_detected"), str(self.report.detected), ACCENT),
-            _stat(t("dialogs.transfer_report.stat_time"), format_elapsed(self.report.elapsed_s), TEXT_PRIMARY),
-            _stat(t("dialogs.transfer_report.stat_missing"), str(missing), WARNING if missing else SUCCESS),
+                t(f"dialogs.transfer_report.stat_{key}"), value, colors[key],
+                self._expand_pending if key == "missing" and self.report.attention else None,
+            )
+            for key, value in summary_figures(self.report)
         ]
         from ui.mobile import is_compact
 
         if is_compact(self.page):
-            # 2×2: en una sola fila cada tarjeta queda demasiado estrecha y
-            # las etiquetas se parten letra a letra.
-            return ft.Column([
-                ft.Row(stats[:2], spacing=SPACE_2),
-                ft.Row(stats[2:], spacing=SPACE_2),
-            ], spacing=SPACE_2, tight=True)
+            # De dos en dos: en una sola fila cada tarjeta queda demasiado
+            # estrecha y las etiquetas se parten letra a letra.
+            return ft.Column(
+                [ft.Row(stats[i:i + 2], spacing=SPACE_2) for i in range(0, len(stats), 2)],
+                spacing=SPACE_2, tight=True,
+            )
         return ft.Row(stats, spacing=SPACE_2)
 
-    def _build_success_banner(self) -> ft.Control:
+    def _expand_pending(self, _e=None) -> None:
+        """Despliega la primera sección con incidencias (va primera en la lista)."""
+        for control in self._body.controls:
+            if isinstance(control, ft.ExpansionPanelList):
+                control.controls[0].expanded = True
+                self._refresh()
+
+    def _build_result_banner(self) -> ft.Control:
+        headline = report_headline(self.report)
+        if self.report.all_ok:
+            return self._build_success_banner(headline)
+        detail = report_detail(self.report)
+        return self._build_warning_banner(f"{headline}\n{detail}" if detail else headline)
+
+    def _build_success_banner(self, message: str) -> ft.Control:
         return ft.Container(
             content=ft.Row([
                 app_icon(PIcons.CHECK_CIRCLE, color=SUCCESS, size=18, fill=True),
                 app_text(
-                    t("dialogs.transfer_report.all_confirmed"),
+                    message,
                     size=11, color=SUCCESS, font_family=FONT_TEXT, expand=True,
                 ),
             ], spacing=SPACE_2),
@@ -372,26 +398,30 @@ class TransferReportDialog:
             border_radius=RADIUS_SHARP,
         )
 
-    def _build_error_banner(self) -> ft.Control:
-        return self._build_warning_banner(
-            t("dialogs.transfer_report.interrupted_warning")
-        )
-
     # ── Incidencias ────────────────────────────────────────────────
 
-    def _build_sections(self, missing: list[TransferIssue]) -> ft.Control:
+    def _build_sections(self, missing: list[TransferIssue], resolved: list[TransferIssue] = (),
+                        added: list[Track] = ()) -> ft.Control:
+        groups = [
+            (kind, [issue for issue in missing if issue.kind == kind]) for kind in KIND_ORDER
+        ]
+        groups.append(("resolved", list(resolved)))
         panels: list[ft.ExpansionPanel] = []
-        for kind in _KIND_ORDER:
-            group = [issue for issue in missing if issue.kind == kind]
+        for kind, group in groups:
             if not group:
                 continue
-            kind_lbl = t(f"dialogs.transfer_report.kind_{kind}")
+            done = kind == "resolved"
+            label = t(f"dialogs.transfer_report.{'resolved_section' if done else 'kind_' + kind}")
             header = ft.ListTile(
-                leading=_status_icon(_KIND_ICON_STATUS[kind]),
+                leading=_status_icon("found" if done else _KIND_ICON_STATUS[kind]),
                 title=app_text(
-                    f"{kind_lbl} ({len(group)})",
+                    f"{label} ({len(group)})",
                     size=11, color=TEXT_PRIMARY,
                     font_family=FONT_HEADLINE_SEMI,
+                ),
+                subtitle=None if done else app_text(
+                    t(f"dialogs.transfer_report.hint_{kind}"),
+                    size=FS_META, color=TEXT_MUTED, font_family=FONT_TEXT,
                 ),
                 dense=True,
             )
@@ -405,9 +435,11 @@ class TransferReportDialog:
                     padding=ft.Padding.only(left=6, right=6, bottom=6),
                 ),
                 bgcolor=BG_SURFACE,
-                expanded=(kind == "not_found"),
+                expanded=not panels and not done,
                 can_tap_header=True,
             ))
+        if added:
+            panels.append(self._build_added_panel(added))
         return ft.ExpansionPanelList(
             controls=panels,
             elevation=0,
@@ -416,33 +448,68 @@ class TransferReportDialog:
             spacing=SPACE_2,
         )
 
+    def _build_added_panel(self, added: list[Track]) -> ft.ExpansionPanel:
+        """Las completadas, plegadas; con listas enormes se pintan las primeras."""
+        rows: list[ft.Control] = [
+            app_text(
+                f"{track.name} · {track.artist}", size=FS_META, color=TEXT_MUTED,
+                font_family=FONT_TEXT, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS,
+            )
+            for track in added[:_ADDED_ROWS]
+        ]
+        if len(added) > _ADDED_ROWS:
+            rows.append(app_text(
+                t("library.import_report.more", count=len(added) - _ADDED_ROWS),
+                size=FS_META, color=TEXT_MUTED, font_family=FONT_TEXT,
+            ))
+        return ft.ExpansionPanel(
+            header=ft.ListTile(
+                leading=_status_icon("found"),
+                title=app_text(
+                    f"{t('dialogs.transfer_report.added_section')} ({len(added)})",
+                    size=11, color=TEXT_PRIMARY, font_family=FONT_HEADLINE_SEMI,
+                ),
+                dense=True,
+            ),
+            content=ft.Container(
+                content=ft.Column(rows, spacing=SPACE_1, tight=True),
+                padding=ft.Padding.only(left=12, right=12, bottom=8),
+            ),
+            bgcolor=BG_SURFACE,
+            can_tap_header=True,
+        )
+
     def _build_issue_row(self, issue: TransferIssue) -> ft.Control:
         track = issue.track
-        reason = issue.reason or t(f"dialogs.transfer_report.kind_reason_{issue.kind}")
-        search = dialog_action(
-            t("dialogs.recovery.search_btn"),
-            lambda _e: self._show_search(issue),
-            kind="primary",
-            icon=PIcons.MAGNIFYING_GLASS,
-        )
-        search.visible = not bool(getattr(self.report, "recovery_phase", ""))
+        if issue.resolved:
+            reason = t("dialogs.transfer_report.resolved_reason")
+        else:
+            reason = issue.reason or t(f"dialogs.transfer_report.kind_reason_{issue.kind}")
+        controls: list[ft.Control] = [
+            _status_icon("found" if issue.resolved else _KIND_ICON_STATUS[issue.kind]),
+            ft.Column([
+                app_text(
+                    track.name, size=12, color=TEXT_PRIMARY,
+                    font_family=FONT_HEADLINE_SEMI,
+                    max_lines=1, overflow=ft.TextOverflow.ELLIPSIS,
+                ),
+                app_text(
+                    f"{track.artist} · {reason}",
+                    size=FS_META, color=TEXT_MUTED, font_family=FONT_TEXT,
+                    max_lines=3, overflow=ft.TextOverflow.ELLIPSIS,
+                ),
+            ], spacing=SPACE_0, tight=True, expand=True),
+        ]
+        # Una «sin confirmar» puede estar ya en la playlist: insertarla duplicaría.
+        if not issue.resolved and issue.kind != "unverified" and self._searchable():
+            controls.append(dialog_action(
+                t("dialogs.recovery.search_btn"),
+                lambda _e: self._show_search(issue),
+                kind="primary",
+                icon=PIcons.MAGNIFYING_GLASS,
+            ))
         return ft.Container(
-            content=ft.Row([
-                _status_icon(_KIND_ICON_STATUS[issue.kind]),
-                ft.Column([
-                    app_text(
-                        track.name, size=12, color=TEXT_PRIMARY,
-                        font_family=FONT_HEADLINE_SEMI,
-                        max_lines=1, overflow=ft.TextOverflow.ELLIPSIS,
-                    ),
-                    app_text(
-                        f"{track.artist} · {reason}",
-                        size=FS_META, color=TEXT_MUTED, font_family=FONT_TEXT,
-                        max_lines=2, overflow=ft.TextOverflow.ELLIPSIS,
-                    ),
-                ], spacing=SPACE_0, tight=True, expand=True),
-                search,
-            ], spacing=SPACE_2, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            content=ft.Row(controls, spacing=SPACE_2, vertical_alignment=ft.CrossAxisAlignment.CENTER),
             padding=ft.Padding.symmetric(horizontal=6, vertical=4),
             border=ft.Border.only(bottom=ft.BorderSide(1, BORDER_ROW)),
         )
@@ -479,10 +546,12 @@ class TransferReportDialog:
         except Exception as exc:  # pylint: disable=broad-exception-caught
             self.state.log(t("dialogs.transfer_report.log_cache_failed", error=exc))
         try:
-            append_resolution_log(
-                self.report, issue, track, TRANSFER_HISTORY_JSONL,
-                query=self._last_query,
-            )
+            # Añadir a una playlist existente no dejó registro que resolver.
+            if not self.report.added_to_existing:
+                append_resolution_log(
+                    self.report, issue, track, TRANSFER_HISTORY_JSONL,
+                    query=self._last_query,
+                )
         except OSError as exc:
             self.state.log(t("dialogs.transfer_report.log_resolution_failed", error=exc))
         self.state.log(
@@ -524,6 +593,17 @@ class TransferReportDialog:
             if self.state.last_report is not None:
                 self.report = self.state.last_report
                 self.show()
+
+    def _on_close_button(self, e=None) -> None:
+        self._on_close(e)
+        # Cerrado con cosas pendientes: queda a un toque volver a abrirlo.
+        if self.report.missing:
+            notify(
+                self.page,
+                report_headline(self.report),
+                action=t("manage.progress.view_details"),
+                on_action=lambda _: self.show(),
+            )
 
     def _on_close(self, _e=None) -> None:
         if self._search_panel is not None:

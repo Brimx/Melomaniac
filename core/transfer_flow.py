@@ -19,9 +19,10 @@ from core.transfer import (
     TransferIssue,
     append_transfer_log,
     build_transfer_report,
-    failure_reason_from_exc,
+    kind_reason,
     search_with_rate_limit_backoff,
 )
+from core.i18n import t
 from core.config import TRANSFER_MAX_CONSECUTIVE_ERRORS, get_transfer_concurrency
 from core.cache import make_cache_key, unwrap_search_result
 from core.jobs import opaque_id, track_snapshot
@@ -78,6 +79,11 @@ def _is_network_error(exc: BaseException) -> bool:
         tok in msg
         for tok in ("timed out", "timeout", "connection", "temporarily unavailable", "502", "503", "504")
     )
+
+
+def _reason(name: str, **kwargs) -> str:
+    """Motivo llano y traducido; el detalle técnico queda solo en el registro."""
+    return t(f"dialogs.transfer_report.reason_{name}", **kwargs)
 
 
 class TransferRunner:
@@ -211,7 +217,7 @@ class TransferRunner:
             self._prepare_transfer_tracks(selected)
             for track in selected:
                 track.transfer_status = "error"
-                track.failure_reason = "No procesada: título de playlist vacío"
+                track.failure_reason = _reason("no_playlist_title")
                 self._state.transfer_error_tracks.append(track)
             self._state.transfer_state = TransferState.ERROR
             self._finalize_transfer_report(
@@ -246,6 +252,7 @@ class TransferRunner:
         response_confirmed = False
         verification_pending = False
         completed_count = 0
+        no_matches = False
         # BatchedNotifier: notifica cada 10 items para no saturar UI (regla 6)
         BATCH_SIZE = 10
         batch_pending = [0]  # lista para mutar en closure
@@ -278,7 +285,7 @@ class TransferRunner:
             suffix = " (caché)" if from_cache else ""
             if match.track_id and match.needs_review:
                 track.transfer_status = "revision_necesaria"
-                track.failure_reason = f"Confianza fuzzy <{FUZZY_REVISION_THRESHOLD}% (título/artista){suffix}"
+                track.failure_reason = kind_reason("revision")
                 _append_occurrence(self._state.pending_review_tracks, track)
                 self._state._log(
                     f"[WARN]  ⚠ Revisión necesaria (fuzzy <{FUZZY_REVISION_THRESHOLD}%{suffix}): {track.name[:42]}"
@@ -286,7 +293,7 @@ class TransferRunner:
             elif match.track_id and match.low_confidence:
                 if getattr(track, "platform", "") == "local":
                     track.transfer_status = "not_found"
-                    track.failure_reason = f"Similitud <{FUZZY_IDEAL}% (umbral local estricto){suffix}"
+                    track.failure_reason = _reason("local_low")
                     self._state._log(
                         f"[WARN]  ✗ Local · fuzzy <{FUZZY_IDEAL}% rechazado{suffix}: {track.name[:42]}"
                     )
@@ -304,11 +311,7 @@ class TransferRunner:
                     self._state._log(f"[SUCCESS] ✓ Encontrada: {track.name[:42]}")
             else:
                 track.transfer_status = "not_found"
-                track.failure_reason = (
-                    track.failure_reason or "Sin resultados (caché)"
-                    if from_cache
-                    else "Sin resultados en la API del destino"
-                )
+                track.failure_reason = kind_reason("not_found")
                 if not from_cache:
                     self._state._log(f"[ERROR]   ✗ No encontrada: {track.name[:42]}")
                 _append_occurrence(self._state.failed_tracks, track)
@@ -325,7 +328,7 @@ class TransferRunner:
             cn, ca = clean_metadata(track.name, track.artist)
             if not cn.strip():
                 track.transfer_status = "error"
-                track.failure_reason = "Metadatos vacíos tras The Purge"
+                track.failure_reason = _reason("no_title")
                 self._state._log(f"[ERROR] Metadatos vacíos, saltando: '{track.name[:42]}'")
                 _append_occurrence(self._state.failed_tracks, track)
                 completed_count += 1
@@ -464,7 +467,7 @@ class TransferRunner:
                     if first_rate_limit is None:
                         first_rate_limit = result
                     track.transfer_status = "error"
-                    track.failure_reason  = f"Rate limit ({result.retry_after}s)"
+                    track.failure_reason  = _reason("rate_limit")
                     _append_occurrence(self._state.failed_tracks, track)
                     _append_occurrence(self._state.transfer_error_tracks, track)
                 elif isinstance(result, Exception):
@@ -474,7 +477,10 @@ class TransferRunner:
                     ):
                         first_auth_error = result
                     track.transfer_status = "error"
-                    track.failure_reason  = failure_reason_from_exc(result)
+                    track.failure_reason  = _reason(
+                        "auth" if _is_auth_error(result)
+                        else "network" if _is_network_error(result) else "generic"
+                    )
                     self._state._log(f"[ERROR] Excepción en '{track.name[:30]}': {result}")
                     _append_occurrence(self._state.failed_tracks, track)
                     _append_occurrence(self._state.transfer_error_tracks, track)
@@ -485,7 +491,7 @@ class TransferRunner:
                         or (prior[0].platform, prior[0].id) != (track.platform, track.id)
                     ):
                         track.transfer_status = "revision_necesaria"
-                        track.failure_reason = "Otra pista de origen coincide con el mismo destino"
+                        track.failure_reason = _reason("same_match")
                         self._state.pending_review_tracks.append(track)
                         continue
                     dest_ids.append(result)
@@ -562,7 +568,7 @@ class TransferRunner:
                         if rejected_offset <= len(matching):
                             t = matching[-rejected_offset]
                             t.transfer_status = "error"
-                            t.failure_reason  = "La API del destino no confirmó la inserción"
+                            t.failure_reason  = kind_reason("api_rejected")
                             self._state._log(f"[ERROR] ⚠ No insertada por API ({dest}): {t.name[:42]}")
                             _append_occurrence(self._state.api_rejected_tracks, t)
                     self._state._log(
@@ -580,6 +586,7 @@ class TransferRunner:
                 self._state._log("[WARN]  Solo coincidencias con baja confianza (revisión); no se creó playlist.")
                 self._state.transfer_state = TransferState.DONE
             else:
+                no_matches = True
                 raise RuntimeError("No se encontraron coincidencias en el destino.")
 
         except asyncio.CancelledError:
@@ -625,6 +632,7 @@ class TransferRunner:
                 title=eff_title,
                 description=eff_description,
                 verification_pending=verification_pending,
+                no_matches=no_matches,
             )
             if self._state.last_report is not None and recovery_phase in ("pending", "review"):
                 self._state.last_report.recovery_id = job_id
@@ -668,7 +676,7 @@ class TransferRunner:
         for vid, count in Counter(getattr(exc, "pending_ids", [])).items():
             for track in dest_id_to_tracks.get(vid, ())[-count:]:
                 track.transfer_status = "error"
-                track.failure_reason = "Inserción interrumpida por error de API"
+                track.failure_reason = _reason("insert_interrupted")
                 _append_occurrence(self._state.api_rejected_tracks, track)
 
     def _finalize_transfer_report(
@@ -681,6 +689,7 @@ class TransferRunner:
         title: Optional[str] = None,
         description: Optional[str] = None,
         verification_pending: bool = False,
+        no_matches: bool = False,
     ) -> None:
         """Construye y persiste el reporte al cerrar la transferencia.
 
@@ -699,6 +708,7 @@ class TransferRunner:
         status = "DONE" if self._state.transfer_state == TransferState.DONE else "ERROR"
         session_tracks = self._state.tracks if tracks is None else tracks
         errored = list(self._state.transfer_error_tracks)
+        unconfirmed: list[Track] = []
         if self._state.transfer_state == TransferState.ERROR:
             # Un corte a mitad deja pistas sin procesar: se listan también
             # para que el reporte no parezca más limpio de lo que fue.
@@ -715,14 +725,17 @@ class TransferRunner:
                 if not track.selected or id(track) in known:
                     continue
                 if track.transfer_status in ("pending", "searching"):
-                    track.failure_reason = "No procesada: transferencia interrumpida"
+                    track.failure_reason = _reason("not_processed")
                     errored.append(track)
                 elif track.transfer_status == "found" and not self._state.last_created_playlist_id:
                     # Se encontró en el destino pero la playlist no llegó a
                     # crearse (o se desconoce su ID): no está en ningún lado.
+                    if verification_pending:
+                        track.failure_reason = kind_reason("unverified")
+                        unconfirmed.append(track)
+                        continue
                     track.transfer_status = "error"
-                    track.failure_reason = ("Inserción sin confirmar" if verification_pending
-                                            else "No insertada: no se creó la playlist de destino")
+                    track.failure_reason = _reason("not_inserted")
                     errored.append(track)
         report = build_transfer_report(
             started_at=self._state.transfer_started_iso or finished_iso,
@@ -743,10 +756,19 @@ class TransferRunner:
             pending_review=self._state.pending_review_tracks,
             api_rejected=self._state.api_rejected_tracks,
             errored=errored,
+            unverified=unconfirmed,
+            no_matches=no_matches,
             verification_pending=verification_pending,
             by_occurrence=tracks is not None,
         )
         report.operation_id = operation_id
+        if not verification_pending:
+            listed = {id(issue.track) for issue in report.issues}
+            added = [track for track in session_tracks
+                     if track.selected and track.transfer_status == "found" and id(track) not in listed]
+            # Solo si coinciden con lo confirmado por la plataforma.
+            if len(added) == report.confirmed:
+                report.added_tracks = added
         self._state.last_report = report
         try:
             append_transfer_log(report, TRANSFER_HISTORY_JSONL)

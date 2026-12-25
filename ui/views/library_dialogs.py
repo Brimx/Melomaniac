@@ -9,6 +9,8 @@ import flet as ft
 from core.config import LOCAL_LIBRARY_LABEL, PLATFORM_ORDER
 from core.i18n import t, tn
 from engine.local_manifests import detect_platform_from_url
+from services.library_state import ImportStats
+from ui.dialogs.import_report import ImportReportDialog
 from ui.components.context_menu import ContextMenuAction, show_context_menu
 from ui.components.widgets import (
     _ghost_btn,
@@ -282,26 +284,58 @@ def _notify_manifest_import_result(
     existing_count: int,
     was_updated: bool,
     from_card: bool = False,
+    view=None,
+    retry=None,
 ) -> None:
-    """Notifica si la playlist fue importada por primera vez o actualizada sin duplicados."""
-    if not was_updated:
+    """Dice qué entró, qué ya estaba y qué no se pudo leer."""
+    stats = getattr(manifest, "import_stats", None)
+    if not isinstance(stats, ImportStats):
+        stats = None
+    kind = "info"
+    if stats is not None and stats.incomplete:
+        kind = "warning"
+        key = "library.notify.incomplete_update" if was_updated else "library.notify.incomplete_new"
+        message = t(key, name=manifest.name, count=added if was_updated else len(manifest.tracks))
+        if stats.missing:
+            message += " · " + tn(
+                "library.notify.missing_one", "library.notify.missing_other", stats.missing
+            )
+    elif not was_updated:
         one_key = "library.notify.saved_manifest_one" if from_card else "library.notify.imported_manifest_one"
         other_key = "library.notify.saved_manifest_other" if from_card else "library.notify.imported_manifest_other"
-        notify(page, tn(one_key, other_key, len(manifest.tracks), name=manifest.name))
-        return
-    if added > 0:
-        notify(
-            page,
-            tn(
-                "library.notify.synced_manifest_added_one",
-                "library.notify.synced_manifest_added_other",
-                added,
-                name=manifest.name,
-                existing=existing_count,
-            ),
+        message = tn(one_key, other_key, len(manifest.tracks), name=manifest.name)
+    elif added > 0:
+        message = tn(
+            "library.notify.synced_manifest_added_one",
+            "library.notify.synced_manifest_added_other",
+            added,
+            name=manifest.name,
+            existing=stats.already if stats is not None else existing_count,
         )
     else:
-        notify(page, t("library.notify.synced_manifest_uptodate", name=manifest.name))
+        message = t("library.notify.synced_manifest_uptodate", name=manifest.name)
+
+    if stats is None or not stats.skipped:
+        # Sin saber qué falta, lo único útil es repetir la lectura incremental.
+        offer = retry if kind == "warning" else None
+        notify(
+            page, message, kind=kind,
+            action=t("library.notify.retry") if offer else None,
+            on_action=(lambda _: offer()) if offer else None,
+            duration=8000 if offer else None,
+        )
+        return
+    skipped = list(stats.skipped)
+    notify(
+        page,
+        f"{message} · " + tn(
+            "library.notify.unreadable_one", "library.notify.unreadable_other", len(skipped)
+        ),
+        kind="warning",
+        action=t("manage.progress.view_details"),
+        on_action=lambda _: ImportReportDialog(page, manifest, skipped, view).show(),
+        duration=8000,
+    )
 
 
 def _save_remote_as_manifest(view, summary) -> None:
@@ -322,7 +356,11 @@ def _save_remote_as_manifest(view, summary) -> None:
                 manifest = await view.library_state.import_summary_as_manifest(summary)
                 added, existing_count, was_updated = len(manifest.tracks), 0, False
         except Exception as exc:  # noqa: BLE001
-            notify(view._page_ref, t("library.notify.import_error", error=exc), kind="error")
+            notify(
+                view._page_ref, t("library.notify.import_error", error=exc), kind="error",
+                action=t("library.notify.retry"),
+                on_action=lambda _: _save_remote_as_manifest(view, summary),
+            )
             return
         _notify_manifest_import_result(
             view._page_ref,
@@ -331,6 +369,8 @@ def _save_remote_as_manifest(view, summary) -> None:
             existing_count=existing_count,
             was_updated=was_updated,
             from_card=True,
+            view=view,
+            retry=lambda: _save_remote_as_manifest(view, summary),
         )
 
     try:
@@ -586,6 +626,7 @@ def _open_import_dialog(view) -> None:
                         added=added,
                         existing_count=existing_count,
                         was_updated=was_updated,
+                        view=view,
                     )
 
                 try:
@@ -703,6 +744,9 @@ def _open_import_dialog(view) -> None:
                 import_btn.disabled = False
                 status_txt.value = t("library.import_dialog.error_import", error=exc)
                 status_txt.color = ERROR_COL
+                # En un reintento el diálogo ya está cerrado: el error va en aviso.
+                if getattr(dlg, "open", True) is False:
+                    notify(view._page_ref, status_txt.value, kind="error")
                 try:
                     import_btn.update()
                     status_txt.update()
@@ -716,6 +760,8 @@ def _open_import_dialog(view) -> None:
                 added=added,
                 existing_count=existing_count,
                 was_updated=was_updated,
+                view=view,
+                retry=lambda: view._page_ref.run_task(_run_import),
             )
 
         try:
