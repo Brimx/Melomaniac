@@ -65,6 +65,11 @@ from ui.theme.tokens import (
     WARNING,
 )
 
+_SERVER_FIELD_LABELS: dict[str, str] = {
+    "endpoint": "config.playback.extensions.server_url_label",
+    "username": "config.playback.extensions.server_user_label",
+    "password": "config.playback.extensions.server_pass_label",
+}
 EXTENSIONS_DOCS_URL: str = f"{REPO_URL}/blob/main/docs/extensions.md"
 
 
@@ -96,6 +101,14 @@ def _format_probe_summary(probe: list[dict[str, Any]]) -> tuple[str, str]:
     if html_items:
         return t("config.playback.extensions.probe_html", total=len(probe)), WARNING
     return t("config.playback.extensions.probe_fail", total=len(probe)), ERROR_COL
+
+
+def _is_narrow(view: Any) -> bool:
+    """Sin ancho para texto y botones en una fila: se apilan."""
+    from ui.mobile import is_android, is_mobile_preview
+
+    width = getattr(getattr(view, "_page_ref", None), "width", None)
+    return is_android() or is_mobile_preview() or (isinstance(width, (int, float)) and 0 < width < 900)
 
 
 def _build_extension_row(view: Any, ext: Any) -> ft.Container:
@@ -159,9 +172,8 @@ def _build_extension_row(view: Any, ext: Any) -> ft.Container:
         await reload_extensions_ui(view)
         notify(view._page_ref, t("config.playback.extensions.deleted", name=ext.name))
 
-    action_controls: list[ft.Control] = [
-        app_switch(value=bool(ext.enabled), on_change=_on_toggle),
-    ]
+    switch = app_switch(value=bool(ext.enabled), on_change=_on_toggle)
+    action_controls: list[ft.Control] = []
     if getattr(ext, "user_fields", ()) or getattr(ext, "protocol", "") == "opensubsonic":
         action_controls.append(
             _ghost_btn(
@@ -187,27 +199,33 @@ def _build_extension_row(view: Any, ext: Any) -> ft.Container:
             ),
         ]
     )
-    actions = ft.Row(
-        controls=action_controls,
-        spacing=SPACE_2,
-        tight=True,
-        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-    )
-
+    if _is_narrow(view):
+        info_controls[0].expand = True
+        content: ft.Control = ft.Column(
+            controls=[
+                ft.Row([info_controls[0], switch], spacing=SPACE_3),
+                *info_controls[1:],
+                ft.Row(action_controls, spacing=SPACE_2, run_spacing=SPACE_2, wrap=True),
+            ],
+            spacing=SPACE_2,
+            tight=True,
+        )
+    else:
+        content = ft.Row(
+            controls=[
+                ft.Column(controls=info_controls, spacing=SPACE_1, expand=True),
+                switch,
+                *action_controls,
+            ],
+            spacing=SPACE_2,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        )
     return ft.Container(
-        bgcolor=BG_SURFACE,
+        bgcolor=BG_PANEL,
         border=ft.Border.all(1, BORDER_MUTED),
         border_radius=RADIUS_SM,
         padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_2),
-        content=ft.Row(
-            controls=[
-                ft.Column(controls=info_controls, spacing=SPACE_1, expand=True),
-                actions,
-            ],
-            spacing=SPACE_3,
-            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-        ),
+        content=content,
     )
 
 
@@ -310,7 +328,9 @@ def open_extension_credentials_dialog(view: Any, ext: Any) -> None:
     ]
     for f in fields:
         key = str(f.get("key") or "")
-        label = str(f.get("label") or key)
+        # El servidor OpenSubsonic trae etiquetas en inglés en el manifiesto.
+        label_key = _SERVER_FIELD_LABELS.get(key) if ext.protocol == "opensubsonic" else None
+        label = t(label_key) if label_key else str(f.get("label") or key)
         is_secret = bool(f.get("secret", False))
         controls.append(app_text(label, size=FS_SM, color=TEXT_PRIMARY, font_family=FONT_HEADLINE))
         tf = app_text_field(
@@ -454,25 +474,27 @@ def open_repositories_dialog(view: Any, _e=None) -> None:
                     remove_extension_repository(rurl)
                     _render_repos()
 
-                controls.append(
-                    ft.Row(
-                        controls=[
-                            app_text(
-                                repo.get("name") or repo["url"],
-                                size=FS_SM,
-                                color=TEXT_PRIMARY,
-                                font_family=FONT_HEADLINE,
-                                max_lines=1,
-                                overflow=ft.TextOverflow.ELLIPSIS,
-                                expand=True,
-                            ),
-                            _ghost_btn(t("config.playback.extensions.btn_browse"), PIcons.GLOBE, _open_repo, height=28),
-                            _ghost_btn(t("config.playback.extensions.btn_remove"), PIcons.TRASH, _del_repo, height=28),
-                        ],
+                name_txt = app_text(
+                    repo.get("name") or repo["url"],
+                    size=FS_SM,
+                    color=TEXT_PRIMARY,
+                    font_family=FONT_HEADLINE,
+                    max_lines=1,
+                    overflow=ft.TextOverflow.ELLIPSIS,
+                )
+                buttons = [
+                    _ghost_btn(t("config.playback.extensions.btn_browse"), PIcons.GLOBE, _open_repo, height=28),
+                    _ghost_btn(t("config.playback.extensions.btn_remove"), PIcons.TRASH, _del_repo, height=28),
+                ]
+                if _is_narrow(view):
+                    controls.append(ft.Column([name_txt, ft.Row(buttons, spacing=SPACE_2)], spacing=SPACE_1, tight=True))
+                else:
+                    name_txt.expand = True
+                    controls.append(ft.Row(
+                        [name_txt, *buttons],
                         spacing=SPACE_2,
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                    )
-                )
+                    ))
             repos_col.controls = controls
         safe_update(repos_col)
 
@@ -759,69 +781,40 @@ def open_add_extension_dialog(view: Any, _e=None) -> None:
 
 def build_extensions_card(view: Any) -> ft.Container:
     """Construye la tarjeta de Extensiones de audio para Config → Reproducción."""
+    from ui.views.config_sections import cfg_card
+
     view._extensions_list_col = ft.Column(spacing=SPACE_2, tight=True)
     render_extensions_list(view)
 
-    header = ft.Row(
+    buttons = ft.Row(
         controls=[
-            ft.Column(
-                controls=[
-                    app_text(
-                        t("config.playback.extensions.card_title"),
-                        size=FS_SEC,
-                        color=TEXT_PRIMARY,
-                        font_family=FONT_HEADLINE,
-                    ),
-                    app_text(
-                        t("config.playback.extensions.card_desc"),
-                        size=FS_META,
-                        color=TEXT_MUTED,
-                        font_family=FONT_TEXT,
-                    ),
-                ],
-                spacing=SPACE_1,
-                expand=True,
+            _primary_btn(
+                t("config.playback.extensions.btn_add"),
+                PIcons.PLUS,
+                lambda _e: open_add_extension_dialog(view),
+                height=32,
             ),
-            ft.Row(
-                controls=[
-                    _ghost_btn(
-                        t("config.playback.extensions.btn_where"),
-                        PIcons.GLOBE,
-                        lambda _e: open_external(view._page_ref, EXTENSIONS_DOCS_URL),
-                        height=32,
-                    ),
-                    _ghost_btn(
-                        t("config.playback.extensions.btn_repos"),
-                        PIcons.BOOKS,
-                        lambda _e: open_repositories_dialog(view),
-                        height=32,
-                    ),
-                    _primary_btn(
-                        t("config.playback.extensions.btn_add"),
-                        PIcons.PLUS,
-                        lambda _e: open_add_extension_dialog(view),
-                        height=32,
-                    ),
-                ],
-                spacing=SPACE_2,
-                tight=True,
+            _ghost_btn(
+                t("config.playback.extensions.btn_repos"),
+                PIcons.BOOKS,
+                lambda _e: open_repositories_dialog(view),
+                height=32,
+            ),
+            _ghost_btn(
+                t("config.playback.extensions.btn_where"),
+                PIcons.GLOBE,
+                lambda _e: open_external(view._page_ref, EXTENSIONS_DOCS_URL),
+                height=32,
             ),
         ],
-        spacing=SPACE_3,
-        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        spacing=SPACE_2,
+        run_spacing=SPACE_2,
+        wrap=True,
     )
-
-    return ft.Container(
-        bgcolor=BG_PANEL,
-        border=ft.Border.all(1, BORDER_MUTED),
-        border_radius=RADIUS_SHARP,
-        padding=ft.Padding.all(SPACE_4),
-        content=ft.Column(
-            controls=[header, view._extensions_list_col],
-            spacing=SPACE_3,
-            tight=True,
-        ),
+    return cfg_card(
+        t("config.playback.extensions.card_title"),
+        t("config.playback.extensions.card_desc"),
+        [ft.Column([buttons, view._extensions_list_col], spacing=SPACE_3, tight=True)],
     )
 
 
