@@ -145,6 +145,26 @@ def _trim_tail(text: str, limit: int) -> str:
     return cleaned[-limit:]
 
 
+_URL_RE = re.compile(r"(https?://)([^/\s?#\"'<>]+)([^\s?#\"'<>]*)([?#][^\s\"'<>]*)?", re.IGNORECASE)
+_PUBLIC_URL_HOSTS = (
+    "youtube.com", "googlevideo.com", "googleapis.com", "ytimg.com", "apple.com", "mzstatic.com",
+    "spotify.com", "scdn.co", "deezer.com", "github.com", "githubusercontent.com", "lrclib.net",
+)
+
+
+def _redact_url(match: re.Match[str]) -> str:
+    """Conserva host y ruta solo en servicios públicos; la consulta nunca.
+
+    Un addon puede llevar la clave en la ruta y un servidor propio (OpenSubsonic)
+    manda usuario y token en la consulta: ahí no se conserva ni el host.
+    """
+    scheme, host, path, query = match.groups()
+    name = host.rsplit("@", 1)[-1].split(":", 1)[0].casefold()
+    if "@" in host or not any(name == h or name.endswith("." + h) for h in _PUBLIC_URL_HOSTS):
+        return f"{scheme}{_MASK}"
+    return f"{scheme}{host}{path}{'?' + _MASK if query else ''}"
+
+
 def redact_text(text: str) -> str:
     """Enmascara tokens, cookies, rutas con usuario y correos en el cliente."""
     if not text:
@@ -152,7 +172,7 @@ def redact_text(text: str) -> str:
     out = text.replace("\x00", "")
     for pattern, repl in _REDACT_RULES:
         out = pattern.sub(repl, out)
-    return out
+    return _URL_RE.sub(_redact_url, out)
 
 
 def detect_install_channel() -> str:

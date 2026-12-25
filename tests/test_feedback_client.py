@@ -57,6 +57,17 @@ class RedactAndContextTests(unittest.TestCase):
         self.assertIn("C:\\Users\\[redactado]\\Docs", cleaned)
         self.assertIn("Bearer [redactado]", cleaned)
 
+    def test_redact_text_hides_private_servers_and_every_query(self) -> None:
+        out = redact_text(
+            "ConnectError http://192.168.1.5:4533/rest/stream.view?u=ana&t=9f86d0818&s=abc123 "
+            "url='https://addon.example/CLAVESECRETA/stream/7' https://user:pw@casa.example/x "
+            "https://music.youtube.com/watch?v=abc https://api.deezer.com/track/7"
+        )
+        for secret in ("192.168", "ana", "9f86d0818", "addon.example", "CLAVESECRETA", "pw", "casa", "v=abc"):
+            self.assertNotIn(secret, out)
+        self.assertIn("https://music.youtube.com/watch?", out)
+        self.assertIn("https://api.deezer.com/track/7", out)
+
     def test_redact_text_masks_run_media_media_and_var_home(self) -> None:
         raw = (
             "USB en /run/media/santi/DiscoExterno/album.flac\n"
