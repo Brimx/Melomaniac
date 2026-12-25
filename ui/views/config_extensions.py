@@ -10,11 +10,18 @@ import flet as ft
 from core.config import REPO_URL
 from core.i18n import t
 from services.audio_extensions import (
+    add_extension_repository,
     extensions_dir,
+    fetch_repository_index,
     get_extension_resolver,
     install_extension_from_file,
     install_extension_from_url,
+    install_opensubsonic_server,
+    list_extension_repositories,
     list_installed_extensions,
+    load_extension_credentials,
+    remove_extension_repository,
+    save_extension_credentials,
     set_extension_enabled,
     uninstall_extension,
 )
@@ -152,9 +159,20 @@ def _build_extension_row(view: Any, ext: Any) -> ft.Container:
         await reload_extensions_ui(view)
         notify(view._page_ref, t("config.playback.extensions.deleted", name=ext.name))
 
-    actions = ft.Row(
-        controls=[
-            app_switch(value=bool(ext.enabled), on_change=_on_toggle),
+    action_controls: list[ft.Control] = [
+        app_switch(value=bool(ext.enabled), on_change=_on_toggle),
+    ]
+    if getattr(ext, "user_fields", ()) or getattr(ext, "protocol", "") == "opensubsonic":
+        action_controls.append(
+            _ghost_btn(
+                t("config.playback.extensions.btn_configure"),
+                PIcons.GEAR,
+                lambda _e, target=ext: open_extension_credentials_dialog(view, target),
+                height=30,
+            )
+        )
+    action_controls.extend(
+        [
             _ghost_btn(
                 t("config.playback.extensions.btn_probe"),
                 PIcons.ARROWS_CLOCKWISE,
@@ -167,7 +185,10 @@ def _build_extension_row(view: Any, ext: Any) -> ft.Container:
                 _on_delete,
                 height=30,
             ),
-        ],
+        ]
+    )
+    actions = ft.Row(
+        controls=action_controls,
         spacing=SPACE_2,
         tight=True,
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -270,6 +291,315 @@ async def reload_extensions_ui(view: Any) -> None:
         render_extensions_list(view)
     if callable(getattr(view, "_changed", None)):
         view._changed()
+
+
+def open_extension_credentials_dialog(view: Any, ext: Any) -> None:
+    """Configura campos locales (servidor/usuario/token) guardados solo en credentials.json."""
+    existing = load_extension_credentials(ext.id)
+    fields = list(getattr(ext, "user_fields", ()) or ())
+    if not fields:
+        return
+    inputs: dict[str, ft.TextField] = {}
+    controls: list[ft.Control] = [
+        app_text(
+            t("config.playback.extensions.creds_intro"),
+            size=FS_BODY,
+            color=TEXT_MUTED,
+            font_family=FONT_TEXT,
+        ),
+    ]
+    for f in fields:
+        key = str(f.get("key") or "")
+        label = str(f.get("label") or key)
+        is_secret = bool(f.get("secret", False))
+        controls.append(app_text(label, size=FS_SM, color=TEXT_PRIMARY, font_family=FONT_HEADLINE))
+        tf = app_text_field(
+            value=existing.get(key, ""),
+            hint_text=label,
+            password=is_secret,
+            can_reveal_password=is_secret,
+            expand=True,
+        )
+        inputs[key] = tf
+        controls.append(tf)
+
+    status_txt = app_text("", size=FS_META, color=TEXT_MUTED, font_family=FONT_TEXT)
+    controls.append(status_txt)
+    dlg_ref: list[ft.AlertDialog | None] = [None]
+
+    async def _on_save(_e=None) -> None:
+        payload = {k: str(tf.value or "").strip() for k, tf in inputs.items()}
+        try:
+            await asyncio.to_thread(save_extension_credentials, ext.id, payload)
+        except Exception as exc:
+            status_txt.value = str(exc)
+            status_txt.color = ERROR_COL
+            safe_update(status_txt)
+            return
+        if dlg_ref[0] is not None:
+            close_dialog(view._page_ref, dlg_ref[0])
+        notify(view._page_ref, t("config.playback.extensions.creds_saved", name=ext.name))
+
+    dlg = app_dialog(
+        t("config.playback.extensions.creds_title", name=ext.name),
+        ft.Column(controls=controls, spacing=SPACE_2, tight=True),
+        [
+            dialog_action(t("config.dialog.close"), lambda _e: close_dialog(view._page_ref, dlg), kind="muted"),
+            dialog_action(t("config.playback.extensions.btn_save"), _on_save, kind="primary"),
+        ],
+        width=480,
+        icon=PIcons.GEAR,
+        scrollable=True,
+        page=view._page_ref,
+    )
+    dlg_ref[0] = dlg
+    show_dialog(view._page_ref, dlg)
+
+
+def open_repositories_dialog(view: Any, _e=None) -> None:
+    """Gestiona repositorios externos (index.json) con instalación en 1 clic."""
+    repo_field = app_text_field(
+        hint_text=t("config.playback.extensions.repo_url_hint"),
+        expand=True,
+    )
+    status_txt = app_text("", size=FS_META, color=TEXT_MUTED, font_family=FONT_TEXT)
+    repos_col = ft.Column(spacing=SPACE_2, tight=True)
+    entries_col = ft.Column(spacing=SPACE_2, tight=True)
+    busy_flag = [False]
+
+    def _set_status(msg: str, color: str = TEXT_MUTED) -> None:
+        status_txt.value = msg
+        status_txt.color = color
+        safe_update(status_txt)
+
+    def _render_entries(index) -> None:
+        installed_ids = {e.id for e in (getattr(view, "_installed_extensions", None) or [])}
+        rows: list[ft.Control] = []
+        for entry in index.extensions:
+            is_inst = entry.id in installed_ids
+
+            async def _install_one(_ev=None, item=entry) -> None:
+                if busy_flag[0]:
+                    return
+                busy_flag[0] = True
+                _set_status(t("config.playback.extensions.installing"), TEXT_MUTED)
+                try:
+                    res = await install_extension_from_url(item.manifest_url, expected_sha256=item.sha256)
+                    if not res.ok:
+                        _set_status(res.error or t("config.playback.extensions.install_failed"), ERROR_COL)
+                        return
+                    await reload_extensions_ui(view)
+                    _render_entries(index)
+                    _set_status(t("config.playback.extensions.installed", name=item.name), SUCCESS)
+                finally:
+                    busy_flag[0] = False
+
+            meta = f"v{entry.version} · {' / '.join(q.upper() for q in entry.qualities)}"
+            rows.append(
+                ft.Container(
+                    bgcolor=BG_SURFACE,
+                    border=ft.Border.all(1, BORDER_MUTED),
+                    border_radius=RADIUS_SM,
+                    padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_2),
+                    content=ft.Row(
+                        controls=[
+                            ft.Column(
+                                controls=[
+                                    app_text(entry.name, size=FS_ROW, color=TEXT_PRIMARY, font_family=FONT_HEADLINE),
+                                    app_text(meta, size=FS_META, color=TEXT_MUTED, font_family=mono_family("light")),
+                                ],
+                                spacing=SPACE_1,
+                                expand=True,
+                            ),
+                            _ghost_btn(
+                                t("config.playback.extensions.btn_reinstall") if is_inst else t("config.playback.extensions.btn_install_one"),
+                                PIcons.CHECK if is_inst else PIcons.PLUS,
+                                _install_one,
+                                height=30,
+                            ),
+                        ],
+                        spacing=SPACE_2,
+                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                )
+            )
+        entries_col.controls = rows
+        safe_update(entries_col)
+
+    def _render_repos() -> None:
+        saved = list_extension_repositories()
+        if not saved:
+            repos_col.controls = [
+                app_text(
+                    t("config.playback.extensions.repos_empty"),
+                    size=FS_SM,
+                    color=TEXT_MUTED,
+                    font_family=FONT_TEXT,
+                )
+            ]
+        else:
+            controls: list[ft.Control] = []
+            for repo in saved:
+                async def _open_repo(_ev=None, rurl=repo["url"]) -> None:
+                    _set_status(t("config.playback.extensions.repo_loading"), TEXT_MUTED)
+                    idx, err = await fetch_repository_index(rurl)
+                    if idx is None:
+                        _set_status(err, ERROR_COL)
+                        return
+                    _render_entries(idx)
+                    _set_status(t("config.playback.extensions.repo_loaded", name=idx.name, count=len(idx.extensions)), SUCCESS)
+
+                def _del_repo(_ev=None, rurl=repo["url"]) -> None:
+                    remove_extension_repository(rurl)
+                    _render_repos()
+
+                controls.append(
+                    ft.Row(
+                        controls=[
+                            app_text(
+                                repo.get("name") or repo["url"],
+                                size=FS_SM,
+                                color=TEXT_PRIMARY,
+                                font_family=FONT_HEADLINE,
+                                max_lines=1,
+                                overflow=ft.TextOverflow.ELLIPSIS,
+                                expand=True,
+                            ),
+                            _ghost_btn(t("config.playback.extensions.btn_browse"), PIcons.GLOBE, _open_repo, height=28),
+                            _ghost_btn(t("config.playback.extensions.btn_remove"), PIcons.TRASH, _del_repo, height=28),
+                        ],
+                        spacing=SPACE_2,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    )
+                )
+            repos_col.controls = controls
+        safe_update(repos_col)
+
+    async def _on_add_repo(_ev=None) -> None:
+        raw_url = str(repo_field.value or "").strip()
+        if not raw_url:
+            _set_status(t("config.playback.extensions.url_required"), WARNING)
+            return
+        _set_status(t("config.playback.extensions.repo_loading"), TEXT_MUTED)
+        idx, err = await add_extension_repository(raw_url)
+        if idx is None:
+            _set_status(err, ERROR_COL)
+            return
+        repo_field.value = ""
+        safe_update(repo_field)
+        _render_repos()
+        _render_entries(idx)
+        _set_status(t("config.playback.extensions.repo_loaded", name=idx.name, count=len(idx.extensions)), SUCCESS)
+
+    _render_repos()
+    body = ft.Column(
+        controls=[
+            app_text(
+                t("config.playback.extensions.repos_intro"),
+                size=FS_BODY,
+                color=TEXT_MUTED,
+                font_family=FONT_TEXT,
+            ),
+            ft.Row(
+                controls=[
+                    repo_field,
+                    _primary_btn(t("config.playback.extensions.btn_add_repo"), PIcons.PLUS, _on_add_repo, height=36),
+                ],
+                spacing=SPACE_2,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+            status_txt,
+            repos_col,
+            entries_col,
+        ],
+        spacing=SPACE_2,
+        tight=True,
+    )
+    dlg = app_dialog(
+        t("config.playback.extensions.repos_title"),
+        body,
+        [dialog_action(t("config.dialog.close"), lambda _e: close_dialog(view._page_ref, dlg), kind="muted")],
+        width=560,
+        icon=PIcons.BOOKS,
+        scrollable=True,
+        page=view._page_ref,
+    )
+    show_dialog(view._page_ref, dlg)
+
+
+def open_personal_server_dialog(view: Any, _e=None) -> None:
+    """Opción secundaria para conectar un servidor personal Navidrome / OpenSubsonic."""
+    name_field = app_text_field(
+        value="Navidrome / OpenSubsonic",
+        hint_text=t("config.playback.extensions.server_name_hint"),
+        expand=True,
+    )
+    url_field = app_text_field(
+        hint_text=t("config.playback.extensions.server_url_hint"),
+        expand=True,
+    )
+    user_field = app_text_field(
+        hint_text=t("config.playback.extensions.server_user_hint"),
+        expand=True,
+    )
+    pass_field = app_text_field(
+        hint_text=t("config.playback.extensions.server_pass_hint"),
+        password=True,
+        can_reveal_password=True,
+        expand=True,
+    )
+    status_txt = app_text("", size=FS_META, color=TEXT_MUTED, font_family=FONT_TEXT)
+    dlg_ref: list[ft.AlertDialog | None] = [None]
+
+    async def _on_connect(_ev=None) -> None:
+        res = await asyncio.to_thread(
+            install_opensubsonic_server,
+            name=str(name_field.value or "").strip(),
+            endpoint=str(url_field.value or "").strip(),
+            username=str(user_field.value or "").strip(),
+            password=str(pass_field.value or "").strip(),
+        )
+        if not res.ok or res.manifest is None:
+            status_txt.value = res.error or t("config.playback.extensions.install_failed")
+            status_txt.color = ERROR_COL
+            safe_update(status_txt)
+            return
+        if dlg_ref[0] is not None:
+            close_dialog(view._page_ref, dlg_ref[0])
+        await reload_extensions_ui(view)
+        notify(view._page_ref, t("config.playback.extensions.installed", name=res.manifest.name))
+
+    body = ft.Column(
+        controls=[
+            app_text(t("config.playback.extensions.server_intro"), size=FS_BODY, color=TEXT_MUTED, font_family=FONT_TEXT),
+            app_text(t("config.playback.extensions.server_name_label"), size=FS_SM, color=TEXT_PRIMARY, font_family=FONT_HEADLINE),
+            name_field,
+            app_text(t("config.playback.extensions.server_url_label"), size=FS_SM, color=TEXT_PRIMARY, font_family=FONT_HEADLINE),
+            url_field,
+            app_text(t("config.playback.extensions.server_user_label"), size=FS_SM, color=TEXT_PRIMARY, font_family=FONT_HEADLINE),
+            user_field,
+            app_text(t("config.playback.extensions.server_pass_label"), size=FS_SM, color=TEXT_PRIMARY, font_family=FONT_HEADLINE),
+            pass_field,
+            status_txt,
+        ],
+        spacing=SPACE_2,
+        tight=True,
+    )
+    dlg = app_dialog(
+        t("config.playback.extensions.server_title"),
+        body,
+        [
+            dialog_action(t("config.dialog.close"), lambda _e: close_dialog(view._page_ref, dlg), kind="muted"),
+            dialog_action(t("config.playback.extensions.btn_save"), _on_connect, kind="primary"),
+        ],
+        width=500,
+        icon=PIcons.FOLDER_OPEN,
+        scrollable=True,
+        page=view._page_ref,
+    )
+    dlg_ref[0] = dlg
+    show_dialog(view._page_ref, dlg)
 
 
 def open_add_extension_dialog(view: Any, _e=None) -> None:
@@ -380,6 +710,15 @@ def open_add_extension_dialog(view: Any, _e=None) -> None:
                         height=34,
                     ),
                     _ghost_btn(
+                        t("config.playback.extensions.btn_personal_server"),
+                        PIcons.GEAR,
+                        lambda _e: (
+                            close_dialog(view._page_ref, dlg_ref[0]) if dlg_ref[0] is not None else None,
+                            open_personal_server_dialog(view),
+                        ),
+                        height=34,
+                    ),
+                    _ghost_btn(
                         t("config.playback.extensions.btn_docs"),
                         PIcons.GLOBE,
                         lambda _e: open_external(view._page_ref, EXTENSIONS_DOCS_URL),
@@ -451,6 +790,12 @@ def build_extensions_card(view: Any) -> ft.Container:
                         lambda _e: open_external(view._page_ref, EXTENSIONS_DOCS_URL),
                         height=32,
                     ),
+                    _ghost_btn(
+                        t("config.playback.extensions.btn_repos"),
+                        PIcons.BOOKS,
+                        lambda _e: open_repositories_dialog(view),
+                        height=32,
+                    ),
                     _primary_btn(
                         t("config.playback.extensions.btn_add"),
                         PIcons.PLUS,
@@ -485,6 +830,9 @@ __all__ = [
     "build_extensions_card",
     "has_loaded_lossless_extension",
     "open_add_extension_dialog",
+    "open_extension_credentials_dialog",
+    "open_personal_server_dialog",
+    "open_repositories_dialog",
     "reload_extensions_ui",
     "render_extensions_list",
 ]

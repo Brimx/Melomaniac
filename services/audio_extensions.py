@@ -17,23 +17,28 @@ import json
 import logging
 import os
 from pathlib import Path
+import secrets
 import shutil
 import tempfile
 import threading
 import time
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 import zipfile
 
 import httpx
 
 from core.audio_extensions import (
     AudioExtensionManifest,
+    ExtensionRepositoryIndex,
     HttpStepSpec,
     ResolvedExtensionStream,
+    adapt_external_addon_manifest,
+    decode_stream_url_field,
     extract_json_path,
     infer_lossless,
     parse_extension_manifest,
+    parse_repository_index,
     pick_best_match,
     render_template,
     validate_endpoint_url,
@@ -50,6 +55,7 @@ MAX_EXTENSION_PACKAGE_BYTES: int = 2 * 1024 * 1024  # 2 MiB (solo manifiestos/da
 COOLDOWN_ERROR_S: float = 30.0
 COOLDOWN_HTML_S: float = 60.0
 COOLDOWN_RATE_LIMIT_S: float = 60.0
+COOLDOWN_PLAYBACK_S: float = 600.0  # pista cuyo stream de extensión no llegó a sonar
 
 _FORBIDDEN_ZIP_SUFFIXES = frozenset(
     {
@@ -186,6 +192,134 @@ def uninstall_extension(
     return True
 
 
+def _credentials_path(ext_id: str, base_dir: Path | str | None = None) -> Path:
+    safe_id = str(ext_id or "").strip().lower()
+    return extensions_dir(base_dir) / safe_id / "credentials.json"
+
+
+def load_extension_credentials(
+    ext_id: str,
+    *,
+    base_dir: Path | str | None = None,
+) -> dict[str, str]:
+    """Lee credenciales locales de una extensión (nunca incluidas en el manifiesto)."""
+    path = _credentials_path(ext_id, base_dir)
+    if not path.is_file():
+        return {}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            return {str(k).strip().lower(): str(v or "").strip() for k, v in raw.items() if str(k).strip()}
+    except Exception:
+        pass
+    return {}
+
+
+def save_extension_credentials(
+    ext_id: str,
+    creds: dict[str, str],
+    *,
+    base_dir: Path | str | None = None,
+) -> None:
+    """Guarda credenciales locales (p. ej. servidor/usuario/token OpenSubsonic)."""
+    clean = {str(k).strip().lower(): str(v or "").strip() for k, v in (creds or {}).items() if str(k).strip()}
+    if "endpoint" in clean and clean["endpoint"]:
+        clean["endpoint"] = validate_endpoint_url(clean["endpoint"])
+    if base_dir is None:
+        ensure_config_dir()
+    _atomic_write_json(_credentials_path(ext_id, base_dir), clean)
+
+
+def _repos_file(base_dir: Path | str | None = None) -> Path:
+    return extensions_dir(base_dir) / "_repositories.json"
+
+
+def list_extension_repositories(base_dir: Path | str | None = None) -> list[dict[str, str]]:
+    """Lista los repositorios externos ``index.json`` añadidos por el usuario."""
+    path = _repos_file(base_dir)
+    if not path.is_file():
+        return []
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(raw, list):
+            return [
+                {
+                    "url": str(item.get("url") or "").strip(),
+                    "name": str(item.get("name") or "").strip(),
+                }
+                for item in raw
+                if isinstance(item, dict) and str(item.get("url") or "").strip()
+            ]
+    except Exception:
+        pass
+    return []
+
+
+def remove_extension_repository(url: str, *, base_dir: Path | str | None = None) -> bool:
+    target = str(url or "").strip().rstrip("/")
+    items = list_extension_repositories(base_dir)
+    kept = [r for r in items if r["url"].rstrip("/") != target]
+    if len(kept) == len(items):
+        return False
+    _atomic_write_json(_repos_file(base_dir), kept)  # type: ignore[arg-type]
+    return True
+
+
+async def fetch_repository_index(
+    url: str,
+    *,
+    timeout_s: float = 15.0,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> tuple[ExtensionRepositoryIndex | None, str]:
+    """Descarga y valida un índice de repositorio externo ``index.json``."""
+    try:
+        safe_url = validate_endpoint_url(url)
+    except ValueError as exc:
+        return None, str(exc)
+    headers = {"User-Agent": f"Melomaniac/{APP_VERSION} ({REPO_URL})", "Accept": "application/json"}
+    try:
+        async with httpx.AsyncClient(
+            timeout=timeout_s,
+            follow_redirects=True,
+            headers=headers,
+            transport=transport,
+            verify=shared_httpx_verify(),
+        ) as client:
+            resp = await client.get(safe_url)
+            if resp.status_code != 200:
+                return None, f"El repositorio devolvió HTTP {resp.status_code}."
+            if _is_html_response(resp):
+                return None, "La URL devolvió HTML en lugar de un índice JSON."
+            if len(resp.content) > MAX_EXTENSION_PACKAGE_BYTES:
+                return None, "El índice supera el tamaño máximo permitido."
+            raw = resp.json()
+    except Exception as exc:
+        return None, f"No se pudo leer el repositorio: {exc}"
+    try:
+        return parse_repository_index(raw, repo_url=safe_url), ""
+    except Exception as exc:
+        return None, f"Índice inválido: {exc}"
+
+
+async def add_extension_repository(
+    url: str,
+    *,
+    timeout_s: float = 15.0,
+    transport: httpx.AsyncBaseTransport | None = None,
+    base_dir: Path | str | None = None,
+) -> tuple[ExtensionRepositoryIndex | None, str]:
+    """Valida y guarda un repositorio externo en ``CONFIG_DIR/extensions/_repositories.json``."""
+    index, err = await fetch_repository_index(url, timeout_s=timeout_s, transport=transport)
+    if index is None:
+        return None, err
+    if base_dir is None:
+        ensure_config_dir()
+    items = [r for r in list_extension_repositories(base_dir) if r["url"].rstrip("/") != index.repo_url.rstrip("/")]
+    items.append({"url": index.repo_url, "name": index.name})
+    _atomic_write_json(_repos_file(base_dir), items)  # type: ignore[arg-type]
+    return index, ""
+
+
 def _install_from_bytes(
     data: bytes,
     filename: str,
@@ -264,6 +398,18 @@ def _install_from_bytes(
 
     try:
         raw_json = json.loads(raw_text)
+        if isinstance(raw_json, dict) and "schema_version" not in raw_json:
+            addon_base = ""
+            if source_url:
+                clean_src = source_url.split("?", 1)[0].rstrip("/")
+                addon_base = (
+                    clean_src[: -len("/manifest.json")]
+                    if clean_src.lower().endswith("/manifest.json")
+                    else clean_src
+                )
+            adapted = adapt_external_addon_manifest(raw_json, base_url=addon_base)
+            if adapted is not None:
+                raw_json = adapted
         manifest = parse_extension_manifest(raw_json)
     except Exception as exc:
         return ExtensionInstallResult(ok=False, error=f"Manifiesto inválido: {exc}")
@@ -316,13 +462,28 @@ async def install_extension_from_url(
     transport: httpx.AsyncBaseTransport | None = None,
     base_dir: Path | str | None = None,
 ) -> ExtensionInstallResult:
-    """Descarga, valida e instala una extensión declarativa desde una URL externa."""
+    """Descarga, valida e instala una extensión o addon HTTP desde una URL externa.
+
+    Acepta tanto enlaces directos a ``manifest.json`` / ``.zip`` como la URL base
+    de un addon HTTP (p. ej. ``https://host/slug/secret``), intentando
+    ``<url>/manifest.json`` automáticamente si la URL base no termina en archivo.
+    """
     try:
         safe_url = validate_endpoint_url(url)
     except ValueError as exc:
         return ExtensionInstallResult(ok=False, error=str(exc))
 
-    headers = {"User-Agent": f"Melomaniac/{APP_VERSION} ({REPO_URL})"}
+    parsed = urlsplit(safe_url)
+    last_seg = parsed.path.rstrip("/").rsplit("/", 1)[-1] if parsed.path.strip("/") else ""
+    candidates = [safe_url]
+    if not Path(last_seg).suffix:
+        base_no_q = safe_url.split("?", 1)[0].rstrip("/")
+        candidates.append(f"{base_no_q}/manifest.json")
+
+    headers = {"User-Agent": f"Melomaniac/{APP_VERSION} ({REPO_URL})", "Accept": "application/json, */*"}
+    last_err = "No se pudo descargar la extensión."
+    final_url = safe_url
+    downloaded: bytes | None = None
     try:
         async with httpx.AsyncClient(
             timeout=timeout_s,
@@ -331,36 +492,88 @@ async def install_extension_from_url(
             transport=transport,
             verify=shared_httpx_verify(),
         ) as client:
-            async with client.stream("GET", safe_url) as resp:
-                if resp.status_code != 200:
-                    return ExtensionInstallResult(
-                        ok=False,
-                        error=f"La URL devolvió HTTP {resp.status_code}.",
-                    )
-                if _is_html_headers(resp.headers):
-                    return ExtensionInstallResult(
-                        ok=False,
-                        error="La URL devolvió HTML en lugar de un manifiesto JSON o paquete zip.",
-                    )
-                buf = bytearray()
-                async for chunk in resp.aiter_bytes():
-                    buf.extend(chunk)
-                    if len(buf) > MAX_EXTENSION_PACKAGE_BYTES:
-                        return ExtensionInstallResult(
-                            ok=False,
-                            error="La descarga supera el límite permitido para una extensión.",
-                        )
+            for cand_url in candidates:
+                async with client.stream("GET", cand_url) as resp:
+                    if resp.status_code != 200:
+                        last_err = f"La URL devolvió HTTP {resp.status_code}."
+                        continue
+                    if _is_html_headers(resp.headers):
+                        last_err = "La URL devolvió HTML en lugar de un manifiesto JSON o paquete zip."
+                        continue
+                    buf = bytearray()
+                    too_big = False
+                    async for chunk in resp.aiter_bytes():
+                        buf.extend(chunk)
+                        if len(buf) > MAX_EXTENSION_PACKAGE_BYTES:
+                            last_err = "La descarga supera el límite permitido para una extensión."
+                            too_big = True
+                            break
+                    if too_big:
+                        return ExtensionInstallResult(ok=False, error=last_err)
+                    downloaded = bytes(buf)
+                    final_url = cand_url
+                    break
     except Exception as exc:
         return ExtensionInstallResult(ok=False, error=f"Error al descargar la extensión: {exc}")
 
-    filename = Path(safe_url.split("?", 1)[0]).name or "manifest.json"
+    if downloaded is None:
+        return ExtensionInstallResult(ok=False, error=last_err)
+
+    filename = Path(final_url.split("?", 1)[0]).name or "manifest.json"
     return _install_from_bytes(
-        bytes(buf),
+        downloaded,
         filename,
         expected_sha256=expected_sha256,
-        source_url=safe_url,
+        source_url=final_url,
         base_dir=base_dir,
     )
+
+
+def install_opensubsonic_server(
+    *,
+    endpoint: str,
+    username: str,
+    password: str,
+    name: str = "Navidrome / OpenSubsonic",
+    base_dir: Path | str | None = None,
+) -> ExtensionInstallResult:
+    """Instala en 1 paso un servidor personal OpenSubsonic (Navidrome, Gonic, etc.)."""
+    try:
+        safe_ep = validate_endpoint_url(endpoint)
+    except ValueError as exc:
+        return ExtensionInstallResult(ok=False, error=str(exc))
+    user = str(username or "").strip()
+    pwd = str(password or "").strip()
+    if not user or not pwd:
+        return ExtensionInstallResult(ok=False, error="Introduce usuario y contraseña/token del servidor.")
+
+    display = str(name or "").strip()[:80] or "Navidrome / OpenSubsonic"
+    host_slug = "".join(ch if ch.isalnum() else "-" for ch in safe_ep.split("://", 1)[-1].lower()).strip("-")
+    ext_id = f"subsonic-{host_slug[:32]}".rstrip("-")
+    manifest_raw = {
+        "schema_version": 1,
+        "protocol": "opensubsonic",
+        "id": ext_id,
+        "name": display,
+        "version": "1.0.0",
+        "description": "Servidor personal OpenSubsonic (FLAC original sin transcodificar).",
+        "capabilities": ["stream", "download"],
+        "qualities": ["high", "lossless", "hires"],
+        "endpoints": [safe_ep],
+    }
+    res = _install_from_bytes(
+        json.dumps(manifest_raw).encode("utf-8"),
+        "manifest.json",
+        base_dir=base_dir,
+    )
+    if not res.ok or res.manifest is None:
+        return res
+    save_extension_credentials(
+        res.manifest.id,
+        {"endpoint": safe_ep, "username": user, "password": pwd},
+        base_dir=base_dir,
+    )
+    return res
 
 
 def _is_html_headers(headers: Any) -> bool:
@@ -392,6 +605,7 @@ class ExtensionStreamResolver:
         self._base_dir = base_dir
         self._lock = threading.Lock()
         self._cooldowns: dict[str, float] = {}
+        self._failed_streams: dict[tuple[str, str], float] = {}
         self._remote_pools: dict[str, tuple[float, tuple[str, ...]]] = {}
 
     def _in_cooldown(self, endpoint: str, *, now: float | None = None) -> bool:
@@ -411,7 +625,26 @@ class ExtensionStreamResolver:
     def clear_state(self) -> None:
         with self._lock:
             self._cooldowns.clear()
+            self._failed_streams.clear()
             self._remote_pools.clear()
+
+    @staticmethod
+    def _track_key(track: Any) -> str:
+        return "|".join(
+            str(getattr(track, name, "") or "") for name in ("platform", "id", "name", "artist")
+        ).casefold()
+
+    def report_stream_failure(
+        self, extension_id: str, track: Any, seconds: float = COOLDOWN_PLAYBACK_S
+    ) -> None:
+        """No vuelve a ofrecer esta extensión para reproducir ``track`` durante un rato."""
+        with self._lock:
+            self._failed_streams[(extension_id, self._track_key(track))] = time.monotonic() + seconds
+
+    def _stream_failed(self, extension_id: str, track: Any) -> bool:
+        with self._lock:
+            until = self._failed_streams.get((extension_id, self._track_key(track)), 0.0)
+        return until > time.monotonic()
 
     def _endpoints_for(
         self,
@@ -518,20 +751,35 @@ class ExtensionStreamResolver:
         headers: dict[str, str],
         *,
         timeout_s: float,
+        use_head: bool = True,
     ) -> tuple[bool, float]:
-        """Comprueba que la URL final responda 2xx sin ser página HTML/Cloudflare."""
+        """Comprueba que la URL final responda 2xx sin ser página HTML/Cloudflare.
+
+        Muchas URLs firmadas rechazan HEAD (403/400/404/501) y sirven GET: ante
+        cualquier HEAD fallido se confirma con un GET parcial en streaming, que no
+        baja el archivo entero aunque el servidor ignore ``Range``.
+        """
         req_headers = {
             "User-Agent": f"Melomaniac/{APP_VERSION} ({REPO_URL})",
             **headers,
         }
+        limit = min(timeout_s, 4.0)
+        sample = b""
         try:
-            resp = client.head(stream_url, headers=req_headers, timeout=min(timeout_s, 4.0))
-            if resp.status_code == 405:
-                resp = client.get(
+            resp = client.head(stream_url, headers=req_headers, timeout=limit) if use_head else None
+            if resp is None or (
+                not resp.is_success
+                and resp.status_code != 429
+                and not _is_html_headers(resp.headers)
+            ):
+                with client.stream(
+                    "GET",
                     stream_url,
                     headers={**req_headers, "Range": "bytes=0-63"},
-                    timeout=min(timeout_s, 4.0),
-                )
+                    timeout=limit,
+                ) as resp:
+                    if resp.status_code in (200, 206):
+                        sample = next(resp.iter_bytes(64), b"")
         except Exception:
             return False, COOLDOWN_ERROR_S
         if resp.status_code == 429:
@@ -542,7 +790,7 @@ class ExtensionStreamResolver:
             return False, COOLDOWN_HTML_S
         if resp.status_code not in (200, 206):
             return False, COOLDOWN_ERROR_S
-        if resp.content and _is_html_response(resp):
+        if sample.lstrip().lower().startswith((b"<!doctype html", b"<html", b"<!--")):
             return False, COOLDOWN_HTML_S
         return True, 0.0
 
@@ -556,6 +804,7 @@ class ExtensionStreamResolver:
         *,
         timeout_s: float,
         verify_stream: bool,
+        allow_headers: bool = True,
     ) -> ResolvedExtensionStream | None:
         title = str(getattr(track, "name", "") or "").strip()
         artist = str(getattr(track, "artist", "") or "").strip()
@@ -576,6 +825,7 @@ class ExtensionStreamResolver:
         }
 
         matched_id = ""
+        tolerance_s = manifest.duration_tolerance_s
         if manifest.match_isrc is not None and isrc:
             data, pen = self._run_json_step(
                 client, endpoint, manifest.match_isrc, manifest.headers, variables, timeout_s=timeout_s
@@ -589,6 +839,8 @@ class ExtensionStreamResolver:
                 hit = pick_best_match(items, track, manifest.match_isrc, tolerance_s=manifest.duration_tolerance_s)
                 if hit:
                     matched_id = hit["id"]
+                    if hit["isrc"] == isrc:
+                        tolerance_s = 15.0
 
         if not matched_id and manifest.match_query is not None:
             data, pen = self._run_json_step(
@@ -603,6 +855,8 @@ class ExtensionStreamResolver:
                 hit = pick_best_match(items, track, manifest.match_query, tolerance_s=manifest.duration_tolerance_s)
                 if hit:
                     matched_id = hit["id"]
+                    if isrc and hit["isrc"] == isrc:
+                        tolerance_s = 15.0
 
         if (manifest.match_isrc is not None or manifest.match_query is not None) and not matched_id:
             return None
@@ -617,7 +871,12 @@ class ExtensionStreamResolver:
         if res_data is None:
             return None
 
-        raw_url = str(extract_json_path(res_data, manifest.resolve.url_path) or "").strip()
+        raw_url_val = extract_json_path(res_data, manifest.resolve.url_path)
+        raw_url = decode_stream_url_field(
+            raw_url_val,
+            url_encoding=manifest.resolve.url_encoding,
+            inner_url_path=manifest.resolve.inner_url_path,
+        )
         if not raw_url:
             return None
         if raw_url.startswith("/"):
@@ -637,7 +896,16 @@ class ExtensionStreamResolver:
                     if key and "\r" not in key and "\n" not in key:
                         stream_headers[key] = str(v or "").strip()
 
-        if verify_stream:
+        if not allow_headers and stream_headers:
+            # El reproductor no puede enviarlas: solo sirve si la URL responde sin
+            # ellas. No se penaliza al endpoint, que está sano.
+            ok, _ = self._verify_audio_url(
+                client, stream_url, {}, timeout_s=timeout_s, use_head=False
+            )
+            if not ok:
+                return None
+            stream_headers = {}
+        elif verify_stream:
             ok, pen = self._verify_audio_url(client, stream_url, stream_headers, timeout_s=timeout_s)
             if not ok:
                 if pen > 0:
@@ -659,6 +927,8 @@ class ExtensionStreamResolver:
             if manifest.resolve.bitrate_path
             else None
         )
+        if abr is not None and abr > 5000:
+            abr = int(round(abr / 1000))
         asr = (
             _safe_int(extract_json_path(res_data, manifest.resolve.sample_rate_path))
             if manifest.resolve.sample_rate_path
@@ -674,7 +944,9 @@ class ExtensionStreamResolver:
             if manifest.resolve.lossless_path
             else None
         )
-        is_lossless = infer_lossless(container, explicit_lossless, manifest.resolve.default_lossless)
+        is_lossless = infer_lossless(
+            container, explicit_lossless, manifest.resolve.default_lossless, codec
+        )
 
         return ResolvedExtensionStream(
             url=stream_url,
@@ -689,6 +961,130 @@ class ExtensionStreamResolver:
             headers=stream_headers,
             can_download=manifest.supports_capability("download"),
             endpoint=endpoint,
+            duration_tolerance_s=tolerance_s,
+        )
+
+    def _opensubsonic_auth_params(self, creds: dict[str, str]) -> dict[str, str]:
+        user = str(creds.get("username") or "").strip()
+        pwd = str(creds.get("password") or "").strip()
+        salt = secrets.token_hex(6)
+        token = hashlib.md5(f"{pwd}{salt}".encode("utf-8")).hexdigest()
+        return {
+            "u": user,
+            "t": token,
+            "s": salt,
+            "v": "1.16.1",
+            "c": "Melomaniac",
+            "f": "json",
+        }
+
+    def _opensubsonic_endpoints(self, manifest: AudioExtensionManifest) -> tuple[list[str], dict[str, str]]:
+        creds = load_extension_credentials(manifest.id, base_dir=self._base_dir)
+        urls: list[str] = []
+        if creds.get("endpoint"):
+            try:
+                urls.append(validate_endpoint_url(creds["endpoint"]))
+            except ValueError:
+                pass
+        for ep in manifest.endpoints:
+            if ep not in urls:
+                urls.append(ep)
+        return urls, creds
+
+    def _try_opensubsonic_endpoint(
+        self,
+        client: httpx.Client,
+        manifest: AudioExtensionManifest,
+        endpoint: str,
+        creds: dict[str, str],
+        track: Any,
+        *,
+        timeout_s: float,
+    ) -> ResolvedExtensionStream | None:
+        if not creds.get("username") or not creds.get("password"):
+            return None
+        title = str(getattr(track, "name", "") or "").strip()
+        artist = str(getattr(track, "artist", "") or "").strip()
+        clean_t, clean_a = clean_metadata(title, artist)
+        search_t = title if _recording_qualifiers(title) else core_title(clean_t)
+        lead_a = next((p.strip() for p in clean_a.split(",") if p.strip()), clean_a)
+        query = f"{lead_a or artist} {search_t or title}".strip()
+        if not query:
+            return None
+
+        params = {
+            **self._opensubsonic_auth_params(creds),
+            "query": query,
+            "songCount": "10",
+            "artistCount": "0",
+            "albumCount": "0",
+        }
+        url = f"{endpoint.rstrip('/')}/rest/search3.view?{urlencode(params)}"
+        try:
+            resp = client.get(url, headers={"Accept": "application/json", **manifest.headers}, timeout=timeout_s)
+        except Exception:
+            self._penalize(endpoint, COOLDOWN_ERROR_S)
+            return None
+        if resp.status_code == 429:
+            self._penalize(endpoint, COOLDOWN_RATE_LIMIT_S)
+            return None
+        if resp.status_code >= 500 or _is_html_response(resp):
+            self._penalize(endpoint, COOLDOWN_HTML_S if _is_html_response(resp) else COOLDOWN_ERROR_S)
+            return None
+        if resp.status_code != 200:
+            return None
+        try:
+            data = resp.json()
+        except Exception:
+            self._penalize(endpoint, COOLDOWN_HTML_S)
+            return None
+
+        sub_resp = data.get("subsonic-response") or {}
+        if sub_resp.get("status") != "ok":
+            return None
+        songs = (sub_resp.get("searchResult3") or {}).get("song") or []
+        if not isinstance(songs, list) or not songs:
+            return None
+
+        sub_step = HttpStepSpec(
+            path="/rest/search3.view",
+            id_path="id",
+            title_path="title",
+            artist_path="artist",
+            duration_path="duration",
+            duration_unit="s",
+            isrc_path="isrc",
+            explicit_path="explicitStatus",
+        )
+        hit = pick_best_match(songs, track, sub_step, tolerance_s=manifest.duration_tolerance_s)
+        if not hit:
+            return None
+        raw_song = hit["_raw"]
+        song_id = hit["id"]
+        stream_params = {
+            **self._opensubsonic_auth_params(creds),
+            "id": song_id,
+            "format": "raw",
+        }
+        stream_url = f"{endpoint.rstrip('/')}/rest/stream.view?{urlencode(stream_params)}"
+        ext = str(raw_song.get("suffix") or "flac").strip().lower().lstrip(".")
+        abr = _safe_int(raw_song.get("bitRate"))
+        asr = _safe_int(raw_song.get("samplingRate"))
+        bit_depth = _safe_int(raw_song.get("bitDepth"))
+        is_lossless = ext in ("flac", "alac", "wav", "aiff")
+        return ResolvedExtensionStream(
+            url=stream_url,
+            ext=ext,
+            acodec=ext,
+            abr=abr,
+            asr=asr,
+            bit_depth=bit_depth,
+            lossless=is_lossless,
+            provider=manifest.name,
+            extension_id=manifest.id,
+            headers=dict(manifest.headers),
+            can_download=manifest.supports_capability("download"),
+            endpoint=endpoint,
         )
 
     def resolve_track(
@@ -700,6 +1096,7 @@ class ExtensionStreamResolver:
         timeout_s: float = 4.5,
         verify_stream: bool = True,
         client: httpx.Client | None = None,
+        allow_headers: bool = True,
     ) -> ResolvedExtensionStream | None:
         """Consulta extensiones habilitadas por prioridad con failover multi-endpoint."""
         manifests = [
@@ -717,6 +1114,19 @@ class ExtensionStreamResolver:
         )
         try:
             for manifest in manifests:
+                if capability == "stream" and self._stream_failed(manifest.id, track):
+                    continue
+                if manifest.protocol == "opensubsonic":
+                    endpoints, creds = self._opensubsonic_endpoints(manifest)
+                    for endpoint in endpoints:
+                        if self._in_cooldown(endpoint):
+                            continue
+                        resolved = self._try_opensubsonic_endpoint(
+                            http, manifest, endpoint, creds, track, timeout_s=timeout_s
+                        )
+                        if resolved is not None:
+                            return resolved
+                    continue
                 endpoints = self._endpoints_for(manifest, http, timeout_s=timeout_s)
                 for endpoint in endpoints:
                     if self._in_cooldown(endpoint):
@@ -729,6 +1139,7 @@ class ExtensionStreamResolver:
                         quality,
                         timeout_s=timeout_s,
                         verify_stream=verify_stream,
+                        allow_headers=allow_headers,
                     )
                     if resolved is not None:
                         return resolved
@@ -753,6 +1164,43 @@ class ExtensionStreamResolver:
         )
         results: list[dict[str, Any]] = []
         try:
+            if manifest.protocol == "opensubsonic":
+                endpoints, creds = self._opensubsonic_endpoints(manifest)
+                for endpoint in endpoints:
+                    t0 = time.monotonic()
+                    try:
+                        ping_url = f"{endpoint.rstrip('/')}/rest/ping.view?{urlencode(self._opensubsonic_auth_params(creds))}"
+                        resp = http.get(ping_url, headers=manifest.headers, timeout=timeout_s)
+                        ms = int((time.monotonic() - t0) * 1000)
+                        html = _is_html_response(resp)
+                        sub_ok = False
+                        if resp.status_code == 200 and not html:
+                            try:
+                                sub_ok = (resp.json().get("subsonic-response") or {}).get("status") == "ok"
+                            except Exception:
+                                sub_ok = False
+                        results.append(
+                            {
+                                "endpoint": endpoint,
+                                "ok": sub_ok,
+                                "status": resp.status_code,
+                                "html_challenge": html,
+                                "latency_ms": ms,
+                            }
+                        )
+                    except Exception as exc:
+                        ms = int((time.monotonic() - t0) * 1000)
+                        results.append(
+                            {
+                                "endpoint": endpoint,
+                                "ok": False,
+                                "status": 0,
+                                "html_challenge": False,
+                                "latency_ms": ms,
+                                "error": type(exc).__name__,
+                            }
+                        )
+                return results
             endpoints = self._endpoints_for(manifest, http, timeout_s=timeout_s)
             for endpoint in endpoints:
                 t0 = time.monotonic()
@@ -795,6 +1243,10 @@ def get_extension_resolver() -> ExtensionStreamResolver:
     return _DEFAULT_RESOLVER
 
 
+def report_stream_failure(extension_id: str, track: Any) -> None:
+    _DEFAULT_RESOLVER.report_stream_failure(extension_id, track)
+
+
 def resolve_stream_with_extensions(
     track: Any,
     timeout_s: int = 20,
@@ -803,17 +1255,20 @@ def resolve_stream_with_extensions(
     quality: str = "high",
     resolver: ExtensionStreamResolver | None = None,
     fallback_resolver: Any = None,
+    allow_headers: bool = True,
+    use_extensions: bool = True,
 ) -> dict[str, Any]:
     """Escalera de streaming: extensiones declarativas primero, respaldo YouTube después."""
     req_q = str(quality or "high").strip().lower()
     active_resolver = resolver or _DEFAULT_RESOLVER
-    if req_q in ("lossless", "high"):
+    if use_extensions and req_q in ("lossless", "high"):
         try:
             ext_stream = active_resolver.resolve_track(
                 track,
                 quality=req_q,
                 capability="stream",
                 timeout_s=min(float(timeout_s or 20), 5.0),
+                allow_headers=allow_headers,
             )
         except Exception:
             ext_stream = None
@@ -868,15 +1323,23 @@ __all__ = [
     "ExtensionInstallResult",
     "ExtensionStreamResolver",
     "MAX_EXTENSION_PACKAGE_BYTES",
+    "add_extension_repository",
     "extensions_dir",
+    "fetch_repository_index",
     "get_extension_resolver",
     "has_download_extension",
     "has_lossless_extension",
     "install_extension_from_file",
     "install_extension_from_url",
+    "install_opensubsonic_server",
+    "list_extension_repositories",
     "list_installed_extensions",
+    "load_extension_credentials",
+    "remove_extension_repository",
+    "report_stream_failure",
     "resolve_download_with_extensions",
     "resolve_stream_with_extensions",
+    "save_extension_credentials",
     "set_extension_enabled",
     "set_extension_priority",
     "uninstall_extension",

@@ -507,6 +507,48 @@ def _attempt_download(
 _DIRECT_TAGGABLE_FORMATS = frozenset({"flac", "m4a", "mp3", "opus", "wav"})
 
 
+def _verified_direct_length(
+    path: Path, ext: str, track: Any, direct_stream: Any
+) -> tuple[float, str]:
+    """Comprueba con Mutagen lo bajado; devuelve ``(segundos, "")`` o ``(0, motivo)``.
+
+    Se elige el parser por la extensión anunciada (el temporal acaba en ``.tmp``),
+    así que un contenedor distinto falla aquí.
+    """
+    from mutagen.flac import FLAC
+    from mutagen.mp3 import MP3
+    from mutagen.mp4 import MP4
+    from mutagen.oggopus import OggOpus
+    from mutagen.wave import WAVE
+
+    def _field(name: str) -> Any:
+        if isinstance(direct_stream, dict):
+            return direct_stream.get(name)
+        return getattr(direct_stream, name, None)
+
+    try:
+        with path.open("rb") as fh:
+            head = fh.read(12)
+        # El parser MP3 busca tramas en cualquier parte: descartar otras firmas.
+        if ext == "mp3" and (head.startswith((b"fLaC", b"OggS", b"RIFF")) or head[4:8] == b"ftyp"):
+            raise ValueError("firma ajena")
+        parser = {"flac": FLAC, "mp3": MP3, "m4a": MP4, "opus": OggOpus, "wav": WAVE}[ext]
+        info = parser(path).info
+        length = float(info.length)
+        if length <= 0 or getattr(info, "sketchy", False):
+            raise ValueError("sin audio")
+    except Exception:
+        return 0.0, f"La extensión no entregó un {ext} válido"
+    codec = str(getattr(info, "codec", "") or "").lower()
+    if _field("lossless") and codec.startswith("mp4a"):
+        return 0.0, "La extensión anunció lossless y entregó AAC"
+    expected = int(getattr(track, "duration_ms", 0) or 0) / 1000.0
+    tolerance = max(5.0, expected * 0.05, float(_field("duration_tolerance_s") or 0.0))
+    if expected > 0 and abs(length - expected) > tolerance:
+        return 0.0, f"Duración incorrecta: {length:.0f} s en vez de {expected:.0f} s"
+    return length, ""
+
+
 def _attempt_direct_http_download(
     track: Any,
     direct_stream: Any,
@@ -600,12 +642,16 @@ def _attempt_direct_http_download(
         if owns_client:
             client.close()
 
-    if not _finalize_temp_file(part_path, final_path):
+    # Antes de darle el nombre final (y de pisar un archivo bueno).
+    length, problem = _verified_direct_length(
+        part_path, final_path.suffix.lower().lstrip("."), track, direct_stream
+    )
+    if problem or not _finalize_temp_file(part_path, final_path):
         try:
             part_path.unlink(missing_ok=True)
         except OSError:
             pass
-        return DownloadResult(ok=False, error="Archivo descargado inválido o vacío")
+        return DownloadResult(ok=False, error=problem or "Archivo descargado inválido o vacío")
 
     artwork = _resolve_artwork(track, [], fetcher=artwork_fetcher) if embed_thumbnail else None
     _apply_playlist_metadata(track, final_path, artwork)
@@ -641,7 +687,7 @@ def _attempt_direct_http_download(
         ok=True,
         path=str(final_path),
         title=str(getattr(track, "name", "") or ""),
-        duration_s=int(getattr(track, "duration_ms", 0) or 0) // 1000,
+        duration_s=int(round(length)),
     )
 
 

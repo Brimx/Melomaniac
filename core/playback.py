@@ -13,7 +13,7 @@ import os
 import random
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum, auto
 from typing import Any, Iterable, Protocol, runtime_checkable
 from urllib.parse import parse_qs, urlparse
@@ -81,6 +81,9 @@ class PlayableTrack:
     lossless: bool = False
     provider: str = ""
     requested_quality: str = ""
+    extension_id: str = ""
+    # Cabeceras del proveedor: solo en memoria, fuera de ``repr`` y de la sesión guardada.
+    http_headers: dict[str, str] = field(default_factory=dict, repr=False)
     # Marcada por PlayQueue al entrar por «poner en cola»/«reproducir siguiente»:
     # forma el bloque inmediato tras la pista actual, antes del resto de la lista.
     queued_by_user: bool = False
@@ -825,4 +828,6 @@ def build_stream_playable_track(
         lossless=lossless,
         provider=provider,
         requested_quality=requested_quality,
+        extension_id=str(meta.get("extension_id") or ""),
+        http_headers=dict(meta.get("http_headers") or {}),
     )

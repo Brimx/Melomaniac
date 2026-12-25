@@ -25,7 +25,7 @@ from engine.download_search import (
     search_playback_candidates,
 )
 from services import settings_store
-from services.audio_extensions import resolve_stream_with_extensions
+from services.audio_extensions import report_stream_failure, resolve_stream_with_extensions
 from ui.components.widgets import notify, safe_update
 
 _STREAM_PREFETCH_AHEAD = 4
@@ -53,6 +53,13 @@ def _to_ms(value) -> int:
         return max(0, int(value))
     except (TypeError, ValueError):
         return 0
+
+
+def _header_options(bar) -> dict:
+    """Sin soporte de cabeceras en el backend, las extensiones que las exijan se saltan."""
+    if getattr(getattr(bar, "audio", None), "supports_http_headers", False) is True:
+        return {}
+    return {"allow_headers": False}
 
 
 def play_stream(
@@ -167,6 +174,7 @@ async def play_remote_track(bar, track: Track) -> bool:
         track,
         quality=quality,
         fallback_resolver=resolve_stream_info,
+        **_header_options(bar),
     )
     if bar._disposed or req_seq != bar._stream_req_seq:
         return False
@@ -424,6 +432,8 @@ def _begin_crossfade_to_next(bar, fade_s: int) -> bool:
     bar._position_ms = 0
     bar._duration_ms = max(0, int(nxt.duration_ms or 0))
     incoming.src = next_src
+    if getattr(incoming, "supports_http_headers", False) is True:
+        incoming.http_headers = dict(nxt.http_headers)
     incoming.volume = 0.0
     incoming.release_mode = fta.ReleaseMode.STOP
     try:
@@ -505,15 +515,25 @@ async def _refresh_stream_and_play(
     *,
     seek_ms: int = 0,
     is_retry: bool = False,
+    extension_failed: bool = False,
 ) -> None:
+    """``extension_failed``: el stream no sonó; si venía de una extensión, ir a YouTube.
+
+    Un ``is_retry`` por URL caducada sí puede volver a usar la extensión.
+    """
     if is_retry:
         invalidate_stream_cache(item.track)
+    skip = extension_failed and bool(item.extension_id)
+    if skip:
+        report_stream_failure(item.extension_id, item.track)
     quality = bar._active_stream_quality()
     info = await asyncio.to_thread(
         resolve_stream_with_extensions,
         item.track,
         quality=quality,
         fallback_resolver=resolve_stream_info,
+        **_header_options(bar),
+        **({"use_extensions": False} if skip else {}),
     )
     if bar._disposed or req_seq != bar._stream_req_seq or bar.queue.current is not item:
         return
@@ -637,6 +657,7 @@ def _schedule_stream_prefetch(
                 item.track,
                 quality=q,
                 fallback_resolver=resolve_stream_info,
+                **_header_options(bar),
             )
         except asyncio.CancelledError:
             return
@@ -774,7 +795,9 @@ def _load_and_play_current(bar, *, seek_ms: int = 0, _is_retry: bool = False) ->
     bar._post_play_seek_ms = start_pos if start_pos > 0 else None
     fade_s = int(getattr(settings_store, "get_fade_seconds", lambda: 0)() or 0)
     use_fade = fade_s > 0 and not bar._muted and bar._volume > 0.0
-    audio = bar._ensure_audio(src, initial_volume=0.0 if use_fade else None)
+    audio = bar._ensure_audio(
+        src, initial_volume=0.0 if use_fade else None, http_headers=cur.http_headers
+    )
     if bar.listening:
         bar.listening.begin(cur.track, retry=_is_retry)
     set_meta = getattr(audio, "set_metadata", None)
@@ -894,6 +917,7 @@ async def _ensure_playback_started(
                     bar._stream_req_seq,
                     seek_ms=start_pos,
                     is_retry=True,
+                    extension_failed=True,
                 )
             )
             return

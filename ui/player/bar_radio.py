@@ -17,6 +17,7 @@ from services import settings_store
 from services.audio_extensions import resolve_stream_with_extensions
 from services.radio import get_radio_candidates
 from ui.components.widgets import notify
+from ui.player.bar_playback import _header_options
 
 
 @dataclass
@@ -168,6 +169,7 @@ async def _fetch_radio(bar, request: _RadioRequest) -> None:
                     next_tracks[0],
                     quality=quality,
                     fallback_resolver=resolve_stream_info,
+                    **_header_options(bar),
                 )
             except Exception as exc:
                 bar._log(f"[RADIO] {type(exc).__name__}")

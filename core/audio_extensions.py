@@ -12,10 +12,12 @@ Dominio puro (sin imports de Flet, UI ni ``services/``):
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import base64
 import ipaddress
+import json
 import re
 from typing import Any
-from urllib.parse import quote, urlparse
+from urllib.parse import quote, urljoin, urlparse
 
 from engine.download_matching import (
     _accept_result,
@@ -26,15 +28,18 @@ from engine.download_matching import (
 from engine.normalizer import core_title as _core_title, normalize_isrc
 
 EXTENSION_SCHEMA_VERSION: int = 1
+VALID_PROTOCOLS: tuple[str, ...] = ("http_json", "opensubsonic")
 VALID_CAPABILITIES: tuple[str, ...] = ("stream", "download")
 VALID_EXT_QUALITIES: tuple[str, ...] = ("high", "lossless", "hires")
 VALID_HTTP_METHODS: tuple[str, ...] = ("GET", "POST")
+VALID_URL_ENCODINGS: tuple[str, ...] = ("", "base64_json", "base64_text")
 
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,47}$")
 _PLACEHOLDER_RE = re.compile(r"\{([a-z_]+)\}")
 _PATH_TOKEN_RE = re.compile(r"([^\.\[\]]+)|\[(\d+)\]")
 _FORBIDDEN_HEADERS = frozenset({"host", "content-length", "transfer-encoding", "connection"})
 _LOSSLESS_CONTAINERS = frozenset({"flac", "alac", "wav", "aiff"})
+_LOSSY_FORMATS = frozenset({"mp3", "aac", "ogg", "oga", "opus", "vorbis", "webm", "wma", "ac3", "eac3"})
 _ALLOWED_TEMPLATE_VARS = frozenset(
     {"isrc", "query", "artist", "title", "id", "quality", "duration_s", "duration_ms"}
 )
@@ -183,6 +188,8 @@ class HttpStepSpec:
     explicit_path: str = "explicit"
     # Campos para paso de resolución de stream
     url_path: str = "url"
+    url_encoding: str = ""  # "" | "base64_json" | "base64_text"
+    inner_url_path: str = ""
     headers_path: str = ""
     container_path: str = ""
     codec_path: str = ""
@@ -214,6 +221,8 @@ class HttpStepSpec:
             "isrc_path",
             "explicit_path",
             "url_path",
+            "url_encoding",
+            "inner_url_path",
             "headers_path",
             "container_path",
             "codec_path",
@@ -243,6 +252,7 @@ class AudioExtensionManifest:
     qualities: tuple[str, ...]
     endpoints: tuple[str, ...]
     resolve: HttpStepSpec
+    protocol: str = "http_json"
     description: str = ""
     priority: int = 100
     enabled: bool = True
@@ -256,6 +266,7 @@ class AudioExtensionManifest:
     duration_tolerance_s: float = 4.0
     source_url: str = ""
     sha256: str = ""
+    user_fields: tuple[dict[str, Any], ...] = ()
 
     def supports_capability(self, capability: str) -> bool:
         return str(capability or "").strip().lower() in self.capabilities
@@ -277,6 +288,7 @@ class AudioExtensionManifest:
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
             "schema_version": self.schema_version,
+            "protocol": self.protocol,
             "id": self.id,
             "name": self.name,
             "version": self.version,
@@ -308,7 +320,34 @@ class AudioExtensionManifest:
             out["source_url"] = self.source_url
         if self.sha256:
             out["sha256"] = self.sha256
+        if self.user_fields:
+            out["user_fields"] = [dict(f) for f in self.user_fields]
         return out
+
+
+@dataclass(frozen=True)
+class ExtensionRepoEntry:
+    """Entrada individual listada en un índice externo ``index.json``."""
+
+    id: str
+    name: str
+    version: str
+    manifest_url: str
+    description: str = ""
+    capabilities: tuple[str, ...] = ("stream",)
+    qualities: tuple[str, ...] = ("lossless",)
+    sha256: str = ""
+
+
+@dataclass(frozen=True)
+class ExtensionRepositoryIndex:
+    """Índice externo de extensiones instalables en 1 clic."""
+
+    name: str
+    repo_url: str
+    extensions: tuple[ExtensionRepoEntry, ...]
+    description: str = ""
+    schema_version: int = EXTENSION_SCHEMA_VERSION
 
 
 @dataclass(frozen=True)
@@ -327,6 +366,8 @@ class ResolvedExtensionStream:
     headers: dict[str, str] = field(default_factory=dict)
     can_download: bool = False
     endpoint: str = ""
+    # Desfase de duración que el matching admitió; la descarga no debe ser más estricta.
+    duration_tolerance_s: float = 0.0
 
     def to_stream_info(
         self,
@@ -375,6 +416,9 @@ def _parse_step(raw: Any, name: str, *, require_url_path: bool = False) -> HttpS
     if require_url_path and not url_path:
         raise ValueError(f"{name}.url_path es obligatorio.")
     body = raw.get("body") if isinstance(raw.get("body"), dict) else {}
+    url_encoding = str(raw.get("url_encoding") or "").strip().lower()
+    if url_encoding not in VALID_URL_ENCODINGS:
+        raise ValueError(f"{name}.url_encoding inválido: {url_encoding}")
     return HttpStepSpec(
         path=path,
         method=method,
@@ -391,6 +435,8 @@ def _parse_step(raw: Any, name: str, *, require_url_path: bool = False) -> HttpS
         isrc_path=str(raw.get("isrc_path") or "isrc").strip(),
         explicit_path=str(raw.get("explicit_path") or "explicit").strip(),
         url_path=url_path,
+        url_encoding=url_encoding,
+        inner_url_path=str(raw.get("inner_url_path") or "").strip(),
         headers_path=str(raw.get("headers_path") or "").strip(),
         container_path=str(raw.get("container_path") or "").strip(),
         codec_path=str(raw.get("codec_path") or "").strip(),
@@ -455,6 +501,10 @@ def parse_extension_manifest(raw: dict[str, Any]) -> AudioExtensionManifest:
     if not quals:
         raise ValueError(f"qualities debe incluir al menos uno de {VALID_EXT_QUALITIES}.")
 
+    protocol = str(raw.get("protocol") or "http_json").strip().lower()
+    if protocol not in VALID_PROTOCOLS:
+        raise ValueError(f"protocol={protocol} no soportado ({VALID_PROTOCOLS}).")
+
     raw_endpoints = raw.get("endpoints") or []
     if not isinstance(raw_endpoints, list):
         raise ValueError("endpoints debe ser una lista de URLs.")
@@ -464,7 +514,7 @@ def parse_extension_manifest(raw: dict[str, Any]) -> AudioExtensionManifest:
     if endpoints_url:
         endpoints_url = validate_endpoint_url(endpoints_url)
 
-    if not endpoints and not endpoints_url:
+    if protocol != "opensubsonic" and not endpoints and not endpoints_url:
         raise ValueError("Debes definir al menos una URL en endpoints o endpoints_url.")
 
     try:
@@ -480,7 +530,10 @@ def parse_extension_manifest(raw: dict[str, Any]) -> AudioExtensionManifest:
     except (TypeError, ValueError) as exc:
         raise ValueError("duration_tolerance_s inválido.") from exc
 
-    resolve_step = _parse_step(raw.get("resolve"), "resolve", require_url_path=True)
+    if protocol == "opensubsonic" and raw.get("resolve") is None:
+        resolve_step = HttpStepSpec(path="/rest/stream.view", default_container="flac", default_lossless=True)
+    else:
+        resolve_step = _parse_step(raw.get("resolve"), "resolve", require_url_path=True)
     match_isrc = (
         _parse_step(raw["match_isrc"], "match_isrc")
         if raw.get("match_isrc") is not None
@@ -495,11 +548,36 @@ def parse_extension_manifest(raw: dict[str, Any]) -> AudioExtensionManifest:
     if source_url:
         source_url = validate_endpoint_url(source_url)
 
+    raw_fields = raw.get("user_fields") or []
+    user_fields: list[dict[str, Any]] = []
+    if isinstance(raw_fields, list):
+        for f in raw_fields:
+            if not isinstance(f, dict):
+                continue
+            fkey = str(f.get("key") or "").strip().lower()
+            if not fkey or not _ID_RE.match(fkey):
+                continue
+            user_fields.append(
+                {
+                    "key": fkey,
+                    "label": str(f.get("label") or fkey).strip()[:60],
+                    "secret": bool(f.get("secret", False)),
+                    "required": bool(f.get("required", False)),
+                }
+            )
+    if protocol == "opensubsonic" and not user_fields:
+        user_fields = [
+            {"key": "endpoint", "label": "Server URL", "secret": False, "required": True},
+            {"key": "username", "label": "Username", "secret": False, "required": True},
+            {"key": "password", "label": "Password / Token", "secret": True, "required": True},
+        ]
+
     return AudioExtensionManifest(
         id=ext_id,
         name=name,
         version=version,
         schema_version=schema_version,
+        protocol=protocol,
         description=str(raw.get("description") or "").strip()[:240],
         capabilities=caps,
         qualities=quals,
@@ -520,6 +598,120 @@ def parse_extension_manifest(raw: dict[str, Any]) -> AudioExtensionManifest:
         duration_tolerance_s=tolerance_s,
         source_url=source_url,
         sha256=str(raw.get("sha256") or "").strip().lower(),
+        user_fields=tuple(user_fields),
+    )
+
+
+def decode_stream_url_field(
+    raw_value: Any,
+    *,
+    url_encoding: str = "",
+    inner_url_path: str = "",
+) -> str:
+    """Extrae la URL final de audio soportando respuestas directas o ``base64_json``."""
+    enc = str(url_encoding or "").strip().lower()
+    if not enc:
+        return str(raw_value or "").strip()
+    text = str(raw_value or "").strip()
+    if not text:
+        return ""
+    padded = text + ("=" * ((4 - len(text) % 4) % 4))
+    try:
+        decoded = base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8")
+    except Exception:
+        try:
+            decoded = base64.b64decode(padded.encode("ascii")).decode("utf-8")
+        except Exception:
+            return ""
+    if enc == "base64_text":
+        return decoded.strip()
+    if enc == "base64_json":
+        try:
+            payload = json.loads(decoded)
+        except Exception:
+            return ""
+        if inner_url_path:
+            val = extract_json_path(payload, inner_url_path)
+            return str(val or "").strip()
+        for candidate in ("urls[0]", "url", "streamUrl"):
+            val = extract_json_path(payload, candidate)
+            if val:
+                return str(val).strip()
+    return ""
+
+
+def parse_repository_index(
+    raw: dict[str, Any],
+    *,
+    repo_url: str = "",
+) -> ExtensionRepositoryIndex:
+    """Valida un índice de repositorio externo ``index.json`` v1."""
+    if not isinstance(raw, dict):
+        raise ValueError("El índice del repositorio debe ser un objeto JSON.")
+    try:
+        schema_version = int(raw.get("schema_version", 0))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("schema_version del índice debe ser un entero.") from exc
+    if schema_version != EXTENSION_SCHEMA_VERSION:
+        raise ValueError(f"schema_version={schema_version} no soportada.")
+    name = str(raw.get("name") or "").strip()[:80]
+    if not name:
+        raise ValueError("El repositorio debe incluir un campo name.")
+    raw_exts = raw.get("extensions")
+    if not isinstance(raw_exts, list) or not raw_exts:
+        raise ValueError("El repositorio debe listar al menos una extensión en extensions.")
+
+    safe_repo = validate_endpoint_url(repo_url) if repo_url else ""
+    entries: list[ExtensionRepoEntry] = []
+    seen_ids: set[str] = set()
+    for item in raw_exts:
+        if not isinstance(item, dict):
+            continue
+        eid = str(item.get("id") or "").strip().lower()
+        ename = str(item.get("name") or "").strip()[:80]
+        if not _ID_RE.match(eid) or not ename or eid in seen_ids:
+            continue
+        raw_murl = str(item.get("manifest_url") or "").strip()
+        if not raw_murl:
+            continue
+        if safe_repo and not raw_murl.startswith(("http://", "https://")):
+            raw_murl = urljoin(safe_repo + ("/" if not safe_repo.endswith(".json") else ""), raw_murl)
+        murl = validate_endpoint_url(raw_murl)
+        caps = tuple(
+            dict.fromkeys(
+                str(c).strip().lower()
+                for c in (item.get("capabilities") or ["stream"])
+                if str(c).strip().lower() in VALID_CAPABILITIES
+            )
+        ) or ("stream",)
+        quals = tuple(
+            dict.fromkeys(
+                str(q).strip().lower()
+                for q in (item.get("qualities") or ["lossless"])
+                if str(q).strip().lower() in VALID_EXT_QUALITIES
+            )
+        ) or ("lossless",)
+        seen_ids.add(eid)
+        entries.append(
+            ExtensionRepoEntry(
+                id=eid,
+                name=ename,
+                version=str(item.get("version") or "1.0.0").strip()[:32],
+                manifest_url=murl,
+                description=str(item.get("description") or "").strip()[:240],
+                capabilities=caps,
+                qualities=quals,
+                sha256=str(item.get("sha256") or "").strip().lower(),
+            )
+        )
+    if not entries:
+        raise ValueError("El repositorio no contiene entradas válidas.")
+    return ExtensionRepositoryIndex(
+        name=name,
+        repo_url=safe_repo,
+        extensions=tuple(entries),
+        description=str(raw.get("description") or "").strip()[:240],
+        schema_version=schema_version,
     )
 
 
@@ -666,32 +858,140 @@ def pick_best_match(
     return best_payload
 
 
-def infer_lossless(container: str, explicit: Any, default_lossless: bool) -> bool:
-    """Determina si el stream devuelto es realmente lossless."""
-    if isinstance(explicit, bool):
-        return explicit
-    if isinstance(explicit, str) and explicit.strip():
+def _slugify_extension_id(raw_id: str) -> str:
+    slug = re.sub(r"[^a-z0-9_-]+", "-", str(raw_id or "").strip().lower()).strip("-_")
+    slug = re.sub(r"-{2,}", "-", slug)[:48].rstrip("-_")
+    if len(slug) < 2 or not slug[0].isalnum():
+        slug = f"addon-{slug}" if slug else "external-addon"
+    return slug[:48]
+
+
+def adapt_external_addon_manifest(
+    raw: dict[str, Any],
+    *,
+    base_url: str,
+) -> dict[str, Any] | None:
+    """Adapta un ``manifest.json`` de addon HTTP de música (formato BitChord) a esquema v1.
+
+    Devuelve ``None`` si el objeto no parece un addon HTTP externo.
+    Lanza ``ValueError`` si el addon exige autenticación exclusiva de la app oficial
+    de BitChord (``bitchordAuth: true``).
+    """
+    if not isinstance(raw, dict) or "schema_version" in raw:
+        return None
+    resources = raw.get("resources")
+    if not isinstance(resources, list):
+        return None
+    res_set = {str(r).strip().lower() for r in resources if r}
+    if not ({"search", "stream"} <= res_set):
+        return None
+    if bool(raw.get("bitchordAuth")):
+        raise ValueError(
+            "Este addon exige autenticación exclusiva de la app oficial de BitChord "
+            "(bitchordAuth=true) y rechaza clientes externos."
+        )
+    if not base_url:
+        raise ValueError(
+            "Los addons HTTP externos deben instalarse desde su URL para conocer el endpoint base."
+        )
+    safe_base = validate_endpoint_url(base_url)
+    ext_id = _slugify_extension_id(str(raw.get("id") or raw.get("name") or "addon"))
+    name = str(raw.get("name") or ext_id).strip()[:80]
+    version = str(raw.get("version") or "1.0.0").strip()[:32]
+    description = str(raw.get("description") or "").strip()[:240]
+    return {
+        "schema_version": EXTENSION_SCHEMA_VERSION,
+        "protocol": "http_json",
+        "id": ext_id,
+        "name": name,
+        "version": version,
+        "description": description,
+        "capabilities": ["stream", "download"],
+        "qualities": ["high", "lossless", "hires"],
+        "endpoints": [safe_base],
+        "quality_map": {
+            "high": "HIGH",
+            "lossless": "LOSSLESS",
+            "hires": "HI_RES",
+        },
+        "match_query": {
+            "path": "/search",
+            "query": {"q": "{query}"},
+            "items_path": "tracks",
+            "id_path": "id",
+            "title_path": "title",
+            "artist_path": "artist",
+            "duration_path": "duration",
+            "duration_unit": "s",
+            "isrc_path": "isrc",
+            "explicit_path": "explicit",
+        },
+        "resolve": {
+            "path": "/stream/{id}",
+            "query": {"quality": "{quality}"},
+            "url_path": "url",
+            "container_path": "container",
+            "codec_path": "codec",
+            "bitrate_path": "bitrate",
+            "sample_rate_path": "sampleRate",
+            "bit_depth_path": "bitDepth",
+            "lossless_path": "quality",
+            "default_container": "flac",
+            "default_lossless": False,
+        },
+    }
+
+
+def infer_lossless(container: str, explicit: Any, default_lossless: bool, codec: str = "") -> bool:
+    """Determina si el stream devuelto es realmente lossless.
+
+    Un contenedor o códec con pérdida nunca lo es, diga lo que diga el manifiesto.
+    ``m4a``/``mp4`` exige códec ALAC/FLAC o que la respuesta lo declare.
+    """
+    cont = str(container or "").strip().lower()
+    cod = str(codec or "").strip().lower()
+    if cont in _LOSSY_FORMATS or cod in _LOSSY_FORMATS or cod.startswith(("mp4a", "he-aac")):
+        return False
+    flag: bool | None = explicit if isinstance(explicit, bool) else None
+    if isinstance(explicit, str):
         low = explicit.strip().lower()
-        if low in ("true", "1", "yes", "lossless", "hi_res", "hires", "hi-res"):
-            return True
-        if low in ("false", "0", "no", "lossy", "high", "medium", "low"):
-            return False
-    if default_lossless:
-        return True
-    return str(container or "").strip().lower() in _LOSSLESS_CONTAINERS
+        if (
+            low in ("true", "1", "yes", "lossless", "hi_res", "hires", "hi-res")
+            or low.startswith("lossless")
+            or "hi-res" in low
+            or "hi_res" in low
+        ):
+            flag = True
+        elif (
+            low in ("false", "0", "no", "lossy", "high", "medium", "low")
+            or low.endswith("kbps")
+        ):
+            flag = False
+    if flag is not None:
+        return flag
+    if cont in ("m4a", "mp4"):
+        return cod in ("alac", "flac")
+    return default_lossless or cont in _LOSSLESS_CONTAINERS
 
 
 __all__ = [
     "AudioExtensionManifest",
     "EXTENSION_SCHEMA_VERSION",
+    "ExtensionRepoEntry",
+    "ExtensionRepositoryIndex",
     "HttpStepSpec",
     "ResolvedExtensionStream",
     "VALID_CAPABILITIES",
     "VALID_EXT_QUALITIES",
     "VALID_HTTP_METHODS",
+    "VALID_PROTOCOLS",
+    "VALID_URL_ENCODINGS",
+    "adapt_external_addon_manifest",
+    "decode_stream_url_field",
     "extract_json_path",
     "infer_lossless",
     "parse_extension_manifest",
+    "parse_repository_index",
     "pick_best_match",
     "render_template",
     "validate_endpoint_url",

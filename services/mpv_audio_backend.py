@@ -183,6 +183,8 @@ class MpvAudioBackend:
     ``call_soon_threadsafe``.
     """
 
+    supports_http_headers: bool = True
+
     def __init__(
         self,
         *,
@@ -197,7 +199,7 @@ class MpvAudioBackend:
     ) -> None:
         mpv = _import_mpv()
 
-        self.src: str | None = None
+        self.src = None
         self._volume: float = max(0.0, min(1.0, float(volume)))
         self.release_mode = release_mode
         self._on_loaded = on_loaded
@@ -241,6 +243,16 @@ class MpvAudioBackend:
         )
         self._mpv.volume = round(self._volume * 100.0, 2)
         self._bind_events()
+
+    @property
+    def src(self) -> str | None:
+        return self._src
+
+    @src.setter
+    def src(self, value: str | None) -> None:
+        # Las cabeceras pertenecen a una URL: cambiar de fuente las descarta.
+        self._src = value
+        self.http_headers: dict[str, str] = {}
 
     @property
     def volume(self) -> float:
@@ -350,6 +362,9 @@ class MpvAudioBackend:
             self._paused = False
             self._mpv.pause = False
             self._mpv.volume = round(self._volume * 100.0, 2)
+            # Se fija (o vacía) en cada carga para no mandar un token a otro host.
+            # Como lista, mpv no parte los valores que llevan comas.
+            self._mpv.http_header_fields = [f"{k}: {v}" for k, v in self.http_headers.items()]
             self._mpv.play(self.src)
 
     def pause(self) -> None:

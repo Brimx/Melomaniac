@@ -15,13 +15,15 @@ import httpx
 
 from core.audio_extensions import (
     extract_json_path,
+    infer_lossless,
     parse_extension_manifest,
     pick_best_match,
     render_template,
     validate_endpoint_url,
 )
+from core.config import DOWNLOAD_MIN_BYTES
 from core.models import Track
-from core.playback import build_stream_playable_track
+from core.playback import build_stream_playable_track, serialize_playback_item
 from services.audio_extensions import (
     ExtensionStreamResolver,
     has_lossless_extension,
@@ -107,6 +109,14 @@ def _sample_track(*, isrc: str = "USRC17607839", duration_ms: int = 240_000) -> 
         duration_ms=duration_ms,
         isrc=isrc,
     )
+
+
+def _flac_bytes(seconds: int) -> bytes:
+    """FLAC mínimo que Mutagen acepta: STREAMINFO con la duración pedida + relleno."""
+    rate = 8000
+    packed = (rate << 44) | (0 << 41) | (15 << 36) | (rate * seconds)
+    info = (4096).to_bytes(2, "big") * 2 + bytes(6) + packed.to_bytes(8, "big") + bytes(16)
+    return b"fLaC" + bytes([0x80, 0, 0, len(info)]) + info + bytes(DOWNLOAD_MIN_BYTES + 1024)
 
 
 class TestAudioExtensionDomain(unittest.TestCase):
@@ -478,11 +488,10 @@ class TestAudioExtensionInstallerAndResolver(unittest.TestCase):
         import threading
         from unittest import mock
         from core.audio_extensions import ResolvedExtensionStream
-        from core.config import DOWNLOAD_MIN_BYTES
         from engine.downloader import DOWNLOAD_PAUSED, download_audio
 
         tr = _sample_track()
-        fake_flac_bytes = b"fLaC" + (b"\x00" * (DOWNLOAD_MIN_BYTES + 1024))
+        fake_flac_bytes = _flac_bytes(240)
         progress_events: list[dict] = []
 
         def _handler(request: httpx.Request) -> httpx.Response:
@@ -591,6 +600,446 @@ class TestAudioExtensionInstallerAndResolver(unittest.TestCase):
         ext_keys_en = {k for k in en if k.startswith("config.playback.extensions.") or k == "config.quality.lossless"}
         self.assertEqual(ext_keys_es, ext_keys_en)
         self.assertGreaterEqual(len(ext_keys_es), 30)
+
+
+class TestAudioExtensionRegressions(unittest.TestCase):
+    """Defectos reproducidos con un proveedor HTTP falso."""
+
+    def _download(self, body: bytes, *, durable: bool = False, **stream_fields):
+        from engine.downloader import _attempt_direct_http_download
+
+        fields = {"url": "https://cdn.example.test/a", **stream_fields}
+        client = httpx.Client(transport=httpx.MockTransport(
+            lambda _r: httpx.Response(200, headers={"Content-Type": "audio/flac"}, content=body)
+        ))
+        with tempfile.TemporaryDirectory() as tmp, client:
+            final = Path(tmp) / f"song.{fields.pop('ext', 'flac')}"
+            final.write_bytes(b"bueno")
+            res = _attempt_direct_http_download(
+                _sample_track(), fields, Path(tmp) / "stem", final,
+                embed_thumbnail=False, durable=durable, http_client=client,
+            )
+            kept = final.read_bytes() == b"bueno"
+            return res, kept, sorted(p.name for p in Path(tmp).iterdir())
+
+    def test_incomplete_or_bogus_downloads_are_rejected_without_overwriting(self) -> None:
+        mp3_frames = (b"\xff\xfb\x90\x00" + bytes(413)) * 600
+        cases = {
+            "corta": _flac_bytes(30),
+            "basura": bytes(range(256)) * 1000,
+            "mp3 renombrado": mp3_frames,
+        }
+        for name, body in cases.items():
+            for durable in (False, True):
+                with self.subTest(name, durable=durable):
+                    res, kept, files = self._download(body, durable=durable)
+                    self.assertFalse(res.ok)
+                    self.assertTrue(kept)
+                    self.assertEqual(files, ["song.flac"])
+
+    def test_download_accepts_the_tolerance_the_match_admitted(self) -> None:
+        res, kept, _files = self._download(_flac_bytes(228))
+        self.assertTrue(res.ok, res.error)
+        self.assertEqual(res.duration_s, 228)
+        self.assertFalse(kept)
+        self.assertFalse(self._download(_flac_bytes(226))[0].ok)
+        self.assertTrue(self._download(_flac_bytes(226), duration_tolerance_s=15.0)[0].ok)
+
+    def test_lossy_formats_are_never_lossless(self) -> None:
+        for container, codec, explicit, expected in (
+            ("mp3", "mp3", None, False),
+            ("mp3", "mp3", True, False),
+            ("m4a", "aac", True, False),
+            ("m4a", "mp4a.40.2", None, False),
+            ("ogg", "vorbis", None, False),
+            ("opus", "opus", None, False),
+            ("m4a", "m4a", None, False),
+            ("m4a", "alac", None, True),
+            ("m4a", "m4a", True, True),
+            ("flac", "flac", None, True),
+        ):
+            with self.subTest(container=container, codec=codec, explicit=explicit):
+                self.assertIs(infer_lossless(container, explicit, True, codec), expected)
+
+    def _provider(self, tmp: str, handler, *, headers: dict | None = None):
+        mf = _sample_manifest(endpoints=["https://m.example.test"])
+        mf.pop("match_isrc", None)
+        mf.pop("match_query", None)
+        mf["resolve"] = {"path": "/res", "url_path": "url", "headers_path": "headers"}
+        folder = Path(tmp) / mf["id"]
+        folder.mkdir()
+        (folder / "manifest.json").write_text(json.dumps(mf), encoding="utf-8")
+
+        def _handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/res":
+                return httpx.Response(
+                    200, json={"url": "https://cdn.example.test/a", "headers": headers or {}}
+                )
+            return handler(request)
+
+        return (
+            ExtensionStreamResolver(base_dir=tmp),
+            httpx.Client(transport=httpx.MockTransport(_handler)),
+        )
+
+    def test_rejected_head_falls_back_to_ranged_get(self) -> None:
+        for status in (400, 403, 404, 501):
+            with self.subTest(status), tempfile.TemporaryDirectory() as tmp:
+                def _cdn(request, status=status):
+                    if request.method == "HEAD":
+                        return httpx.Response(status)
+                    self.assertEqual(request.headers["range"], "bytes=0-63")
+                    return httpx.Response(206, content=b"fLaC" + bytes(60))
+
+                resolver, client = self._provider(tmp, _cdn)
+                with client:
+                    self.assertIsNotNone(resolver.resolve_track(_sample_track(), client=client))
+
+    def test_headers_reach_playable_track_and_are_not_exposed(self) -> None:
+        def _cdn(request):
+            return httpx.Response(200 if request.headers.get("x-token") == "s3cr3t" else 403)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            resolver, client = self._provider(tmp, _cdn, headers={"X-Token": "s3cr3t"})
+            with client:
+                tr = _sample_track()
+                info = resolver.resolve_track(tr, client=client).to_stream_info()
+                item = build_stream_playable_track(info["url"], tr, info)
+                self.assertEqual(item.http_headers, {"X-Token": "s3cr3t"})
+                self.assertEqual(item.extension_id, "home-flac")
+                self.assertNotIn("s3cr3t", repr(item))
+                self.assertNotIn("s3cr3t", json.dumps(serialize_playback_item(item)))
+                # Un reproductor sin cabeceras salta el resultado sin penalizar el endpoint.
+                self.assertIsNone(
+                    resolver.resolve_track(tr, client=client, allow_headers=False)
+                )
+                self.assertIsNotNone(resolver.resolve_track(tr, client=client))
+
+    def test_mpv_sends_headers_only_for_their_own_source(self) -> None:
+        from unittest import mock
+        from services import mpv_audio_backend
+
+        fake = mock.MagicMock()
+        with mock.patch.object(mpv_audio_backend, "_import_mpv", return_value=fake):
+            backend = mpv_audio_backend.MpvAudioBackend()
+        backend.src = "https://cdn.example.test/a"
+        backend.http_headers = {"X-Token": "a,b"}
+        backend.play()
+        self.assertEqual(backend._mpv.http_header_fields, ["X-Token: a,b"])
+        backend.src = "https://youtube.example.test/b"
+        backend.play()
+        self.assertEqual(backend._mpv.http_header_fields, [])
+
+    def test_failed_playback_skips_the_extension_for_that_track(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            resolver, client = self._provider(tmp, lambda _r: httpx.Response(200))
+            with client:
+                tr = _sample_track()
+                resolver.report_stream_failure("home-flac", tr)
+                self.assertIsNone(resolver.resolve_track(tr, client=client))
+                self.assertIsNotNone(
+                    resolver.resolve_track(tr, client=client, capability="download")
+                )
+                self.assertIsNotNone(
+                    resolver.resolve_track(Track(
+                        id="otra", name="Otra", artist="Banda", album="", duration="4:00",
+                        img_url="", platform="Spotify",
+                    ), client=client)
+                )
+
+    def test_only_a_failed_retry_goes_straight_to_youtube(self) -> None:
+        from types import SimpleNamespace
+        from unittest import mock
+        from ui.player import bar_playback
+
+        tr = _sample_track()
+        item = build_stream_playable_track(
+            "https://cdn.example.test/a", tr, {"extension_id": "home-flac"}
+        )
+        for failed in (True, False):
+            queue = SimpleNamespace(current=item, _find_track_index=lambda _i: -1)
+            bar = SimpleNamespace(
+                queue=queue, _disposed=False, _stream_req_seq=1,
+                _active_stream_quality=lambda: "lossless",
+                _load_and_play_current=lambda **_k: None,
+            )
+            seen: dict = {}
+
+            def _resolve(_track, **kwargs):
+                seen.update(kwargs)
+                return {"url": "https://youtube.example.test/x"}
+
+            with self.subTest(failed=failed), mock.patch.object(
+                bar_playback, "resolve_stream_with_extensions", _resolve
+            ), mock.patch.object(bar_playback, "report_stream_failure") as report:
+                asyncio.run(bar_playback._refresh_stream_and_play(
+                    bar, item, 1, is_retry=True, extension_failed=failed
+                ))
+                self.assertEqual(seen.get("use_extensions", True), not failed)
+                self.assertEqual(report.called, failed)
+
+    def test_base64_json_manifest_resolution_and_repository_index(self) -> None:
+        import base64
+        from core.audio_extensions import decode_stream_url_field, parse_repository_index
+        from services.audio_extensions import (
+            add_extension_repository,
+            list_extension_repositories,
+            remove_extension_repository,
+        )
+
+        inner = base64.b64encode(json.dumps({"urls": ["https://cdn.example.test/hi24.flac"]}).encode()).decode()
+        self.assertEqual(
+            decode_stream_url_field(inner, url_encoding="base64_json", inner_url_path="urls[0]"),
+            "https://cdn.example.test/hi24.flac",
+        )
+
+        mf = _sample_manifest(ext_id="b64-flac", endpoints=["https://b64.example.test"])
+        mf["resolve"]["url_path"] = "data.manifest"
+        mf["resolve"]["url_encoding"] = "base64_json"
+        mf["resolve"]["inner_url_path"] = "urls[0]"
+        repo_index_payload = {
+            "schema_version": 1,
+            "name": "Repo Demo",
+            "extensions": [
+                {
+                    "id": "b64-flac",
+                    "name": "B64 FLAC",
+                    "version": "1.0.0",
+                    "qualities": ["lossless"],
+                    "capabilities": ["stream", "download"],
+                    "manifest_url": "b64/manifest.json",
+                }
+            ],
+        }
+        parsed_idx = parse_repository_index(repo_index_payload, repo_url="https://repo.example.test/index.json")
+        self.assertEqual(parsed_idx.extensions[0].manifest_url, "https://repo.example.test/b64/manifest.json")
+
+        def _handler(request: httpx.Request) -> httpx.Response:
+            if request.url.host == "repo.example.test" and request.url.path == "/index.json":
+                return httpx.Response(200, json=repo_index_payload)
+            if request.url.host == "repo.example.test" and request.url.path == "/b64/manifest.json":
+                return httpx.Response(200, json=mf)
+            if request.url.host == "b64.example.test" and request.url.path == "/api/search":
+                return httpx.Response(
+                    200,
+                    json={"data": {"items": [{"id": "b1", "title": "Instant Crush", "artist": {"name": "Daft Punk"}, "duration": 240, "isrc": "USRC17607839"}]}},
+                )
+            if request.url.host == "b64.example.test" and request.url.path == "/api/tracks/b1/stream":
+                return httpx.Response(200, json={"data": {"manifest": inner, "format": "flac", "sample_rate": 96000, "bit_depth": 24, "lossless": True}})
+            if request.url.host == "cdn.example.test":
+                return httpx.Response(200, headers={"Content-Type": "audio/flac"})
+            return httpx.Response(404)
+
+        transport = httpx.MockTransport(_handler)
+        with tempfile.TemporaryDirectory() as tmp:
+            ext_root = Path(tmp) / "extensions"
+            idx, err = asyncio.run(
+                add_extension_repository("https://repo.example.test/index.json", transport=transport, base_dir=ext_root)
+            )
+            self.assertIsNotNone(idx, err)
+            self.assertEqual(len(list_extension_repositories(ext_root)), 1)
+
+            inst = asyncio.run(
+                install_extension_from_url(idx.extensions[0].manifest_url, transport=transport, base_dir=ext_root)
+            )
+            self.assertTrue(inst.ok, inst.error)
+
+            resolver = ExtensionStreamResolver(base_dir=ext_root)
+            with httpx.Client(transport=transport) as client:
+                resolved = resolver.resolve_track(_sample_track(), quality="lossless", client=client)
+                assert resolved is not None
+                self.assertEqual(resolved.url, "https://cdn.example.test/hi24.flac")
+                self.assertTrue(resolved.lossless)
+                self.assertEqual(resolved.asr, 96000)
+
+            self.assertTrue(remove_extension_repository("https://repo.example.test/index.json", base_dir=ext_root))
+            self.assertEqual(list_extension_repositories(ext_root), [])
+
+    def test_opensubsonic_protocol_auth_search_stream_and_probe(self) -> None:
+        from services.audio_extensions import load_extension_credentials, save_extension_credentials
+
+        sub_manifest = {
+            "schema_version": 1,
+            "protocol": "opensubsonic",
+            "id": "navidrome-lan",
+            "name": "Navidrome LAN",
+            "version": "1.0.0",
+            "capabilities": ["stream", "download"],
+            "qualities": ["high", "lossless"],
+            "endpoints": [],
+        }
+
+        def _handler(request: httpx.Request) -> httpx.Response:
+            self.assertNotIn("supersecret", str(request.url))
+            if request.url.path == "/rest/ping.view":
+                return httpx.Response(200, json={"subsonic-response": {"status": "ok", "version": "1.16.1"}})
+            if request.url.path == "/rest/search3.view":
+                return httpx.Response(
+                    200,
+                    json={
+                        "subsonic-response": {
+                            "status": "ok",
+                            "searchResult3": {
+                                "song": [
+                                    {"id": "live1", "title": "Instant Crush (Live)", "artist": "Daft Punk", "duration": 240, "suffix": "flac"},
+                                    {"id": "s42", "title": "Instant Crush", "artist": "Daft Punk", "duration": 240, "suffix": "flac", "bitRate": 980, "samplingRate": 44100, "bitDepth": 16},
+                                ]
+                            },
+                        }
+                    },
+                )
+            return httpx.Response(404)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ext_root = Path(tmp) / "extensions"
+            mf_file = Path(tmp) / "navidrome.json"
+            mf_file.write_text(json.dumps(sub_manifest), encoding="utf-8")
+            inst = install_extension_from_file(mf_file, base_dir=ext_root)
+            self.assertTrue(inst.ok, inst.error)
+            save_extension_credentials(
+                "navidrome-lan",
+                {"endpoint": "http://192.168.1.50:4533", "username": "santi", "password": "supersecret"},
+                base_dir=ext_root,
+            )
+            self.assertEqual(load_extension_credentials("navidrome-lan", base_dir=ext_root)["username"], "santi")
+
+            resolver = ExtensionStreamResolver(base_dir=ext_root)
+            with httpx.Client(transport=httpx.MockTransport(_handler)) as client:
+                probe = resolver.probe_extension(list_installed_extensions(ext_root)[0], client=client)
+                self.assertEqual(len(probe), 1)
+                self.assertTrue(probe[0]["ok"])
+
+                resolved = resolver.resolve_track(_sample_track(isrc=""), quality="lossless", client=client)
+                assert resolved is not None
+                self.assertIn("/rest/stream.view?", resolved.url)
+                self.assertIn("id=s42", resolved.url)
+                self.assertIn("format=raw", resolved.url)
+                self.assertTrue(resolved.lossless)
+                self.assertEqual(resolved.asr, 44100)
+                self.assertEqual(resolved.bit_depth, 16)
+                self.assertEqual(resolved.abr, 980)
+
+    def test_external_bitchord_format_addon_url_auth_check_and_personal_server_helper(self) -> None:
+        from services.audio_extensions import install_opensubsonic_server
+
+        def _handler(request: httpx.Request) -> httpx.Response:
+            path = request.url.path
+            # 1) Addon con bitchordAuth=true debe rechazarse con aviso claro
+            if path == "/locked/manifest.json":
+                return httpx.Response(
+                    200,
+                    json={
+                        "id": "com.bitchord.locked",
+                        "name": "Locked Addon",
+                        "version": "1.0.0",
+                        "resources": ["search", "stream"],
+                        "bitchordAuth": True,
+                    },
+                )
+            # 2) Addon abierto estilo bitchord-selfhosted-addon (pegando URL base sin /manifest.json)
+            if path == "/plex-1/secret/manifest.json":
+                return httpx.Response(
+                    200,
+                    json={
+                        "id": "app.bitchord-selfhosted-addon.plex-1",
+                        "name": "Mi Plex Lossless",
+                        "version": "0.6.0",
+                        "description": "Your Plex music library",
+                        "resources": ["search", "stream"],
+                        "types": ["track"],
+                        "contentType": "music",
+                        "bitchordAuth": False,
+                    },
+                )
+            if path == "/plex-1/secret/search":
+                return httpx.Response(
+                    200,
+                    json={
+                        "tracks": [
+                            {
+                                "id": "5820",
+                                "title": "Instant Crush",
+                                "artist": "Daft Punk",
+                                "album": "Random Access Memories",
+                                "duration": 240,
+                                "format": "flac",
+                                "audioQuality": "LOSSLESS",
+                            }
+                        ]
+                    },
+                )
+            if path == "/plex-1/secret/stream/5820":
+                return httpx.Response(
+                    200,
+                    json={
+                        "url": "https://addon.example.test/plex-1/secret/file/5820",
+                        "format": "flac",
+                        "quality": "lossless 24-bit 96kHz",
+                        "codec": "flac",
+                        "container": "flac",
+                        "manifest": "none",
+                        "sampleRate": 96000,
+                        "bitDepth": 24,
+                        "bitrate": 2840000,
+                    },
+                )
+            if path == "/plex-1/secret/file/5820":
+                return httpx.Response(200, headers={"Content-Type": "audio/flac"})
+            return httpx.Response(404)
+
+        transport = httpx.MockTransport(_handler)
+        with tempfile.TemporaryDirectory() as tmp:
+            ext_root = Path(tmp) / "extensions"
+
+            # Addon exclusivo de BitChord oficial -> rechazado explícitamente
+            locked_res = asyncio.run(
+                install_extension_from_url(
+                    "https://addon.example.test/locked",
+                    transport=transport,
+                    base_dir=ext_root,
+                )
+            )
+            self.assertFalse(locked_res.ok)
+            self.assertIn("bitchordAuth", locked_res.error)
+
+            # Pegar dirección base del addon -> resuelve /manifest.json, busca y reproduce FLAC 24/96
+            ok_res = asyncio.run(
+                install_extension_from_url(
+                    "https://addon.example.test/plex-1/secret",
+                    transport=transport,
+                    base_dir=ext_root,
+                )
+            )
+            self.assertTrue(ok_res.ok, ok_res.error)
+            assert ok_res.manifest is not None
+            self.assertEqual(ok_res.manifest.name, "Mi Plex Lossless")
+            self.assertEqual(ok_res.manifest.endpoints, ("https://addon.example.test/plex-1/secret",))
+
+            resolver = ExtensionStreamResolver(base_dir=ext_root)
+            with httpx.Client(transport=transport) as client:
+                resolved = resolver.resolve_track(_sample_track(isrc=""), quality="lossless", client=client)
+                assert resolved is not None
+                self.assertTrue(resolved.lossless)
+                self.assertEqual(resolved.asr, 96000)
+                self.assertEqual(resolved.bit_depth, 24)
+                self.assertEqual(resolved.abr, 2840)
+                playable = build_stream_playable_track(
+                    resolved.url, _sample_track(), resolved.to_stream_info(requested_quality="lossless")
+                )
+                assert playable is not None
+                self.assertEqual(playable.badge_text, "FLAC · LOSSLESS")
+
+            # Opción secundaria: servidor personal Navidrome en 1 paso
+            sub_res = install_opensubsonic_server(
+                name="Casa Navidrome",
+                endpoint="http://192.168.1.50:4533",
+                username="santi",
+                password="secret",
+                base_dir=ext_root,
+            )
+            self.assertTrue(sub_res.ok, sub_res.error)
+            assert sub_res.manifest is not None
+            self.assertEqual(sub_res.manifest.protocol, "opensubsonic")
 
 
 if __name__ == "__main__":

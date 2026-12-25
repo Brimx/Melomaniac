@@ -294,6 +294,7 @@ class PlayerBar(ft.Container):
         src: str | None = None,
         *,
         initial_volume: float | None = None,
+        http_headers: dict[str, str] | None = None,
     ) -> fta.Audio:
         """Devuelve la instancia única de ``fta.Audio`` y actualiza ``src`` si se indica.
 
@@ -307,6 +308,8 @@ class PlayerBar(ft.Container):
 
         if src is not None:
             audio.src = src
+            if getattr(audio, "supports_http_headers", False) is True:
+                audio.http_headers = dict(http_headers or {})
             if not getattr(audio, "uses_system_volume", False):
                 audio.volume = (
                     float(initial_volume)
@@ -1049,6 +1052,7 @@ class PlayerBar(ft.Container):
                         self._stream_req_seq,
                         seek_ms=resume_ms,
                         is_retry=True,
+                        extension_failed=is_startup_drop,
                     )
                 )
                 return
