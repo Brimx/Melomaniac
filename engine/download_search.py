@@ -317,6 +317,7 @@ def _cache_audio_stream(
     cookie_jar: Any = None,
     fmt_selector: str = YTDLP_STREAM_FORMAT_SELECTOR,
     timeout_s: int = 20,
+    quality: str = "high",
 ) -> str:
     """Descarga un stream de audio puro de YouTube a caché efímero usando Range/yt-dlp.
 
@@ -326,12 +327,14 @@ def _cache_audio_stream(
     if not _is_youtube_media_url(stream_url):
         return ""
     safe_ext = re.sub(r"[^a-z0-9]", "", (ext or "m4a").lower()) or "m4a"
+    safe_q = re.sub(r"[^a-z0-9]", "", (quality or "high").lower()) or "high"
     tmp_dir = _stream_temp_dir()
     try:
         tmp_dir.mkdir(parents=True, exist_ok=True)
     except OSError:
         return ""
-    digest = hashlib.sha1(watch_url.encode("utf-8", errors="ignore")).hexdigest()[:16]
+    cache_id = watch_url if safe_q == "high" else f"{watch_url}|{safe_q}"
+    digest = hashlib.sha1(cache_id.encode("utf-8", errors="ignore")).hexdigest()[:16]
     dst = tmp_dir / f"{digest}.{safe_ext}"
     if dst.is_file() and dst.stat().st_size > 0:
         if _finalize_cached_audio(dst, dst, timeout_s=timeout_s):
@@ -983,6 +986,27 @@ def _innertube_visitor_data(client: httpx.Client) -> str:
     return value
 
 
+def _innertube_avg_bps(fmt: dict[str, Any]) -> int:
+    """Bitrate promedio real en bps (evita que un pico inflado degrade ``medium`` a 48k)."""
+    try:
+        avg = int(fmt.get("averageBitrate") or 0)
+    except (TypeError, ValueError):
+        avg = 0
+    if avg > 0:
+        return avg
+    try:
+        return max(0, int(fmt.get("bitrate") or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _innertube_quality_rank(fmt: dict[str, Any]) -> int:
+    """Puntúa calidad perceptual real: da +12 kbps de ventaja a Opus (48 kHz) en empates."""
+    mime = str(fmt.get("mimeType") or "").lower()
+    bonus = 12_000 if ("opus" in mime or "webm" in mime) else 0
+    return _innertube_avg_bps(fmt) + bonus
+
+
 def _pick_innertube_audio(data: dict[str, Any], *, quality: str = "high") -> dict[str, Any] | None:
     """Elige el mejor audio con URL directa (sin ``signatureCipher``) de la respuesta del player."""
     from core.audio_quality import QUALITY_MAX_KBPS, normalize_quality
@@ -999,32 +1023,34 @@ def _pick_innertube_audio(data: dict[str, Any], *, quality: str = "high") -> dic
     ]
     if not audios:
         return None
-    mp4 = [f for f in audios if "mp4" in str(f.get("mimeType") or "")]
-    pool = mp4 or audios
     tier = normalize_quality(quality, allow_auto=False, default="high")
     max_kbps = QUALITY_MAX_KBPS.get(tier)
     if max_kbps is not None:
-        capped = [f for f in pool if 0 < int(f.get("bitrate") or 0) <= max_kbps * 1000]
+        capped = [f for f in audios if 0 < _innertube_avg_bps(f) <= max_kbps * 1000]
         if capped:
-            chosen = max(capped, key=lambda f: int(f.get("bitrate") or 0))
+            chosen = max(capped, key=_innertube_quality_rank)
         elif tier == "low":
-            chosen = min(pool, key=lambda f: int(f.get("bitrate") or 0) or 10**9)
+            chosen = min(audios, key=lambda f: _innertube_avg_bps(f) or 10**9)
         else:
-            chosen = max(pool, key=lambda f: int(f.get("bitrate") or 0))
+            chosen = max(audios, key=_innertube_quality_rank)
     else:
-        chosen = max(pool, key=lambda f: int(f.get("bitrate") or 0))
+        chosen = max(audios, key=_innertube_quality_rank)
     mime = str(chosen.get("mimeType") or "")
     codec = mime.split("codecs=")[-1].strip().strip('"') if "codecs=" in mime else ""
     try:
         asr = int(chosen.get("audioSampleRate") or 0) or None
     except (TypeError, ValueError):
         asr = None
+    avg_bps = _innertube_avg_bps(chosen)
     return {
         "url": str(chosen["url"]),
         "ext": "m4a" if "mp4" in mime else "webm" if "webm" in mime else "opus",
         "acodec": codec or ("mp4a.40.2" if "mp4" in mime else "opus"),
-        "abr": int(round(int(chosen.get("bitrate") or 0) / 1000)) or None,
+        "abr": int(round(avg_bps / 1000)) or None,
         "asr": asr,
+        "itag": chosen.get("itag"),
+        "lossless": False,
+        "provider": "youtube",
     }
 
 
@@ -1153,6 +1179,7 @@ def _resolve_watch_url(
                             direct_url,
                             direct_ext,
                             timeout_s=timeout_s,
+                            quality=quality,
                         )
                         if cached_local:
                             direct_url = cached_local
@@ -1169,6 +1196,9 @@ def _resolve_watch_url(
                         "duration_ms": direct["duration_s"] * 1000
                         or int(getattr(track, "duration_ms", 0) or 0),
                         "webpage_url": watch_url,
+                        "lossless": False,
+                        "provider": "youtube",
+                        "requested_quality": str(quality or "high").strip().lower(),
                         "error": "",
                     }, "", False
 
@@ -1273,6 +1303,7 @@ def _resolve_watch_url(
                 cookie_jar=cookie_jar,
                 fmt_selector=fmt_selector,
                 timeout_s=timeout_s,
+                quality=quality,
             )
             if cached_local:
                 final_url = cached_local
@@ -1335,6 +1366,9 @@ def _resolve_watch_url(
             "asr": int(asr_raw) if asr_raw else None,
             "duration_ms": duration_ms,
             "webpage_url": watch_url,
+            "lossless": False,
+            "provider": "youtube",
+            "requested_quality": str(quality or "high").strip().lower(),
             "error": "",
         }, "", False
 

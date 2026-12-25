@@ -25,6 +25,7 @@ from engine.download_search import (
     search_playback_candidates,
 )
 from services import settings_store
+from services.audio_extensions import resolve_stream_with_extensions
 from ui.components.widgets import notify, safe_update
 
 _STREAM_PREFETCH_AHEAD = 4
@@ -160,7 +161,13 @@ async def play_remote_track(bar, track: Track) -> bool:
     bar._reset_radio_context()
     bar._stream_req_seq += 1
     req_seq = bar._stream_req_seq
-    info = await asyncio.to_thread(resolve_stream_info, track)
+    quality = bar._active_stream_quality()
+    info = await asyncio.to_thread(
+        resolve_stream_with_extensions,
+        track,
+        quality=quality,
+        fallback_resolver=resolve_stream_info,
+    )
     if bar._disposed or req_seq != bar._stream_req_seq:
         return False
     url = str(info.get("url") or "")
@@ -502,10 +509,12 @@ async def _refresh_stream_and_play(
     if is_retry:
         invalidate_stream_cache(item.track)
     quality = bar._active_stream_quality()
-    if quality != "high":
-        info = await asyncio.to_thread(resolve_stream_info, item.track, quality=quality)
-    else:
-        info = await asyncio.to_thread(resolve_stream_info, item.track)
+    info = await asyncio.to_thread(
+        resolve_stream_with_extensions,
+        item.track,
+        quality=quality,
+        fallback_resolver=resolve_stream_info,
+    )
     if bar._disposed or req_seq != bar._stream_req_seq or bar.queue.current is not item:
         return
     url = str(info.get("url") or "")
@@ -623,10 +632,12 @@ def _schedule_stream_prefetch(
             return
         try:
             q = bar._active_stream_quality()
-            if q != "high":
-                info = await asyncio.to_thread(resolve_stream_info, item.track, quality=q)
-            else:
-                info = await asyncio.to_thread(resolve_stream_info, item.track)
+            info = await asyncio.to_thread(
+                resolve_stream_with_extensions,
+                item.track,
+                quality=q,
+                fallback_resolver=resolve_stream_info,
+            )
         except asyncio.CancelledError:
             return
         except Exception:

@@ -125,9 +125,9 @@ YOUTUBE_PLAYER_CLIENT: str = "android"
 # a `android` (contenedor 18) y `best` para no fallar por formato ausente.
 YTDLP_STREAM_PLAYER_CLIENTS: tuple[str, ...] = ("default", "android_vr")
 YTDLP_STREAM_FORMAT_SELECTOR: str = (
-    "ba[ext=m4a][protocol^=http][protocol!=http_dash_segments]/"
-    "ba[ext=webm][protocol^=http][protocol!=http_dash_segments]/"
     "ba[protocol^=http][protocol!=http_dash_segments]/"
+    "ba[ext=webm][protocol^=http][protocol!=http_dash_segments]/"
+    "ba[ext=m4a][protocol^=http][protocol!=http_dash_segments]/"
     "bestaudio/18/b/best"
 )
 # Selector de formato: primero audio puro si existe; si la sesión SABR lo

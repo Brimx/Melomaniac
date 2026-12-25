@@ -504,6 +504,147 @@ def _attempt_download(
     )
 
 
+_DIRECT_TAGGABLE_FORMATS = frozenset({"flac", "m4a", "mp3", "opus", "wav"})
+
+
+def _attempt_direct_http_download(
+    track: Any,
+    direct_stream: Any,
+    temp_stem: Path,
+    final_path: Path,
+    *,
+    progress_hook: Optional[Callable[[dict], None]] = None,
+    embed_thumbnail: bool = True,
+    timeout_s: int = 60,
+    artwork_fetcher: Optional[Callable[[Any], bytes | None]] = None,
+    pause_event: Optional[Any] = None,
+    lyrics_fetcher: Optional[Callable[[Any], Any]] = None,
+    save_lrc: bool = False,
+    embed_lyrics: bool = False,
+    mp4_lyrics_mode: str = "lrc",
+    durable: bool = False,
+    http_client: Any = None,
+) -> DownloadResult:
+    """Descarga un audio HTTP directo de una extensión sin FFmpeg y aplica tags con Mutagen."""
+    import httpx
+    from core.platform import shared_httpx_verify
+
+    url = str(
+        direct_stream.get("url")
+        if isinstance(direct_stream, dict)
+        else getattr(direct_stream, "url", "")
+    ).strip()
+    headers = dict(
+        (
+            direct_stream.get("headers")
+            if isinstance(direct_stream, dict)
+            else getattr(direct_stream, "headers", None)
+        )
+        or {}
+    )
+    if not url:
+        return DownloadResult(ok=False, error="Extensión devolvió URL vacía")
+
+    part_path = Path(f"{temp_stem}.direct.tmp")
+    owns_client = http_client is None
+    client = http_client or httpx.Client(
+        timeout=max(10.0, float(timeout_s)),
+        follow_redirects=True,
+        verify=shared_httpx_verify(),
+    )
+    try:
+        with client.stream("GET", url, headers=headers) as resp:
+            if resp.status_code not in (200, 206):
+                return DownloadResult(ok=False, error=f"Extensión devolvió HTTP {resp.status_code}")
+            ctype = str(resp.headers.get("content-type") or "").lower()
+            if "text/html" in ctype or "application/xhtml" in ctype:
+                return DownloadResult(ok=False, error="Extensión devolvió HTML en vez de audio")
+            total_bytes = 0
+            try:
+                total_bytes = int(resp.headers.get("content-length") or 0)
+            except (TypeError, ValueError):
+                total_bytes = 0
+            downloaded = 0
+            first_chunk = True
+            with part_path.open("wb") as fh:
+                for chunk in resp.iter_bytes(chunk_size=65536):
+                    if pause_event is not None and pause_event.is_set():
+                        return DownloadResult(ok=False, error="Descarga pausada", code=DOWNLOAD_PAUSED)
+                    if not chunk:
+                        continue
+                    if first_chunk:
+                        first_chunk = False
+                        head = chunk[:64].lstrip().lower()
+                        if head.startswith((b"<!doctype html", b"<html")):
+                            return DownloadResult(ok=False, error="Extensión devolvió HTML en vez de audio")
+                    fh.write(chunk)
+                    downloaded += len(chunk)
+                    if progress_hook is not None:
+                        try:
+                            progress_hook(
+                                {
+                                    "status": "downloading",
+                                    "downloaded_bytes": downloaded,
+                                    "total_bytes": total_bytes or downloaded,
+                                }
+                            )
+                        except Exception:
+                            pass
+    except Exception as exc:
+        try:
+            part_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return DownloadResult(ok=False, error=f"Descarga directa fallida: {exc}")
+    finally:
+        if owns_client:
+            client.close()
+
+    if not _finalize_temp_file(part_path, final_path):
+        try:
+            part_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return DownloadResult(ok=False, error="Archivo descargado inválido o vacío")
+
+    artwork = _resolve_artwork(track, [], fetcher=artwork_fetcher) if embed_thumbnail else None
+    _apply_playlist_metadata(track, final_path, artwork)
+    _write_sidecar_if_needed(final_path, artwork)
+    _apply_lyrics(
+        track,
+        final_path,
+        lyrics_fetcher,
+        save_lrc=save_lrc,
+        embed_lyrics=embed_lyrics,
+        mp4_lyrics_mode=mp4_lyrics_mode,
+    )
+    if durable:
+        from mutagen import File as AudioFile
+
+        try:
+            audio = AudioFile(final_path)
+            if audio is None or float(getattr(audio.info, "length", 0)) <= 0:
+                return DownloadResult(ok=False, error="No se pudo verificar el audio")
+            with final_path.open("r+b") as handle:
+                os.fsync(handle.fileno())
+        except Exception:
+            return DownloadResult(ok=False, error="No se pudo verificar el audio")
+
+    if progress_hook is not None:
+        try:
+            size = final_path.stat().st_size
+            progress_hook({"status": "finished", "downloaded_bytes": size, "total_bytes": size})
+        except Exception:
+            pass
+
+    return DownloadResult(
+        ok=True,
+        path=str(final_path),
+        title=str(getattr(track, "name", "") or ""),
+        duration_s=int(getattr(track, "duration_ms", 0) or 0) // 1000,
+    )
+
+
 def download_audio(
     track: Any,
     *,
@@ -523,6 +664,7 @@ def download_audio(
     staging_dir: Path | None = None,
     on_resolved: Optional[Callable[[str], None]] = None,
     quality: str = "high",
+    direct_stream_resolver: Optional[Callable[[Any, str], Any]] = None,
 ) -> DownloadResult:
     """Descarga el audio de una pista y devuelve la ruta final.
 
@@ -555,9 +697,78 @@ def download_audio(
         ``DownloadResult`` con ``ok=True`` y la ruta final, o ``ok=False``
         con un motivo legible. Nunca deja archivos ``.temp`` visibles.
     """
-    fmt = (audio_format or DEFAULT_AUDIO_FORMAT).lower().lstrip(".")
-    if fmt not in AUDIO_BITRATES:
-        fmt = DEFAULT_AUDIO_FORMAT
+    requested_fmt = (audio_format or DEFAULT_AUDIO_FORMAT).lower().lstrip(".")
+    if requested_fmt not in AUDIO_BITRATES:
+        requested_fmt = DEFAULT_AUDIO_FORMAT
+    fmt = requested_fmt
+
+    if staging_dir is not None and destination_dir is not None:
+        target_dir = Path(destination_dir)
+        target_dir.mkdir(parents=True, exist_ok=True)
+    else:
+        target_dir = resolve_download_dir(destination_dir)
+    stem = _target_stem(track)
+
+    # 1. Ruta directa sin FFmpeg vía extensión declarativa (funciona igual en Android y PC)
+    if direct_stream_resolver is not None and not video_id:
+        try:
+            direct_stream = direct_stream_resolver(track, quality)
+        except Exception:
+            direct_stream = None
+        if direct_stream is not None:
+            can_dl = bool(
+                direct_stream.get("can_download", True)
+                if isinstance(direct_stream, dict)
+                else getattr(direct_stream, "can_download", True)
+            )
+            direct_ext = str(
+                direct_stream.get("ext")
+                if isinstance(direct_stream, dict)
+                else getattr(direct_stream, "ext", "")
+            ).strip().lower().lstrip(".")
+            if can_dl and direct_ext in _DIRECT_TAGGABLE_FORMATS and (
+                direct_ext == requested_fmt or str(quality or "").strip().lower() == "lossless"
+            ):
+                direct_final = target_dir / f"{stem}.{direct_ext}"
+                with _acquire_stem_lock(target_dir, stem):
+                    if skip_existing and direct_final.is_file():
+                        try:
+                            dsize = direct_final.stat().st_size
+                        except OSError:
+                            dsize = 0
+                        if dsize >= DOWNLOAD_MIN_BYTES:
+                            return DownloadResult(
+                                ok=True,
+                                path=str(direct_final),
+                                title=str(getattr(track, "name", "") or ""),
+                                code=DOWNLOAD_SKIPPED,
+                                skipped=True,
+                            )
+                    if staging_dir is None:
+                        direct_temp = target_dir / f".{stem}.{os.getpid()}"
+                        direct_dest = direct_final
+                    else:
+                        staging_dir.mkdir(parents=True, exist_ok=True)
+                        direct_temp = Path(tempfile.mkdtemp(dir=staging_dir)) / "source"
+                        direct_dest = staging_dir / direct_final.name
+                    direct_res = _attempt_direct_http_download(
+                        track,
+                        direct_stream,
+                        direct_temp,
+                        direct_dest,
+                        progress_hook=progress_hook,
+                        embed_thumbnail=embed_thumbnail,
+                        timeout_s=timeout_s,
+                        artwork_fetcher=artwork_fetcher,
+                        pause_event=pause_event,
+                        lyrics_fetcher=lyrics_fetcher,
+                        save_lrc=save_lrc,
+                        embed_lyrics=embed_lyrics,
+                        mp4_lyrics_mode=mp4_lyrics_mode,
+                        durable=staging_dir is not None,
+                    )
+                    if direct_res.ok or direct_res.code == DOWNLOAD_PAUSED:
+                        return direct_res
 
     # FFmpegExtractAudio lo necesita para transcodificar en escritorio. En Android
     # (sin FFmpeg por SELinux noexec) se descarga el stream m4a nativo y Mutagen
@@ -572,12 +783,6 @@ def download_audio(
             code=DOWNLOAD_ERROR_NO_FFMPEG,
         )
 
-    if staging_dir is not None and destination_dir is not None:
-        target_dir = Path(destination_dir)
-        target_dir.mkdir(parents=True, exist_ok=True)
-    else:
-        target_dir = resolve_download_dir(destination_dir)
-    stem = _target_stem(track)
     final_path = target_dir / f"{stem}.{fmt}"
 
     with _acquire_stem_lock(target_dir, stem):

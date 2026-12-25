@@ -128,6 +128,9 @@ class ConfigView(ft.Container):
         self._last_cache_text: str = ""
         self._folder_counts: dict[str, int] = {}
         self._data_stats: dict[str, str] = {}
+        self._installed_extensions: list[Any] = []
+        self._extension_probes: dict[str, list[dict[str, Any]]] = {}
+        self._extensions_list_col: ft.Column | None = None
 
         # Referencias mutables de la sección activa (se reasignan al construir la sección)
         self._provider_ui: dict[str, dict[str, Any]] = {}

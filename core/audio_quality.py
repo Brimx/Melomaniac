@@ -14,35 +14,39 @@ from dataclasses import dataclass
 
 from core.config import AUDIO_BITRATES, YTDLP_FORMAT_SELECTOR, YTDLP_STREAM_FORMAT_SELECTOR
 
-AUDIO_QUALITY_TIERS: tuple[str, ...] = ("auto", "high", "medium", "low")
-DOWNLOAD_QUALITY_TIERS: tuple[str, ...] = ("high", "medium", "low")
+AUDIO_QUALITY_TIERS: tuple[str, ...] = ("auto", "lossless", "high", "medium", "low")
+DOWNLOAD_QUALITY_TIERS: tuple[str, ...] = ("lossless", "high", "medium", "low")
 
 # Límites superiores aproximados en kbps para los flujos de YouTube/Innertube.
 QUALITY_MAX_KBPS: dict[str, int | None] = {
     "low": 72,
     "medium": 140,
     "high": None,
+    "lossless": None,
 }
 
 # Bitrates nominales para estimaciones rápidas en UI cuando aún no se conoce el real.
 QUALITY_NOMINAL_KBPS: dict[str, int] = {
     "low": 64,
     "medium": 128,
-    "high": 192,
+    "high": 135,
+    "lossless": 1000,
 }
 
 _AUDIO_ONLY_HIGH = (
-    "bestaudio[ext=m4a]/bestaudio[ext=mp4][acodec^=mp4a]"
-    "/bestaudio[ext=webm]/bestaudio[acodec!=none][vcodec=none]"
+    "bestaudio[acodec!=none][vcodec=none]"
+    "/bestaudio[ext=webm]/bestaudio[ext=m4a]/bestaudio[ext=mp4][acodec^=mp4a]"
 )
 _AUDIO_ONLY_MEDIUM = (
-    "bestaudio[ext=m4a][abr<=140]/bestaudio[ext=mp4][acodec^=mp4a][abr<=140]"
-    "/bestaudio[ext=webm][abr<=140]/bestaudio[acodec!=none][vcodec=none][abr<=140]"
+    "bestaudio[acodec!=none][vcodec=none][abr<=140]"
+    "/bestaudio[ext=webm][abr<=140]/bestaudio[ext=m4a][abr<=140]"
+    "/bestaudio[ext=mp4][acodec^=mp4a][abr<=140]"
     f"/{_AUDIO_ONLY_HIGH}"
 )
 _AUDIO_ONLY_LOW = (
-    "bestaudio[ext=m4a][abr<=72]/bestaudio[ext=mp4][acodec^=mp4a][abr<=72]"
-    "/bestaudio[ext=webm][abr<=72]/bestaudio[acodec!=none][vcodec=none][abr<=72]"
+    "bestaudio[acodec!=none][vcodec=none][abr<=72]"
+    "/bestaudio[ext=webm][abr<=72]/bestaudio[ext=m4a][abr<=72]"
+    "/bestaudio[ext=mp4][acodec^=mp4a][abr<=72]"
     "/worstaudio[acodec!=none][vcodec=none]"
     f"/{_AUDIO_ONLY_HIGH}"
 )
@@ -69,16 +73,30 @@ def resolve_effective_quality(
     cellular_quality: str = "medium",
     metered: bool = False,
     data_saver: bool = False,
+    lossless_available: bool = True,
 ) -> str:
-    """Devuelve la calidad concreta (``low`` | ``medium`` | ``high``) para el siguiente stream."""
+    """Devuelve la calidad concreta (``low`` | ``medium`` | ``high`` | ``lossless``) para el siguiente stream."""
     chosen = normalize_quality(cellular_quality if metered else wifi_quality, allow_auto=True, default="high")
     if chosen == "auto":
         if data_saver and metered:
             return "low"
         return "medium" if metered else "high"
-    if data_saver and metered and chosen == "high":
+    if data_saver and metered and chosen in ("high", "lossless"):
         return "medium"
+    if chosen == "lossless" and not lossless_available:
+        return "high"
     return chosen
+
+
+def is_quality_degraded(
+    requested_quality: str | None,
+    *,
+    lossless: bool,
+    is_stream: bool = True,
+) -> bool:
+    """True cuando se pidió ``lossless`` en streaming pero el audio real no es lossless."""
+    raw = str(requested_quality or "").strip().lower()
+    return bool(is_stream and raw == "lossless" and not lossless)
 
 
 def stream_format_selector(quality: str, *, allow_video: bool = True) -> str:
@@ -175,6 +193,7 @@ __all__ = [
     "estimate_mb_per_hour",
     "estimate_track_mb",
     "format_mb_per_hour",
+    "is_quality_degraded",
     "normalize_quality",
     "resolve_effective_quality",
     "stream_format_selector",

@@ -1226,6 +1226,9 @@ class NowPlayingScene(ft.Container):
                 cur.badge_text,
                 getattr(cur, "bitrate_kbps", None),
                 getattr(cur, "sample_rate", None),
+                bool(getattr(cur, "lossless", False)),
+                str(getattr(cur, "provider", "") or ""),
+                str(getattr(cur, "requested_quality", "") or ""),
                 bool(getattr(cur, "is_stream", False)),
                 bool(getattr(cur, "is_pending", False)),
             )

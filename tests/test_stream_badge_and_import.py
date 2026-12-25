@@ -75,6 +75,46 @@ class TestStreamBadgeThemeAndFileImport(unittest.TestCase):
         self.assertEqual(flac.badge_text, "FLAC · LOSSLESS")
         self.assertEqual(flac.sample_rate, 48000)
 
+        # Un stream con lossless=False nunca debe mostrar LOSSLESS aunque el contenedor diga flac
+        not_lossless = build_stream_playable_track(
+            "https://cdn.example/reenc.flac",
+            tr,
+            {
+                "ext": "flac",
+                "acodec": "flac",
+                "abr": 133,
+                "lossless": False,
+                "requested_quality": "lossless",
+                "provider": "youtube",
+            },
+        )
+        assert not_lossless is not None
+        self.assertFalse(not_lossless.lossless)
+        self.assertEqual(not_lossless.requested_quality, "lossless")
+        self.assertNotIn("LOSSLESS", not_lossless.badge_text)
+        self.assertEqual(not_lossless.badge_text, "FLAC · 133k")
+
+        # Streaming Opus real refleja códec, kbps y 48 kHz sin valores hardcodeados
+        opus_hi = build_stream_playable_track(
+            "https://cdn.example/hi.webm",
+            tr,
+            {
+                "ext": "webm",
+                "acodec": "opus",
+                "abr": 133,
+                "asr": 48000,
+                "lossless": False,
+                "provider": "youtube",
+            },
+        )
+        assert opus_hi is not None
+        self.assertEqual(opus_hi.badge_text, "WEBM · OPUS · 133k")
+        opus_line = NowPlayingScene._format_tech_line(opus_hi)
+        self.assertIn("WEBM · OPUS", opus_line)
+        self.assertIn("133 kbps", opus_line)
+        self.assertIn("48 kHz", opus_line)
+        self.assertIn("Youtube", opus_line)
+
         low_line = NowPlayingScene._format_tech_line(low)
         flac_line = NowPlayingScene._format_tech_line(flac)
         self.assertIn("HE-AAC", low_line)

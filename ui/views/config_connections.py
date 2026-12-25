@@ -66,7 +66,7 @@ async def _probe_platform_session(service: Any, platform: str) -> PreFlightResul
 
 
 def _schedule_probe(view) -> None:
-    if view._active_section not in {"conexiones", "biblioteca", "datos", "acerca"}:
+    if view._active_section not in {"conexiones", "reproduccion", "descargas", "biblioteca", "datos", "acerca"}:
         return
     view._refresh_gen += 1
     gen = view._refresh_gen
@@ -88,6 +88,20 @@ async def _refresh_async(view, gen: int, section: str) -> None:
         view._unsupported_browsers = unsupported
         view._ingest_connection_probe(profiles, overrides)
         view._refresh_connections_ui()
+    elif section in {"reproduccion", "descargas"}:
+        from services.audio_extensions import list_installed_extensions
+        from ui.views.config_extensions import has_loaded_lossless_extension, render_extensions_list
+
+        prev_lossless = has_loaded_lossless_extension(view)
+        exts = await asyncio.to_thread(list_installed_extensions)
+        if gen != view._refresh_gen or not view._is_mounted() or view._active_section != section:
+            return
+        view._installed_extensions = exts
+        now_lossless = has_loaded_lossless_extension(view)
+        if prev_lossless != now_lossless:
+            view._rebuild_active_section()
+        elif section == "reproduccion":
+            render_extensions_list(view)
     elif section == "biblioteca":
         cache_text, counts = await asyncio.to_thread(view._probe_library)
         if gen != view._refresh_gen or not view._is_mounted() or view._active_section != "biblioteca":

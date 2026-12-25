@@ -464,15 +464,10 @@ def build_reproduccion_section(view: Any) -> list[ft.Control]:
                 t("config.playback.audio.quality_wifi_label"),
                 t("config.playback.audio.quality_wifi_desc"),
                 organize_dropdown(
-                    [
-                        ("auto", t("config.quality.auto")),
-                        ("high", t("config.quality.high")),
-                        ("medium", t("config.quality.medium")),
-                        ("low", t("config.quality.low")),
-                    ],
+                    _stream_quality_options(view, settings_store.get_stream_quality_wifi()),
                     settings_store.get_stream_quality_wifi(),
                     t("config.playback.audio.quality_wifi_label"),
-                    width=210,
+                    width=230,
                     on_select=lambda e: settings_store.set_stream_quality_wifi(str(e.control.value or "high")),
                 ),
             ),
@@ -480,15 +475,10 @@ def build_reproduccion_section(view: Any) -> list[ft.Control]:
                 t("config.playback.audio.quality_cellular_label"),
                 t("config.playback.audio.quality_cellular_desc"),
                 organize_dropdown(
-                    [
-                        ("auto", t("config.quality.auto")),
-                        ("high", t("config.quality.high")),
-                        ("medium", t("config.quality.medium")),
-                        ("low", t("config.quality.low")),
-                    ],
+                    _stream_quality_options(view, settings_store.get_stream_quality_cellular()),
                     settings_store.get_stream_quality_cellular(),
                     t("config.playback.audio.quality_cellular_label"),
-                    width=210,
+                    width=230,
                     on_select=lambda e: settings_store.set_stream_quality_cellular(str(e.control.value or "medium")),
                 ),
             ),
@@ -566,8 +556,43 @@ def build_reproduccion_section(view: Any) -> list[ft.Control]:
                 on_change=getattr(view, "_on_background_sync_change", lambda _e: None),
             ),
         ))
+    from ui.views.config_extensions import build_extensions_card
+
+    extensions_card = build_extensions_card(view)
     sistema_card = cfg_card(t("config.playback.system.card_title"), "", sistema_rows)
-    return [escena_card, audio_card, sistema_card]
+    return [escena_card, audio_card, extensions_card, sistema_card]
+
+
+def _stream_quality_options(view: Any, current_value: str) -> list[tuple[str, str]]:
+    from ui.views.config_extensions import has_loaded_lossless_extension
+
+    opts = [("auto", t("config.quality.auto"))]
+    if has_loaded_lossless_extension(view) or str(current_value or "").lower() == "lossless":
+        opts.append(("lossless", t("config.quality.lossless")))
+    opts.extend(
+        [
+            ("high", t("config.quality.high")),
+            ("medium", t("config.quality.medium")),
+            ("low", t("config.quality.low")),
+        ]
+    )
+    return opts
+
+
+def _download_quality_options(view: Any, current_value: str) -> list[tuple[str, str]]:
+    from ui.views.config_extensions import has_loaded_lossless_extension
+
+    opts: list[tuple[str, str]] = []
+    if has_loaded_lossless_extension(view) or str(current_value or "").lower() == "lossless":
+        opts.append(("lossless", t("config.quality.lossless")))
+    opts.extend(
+        [
+            ("high", t("config.quality.high")),
+            ("medium", t("config.quality.medium")),
+            ("low", t("config.quality.low")),
+        ]
+    )
+    return opts
 
 
 # ── Sección 03: Descargas ──────────────────────────────────────────────
@@ -616,14 +641,10 @@ def build_descargas_section(view: Any) -> list[ft.Control]:
                 t("config.downloads.file.quality_label"),
                 t("config.downloads.file.quality_desc"),
                 organize_dropdown(
-                    [
-                        ("high", t("config.quality.high")),
-                        ("medium", t("config.quality.medium")),
-                        ("low", t("config.quality.low")),
-                    ],
+                    _download_quality_options(view, settings_store.get_download_quality()),
                     settings_store.get_download_quality(),
                     t("config.downloads.file.quality_label"),
-                    width=210,
+                    width=230,
                     on_select=lambda e: settings_store.set_download_quality(str(e.control.value or "high")),
                 ),
             ),

@@ -1569,7 +1569,7 @@ class DirectInnertubeTest(unittest.TestCase):
         self.assertEqual(ios[2], "92")
         self.assertIn("com.google.ios.youtubeproducer", ios[4])
 
-    def test_pick_prefers_plain_mp4_over_higher_bitrate_webm(self) -> None:
+    def test_pick_prefers_higher_bitrate_opus_and_skips_ciphered(self) -> None:
         data = {"playabilityStatus": {"status": "OK"}, "streamingData": {"adaptiveFormats": [
             {"url": "https://cdn.example/hi.webm", "mimeType": 'audio/webm; codecs="opus"', "bitrate": 160000},
             {"url": "https://cdn.example/lo.m4a", "mimeType": 'audio/mp4; codecs="mp4a.40.2"', "bitrate": 128000},
@@ -1578,8 +1578,9 @@ class DirectInnertubeTest(unittest.TestCase):
         ]}}
         picked = download_search._pick_innertube_audio(data)
         self.assertIsNotNone(picked)
-        self.assertEqual(picked["url"], "https://cdn.example/lo.m4a")
-        self.assertEqual(picked["ext"], "m4a")
+        self.assertEqual(picked["url"], "https://cdn.example/hi.webm")
+        self.assertEqual(picked["ext"], "webm")
+        self.assertEqual(picked["acodec"], "opus")
 
     def test_resolve_tries_direct_innertube_before_ytdlp(self) -> None:
         class _ExplodingYDL:

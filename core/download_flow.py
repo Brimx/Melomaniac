@@ -310,7 +310,10 @@ class DownloadRunner:
         del playlist_name, platform
         fmt = (audio_format or DEFAULT_AUDIO_FORMAT).lower().lstrip(".")
         if is_android():
-            fmt = ANDROID_AUDIO_FORMAT
+            from services.audio_extensions import has_download_extension
+
+            if not (fmt in ("flac", "mp3", "opus", "wav", "m4a") and has_download_extension()):
+                fmt = ANDROID_AUDIO_FORMAT
         if fmt not in AUDIO_BITRATES:
             fmt = DEFAULT_AUDIO_FORMAT
         target_dir = resolve_download_dir(destination_dir or None,
@@ -1001,12 +1004,19 @@ class DownloadRunner:
                         self._state.download_current = f"{track.artist} — {track.name}"[:80]
                         self._state.notify()
                     try:
+                        from services.audio_extensions import (
+                            has_download_extension,
+                            resolve_download_with_extensions,
+                        )
+
                         options = {
                             "audio_format": job_fmt, "progress_hook": _hook,
                             "artwork_fetcher": artwork_fetcher, "skip_existing": skip_existing,
                             "quality": settings_store.get_download_quality(),
                             **lyrics_opts,
                         }
+                        if not job_pinned_video_id and has_download_extension():
+                            options["direct_stream_resolver"] = resolve_download_with_extensions
                         if journal is not None:
                             if not job_id:
                                 raise OSError("No se pudo guardar la descarga en el diario")

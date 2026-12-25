@@ -80,6 +80,7 @@ class PlayableTrack:
     webpage_url: str = ""
     lossless: bool = False
     provider: str = ""
+    requested_quality: str = ""
     # Marcada por PlayQueue al entrar por «poner en cola»/«reproducir siguiente»:
     # forma el bloque inmediato tras la pista actual, antes del resto de la lista.
     queued_by_user: bool = False
@@ -120,7 +121,11 @@ class PlayableTrack:
         codec = self.normalize_codec_label(self.codec)
         if container == "STREAM":
             container = ""
-        is_lossless = bool(self.lossless) or container in ("FLAC", "ALAC", "WAV", "AIFF")
+        is_lossless = (
+            bool(self.lossless)
+            if self.is_stream
+            else (bool(self.lossless) or container in ("FLAC", "ALAC", "WAV", "AIFF"))
+        )
         base = (
             f"{container} · {codec}"
             if container and codec and codec != container
@@ -789,8 +794,13 @@ def build_stream_playable_track(
     duration_ms = int(meta.get("duration_ms") or track.duration_ms or 0)
     abr = meta.get("abr")
     asr = meta.get("asr") or meta.get("sample_rate")
-    lossless = bool(meta.get("lossless")) or container in ("flac", "alac", "wav", "aiff")
+    lossless = (
+        bool(meta["lossless"])
+        if "lossless" in meta
+        else container in ("flac", "alac", "wav", "aiff")
+    )
     provider = str(meta.get("provider") or "").strip()
+    requested_quality = str(meta.get("requested_quality") or "").strip().lower()
     resolved_at = float(meta.get("resolved_at") or time.time())
     expires_at = float(meta.get("expires_at") or 0.0)
     if expires_at <= 0.0:
@@ -814,4 +824,5 @@ def build_stream_playable_track(
         webpage_url=str(meta.get("webpage_url") or ""),
         lossless=lossless,
         provider=provider,
+        requested_quality=requested_quality,
     )

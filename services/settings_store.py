@@ -44,8 +44,10 @@ _KEY_STREAM_QUALITY_CELLULAR = "stream_quality_cellular"
 _KEY_DOWNLOAD_QUALITY = "download_quality"
 _KEY_DOWNLOAD_ONLY_UNMETERED = "download_only_unmetered"
 _KEY_DATA_SAVER = "data_saver"
-_VALID_STREAM_QUALITIES = ("auto", "high", "medium", "low")
-_VALID_DOWNLOAD_QUALITIES = ("high", "medium", "low")
+from core.audio_quality import AUDIO_QUALITY_TIERS, DOWNLOAD_QUALITY_TIERS
+
+_VALID_STREAM_QUALITIES = AUDIO_QUALITY_TIERS
+_VALID_DOWNLOAD_QUALITIES = DOWNLOAD_QUALITY_TIERS
 _KEY_QUEUE_MODE = "queue_mode"
 _KEY_LYRICS_ENABLED = "lyrics_enabled"
 _KEY_LYRICS_PROVIDER = "lyrics_provider"

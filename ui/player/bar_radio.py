@@ -14,6 +14,7 @@ from core.playback import PlayableTrack, RepeatMode, build_playable_for_track
 from core.radio import select_radio_tracks
 from engine.download_search import resolve_stream_info
 from services import settings_store
+from services.audio_extensions import resolve_stream_with_extensions
 from services.radio import get_radio_candidates
 from ui.components.widgets import notify
 
@@ -161,7 +162,13 @@ async def _fetch_radio(bar, request: _RadioRequest) -> None:
         next_tracks = bar._radio_batch(request, 1)
         if next_tracks and not next_tracks[0].source_path:
             try:
-                await asyncio.to_thread(resolve_stream_info, next_tracks[0])
+                quality = bar._active_stream_quality()
+                await asyncio.to_thread(
+                    resolve_stream_with_extensions,
+                    next_tracks[0],
+                    quality=quality,
+                    fallback_resolver=resolve_stream_info,
+                )
             except Exception as exc:
                 bar._log(f"[RADIO] {type(exc).__name__}")
 
