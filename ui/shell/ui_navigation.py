@@ -304,6 +304,7 @@ def _open_new_sync_from_home(ui) -> None:
         refresh,
         None,
         getattr(ui, "_file_picker", None),
+        getattr(panel_sync, "start", None),
     )
 
 

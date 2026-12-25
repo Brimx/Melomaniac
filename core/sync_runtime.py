@@ -67,7 +67,7 @@ async def watch_schedule(runner: PlaylistSync, api, *, on_error=None, on_run=Non
             else:
                 results = await runner.run_due(while_open=True)
             if results and on_run:
-                on_run()
+                on_run(results)
             links = await asyncio.to_thread(runner.store.links)
             due = [link.next_due for link in links if link.enabled and link.while_open]
             if due:
@@ -122,7 +122,11 @@ def main(argv=None) -> int:
             register_managed_bin_dir()
             runs = asyncio.run(sync_once(CONFIG_DIR, dry_run=args.dry_run,
                                          while_open=args.while_open, force=args.force))
-        summary = [{"status": r.status.value, "counts": r.counts, **({"downloaded": r.downloaded} if r.downloaded else {})} for r in runs]
+        summary = [{
+            "status": r.status.value, "counts": r.counts, "link_id": r.link_id, "name": r.name,
+            "remote": r.remote, "changes": r.changes or {}, "alert": r.alert,
+            **({"downloaded": r.downloaded} if r.downloaded else {}),
+        } for r in runs]
         code = max((EXIT[r.status] for r in runs), default=0)
     except Exception:
         code, summary = 40, [{"status": "error", "counts": {}}]

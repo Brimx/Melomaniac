@@ -58,6 +58,9 @@ from ui.theme.tokens import (
     SPACE_3,
     TEXT_MUTED,
     TEXT_PRIMARY,
+    PLAYER_BAR_H,
+    TITLE_BAR_H,
+    WINDOW_MIN_H,
 )
 
 HOME_MODULE_IDX = 4
@@ -243,8 +246,10 @@ def build_nav_rail(ui) -> None:
     ui._rail_label_boxes = []
     ui._rail_item_refs = []
     ui._rail_focus_idx: int | None = None
+    ui._rail_scroll_pos = 0.0
+    ui._rail_viewport = 0.0  # Desconocido hasta el primer desplazamiento.
 
-    def _select_module(idx: int) -> None:
+    def _select_module(idx: int, *, reveal: bool = True) -> None:
         close_overlay = getattr(ui, "_close_entity_overlay", None)
         if callable(close_overlay):
             close_overlay()
@@ -270,6 +275,8 @@ def build_nav_rail(ui) -> None:
             if stack is not None and curr_panel is not None:
                 stack.controls = [curr_panel]
             ui._refresh_rail_selection()
+            if reveal:
+                _reveal_rail_item(idx)
             mobile_shell = getattr(ui, "_mobile_shell", None)
             if mobile_shell is not None and hasattr(mobile_shell, "sync_module"):
                 mobile_shell.sync_module(idx)
@@ -300,12 +307,61 @@ def build_nav_rail(ui) -> None:
 
     ui._select_module = _select_module
 
+    def _on_rail_scroll(e) -> None:
+        # Solo se guardan los números: nada que repintar.
+        ft.context.disable_auto_update()
+        ui._rail_scroll_pos = e.pixels
+        ui._rail_viewport = e.viewport_dimension
+
+    def _estimated_viewport() -> float:
+        """Alto visible de la lista antes del primer evento de desplazamiento."""
+        bottom = RAIL_ITEM_H  # Config, y el perfil si está.
+        if ui._rail_profile_item.visible:
+            bottom += ui._rail_profile_item.height + SPACE_1
+        fixed = (TITLE_BAR_H + PLAYER_BAR_H + 2 * RAIL_PAD_V + RAIL_HEADER_H + RAIL_BRAND_SLOT_SZ
+                 + 2 + 4 * SPACE_3 + bottom)  # Dos separadores y los huecos de la columna.
+        height = getattr(ui.page, "height", None)
+        if not isinstance(height, (int, float)) or height <= 0:
+            height = WINDOW_MIN_H
+        return max(RAIL_ITEM_H, height - fixed)
+
+    def _reveal_rail_item(mod_idx: int) -> None:
+        """Desplaza el rail, sin animar y lo mínimo, solo si el módulo elegido no se ve entero."""
+        column = getattr(ui, "_rail_scroll", None)
+        run_task = getattr(getattr(ui, "page", None), "run_task", None)
+        if column is None or run_task is None:
+            return
+        top = 0
+        for control in column.controls:
+            if getattr(control, "_rail_mod_idx", None) == mod_idx:
+                break
+            top += (control.height or 0) + RAIL_ITEM_SPACING
+        else:
+            return
+        position = ui._rail_scroll_pos
+        viewport = ui._rail_viewport or _estimated_viewport()
+        if top < position:
+            offset = top
+        elif top + RAIL_ITEM_H > position + viewport:
+            offset = top + RAIL_ITEM_H - viewport
+        else:
+            return
+        ui._rail_scroll_pos = offset
+
+        async def scroll():
+            try:
+                await column.scroll_to(offset=offset, duration=0)
+            except Exception as exc:  # El rail aún puede no estar montado.
+                log.debug("No se pudo desplazar el rail: %s", type(exc).__name__)
+
+        run_task(scroll)
+
     def _on_rail_item_click(e):
         try:
             idx = int(e.control.data)
         except Exception:
             idx = 0
-        _select_module(idx)
+        _select_module(idx, reveal=False)  # Si se pudo pulsar, está a la vista.
 
     ui._rail_header_brand = None
     ui._rail_header_brand_box = None
@@ -317,6 +373,8 @@ def build_nav_rail(ui) -> None:
     ui._rail_dl_badge_expanded = None
     ui._rail_dl_badge_text = None
     ui._rail_dl_badge_dot = None
+    ui._rail_sync_badge = None  # (texto, píldora, punto)
+    ui._sync_review_count = 0
 
     _ACTIVE_TINT = ft.Colors.with_opacity(0.45, ACCENT_HALO)
 
@@ -340,7 +398,7 @@ def build_nav_rail(ui) -> None:
         )
 
         label_controls: list[ft.Control] = [txt]
-        if mod_idx == 2:
+        if mod_idx in (2, SYNC_MODULE_IDX):
             badge_txt = ft.Text(
                 "0",
                 size=FS_META,
@@ -356,8 +414,9 @@ def build_nav_rail(ui) -> None:
                 padding=ft.Padding.symmetric(horizontal=6, vertical=1),
                 visible=False,
             )
-            ui._rail_dl_badge_text = badge_txt
-            ui._rail_dl_badge_expanded = badge_pill
+            if mod_idx == 2:
+                ui._rail_dl_badge_text = badge_txt
+                ui._rail_dl_badge_expanded = badge_pill
             label_controls.append(badge_pill)
 
         label_row = ft.Row(
@@ -388,7 +447,7 @@ def build_nav_rail(ui) -> None:
             fill=is_sel,
         )
 
-        if mod_idx == 2:
+        if mod_idx in (2, SYNC_MODULE_IDX):
             dot = ft.Container(
                 width=8,
                 height=8,
@@ -399,7 +458,10 @@ def build_nav_rail(ui) -> None:
                 top=0,
                 visible=False,
             )
-            ui._rail_dl_badge_dot = dot
+            if mod_idx == 2:
+                ui._rail_dl_badge_dot = dot
+            else:
+                ui._rail_sync_badge = (badge_txt, badge_pill, dot)
             icon_slot: ft.Control = ft.Stack(
                 controls=[
                     ft.Container(content=icon, alignment=ft.Alignment.CENTER, width=22, height=22),
@@ -478,6 +540,7 @@ def build_nav_rail(ui) -> None:
             if i < len(ui._rail_item_refs) and i < len(ui._rail_dests):
                 ui._rail_item_refs[i].tooltip = None if expanded else ui._rail_dests[i][1]
         _refresh_rail_downloads_badge(update=False)
+        _show_sync_badge(ui._sync_review_count, update=False)
         if update:
             safe_update(ui._nav_rail)
 
@@ -668,10 +731,15 @@ def build_nav_rail(ui) -> None:
         shell = getattr(ui, "_mobile_shell", None)
         if shell is not None and hasattr(shell, "sync_downloads"):
             shell.sync_downloads(count, update=update)
+        changed = _apply_badge(
+            getattr(ui, "_rail_dl_badge_text", None), getattr(ui, "_rail_dl_badge_expanded", None),
+            getattr(ui, "_rail_dl_badge_dot", None), count,
+        )
+        if update and changed:
+            safe_update(ui._nav_rail)
+
+    def _apply_badge(txt, pill, dot, count: int) -> bool:
         has_active = count > 0
-        txt = getattr(ui, "_rail_dl_badge_text", None)
-        pill = getattr(ui, "_rail_dl_badge_expanded", None)
-        dot = getattr(ui, "_rail_dl_badge_dot", None)
         changed = False
         if txt is not None:
             new_val = str(count if count <= 99 else "99+")
@@ -688,8 +756,50 @@ def build_nav_rail(ui) -> None:
             if dot.visible != show_dot:
                 dot.visible = show_dot
                 changed = True
+        return changed
+
+    def _show_sync_badge(count: int, *, update: bool = True) -> None:
+        ui._sync_review_count = count
+        state = getattr(ui, "state", None)
+        if state is not None and getattr(state, "sync_reviews", 0) != count:
+            # Inicio muestra lo mismo sin depender de que la entrada del rail esté a la vista.
+            state.sync_reviews = count
+            home = getattr(ui, "_panel_inicio", None)
+            if home is not None:
+                home.sync_new_sync_card(update=update and home.visible)
+        if ui._rail_sync_badge is None:
+            return
+        changed = _apply_badge(*ui._rail_sync_badge, count)
+        for i, item in enumerate(ui._rail_item_refs):
+            if getattr(item, "_rail_mod_idx", None) == SYNC_MODULE_IDX and ui._rail_collapsed:
+                # Colapsado, el número viaja en la ayuda: el punto no basta.
+                label = ui._rail_dests[i][1]
+                if count:
+                    label = f"{label} · {t('sync.status.review_count', count=count)}"
+                changed = changed or item.tooltip != label
+                item.tooltip = label
         if update and changed:
             safe_update(ui._nav_rail)
+
+    def _refresh_rail_sync_badge() -> None:
+        """Cuenta las decisiones pendientes fuera del hilo de interfaz."""
+        runner = getattr(getattr(ui, "state", None), "playlist_sync", None)
+        run_task = getattr(getattr(ui, "page", None), "run_task", None)
+        if runner is None or run_task is None:
+            return
+
+        async def load():
+            try:
+                counts = await asyncio.to_thread(runner.store.review_counts, enabled_only=True)
+                _show_sync_badge(sum(counts.values()))
+            except Exception as exc:
+                log.debug("No se pudo contar las revisiones: %s", type(exc).__name__)
+
+        run_task(load)
+
+    ui._refresh_rail_sync_badge = _refresh_rail_sync_badge
+    if getattr(ui, "state", None) is not None:
+        ui.state.on_sync_reviews = _show_sync_badge
 
     ui._refresh_rail_downloads_badge = _refresh_rail_downloads_badge
 
@@ -757,11 +867,20 @@ def build_nav_rail(ui) -> None:
             safe_update(profile_item)
 
     ui._refresh_rail_profile = _refresh_rail_profile
+    ui._rail_profile_item = profile_item
     _refresh_rail_profile(update=False)
 
     rail_bottom = ft.Column(
         controls=[profile_item, config_item],
         spacing=SPACE_1,
+        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+    )
+    ui._rail_scroll = rail_scroll = ft.Column(
+        controls=rail_items,
+        expand=True,
+        scroll=ft.ScrollMode.AUTO,
+        on_scroll=_on_rail_scroll,
+        spacing=RAIL_ITEM_SPACING,
         horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
     )
     ui._nav_rail = ft.Container(
@@ -777,13 +896,7 @@ def build_nav_rail(ui) -> None:
             controls=[
                 ui._rail_header_box,
                 ft.Divider(height=1, color=BORDER_MUTED, thickness=1),
-                ft.Column(
-                    controls=rail_items,
-                    expand=True,
-                    scroll=ft.ScrollMode.AUTO,
-                    spacing=RAIL_ITEM_SPACING,
-                    horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
-                ),
+                rail_scroll,
                 ft.Divider(height=1, color=BORDER_MUTED, thickness=1),
                 rail_bottom,
             ],
@@ -793,3 +906,4 @@ def build_nav_rail(ui) -> None:
         ),
     )
     _refresh_rail_downloads_badge(update=False)
+    _refresh_rail_sync_badge()

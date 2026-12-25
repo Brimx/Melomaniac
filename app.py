@@ -347,13 +347,10 @@ async def main(page: ft.Page) -> None:
 
 
         async def _check_follows() -> None:
-            def refresh_sync():
-                panel = getattr(ui, "_panel_sync", None)
-                if panel is not None and panel.visible:
-                    panel.refresh()
+            from ui.views.sync_view import announce_runs
 
             await watch_schedule(
-                state.playlist_sync, service, on_run=refresh_sync,
+                state.playlist_sync, service, on_run=lambda results: announce_runs(ui, results),
                 on_error=lambda name: state.log(f"[WARN] sync scheduler ({name})"),
             )
 

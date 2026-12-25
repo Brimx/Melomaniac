@@ -143,6 +143,20 @@ class TrayRuntime:
             if self._on_exit:
                 self._on_exit()
 
+    def _notify_links(self, runs: list[dict]) -> None:
+        """Mismo criterio que la ventana; las descargas ya cuentan en su propio aviso."""
+        notices = []
+        for run in runs:
+            changes = run.get("changes") or {}
+            added = changes.get("added", 0) if run.get("remote") else 0
+            review, alert = changes.get("review", 0), bool(run.get("alert"))
+            if added or review or alert:
+                notices.append({"name": run.get("name", ""), "added": added, "review": review, "alert": alert})
+        if notices:
+            from core.activity import notice_text
+
+            self._notify("config.tray.notice", text=notice_text(notices))
+
     def _watch(self, listener: socket.socket, token: str) -> list[str] | None:
         prefix = token.encode("ascii") + b" "
         retry_at = 0.0
@@ -201,6 +215,7 @@ class TrayRuntime:
                     count = sum(run.get("downloaded", 0) for run in report["runs"])
                     if count:
                         self._notify("config.tray.completed", count=count)
+                    self._notify_links(report["runs"])
             except (OSError, ValueError, TypeError, KeyError, AttributeError):
                 pass
             retry_at = time.time() + _RETRY_SECONDS

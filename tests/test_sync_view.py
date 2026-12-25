@@ -27,6 +27,7 @@ class SyncViewTest(unittest.IsolatedAsyncioTestCase):
             store=MagicMock(),
             run_once=AsyncMock(return_value=SyncResult(SyncStatus.COMPLETE, self.link.link_id, {"pending": 1})),
         )
+        self.runner.store.review_counts.return_value = {}
         self.page = SimpleNamespace(services=[], run_task=MagicMock(), width=900)
         self.library = MagicMock()
         self.library.get_playlists.side_effect = lambda p: {
@@ -55,6 +56,56 @@ class SyncViewTest(unittest.IsolatedAsyncioTestCase):
         self.runner.store.add.assert_not_called()
         self.runner.remote.append.assert_not_awaited()
         show.assert_called_once()
+
+    async def test_include_default_follows_mode_and_start_runs_only_included_links(self):
+        self.runner.schedule_changed = MagicMock()
+        self.runner.capture_baseline = AsyncMock(return_value=[])
+        self.runner.store.add.side_effect = lambda link, baseline=None: link
+        start = MagicMock()
+        with (patch("ui.dialogs.sync_link.show_dialog") as show,
+              patch("ui.dialogs.sync_link.close_dialog"),
+              patch("ui.dialogs.sync_link._download_settings", return_value=([], str(Path.cwd()), "m4a"))):
+            for touched in (False, True):
+                await open_link_dialog(self.page, self.runner, self.library, MagicMock(), self.source, start=start)
+                dialog = show.call_args.args[1]
+                controls = dialog.content.content.controls
+                mode_holder, remote = controls[3], controls[4]
+                include = next(c for c in controls if isinstance(c, ft.Checkbox))
+                self.assertTrue(include.value)
+                if touched:
+                    include.value = False
+                    include.on_change(None)
+                mode_holder.content.items[1].on_click(None)
+                self.assertFalse(include.value)
+                mode_holder.content.items[0].on_click(None)
+                self.assertIs(include.value, not touched)
+
+                next(i for i in remote.controls[0].content.items
+                     if i.content.controls[1].value == "YouTube Music").on_click(None)
+                remote.controls[1].on_click(None)
+                show.call_args.args[1].content.content.controls[-1].controls[0].on_click(None)
+                dialog.actions[-1].on_click(None)
+                await self.page.run_task.call_args.args[0]()
+        start.assert_called_once()
+        self.assertTrue(start.call_args.args[0].include_existing)
+
+    async def test_details_offers_to_add_missing_songs_of_an_old_link(self):
+        self.runner.schedule_changed = MagicMock()
+        self.runner.store.get.return_value = self.link
+        self.runner.store.items.return_value = [SimpleNamespace(state="baseline")]
+        self.runner.store.runs.return_value = []
+        with (patch("ui.views.sync_view.show_dialog") as show,
+              patch("ui.views.sync_view.close_dialog"),
+              patch.object(self.view, "_button", wraps=self.view._button) as button):
+            await self.view._details(self.link)
+            next(c for c in button.call_args_list if c.args[0] == "sync.add_missing").args[2](None)
+            self.runner.store.include_baseline.assert_not_called()
+            show.call_args.args[1].actions[-1].on_click(None)
+        task, link = self.page.run_task.call_args.args
+        with patch.object(self.view, "_show_result"):
+            await task(link)
+        self.runner.store.include_baseline.assert_called_once_with(self.link.link_id)
+        self.runner.run_once.assert_awaited_once_with(self.link.link_id, dry_run=False)
 
     async def test_previous_accounts_playlist_cannot_start_a_sync(self):
         self.source.account_ref = "previous-account"
@@ -117,7 +168,8 @@ class SyncViewTest(unittest.IsolatedAsyncioTestCase):
         self.runner.run_once.assert_awaited_once_with(self.link.link_id, dry_run=False)
 
     async def test_remote_registration_requires_both_verified_accounts_and_editable_target(self):
-        self.runner.store.add.side_effect = lambda link: link
+        self.runner.store.add.side_effect = lambda link, baseline=None: link
+        self.runner.capture_baseline = AsyncMock(return_value=[])
         registered = await _register(self.runner, self.source, self.destination, False, schedule="six_hours")
         self.assertTrue(registered.while_open)
         self.assertEqual(registered.interval_seconds, 21600)

@@ -7,6 +7,7 @@ from datetime import datetime, time, timedelta, timezone
 
 import flet as ft
 
+from core.activity import change_parts
 from core.i18n import t, tn
 from core.listening import ExternalListen
 from services import settings_store
@@ -263,17 +264,32 @@ class InsightsView(ft.Container):
             border=ft.Border.only(bottom=ft.BorderSide(1, tk.BORDER_ROW)),
         )
 
+    @staticmethod
+    def _sync_summary(row):
+        """Mismos rótulos que la tarjeta del vínculo."""
+        state = row.state
+        if state == "review" and not row.counts.get("review") and row.counts.get("uncertain"):
+            label = t("sync.status.unconfirmed")
+        else:
+            label = t(f"sync.status.{state}")
+        parts = change_parts(row.counts)
+        if not parts and state in ("complete", "review"):
+            parts = [t("sync.change.none")]
+        return label, " · ".join(parts)
+
     @classmethod
     def _activity_row(cls, row):
         kind = row.kind if row.kind in _OPERATION_ICONS else "other"
         title = t(f"insights.operation.{kind}")
         stamp = row.updated if row.updated is not None else row.started
-        subtitle = " · ".join(part for part in (_operation_state(row.state), row.destination,
+        state_label, counts = cls._sync_summary(row) if kind == "sync" else (_operation_state(row.state), "")
+        subtitle = " · ".join(part for part in (state_label, row.destination,
                                                   _date(datetime.fromtimestamp(stamp, timezone.utc))
                                                   if stamp is not None else "")
                               if part)
-        counts = " · ".join(t("insights.operation.count", count=count, state=_operation_state(state))
-                            for state, count in row.counts.items() if count)
+        if kind != "sync":
+            counts = " · ".join(t("insights.operation.count", count=count, state=_operation_state(state))
+                                for state, count in row.counts.items() if count)
         return cls._history_row(_OPERATION_ICONS.get(kind, PIcons.LIST), title, subtitle, counts)
 
     @classmethod

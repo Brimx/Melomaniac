@@ -45,6 +45,13 @@ class SyncStore:
                     finished_at REAL NOT NULL, status TEXT NOT NULL, reason TEXT NOT NULL, counts TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS sync_runs_link_time ON sync_runs(link_id, started_at);
+                -- Tablas aparte: la versión anterior inserta en sync_runs por posición.
+                CREATE TABLE IF NOT EXISTS sync_run_changes (
+                    run_id TEXT PRIMARY KEY, changes TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS sync_names (
+                    link_id TEXT PRIMARY KEY, source TEXT NOT NULL, target TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS sync_assets (
                     key TEXT PRIMARY KEY, job_id TEXT NOT NULL
                 );
@@ -145,7 +152,13 @@ class SyncStore:
     def set_mirror_deletions(self, link_id: str, enabled: bool) -> SyncLink:
         return self._reschedule(link_id, mirror_deletions=bool(enabled))
 
-    def _reschedule(self, link_id: str, **changes) -> SyncLink:
+    def include_baseline(self, link_id: str) -> SyncLink:
+        """Deja pendientes las pistas que el vínculo tomó como referencia inicial."""
+        return self._reschedule(link_id, include_existing=True, then="""
+            UPDATE sync_items SET state = 'pending', reason = '' WHERE link_id = ? AND state = 'baseline'
+        """)
+
+    def _reschedule(self, link_id: str, *, then: str = "", **changes) -> SyncLink:
         # Lee primero el identificador almacenado para no construir rutas con entradas arbitrarias.
         saved = self.get(link_id)
         with self.journal.claim(f"sync-effect-{saved.link_id}") as locked, self._connect(write=True) as db:
@@ -157,6 +170,8 @@ class SyncStore:
                 due = current.last_checked + changes["interval_seconds"]
             link = replace(current, version=current.version + 1, next_due=due, **changes)
             db.execute("UPDATE sync_links SET payload = ? WHERE id = ?", (self._encode(link), link_id))
+            if then:
+                db.execute(then, (link_id,))
         return link
 
     def remove(self, link_id: str) -> None:
@@ -185,6 +200,30 @@ class SyncStore:
             return dict(db.execute(
                 "SELECT state, count(*) FROM sync_items WHERE link_id = ? GROUP BY state", (link_id,),
             ))
+
+    def review_counts(self, *, enabled_only: bool = False) -> dict[str, int]:
+        """Pistas que esperan una decisión, por vínculo, en una sola consulta."""
+        with self._connect() as db:
+            return dict(db.execute("""
+                SELECT i.link_id, count(*) FROM sync_items i JOIN sync_links l ON l.id = i.link_id
+                WHERE i.state = 'review' AND (? = 0 OR json_extract(l.payload, '$.enabled') = 1)
+                GROUP BY i.link_id
+            """, (int(enabled_only),)))
+
+    def names(self) -> dict[str, tuple[str, str]]:
+        """Nombres de origen y destino leídos en la última ejecución de cada vínculo."""
+        with self._connect() as db:
+            return {row[0]: (row[1], row[2]) for row in db.execute("SELECT link_id, source, target FROM sync_names")}
+
+    def save_names(self, link_id: str, source: str, target: str) -> None:
+        if not source and not target:
+            return
+        with self._connect(write=True) as db:
+            db.execute("""
+                INSERT INTO sync_names VALUES (?, ?, ?) ON CONFLICT(link_id) DO UPDATE SET
+                    source = CASE WHEN excluded.source = '' THEN source ELSE excluded.source END,
+                    target = CASE WHEN excluded.target = '' THEN target ELSE excluded.target END
+            """, (link_id, source, target))
 
     @staticmethod
     def _plan(link, observed, previous, current):
@@ -290,8 +329,24 @@ class SyncStore:
         finished = time.time()
         run = replace(result, run_id=uuid4().hex, started_at=started, finished_at=finished)
         with self._connect(write=True) as db:
+            # Un problema de acceso se avisa una vez, hasta que el vínculo vuelva a funcionar.
+            last = db.execute("""
+                SELECT status FROM sync_runs WHERE link_id = ? AND status NOT IN ('deferred', 'error')
+                ORDER BY started_at DESC, rowid DESC LIMIT 1
+            """, (run.link_id,)).fetchone()
+            names = db.execute("SELECT source, target FROM sync_names WHERE link_id = ?",
+                               (run.link_id,)).fetchone() or ("", "")
+            reviews = db.execute("SELECT count(*) FROM sync_items WHERE link_id = ? AND state = 'review'",
+                                 (run.link_id,)).fetchone()[0]
+            run = replace(
+                run, reviews=reviews, name=names[0] or link.source.platform, target_name=names[1],
+                remote=isinstance(link.target, PlaylistRef),
+                alert=run.status is SyncStatus.PERMISSION and (last is None or last[0] != "permission"),
+            )
             db.execute("INSERT INTO sync_runs VALUES (?, ?, ?, ?, ?, ?, ?)",
                        (run.run_id, run.link_id, started, finished, run.status.value, run.reason, _dump(run.counts)))
+            if run.changes is not None:
+                db.execute("INSERT INTO sync_run_changes VALUES (?, ?)", (run.run_id, _dump(run.changes)))
             current, _ = self._get(db, link.link_id)
             if current.version == link.version:
                 current = replace(current, last_checked=finished,
@@ -305,9 +360,23 @@ class SyncStore:
     def runs(self, link_id: str | None = None, *, limit: int = 100, offset: int = 0) -> list[SyncResult]:
         with self._connect() as db:
             rows = db.execute("""
-                SELECT id, link_id, started_at, finished_at, status, reason, counts FROM sync_runs
-                WHERE (? IS NULL OR link_id = ?) ORDER BY started_at DESC, id LIMIT ? OFFSET ?
+                SELECT r.id, r.link_id, r.started_at, r.finished_at, r.status, r.reason, r.counts, c.changes,
+                       COALESCE(n.source, ''), COALESCE(n.target, ''), l.payload
+                FROM sync_runs r
+                LEFT JOIN sync_run_changes c ON c.run_id = r.id
+                LEFT JOIN sync_names n ON n.link_id = r.link_id
+                LEFT JOIN sync_links l ON l.id = r.link_id
+                WHERE (? IS NULL OR r.link_id = ?) ORDER BY r.started_at DESC, r.id LIMIT ? OFFSET ?
             """, (link_id, link_id, max(0, limit), max(0, offset)))
-            return [SyncResult(SyncStatus(status), link, json.loads(counts), run_id, reason,
-                               started_at=started, finished_at=finished)
-                    for run_id, link, started, finished, status, reason, counts in rows]
+            result = []
+            for run_id, link, started, finished, status, reason, counts, changes, source, target, payload in rows:
+                saved = self._decode(payload) if payload else None
+                if saved:
+                    source = source or saved.source.platform
+                    target = target or getattr(saved.target, "platform", "")
+                result.append(SyncResult(
+                    SyncStatus(status), link, json.loads(counts), run_id, reason,
+                    started_at=started, finished_at=finished,
+                    changes=json.loads(changes) if changes else None, name=source, target_name=target,
+                ))
+            return result

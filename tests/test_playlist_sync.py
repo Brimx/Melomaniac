@@ -9,12 +9,14 @@ from unittest.mock import AsyncMock, Mock, patch
 from core.config import DOWNLOAD_MIN_BYTES
 from core.jobs import JobJournal
 from core.models import PlaylistMeta, SearchResult, Track
-from core.music_identity import recording_ref
+from core.music_identity import PresenceIndex, recording_ref
+from core.library_models import PlaylistSummary
 from core.playlist_sync import DownloadTarget, PlaylistRef, PlaylistSync, SyncBlocked, SyncLink, SyncStatus
 from core.sync_adapters import LocalDownloadSyncAdapter, MusicSyncAdapter
 from core.sync_store import SyncStore
 from engine.downloader import DownloadResult
 from engine.local_manifests import load_local_manifest, save_local_manifest
+from ui.dialogs.sync_link import _register
 
 
 def song(tid, platform="Spotify"):
@@ -354,3 +356,173 @@ class TestPlaylistSync(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(removed, 0)
             after_direct = load_local_manifest("shared-1", manifests_dir=manifests)
             self.assertEqual([tr.id for tr in after_direct.tracks], ["a", "c"])
+
+
+def named(tid, platform="Spotify", **changes):
+    return replace(song(tid, platform), **changes)
+
+
+class TestDestinationPresence(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        TestPlaylistSync.setUp(self)
+        self.provider.source = [named(f"s{n}", artist="Artista, Invitado", is_explicit=True) for n in range(10)]
+        self.provider.source[2] = replace(self.provider.source[2], isrc="USAAA2400001")
+        separators = ("Artista & Invitado", "Artista feat. Invitado", "Artista", "Invitado, Artista", "Artista x Invitado")
+        self.provider.target = [
+            named(f"other-{n}", "YouTube Music", name=f"Pista s{n}", artist=artist, duration_ms=182_000)
+            for n, artist in zip((0, 2, 4, 6, 8), separators)
+        ]
+        self.provider.target[1] = replace(self.provider.target[1], isrc="GBBBB2400002")
+        self.adapter.resolve = AsyncMock(side_effect=lambda track, platform: "y-" + track.id)
+        self.missing = [f"y-s{n}" for n in (1, 3, 5, 7, 9)]
+
+    async def test_only_missing_songs_are_added_once_and_deletions_are_respected(self):
+        link = self.store.add(SyncLink(self.source, self.target, include_existing=True))
+        preview = await self.runner.run_once(link.link_id, dry_run=True)
+        self.assertEqual(preview.counts, {"present": 5, "pending": 5})
+        self.assertEqual(self.store.items(link.link_id), [])
+        first = await self.runner.run_once(link.link_id)
+        self.assertEqual(first.counts, {"present": 5, "confirmed": 5})
+        self.assertEqual(self.provider.writes, [self.missing])
+        self.assertEqual(self.adapter.resolve.await_count, 5)
+        del self.provider.target[0]
+        self.adapter.target_entries = AsyncMock()
+        second = await self.runner.run_once(link.link_id)
+        await self.runner.run_once(link.link_id, dry_run=True)
+        self.assertEqual(second.counts, first.counts)
+        self.assertEqual(self.provider.writes, [self.missing])
+        self.adapter.target_entries.assert_not_awaited()
+
+    async def test_live_version_does_not_count_and_same_song_is_added_once(self):
+        self.provider.source = [named("s1"), named("s1-single", name="Pista s1")]
+        self.provider.target = [named("live", "YouTube Music", name="Pista s1 (Live)")]
+        link = self.store.add(SyncLink(self.source, self.target, include_existing=True))
+        result = await self.runner.run_once(link.link_id)
+        self.assertEqual(self.provider.writes, [["y-s1"]])
+        self.assertEqual(result.counts, {"confirmed": 1, "skipped": 1})
+
+    async def test_unchecked_link_takes_the_baseline_at_creation(self):
+        link = await _register(self.runner, PlaylistSummary("Spotify", "source", "Origen"),
+                               PlaylistSummary("YouTube Music", "target", "Destino"), False)
+        self.assertEqual(self.store.counts(link.link_id), {"baseline": 10})
+        self.provider.source.append(named("late"))
+        await self.runner.run_once(link.link_id)
+        self.assertEqual(self.provider.writes, [["y-late"]])
+
+        updated = self.store.include_baseline(link.link_id)
+        self.assertTrue(self.store.get(link.link_id).include_existing)
+        self.assertEqual((updated.version, updated.next_due), (link.version + 1, 0))
+        self.assertEqual(self.store.counts(link.link_id), {"pending": 10, "confirmed": 1})
+        del self.provider.source[9]
+        result = await self.runner.run_once(link.link_id)
+        self.assertEqual(result.counts, {"present": 5, "confirmed": 5, "absent": 1})
+        self.assertEqual(self.provider.writes[1], self.missing[:-1])
+
+
+class TestPresenceRule(unittest.TestCase):
+    def test_versions_artists_durations_and_isrc(self):
+        base = named("a", name="Tema", artist="Uno")
+
+        def found(**changes):
+            other = replace(base, id="z", platform="YouTube Music", **changes)
+            return PresenceIndex([("z", other)]).find(base) == "z"
+
+        self.assertTrue(found(name="TEMA (Official Audio)", artist="Uno featuring Dos"))
+        self.assertTrue(found(duration_ms=185_000))
+        self.assertTrue(found(duration_ms=0))
+        self.assertFalse(found(duration_ms=0, artist="Uno & Dos"))
+        self.assertFalse(found(duration_ms=190_000))
+        self.assertFalse(found(artist="Otro"))
+        for suffix in ("Remastered 2011", "2012 Remaster", "Clean", "Radio Edit", "Single Version"):
+            with self.subTest(suffix=suffix):
+                self.assertTrue(found(name=f"Tema - {suffix}"))
+                self.assertTrue(found(name=f"Tema ({suffix})"))
+        for suffix in ("Live", "En Vivo", "Remix", "Acoustic", "Instrumental", "Demo", "Karaoke",
+                       "Cover", "Sped Up", "Slowed", "Part 2"):
+            with self.subTest(suffix=suffix):
+                self.assertFalse(found(name=f"Tema - {suffix}"))
+                self.assertFalse(found(name=f"Tema ({suffix})"))
+        base = replace(base, isrc="USAAA2400001")
+        self.assertTrue(found(isrc="GBBBB2400002"))
+        self.assertFalse(found(isrc="GBBBB2400002", duration_ms=0))
+        self.assertTrue(found(name="Otro título", artist="Otro", duration_ms=0))
+
+    @staticmethod
+    def pair(name, artist, seconds, other_name, other_artist, other_seconds):
+        ours = named("a", name=name, artist=artist, duration_ms=seconds * 1000)
+        theirs = named("z", "YouTube Music", name=other_name, artist=other_artist,
+                       duration_ms=other_seconds * 1000)
+        index = PresenceIndex([("z", theirs)])
+        return "present" if index.find(ours) else "review" if index.has_other_edition(ours) else "add"
+
+    def test_catalogue_differences_between_platforms(self):
+        cases = [
+            ("present", "Enter Sandman", "Metallica", 331, "Enter Sandman - Remastered 2021", "Metallica", 331),
+            ("present", "Man in the Mirror", "Michael Jackson", 318,
+             "Man in the Mirror (2012 Remaster)", "Michael Jackson", 318),
+            ("present", "Harder Better Faster Stronger", "Daft Punk", 224,
+             "Harder, Better, Faster, Stronger", "Daft Punk", 226),
+            ("present", "Stayin Alive", "Bee Gees", 285, "Stayin' Alive", "Bee Gees", 284),
+            ("present", "Father Stretch My Hands Pt. 1", "Kanye West", 135,
+             "Father Stretch My Hands, Pt. 1", "Kanye West", 135),
+            ("present", "La Bilirrubina", "Juan Luis Guerra", 245,
+             "La Bilirrubina", "Juan Luis Guerra 4.40", 245),
+            ("present", "Cama y Mesa", "Roberto Carlos Braga", 196,
+             "Cama y Mesa - Cama e Mesa", "Roberto Carlos", 195),
+            ("present", "Self Love", "Metro Boomin & Coi Leray", 189, "Self Love", "Metro Boomin, Coi Leray", 189),
+            ("present", "Sunflower (Spider-Man: Into the Spider-Verse)", "Post Malone & Swae Lee", 158,
+             "Sunflower (Spider-Man: Into the Spider-Verse) (Post Malone & Swae Lee)", "Post Malone, Swae Lee", 158),
+            ("present", "Lose Yourself (Soundtrack Version)", "Eminem", 326, "Lose Yourself", "Eminem", 326),
+            ("present", "This Place Hotel", "The Jacksons", 343,
+             "This Place Hotel (a.k.a. Heartbreak Hotel)", "The Jacksons", 343),
+            ("present", "Tokyo Drift", "Teriyaki Boyz", 255,
+             'Tokyo Drift (Fast & Furious) - From "The Fast and the Furious"', "Teriyaki Boyz", 255),
+            ("review", "Adventure of a Lifetime", "Coldplay", 263,
+             "Adventure of a Lifetime (Radio Edit)", "Coldplay", 223),
+            ("review", "Alright", "Kendrick Lamar", 219, "Alright", "Kendrick Lamar", 197),
+            ("add", "Yellow", "Coldplay", 266, "Yellow (Live)", "Coldplay", 266),
+            ("add", "Levitating", "Dua Lipa", 203, "Levitating - Remix", "Dua Lipa", 203),
+            ("add", "La Bilirrubina", "Juan Luis Guerra", 245, "La Bilirrubina", "Juan Luis Guerra 4.40", 260),
+            ("add", "Suite - The Arrival", "Autor", 200, "Suite - Playing With Fire", "Autor", 200),
+            ("add", "Tema (Acto uno)", "Autor", 200, "Tema (Acto dos)", "Autor", 200),
+            # Título sin añadidos frente a subtítulo y otra duración: decide la persona.
+            ("review", "Tema", "Autor", 200, "Tema (Acto dos)", "Autor", 220),
+            ("add", "Группа крови", "Кино", 285, "Звезда по имени Солнце", "Кино", 285),
+        ]
+        for expected, *case in cases:
+            with self.subTest(case=case):
+                self.assertEqual(self.pair(*case), expected)
+
+
+class TestOtherEditionReview(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        TestPlaylistSync.setUp(self)
+        self.provider.source = [named("s1", duration_ms=263_000)]
+        self.provider.target = [named("edit", "YouTube Music", name="Pista s1 (Radio Edit)", duration_ms=223_000)]
+        self.adapter.resolve = AsyncMock(return_value="y-s1")
+
+    async def test_other_edition_waits_for_review_and_the_decision_sticks(self):
+        link = self.store.add(SyncLink(self.source, self.target, include_existing=True))
+        preview = await self.runner.run_once(link.link_id, dry_run=True)
+        self.assertEqual(preview.counts, {"review": 1})
+        first = await self.runner.run_once(link.link_id)
+        self.assertEqual((first.status, first.counts), (SyncStatus.REVIEW, {"review": 1}))
+        item, = self.store.items(link.link_id)
+        self.assertEqual(item.reason, "possible_duplicate")
+        self.assertEqual(self.provider.writes, [])
+        self.adapter.resolve.assert_not_awaited()
+
+        self.store.review(link.link_id, item.key, "y-s1")
+        self.assertEqual((await self.runner.run_once(link.link_id, dry_run=True)).counts, {"pending": 1})
+        second = await self.runner.run_once(link.link_id)
+        self.assertEqual(second.counts, {"confirmed": 1})
+        self.assertEqual(self.provider.writes, [["y-s1"]])
+
+    async def test_skipped_other_edition_is_never_added(self):
+        link = self.store.add(SyncLink(self.source, self.target, include_existing=True))
+        await self.runner.run_once(link.link_id)
+        item, = self.store.items(link.link_id)
+        self.store.review(link.link_id, item.key, None)
+        result = await self.runner.run_once(link.link_id)
+        self.assertEqual(result.counts, {"skipped": 1})
+        self.assertEqual(self.provider.writes, [])

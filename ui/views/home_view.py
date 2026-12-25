@@ -22,7 +22,7 @@ from ui.components.widgets import (
     fmt_ms,
     safe_update,
 )
-from ui.shell.nav_rail import FLOW_MODULE_IDX
+from ui.shell.nav_rail import FLOW_MODULE_IDX, SYNC_MODULE_IDX
 from ui.theme.fonts import (
     FONT_HEADLINE_BOLD,
     FONT_HEADLINE_MEDIUM,
@@ -565,6 +565,14 @@ class HomeView(ft.Container):
             tight=True,
         )
 
+        new_sync_card = self._quick_action_card(
+            t("home.action.new_sync.title"),
+            t("home.action.new_sync.sub"),
+            PIcons.LINK,
+            self._on_new_sync_click,
+        )
+        self._new_sync_sub = new_sync_card.content.controls[1].controls[1]
+
         # Grid 2×2 de acciones directas útiles (no redundantes con el sidebar)
         self._quick_actions_grid = ft.Column(
             controls=[
@@ -576,12 +584,7 @@ class HomeView(ft.Container):
                             PIcons.BROADCAST,
                             self._on_start_station,
                         ),
-                        self._quick_action_card(
-                            t("home.action.new_sync.title"),
-                            t("home.action.new_sync.sub"),
-                            PIcons.LINK,
-                            self._on_new_sync_click,
-                        ),
+                        new_sync_card,
                     ],
                     spacing=SPACE_3,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -815,9 +818,23 @@ class HomeView(ft.Container):
         self._sync_connections(update=False)
         self._sync_favorites(update=False)
         self._sync_recents(update=False)
+        self.sync_new_sync_card(update=False)
         if update:
             safe_update(self)
         self._schedule_home_recommendations()
+
+    def _pending_reviews(self) -> int:
+        count = getattr(self.app_state, "sync_reviews", 0)
+        return count if isinstance(count, int) else 0
+
+    def sync_new_sync_card(self, *, update: bool = True) -> None:
+        """Con canciones por revisar, el acceso rápido lo dice y lleva a Sincronizaciones."""
+        count = self._pending_reviews()
+        self._new_sync_sub.value = tn(
+            "home.action.new_sync.review_one", "home.action.new_sync.review_other", count,
+        ) if count else t("home.action.new_sync.sub")
+        if update:
+            safe_update(self._new_sync_sub)
 
     def _sync_hero_status(self) -> None:
         s = self.app_state
@@ -1169,7 +1186,9 @@ class HomeView(ft.Container):
             self._go(FLOW_MODULE_IDX)
 
     def _on_new_sync_click(self, _e=None) -> None:
-        if self._on_new_sync is not None:
+        if self._pending_reviews():
+            self._go(SYNC_MODULE_IDX)
+        elif self._on_new_sync is not None:
             self._on_new_sync()
 
     def _on_import_favorites_click(self, _e=None) -> None:

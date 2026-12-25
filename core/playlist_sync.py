@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import time
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Protocol
@@ -14,7 +15,7 @@ from uuid import uuid4
 from core.config import SPOTIFY_ADD_CHUNK
 from core.jobs import opaque_id
 from core.models import Track
-from core.music_identity import recording_ref, source_ref
+from core.music_identity import PresenceIndex, recording_ref, source_ref
 from services.circuit_breaker import RateLimitError
 
 if TYPE_CHECKING:
@@ -142,6 +143,23 @@ class SyncResult:
     started_at: float = 0.0
     finished_at: float = 0.0
     downloaded: int = 0
+    # Lo que cambió en esta ejecución; ``None`` en registros antiguos y simulaciones.
+    changes: dict[str, int] | None = None
+    reviews: int = 0
+    name: str = ""
+    target_name: str = ""
+    remote: bool = True
+    alert: bool = False  # Problema de acceso todavía no avisado.
+
+
+CHANGE_KEYS = ("added", "present", "review", "uncertain", "retired")
+_CHANGE_STATES = dict(zip(("confirmed", "present", "review", "uncertain", "absent"), CHANGE_KEYS))
+
+
+def _changes(before: dict[str, str], after: list[SyncItem]) -> dict[str, int]:
+    """Cuenta las pistas que entraron en cada estado durante la ejecución."""
+    return dict(Counter(_CHANGE_STATES[item.state] for item in after
+                        if item.state in _CHANGE_STATES and before.get(item.key) != item.state))
 
 
 OPEN_STATES = frozenset({"pending", "review", "retry", "sending", "uncertain"})
@@ -173,6 +191,7 @@ class SourceAdapter(Protocol):
 class RemoteAdapter(Protocol):
     async def validate(self, ref: PlaylistRef) -> None: ...
     async def target_ids(self, ref: PlaylistRef) -> tuple[str, ...]: ...
+    async def target_entries(self, ref: PlaylistRef) -> tuple[tuple[str, Track], ...]: ...
     async def resolve(self, track: Track, platform: str) -> str | None: ...
     async def append(self, ref: PlaylistRef, ids: list[str]) -> None: ...
 
@@ -273,6 +292,7 @@ class PlaylistSync:
     async def _run_once(self, link_id, dry_run, _observations):
         started = time.time()
         link = None
+        before = None
         result = SyncResult(SyncStatus.DEFERRED, link_id, {}, reason="sync_busy")
         with self.store.journal.claim("playlist-sync") as claimed:
             if not claimed:
@@ -281,6 +301,8 @@ class PlaylistSync:
                 link = await asyncio.to_thread(self.store.get, link_id)
                 if not link.enabled:
                     return SyncResult(SyncStatus.DEFERRED, link_id, {}, reason="paused")
+                if not dry_run:
+                    before = {i.key: i.state for i in await asyncio.to_thread(self.store.items, link_id)}
                 self._emit_progress(link_id, "validating")
                 remote = isinstance(link.target, PlaylistRef)
                 if remote:
@@ -301,6 +323,8 @@ class PlaylistSync:
                 self._emit_progress(link_id, "diffing", total=len(current))
                 if dry_run:
                     preview = await asyncio.to_thread(self.store.preview, link, current)
+                    if remote:
+                        preview = await self._preview_presence(link, preview)
                     return SyncResult(SyncStatus.COMPLETE, link_id, dict(Counter(i.state for i in preview)),
                                       preview=tuple(preview), started_at=started, finished_at=time.time())
                 await asyncio.to_thread(self.store.observe, link, current)
@@ -324,13 +348,51 @@ class PlaylistSync:
                 result = SyncResult(exc.status, link_id, {}, reason=exc.reason)
             except PermissionError:
                 result = SyncResult(SyncStatus.PERMISSION, link_id, {}, reason="permission")
-            except (OSError, TimeoutError, RateLimitError):
+            except RateLimitError:
+                result = SyncResult(SyncStatus.DEFERRED, link_id, {}, reason="rate_limited")
+            except (OSError, TimeoutError):
                 result = SyncResult(SyncStatus.DEFERRED, link_id, {}, reason="io")
             except Exception:
                 result = SyncResult(SyncStatus.ERROR, link_id, {}, reason="provider_or_storage")
             if link is not None and not dry_run:
+                if before is not None:
+                    with contextlib.suppress(Exception):  # El resumen no debe ocultar el resultado.
+                        after = await asyncio.to_thread(self.store.items, link_id)
+                        result = replace(result, changes=_changes(before, after))
+                        await asyncio.to_thread(self._save_names, link)
                 return await asyncio.to_thread(self.store.record_run, link, result, started)
             return result
+
+    def _save_names(self, link: SyncLink) -> None:
+        """Guarda los nombres leídos para avisos y actividad, que no consultan la red."""
+        names = getattr(self.source, "names", {})
+
+        def key(ref):
+            if isinstance(ref, PlaylistRef):
+                return (ref.platform, ref.playlist_id)
+            return ("local", ref.manifest_id)
+
+        self.store.save_names(link.link_id, names.get(key(link.source), ""), names.get(key(link.target), ""))
+
+    async def _preview_presence(self, link: SyncLink, preview: list[SyncItem]) -> list[SyncItem]:
+        """Marca en la simulación lo que el destino ya tiene, sin escribir en el diario."""
+        def unresolved(item):
+            return item.state in ("pending", "retry") and not item.match_id
+
+        if not any(map(unresolved, preview)):
+            return preview
+        destination = PresenceIndex(await self.remote.target_entries(link.target))
+
+        def seen(item):
+            if not unresolved(item):
+                return item
+            if found := destination.find(item.track):
+                return replace(item, state="present", match_id=found, reason="")
+            if destination.has_other_edition(item.track):
+                return replace(item, state="review", reason="possible_duplicate")
+            return item
+
+        return [seen(item) for item in preview]
 
     async def _require_source(self, link: SyncLink, planned: PlaylistSnapshot) -> None:
         current = await self.source.snapshot(link.source)
@@ -349,8 +411,10 @@ class PlaylistSync:
         with self.store.journal.claim("transfer") as claimed:
             if not claimed:
                 raise SyncBlocked(SyncStatus.DEFERRED, "transfer_busy")
-            previous = await remote.target_ids(link.target)
+            entries = await remote.target_entries(link.target)
+            previous = tuple(ident for ident, _ in entries)
             existing = set(previous)
+            destination, planned = PresenceIndex(entries), PresenceIndex()
             known_recordings = {item.recording_key for item in items if item.state in ("confirmed", "present")}
             for item in open_items:
                 if item.state in ("sending", "uncertain"):
@@ -375,6 +439,19 @@ class PlaylistSync:
                     await asyncio.to_thread(self.store.set_item, link, item, "skipped",
                                             reason="recording_already_observed")
                     continue
+                if not item.match_id:
+                    if found := destination.find(item.track):
+                        await asyncio.to_thread(self.store.set_item, link, item, "present", match_id=found)
+                        known_recordings.add(item.recording_key)
+                        continue
+                    if destination.has_other_edition(item.track):
+                        await asyncio.to_thread(self.store.set_item, link, item, "review",
+                                                reason="possible_duplicate")
+                        continue
+                    if planned.find(item.track):
+                        await asyncio.to_thread(self.store.set_item, link, item, "skipped",
+                                                reason="recording_already_observed")
+                        continue
                 self._emit_progress(
                     link.link_id,
                     "resolving",
@@ -393,6 +470,7 @@ class PlaylistSync:
                 else:
                     proposals.append((item, match_id))
                     reserved_ids.add(match_id)
+                    planned.add(match_id, item.track)
                     known_recordings.add(item.recording_key)
             for offset in range(0, len(proposals), SPOTIFY_ADD_CHUNK):
                 await self._require_source(link, snapshot)

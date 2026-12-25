@@ -7,7 +7,9 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 
+from core.i18n import t, tn
 from core.jobs import JobJournal
+from core.playlist_sync import CHANGE_KEYS
 
 
 @dataclass(frozen=True)
@@ -24,6 +26,38 @@ class Activity:
     @property
     def total(self) -> int:
         return sum(self.counts.values())
+
+
+def change_parts(changes: dict[str, int]) -> list[str]:
+    """Cambios de una ejecución en palabras; los mismos rótulos en tarjeta, avisos y actividad."""
+    return [tn(f"sync.change.{key}_one", f"sync.change.{key}_other", changes[key])
+            for key in CHANGE_KEYS if changes.get(key)]
+
+
+def sync_notices(runs) -> list[dict]:
+    """Ejecuciones que merecen aviso: altas, decisiones nuevas o un problema de acceso sin avisar."""
+    notices = []
+    for run in runs:
+        changes = run.changes or {}
+        notice = {"link_id": run.link_id, "name": run.name, "added": changes.get("added", 0),
+                  "review": changes.get("review", 0), "alert": run.alert}
+        if notice["added"] or notice["review"] or notice["alert"]:
+            notices.append(notice)
+    return notices
+
+
+def notice_text(notices: list[dict]) -> str:
+    """Una sola línea, aunque haya varios vínculos."""
+    totals = {key: sum(n[key] for n in notices) for key in ("added", "review")}
+    parts = change_parts(totals)
+    alerts = sum(bool(n["alert"]) for n in notices)
+    if len(notices) == 1:
+        if alerts:
+            parts.append(t("sync.notice.access"))
+        return t("sync.notice.one", name=notices[0]["name"], detail=" · ".join(parts))
+    if alerts:
+        parts.append(t("sync.notice.access_many", n=alerts))
+    return t("sync.notice.many", n=len(notices), detail=" · ".join(parts))
 
 
 def _time(value):
@@ -121,8 +155,9 @@ def activity_page(journal: JobJournal, reports: Path, *, runs=(), kind: str | No
         result[report.operation_id] = report
     for run in runs:
         if run.run_id:
+            route = " → ".join(part for part in (run.name, run.target_name) if part)
             result[run.run_id] = Activity(run.run_id, "sync", run.status.value, run.started_at,
-                                           run.finished_at, dict(run.counts))
+                                           run.finished_at, dict(run.changes or {}), route)
     rows = [r for r in result.values() if kind is None or r.kind == kind]
     rows.sort(key=lambda r: (r.updated or r.started or 0, r.operation_id), reverse=True)
     return rows[offset:offset + limit]

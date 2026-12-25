@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 from uuid import uuid4
 
 import flet as ft
@@ -18,6 +19,7 @@ from ui.components.widgets import (
     _ghost_btn, app_dialog, app_text, app_text_field, close_dialog, dialog_action, notify,
     organize_dropdown, platform_select, safe_update, set_button_text, show_dialog,
 )
+from ui.mobile import is_compact
 from ui.shell.sidebar import platform_icon
 from ui.theme.icons import PIcons, app_icon
 from ui.theme.tokens import (
@@ -48,11 +50,16 @@ async def _register(runner, source, destination, include_existing, *, new_name=N
                     interval_seconds=SYNC_INTERVALS["hour" if schedule == "startup" else schedule],
                     while_open=schedule != "startup",
                     mirror_deletions=bool(mirror_deletions) if isinstance(target, DownloadTarget) else False)
+    remote = not isinstance(target, DownloadTarget)
     if observed is None:
-        await runner.source.snapshot(verified_source)
-    if not isinstance(target, DownloadTarget):
+        if remote and not include_existing:
+            # La referencia se fija al activar: lo añadido antes de la primera comprobación cuenta.
+            observed = await runner.capture_baseline(verified_source)
+        else:
+            await runner.source.snapshot(verified_source)
+    if remote:
         await runner.remote.validate(target)
-        return await asyncio.to_thread(runner.store.add, link)
+        return await asyncio.to_thread(runner.store.add, link, baseline=observed)
 
     created = False
     try:
@@ -166,6 +173,34 @@ def open_download_link_dialog(page, runner, summary, context, download):
     show_dialog(page, dlg)
 
 
+def checkbox_row(page, box: ft.Checkbox, label: str) -> ft.Control:
+    """En compacto el texto va aparte para que envuelva; ``ft.Checkbox`` no parte su etiqueta."""
+    if not is_compact(page):
+        box.label = label
+        return box
+
+    def tap(_):
+        box.value = not box.value
+        safe_update(box)
+        if box.on_change:
+            box.on_change(SimpleNamespace(control=box))
+
+    box.semantics_label = label
+    text = app_text(label)
+    area = ft.Container(text, expand=True, ink=True, on_click=tap,
+                        # Una línea ya alcanza el alto táctil; varias crecen sin recortarse.
+                        padding=ft.Padding.symmetric(vertical=(MOBILE_TOUCH_TARGET - FS_ROW) / 2))
+    return ft.Row([box, area], spacing=SPACE_2, vertical_alignment=ft.CrossAxisAlignment.CENTER, data=(box, text))
+
+
+def set_checkbox_label(row: ft.Control, label: str) -> None:
+    if isinstance(row, ft.Checkbox):
+        row.label = label
+        return
+    box, text = row.data
+    box.semantics_label = text.value = label
+
+
 def _wide(control):
     """Un desplegable ocupa el mismo ancho que los campos del formulario."""
     control.expand = True
@@ -225,11 +260,11 @@ def _pick_playlist(page, title, options, on_select):
     show_dialog(page, picker_dialog)
 
 
-async def open_link_dialog(page, runner, library, refresh, summary=None, picker=None):
+async def open_link_dialog(page, runner, library, refresh, summary=None, picker=None, start=None):
     try:
         manifests, default_directory, preferred_format = await asyncio.to_thread(_download_settings, library)
     except Exception:
-        notify(page, t("sync.load_error"), error=True)
+        notify(page, t("sync.load_error"), kind="error")
         return
 
     source_options = {(platform, item.id): item for platform in PLATFORM_ORDER
@@ -346,8 +381,17 @@ async def open_link_dialog(page, runner, library, refresh, summary=None, picker=
     audio = organize_dropdown([(fmt, fmt.upper()) for fmt in formats],
                               preferred_format if preferred_format in formats else formats[0],
                               t("sync.format"), width=None)
-    include = ft.Checkbox(label=t("sync.include"), value=False)
-    mirror = ft.Checkbox(label=t("sync.mirror_local"), value=False)
+    include = ft.Checkbox()
+    include_touched = False
+
+    def on_include(_):
+        nonlocal include_touched
+        include_touched = True
+
+    include.on_change = on_include
+    mirror = ft.Checkbox(value=False)
+    mirror_row = checkbox_row(page, mirror, t("sync.mirror_local"))
+    include_row = checkbox_row(page, include, t("sync.include"))
     mirror_hint = app_text(t("sync.mirror_local_hint"), size=FS_META, color=TEXT_MUTED)
     problem = app_text("", color=ERROR_COL, visible=False)
 
@@ -366,7 +410,7 @@ async def open_link_dialog(page, runner, library, refresh, summary=None, picker=
     folder_action = _ghost_btn(t("sync.pick_folder"), PIcons.FOLDER_OPEN,
                                lambda _: page.run_task(choose_folder), height=MOBILE_TOUCH_TARGET,
                                disabled=picker is None)
-    local_fields = ft.Column([_wide(manifest), name, directory, folder_action, _wide(audio), mirror, mirror_hint],
+    local_fields = ft.Column([_wide(manifest), name, directory, folder_action, _wide(audio), mirror_row, mirror_hint],
                              spacing=SPACE_3, tight=True,
                              horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
     catalog_hint = app_text(t("sync.catalog_hint"), color=TEXT_MUTED)
@@ -375,6 +419,9 @@ async def open_link_dialog(page, runner, library, refresh, summary=None, picker=
         nonlocal source_key, target_key
         local_fields.visible = mode_val == "local"
         remote_fields.visible = not local_fields.visible
+        set_checkbox_label(include_row, t("sync.include_remote" if remote_fields.visible else "sync.include"))
+        if not include_touched:
+            include.value = remote_fields.visible
         source_choices = sources()
         if source_key not in source_choices:
             source_key = None
@@ -413,7 +460,7 @@ async def open_link_dialog(page, runner, library, refresh, summary=None, picker=
                 target = await asyncio.to_thread(DownloadTarget, manifest_id, directory.value.strip(), audio.value)
             else:
                 target = targets()[target_key]
-            await _register(runner, source, target, bool(include.value), new_name=new_name,
+            link = await _register(runner, source, target, bool(include.value), new_name=new_name,
                             schedule=schedule.value,
                             mirror_deletions=bool(mirror.value) if mode_val == "local" else False,
                             library=library)
@@ -430,6 +477,10 @@ async def open_link_dialog(page, runner, library, refresh, summary=None, picker=
             if new_name is not None:
                 library.notify()
             refresh()
+            # Los vínculos con intervalo ya los toma el planificador al despertarlo.
+            if (start is not None and isinstance(link.target, PlaylistRef)
+                    and link.include_existing and link.schedule == "startup"):
+                start(link)
             return
         problem.visible = True
         form.disabled = False
@@ -443,7 +494,7 @@ async def open_link_dialog(page, runner, library, refresh, summary=None, picker=
     rebuild_selectors()
     form = ft.Column([
         source_provider_holder, choose_source, source_name, mode_holder, remote_fields, local_fields,
-        catalog_hint, _wide(schedule), include,
+        catalog_hint, _wide(schedule), include_row,
         app_text(t("sync.activate_hint"), color=TEXT_MUTED), problem,
     ], tight=True, spacing=SPACE_3, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
     dlg = app_dialog(t("sync.new"), form, [cancel, save], icon=PIcons.LINK, scrollable=True, page=page)

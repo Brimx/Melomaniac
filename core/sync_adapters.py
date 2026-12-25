@@ -33,6 +33,7 @@ class MusicSyncAdapter:
     def __init__(self, api, account_for: Callable[[str], Awaitable[str | None]]) -> None:
         self.api = api
         self.account_for = account_for
+        self.names: dict[tuple[str, str], str] = {}
 
     async def verify_account(self, ref: PlaylistRef) -> None:
         account = await self.account_for(ref.platform)
@@ -55,6 +56,8 @@ class MusicSyncAdapter:
             or (meta.entry_ids and len(meta.entry_ids) != len(tracks))
         ):
             raise SyncBlocked(SyncStatus.DEFERRED, "incomplete_playlist")
+        if meta.name:
+            self.names[(ref.platform, ref.playlist_id)] = meta.name
         return meta, tracks
 
     async def snapshot(self, ref: PlaylistRef) -> PlaylistSnapshot:
@@ -79,6 +82,10 @@ class MusicSyncAdapter:
         self._require_editable(ref, meta)
 
     async def target_ids(self, ref: PlaylistRef) -> tuple[str, ...]:
+        return tuple(ident for ident, _ in await self.target_entries(ref))
+
+    async def target_entries(self, ref: PlaylistRef) -> tuple[tuple[str, Track], ...]:
+        """Pistas del destino en orden, con el identificador que acepta la escritura."""
         meta, tracks = await self._read(ref)
         self._require_editable(ref, meta)
         if ref.platform == "Apple Music":
@@ -86,8 +93,8 @@ class MusicSyncAdapter:
             await self.verify_account(ref)
             if len(ids) != len(tracks) or any(not opaque_id(tid) for tid in ids):
                 raise SyncBlocked(SyncStatus.DEFERRED, "incomplete_target")
-            return ids
-        return tuple(track.id for track in tracks)
+            return tuple(zip(ids, tracks))
+        return tuple((track.id, track) for track in tracks)
 
     async def resolve(self, track: Track, platform: str) -> str | None:
         if track.platform == platform and opaque_id(track.id):
@@ -172,6 +179,9 @@ class LocalDownloadSyncAdapter:
             or Path(manifest.path).resolve().parent != self.manifests_dir.resolve()
         ):
             raise SyncBlocked(SyncStatus.PERMISSION, "manifest_unavailable")
+        names = getattr(self.music, "names", None)
+        if names is not None and manifest.name:
+            names[("local", target.manifest_id)] = manifest.name
         return manifest
 
     async def download(self, link: SyncLink, item: SyncItem) -> DownloadOutcome:
