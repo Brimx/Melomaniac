@@ -102,6 +102,7 @@ class Media3AudioBackend:
                 on_duration_change=self._handle_duration_event,
                 on_position_change=self._handle_position_event,
                 on_volume_change=self._handle_volume_event,
+                on_network_change=self._handle_network_event,
                 on_seek_complete=self._handle_seek_event,
                 on_pcm_bands=self._handle_pcm_event,
                 on_media_action=self._handle_media_action_event,
@@ -212,6 +213,27 @@ class Media3AudioBackend:
         self._volume = clamped
         if callable(self._on_volume_change):
             self._on_volume_change(clamped)
+
+    def _handle_network_event(self, e: Any) -> None:
+        if self._disposed:
+            return
+        transport = getattr(e, "transport", None)
+        if transport is not None:
+            payload = {
+                "transport": transport,
+                "metered": bool(getattr(e, "metered", False)),
+                "connected": bool(getattr(e, "connected", True)),
+            }
+        else:
+            data = self._parse_event_data(e)
+            payload = data if isinstance(data, dict) else {}
+        if payload:
+            try:
+                from services.network_state import get_network_monitor
+
+                get_network_monitor().update_from_android(payload)
+            except Exception:
+                pass
 
     def _handle_seek_event(self, _e: Any) -> None:
         if not self._disposed and callable(self._on_seek_complete):

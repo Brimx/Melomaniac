@@ -1137,7 +1137,6 @@ class NowPlayingScene(ft.Container):
             sync_bar()
         self._install_page_hooks()
         self._reload_motion_settings()
-        self._set_background_host_visible(False)
 
         overlay = getattr(self._page_ref, "overlay", None)
         if isinstance(overlay, list) and self not in overlay:
@@ -1176,6 +1175,7 @@ class NowPlayingScene(ft.Container):
 
         if reduce:
             self._sync_motion_state(force_disc=True)
+            self._set_background_host_visible(False)
         else:
             run_task = getattr(self._page_ref, "run_task", None)
             if callable(run_task):
@@ -1187,6 +1187,7 @@ class NowPlayingScene(ft.Container):
             self.opacity = 1.0
             self._sync_motion_state(force_disc=True)
             self._safe_update()
+            self._set_background_host_visible(False)
 
     async def _reveal_open(self, gen: int) -> None:
         await asyncio.sleep(0.05)
@@ -1203,6 +1204,9 @@ class NowPlayingScene(ft.Container):
             return
         if self._should_spin_disc() and hasattr(self._disc, "refresh_spin"):
             self._disc.refresh_spin()
+        await asyncio.sleep(max(0.0, (MOTION_PANEL_MS / 1000.0) - 0.12))
+        if gen == self._open_gen and self._is_open:
+            self._set_background_host_visible(False)
 
     def _set_body_motion(self, duration_ms: int | None, *, opening: bool = True) -> None:
         """Anima posición y escala sin añadir otra capa de opacidad."""
@@ -2184,12 +2188,19 @@ class NowPlayingScene(ft.Container):
         sr = getattr(cur, "sample_rate", None)
         if sr:
             parts.append(f"{sr / 1000:.1f} kHz" if sr % 1000 else f"{sr // 1000} kHz")
+        is_stream = bool(getattr(cur, "is_stream", False))
         origin = (
             t("player.scene.tech.streaming")
-            if getattr(cur, "is_stream", False)
+            if is_stream
             else t("player.scene.tech.local")
         )
         parts.append(origin)
+        if is_stream and bitrate:
+            from core.audio_quality import format_mb_per_hour
+
+            mb_h = format_mb_per_hour(bitrate)
+            if mb_h:
+                parts.append(mb_h)
         return " · ".join(parts)
 
     def refresh(self) -> None:

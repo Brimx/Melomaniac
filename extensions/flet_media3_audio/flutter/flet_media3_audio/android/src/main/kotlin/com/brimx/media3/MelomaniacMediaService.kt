@@ -9,6 +9,8 @@ import android.content.Intent
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.audiofx.Equalizer
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -121,6 +123,41 @@ object Media3AudioEngine {
     fun emitSystemVolume(context: Context? = null) {
         val vol = getSystemVolume(context)
         emit(mapOf("type" to "volume", "volume" to vol.toDouble()))
+    }
+
+    fun getNetworkState(context: Context?): Map<String, Any> {
+        val ctx = context ?: appContext ?: return mapOf("transport" to "unknown", "metered" to false, "connected" to true)
+        return try {
+            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return mapOf("transport" to "unknown", "metered" to false, "connected" to true)
+            val net = cm.activeNetwork
+            val caps = if (net != null) cm.getNetworkCapabilities(net) else null
+            if (caps == null || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+                return mapOf("transport" to "none", "metered" to false, "connected" to false)
+            }
+            val transport = when {
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+                else -> "unknown"
+            }
+            val metered = !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+            mapOf("transport" to transport, "metered" to metered, "connected" to true)
+        } catch (_: Throwable) {
+            mapOf("transport" to "unknown", "metered" to false, "connected" to true)
+        }
+    }
+
+    fun emitNetworkState(context: Context? = null) {
+        val info = getNetworkState(context)
+        emit(
+            mapOf(
+                "type" to "network",
+                "transport" to info["transport"],
+                "metered" to info["metered"],
+                "connected" to info["connected"],
+            )
+        )
     }
 
     private fun utcTimestamp(ms: Long = System.currentTimeMillis()): String {
@@ -439,6 +476,7 @@ object Media3AudioEngine {
 
     fun emitCurrentSnapshot(context: Context? = null) {
         emitSystemVolume(context)
+        emitNetworkState(context)
         val exo = player ?: return
         val dur = exo.duration
         if (dur > 0) {
@@ -786,6 +824,15 @@ class MelomaniacMediaService : MediaSessionService() {
         try {
             mediaSession?.release()
             mediaSession = null
+        } catch (_: Throwable) {
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } else {
+                @Suppress("DEPRECATION")
+                stopForeground(true)
+            }
         } catch (_: Throwable) {
         }
         stopSelf()

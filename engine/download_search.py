@@ -776,11 +776,13 @@ def invalidate_stream_cache(track: Any) -> None:
         _STREAM_CACHE.pop(key, None)
 
 
-def _stream_cache_key(track: Any, vid: str) -> str:
+def _stream_cache_key(track: Any, vid: str, quality: str = "high") -> str:
+    q = str(quality or "high").strip().lower()
+    suffix = f"|q={q}" if q and q != "high" else ""
     if vid:
-        return f"yt:{vid}"
+        return f"yt:{vid}{suffix}"
     dur_s = int(getattr(track, "duration_ms", 0) or 0) // 1000
-    return f"q:{_search_query(track).lower()}|{dur_s}|{_track_edition(track)}"
+    return f"q:{_search_query(track).lower()}|{dur_s}|{_track_edition(track)}{suffix}"
 
 
 def _stream_expiry_deadline(url: str, now: float) -> float:
@@ -977,8 +979,10 @@ def _innertube_visitor_data(client: httpx.Client) -> str:
     return value
 
 
-def _pick_innertube_audio(data: dict[str, Any]) -> dict[str, Any] | None:
+def _pick_innertube_audio(data: dict[str, Any], *, quality: str = "high") -> dict[str, Any] | None:
     """Elige el mejor audio con URL directa (sin ``signatureCipher``) de la respuesta del player."""
+    from core.audio_quality import QUALITY_MAX_KBPS, normalize_quality
+
     status = str((data.get("playabilityStatus") or {}).get("status") or "")
     if status and status != "OK":
         return None
@@ -993,7 +997,18 @@ def _pick_innertube_audio(data: dict[str, Any]) -> dict[str, Any] | None:
         return None
     mp4 = [f for f in audios if "mp4" in str(f.get("mimeType") or "")]
     pool = mp4 or audios
-    chosen = max(pool, key=lambda f: int(f.get("bitrate") or 0))
+    tier = normalize_quality(quality, allow_auto=False, default="high")
+    max_kbps = QUALITY_MAX_KBPS.get(tier)
+    if max_kbps is not None:
+        capped = [f for f in pool if 0 < int(f.get("bitrate") or 0) <= max_kbps * 1000]
+        if capped:
+            chosen = max(capped, key=lambda f: int(f.get("bitrate") or 0))
+        elif tier == "low":
+            chosen = min(pool, key=lambda f: int(f.get("bitrate") or 0) or 10**9)
+        else:
+            chosen = max(pool, key=lambda f: int(f.get("bitrate") or 0))
+    else:
+        chosen = max(pool, key=lambda f: int(f.get("bitrate") or 0))
     mime = str(chosen.get("mimeType") or "")
     codec = mime.split("codecs=")[-1].strip().strip('"') if "codecs=" in mime else ""
     return {
@@ -1004,7 +1019,12 @@ def _pick_innertube_audio(data: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
-def _direct_innertube_audio_url(video_id: str, timeout_s: float) -> dict[str, Any] | None:
+def _direct_innertube_audio_url(
+    video_id: str,
+    timeout_s: float,
+    *,
+    quality: str = "high",
+) -> dict[str, Any] | None:
     """URL de audio directa vía Innertube para ``video_id``; ``None`` si ningún cliente la da."""
     request_timeout = max(2.0, min(6.0, float(timeout_s or 6)))
     try:
@@ -1042,7 +1062,7 @@ def _direct_innertube_audio_url(video_id: str, timeout_s: float) -> dict[str, An
                     data = resp.json()
                 except Exception:
                     continue
-                picked = _pick_innertube_audio(data)
+                picked = _pick_innertube_audio(data, quality=quality)
                 if not picked:
                     continue
                 if not _verify_stream_url(picked["url"]):
@@ -1073,14 +1093,17 @@ def _resolve_watch_url(
     jar: Any,
     is_ytmusic_song: bool = False,
     loose: bool = False,
+    quality: str = "high",
 ) -> tuple[dict[str, Any] | None, str, bool]:
     """Intenta resolver un ``watch_url`` probando clientes y sin cookies primero."""
+    from core.audio_quality import stream_format_selector
+
     last_error = ""
     ffmpeg_error = ""
     has_ffmpeg = bool(shutil.which("ffmpeg") or resolve_ffmpeg_path())
     needs_remux = _requires_ffmpeg_remux()
     allow_video = has_ffmpeg or not needs_remux
-    fmt_selector = YTDLP_STREAM_FORMAT_SELECTOR if allow_video else _AUDIO_ONLY_STREAM_FORMAT_SELECTOR
+    fmt_selector = stream_format_selector(quality, allow_video=allow_video)
 
     # Ruta directa primero (reproducción): un POST Innertube suele dar la URL
     # en ~0,3 s frente a los ``extract_info`` en cascada de yt-dlp. Solo se
@@ -1089,7 +1112,7 @@ def _resolve_watch_url(
     # pasa, cae a las estrategias de yt-dlp de abajo.
     vid_match = re.search(r"[?&]v=([\w-]{11})", watch_url)
     if vid_match:
-        direct = _direct_innertube_audio_url(vid_match.group(1), timeout_s)
+        direct = _direct_innertube_audio_url(vid_match.group(1), timeout_s, quality=quality)
         if direct:
             direct_ok = is_direct or is_ytmusic_song
             if not direct_ok:
@@ -1312,13 +1335,14 @@ def resolve_stream_info(
     timeout_s: int = 20,
     *,
     force_refresh: bool = False,
+    quality: str = "high",
 ) -> dict[str, Any]:
     """Resuelve una URL directa de audio en YouTube sin descargar el archivo.
 
     Síncrono: el caller debe invocarlo dentro de ``asyncio.to_thread``.
     """
     vid = _youtube_video_id(track)
-    cache_key = _stream_cache_key(track, vid)
+    cache_key = _stream_cache_key(track, vid, quality=quality)
 
     if force_refresh:
         with _STREAM_CACHE_LOCK:
@@ -1394,6 +1418,7 @@ def resolve_stream_info(
                     jar=jar,
                     is_ytmusic_song=cand_is_song,
                     loose=watch_url == loose_url,
+                    quality=quality,
                 )
                 if payload is not None:
                     _put_cached_stream(cache_key, payload)

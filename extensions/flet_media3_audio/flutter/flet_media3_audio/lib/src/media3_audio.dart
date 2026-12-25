@@ -77,6 +77,13 @@ class _Media3AudioControlState extends State<Media3AudioControl> {
           'volume': raw['volume'],
         });
         break;
+      case 'network':
+        widget.control.triggerEvent('network_change', {
+          'transport': raw['transport'],
+          'metered': raw['metered'],
+          'connected': raw['connected'],
+        });
+        break;
     }
   }
 

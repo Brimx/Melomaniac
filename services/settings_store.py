@@ -39,6 +39,13 @@ _KEY_LAST_SEEN_WHATS_NEW = "last_seen_whats_new_version"
 _KEY_QUEUE_OPEN = "queue_panel_open"
 _KEY_QUEUE_TAB = "queue_panel_tab"
 _KEY_LAST_MODULE = "last_active_module"
+_KEY_STREAM_QUALITY_WIFI = "stream_quality_wifi"
+_KEY_STREAM_QUALITY_CELLULAR = "stream_quality_cellular"
+_KEY_DOWNLOAD_QUALITY = "download_quality"
+_KEY_DOWNLOAD_ONLY_UNMETERED = "download_only_unmetered"
+_KEY_DATA_SAVER = "data_saver"
+_VALID_STREAM_QUALITIES = ("auto", "high", "medium", "low")
+_VALID_DOWNLOAD_QUALITIES = ("high", "medium", "low")
 _KEY_QUEUE_MODE = "queue_mode"
 _KEY_LYRICS_ENABLED = "lyrics_enabled"
 _KEY_LYRICS_PROVIDER = "lyrics_provider"
@@ -787,6 +794,56 @@ def set_last_module(idx: int) -> None:
         return
     data[_KEY_LAST_MODULE] = val
     save_settings(data)
+
+
+def get_stream_quality_wifi() -> str:
+    """Calidad de streaming en Wi-Fi / red no medida."""
+    return _get_choice(_KEY_STREAM_QUALITY_WIFI, "high", _VALID_STREAM_QUALITIES)
+
+
+def set_stream_quality_wifi(quality: str) -> None:
+    """Persiste la calidad de streaming en Wi-Fi / red no medida."""
+    _set_choice(_KEY_STREAM_QUALITY_WIFI, quality, "high", _VALID_STREAM_QUALITIES)
+
+
+def get_stream_quality_cellular() -> str:
+    """Calidad de streaming en datos móviles / red medida."""
+    return _get_choice(_KEY_STREAM_QUALITY_CELLULAR, "medium", _VALID_STREAM_QUALITIES)
+
+
+def set_stream_quality_cellular(quality: str) -> None:
+    """Persiste la calidad de streaming en datos móviles / red medida."""
+    _set_choice(_KEY_STREAM_QUALITY_CELLULAR, quality, "medium", _VALID_STREAM_QUALITIES)
+
+
+def get_download_quality() -> str:
+    """Calidad de audio para descargas ('high', 'medium' o 'low')."""
+    return _get_choice(_KEY_DOWNLOAD_QUALITY, "high", _VALID_DOWNLOAD_QUALITIES)
+
+
+def set_download_quality(quality: str) -> None:
+    """Persiste la calidad de audio para descargas."""
+    _set_choice(_KEY_DOWNLOAD_QUALITY, quality, "high", _VALID_DOWNLOAD_QUALITIES)
+
+
+def get_download_only_unmetered() -> bool:
+    """Si está activo, pausa descargas en redes medidas (datos móviles/hotspot)."""
+    return _get_bool(_KEY_DOWNLOAD_ONLY_UNMETERED, True)
+
+
+def set_download_only_unmetered(enabled: bool) -> None:
+    """Persiste la restricción de descargas solo en redes no medidas."""
+    _set_bool(_KEY_DOWNLOAD_ONLY_UNMETERED, enabled)
+
+
+def get_data_saver() -> bool:
+    """Ahorro de datos: reduce calidad automática y evita precarga en red medida."""
+    return _get_bool(_KEY_DATA_SAVER, False)
+
+
+def set_data_saver(enabled: bool) -> None:
+    """Persiste el modo ahorro de datos."""
+    _set_bool(_KEY_DATA_SAVER, enabled)
 
 
 def get_queue_mode() -> str:

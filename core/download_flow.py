@@ -252,6 +252,30 @@ class DownloadRunner:
         # plataforma). Una sesión puede mezclar pistas de varias playlists, así
         # que reanudar y reintentar no pueden depender del contexto inicial.
         self._track_ctx: dict[int, dict] = {}
+        self._paused_by_network: bool = False
+        try:
+            from services.network_state import get_network_monitor
+
+            get_network_monitor().subscribe(self._on_network_change)
+        except Exception:
+            pass
+
+    def _on_network_change(self, net_state) -> None:
+        """Pausa descargas al entrar en red medida y las reanuda al volver a red no medida."""
+        if not bool(getattr(settings_store, "get_download_only_unmetered", lambda: True)()):
+            return
+        if net_state.metered and self._state.download_state == TransferState.RUNNING:
+            self._paused_by_network = True
+            self._state.log("[WARN] Descargas pausadas automáticamente por red medida (datos móviles).")
+            self.pause_downloads()
+        elif not net_state.metered and net_state.connected and self._paused_by_network:
+            self._paused_by_network = False
+            if self._state.download_state == TransferState.PAUSED:
+                self._state.log("[INFO] Red no medida disponible; reanudando descargas.")
+                try:
+                    self.resume_downloads()
+                except Exception:
+                    pass
 
     def restore(self, rows: list[tuple[str, str, dict]]) -> None:
         if not rows or self._state._download_task is not None:
@@ -975,6 +999,7 @@ class DownloadRunner:
                         options = {
                             "audio_format": job_fmt, "progress_hook": _hook,
                             "artwork_fetcher": artwork_fetcher, "skip_existing": skip_existing,
+                            "quality": settings_store.get_download_quality(),
                             **lyrics_opts,
                         }
                         if journal is not None:

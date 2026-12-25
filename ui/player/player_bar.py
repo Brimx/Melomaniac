@@ -1854,6 +1854,19 @@ class PlayerBar(ft.Container):
             return
         self._load_and_play_current()
 
+    @staticmethod
+    def _active_stream_quality() -> str:
+        from core.audio_quality import resolve_effective_quality
+        from services.network_state import current_network_state
+
+        net = current_network_state()
+        return resolve_effective_quality(
+            wifi_quality=settings_store.get_stream_quality_wifi(),
+            cellular_quality=settings_store.get_stream_quality_cellular(),
+            metered=net.metered,
+            data_saver=settings_store.get_data_saver(),
+        )
+
     async def _refresh_stream_and_play(
         self,
         item: PlayableTrack,
@@ -1864,7 +1877,11 @@ class PlayerBar(ft.Container):
     ) -> None:
         if is_retry:
             invalidate_stream_cache(item.track)
-        info = await asyncio.to_thread(resolve_stream_info, item.track)
+        quality = self._active_stream_quality()
+        if quality != "high":
+            info = await asyncio.to_thread(resolve_stream_info, item.track, quality=quality)
+        else:
+            info = await asyncio.to_thread(resolve_stream_info, item.track)
         if self._disposed or req_seq != self._stream_req_seq or self.queue.current is not item:
             return
         url = str(info.get("url") or "")
@@ -1955,6 +1972,11 @@ class PlayerBar(ft.Container):
             return
         if not bool(getattr(settings_store, "get_stream_without_download", lambda: True)()):
             return
+        if not include_current and bool(getattr(settings_store, "get_data_saver", lambda: False)()):
+            from services.network_state import current_network_state
+
+            if current_network_state().metered:
+                return
         candidates = self._upcoming_pending_streams(_STREAM_PREFETCH_AHEAD)
         if include_current:
             cur = self.queue.current
@@ -1973,7 +1995,11 @@ class PlayerBar(ft.Container):
             if not (item.is_stream and item.is_stream_expired()):
                 return
             try:
-                info = await asyncio.to_thread(resolve_stream_info, item.track)
+                q = self._active_stream_quality()
+                if q != "high":
+                    info = await asyncio.to_thread(resolve_stream_info, item.track, quality=q)
+                else:
+                    info = await asyncio.to_thread(resolve_stream_info, item.track)
             except asyncio.CancelledError:
                 return
             except Exception:

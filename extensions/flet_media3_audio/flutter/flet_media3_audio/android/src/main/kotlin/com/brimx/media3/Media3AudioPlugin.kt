@@ -7,6 +7,9 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.Configuration
 import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Build
 import androidx.media3.common.util.UnstableApi
 import io.flutter.embedding.engine.plugins.FlutterPlugin
@@ -29,6 +32,7 @@ class Media3AudioPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCall
     private lateinit var eventChannel: EventChannel
     private var eventSink: EventChannel.EventSink? = null
     private var volumeReceiver: BroadcastReceiver? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     private fun clampFontScale(activity: Activity) {
         try {
@@ -63,14 +67,25 @@ class Media3AudioPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCall
         eventChannel = EventChannel(binding.binaryMessenger, "com.brimx.media3/events")
         eventChannel.setStreamHandler(this)
         registerVolumeReceiver()
+        registerNetworkCallback()
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        unregisterNetworkCallback()
         unregisterVolumeReceiver()
         methodChannel.setMethodCallHandler(null)
         eventChannel.setStreamHandler(null)
         eventSink = null
         Media3AudioEngine.setEventEmitter(null)
+        try {
+            Media3AudioEngine.pause()
+            Media3AudioEngine.release()
+        } catch (_: Throwable) {
+        }
+        try {
+            appContext.stopService(Intent(appContext, MelomaniacMediaService::class.java))
+        } catch (_: Throwable) {
+        }
     }
 
     private fun registerVolumeReceiver() {
@@ -100,6 +115,39 @@ class Media3AudioPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCall
         volumeReceiver = null
         try {
             appContext.unregisterReceiver(receiver)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun registerNetworkCallback() {
+        if (networkCallback != null) return
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                Media3AudioEngine.emitNetworkState(appContext)
+            }
+
+            override fun onLost(network: Network) {
+                Media3AudioEngine.emitNetworkState(appContext)
+            }
+
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                Media3AudioEngine.emitNetworkState(appContext)
+            }
+        }
+        try {
+            cm.registerDefaultNetworkCallback(cb)
+            networkCallback = cb
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun unregisterNetworkCallback() {
+        val cb = networkCallback ?: return
+        networkCallback = null
+        try {
+            val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            cm?.unregisterNetworkCallback(cb)
         } catch (_: Throwable) {
         }
     }

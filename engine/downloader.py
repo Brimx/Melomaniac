@@ -190,6 +190,7 @@ def build_audio_opts(
     progress_hook: Optional[Callable[[dict], None]] = None,
     cookies: bool = True,
     no_ffmpeg: bool = False,
+    quality: str = "high",
 ) -> dict[str, Any]:
     """Arma el diccionario de opciones de ``YoutubeDL`` para una pista.
 
@@ -207,6 +208,8 @@ def build_audio_opts(
     if fmt not in AUDIO_BITRATES:
         fmt = DEFAULT_AUDIO_FORMAT
 
+    from core.audio_quality import download_format_selector, download_preferred_bitrate
+
     opts: dict[str, Any] = {
         "quiet": True,
         "no_warnings": True,
@@ -215,11 +218,7 @@ def build_audio_opts(
         "socket_timeout": 30,
         "retries": 3,
         "fragment_retries": 3,
-        "format": (
-            "bestaudio[ext=m4a]/bestaudio[ext=mp4][acodec^=mp4a]"
-            if no_ffmpeg
-            else YTDLP_FORMAT_SELECTOR
-        ),
+        "format": download_format_selector(quality, no_ffmpeg=no_ffmpeg),
         "outtmpl": f"{out_stem}.temp",
         "extractor_args": {"youtube": {"player_client": list(YTDLP_STREAM_PLAYER_CLIENTS)}},
         # Solo se extrae el audio. Los tags se escriben después con mutagen
@@ -233,7 +232,7 @@ def build_audio_opts(
                 {
                     "key": "FFmpegExtractAudio",
                     "preferredcodec": fmt,
-                    "preferredquality": AUDIO_BITRATES.get(fmt, "192"),
+                    "preferredquality": download_preferred_bitrate(quality, fmt),
                 },
             ]
         ),
@@ -369,6 +368,7 @@ def _attempt_download(
     mp4_lyrics_mode: str = "lrc",
     no_ffmpeg: bool = False,
     durable: bool = False,
+    quality: str = "high",
 ) -> DownloadResult:
     """Ejecuta un intento de descarga con o sin sesión autenticada.
 
@@ -386,6 +386,7 @@ def _attempt_download(
         progress_hook=progress_hook,
         cookies=use_cookies,
         no_ffmpeg=no_ffmpeg,
+        quality=quality,
     )
     opts["socket_timeout"] = timeout_s
     if durable:
@@ -522,6 +523,7 @@ def download_audio(
     mp4_lyrics_mode: str = "lrc",
     staging_dir: Path | None = None,
     on_resolved: Optional[Callable[[str], None]] = None,
+    quality: str = "high",
 ) -> DownloadResult:
     """Descarga el audio de una pista y devuelve la ruta final.
 
@@ -633,6 +635,7 @@ def download_audio(
             mp4_lyrics_mode=mp4_lyrics_mode,
             no_ffmpeg=native_no_ffmpeg,
             durable=staging_dir is not None,
+            quality=quality,
         )
         if not result.ok and result.code == DOWNLOAD_PAUSED:
             # Reintentar con cookies reiniciaría la descarga: la pausa manda.
@@ -657,6 +660,7 @@ def download_audio(
                 mp4_lyrics_mode=mp4_lyrics_mode,
                 no_ffmpeg=native_no_ffmpeg,
                 durable=staging_dir is not None,
+                quality=quality,
             )
             if retry.ok or retry.code == DOWNLOAD_PAUSED:
                 result = retry

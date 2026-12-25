@@ -390,7 +390,7 @@ class FeedbackDialogSmokeTests(unittest.TestCase):
         self.assertIsNotNone(dlg)
         checkboxes = [c for c in self._walk_controls(dlg) if isinstance(c, ft.Checkbox)]
         self.assertEqual(len(checkboxes), 1)
-        self.assertFalse(checkboxes[0].value)
+        self.assertTrue(checkboxes[0].value)
 
     def test_mobile_feedback_scales_actions_and_wraps_diagnostic_label(self) -> None:
         from unittest.mock import patch
@@ -428,15 +428,17 @@ class FeedbackDialogSmokeTests(unittest.TestCase):
                 control for control in controls
                 if isinstance(control, ft.Container) and getattr(control.content, "value", None) == label
             )
-            preview_button = next(control for control in controls if isinstance(control, ft.TextButton) and control.disabled)
+            preview_button = next(control for control in controls if isinstance(control, ft.TextButton))
             self.assertEqual(checkbox.semantics_label, label)
             self.assertTrue(label_button.expand)
-            label_button.on_click(None)
             self.assertTrue(checkbox.value)
             self.assertFalse(preview_button.disabled)
             label_button.on_click(None)
             self.assertFalse(checkbox.value)
             self.assertTrue(preview_button.disabled)
+            label_button.on_click(None)
+            self.assertTrue(checkbox.value)
+            self.assertFalse(preview_button.disabled)
 
     def test_feedback_dialog_does_not_open_over_other_modal(self) -> None:
         from ui.dialogs.feedback_dialog import open_feedback_dialog

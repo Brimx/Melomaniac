@@ -450,6 +450,48 @@ def build_reproduccion_section(view: Any) -> list[ft.Control]:
                 ),
             ),
             cfg_row(
+                t("config.playback.audio.quality_wifi_label"),
+                t("config.playback.audio.quality_wifi_desc"),
+                organize_dropdown(
+                    [
+                        ("auto", t("config.quality.auto")),
+                        ("high", t("config.quality.high")),
+                        ("medium", t("config.quality.medium")),
+                        ("low", t("config.quality.low")),
+                    ],
+                    settings_store.get_stream_quality_wifi(),
+                    t("config.playback.audio.quality_wifi_label"),
+                    width=210,
+                    on_select=lambda e: settings_store.set_stream_quality_wifi(str(e.control.value or "high")),
+                ),
+            ),
+            cfg_row(
+                t("config.playback.audio.quality_cellular_label"),
+                t("config.playback.audio.quality_cellular_desc"),
+                organize_dropdown(
+                    [
+                        ("auto", t("config.quality.auto")),
+                        ("high", t("config.quality.high")),
+                        ("medium", t("config.quality.medium")),
+                        ("low", t("config.quality.low")),
+                    ],
+                    settings_store.get_stream_quality_cellular(),
+                    t("config.playback.audio.quality_cellular_label"),
+                    width=210,
+                    on_select=lambda e: settings_store.set_stream_quality_cellular(str(e.control.value or "medium")),
+                ),
+            ),
+            cfg_row(
+                t("config.playback.audio.data_saver_label"),
+                t("config.playback.audio.data_saver_desc"),
+                app_switch(
+                    value=settings_store.get_data_saver(),
+                    on_change=lambda e: view._persist_bool(
+                        settings_store.set_data_saver, e.control.value
+                    ),
+                ),
+            ),
+            cfg_row(
                 t("config.playback.audio.smart_shuffle_label"),
                 t("config.playback.audio.smart_shuffle_desc"),
                 app_switch(
@@ -550,6 +592,31 @@ def build_descargas_section(view: Any) -> list[ft.Control]:
                 t("config.downloads.file.format_label"),
                 t("config.downloads.file.format_desc"),
                 view._format_dd,
+            ),
+            cfg_row(
+                t("config.downloads.file.quality_label"),
+                t("config.downloads.file.quality_desc"),
+                organize_dropdown(
+                    [
+                        ("high", t("config.quality.high")),
+                        ("medium", t("config.quality.medium")),
+                        ("low", t("config.quality.low")),
+                    ],
+                    settings_store.get_download_quality(),
+                    t("config.downloads.file.quality_label"),
+                    width=210,
+                    on_select=lambda e: settings_store.set_download_quality(str(e.control.value or "high")),
+                ),
+            ),
+            cfg_row(
+                t("config.downloads.file.unmetered_only_label"),
+                t("config.downloads.file.unmetered_only_desc"),
+                app_switch(
+                    value=settings_store.get_download_only_unmetered(),
+                    on_change=lambda e: view._persist_bool(
+                        settings_store.set_download_only_unmetered, e.control.value
+                    ),
+                ),
             ),
             cfg_row(
                 t("config.downloads.file.save_lrc_label"),

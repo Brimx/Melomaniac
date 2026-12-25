@@ -210,6 +210,16 @@ ONBOARDING_BG_DASHES   = (None, (7, 5), (1.5, 5))
 
 # Fondo DISCO del onboarding (modo H: capa estática + arcos/sello vectoriales giratorios).
 ONBOARDING_DISC_BODY        = "#FF060609"
+# Cuerpo de vinilo oscuro auténtico sobre temas claros (p. ej. Washi).
+VINYL_LIGHT_BODY_COLORS: tuple[str, ...] = (
+    "#FF15171C",
+    "#FF1D2028",
+    "#FF262A34",
+    "#FF2E3340",
+    "#FF3B4150",
+    "#FF2A2E39",
+)
+VINYL_LIGHT_TEXT: str = "#FFF4F1EA"
 ONBOARDING_DISC_SEAL        = HANKO
 ONBOARDING_DISC_MASK_MARGIN = 26
 # (cx_frac, cy_frac, r_frac, groove_alpha, rpm, use_accent) — misma dirección (+).
@@ -466,6 +476,8 @@ def _recolor_control_tree(roots: list, color_map: dict[str, str]) -> int:
             "overlay_color",
             "active_track_color",
             "inactive_track_color",
+            "thumb_color",
+            "track_color",
             "border_color",
             "focused_border_color",
             "cursor_color",
@@ -518,6 +530,25 @@ def _recolor_control_tree(roots: list, color_map: dict[str, str]) -> int:
                     if new_s is not cur_s:
                         setattr(style, sattr, new_s)
                         updated += 1
+        except Exception:
+            pass
+        try:
+            grad = getattr(node, "gradient", None)
+            gcolors = getattr(grad, "colors", None) if grad is not None else None
+            if isinstance(gcolors, list) and gcolors:
+                new_g = []
+                g_changed = False
+                for c in gcolors:
+                    if isinstance(c, str):
+                        mc = _remap_color_str(c, color_map, ci_map)
+                        if mc is not None and mc != c:
+                            new_g.append(mc)
+                            g_changed = True
+                            continue
+                    new_g.append(c)
+                if g_changed:
+                    grad.colors = new_g
+                    updated += 1
         except Exception:
             pass
         try:

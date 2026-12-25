@@ -230,7 +230,7 @@ def open_feedback_dialog(
     diagnostic_label = t("dialogs.feedback.include_diag_label")
     include_ctx_cb = ft.Checkbox(
         semantics_label=diagnostic_label,
-        value=False,
+        value=True,
         active_color=ACCENT,
     )
     diagnostic_label_button = ft.Container(content=form_text(diagnostic_label), expand=True, ink=True)
@@ -287,7 +287,7 @@ def open_feedback_dialog(
     )
 
     toggle_preview_btn = ft.TextButton(
-        disabled=True,
+        disabled=False,
         content=ft.Row(
             controls=[
                 app_icon(PIcons.CARET_RIGHT, size=metric(FS_BODY), color=TEXT_MUTED),

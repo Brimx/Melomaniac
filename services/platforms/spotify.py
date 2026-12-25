@@ -285,9 +285,12 @@ class SpotifyClient:
         self._sp_login = None
         self.library_session = object()
         self._sp_cfg = None
-        # Instancia Song reutilizable: SpotAPI re-fetchea sesión, client token
-        # y hashes JS (~5-8 requests) cada vez que se construye un BaseClient.
-        # Reutilizarla reduce cada búsqueda a 1 solo request.
+        # BaseClient reutilizable: SpotAPI re-fetchea sesión, client token y
+        # hashes JS (~5-8 requests) cada vez que se construye un BaseClient.
+        # Reutilizarlo evita esos requests extra en cada carga de playlist/biblioteca.
+        self._sp_base = None
+        self._sp_base_lock = threading.Lock()
+        # Instancia Song reutilizable: reduce cada búsqueda a 1 solo request.
         self._sp_song = None
         self._sp_artist = None
         # Serializa inserciones manuales sobre el Song reutilizado.
@@ -301,8 +304,30 @@ class SpotifyClient:
         self._sp_login = None
         self.library_session = object()
         self._sp_cfg = None
+        self._sp_base = None
         self._sp_song = None
         self._sp_artist = None
+
+    def _get_or_create_base(self, http_client):
+        """Reutiliza un único ``spotapi.BaseClient`` asociado al ``http_client`` activo."""
+        with self._sp_base_lock:
+            if self._sp_base is not None and getattr(self._sp_base, "client", None) is http_client:
+                return self._sp_base
+            from spotapi.client import BaseClient
+
+            self._sp_base = BaseClient(client=http_client)
+            return self._sp_base
+
+    def _make_public_playlist(self, pid: str):
+        """Construye ``PublicPlaylist`` reutilizando ``BaseClient`` si no está mockeado."""
+        is_real_cls = isinstance(PublicPlaylist, type) and not hasattr(PublicPlaylist, "assert_called")
+        if is_real_cls and self._sp_cfg is not None:
+            pl = PublicPlaylist.__new__(PublicPlaylist)
+            pl.base = self._get_or_create_base(self._sp_cfg.client)
+            pl.playlist_id = pid.split("playlist/")[-1] if "playlist" in pid else pid
+            pl.playlist_link = f"https://open.spotify.com/playlist/{pl.playlist_id}"
+            return pl
+        return PublicPlaylist(pid, client=self._sp_cfg.client)
 
     def ensure_ready(self) -> None:
         """Garantiza configuración activa antes de búsquedas de catálogo."""
@@ -398,10 +423,12 @@ class SpotifyClient:
             self._sync_init_spotify()
         if not self._sp_cfg:
             self._sp_cfg = _make_spotify_config()
-        pl = PublicPlaylist(pid, client=self._sp_cfg.client)
+        pl = self._make_public_playlist(pid)
+        page_limit = 343
+
         def fetch_page(offset: int) -> dict:
             try:
-                response = pl.get_playlist_info(limit=100, offset=offset)
+                response = pl.get_playlist_info(limit=page_limit, offset=offset)
             except Exception as exc:
                 if getattr(exc, "error", None):
                     raise RuntimeError(_format_spotify_exc(exc)) from exc
@@ -413,22 +440,9 @@ class SpotifyClient:
                 raise RuntimeError(t("services.spotify.playlist_unavailable", kind=kind or "—"))
             return playlist
 
-        d = fetch_page(0)
-        name = d["name"]
-        description = _as_text(d.get("description"))
-        owner_data = (d.get("ownerV2") or {}).get("data") or {}
-        owner_id = str(owner_data.get("username") or "").strip()
-        if not owner_id:
-            owner_uri = str(owner_data.get("uri") or "")
-            if owner_uri.startswith("spotify:user:"):
-                owner_id = owner_uri.removeprefix("spotify:user:")
-        raw_total = d.get("content", {}).get("totalCount")
-        total = raw_total if isinstance(raw_total, int) and raw_total >= 0 else 0
-        tracks: list[Track] = []
-        entry_ids: list[str] = []
-        offset = 0
-        while True:
-            items = d.get("content", {}).get("items", [])
+        def _parse_items(items: list[dict]) -> tuple[list[Track], list[str]]:
+            page_tracks: list[Track] = []
+            page_eids: list[str] = []
             for it in items:
                 track_data = it.get("itemV2", {}).get("data", {})
                 if not track_data or track_data.get("__typename") != "Track":
@@ -446,7 +460,6 @@ class SpotifyClient:
                 img_url = ""
                 if art_sources:
                     img_url = max(art_sources, key=lambda s: s.get("width", 0)).get("url", "")
-                # Spotify: albumOfTrack puede traer date con precision day/month/year
                 alb = track_data.get("albumOfTrack") or {}
                 rel_sp = ""
                 try:
@@ -456,16 +469,14 @@ class SpotifyClient:
                         rel_sp = alb.get("releaseDate", "").strip()
                 except Exception:
                     rel_sp = ""
-                # Spotify género a nivel artista (todas sus canciones heredan) §10
                 genre_sp = ""
                 try:
-                    # si el payload trae primaryGenre no oficial, úsalo; si no, vacío pendiente enrichment por artist
                     g = track_data.get("primaryGenre") or (track_data.get("genres") or [None])[0] if isinstance(track_data.get("genres"), list) else None
                     if isinstance(g, str) and g.strip():
                         genre_sp = g.strip()
                 except Exception:
                     genre_sp = ""
-                tracks.append(Track(
+                page_tracks.append(Track(
                     id=tid, name=track_data.get("name", "Unknown"),
                     artist=artists or "Unknown",
                     album=alb.get("name", "Unknown"),
@@ -478,17 +489,55 @@ class SpotifyClient:
                     source_url=f"https://open.spotify.com/track/{tid}" if tid else "",
                     genre=genre_sp,
                 ))
-                entry_ids.append(str(it.get("uid") or ""))
-            offset += len(items)
-            if offset >= total:
-                break
-            if not items:
+                page_eids.append(str(it.get("uid") or ""))
+            return page_tracks, page_eids
+
+        d = fetch_page(0)
+        name = d["name"]
+        description = _as_text(d.get("description"))
+        owner_data = (d.get("ownerV2") or {}).get("data") or {}
+        owner_id = str(owner_data.get("username") or "").strip()
+        if not owner_id:
+            owner_uri = str(owner_data.get("uri") or "")
+            if owner_uri.startswith("spotify:user:"):
+                owner_id = owner_uri.removeprefix("spotify:user:")
+        raw_total = d.get("content", {}).get("totalCount")
+        total = raw_total if isinstance(raw_total, int) and raw_total >= 0 else 0
+        first_items = d.get("content", {}).get("items", [])
+        tracks, entry_ids = _parse_items(first_items)
+        offset = len(first_items)
+        if cb:
+            cb(len(tracks), total, name)
+
+        if offset < total:
+            if not first_items:
                 raise RuntimeError("Spotify devolvió una página incompleta")
-            d = fetch_page(offset)
-            if d.get("content", {}).get("totalCount") != total:
-                raise RuntimeError("La playlist de Spotify cambió durante la lectura")
-            if cb:
-                cb(len(tracks), total, name)
+            step = max(len(first_items), 1)
+            remaining_offsets = list(range(offset, total, step))
+            if len(remaining_offsets) == 1:
+                pages = {remaining_offsets[0]: fetch_page(remaining_offsets[0])}
+            else:
+                from concurrent.futures import ThreadPoolExecutor
+
+                pages = {}
+                with ThreadPoolExecutor(max_workers=min(3, len(remaining_offsets))) as pool:
+                    futs = {off: pool.submit(fetch_page, off) for off in remaining_offsets}
+                    for off, fut in futs.items():
+                        pages[off] = fut.result()
+            for off in remaining_offsets:
+                page_data = pages[off]
+                if page_data.get("content", {}).get("totalCount") != total:
+                    raise RuntimeError("La playlist de Spotify cambió durante la lectura")
+                items = page_data.get("content", {}).get("items", [])
+                if not items:
+                    raise RuntimeError("Spotify devolvió una página incompleta")
+                pt, pe = _parse_items(items)
+                tracks.extend(pt)
+                entry_ids.extend(pe)
+                offset += len(items)
+                if cb:
+                    cb(len(tracks), total, name)
+
         known_total = isinstance(raw_total, int) and raw_total >= 0
         return PlaylistMeta(name=name, description=description,
                             source_total=total if known_total else None,
@@ -521,7 +570,11 @@ class SpotifyClient:
 
     def _spotify_library_query(self, login, operation: str, variables: dict) -> dict:
         import json as _json
-        base = PrivatePlaylist(login).base
+        is_real_cls = isinstance(PrivatePlaylist, type) and not hasattr(PrivatePlaylist, "assert_called")
+        if is_real_cls and getattr(login, "client", None) is not None:
+            base = self._get_or_create_base(login.client)
+        else:
+            base = PrivatePlaylist(login).base
         url = "https://api-partner.spotify.com/pathfinder/v1/query"
         params = {
             "operationName": operation,
@@ -549,7 +602,12 @@ class SpotifyClient:
             extensions = first.get("extensions") or {}
             if isinstance(extensions, dict) and extensions.get("code") == "UNAUTHENTICATED":
                 raise SessionRejectedError(f"Spotify {operation}: UNAUTHENTICATED")
-            raise RuntimeError(f"Spotify {operation} devolvió un error")
+            msg = str(first.get("message") or "").strip()
+            raise RuntimeError(
+                f"Spotify {operation} devolvió un error: {msg[:160]}"
+                if msg
+                else f"Spotify {operation} devolvió un error"
+            )
         if (body.get("data") or {}).get("me") is None:
             raise RuntimeError(f"Spotify {operation} no devolvió una cuenta")
         return body

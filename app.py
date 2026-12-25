@@ -206,7 +206,11 @@ async def main(page: ft.Page) -> None:
                 page.window.min_height = WINDOW_MIN_H
                 page.window.title_bar_hidden = not compact_mode
                 page.window.title_bar_buttons_hidden = (not compact_mode) and (sys.platform != "darwin")
-        from ui.theme.tokens import is_light_theme
+        from ui.theme.tokens import is_light_theme, reload_theme_live
+        if settings_store.get_theme() == "system":
+            reload_theme_live(page, "system")
+        from ui.theme.tokens import BG_LIST as _BG_LIST_ACTIVE
+        page.bgcolor           = _BG_LIST_ACTIVE
         page.theme_mode        = ft.ThemeMode.LIGHT if is_light_theme() else ft.ThemeMode.DARK
 
         def _exception_handler(loop, context: dict) -> None:

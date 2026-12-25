@@ -87,6 +87,7 @@ flet-media3-audio = "extensions/flet_media3_audio"
 
 [tool.flet.android.permission]
 "android.permission.INTERNET" = true
+"android.permission.ACCESS_NETWORK_STATE" = true
 "android.permission.WAKE_LOCK" = true
 "android.permission.FOREGROUND_SERVICE" = true
 "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" = true

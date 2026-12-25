@@ -275,11 +275,24 @@ class VinylDisc(ft.Stack):
         self._spin_gen = 0
         self._retry_scheduled = False
 
-        palette = (
-            BG_DEEP, BG_PANEL, BG_INPUT, SIDEBAR_BG,
-            BORDER_LIGHT, BORDER_MUTED,
-            ACCENT, ACCENT_DIM, ACCENT_HALO, ACCENT_HOVER, TEXT_PRIMARY,
+        from ui.theme.tokens import (
+            VINYL_LIGHT_BODY_COLORS,
+            VINYL_LIGHT_TEXT,
+            is_light_theme as _is_light_theme,
         )
+
+        if _is_light_theme():
+            # El vinilo conserva tono grafito/negro auténtico sobre el papel claro Washi.
+            palette = (
+                *VINYL_LIGHT_BODY_COLORS,
+                ACCENT, ACCENT_DIM, ACCENT_HALO, ACCENT_HOVER, VINYL_LIGHT_TEXT,
+            )
+        else:
+            palette = (
+                BG_DEEP, BG_PANEL, BG_INPUT, SIDEBAR_BG,
+                BORDER_LIGHT, BORDER_MUTED,
+                ACCENT, ACCENT_DIM, ACCENT_HALO, ACCENT_HOVER, TEXT_PRIMARY,
+            )
         pngs = _render_vinyl_pngs(size, compact, palette)
         if pngs is not None:
             static_bytes, rot_bytes = pngs
