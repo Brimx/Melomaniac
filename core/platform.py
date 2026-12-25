@@ -71,6 +71,27 @@ def set_android_runtime(enabled: bool) -> None:
     _android_runtime = enabled
 
 
+_M_MMAP_THRESHOLD = -3  # malloc.h de glibc
+
+
+def return_freed_memory_to_os() -> bool:
+    """Hace que glibc devuelva al sistema los bloques grandes al liberarlos.
+
+    glibc sube solo su umbral de ``mmap`` (hasta 32 MiB) cuando se liberan
+    bloques grandes: portadas y JSON de catálogo pasan entonces a los heaps, que
+    quedan fragmentados y no se devuelven. Fijarlo en 128 KiB redujo a la mitad
+    la memoria retenida en la prueba con hilos; limitar las arenas no ayudó.
+    """
+    if not sys.platform.startswith("linux") or is_android():
+        return False
+    try:
+        import ctypes
+
+        return ctypes.CDLL(None).mallopt(_M_MMAP_THRESHOLD, 128 * 1024) == 1
+    except (AttributeError, OSError):  # musl no tiene mallopt
+        return False
+
+
 _CA_ENV_VARS = ("REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "SSL_CERT_FILE")
 _ANDROID_CA_DIRS = (
     "/apex/com.android.conscrypt/cacerts",

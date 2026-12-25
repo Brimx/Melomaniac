@@ -48,6 +48,9 @@ if sys.platform.startswith("linux"):
 
 from core.platform import ensure_android_ca_bundle as _ensure_android_ca_bundle, set_android_runtime
 from core.platform import is_android as _is_android_startup
+from core.platform import return_freed_memory_to_os as _return_freed_memory_to_os
+
+_return_freed_memory_to_os()
 
 if _is_android_startup():
     _ensure_android_ca_bundle()
