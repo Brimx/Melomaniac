@@ -130,6 +130,7 @@ class PlayerBar(ft.Container):
         self._lyrics_cache: dict[tuple, object] = {}
         self._now_playing_scene = None
         self._window_focused: bool = True
+        self._disc_listeners: list[Callable[[bool], None]] = []
         self._ui_suspended: bool = False
         self._last_rendered_pos_txt: str = ""
         self._last_rendered_dur_txt: str = ""
@@ -371,6 +372,18 @@ class PlayerBar(ft.Container):
                 cb()
             except Exception:
                 pass
+
+    def subscribe_disc(self, cb: Callable[[bool], None]) -> None:
+        """Avisa a otros discos compactos cada vez que se reevalúa el giro."""
+        if cb not in self._disc_listeners:
+            self._disc_listeners.append(cb)
+
+    def unsubscribe_disc(self, cb: Callable[[bool], None]) -> None:
+        if cb in self._disc_listeners:
+            self._disc_listeners.remove(cb)
+
+    def disc_should_spin(self) -> bool:
+        return bar_visuals._disc_should_spin(self)
 
     def subscribe_position(self, cb: Callable[[int, int], None]) -> None:
         if cb not in self._pos_listeners:
@@ -835,9 +848,7 @@ class PlayerBar(ft.Container):
             self._spectrum_cancel.set()
             self._spectrum_cancel = None
         self._live_spectrum.clear()
-        disc = getattr(self, "_disc_peek", None)
-        if disc is not None:
-            disc.set_spinning(False)
+        bar_visuals._sync_disc_motion(self)  # ya desechado: todos quietos
         for audio in (self.audio, self._xfade_audio):
             if audio is None:
                 continue

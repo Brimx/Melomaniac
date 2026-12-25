@@ -80,14 +80,21 @@ def _reload_motion_settings(scene) -> None:
 
 
 def _set_background_host_visible(scene, visible: bool) -> None:
-    """Oculta la app de fondo en Android mientras la escena cubre 100 % de pantalla."""
+    """Deja de pintar la app de fondo mientras la escena cubre el 100 % de la ventana.
+
+    Android la oculta; escritorio usa ``opacity=0``, que conserva estado y scroll.
+    """
     from ui.mobile import is_android
 
-    if not is_android(scene._page_ref):
-        return
     host = getattr(scene._page_ref, "_ui_scale_host", None)
-    if host is not None and getattr(host, "visible", True) != visible:
-        host.visible = visible
+    if host is None:
+        return
+    if is_android(scene._page_ref):
+        attr, value = "visible", visible
+    else:
+        attr, value = "opacity", 1.0 if visible else 0.0
+    if getattr(host, attr, None) != value:
+        setattr(host, attr, value)
         safe_update(host)
 
 
@@ -98,6 +105,7 @@ def open(scene) -> None:
     gen = scene._open_gen
     scene._is_open = True
     scene._window_focused = True
+    scene._set_background_host_visible(True)
     sync_bar = getattr(scene.player_bar, "_sync_bar_motion", None)
     if callable(sync_bar):
         sync_bar()
@@ -134,9 +142,6 @@ def open(scene) -> None:
         )
     except Exception:
         pass
-    # A3: fijar el disco en su ángulo base al montar (visible=True) para que
-    # AnimatedRotation en Flutter tenga frame inicial antes de iniciar el giro.
-    scene._disc.set_spinning(False)
     scene._safe_page_update()
 
     if reduce:
@@ -162,16 +167,10 @@ async def _reveal_open(scene, gen: int) -> None:
         return
     scene.opacity = 1.0
     scene._reset_body_motion()
-    scene._sync_motion_state(force_disc=False, defer_disc=True)
+    scene._sync_motion_state()
     scene._safe_update()
-    # Segundo frame real tras hacerse visible: arranca el giro limpiamente
-    # desde 0.0 -> target para que AnimatedRotation en Flutter siempre interpole.
-    await asyncio.sleep(0.12)
-    if gen != scene._open_gen or not scene._is_open:
-        return
-    if scene._should_spin_disc():
-        scene._disc.set_spinning(True)
-    await asyncio.sleep(max(0.0, (MOTION_PANEL_MS / 1000.0) - 0.12))
+    # El giro y la deriva no esperan aquí: MotionDriver confirma el montaje.
+    await asyncio.sleep(MOTION_PANEL_MS / 1000.0)
     if gen == scene._open_gen and scene._is_open:
         scene._set_background_host_visible(False)
 
@@ -260,6 +259,7 @@ def dispose(scene) -> None:
     scene._scene_cava_task = None
     scene._stop_title_marquee()
     scene._disc.set_spinning(False)
+    scene._sync_ambient_motion(False)
     scene._uninstall_page_hooks()
     scene.player_bar.unsubscribe(scene.refresh)
     unsub_pos = getattr(scene.player_bar, "unsubscribe_position", None)
@@ -289,15 +289,14 @@ def _ensure_disc_state(scene) -> None:
         scene._disc.set_spinning(want)
 
 
-def _sync_motion_state(scene, *, force_disc: bool = False, defer_disc: bool = False) -> None:
+def _sync_motion_state(scene, *, force_disc: bool = False) -> None:
     scene._reload_motion_settings()
     show_disc = scene._show_disc_setting
     scene._disc_holder.visible = show_disc
     want_spin = scene._should_spin_disc()
-    if not defer_disc:
-        scene._ensure_disc_state()
-        if force_disc and want_spin and hasattr(scene._disc, "refresh_spin"):
-            scene._disc.refresh_spin()
+    scene._ensure_disc_state()
+    if force_disc and want_spin and hasattr(scene._disc, "refresh_spin"):
+        scene._disc.refresh_spin()
     if hasattr(scene, "_sleeve_scale_wrap"):
         playing_now = bool(getattr(scene.player_bar, "is_playing", False))
         target_scale = 1.0 if (playing_now or scene._reduce_motion_setting) else 0.92
@@ -310,24 +309,14 @@ def _sync_motion_state(scene, *, force_disc: bool = False, defer_disc: bool = Fa
     scene._cover_switcher.duration = 0 if reduce else MOTION_ENTER_MS
     scene._cover_switcher.reverse_duration = 0 if reduce else MOTION_EXIT_MS
     scene._ascii_layer.visible = show_amb and bool(scene._ascii_txt.value)
-    if not show_amb or (scene._amb_active_pair is None and not scene._amb_blur_img.visible):
-        scene._amb_host.visible = False
-        scene._amb_cycling = False
-        scene._sync_ambient_blur_motion(False)
-    else:
-        scene._amb_host.visible = True
-        scene._amb_cycling = False
-        scene._amb_a.animate_opacity = None
-        scene._amb_b.animate_opacity = None
-        scene._amb_a.opacity = 1.0
-        scene._amb_b.opacity = 0.0
-        scene._amb_b.visible = False
-        want_blur_spin = (
-            scene._is_open
-            and scene._window_focused
-            and bool(getattr(scene.player_bar, "is_playing", False))
-            and not reduce
-            and bool(scene._amb_blur_img.visible)
-        )
-        scene._sync_ambient_blur_motion(want_blur_spin)
+    has_glow = show_amb and scene._amb_active_pair is not None
+    scene._amb_blobs.visible = has_glow
+    scene._amb_host.visible = show_amb and bool(scene._amb_blur_img.visible)
+    scene._sync_ambient_motion(
+        has_glow
+        and scene._is_open
+        and scene._window_focused
+        and bool(getattr(scene.player_bar, "is_playing", False))
+        and not reduce
+    )
     scene._safe_update()

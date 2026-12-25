@@ -172,6 +172,8 @@ class MobileMiniPlayer(ft.Container):
                 player_bar.subscribe(self.sync_from_player)
             if hasattr(player_bar, "subscribe_position"):
                 player_bar.subscribe_position(self._on_position)
+            if hasattr(player_bar, "subscribe_disc"):
+                player_bar.subscribe_disc(self._on_disc_motion)
             self.sync_from_player()
 
     def _on_play_pause(self, _e=None) -> None:
@@ -200,6 +202,9 @@ class MobileMiniPlayer(ft.Container):
         if self._progress_bar.value != ratio:
             self._progress_bar.value = ratio
             safe_update(self._progress_bar)
+
+    def _on_disc_motion(self, spin: bool) -> None:
+        self._disc.set_spinning(spin and bool(self.visible))
 
     def sync_from_player(self) -> None:
         """Sincroniza portada, metadatos, icono de reproducción y visibilidad."""
@@ -238,7 +243,8 @@ class MobileMiniPlayer(ft.Container):
             max(0.0, min(1.0, float(pos_ms) / float(dur_ms))) if dur_ms > 0 else 0.0
         )
         self.visible = True
-        self._disc.set_spinning(playing)
+        should_spin = getattr(pb, "disc_should_spin", None)
+        self._disc.set_spinning(should_spin() if callable(should_spin) else playing)
         safe_update(self)
 
     def dispose(self) -> None:
@@ -250,3 +256,5 @@ class MobileMiniPlayer(ft.Container):
             pb.unsubscribe(self.sync_from_player)
         if hasattr(pb, "unsubscribe_position"):
             pb.unsubscribe_position(self._on_position)
+        if hasattr(pb, "unsubscribe_disc"):
+            pb.unsubscribe_disc(self._on_disc_motion)

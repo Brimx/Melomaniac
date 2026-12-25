@@ -21,7 +21,7 @@ from ui.dialogs import add_to_playlist_dialog as add_dlg
 from ui.dialogs import export_dialog as exp_dlg
 from ui.dialogs import favorite_import as fav_dlg
 from ui.player.now_playing_scene import NowPlayingScene, _display_cover_src
-from ui.theme.tokens import MOTION_PANEL_MS, ROW_DIVIDER_W, SELECTION_BAR_W
+from ui.theme.tokens import ROW_DIVIDER_W, SELECTION_BAR_W
 
 
 def _walk_controls(root):
@@ -141,7 +141,7 @@ class TestSkeletonWaveM3(unittest.IsolatedAsyncioTestCase):
 
 
 class TestNowPlayingSceneM3(unittest.IsolatedAsyncioTestCase):
-    def test_focus_not_forced_on_refresh_and_blur_ease_out(self) -> None:
+    def test_focus_not_forced_on_refresh_and_ambient_stops(self) -> None:
         from ui.player.player_bar import PlayerBar
 
         page = _fake_page()
@@ -157,13 +157,12 @@ class TestNowPlayingSceneM3(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(scene._window_focused)
         self.assertFalse(scene._should_spin_disc())
 
-        # Parada suave del blur en lugar de animate_rotation = None
-        scene._sync_ambient_blur_motion(True)
-        self.assertTrue(scene._amb_blur_spinning)
-        scene._sync_ambient_blur_motion(False)
-        self.assertFalse(scene._amb_blur_spinning)
-        self.assertIsNotNone(scene._amb_blur_rotator.animate_rotation)
-        self.assertEqual(scene._amb_blur_rotator.animate_rotation.duration, MOTION_PANEL_MS)
+        # Sin foco las manchas no derivan
+        scene._apply_ambient_pair(("#FF100404", "#FF040814"))
+        self.assertFalse(any(d.wanted for d in scene._amb_drivers))
+        scene._window_focused = True
+        scene._sync_motion_state()
+        self.assertTrue(all(d.wanted for d in scene._amb_drivers))
         bar.release()
 
     async def test_local_cover_offloaded_from_refresh_and_achromatic_cached(self) -> None:

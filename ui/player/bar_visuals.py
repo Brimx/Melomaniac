@@ -149,22 +149,33 @@ def _stop_ticker(bar) -> None:
     bar._stop_cava()
 
 
-def _sync_bar_motion(bar, *, refresh_progress: bool = False) -> None:
+def _disc_should_spin(bar) -> bool:
+    """Condición única de giro del disco compacto (barra y mini reproductor)."""
+    return bool(
+        bar.is_playing
+        and not bar._disposed
+        and bar._window_focused
+        and not getattr(bar, "_ui_suspended", False)
+        and not bar._is_scene_covering_bar()
+        and not bool(getattr(settings_store, "get_reduce_motion", lambda: False)())
+    )
+
+
+def _sync_disc_motion(bar) -> None:
+    want_disc = _disc_should_spin(bar)
     disc = getattr(bar, "_disc_peek", None)
     if disc is not None:
-        reduce_motion = bool(getattr(settings_store, "get_reduce_motion", lambda: False)())
-        want_disc = (
-            bar.is_playing
-            and not bar._disposed
-            and bar._window_focused
-            and not bar._is_scene_covering_bar()
-            and not reduce_motion
-        )
         ensure_fn = getattr(disc, "ensure_spinning", None)
         if callable(ensure_fn):
             ensure_fn(want_disc)
         else:
             disc.set_spinning(want_disc)
+    for cb in list(getattr(bar, "_disc_listeners", ())):
+        cb(want_disc)
+
+
+def _sync_bar_motion(bar, *, refresh_progress: bool = False) -> None:
+    _sync_disc_motion(bar)
     bar._sync_cava_state()
     bar._sync_title_marquee()
     if refresh_progress and not bar._scrubbing and not bar._is_scene_covering_bar():
@@ -433,15 +444,7 @@ def _update_progress_visual(bar, pos_ms: int) -> None:
     if dur_changed:
         bar._time_dur_txt.value = dur_s
         bar._last_rendered_dur_txt = dur_s
-    disc = getattr(bar, "_disc_peek", None)
-    if disc is not None and hasattr(disc, "ensure_spinning"):
-        reduce_motion = bool(getattr(settings_store, "get_reduce_motion", lambda: False)())
-        disc.ensure_spinning(
-            bar.is_playing
-            and not bar._disposed
-            and bar._window_focused
-            and not reduce_motion
-        )
+    _sync_disc_motion(bar)
     try:
         if fill_changed:
             bar._progress_fill.update()
@@ -759,16 +762,7 @@ def _sync_ui(bar) -> None:
             t("player.bar.favorite_remove") if is_fav else t("player.bar.favorite_add")
         )
     bar._sync_volume_icon()
-    disc = getattr(bar, "_disc_peek", None)
-    if disc is not None:
-        reduce_motion = bool(getattr(settings_store, "get_reduce_motion", lambda: False)())
-        disc.set_spinning(
-            playing
-            and not bar._disposed
-            and bar._window_focused
-            and not bar._is_scene_covering_bar()
-            and not reduce_motion
-        )
+    _sync_disc_motion(bar)
     if not bar._scrubbing:
         bar._update_progress_visual(bar._position_ms)
 

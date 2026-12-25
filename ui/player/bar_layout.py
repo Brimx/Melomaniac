@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import asyncio
 import io
 import math
-import time
 from functools import lru_cache
 from types import SimpleNamespace
 from typing import Callable
@@ -15,7 +13,8 @@ import flet.canvas as cv
 
 from core.i18n import t
 from ui.components.song_row import _thumb_content_for
-from ui.components.widgets import app_text, explicit_badge, is_mounted, safe_update
+from ui.components.widgets import app_text, explicit_badge, safe_update
+from ui.player.motion_driver import MotionDriver, RotationMotion
 from ui.theme.fonts import FONT_HEADLINE_BOLD, FONT_TEXT, mono_family
 from ui.theme.icons import PIcons, app_icon, app_icon_button
 from ui.theme.tokens import (
@@ -31,7 +30,7 @@ from ui.theme.tokens import (
     BORDER_LIGHT,
     BORDER_MUTED,
     FS_META,
-    MOTION_DISC_SPAN_MS,
+    MOTION_DISC_SPIN_MS,
     MOTION_DISC_SPIN_TURNS,
     MOTION_DISC_STOP_MS,
     MOTION_HOVER_MS,
@@ -267,13 +266,6 @@ class VinylDisc(ft.Stack):
     ) -> None:
         self._size = size
         self._compact = compact
-        self._angle = 0.0
-        self._spin_start_angle = 0.0
-        self._spin_started_at = 0.0
-        self._spinning = False
-        self._should_spin = False
-        self._spin_gen = 0
-        self._retry_scheduled = False
 
         from ui.theme.tokens import (
             VINYL_LIGHT_BODY_COLORS,
@@ -331,8 +323,11 @@ class VinylDisc(ft.Stack):
             height=size,
             content=rot_layer,
             rotate=ft.Rotate(0.0, alignment=ft.Alignment.CENTER),
-            animate_rotation=ft.Animation(MOTION_DISC_SPAN_MS, ft.AnimationCurve.LINEAR),
-            on_animation_end=self._on_spin_end,
+            animate_rotation=ft.Animation(MOTION_DISC_STOP_MS, ft.AnimationCurve.LINEAR),
+        )
+        self._driver = MotionDriver(
+            self._rotator,
+            RotationMotion(self._rotator, turn_ms=MOTION_DISC_SPIN_MS, turns=MOTION_DISC_SPIN_TURNS),
         )
 
         super().__init__(
@@ -521,124 +516,32 @@ class VinylDisc(ft.Stack):
         )
         return shapes
 
+    @property
+    def _spinning(self) -> bool:
+        return self._driver.running
+
+    @property
+    def _should_spin(self) -> bool:
+        return self._driver.wanted
+
+    @property
+    def _angle(self) -> float:
+        return self._driver.motion.target
+
     def did_mount(self) -> None:
-        if self._should_spin and not self._spinning:
-            self._spin_gen += 1
-            self._spinning = True
-            self._advance_rotation(self._spin_gen)
-
-    def _is_spin_stale(self) -> bool:
-        if not self._spinning or self._spin_started_at <= 0.0:
-            return False
-        elapsed_ms = (time.monotonic() - self._spin_started_at) * 1000.0
-        return elapsed_ms > (MOTION_DISC_SPAN_MS + 1500)
-
-    def _schedule_retry(self, gen: int) -> None:
-        retry_count = getattr(self, "_retry_count", 0)
-        if self._retry_scheduled or not self._should_spin or gen != self._spin_gen or retry_count >= 3:
-            return
-        try:
-            page = self.page
-        except Exception:
-            page = None
-        run_task = getattr(page, "run_task", None) if page is not None else None
-        if not callable(run_task):
-            return
-        self._retry_scheduled = True
-        self._retry_count = retry_count + 1
-        delay = 0.06 * self._retry_count
-
-        async def _retry() -> None:
-            try:
-                await asyncio.sleep(delay)
-                if self._should_spin and gen == self._spin_gen and not self._spinning:
-                    self._spinning = True
-                    self._advance_rotation(gen)
-            finally:
-                self._retry_scheduled = False
-
-        try:
-            run_task(_retry)
-        except Exception:
-            self._retry_scheduled = False
-
-    def _current_visual_angle(self) -> float:
-        """Estima el ángulo visual actual sin saltar al target de fin de tanda."""
-        if self._spinning and self._spin_started_at > 0.0:
-            elapsed_ms = max(0.0, (time.monotonic() - self._spin_started_at) * 1000.0)
-            frac = min(1.0, elapsed_ms / max(1, MOTION_DISC_SPAN_MS))
-            return self._spin_start_angle + frac * (math.tau * MOTION_DISC_SPIN_TURNS)
-        return self._angle
+        # Widget nuevo en Flutter: hay que repetir el saludo.
+        self._driver.restart()
 
     def refresh_spin(self) -> None:
         """Relanza el giro a cadencia 1x desde el ángulo visual actual."""
-        if not self._should_spin:
-            return
-        self._retry_count = 0
-        current = self._current_visual_angle()
-        self._spin_gen += 1
-        self._spinning = True
-        self._advance_rotation(self._spin_gen, start_angle=current)
+        self._driver.refresh()
 
     def ensure_spinning(self, active: bool) -> None:
         """Vigilante idempotente (A3): garantiza giro si ``active`` y pausa si no."""
-        want = bool(active)
-        if want:
-            if not self._spinning or self._is_spin_stale() or not self._should_spin:
-                self.set_spinning(True)
-        elif self._spinning or self._should_spin:
-            self.set_spinning(False)
+        self._driver.set(active)
 
     def set_spinning(self, active: bool) -> None:
-        self._should_spin = bool(active)
-        if self._should_spin:
-            if not self._spinning or self._is_spin_stale():
-                current = self._current_visual_angle()
-                self._spin_gen += 1
-                self._spinning = True
-                self._advance_rotation(self._spin_gen, start_angle=current)
-        else:
-            self._spin_gen += 1
-            if self._spinning:
-                self._angle = self._current_visual_angle()
-                self._spinning = False
-                self._rotator.animate_rotation = ft.Animation(
-                    MOTION_DISC_STOP_MS, ft.AnimationCurve.LINEAR
-                )
-                self._rotator.rotate = ft.Rotate(self._angle, alignment=ft.Alignment.CENTER)
-                safe_update(self._rotator)
-
-    def _advance_rotation(self, gen: int | None = None, *, start_angle: float | None = None) -> None:
-        active_gen = self._spin_gen if gen is None else gen
-        if not self._should_spin or active_gen != self._spin_gen:
-            self._spinning = False
-            return
-        if not is_mounted(self):
-            self._spinning = False
-            self._schedule_retry(active_gen)
-            return
-        base = self._angle if start_angle is None else start_angle
-        self._spin_start_angle = base
-        self._spin_started_at = time.monotonic()
-        self._angle = base + math.tau * MOTION_DISC_SPIN_TURNS
-        self._rotator.animate_rotation = ft.Animation(
-            MOTION_DISC_SPAN_MS, ft.AnimationCurve.LINEAR
-        )
-        self._rotator.rotate = ft.Rotate(self._angle, alignment=ft.Alignment.CENTER)
-        if not safe_update(self._rotator):
-            self._angle = base
-            self._spinning = False
-            self._schedule_retry(active_gen)
-
-    def _on_spin_end(self, _e=None) -> None:
-        if not self._should_spin or not self._spinning:
-            self._spinning = False
-            return
-        # Ignora callbacks tardíos o de una animación recién cancelada.
-        elapsed_ms = (time.monotonic() - self._spin_started_at) * 1000.0
-        if self._spin_started_at > 0.0 and elapsed_ms < (MOTION_DISC_SPAN_MS * 0.5):
-            return
-        self._advance_rotation(self._spin_gen)
+        self._driver.set(active)
 
 
 def build_player_bar_layout(bar, *, default_track_width: float = 240.0) -> None:

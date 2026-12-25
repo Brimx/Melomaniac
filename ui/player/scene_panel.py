@@ -101,6 +101,7 @@ def _toggle_right_panel(scene) -> None:
 def _on_scene_resize(scene, e: ft.LayoutSizeChangeEvent) -> None:
     """Reacomoda las columnas cuando cambia el ancho de la escena."""
     width = float(getattr(e, "width", 0) or 0)
+    scene._layout_ambient(width, float(getattr(e, "height", 0) or 0))
     if width <= 0 or abs(width - scene._scene_w) < 4:
         return
     scene._scene_w = width

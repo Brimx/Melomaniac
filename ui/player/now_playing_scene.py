@@ -3,13 +3,12 @@ ui/player/now_playing_scene.py — Escena ampliada «Reproduciendo»
 ═══════════════════════════════════════════════════════════════════════
 Vista a pantalla completa sobre ``page.overlay`` abierta al pulsar la
 miniatura de ``PlayerBar``:
-- Ambiente OLED Tier B: Pillow extrae hasta 4 dominantes fuera del bucle,
-  elige los 2 de mayor separación tonal, aplica el tope OLED (Y ≤ 0.0136)
-  una sola vez y realiza cross-fade por opacidad GPU entre dos ``Stack``
-  estáticos con ``RadialGradient``. Se pausa al cerrar la escena, perder el
-  foco de ventana o con ``reduce_motion`` activo.
+- Ambiente OLED: Pillow extrae hasta 4 dominantes fuera del bucle, elige los 2
+  de mayor separación tonal y aplica el tope OLED una sola vez. Tres manchas
+  pre-renderizadas (2 colores y su mezcla) derivan muy despacio con animación
+  implícita; quietas al cerrar, pausar, perder el foco o con ``reduce_motion``.
 - Disco de vinilo dividido en capa estática de surcos + capa giratoria
-  vectorial (``VinylDisc`` compartido con ``PlayerBar``) encadenada en ``on_animation_end``.
+  vectorial (``VinylDisc`` compartido con ``PlayerBar``) movida por ``MotionDriver``.
 - Columna derecha compartiendo ``Cola`` (``build_queue_row``) y ``Letra``
   (``LyricsPane``).
 """
@@ -67,7 +66,7 @@ from ui.theme.tokens import (
     CHIP_BG,
     FS_META,
     FS_SM,
-    MOTION_AMBIENT_MS,
+    AMBIENT_ASCII_ALPHA,
     MOTION_ENTER_MS,
     MOTION_EXIT_MS,
     MOTION_HOVER_MS,
@@ -129,8 +128,6 @@ class NowPlayingScene(ft.Container):
         self._amb_gen = 0
         self._right_gen = 0
         self._tab_gen = 0
-        self._amb_phase = False
-        self._amb_cycling = False
         self._last_cover_url: str | None = None
         self._amb_active_pair: tuple[str, str] | None = None
         self._amb_cache: dict[str, tuple[str, str] | None] = {}
@@ -161,6 +158,11 @@ class NowPlayingScene(ft.Container):
             or getattr(getattr(page, "window", None), "width", 0)
             or 0
         )
+        scene_h = float(
+            getattr(page, "height", 0)
+            or getattr(getattr(page, "window", None), "height", 0)
+            or 0
+        )
         self._scrubbing = False
         self._scrub_ms = 0
         self._last_rendered_pos_txt = ""
@@ -173,26 +175,7 @@ class NowPlayingScene(ft.Container):
         _, init_tab = _load_queue_prefs()
         self._active_tab = init_tab if init_tab in _VALID_TABS else _TAB_LETRA
 
-        # ── Ambiente OLED estático (0 saveLayer, 0 CPU/frame en Flutter) ──
-        self._amb_a1 = ft.Container(expand=True)
-        self._amb_a2 = ft.Container(expand=True)
-        self._amb_b1 = ft.Container(expand=True)
-        self._amb_b2 = ft.Container(expand=True)
-        self._amb_a = ft.Stack(
-            expand=True,
-            opacity=1.0,
-            animate_opacity=None,
-            controls=[self._amb_a1, self._amb_a2],
-        )
-        self._amb_b = ft.Stack(
-            expand=True,
-            visible=False,
-            opacity=0.0,
-            animate_opacity=None,
-            controls=[self._amb_b1, self._amb_b2],
-        )
-        self._amb_blur_angle = 0.0
-        self._amb_blur_spinning = False
+        # ── Ambiente OLED (0 saveLayer, 0 CPU/frame en Python) ─────────
         self._amb_blur_img = ft.Image(
             src=b"",
             fit=ft.BoxFit.COVER,
@@ -201,16 +184,8 @@ class NowPlayingScene(ft.Container):
             visible=False,
             expand=True,
         )
-        self._amb_blur_rotator = ft.Container(
-            content=self._amb_blur_img,
-            expand=True,
-            scale=ft.Scale(1.45),
-            rotate=ft.Rotate(0.0, alignment=ft.Alignment.CENTER),
-            animate_rotation=ft.Animation(MOTION_AMBIENT_MS * 2, ft.AnimationCurve.LINEAR),
-            on_animation_end=self._on_ambient_blur_end,
-        )
         self._amb_blur_clip = ft.Container(
-            content=self._amb_blur_rotator,
+            content=self._amb_blur_img,
             expand=True,
             clip_behavior=ft.ClipBehavior.HARD_EDGE,
             visible=False,
@@ -219,8 +194,11 @@ class NowPlayingScene(ft.Container):
             expand=True,
             visible=False,
             fit=ft.StackFit.EXPAND,
-            controls=[self._amb_blur_clip, self._amb_a, self._amb_b],
+            controls=[self._amb_blur_clip],
         )
+        self._amb_blobs, self._amb_drivers = scene_ambient._build_ambient_blobs()
+        self._amb_size = (0.0, 0.0)
+        scene_ambient._layout_ambient(self, self._scene_w or 1280.0, scene_h or 800.0)
 
         # ── Columna izquierda: funda + disco + controles ───────────────
         self._disc = _VinylDisc(_DISC_SIZE)
@@ -972,7 +950,7 @@ class NowPlayingScene(ft.Container):
         self._ascii_txt = app_text(
             "",
             size=FS_META,
-            color=_ASCII_OLED_COLOR,
+            color=ft.Colors.with_opacity(AMBIENT_ASCII_ALPHA, _ASCII_OLED_COLOR),
             font_family=mono_family("regular"),
             no_wrap=True,
             selectable=False,
@@ -1023,6 +1001,7 @@ class NowPlayingScene(ft.Container):
                 controls=[
                     self._amb_host,
                     self._ascii_layer,
+                    self._amb_blobs,
                     self._safe_area,
                 ],
             ),
@@ -1061,7 +1040,6 @@ class NowPlayingScene(ft.Container):
 
     # ── Ambiente OLED Tier B y estado de movimiento ────────────────────
 
-    _should_animate_ambient = scene_ambient._should_animate_ambient
     _should_spin_disc = scene_lifecycle._should_spin_disc
     _ensure_disc_state = scene_lifecycle._ensure_disc_state
     _sync_motion_state = scene_lifecycle._sync_motion_state
@@ -1122,10 +1100,8 @@ class NowPlayingScene(ft.Container):
     _resume_disc_after_remount = scene_panel._resume_disc_after_remount
     _hide_right_panel = scene_panel._hide_right_panel
     _apply_ambient_pair = scene_ambient._apply_ambient_pair
-    _sync_ambient_blur_motion = scene_ambient._sync_ambient_blur_motion
-    _on_ambient_blur_end = scene_ambient._on_ambient_blur_end
-    _trigger_ambient_step = scene_ambient._trigger_ambient_step
-    _on_ambient_cycle_end = scene_ambient._on_ambient_cycle_end
+    _sync_ambient_motion = scene_ambient._sync_ambient_motion
+    _layout_ambient = scene_ambient._layout_ambient
     _apply_ascii_art = scene_ambient._apply_ascii_art
     _refresh_ambient_for_cover = scene_ambient._refresh_ambient_for_cover
 

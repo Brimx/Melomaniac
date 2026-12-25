@@ -892,6 +892,10 @@ class PlaylistManagerUI:
                 refresh_rail_prof(update=True)
             except Exception:
                 pass
+        # «Reducir movimiento» frena o reanuda los discos sin esperar al ticker.
+        pb = getattr(self, "player_bar", None)
+        if pb is not None and hasattr(pb, "_sync_bar_motion"):
+            pb._sync_bar_motion()
         ms = getattr(self, "_mobile_shell", None)
         if ms is not None and hasattr(ms, "refresh_profile_avatar"):
             try:

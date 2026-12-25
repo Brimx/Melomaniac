@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import colorsys
 import io
+import random
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
@@ -231,8 +232,11 @@ def extract_blurred_backdrop(
             small = img.convert("RGB").resize((size, size), Image.Resampling.BILINEAR)
             blurred = small.filter(ImageFilter.GaussianBlur(radius=radius))
             toned = ImageEnhance.Brightness(blurred).enhance(darken)
+            # Ruido ±1 con semilla fija contra bandas; PNG porque JPEG lo borraría.
+            rnd = random.Random(0)
+            noisy = bytes(max(0, min(255, v + rnd.randint(-1, 1))) for v in toned.tobytes())
             buf = io.BytesIO()
-            toned.save(buf, format="JPEG", quality=78)
+            Image.frombytes("RGB", toned.size, noisy).save(buf, format="PNG")
             return buf.getvalue()
     except Exception:
         return None

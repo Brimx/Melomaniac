@@ -121,7 +121,13 @@ MOTION_DISC_SPIN_MS = 4800  # una vuelta de vinilo pausada y fluida (rotación G
 MOTION_DISC_SPIN_TURNS = 60  # vueltas por animación: el giro no depende del round-trip Flutter->Python entre vueltas
 MOTION_DISC_SPAN_MS = MOTION_DISC_SPIN_MS * MOTION_DISC_SPIN_TURNS  # duración de una animación de giro
 MOTION_DISC_STOP_MS = 1     # pausa inmediata de vinilo sin desmontar AnimatedRotation en Flutter
-MOTION_AMBIENT_MS  = 24000  # deriva ambiental en escena Reproduciendo
+MOTION_KICK_MS     = 240    # empujón que confirma que el cliente anima (MotionDriver)
+MOTION_KICK_MARGIN_MS = 400  # espera extra del acuse antes de reintentar
+MOTION_KICK_RETRY_MAX_MS = 1500  # tope entre reintentos sin acuse
+MOTION_AMBIENT_DRIFT_MS = (14000, 19000, 23000)  # tramo de cada mancha ambiental
+MOTION_AMBIENT_FADE_MS = 1200  # fundido de color de las manchas al cambiar de canción
+AMBIENT_BLOB_PX    = 112    # lado del PNG de cada mancha antes de ampliarlo
+AMBIENT_ASCII_ALPHA = 0.35  # arte ASCII: textura apenas perceptible bajo las manchas
 
 # Medidas del rail de navegación e Inicio
 RAIL_W_COLLAPSED = 68

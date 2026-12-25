@@ -637,28 +637,24 @@ class TestAmbientExtractionAndNowPlayingScene(unittest.TestCase):
                 bar._audio_state = AudioState.PLAYING
                 scene._apply_ambient_pair(("#FF100404", "#FF040814"))
                 self.assertTrue(scene._should_spin_disc())
-                self.assertFalse(scene._should_animate_ambient())
-                self.assertAlmostEqual(scene._amb_a.opacity, 1.0)
-                self.assertIsNone(scene._amb_a.animate_opacity)
-                self.assertFalse(scene._amb_b.visible)
+                self.assertTrue(scene._amb_blobs.visible)
+                self.assertTrue(all(d.wanted for d in scene._amb_drivers))
 
                 # Ventana sin foco pausa disco
                 scene._on_window_event(SimpleNamespace(type="blur"))
                 self.assertFalse(scene._should_spin_disc())
-                self.assertFalse(scene._should_animate_ambient())
+                self.assertFalse(any(d.wanted for d in scene._amb_drivers))
 
                 scene._on_window_event(SimpleNamespace(type="focus"))
                 self.assertTrue(scene._should_spin_disc())
-                self.assertFalse(scene._should_animate_ambient())
+                self.assertTrue(all(d.wanted for d in scene._amb_drivers))
 
-                # reduce_motion frena el disco y mantiene ambiente estático sin saveLayer
+                # reduce_motion frena disco y manchas, que siguen visibles
                 settings_store.save_settings({"reduce_motion": True})
                 scene._sync_motion_state()
                 self.assertFalse(scene._should_spin_disc())
-                self.assertFalse(scene._should_animate_ambient())
-                self.assertAlmostEqual(scene._amb_a.opacity, 1.0)
-                self.assertFalse(scene._amb_b.visible)
-                self.assertIsNone(scene._amb_a.animate_opacity)
+                self.assertFalse(any(d.wanted for d in scene._amb_drivers))
+                self.assertTrue(scene._amb_blobs.visible)
 
                 # scene_show_disc=False oculta el disco; scene_ambient_bg=False apaga ambiente
                 settings_store.save_settings({
@@ -669,6 +665,7 @@ class TestAmbientExtractionAndNowPlayingScene(unittest.TestCase):
                 scene._sync_motion_state()
                 self.assertFalse(scene._disc_holder.visible)
                 self.assertFalse(scene._amb_host.visible)
+                self.assertFalse(scene._amb_blobs.visible)
 
                 # Escape cierra la escena
                 scene._on_keyboard_event(SimpleNamespace(key="Escape"))
@@ -867,6 +864,165 @@ class TestAmbientExtractionAndNowPlayingScene(unittest.TestCase):
 
                 bar.release()
                 self.assertFalse(bar._disc_peek._should_spin)
+
+
+class TestSceneMotionAndCovering(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        for patcher in (
+            mock.patch.object(settings_store, "SETTINGS_JSON", Path(tmp.name) / "s.json"),
+            mock.patch.object(settings_store, "ensure_config_dir", lambda: None),
+            mock.patch("ui.mobile.is_android", return_value=False),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.page = _FakePage()
+        self.page._ui_scale_host = ft.Container()
+        self.bar = PlayerBar(self.page)
+        self.bar.queue.set_tracks([_make_playable(3)], start_index=0)
+        self.addCleanup(self.bar.release)
+
+    def _play(self) -> None:
+        from flet_audio import AudioState
+
+        self.bar._audio_state = AudioState.PLAYING
+
+    async def _open(self) -> NowPlayingScene:
+        self.bar.open_now_playing_scene()
+        return self.bar._now_playing_scene
+
+    async def test_opening_while_playing_with_late_ack_ends_spinning(self) -> None:
+        self._play()
+        with (
+            mock.patch("ui.player.motion_driver.is_mounted", return_value=True),
+            mock.patch("ui.player.motion_driver.safe_update", return_value=True),
+            mock.patch("ui.player.motion_driver.control_page", return_value=self.page),
+        ):
+            scene = await self._open()
+            await asyncio.sleep(1.0)  # el cliente monta tarde: sin acuse
+            driver = scene._disc._driver
+            self.assertEqual(driver.phase, "kick")
+            await asyncio.sleep(0.15)
+            for _ in range(20):
+                if driver._elapsed_ms() >= 130:
+                    break
+                await asyncio.sleep(0.05)
+            scene._disc._rotator.on_animation_end(SimpleNamespace(data="rotation"))
+            self.assertEqual(driver.phase, "span")
+            self.assertFalse(self.bar._disc_peek._should_spin)
+            scene.close()
+            self.assertFalse(driver.wanted)
+            self.assertTrue(self.bar._disc_peek._should_spin)
+            self.assertFalse(any(d.wanted for d in scene._amb_drivers))
+            self.bar._disc_peek.set_spinning(False)
+
+    async def test_progress_tick_does_not_spin_bar_disc_under_scene(self) -> None:
+        self._play()
+        scene = await self._open()
+        self.bar._update_progress_visual(1000)
+        self.assertFalse(self.bar._disc_peek._should_spin)
+        scene.close()
+
+    async def test_mobile_mini_disc_follows_the_bar_disc_conditions(self) -> None:
+        from ui.mobile.mini_player import MobileMiniPlayer
+
+        self._play()
+        mini = MobileMiniPlayer(self.page, self.bar)
+        disc = mini._disc
+        self.assertTrue(disc._should_spin)
+
+        scene = await self._open()
+        self.assertFalse(disc._should_spin)
+        self.bar._update_progress_visual(1000)
+        self.assertFalse(disc._should_spin)
+        scene.close()
+        self.assertTrue(disc._should_spin)
+
+        self.bar.set_window_focused(False)
+        self.assertFalse(disc._should_spin)
+        self.bar.set_window_focused(True)
+        self.assertTrue(disc._should_spin)
+
+        self.bar.set_ui_suspended(True)
+        self.assertFalse(disc._should_spin)
+        self.bar.set_ui_suspended(False)
+        self.assertTrue(disc._should_spin)
+
+        for reduce in (True, False):
+            settings_store.save_settings({"reduce_motion": reduce})
+            self.bar._sync_bar_motion()
+            self.assertEqual(disc._should_spin, not reduce)
+            self.assertEqual(self.bar._disc_peek._should_spin, not reduce)
+        settings_store.save_settings({"reduce_motion": True})
+        mini.sync_from_player()
+        self.assertFalse(disc._should_spin)
+
+        mini.dispose()
+        self.assertNotIn(mini._on_disc_motion, self.bar._disc_listeners)
+
+    async def test_background_host_stops_painting_and_is_always_restored(self) -> None:
+        host = self.page._ui_scale_host
+        scene = await self._open()
+        self.assertEqual(host.opacity, 1.0)
+        await asyncio.sleep(0.5)
+        self.assertEqual(host.opacity, 0.0)
+        self.assertTrue(host.visible)
+        self.assertIsNone(host.animate_opacity)
+        scene.close()
+        self.assertEqual(host.opacity, 1.0)
+        # Reapertura y cierre rápidos: la tarea vieja no oculta la app.
+        scene.open()
+        scene.close()
+        await asyncio.sleep(0.5)
+        self.assertEqual(host.opacity, 1.0)
+        scene.open()
+        await asyncio.sleep(0.5)
+        scene.dispose()
+        self.assertEqual(host.opacity, 1.0)
+
+    async def test_ambient_layout_and_conditions(self) -> None:
+        from ui.player.scene_ambient import _BLOBS
+
+        self._play()
+        scene = await self._open()
+        scene._apply_ambient_pair(("#FF100404", "#FF040814"))
+        self.assertTrue(scene._amb_blobs.visible)  # sin fondo difuminado
+        self.assertFalse(scene._amb_host.visible)
+        self.assertTrue(all(d.wanted for d in scene._amb_drivers))
+        for width, height in ((1584, 891), (844, 390), (390, 844)):
+            scene._layout_ambient(width, height)
+            for driver, (ax, ay, radius, *_rest) in zip(scene._amb_drivers, _BLOBS):
+                blob = driver.control
+                self.assertAlmostEqual(blob.width, 2 * radius * min(width, height))
+                self.assertAlmostEqual(blob.left + blob.width / 2, (ax + 1) / 2 * width)
+                self.assertAlmostEqual(blob.top + blob.height / 2, (ay + 1) / 2 * height)
+                self.assertEqual(blob.content.content.width, blob.width)
+                self.assertIsNone(blob.rotate)
+        self.bar._audio_state = None
+        scene._sync_motion_state()
+        self.assertFalse(any(d.wanted for d in scene._amb_drivers))
+        scene.close()
+
+    def test_blob_png_fades_to_zero_and_waypoints_are_subtle(self) -> None:
+        import io
+        import math
+
+        from ui.player.scene_ambient import _BLOBS, _blob_colors, _blob_png
+
+        png = _blob_png("#FF402010", 1.0, 0)
+        with Image.open(io.BytesIO(png)) as img:
+            alpha = img.getchannel("A")
+            side = img.width
+            self.assertEqual({alpha.getpixel((i, 0)) for i in range(side)}, {0})
+            self.assertEqual({alpha.getpixel((0, i)) for i in range(side)}, {0})
+            self.assertGreater(alpha.getpixel((side // 2, side // 2)), 240)
+        self.assertEqual(_blob_colors(("#FF100000", "#FF000010"))[2], "#FF080008")
+        for *_geometry, points in _BLOBS:
+            for i, (x, y, scale) in enumerate(points):
+                nx, ny, _ = points[(i + 1) % len(points)]
+                self.assertTrue(0.06 <= math.hypot(nx - x, ny - y) <= 0.12)
+                self.assertTrue(0.95 <= scale <= 1.1)
 
 
 class TestSpectrumRepeatAndQueueEnhancements(unittest.TestCase):

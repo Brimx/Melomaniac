@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import io
+import math
+import random
+from functools import lru_cache
 
 import flet as ft
 
@@ -14,16 +18,111 @@ from ui.player.cover_art import (
     extract_blurred_backdrop,
     resolve_local_cover as _resolve_local_cover,
 )
-from ui.theme.tokens import MOTION_AMBIENT_MS, MOTION_PANEL_MS
+from ui.player.motion_driver import DriftMotion, MotionDriver
+from ui.theme.tokens import (
+    AMBIENT_BLOB_PX,
+    MOTION_AMBIENT_DRIFT_MS,
+    MOTION_AMBIENT_FADE_MS,
+)
 
 _SCENE_CACHE_MAX = 64
 
+# (alineación x, alineación y, radio sobre el lado corto, alfa central, destinos)
+# Los destinos son (dx, dy, escala) con dx/dy como fracción de la vista.
+_BLOBS = (
+    (-0.6, 0.7, 0.95, 1.0, ((0.0, 0.0, 1.0), (0.08, -0.06, 1.08), (0.02, -0.11, 0.96), (-0.05, -0.04, 1.04))),
+    (0.7, -0.75, 0.85, 1.0, ((0.0, 0.0, 1.04), (-0.09, 0.05, 0.95), (-0.03, 0.11, 1.1), (0.04, 0.05, 1.0))),
+    (0.55, 0.55, 0.7, 0.7, ((0.0, 0.0, 0.96), (-0.07, -0.08, 1.1), (-0.11, 0.01, 1.0), (-0.04, 0.07, 1.06))),
+)
 
-def _should_animate_ambient(scene) -> bool:
-    # El cross-fade continuo de AnimatedOpacity full-screen dispara saveLayer()
-    # a 120 Hz y dispara la VRAM en Windows (flutter#198550); el gradiente
-    # radial OLED se mantiene estático a opacity=1.0 (0 saveLayer).
-    return False
+
+@lru_cache(maxsize=48)
+def _blob_png(color: str, alpha: float, seed: int) -> bytes | None:
+    """Mancha con caída gaussiana hasta alfa 0 y ruido leve (evita bandas)."""
+    try:
+        from PIL import Image
+    except ImportError:
+        return None
+    rgb = bytes.fromhex(color[-6:])
+    side = AMBIENT_BLOB_PX
+    half = (side - 1) / 2.0
+    tail = math.exp(-3.0)
+    rnd = random.Random(seed)
+    data = bytearray()
+    for y in range(side):
+        for x in range(side):
+            d2 = ((x - half) ** 2 + (y - half) ** 2) / (half * half)
+            a = max(0.0, math.exp(-3.0 * d2) - tail) / (1.0 - tail) * alpha * 255.0
+            data.extend(max(0, min(255, c + rnd.randint(-2, 2))) for c in rgb)
+            data.append(max(0, min(255, round(a) + rnd.randint(-1, 1))) if a >= 1.0 else 0)
+    buf = io.BytesIO()
+    Image.frombytes("RGBA", (side, side), bytes(data)).save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _blob_colors(pair: tuple[str, str]) -> tuple[str, str, str]:
+    """Los 2 colores de la portada y un tercer tono mezcla de ambos."""
+    a, b = (bytes.fromhex(c[-6:]) for c in pair)
+    mix = "".join(f"{(x + y) // 2:02x}" for x, y in zip(a, b))
+    return pair[0], pair[1], f"#FF{mix}"
+
+
+def _blob_pngs(pair: tuple[str, str]) -> list[bytes | None]:
+    return [
+        _blob_png(color, spec[3], seed)
+        for seed, (color, spec) in enumerate(zip(_blob_colors(pair), _BLOBS))
+    ]
+
+
+def _build_ambient_blobs() -> tuple[ft.Stack, list[MotionDriver]]:
+    """Grupo de manchas (un quad cada una) y el driver de deriva de cada una."""
+    drivers: list[MotionDriver] = []
+    for spec, period in zip(_BLOBS, MOTION_AMBIENT_DRIFT_MS):
+        blob = ft.Container(
+            content=ft.AnimatedSwitcher(
+                content=ft.Container(),
+                duration=MOTION_AMBIENT_FADE_MS,
+                reverse_duration=MOTION_AMBIENT_FADE_MS,
+            ),
+        )
+        drivers.append(MotionDriver(blob, DriftMotion(blob, waypoints=spec[4], period_ms=period)))
+    stack = ft.Stack(expand=True, visible=False, controls=[d.control for d in drivers])
+    return stack, drivers
+
+
+def _layout_ambient(scene, width: float, height: float) -> None:
+    """Coloca y dimensiona las manchas según la vista."""
+    if width <= 0 or height <= 0 or (width, height) == scene._amb_size:
+        return
+    scene._amb_size = (width, height)
+    for driver, (ax, ay, radius, _alpha, _points) in zip(scene._amb_drivers, _BLOBS):
+        side = 2.0 * radius * min(width, height)
+        blob = driver.control
+        blob.left = (ax + 1.0) / 2.0 * width - side / 2.0
+        blob.top = (ay + 1.0) / 2.0 * height - side / 2.0
+        blob.width = blob.height = side
+        driver.motion.unit = (width / side, height / side)
+        image = blob.content.content
+        if isinstance(image, ft.Image):
+            image.width = image.height = side
+    safe_update(scene._amb_blobs)
+
+
+def _set_blob_colors(scene, pair: tuple[str, str]) -> None:
+    fade_ms = 0 if scene._reduce_motion_setting else MOTION_AMBIENT_FADE_MS
+    for driver, png, color in zip(scene._amb_drivers, _blob_pngs(pair), _blob_colors(pair)):
+        switcher = driver.control.content
+        switcher.duration = switcher.reverse_duration = fade_ms
+        if png is None or getattr(switcher.content, "key", None) == color:
+            continue
+        switcher.content = ft.Image(
+            key=color,
+            src=png,
+            width=driver.control.width,
+            height=driver.control.height,
+            fit=ft.BoxFit.FILL,
+            gapless_playback=True,
+        )
 
 
 def _apply_ambient_pair(
@@ -41,113 +140,20 @@ def _apply_ambient_pair(
     else:
         scene._amb_blur_img.visible = False
         scene._amb_blur_clip.visible = False
-    if pair is None and not has_blur:
-        scene._amb_host.visible = False
-        scene._amb_cycling = False
-        scene._safe_update()
-        return
     if pair is not None:
-        c1, c2 = pair
-        scene._amb_a1.gradient = ft.RadialGradient(
-            center=ft.Alignment(-0.6, 0.7),
-            radius=0.95,
-            colors=[c1, ft.Colors.TRANSPARENT],
-            stops=[0.0, 1.0],
-        )
-        scene._amb_a2.gradient = ft.RadialGradient(
-            center=ft.Alignment(0.7, -0.75),
-            radius=0.85,
-            colors=[c2, ft.Colors.TRANSPARENT],
-            stops=[0.0, 1.0],
-        )
-        scene._amb_b1.gradient = ft.RadialGradient(
-            center=ft.Alignment(0.65, 0.65),
-            radius=0.95,
-            colors=[c2, ft.Colors.TRANSPARENT],
-            stops=[0.0, 1.0],
-        )
-        scene._amb_b2.gradient = ft.RadialGradient(
-            center=ft.Alignment(-0.65, -0.7),
-            radius=0.85,
-            colors=[c1, ft.Colors.TRANSPARENT],
-            stops=[0.0, 1.0],
-        )
-        scene._amb_a.visible = True
-    else:
-        scene._amb_a.visible = False
-    scene._amb_host.visible = True
-    scene._amb_a.animate_opacity = None
-    scene._amb_b.animate_opacity = None
-    scene._amb_a.opacity = 1.0
-    scene._amb_b.opacity = 0.0
-    scene._amb_b.visible = False
-    scene._amb_phase = False
-    scene._amb_cycling = False
-    if pair is not None and getattr(scene, "_scene_cava", None) is not None:
-        try:
-            scene._scene_cava.set_palette(pair)
-        except Exception:
-            pass
-    safe_update(scene._amb_host)
+        _set_blob_colors(scene, pair)
+        if getattr(scene, "_scene_cava", None) is not None:
+            try:
+                scene._scene_cava.set_palette(pair)
+            except Exception:
+                pass
     scene._sync_motion_state()
 
 
-def _sync_ambient_blur_motion(scene, active: bool) -> None:
-    """Rotación GPU lenta del fondo pre-difuminado (0 saveLayer, ~3 KB RAM)."""
-    import math
-
-    want = bool(active)
-    if want and not scene._amb_blur_spinning:
-        scene._amb_blur_spinning = True
-        scene._amb_blur_angle += math.tau
-        scene._amb_blur_rotator.animate_rotation = ft.Animation(
-            MOTION_AMBIENT_MS * 2, ft.AnimationCurve.LINEAR
-        )
-        scene._amb_blur_rotator.rotate = ft.Rotate(
-            scene._amb_blur_angle, alignment=ft.Alignment.CENTER
-        )
-        safe_update(scene._amb_blur_rotator)
-    elif not want and scene._amb_blur_spinning:
-        scene._amb_blur_spinning = False
-        scene._amb_blur_rotator.animate_rotation = ft.Animation(
-            MOTION_PANEL_MS, ft.AnimationCurve.EASE_OUT
-        )
-        safe_update(scene._amb_blur_rotator)
-
-
-def _on_ambient_blur_end(scene, _e=None) -> None:
-    import math
-
-    if not scene._amb_blur_spinning or not scene._is_open or scene._reduce_motion_setting:
-        scene._amb_blur_spinning = False
-        return
-    if not bool(getattr(scene.player_bar, "is_playing", False)):
-        scene._amb_blur_spinning = False
-        return
-    scene._amb_blur_angle += math.tau
-    scene._amb_blur_rotator.rotate = ft.Rotate(
-        scene._amb_blur_angle, alignment=ft.Alignment.CENTER
-    )
-    safe_update(scene._amb_blur_rotator)
-
-
-def _trigger_ambient_step(scene) -> None:
-    if not scene._should_animate_ambient():
-        scene._amb_cycling = False
-        return
-    scene._amb_cycling = True
-    scene._amb_phase = not scene._amb_phase
-    scene._amb_a.opacity = 0.0 if scene._amb_phase else 1.0
-    scene._amb_b.opacity = 1.0 if scene._amb_phase else 0.0
-    safe_update(scene._amb_a)
-    safe_update(scene._amb_b)
-
-
-def _on_ambient_cycle_end(scene, _e=None) -> None:
-    if scene._should_animate_ambient():
-        scene._trigger_ambient_step()
-    else:
-        scene._amb_cycling = False
+def _sync_ambient_motion(scene, active: bool) -> None:
+    """Deriva lenta de las manchas; quietas en su sitio cuando no procede."""
+    for driver in scene._amb_drivers:
+        driver.set(active)
 
 
 def _apply_ascii_art(scene, ascii_art: str | None) -> None:
@@ -181,8 +187,11 @@ def _refresh_ambient_for_cover(scene, img_url: str) -> None:
             path = _resolve_local_cover(img_url)
             if path is None:
                 return None, None, None
+            pair = extract_ambient_pair(path)
+            if pair is not None:
+                _blob_pngs(pair)  # precalienta la caché fuera del bucle de UI
             return (
-                extract_ambient_pair(path),
+                pair,
                 extract_ascii_art(path),
                 extract_blurred_backdrop(path) if settings_store.get_scene_blur_bg() else None,
             )
