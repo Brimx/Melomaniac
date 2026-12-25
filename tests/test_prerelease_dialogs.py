@@ -191,10 +191,10 @@ class TestNowPlayingSceneM3(unittest.IsolatedAsyncioTestCase):
 
         with (
             patch("ui.player.now_playing_scene.local_cover_data_uri", return_value="data:image/png;base64,HIGH") as hi_mock,
-            patch("ui.player.now_playing_scene._resolve_local_cover", return_value=b"bw"),
-            patch("ui.player.now_playing_scene.extract_ambient_pair", return_value=None),
-            patch("ui.player.now_playing_scene.extract_ascii_art", return_value=None),
-            patch("ui.player.now_playing_scene.extract_blurred_backdrop", return_value=None),
+            patch("ui.player.scene_ambient._resolve_local_cover", return_value=b"bw"),
+            patch("ui.player.scene_ambient.extract_ambient_pair", return_value=None),
+            patch("ui.player.scene_ambient.extract_ascii_art", return_value=None),
+            patch("ui.player.scene_ambient.extract_blurred_backdrop", return_value=None),
             patch.object(scene, "_set_cover_art", wraps=scene._set_cover_art) as set_cov,
         ):
             scene.refresh()

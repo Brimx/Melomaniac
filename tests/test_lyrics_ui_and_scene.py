@@ -678,6 +678,7 @@ class TestAmbientExtractionAndNowPlayingScene(unittest.TestCase):
 
     def test_scene_layout_matrix_across_widths_panel_and_tab(self) -> None:
         from ui.player import now_playing_scene as nps
+        from ui.player.player_queue import QUEUE_RENDER_WINDOW
         from ui.player.now_playing_scene import _LEFT_COL_W, _RIGHT_COL_W
         from ui.player.player_queue import _TAB_COLA, _TAB_LETRA
 
@@ -775,10 +776,10 @@ class TestAmbientExtractionAndNowPlayingScene(unittest.TestCase):
                 self.assertEqual(scene._right_col.width, _RIGHT_COL_W)
 
                 # Cola larga: mantiene ventana acotada sin botón «Mostrar más»
-                long_tracks = [_make_playable(i) for i in range(nps.QUEUE_RENDER_WINDOW + 15)]
+                long_tracks = [_make_playable(i) for i in range(QUEUE_RENDER_WINDOW + 15)]
                 bar.queue.set_tracks(long_tracks, start_index=0)
                 scene.toggle_panel(_TAB_COLA) if scene.active_tab != _TAB_COLA else scene.refresh()
-                self.assertEqual(len(scene._queue_list.controls), nps.QUEUE_RENDER_WINDOW)
+                self.assertEqual(len(scene._queue_list.controls), QUEUE_RENDER_WINDOW)
 
                 # El observador ignora anchos nulos o cambios menores a 4 px
                 stable = scene._scene_w

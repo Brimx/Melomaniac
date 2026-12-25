@@ -244,7 +244,7 @@ class I18nSettingsAndConfigTests(unittest.TestCase):
         view.select_section("apariencia", update=False)
         self.assertIsNotNone(view._language_seg)
 
-        with patch("ui.views.config_view.notify") as mock_notify:
+        with patch("ui.views.config_preferences.notify") as mock_notify:
             view._on_language_change(SimpleNamespace(control=SimpleNamespace(value="en", selected=["en"])))
             self.assertEqual(settings_store.get_language(), "en")
             self.assertEqual(i18n.get_language(), "es")

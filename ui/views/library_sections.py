@@ -1,0 +1,869 @@
+"""ui/views/library_sections.py — Contenido de cada pestaña: Inicio, todas, catálogo y local."""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Any
+
+import flet as ft
+
+from core.config import LOCAL_LIBRARY_LABEL
+from core.i18n import t, tn
+from core.library_models import LibraryLoadState
+from core.models import PlaylistMeta
+from services import settings_store
+from ui.components.widgets import app_text, apply_paper_relief, section_label, spawn_task
+from ui.theme.fonts import FONT_HEADLINE, FONT_HEADLINE_BOLD, mono_family
+from ui.theme.icons import PIcons, app_icon, app_icon_button
+from ui.theme.tokens import (
+    ACCENT,
+    ACCENT_HALO,
+    BG_SURFACE,
+    BORDER_CONTROL,
+    BORDER_LIGHT,
+    BORDER_MUTED,
+    FS_META,
+    PAPER_LIFT_SM,
+    RADIUS_SM,
+    ROW_DIVIDER_W,
+    SPACE_0,
+    SPACE_2,
+    SPACE_3,
+    TEXT_MUTED,
+    TEXT_PRIMARY,
+)
+from ui.views.library_catalog_view import (
+    ALBUMS_TAB_KEY,
+    ARTISTS_TAB_KEY,
+    CATALOG_TAB_KIND,
+    GENRES_TAB_KEY,
+    HOME_MENU_ITEMS_META,
+    HOME_MENU_SECTION_ORDER,
+    YEARS_TAB_KEY,
+    build_alphabet_scrubber,
+    build_catalog_header,
+    build_catalog_sectioned_rows,
+    compute_catalog_layout,
+    default_sort_for_kind,
+    hydrate_artist_photos,
+    make_catalog_summary_and_loader,
+)
+from ui.views.library_filters import ALL_PLAYLISTS_TAB_KEY, HOME_TAB_KEY, _short_label
+from ui.views.playlist_detail_view import PlaylistDetailView
+
+
+def _open_favorite_tracks(view) -> None:
+    """Abre vista de detalle dedicada exclusivamente a las canciones favoritas."""
+    from core.library_models import PlaylistSummary
+    from services import favorites_store
+
+    raw_favs = favorites_store.list_favorite_tracks()
+    summary = PlaylistSummary(
+        platform=LOCAL_LIBRARY_LABEL,
+        id="__favorites__",
+        name=t("library.home.favorite_songs"),
+        description=t("library.home.favorite_songs_desc"),
+        track_count=len(raw_favs),
+        cover_urls=[
+            str(e.get("img_url") or "")
+            for e in raw_favs[:4]
+            if str(e.get("img_url") or "").strip()
+        ],
+    )
+
+    def _favorite_tracks():
+        from services.favorite_import import entry_to_track
+
+        tracks = []
+        for entry in raw_favs:
+            track = entry_to_track(entry)
+            track.id = track.id or entry.get("key") or ""
+            if not track.duration and track.duration_ms:
+                mins, secs = divmod(track.duration_ms // 1000, 60)
+                track.duration = f"{mins}:{secs:02d}"
+            tracks.append(track)
+        return tracks
+
+    async def _load_favorites():
+        tracks = await asyncio.to_thread(_favorite_tracks)
+        return PlaylistMeta(name=summary.name, description=summary.description), tracks
+
+    view._detail = PlaylistDetailView(
+        view._page_ref,
+        summary,
+        view.service,
+        on_back=view._on_back_from_detail,
+        app_state=view.app_state,
+        library_state=view.library_state,
+        loader=_load_favorites,
+        on_open_downloads=view._on_open_downloads,
+        on_open_gestion=view._on_open_gestion,
+        player_bar=getattr(view, "player_bar", None),
+        is_imported_manifest=True,
+    )
+    view._show_playlist_detail()
+
+
+def _open_all_downloaded_tracks(view) -> None:
+    """Abre vista unificada con todas las canciones descargadas en disco (sin importar carpeta/playlist)."""
+    import os
+    from core.library_models import PlaylistSummary
+    from engine.download_paths import resolve_download_dir
+    from services.local_index import save_shared_index, scan_folder_async
+
+    summary = PlaylistSummary(
+        platform=LOCAL_LIBRARY_LABEL,
+        id="__downloads__",
+        name=t("library.home.downloads"),
+        description=t("library.home.downloads_desc"),
+        track_count=None,
+        cover_urls=[],
+    )
+
+    async def _load_all_downloads():
+        raw_candidates: list[str] = []
+        try:
+            dl_root = resolve_download_dir(create=False)
+            if dl_root and os.path.isdir(str(dl_root)):
+                raw_candidates.append(os.path.abspath(str(dl_root)))
+        except Exception:
+            pass
+        for lf in getattr(view.library_state, "local_folders", None) or ():
+            if lf and os.path.isdir(str(lf)):
+                raw_candidates.append(os.path.abspath(str(lf)))
+        if hasattr(view.library_state, "downloaded_playlist_summaries"):
+            for s in view._local_sections[1]:
+                folder = str(getattr(s, "id", "") or "").strip()
+                if folder and os.path.isdir(folder):
+                    raw_candidates.append(os.path.abspath(folder))
+        for done_entry in getattr(view.app_state, "download_done", None) or ():
+            if isinstance(done_entry, dict):
+                p = str(done_entry.get("path") or "").strip()
+                if p and os.path.isfile(p):
+                    parent = os.path.dirname(os.path.abspath(p))
+                    if os.path.isdir(parent):
+                        raw_candidates.append(parent)
+        # Ordenar de rutas más cortas a más largas para omitir subcarpetas ya cubiertas
+        roots: list[str] = []
+        for cand in sorted(set(raw_candidates), key=len):
+            if not any(cand == r or cand.startswith(r + os.sep) for r in roots):
+                roots.append(cand)
+        all_tracks = []
+        seen_paths: set[str] = set()
+        for root in roots:
+            try:
+                found = await scan_folder_async(root, limit=5000)
+            except Exception:
+                found = []
+            for tr in found:
+                sp = str(getattr(tr, "source_path", "") or "").strip()
+                key = os.path.normcase(os.path.abspath(sp)) if sp else f"{tr.artist}|{tr.name}"
+                if key in seen_paths:
+                    continue
+                seen_paths.add(key)
+                all_tracks.append(tr)
+        try:
+            await asyncio.to_thread(save_shared_index)
+        except Exception:
+            pass
+        return PlaylistMeta(name=summary.name, description=summary.description), all_tracks
+
+    view._detail = PlaylistDetailView(
+        view._page_ref,
+        summary,
+        view.service,
+        on_back=view._on_back_from_detail,
+        app_state=view.app_state,
+        library_state=view.library_state,
+        loader=_load_all_downloads,
+        on_open_downloads=view._on_open_downloads,
+        on_open_gestion=view._on_open_gestion,
+        player_bar=getattr(view, "player_bar", None),
+        is_imported_manifest=False,
+    )
+    view._show_playlist_detail()
+
+
+def _invalidate_local(view) -> None:
+    view._local_dirty = True
+    view._catalog_dirty = True
+    if view.visible and view._platform in CATALOG_TAB_KIND and view._detail is None:
+        view._request_catalog(force=True)
+        return
+    if view.visible and view._platform == LOCAL_LIBRARY_LABEL and view._detail is None:
+        # Conservar las tarjetas hasta que la lectura confirme cambios locales.
+        view._request_local_sections()
+        return
+    view._refresh()
+
+
+def _request_local_sections(view) -> None:
+    if not view._local_dirty or view._local_loading:
+        return
+    view._local_loading = True
+    view._local_dirty = False
+    previous = view._local_sections, view._local_registered_folders
+
+    def collect():
+        lib = view.library_state
+        if hasattr(lib, "local_folder_summaries"):
+            sections = (lib.local_folder_summaries(), lib.downloaded_playlist_summaries(),
+                        lib.imported_manifest_summaries())
+        else:
+            sections = (lib.local_summaries(), [], [])
+        registered = set(getattr(lib, "local_folders", ()) or ())
+        if (sections, registered) == previous:
+            return None
+        folders, downloads, manifests = sections
+        kinds = {item.id: "downloaded" for item in downloads}
+        kinds.update((item.id, "folder") for item in folders)
+        kinds.update((item.id, "manifest") for item in manifests)
+        return sections, registered, kinds
+
+    async def load():
+        try:
+            result = await asyncio.to_thread(collect)
+        except Exception:
+            view._local_dirty = True
+            return
+        finally:
+            view._local_loading = False
+        if view._local_dirty:
+            view._request_local_sections()
+        elif result is not None:
+            view._local_sections, view._local_registered_folders, view._local_kinds = result
+            view._refresh()
+
+    try:
+        view._page_ref.run_task(load)
+    except RuntimeError:
+        view._local_loading = False
+        view._local_dirty = True
+
+
+def _all_known_summaries_by_key(view) -> dict[tuple[str, str], object]:
+    by_key: dict[tuple[str, str], object] = {}
+    for p in view._visible_sources():
+        if p == LOCAL_LIBRARY_LABEL:
+            items = [s for section in view._local_sections for s in section]
+        else:
+            get_pl = getattr(view.library_state, "get_playlists", None)
+            if callable(get_pl):
+                items = list(get_pl(p) or [])
+            elif hasattr(view.library_state, "get_snapshot"):
+                snap = view.library_state.get_snapshot(p)
+                items = list(getattr(snap, "items", None) or [])
+            else:
+                items = []
+        for s in items:
+            by_key[(s.platform, s.id)] = s
+    return by_key
+
+
+def _refresh_home(view) -> None:
+    """Vista Inicio de Biblioteca: Fijados + Accesos rápidos + Recientes globales (Bloque E)."""
+    from core.library_models import PlaylistSummary
+    from services import favorites_store
+
+    view._rebuild_platform_selector()
+    view._lib_bar.visible = False
+    view._local_legend.visible = False
+    view._loading_bar.value = 0
+    view._loading_bar.visible = False
+    view._empty.visible = False
+    view._filter_empty.visible = False
+    view._grid.visible = True
+
+    all_by_key = view._all_known_summaries_by_key()
+    fav_keys = favorites_store.favorite_playlist_keys()
+    fav_tracks_count = favorites_store.favorite_track_count()
+    sources = view._visible_sources()
+    total_playlists = sum(view._platform_count(p) for p in sources if p != LOCAL_LIBRARY_LABEL)
+    local_count = view._platform_count(LOCAL_LIBRARY_LABEL)
+
+    sections: list[ft.Control] = []
+
+    # 1. Fijados (grilla 3 columnas, máx. 6)
+    pinned_raw = settings_store.get_pinned_library_items()
+    pinned_summaries: list[PlaylistSummary] = []
+    for entry in pinned_raw:
+        key = (entry["platform"], entry["id"])
+        found = all_by_key.get(key)
+        if found is not None:
+            pinned_summaries.append(found)
+        else:
+            pinned_summaries.append(
+                PlaylistSummary(
+                    platform=entry["platform"],
+                    id=entry["id"],
+                    name=entry["name"] or entry["id"],
+                    cover_urls=[entry["cover_url"]] if entry.get("cover_url") else [],
+                    track_count=None,
+                )
+            )
+    if pinned_summaries:
+        pinned_items = pinned_summaries[:6]
+    else:
+        pinned_items = []
+
+    # 2. Accesos rápidos (estilo filas limpias con separadores, sin mezclar canciones y playlists)
+    def _access_row(glyph: str, label: str, count: int | None, on_click, *, divider: bool = True) -> ft.Container:
+        row_ctrls: list[ft.Control] = [
+            app_icon(glyph, size=18, color=ACCENT),
+            app_text(label, size=14, color=TEXT_PRIMARY, font_family=FONT_HEADLINE, expand=True),
+        ]
+        if count is not None and count > 0:
+            row_ctrls.append(
+                app_text(str(count), size=FS_META, color=TEXT_MUTED, font_family=mono_family("regular"))
+            )
+        row_ctrls.append(app_icon(PIcons.CARET_RIGHT, size=15, color=TEXT_MUTED))
+        return ft.Container(
+            padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_2 + 3),
+            border=ft.Border.only(bottom=ft.BorderSide(ROW_DIVIDER_W, BORDER_MUTED)) if divider else None,
+            ink=True,
+            on_click=lambda _e: on_click(),
+            content=ft.Row(
+                controls=row_ctrls,
+                spacing=SPACE_3,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+        )
+
+    cat = view._catalog
+    menu_cfg = settings_store.get_library_home_menu()
+    item_handlers: dict[str, tuple[int | None, Any]] = {
+        "playlists": (
+            total_playlists if total_playlists > 0 else local_count,
+            lambda: view._on_platform_select(ALL_PLAYLISTS_TAB_KEY),
+        ),
+        "artists": (
+            len(cat.artists) if cat is not None else None,
+            lambda: view._on_platform_select(ARTISTS_TAB_KEY),
+        ),
+        "albums": (
+            len(cat.albums) if cat is not None else None,
+            lambda: view._on_platform_select(ALBUMS_TAB_KEY),
+        ),
+        "genres": (
+            len(cat.genres) if cat is not None else None,
+            lambda: view._on_platform_select(GENRES_TAB_KEY),
+        ),
+        "years": (
+            len(cat.years) if cat is not None else None,
+            lambda: view._on_platform_select(YEARS_TAB_KEY),
+        ),
+        "favorite_songs": (fav_tracks_count, view._open_favorite_tracks),
+        "downloads": (None, view._open_all_downloaded_tracks),
+        "local": (local_count, lambda: view._on_platform_select(LOCAL_LIBRARY_LABEL)),
+    }
+
+    for sec_key, sec_i18n in HOME_MENU_SECTION_ORDER:
+        sec_visible = [
+            it["id"] for it in menu_cfg
+            if it.get("visible", True)
+            and HOME_MENU_ITEMS_META.get(it["id"], ("", "", "catalog"))[2] == sec_key
+            and it["id"] in item_handlers
+        ]
+        if not sec_visible:
+            continue
+        rows_ctrl: list[ft.Control] = []
+        for idx_r, item_id in enumerate(sec_visible):
+            glyph, lbl_i18n, _ = HOME_MENU_ITEMS_META[item_id]
+            count_val, handler = item_handlers[item_id]
+            rows_ctrl.append(
+                _access_row(
+                    glyph,
+                    t(lbl_i18n),
+                    count_val,
+                    handler,
+                    divider=idx_r < len(sec_visible) - 1,
+                )
+            )
+        sections.append(section_label(t(sec_i18n)))
+        sections.append(
+            apply_paper_relief(
+                ft.Container(
+                    bgcolor=BG_SURFACE,
+                    border_radius=RADIUS_SM,
+                    clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+                    content=ft.Column(controls=rows_ctrl, spacing=SPACE_0, tight=True),
+                ),
+                layers=1,
+                lift=PAPER_LIFT_SM,
+                border_color=BORDER_MUTED,
+                canto_color=BORDER_LIGHT,
+            )
+        )
+
+    # 3. Recientes globales (últimas playlists abiertas o sincronizadas en todas las plataformas)
+    recent_items: list[PlaylistSummary] = []
+    seen_rec: set[tuple[str, str]] = set()
+    for entry in settings_store.get_recent_playlists():
+        k = (str(entry.get("platform") or ""), str(entry.get("id") or ""))
+        s = all_by_key.get(k)
+        if s is not None and k not in seen_rec:
+            seen_rec.add(k)
+            recent_items.append(s)
+        if len(recent_items) >= 6:
+            break
+    if len(recent_items) < 6:
+        fallback_all = sorted(
+            all_by_key.values(),
+            key=lambda s: str(getattr(s, "synced_at", "") or ""),
+            reverse=True,
+        )
+        for s in fallback_all:
+            k = (s.platform, s.id)
+            if k not in seen_rec:
+                seen_rec.add(k)
+                recent_items.append(s)
+            if len(recent_items) >= 6:
+                break
+    home_sig = (
+        tuple(
+            (
+                s.platform,
+                s.id,
+                s.name,
+                tuple(s.cover_urls or ()),
+                s.track_count,
+                settings_store.get_playlist_custom_cover(s.platform, s.id),
+                favorites_store.playlist_favorite_key(s.platform, s.id) in fav_keys,
+                settings_store.is_library_item_pinned(s.platform, s.id),
+            )
+            for s in pinned_items
+        ),
+        total_playlists if total_playlists > 0 else local_count,
+        fav_tracks_count,
+        local_count,
+        tuple((it["id"], bool(it.get("visible", True))) for it in menu_cfg),
+        (
+            (len(cat.artists), len(cat.albums), len(cat.genres), len(cat.years))
+            if cat is not None
+            else None
+        ),
+        tuple(
+            (
+                s.platform,
+                s.id,
+                s.name,
+                tuple(s.cover_urls or ()),
+                s.track_count,
+                settings_store.get_playlist_custom_cover(s.platform, s.id),
+                favorites_store.playlist_favorite_key(s.platform, s.id) in fav_keys,
+                settings_store.is_library_item_pinned(s.platform, s.id),
+            )
+            for s in recent_items
+        ),
+        view._card_width(),
+    )
+    if home_sig == view._last_home_sig and view._grid.controls:
+        return
+    view._last_home_sig = home_sig
+
+    if pinned_items:
+        sections.insert(0, ft.Row(
+            controls=[
+                view._wrap_card(
+                    summ,
+                    LibraryLoadState.READY,
+                    subtitle_line2="",
+                    fav_keys=fav_keys,
+                    cache_scope="home_pinned",
+                )
+                for summ in pinned_items
+            ],
+            wrap=True,
+            spacing=SPACE_3,
+            run_spacing=SPACE_3,
+        ))
+        sections.insert(0, section_label(t("library.home.pinned")))
+
+    if recent_items:
+        sections.append(section_label(t("library.section.recents")))
+        sections.append(
+            ft.Row(
+                controls=[
+                    view._wrap_card(
+                        summ,
+                        LibraryLoadState.READY,
+                        subtitle_line2="",
+                        fav_keys=fav_keys,
+                        cache_scope="home_recent",
+                    )
+                    for summ in recent_items
+                ],
+                wrap=True,
+                spacing=SPACE_3,
+                run_spacing=SPACE_3,
+            )
+        )
+
+    view._grid.controls = sections
+
+
+def _refresh_all_playlists(view) -> None:
+    """Subvista unificada de Playlists: combina las 3 plataformas (y manifiestos locales)."""
+    from services import favorites_store
+
+    view._rebuild_platform_selector()
+    view._lib_bar.visible = True
+    view._add_folder_btn.visible = False
+    view._import_manifest_btn.visible = False
+    view._local_seg.visible = False
+    view._local_legend.visible = False
+    view._loading_bar.value = 0
+    view._loading_bar.visible = False
+    if "today" in view._filter_chip_btns:
+        view._filter_chip_btns["today"].visible = True
+
+    all_items = []
+    seen_keys: set[tuple[str, str]] = set()
+    for plat in view._visible_sources():
+        if plat == LOCAL_LIBRARY_LABEL:
+            extra = view._local_sections[1] + view._local_sections[2]
+        else:
+            get_pl = getattr(view.library_state, "get_playlists", None)
+            if callable(get_pl):
+                extra = list(get_pl(plat) or [])
+            elif hasattr(view.library_state, "get_snapshot"):
+                snap = view.library_state.get_snapshot(plat)
+                extra = list(getattr(snap, "items", None) or [])
+            else:
+                extra = []
+        for s in extra:
+            k = (s.platform, s.id)
+            if k not in seen_keys:
+                seen_keys.add(k)
+                all_items.append(s)
+
+    filtered = view._filter_and_sort_items(all_items, is_local=False)
+    view._result_count_text.value = tn("library.results.one", "library.results.other", len(filtered))
+    fav_keys = favorites_store.favorite_playlist_keys()
+    can_save = hasattr(view.library_state, "import_summary_as_manifest")
+
+    back_header = ft.Row(
+        controls=[
+            app_icon_button(
+                PIcons.ARROW_LEFT,
+                size=18,
+                icon_color=TEXT_PRIMARY,
+                tooltip=t("library.home.tab"),
+                on_click=lambda _e: view._on_platform_select(HOME_TAB_KEY),
+                width=34,
+                height=34,
+            ),
+            app_text(
+                t("library.home.playlists"),
+                size=16,
+                color=TEXT_PRIMARY,
+                font_family=FONT_HEADLINE_BOLD,
+                expand=True,
+            ),
+            app_text(
+                str(len(filtered)),
+                size=FS_META,
+                color=TEXT_MUTED,
+                font_family=mono_family("regular"),
+            ),
+        ],
+        spacing=SPACE_2,
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+    )
+    view._grid_row.controls = [
+        view._wrap_card(
+            summ,
+            LibraryLoadState.READY,
+            subtitle_line2=_short_label(summ.platform),
+            on_save_manifest=(
+                (lambda _e, s=summ: view._save_remote_as_manifest(s))
+                if (can_save and summ.platform != LOCAL_LIBRARY_LABEL)
+                else None
+            ),
+            fav_keys=fav_keys,
+            cache_scope="all_playlists",
+        )
+        for summ in filtered
+    ]
+    view._grid.controls = [back_header, view._grid_row]
+    has_any = bool(all_items)
+    show_empty = not has_any
+    show_filter_empty = has_any and not filtered
+    view._empty_title.value = t("library.empty.title")
+    view._empty_sub.value = t("library.empty.subtitle")
+    view._grid.visible = not show_empty and not show_filter_empty
+    view._empty.visible = show_empty
+    view._filter_empty.visible = show_filter_empty
+
+
+def _request_catalog(view, *, force: bool = False) -> None:
+    if view._catalog_loading:
+        return
+    if not force and not view._catalog_dirty and view._catalog is not None:
+        return
+    view._catalog_loading = True
+
+    async def _load() -> None:
+        from core.library_catalog import load_library_catalog
+
+        try:
+            catalog = await asyncio.to_thread(load_library_catalog)
+        except Exception:
+            catalog = None
+        finally:
+            view._catalog_loading = False
+        if catalog is not None:
+            view._catalog = catalog
+            view._catalog_dirty = False
+        if view.visible and view._detail is None and (
+            view._platform in CATALOG_TAB_KIND or view._platform == HOME_TAB_KEY
+        ):
+            view._refresh()
+
+    spawn_task(_load())
+
+
+def _set_catalog_sort(view, tab_key: str, mode: str) -> None:
+    view._catalog_sort[tab_key] = mode
+    if view._platform == tab_key:
+        view._refresh()
+
+
+def _open_catalog_group(view, group) -> None:
+    summary, loader = make_catalog_summary_and_loader(group)
+    view._detail = PlaylistDetailView(
+        view._page_ref,
+        summary,
+        view.service,
+        on_back=view._on_back_from_detail,
+        app_state=view.app_state,
+        library_state=view.library_state,
+        loader=loader,
+        on_open_downloads=view._on_open_downloads,
+        on_open_gestion=view._on_open_gestion,
+        player_bar=getattr(view, "player_bar", None),
+        is_imported_manifest=True,
+    )
+    view._show_playlist_detail()
+
+
+def _refresh_catalog(view, tab_key: str) -> None:
+    """Vista agrupada de Biblioteca (Artistas, Álbumes, Géneros o Años) con orden alfabético."""
+    from core.library_catalog import filter_catalog_groups
+
+    view._rebuild_platform_selector()
+    view._lib_bar.visible = True
+    view._add_folder_btn.visible = False
+    view._import_manifest_btn.visible = False
+    view._local_seg.visible = False
+    view._local_legend.visible = False
+    for btn in view._filter_chip_btns.values():
+        btn.visible = False
+
+    kind = CATALOG_TAB_KIND[tab_key]
+    sort_mode = view._catalog_sort.get(tab_key) or default_sort_for_kind(kind)
+
+    if view._catalog is None or view._catalog_dirty:
+        view._loading_bar.value = None
+        view._loading_bar.visible = True
+        view._status_text.value = t("library.catalog.loading")
+        if getattr(view, "_status_row", None) is not None:
+            view._status_row.visible = True
+        view._request_catalog()
+        if view._catalog is None:
+            view._catalog_list.controls = []
+            view._catalog_stack.controls = [view._catalog_list]
+            view._catalog_pane.controls = [
+                build_catalog_header(
+                    tab_key,
+                    0,
+                    sort_mode=sort_mode,
+                    on_back=lambda: view._on_platform_select(HOME_TAB_KEY),
+                    on_sort_change=lambda m, k=tab_key: view._set_catalog_sort(k, m),
+                ),
+                view._catalog_stack,
+            ]
+            view._grid.visible = False
+            view._catalog_pane.visible = True
+            view._empty.visible = False
+            view._filter_empty.visible = False
+            return
+    else:
+        view._loading_bar.value = 0
+        view._loading_bar.visible = False
+        view._status_text.value = ""
+        if getattr(view, "_status_row", None) is not None:
+            view._status_row.visible = False
+
+    from ui.mobile import is_compact
+
+    all_groups = view._catalog.for_kind(kind)
+    filtered = filter_catalog_groups(all_groups, view._search_query, sort_mode=sort_mode)
+    view._result_count_text.value = tn("library.results.one", "library.results.other", len(filtered))
+
+    header = build_catalog_header(
+        tab_key,
+        len(filtered),
+        sort_mode=sort_mode,
+        on_back=lambda: view._on_platform_select(HOME_TAB_KEY),
+        on_sort_change=lambda m, k=tab_key: view._set_catalog_sort(k, m),
+    )
+
+    view._catalog_gen += 1
+    gen = view._catalog_gen
+    pending_artists: list[tuple[str, ft.Container]] = []
+    cols, art_box = compute_catalog_layout(view._page_ref)
+    use_letter_headers = kind in ("artists", "albums", "genres") and sort_mode in ("alpha_asc", "alpha_desc")
+    rows_ctrl, letters, section_offsets = build_catalog_sectioned_rows(
+        filtered,
+        cols=cols,
+        art_box=art_box,
+        use_letter_headers=use_letter_headers,
+        on_open=view._open_catalog_group,
+        pending_artist_slots=pending_artists if kind == "artists" else None,
+    )
+    show_scrubber = use_letter_headers and len(letters) >= 2
+    compact = is_compact(view._page_ref)
+    view._catalog_list.padding = ft.Padding.only(right=(34 if compact else 30) if show_scrubber else 0)
+    view._catalog_list.controls = rows_ctrl
+
+    stack_controls: list[ft.Control] = [view._catalog_list]
+    if show_scrubber:
+        strip, bubble = build_alphabet_scrubber(
+            view._page_ref,
+            view._catalog_list,
+            letters,
+            section_offsets,
+            haptic_enabled=compact,
+        )
+        stack_controls.extend([strip, bubble])
+    view._catalog_stack.controls = stack_controls
+    view._catalog_pane.controls = [header, view._catalog_stack]
+
+    has_any = bool(all_groups)
+    show_empty = not has_any
+    show_filter_empty = has_any and not filtered
+    view._empty_title.value = t("library.catalog.empty_title")
+    view._empty_sub.value = t("library.catalog.empty_subtitle")
+    view._grid.visible = False
+    view._catalog_pane.visible = not show_empty and not show_filter_empty
+    view._empty.visible = show_empty
+    view._filter_empty.visible = show_filter_empty
+
+    if pending_artists:
+        spawn_task(
+            hydrate_artist_photos(
+                pending_artists,
+                is_stale=lambda g=gen, k=tab_key: (
+                    view._catalog_gen != g or view._platform != k or view._detail is not None
+                ),
+            )
+        )
+
+
+def _refresh_local(view) -> None:
+    """Fuente Local: separa Carpetas (3.3) y Playlists locales (descargadas + importadas)."""
+    view._rebuild_platform_selector()
+    folders, downloaded, imported = view._local_sections
+
+    view._add_folder_btn.visible = True
+    view._import_manifest_btn.visible = True
+    view._local_seg.visible = True
+    view._local_legend.visible = view._local_tab == "playlists"
+    for k_chip, btn in view._filter_chip_btns.items():
+        btn.visible = k_chip != "today"
+    view._loading_bar.value = 0
+    view._loading_bar.visible = False
+
+    for k, btn in view._local_tab_btns.items():
+        active = k == view._local_tab
+        btn.bgcolor = ACCENT_HALO if active else BG_SURFACE
+        btn.border = ft.Border.all(0.8, ACCENT if active else BORDER_CONTROL)
+
+    status_parts: list[str] = []
+    if imported:
+        status_parts.append(
+            tn("library.local_status.imported_one", "library.local_status.imported_other", len(imported))
+        )
+    if downloaded:
+        status_parts.append(
+            tn("library.local_status.downloaded_one", "library.local_status.downloaded_other", len(downloaded))
+        )
+    if folders:
+        status_parts.append(
+            tn("library.local_status.folders_one", "library.local_status.folders_other", len(folders))
+        )
+    view._status_text.value = " · ".join(status_parts) if status_parts else t("library.local_status.empty")
+    if getattr(view, "_status_row", None) is not None:
+        view._status_row.visible = bool(str(view._status_text.value or "").strip())
+
+    view._empty_title.value = t("library.local_empty.title")
+    view._empty_sub.value = t("library.local_empty.subtitle")
+
+    f_imp = view._filter_and_sort_items(imported, is_local=True)
+    f_dl = view._filter_and_sort_items(downloaded, is_local=True)
+    f_folders = view._filter_and_sort_items(folders, is_local=True)
+
+    from services import favorites_store
+
+    fav_keys = favorites_store.favorite_playlist_keys()
+    playlist_cards: list[ft.Control] = [
+        view._wrap_card(
+            summ,
+            LibraryLoadState.READY,
+            subtitle_line2=t("library.local_card.imported"),
+            on_remove_manifest=lambda _e, s=summ: view._remove_manifest(s),
+            fav_keys=fav_keys,
+        )
+        for summ in f_imp
+    ] + [
+        view._wrap_card(
+            summ,
+            LibraryLoadState.READY,
+            subtitle_line2=t("library.local_card.downloaded"),
+            on_remove_manifest=(
+                (lambda _e, s=summ: view._confirm_delete_playlist(s))
+                if hasattr(view.library_state, "remove_downloaded_playlist")
+                else None
+            ),
+            fav_keys=fav_keys,
+        )
+        for summ in f_dl
+    ]
+    view._playlists_row.controls = playlist_cards
+    view._grid_row.controls = [
+        view._wrap_card(
+            summ,
+            LibraryLoadState.READY,
+            subtitle_line2=t("library.local_card.folder"),
+            fav_keys=fav_keys,
+        )
+        for summ in f_folders
+    ]
+
+    if view._local_tab == "playlists":
+        total_src = len(imported) + len(downloaded)
+        total_shown = len(f_imp) + len(f_dl)
+        view._grid.controls = (
+            [section_label(t("library.section.local_playlists")), view._playlists_row]
+            if playlist_cards
+            else [view._playlists_row]
+        )
+    else:
+        total_src = len(folders)
+        total_shown = len(f_folders)
+        view._grid.controls = (
+            [section_label(t("library.section.local_folders")), view._grid_row]
+            if f_folders
+            else [view._grid_row]
+        )
+    view._result_count_text.value = tn(
+        "library.results.one", "library.results.other", total_shown
+    )
+
+    has_any_overall = bool(folders or downloaded or imported)
+    show_empty = not has_any_overall or (total_src == 0)
+    show_filter_empty = total_src > 0 and total_shown == 0
+    view._grid.visible = not show_empty and not show_filter_empty
+    view._empty.visible = show_empty
+    view._filter_empty.visible = show_filter_empty

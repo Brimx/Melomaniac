@@ -621,7 +621,8 @@ def _remap_module_function_defaults(mod_name: str, mod_dict: dict, color_map: di
             _remap_callable_defaults(obj, color_map)
         elif inspect.isclass(obj):
             for member in list(vars(obj).values()):
-                if inspect.isfunction(member):
+                # Un método definido en otro módulo se actualiza allí; dos pasadas encadenarían colores.
+                if inspect.isfunction(member) and member.__module__ == mod_name:
                     _remap_callable_defaults(member, color_map)
 
 

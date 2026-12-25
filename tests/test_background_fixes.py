@@ -92,3 +92,15 @@ class DesktopFixesTests(unittest.TestCase):
             self.assertFalse(desktop_integration.get_linux_autostart_path().exists())
             desktop_integration.set_autostart_enabled(False, background=True)
             self.assertFalse(path.exists())
+
+    def test_theme_defaults_are_remapped_once_for_shared_methods(self):
+        from ui.theme.tokens import _remap_module_function_defaults
+        from ui.views import library_cards, library_view
+
+        wrap = library_cards._wrap_card
+        original = dict(wrap.__kwdefaults__)
+        self.addCleanup(lambda: wrap.__kwdefaults__.update(original))
+        colors = {original["badge_border"]: "#111111", "#111111": "#222222"}
+        for module in (library_cards, library_view):
+            _remap_module_function_defaults(module.__name__, vars(module), colors)
+        self.assertEqual(wrap.__kwdefaults__["badge_border"], "#111111")
