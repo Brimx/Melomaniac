@@ -2550,6 +2550,7 @@ class PlayerBar(ft.Container):
         if getattr(audio, "uses_system_volume", False):
             if not user_initiated:
                 return
+            self._volume_user_ts = time.monotonic()
             fn = getattr(audio, "set_user_volume", None)
             if callable(fn):
                 fn(0.0 if self._muted else self._volume)
@@ -2563,6 +2564,9 @@ class PlayerBar(ft.Container):
     def _on_media3_volume_change(self, volume: float) -> None:
         """Sincroniza la UI con el volumen multimedia real del dispositivo Android."""
         if self._disposed:
+            return
+        # Evita eco/parpadeo mientras el usuario arrastra el slider (cuantización 0..15 de Android).
+        if (time.monotonic() - getattr(self, "_volume_user_ts", 0.0)) < 0.45:
             return
         clamped = max(0.0, min(1.0, float(volume)))
         if abs(clamped - self._volume) < 0.005 and self._muted == (clamped <= 0.0):

@@ -94,6 +94,7 @@ flet-media3-audio = "extensions/flet_media3_audio"
 "android.permission.FOREGROUND_SERVICE_DATA_SYNC" = true
 "android.permission.POST_NOTIFICATIONS" = true
 "android.permission.READ_MEDIA_AUDIO" = true
+"android.permission.READ_EXTERNAL_STORAGE" = true
 
 [tool.flet.android.service."com.dexterous.flutterlocalnotifications.ForegroundService"]
 foregroundServiceType = "mediaPlayback"

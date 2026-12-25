@@ -1,10 +1,12 @@
 package com.brimx.media3
 
+import android.Manifest
 import android.app.Activity
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.media.AudioManager
 import android.net.ConnectivityManager
@@ -25,6 +27,8 @@ class Media3AudioPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCall
         // Fija la escala máxima en 1.0x para que la fuente "Enorme" de Android no
         // recorte ni desplace contenedores de altura fija (ITEM_H, PLAYER_BAR_H).
         private const val MAX_FONT_SCALE = 1.0f
+        private const val REQ_CODE_PERMISSIONS = 4109
+        private var permissionsRequested = false
     }
 
     private lateinit var appContext: Context
@@ -47,8 +51,30 @@ class Media3AudioPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCall
         }
     }
 
+    private fun requestRuntimePermissionsIfNeeded(activity: Activity) {
+        if (permissionsRequested || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        permissionsRequested = true
+        try {
+            val wanted = mutableListOf<String>()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                wanted.add(Manifest.permission.POST_NOTIFICATIONS)
+                wanted.add(Manifest.permission.READ_MEDIA_AUDIO)
+            } else {
+                wanted.add(Manifest.permission.READ_EXTERNAL_STORAGE)
+            }
+            val missing = wanted.filter { perm ->
+                activity.checkSelfPermission(perm) != PackageManager.PERMISSION_GRANTED
+            }
+            if (missing.isNotEmpty()) {
+                activity.requestPermissions(missing.toTypedArray(), REQ_CODE_PERMISSIONS)
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
     override fun onAttachedToActivity(binding: ActivityPluginBinding) {
         clampFontScale(binding.activity)
+        requestRuntimePermissionsIfNeeded(binding.activity)
     }
 
     override fun onDetachedFromActivityForConfigChanges() {}

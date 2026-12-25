@@ -382,6 +382,25 @@ def propose_metadata_repair(
                 if not after["album_artist"] or _is_placeholder_artist(after["album_artist"]):
                     after["album_artist"] = new_artist
                     _add_reason("fill_album_artist")
+    elif opts.split_artist_title and not artist_was_missing and after["title"]:
+        split = _split_artist_and_title(after["title"], invert=False)
+        if split is not None:
+            left_art, right_title = split
+            norm_left = left_art.casefold().strip()
+            norm_art = after["artist"].casefold().strip()
+            primary_art = re.split(r"[,;&]|feat\.?|ft\.?", norm_art, maxsplit=1)[0].strip()
+            if (
+                norm_left == norm_art
+                or (primary_art and norm_left == primary_art)
+                or (primary_art and len(primary_art) >= 3 and norm_left.startswith(primary_art))
+            ):
+                after["title"] = right_title
+                _add_reason("split_artist_title")
+
+    # 3b. Si el álbum es un placeholder ("Unknown", "Desconocido"), limpiarlo.
+    if opts.normalize_fields and after["album"].casefold() in _PLACEHOLDER_ARTISTS:
+        after["album"] = ""
+        _add_reason("normalize_fields")
 
     # 4. Normalización de campos estructurados (género, número de pista, año).
     if opts.normalize_fields:

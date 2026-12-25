@@ -556,16 +556,17 @@ class NowPlayingScene(ft.Container):
             if _scene_compact
             else self._sleeve_scale_wrap
         )
+        self._progress_row = ft.Row(
+            controls=[self._pos_txt, self._progress_gesture, self._rem_txt],
+            spacing=SPACE_3,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        )
         left_controls: list[ft.Control] = [
             cover_slot,
             ft.Container(height=SPACE_3 if _scene_compact else SPACE_4),
             meta_and_actions,
             ft.Container(height=SPACE_3),
-            ft.Row(
-                controls=[self._pos_txt, self._progress_gesture, self._rem_txt],
-                spacing=SPACE_3,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            ),
+            self._progress_row,
             ft.Container(height=SPACE_3),
             ft.Row(
                 controls=[
@@ -1195,15 +1196,15 @@ class NowPlayingScene(ft.Container):
             return
         self.opacity = 1.0
         self._reset_body_motion()
-        self._sync_motion_state(force_disc=False)
+        self._sync_motion_state(force_disc=False, defer_disc=True)
         self._safe_update()
-        # Segundo frame real tras hacerse visible: relanza la animación desde base
-        # evitando que Flutter inicialice AnimatedRotation ya en el ángulo destino.
+        # Segundo frame real tras hacerse visible: arranca el giro limpiamente
+        # desde 0.0 -> target para que AnimatedRotation en Flutter siempre interpole.
         await asyncio.sleep(0.12)
         if gen != self._open_gen or not self._is_open:
             return
-        if self._should_spin_disc() and hasattr(self._disc, "refresh_spin"):
-            self._disc.refresh_spin()
+        if self._should_spin_disc():
+            self._disc.set_spinning(True)
         await asyncio.sleep(max(0.0, (MOTION_PANEL_MS / 1000.0) - 0.12))
         if gen == self._open_gen and self._is_open:
             self._set_background_host_visible(False)
@@ -1321,14 +1322,15 @@ class NowPlayingScene(ft.Container):
         else:
             self._disc.set_spinning(want)
 
-    def _sync_motion_state(self, *, force_disc: bool = False) -> None:
+    def _sync_motion_state(self, *, force_disc: bool = False, defer_disc: bool = False) -> None:
         self._reload_motion_settings()
         show_disc = self._show_disc_setting
         self._disc_holder.visible = show_disc
         want_spin = self._should_spin_disc()
-        self._ensure_disc_state()
-        if force_disc and want_spin and hasattr(self._disc, "refresh_spin"):
-            self._disc.refresh_spin()
+        if not defer_disc:
+            self._ensure_disc_state()
+            if force_disc and want_spin and hasattr(self._disc, "refresh_spin"):
+                self._disc.refresh_spin()
         if hasattr(self, "_sleeve_scale_wrap"):
             playing_now = bool(getattr(self.player_bar, "is_playing", False))
             target_scale = 1.0 if (playing_now or self._reduce_motion_setting) else 0.92
@@ -2429,15 +2431,25 @@ class NowPlayingScene(ft.Container):
         if fill_changed:
             self._progress_fill.width = new_w
             self._last_rendered_fill_w = new_w
-            safe_update(self._progress_fill)
         if pos_changed:
             self._pos_txt.value = pos_s
             self._last_rendered_pos_txt = pos_s
-            safe_update(self._pos_txt)
         if rem_changed:
             self._rem_txt.value = rem_s
             self._last_rendered_rem_txt = rem_s
-            safe_update(self._rem_txt)
+        if fill_changed or pos_changed or rem_changed:
+            if fill_changed and not pos_changed and not rem_changed:
+                safe_update(self._progress_fill)
+            else:
+                parent = getattr(self, "_progress_row", None)
+                if parent is not None and safe_update(parent):
+                    return
+                if fill_changed:
+                    safe_update(self._progress_fill)
+                if pos_changed:
+                    safe_update(self._pos_txt)
+                if rem_changed:
+                    safe_update(self._rem_txt)
 
     def _on_track_size_change(self, e: ft.LayoutSizeChangeEvent) -> None:
         try:

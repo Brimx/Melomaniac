@@ -712,10 +712,14 @@ def _apply_playlist_metadata(track: Any, audio_path: Path, artwork: bytes | None
     except ImportError:
         return False
     artist, album_artist = _resolve_artist(track, audio_path)
+    raw_album = str(getattr(track, "album", "") or "").strip()
+    if raw_album.casefold() in {"unknown", "unknown album", "desconocido", "n/a", "none", "null"}:
+        raw_album = ""
+    raw_title = str(getattr(track, "name", "") or "").strip()
     metadata = {
-        "title": str(getattr(track, "name", "") or ""),
+        "title": raw_title,
         "artist": artist,
-        "album": str(getattr(track, "album", "") or ""),
+        "album": raw_album,
         "album_artist": album_artist,
         "genre": str(getattr(track, "genre", "") or ""),
         "track_number": getattr(track, "track_number", "") or "",
@@ -736,6 +740,9 @@ def _apply_playlist_metadata(track: Any, audio_path: Path, artwork: bytes | None
                     metadata[field_name] = prop.after[field_name]
     except Exception:
         pass
+    # Apple Music iOS muestra el artista como álbum cuando TALB/©alb llega vacío.
+    if not metadata["album"] and metadata["title"]:
+        metadata["album"] = metadata["title"]
     try:
         return write_audio_metadata(str(audio_path), metadata, artwork=artwork)
     except Exception:

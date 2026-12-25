@@ -346,24 +346,7 @@ object Media3AudioEngine {
         player?.let { return it }
         val ctx = context.applicationContext
         appContext = ctx
-        val sink = PcmSpectrumSink { bands ->
-            emit(mapOf("type" to "pcm_bands", "bands" to bands))
-        }
-        pcmSink = sink
-
-        val renderersFactory = object : DefaultRenderersFactory(ctx) {
-            override fun buildAudioSink(
-                context: Context,
-                enableFloatOutput: Boolean,
-                enableAudioTrackPlaybackParams: Boolean,
-            ): AudioSink {
-                return DefaultAudioSink.Builder(context)
-                    .setEnableFloatOutput(enableFloatOutput)
-                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                    .setAudioProcessors(arrayOf(TeeAudioProcessor(sink)))
-                    .build()
-            }
-        }
+        pcmSink = null
 
         val attrs = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
@@ -376,6 +359,9 @@ object Media3AudioEngine {
             .setReadTimeoutMs(20_000)
         val mediaSourceFactory = DefaultMediaSourceFactory(ctx)
             .setDataSourceFactory(DefaultDataSource.Factory(ctx, httpFactory))
+
+        val renderersFactory = DefaultRenderersFactory(ctx)
+            .setEnableDecoderFallback(true)
 
         val exo = ExoPlayer.Builder(ctx, renderersFactory)
             .setMediaSourceFactory(mediaSourceFactory)
