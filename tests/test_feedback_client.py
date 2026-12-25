@@ -403,7 +403,7 @@ class FeedbackDialogSmokeTests(unittest.TestCase):
             with (
                 patch("ui.dialogs.feedback_dialog.is_compact", return_value=True),
                 patch("ui.mobile.is_compact", return_value=True),
-                patch("ui.components.widgets._is_mobile_scale_active", return_value=True),
+                patch("ui.components.scaling._is_mobile_scale_active", return_value=True),
                 patch("services.settings_store.get_ui_scale", return_value=scale),
             ):
                 dialog = open_feedback_dialog(page)

@@ -1,0 +1,577 @@
+"""ui/components/surfaces.py — Superficies, bordes, foco, rótulos e insignias."""
+
+from __future__ import annotations
+
+from typing import Sequence
+
+import flet as ft
+
+from core.i18n import t
+from ui.components.base import safe_update
+from ui.components.buttons import _ghost_btn
+from ui.components.scaling import FONT, effective_focus_ring_width
+from ui.theme.fonts import FONT_HEADLINE_BOLD, font_family_for, mono_family
+from ui.theme.icons import PIcons, app_icon
+from ui.theme.tokens import (
+    ACCENT,
+    ACCENT_HALO,
+    BG_DEEP,
+    BG_SURFACE,
+    BORDER_CONTROL,
+    BORDER_LIGHT,
+    BORDER_MUTED,
+    BORDER_ROW,
+    ERROR_COL,
+    FOCUS_RING_OFFSET,
+    FS_META,
+    HANKO,
+    PAPER_BG,
+    PAPER_CANTO_PX,
+    PAPER_LIFT,
+    POPOVER_BLUR,
+    POPOVER_OFFSET_Y,
+    POPOVER_OPACITY,
+    POPOVER_SPREAD,
+    RADIUS_SHARP,
+    ROW_DIVIDER_W,
+    SEAL_COLOR,
+    SELECTION_BAR_W,
+    SHADOW_INK,
+    SHADOW_INK_2,
+    SPACE_0,
+    SPACE_1,
+    SPACE_2,
+    SPACE_3,
+    SUCCESS,
+    TEXT_MUTED,
+    TEXT_PRIMARY,
+    WARNING,
+)
+
+_SEIGAIHA_BYTES: bytes | None = None
+
+
+def seigaiha_decoration(opacity: float = 0.08) -> ft.DecorationImage | None:
+    """Devuelve ``DecorationImage`` con el patrón Seigaiha tiled (0 CPU/frame)."""
+    global _SEIGAIHA_BYTES
+    if _SEIGAIHA_BYTES is None:
+        from pathlib import Path
+
+        tile = Path(__file__).resolve().parents[2] / "resources" / "seigaiha.png"
+        if not tile.is_file():
+            return None
+        try:
+            _SEIGAIHA_BYTES = tile.read_bytes()
+        except OSError:
+            return None
+    return ft.DecorationImage(
+        src=_SEIGAIHA_BYTES,
+        fit=ft.BoxFit.NONE,
+        repeat=ft.ImageRepeat.REPEAT,
+        opacity=max(0.0, min(1.0, float(opacity))),
+    )
+
+
+def _section_label(text: str) -> ft.Text:
+    """
+    Crea un label de sección con tipografía uppercase y letter-spacing.
+    
+    Utilizado para encabezados de secciones y categorías en la UI.
+    Implementa tipografía condensada con tracking amplio (1.4px) para
+    máxima legibilidad en tamaños pequeños.
+    
+    Args:
+        text: Texto del label (se renderiza en uppercase automáticamente).
+    
+    Returns:
+        Componente ft.Text configurado con estilos de sección.
+    
+    Example:
+        >>> label = _section_label("PLAYLISTS")
+        >>> # Renderiza: "PLAYLISTS" en gris dim con tracking amplio
+    
+    Note:
+        El letter-spacing de 1.4px es crítico para legibilidad en
+        tamaños de fuente pequeños (9pt). Sin tracking, las letras
+        uppercase se perciben aglomeradas.
+    """
+    return ft.Text(
+        text, size=FS_META, color=TEXT_MUTED,
+        font_family=FONT_HEADLINE_BOLD,
+        style=ft.TextStyle(letter_spacing=1.4),
+        opacity=1.0,
+    )
+
+
+def section_label(text: str) -> ft.Text:
+    """Alias público de _section_label para reutilizar sin guion bajo."""
+    return _section_label(text)
+
+
+def _status_icon(status: str) -> ft.Control:
+    """
+    Retorna un icono de estado para tracking visual de transferencias.
+    
+    Mapea estados de transferencia a iconos y colores semánticos:
+    - found: Check verde (canción encontrada en plataforma destino)
+    - not_found: X roja (canción no encontrada)
+    - searching: Loop azul (búsqueda en progreso)
+    - transferred: Cloud verde (transferencia completada)
+    - error: Error rojo (fallo en transferencia)
+    - pending: Radio button gris (pendiente de procesar)
+    - local_pending: Folder naranja (cargado desde archivo local)
+    - revision_necesaria: Flag naranja (requiere revisión manual)
+    
+    Args:
+        status: String identificando el estado de la canción.
+    
+    Returns:
+        Componente ft.Icon con icono y color apropiados.
+    
+    Example:
+        >>> icon = _status_icon("found")
+        >>> # Retorna: Icono de check verde
+        >>> icon = _status_icon("revision_necesaria")
+        >>> # Retorna: Icono de flag naranja
+    
+    Note:
+        Los colores semánticos son críticos para escaneo visual rápido
+        en listas largas de canciones. Verde = éxito, Rojo = error,
+        Naranja = atención requerida, Azul = en progreso, Gris = pendiente.
+        
+        El tamaño de 15px está optimizado para alineación vertical con
+        texto de 13-14px en filas de canciones.
+    """
+    icons = {
+        "found":                (PIcons.CHECK_CIRCLE,     SUCCESS,   True),
+        "not_found":            (PIcons.X,                ERROR_COL, False),
+        "searching":            (PIcons.ARROWS_CLOCKWISE, ACCENT,    False),
+        "transferred":          (PIcons.CHECK_CIRCLE,     SUCCESS,   True),
+        "error":                (PIcons.WARNING_CIRCLE,   ERROR_COL, True),
+        "pending":              (PIcons.CLOCK,            TEXT_MUTED, False),
+        "local_pending":        (PIcons.FOLDER,           WARNING,   False),
+        "revision_necesaria":   (PIcons.WARNING,          WARNING,   True),
+    }
+    ico, col, fill = icons.get(status, (PIcons.CLOCK, TEXT_MUTED, False))
+    return app_icon(ico, color=col, size=15, fill=fill)
+
+
+# ── Relieve de papel, selección, chips y foco ─────────────────────
+
+
+def popover_shadow() -> ft.BoxShadow:
+    """Sombra ambiental de menús superpuestos al lienzo."""
+    return ft.BoxShadow(
+        blur_radius=POPOVER_BLUR,
+        spread_radius=POPOVER_SPREAD,
+        color=ft.Colors.with_opacity(POPOVER_OPACITY, BG_DEEP),
+        offset=ft.Offset(0, POPOVER_OFFSET_Y),
+    )
+
+
+def paper_shadow(
+    layers: int = 1,
+    lift: float = PAPER_LIFT,
+    *,
+    pressed: bool = False,
+) -> list[ft.BoxShadow]:
+    """Sombra dura con luz única arriba-izquierda (+x, +y) según gramática del demo."""
+    if pressed:
+        return [
+            ft.BoxShadow(
+                blur_radius=0,
+                spread_radius=0,
+                offset=ft.Offset(1, 1),
+                color=SHADOW_INK,
+            )
+        ]
+    shadows = [
+        ft.BoxShadow(
+            blur_radius=0,
+            spread_radius=0,
+            offset=ft.Offset(lift, lift),
+            color=SHADOW_INK,
+        )
+    ]
+    if layers >= 2:
+        shadows.append(
+            ft.BoxShadow(
+                blur_radius=0,
+                spread_radius=0,
+                offset=ft.Offset(lift * 2, lift * 2),
+                color=SHADOW_INK_2,
+            )
+        )
+    return shadows
+
+
+def paper_border(
+    color: str = BORDER_CONTROL,
+    *,
+    canto_color: str = BORDER_LIGHT,
+    side_width: float = 0.8,
+    canto_width: float = PAPER_CANTO_PX,
+) -> ft.Border:
+    """Borde de hoja con filete inferior (canto de 2 px) para tarjetas y platters."""
+    return ft.Border(
+        left=ft.BorderSide(side_width, color),
+        top=ft.BorderSide(side_width, color),
+        right=ft.BorderSide(side_width, color),
+        bottom=ft.BorderSide(canto_width, canto_color),
+    )
+
+
+def apply_paper_relief(
+    control: ft.Container,
+    *,
+    layers: int = 1,
+    lift: float = PAPER_LIFT,
+    border_color: str = BORDER_CONTROL,
+    canto_color: str = BORDER_LIGHT,
+    side_width: float = 0.8,
+    canto: bool = True,
+    pressed: bool = False,
+) -> ft.Container:
+    """Aplica sombra dura (+x, +y) y canto inferior de 2 px a un ``ft.Container``."""
+    control.shadow = paper_shadow(layers=layers, lift=lift, pressed=pressed)
+    if canto:
+        control.border = paper_border(
+            border_color,
+            canto_color=canto_color,
+            side_width=side_width,
+        )
+    return control
+
+
+def selection_border(
+    selected: bool,
+    *,
+    base_color: str | None = None,
+    bar_color: str | None = None,
+    bar_width: float = SELECTION_BAR_W,
+    bottom_width: float = ROW_DIVIDER_W,
+) -> ft.Border:
+    """Marca de selección de 2 px a la izquierda sin fondo tintado en filas."""
+    resolved_base = BORDER_ROW if base_color is None else base_color
+    resolved_bar = ACCENT if bar_color is None else bar_color
+    if not selected:
+        return ft.Border(
+            left=ft.BorderSide(bar_width, ft.Colors.TRANSPARENT),
+            bottom=ft.BorderSide(bottom_width, resolved_base),
+        )
+    return ft.Border(
+        left=ft.BorderSide(bar_width, resolved_bar),
+        bottom=ft.BorderSide(bottom_width, resolved_base),
+    )
+
+EXPLICIT_GLYPH = "禁"
+
+EXPLICIT_LETTER = "E"
+
+
+def _resolve_explicit_badge_style(style: str | None = None) -> str:
+    if style in ("hanko", "letter"):
+        return style
+    from services import settings_store
+    return settings_store.get_explicit_badge_style()
+
+
+def sync_explicit_badge(badge: ft.Container, *, style: str | None = None) -> ft.Container:
+    """Aplica el estilo activo (``hanko`` 禁 o ``letter`` E) y tooltip a un badge explícito."""
+    resolved = _resolve_explicit_badge_style(style)
+    badge.tooltip = t("components.explicit_badge.tooltip")
+    if resolved == "letter":
+        badge.bgcolor = BG_SURFACE
+        badge.border = ft.Border.all(0.8, BORDER_LIGHT)
+        badge.rotate = ft.Rotate(0.0)
+        glyph_ctrl = ft.Text(
+            EXPLICIT_LETTER,
+            size=9,
+            color=TEXT_MUTED,
+            font_family=mono_family("bold"),
+        )
+    else:
+        badge.bgcolor = SEAL_COLOR
+        badge.border = None
+        badge.rotate = ft.Rotate(-0.05)
+        glyph_ctrl = ft.Text(
+            EXPLICIT_GLYPH,
+            size=9,
+            color=PAPER_BG,
+            font_family=font_family_for(EXPLICIT_GLYPH, "bold"),
+        )
+    badge.content = glyph_ctrl
+    return badge
+
+
+def explicit_badge(*, style: str | None = None, visible: bool = True) -> ft.Container:
+    """Etiqueta compacta de contenido explícito (sello hanko 禁 o letra E)."""
+    badge = ft.Container(
+        width=15,
+        height=15,
+        border_radius=RADIUS_SHARP,
+        alignment=ft.Alignment.CENTER,
+        visible=visible,
+    )
+    return sync_explicit_badge(badge, style=style)
+
+
+def title_line_with_explicit(title_text: ft.Text, is_explicit: bool) -> ft.Control:
+    """Devuelve ``title_text`` o una fila con la etiqueta explícita junto al título."""
+    if not is_explicit:
+        return title_text
+    title_text.expand = True
+    return ft.Row(
+        controls=[explicit_badge(), title_text],
+        spacing=SPACE_1,
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+    )
+
+
+def status_chip(
+    label: str,
+    *,
+    kind: str = "neutral",
+    icon: str | None = None,
+) -> ft.Container:
+    """Chip de estado compacto (``ok``/``warn``/``err``/``accent``/``neutral``)."""
+    palette = {
+        "ok": SUCCESS,
+        "warn": WARNING,
+        "err": ERROR_COL,
+        "accent": ACCENT,
+        "neutral": TEXT_MUTED,
+    }
+    fg = palette.get(kind, TEXT_MUTED)
+    border_col = fg if kind != "neutral" else BORDER_LIGHT
+    controls: list[ft.Control] = []
+    if icon:
+        is_glyph = len(icon) == 1 and ord(icon) >= 0xE000
+        controls.append(
+            app_icon(icon, size=12, color=fg)
+            if is_glyph
+            else ft.Icon(icon, size=12, color=fg)
+        )
+    controls.append(
+        ft.Text(
+            label.upper(),
+            size=FS_META,
+            color=fg,
+            font_family=mono_family("regular"),
+            no_wrap=True,
+            style=ft.TextStyle(letter_spacing=1.1),
+        )
+    )
+    return ft.Container(
+        content=ft.Row(
+            controls,
+            spacing=SPACE_1,
+            tight=True,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+        padding=ft.Padding.symmetric(horizontal=6, vertical=3),
+        border=ft.Border.all(0.8, border_col),
+        border_radius=RADIUS_SHARP,
+        bgcolor=ft.Colors.TRANSPARENT,
+    )
+
+
+def focus_ring_container(
+    content: ft.Control,
+    *,
+    focused: bool = False,
+    radius: float = RADIUS_SHARP,
+    expand: bool = False,
+    padding: float = FOCUS_RING_OFFSET,
+    ring_width: float | None = None,
+    ring_color: str = ACCENT,
+) -> ft.Container:
+    """Envuelve un control con anillo de foco externo 2+2 px a 0 ms."""
+    eff_w = effective_focus_ring_width() if ring_width is None else ring_width
+    return ft.Container(
+        content=content,
+        padding=ft.Padding.all(padding),
+        border=ft.Border.all(
+            eff_w,
+            ring_color if focused else ft.Colors.TRANSPARENT,
+        ),
+        border_radius=radius,
+        expand=expand or None,
+        animate=None,
+    )
+
+
+def set_focus_ring_container(
+    wrapper: ft.Container,
+    focused: bool,
+    *,
+    ring_color: str = ACCENT,
+    ring_width: float | None = None,
+    update: bool = False,
+) -> ft.Container:
+    """Actualiza el anillo de foco 2+2 px de ``focus_ring_container`` sin animar."""
+    eff_w = effective_focus_ring_width() if ring_width is None else ring_width
+    wrapper.border = ft.Border.all(
+        eff_w,
+        ring_color if focused else ft.Colors.TRANSPARENT,
+    )
+    wrapper.animate = None
+    if update:
+        safe_update(wrapper)
+    return wrapper
+
+
+def apply_region_focus(
+    control: ft.Container,
+    focused: bool,
+    *,
+    base_border: ft.Border | None = None,
+    base_color: str = BORDER_MUTED,
+    base_width: float = 0.8,
+    ring_color: str = ACCENT,
+    ring_width: float | None = None,
+    inset: bool = False,
+    update: bool = False,
+) -> ft.Container:
+    """Pinta el anillo de foco visible de región (0 ms, sin halo difuso en filas)."""
+    eff_w = effective_focus_ring_width() if ring_width is None else ring_width
+    if focused:
+        control.border = ft.Border.all(eff_w, ring_color)
+    else:
+        control.border = (
+            base_border
+            if base_border is not None
+            else ft.Border.all(base_width, base_color)
+        )
+    if inset:
+        control.shadow = []
+    control.animate = None
+    if update:
+        safe_update(control)
+    return control
+
+
+# ── Helpers Sala de escucha (Ola 1) ──────────────────────────────────────────
+
+def kicker(text: str, color: str = TEXT_MUTED) -> ft.Text:
+    """Etiqueta mono 11 px en mayúsculas con letter-spacing amplio."""
+    return ft.Text(
+        (text or "").upper(),
+        size=11,
+        color=color,
+        font_family=mono_family("regular"),
+        no_wrap=True,
+        style=ft.TextStyle(letter_spacing=1.3),
+    )
+
+
+def table_header(columns: Sequence[str | tuple[str, int | None]]) -> ft.Container:
+    """Cabecera fija de tabla. Columna = ``"TÍTULO"`` o ``("TÍTULO", expand)``; sin expand se ajusta al contenido."""
+    cells: list[ft.Control] = []
+    for col in columns:
+        label, expand = (col, 1) if isinstance(col, str) else col
+        cells.append(ft.Container(content=kicker(label), expand=expand))
+    return ft.Container(
+        content=ft.Row(cells, spacing=SPACE_3, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+        padding=ft.Padding.symmetric(horizontal=12, vertical=8),
+        border=ft.Border(bottom=ft.BorderSide(1, BORDER_ROW)),
+    )
+
+
+def empty_state(
+    icon: str,
+    title: str,
+    subtitle: str = "",
+    action_label: str | None = None,
+    on_action=None,
+) -> ft.Column:
+    """Estado vacío alineado a la izquierda: icono Phosphor 24 px, título, frase y botón opcional."""
+    controls: list[ft.Control] = [
+        app_icon(icon, size=24, color=TEXT_MUTED),
+        ft.Text(title, size=15, color=TEXT_PRIMARY, font_family=FONT_HEADLINE_BOLD),
+    ]
+    if subtitle:
+        controls.append(ft.Text(subtitle, size=12, color=TEXT_MUTED, font_family=FONT))
+    if action_label and on_action:
+        controls.append(_ghost_btn(action_label, None, on_action, height=32))
+    return ft.Column(
+        controls,
+        spacing=SPACE_2,
+        horizontal_alignment=ft.CrossAxisAlignment.START,
+        tight=True,
+    )
+
+
+def hanko_seal(glyph: str, size: float = 18) -> ft.Container:
+    """Sello cuadrado bermellón (radio 2 px) con un glifo."""
+    return ft.Container(
+        content=ft.Text(
+            glyph,
+            size=max(8, int(size * 0.6)),
+            color=PAPER_BG,
+            font_family=FONT_HEADLINE_BOLD,
+            text_align=ft.TextAlign.CENTER,
+        ),
+        width=size,
+        height=size,
+        bgcolor=HANKO,
+        border_radius=RADIUS_SHARP,
+        alignment=ft.Alignment.CENTER,
+    )
+
+
+def collapsible_drawer(
+    title: str,
+    subtitle: str,
+    content: ft.Control,
+    expanded: bool = False,
+) -> ft.Container:
+    """Cajón colapsable de una línea («REGISTRO · N eventos»); clic en la cabecera alterna el contenido."""
+    body = ft.Container(content=content, visible=expanded, padding=ft.Padding.only(top=8))
+    caret = app_icon(PIcons.CARET_UP if expanded else PIcons.CARET_DOWN, size=14, color=TEXT_MUTED)
+
+    def _toggle(e=None):
+        body.visible = not body.visible
+        caret.value = PIcons.CARET_UP if body.visible else PIcons.CARET_DOWN
+        safe_update(body)
+        safe_update(caret)
+
+    header = ft.Container(
+        content=ft.Row(
+            [kicker(title), ft.Text(subtitle, size=11, color=TEXT_MUTED, font_family=FONT), ft.Container(expand=True), caret],
+            spacing=SPACE_3,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+        ink=True,
+        on_click=_toggle,
+    )
+    return ft.Container(
+        content=ft.Column([header, body], spacing=SPACE_0, tight=True),
+        padding=ft.Padding.symmetric(horizontal=12, vertical=8),
+        border=ft.Border.all(1, BORDER_ROW),
+        border_radius=RADIUS_SHARP,
+    )
+
+
+def fade_hairline(
+    *,
+    center_color: str = BORDER_CONTROL,
+    halo_color: str = ACCENT_HALO,
+    height: int = 1,
+) -> ft.Container:
+    """Filete horizontal con degradado lineal suave (sin línea dura en bordes)."""
+    return ft.Container(
+        height=height,
+        gradient=ft.LinearGradient(
+            begin=ft.Alignment.CENTER_LEFT,
+            end=ft.Alignment.CENTER_RIGHT,
+            colors=[
+                ft.Colors.TRANSPARENT,
+                halo_color,
+                center_color,
+                halo_color,
+                ft.Colors.TRANSPARENT,
+            ],
+            stops=[0.0, 0.2, 0.5, 0.8, 1.0],
+        ),
+    )

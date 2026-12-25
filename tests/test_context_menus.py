@@ -846,6 +846,12 @@ class TestContextMenus(unittest.TestCase):
         root = Path(__file__).resolve().parent.parent
         owned = [
             root / "ui/components/widgets.py",
+            root / "ui/components/base.py",
+            root / "ui/components/scaling.py",
+            root / "ui/components/buttons.py",
+            root / "ui/components/surfaces.py",
+            root / "ui/components/fields.py",
+            root / "ui/components/dialogs.py",
             root / "ui/components/context_menu.py",
             root / "ui/components/song_row.py",
             root / "ui/components/skeletons.py",

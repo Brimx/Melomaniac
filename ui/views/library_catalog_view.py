@@ -22,7 +22,6 @@ from core.models import PlaylistMeta
 from ui.components.widgets import (
     _ghost_btn,
     app_dialog,
-    app_icon_button,
     app_text,
     close_dialog,
     dialog_action,
@@ -31,7 +30,7 @@ from ui.components.widgets import (
     spawn_task,
 )
 from ui.theme.fonts import FONT_HEADLINE, FONT_HEADLINE_BOLD, mono_family
-from ui.theme.icons import PIcons, app_icon
+from ui.theme.icons import PIcons, app_icon, app_icon_button
 from ui.theme.tokens import (
     ACCENT,
     ACCENT_HALO,
