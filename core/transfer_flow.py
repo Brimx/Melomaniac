@@ -835,6 +835,16 @@ class TransferRunner:
                         await asyncio.to_thread(journal.update, job, "confirmed")
                         if prior["request"] == digest(ids):
                             return True, remote, len(ids), []
+                    elif (
+                        prior.get("before")
+                        and (
+                            digest(observed) == prior["before"]
+                            or digest(sorted(observed)) == prior.get("before_sorted")
+                        )
+                    ):
+                        # El destino sigue idéntico al estado previo: la petición anterior no escribió nada.
+                        await asyncio.to_thread(journal.update, job, "cancelled")
+                        continue
                 if phase == "review" and playlist_id and remote == playlist_id:
                     # La verificación ya falló una vez (p. ej. la plataforma
                     # deduplicó ids repetidos): el llamante anexa solo las que
@@ -866,6 +876,8 @@ class TransferRunner:
                 before = []
             job = await asyncio.to_thread(journal.create, "mutation", {
                 "target": target, "remote": playlist_id, "request": digest(ids),
+                "before": digest(before),
+                "before_sorted": digest(sorted(before)),
                 "expected": digest(before + ids),
                 "expected_sorted": digest(sorted(before + ids)),
             })

@@ -888,7 +888,7 @@ class PlaylistDetailView(ft.Container):
 
     def did_mount(self) -> None:
         self._unmounted = False
-        if self._init_reload_task is None and self._load_gen == 0:
+        if self._init_reload_task is None and (self._load_gen == 0 or self._loading):
             self._init_reload_task = spawn_task(self.reload())
             if self._init_reload_task is None:
                 self._page_ref.run_task(self.reload)

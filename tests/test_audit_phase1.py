@@ -373,5 +373,147 @@ class TestBug05And06SessionSignOut(_IsolatedConfigTestCase):
                 self.assertTrue(list(browser_session.spotify_candidates()))
 
 
+class TestBug07To10And68LoadsAndNavigation(_IsolatedConfigTestCase):
+    async def test_bug07_concurrent_load_playlist_does_not_mix_data(self) -> None:
+        import asyncio
+        from core.models import LoadState, PlaylistMeta
+        from core.state import AppState
+
+        gate_a = asyncio.Event()
+        tr_a = Track(id="a1", name="Song A", artist="Art A", album="Alb", duration="3:00", img_url="", platform="Spotify")
+        tr_b = Track(id="b1", name="Song B", artist="Art B", album="Alb", duration="3:00", img_url="", platform="Spotify")
+
+        async def _fake_fetch(_plat, pid, _progress=None):
+            if pid == "pl_a":
+                await gate_a.wait()
+                return PlaylistMeta(name="Playlist A"), [tr_a]
+            return PlaylistMeta(name="Playlist B"), [tr_b]
+
+        st = AppState(service=SimpleNamespace(fetch_playlist=_fake_fetch))
+        st.source = "Spotify"
+
+        t_a = asyncio.create_task(st.load_playlist("pl_a"))
+        await asyncio.sleep(0)
+        t_b = asyncio.create_task(st.load_playlist("pl_b"))
+        await t_b
+        self.assertEqual(st.playlist_id, "pl_b")
+        self.assertEqual(st.playlist_name, "Playlist B")
+        self.assertEqual([t.id for t in st.tracks], ["b1"])
+
+        # Ahora termina la carga vieja A: NO debe sobrescribir los datos de B
+        gate_a.set()
+        await t_a
+        self.assertEqual(st.playlist_id, "pl_b")
+        self.assertEqual(st.playlist_name, "Playlist B")
+        self.assertEqual([t.id for t in st.tracks], ["b1"])
+        self.assertEqual(st.load_state, LoadState.READY)
+
+    async def test_bug08_playlist_detail_restarts_load_after_unmount_mid_load(self) -> None:
+        import asyncio
+        from core.library_models import PlaylistSummary
+        from ui.views.playlist_detail_view import PlaylistDetailView
+
+        tr = Track(id="t1", name="Track 1", artist="Art", album="Alb", duration="3:00", img_url="", platform="Spotify")
+        calls = 0
+        gate = asyncio.Event()
+
+        async def _loader():
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                await gate.wait()
+            return None, [tr]
+
+        page = MagicMock()
+        page.width = 1280
+        page.height = 800
+        page.overlay = []
+        page.services = []
+        page.run_task = MagicMock(side_effect=lambda fn, *a: asyncio.create_task(fn(*a)))
+
+        summary = PlaylistSummary(platform="Spotify", id="pl_1", name="Mix", track_count=1)
+        detail = PlaylistDetailView(page, summary, service=None, on_back=lambda: None, loader=_loader)
+        detail.did_mount()
+        await asyncio.sleep(0)
+        # Salir antes de que termine la primera carga
+        detail.will_unmount()
+        gate.set()
+        await asyncio.sleep(0)
+        self.assertTrue(detail._loading)
+
+        # Volver a montar la vista debe reanudar reload() y terminar la carga
+        detail.did_mount()
+        if detail._init_reload_task is not None:
+            await detail._init_reload_task
+        await asyncio.sleep(0)
+        self.assertFalse(detail._loading)
+        self.assertEqual([x.id for x in detail._tracks], ["t1"])
+
+    async def test_bug09_network_error_before_write_does_not_lock_playlist_forever(self) -> None:
+        from unittest.mock import AsyncMock
+        from core.jobs import JobJournal
+        from core.transfer_flow import TransferRunner
+
+        service = MagicMock()
+        service.read_playlist_ids = AsyncMock(side_effect=[["orig"], ["orig"], ["orig"], ["orig", "id1"]])
+        service.add_tracks_to_playlist = AsyncMock(side_effect=[TimeoutError("net down"), 1])
+        journal = JobJournal(self.cfg_dir / "jobs.sqlite3")
+        runner = TransferRunner(MagicMock(service=service, job_journal=journal))
+        tracks = [Track("id1", "One", "Artist", "", "3:00", "", "Spotify")]
+
+        with self.assertRaises(TimeoutError):
+            await runner.append_remote_tracks("Spotify", "pl_net", tracks)
+
+        # Al reintentar tras volver la red, como el destino sigue exactamente igual a "orig",
+        # no debe quedarse bloqueado con «Comprueba el destino...».
+        added = await runner.append_remote_tracks("Spotify", "pl_net", tracks)
+        self.assertEqual(added, 1)
+
+    def test_bug10_home_view_recovers_after_will_unmount_and_did_mount(self) -> None:
+        from core.state import AppState
+        from ui.views.home_view import HomeView
+
+        player = MagicMock()
+        player.queue = SimpleNamespace(current=None)
+        player.state = "stopped"
+        state = AppState(service=None)
+        home = HomeView(MagicMock(width=1280.0, height=800.0), state, player_bar=player)
+        self.assertFalse(home._disposed)
+        self.assertIs(home._subscribed_player, player)
+
+        # Simular navegación fuera de Inicio y regreso
+        home.will_unmount()
+        self.assertTrue(home._disposed)
+        self.assertIsNone(home._subscribed_player)
+
+        home.did_mount()
+        self.assertFalse(home._disposed)
+        self.assertIs(home._subscribed_player, player)
+        home.dispose()
+
+    def test_bug68_sync_platform_ui_does_not_crash_with_unmounted_sidebar(self) -> None:
+        from core.state import AppState
+        from ui.shell.main_ui import PlaylistManagerUI
+
+        def _unmounted_update():
+            raise RuntimeError("Control must be added to the page first.")
+
+        fake_ui = SimpleNamespace(
+            page=SimpleNamespace(width=1280, height=800),
+            _catalog_open=False,
+            _url_mode=False,
+            _playlist_section=SimpleNamespace(visible=True, update=_unmounted_update),
+            _playlist_divider=SimpleNamespace(visible=True, update=_unmounted_update),
+            _empty_hint_text=SimpleNamespace(value="", update=_unmounted_update),
+            _dst_dd=SimpleNamespace(border=None, _last_border_key=None),
+        )
+        st = AppState(service=None)
+        st.source = "Archivo Local"
+        # No debe lanzar RuntimeError aunque _playlist_section/_playlist_divider no estén montados
+        PlaylistManagerUI._sync_platform_ui(fake_ui, st, is_local_src=True)
+        self.assertFalse(fake_ui._playlist_section.visible)
+        self.assertFalse(fake_ui._playlist_divider.visible)
+
+
 if __name__ == "__main__":
     unittest.main()

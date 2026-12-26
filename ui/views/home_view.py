@@ -246,6 +246,14 @@ class HomeView(ft.Container):
                 player_bar.subscribe_position(self._on_player_position)
             self._subscribed_player = player_bar
 
+    def did_mount(self) -> None:
+        super().did_mount()
+        self._disposed = False
+        if self.player_bar is not None and self._subscribed_player is None:
+            self.set_player_bar(self.player_bar)
+        if getattr(self, "_home_dirty", False):
+            self.refresh(update=True)
+
     def will_unmount(self) -> None:
         self._disposed = True
         self._persist_last_playback()

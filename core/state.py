@@ -314,6 +314,7 @@ class AppState:
 
         self._listeners: list[Callable[[], None]] = []
         self._lazy_task: Optional[asyncio.Task]   = None
+        self._load_gen: int                       = 0
         self.job_journal = job_journal
         self._transfer_runner = TransferRunner(self)
         self._download_runner = DownloadRunner(self)
@@ -461,6 +462,8 @@ class AppState:
         normalized_id = normalize_playlist_id(self.source, playlist_id)
         if not normalized_id:
             return
+        self._load_gen += 1
+        gen = self._load_gen
         self.playlist_id   = normalized_id
         self.tracks        = []
         self.source_tracks = []
@@ -494,7 +497,7 @@ class AppState:
         loading_active = True
 
         def _apply_progress(total: int, name: str) -> None:
-            if not loading_active:
+            if not loading_active or gen != self._load_gen:
                 return
             next_state = LoadState.LOADING_TRACKS if total else self.load_state
             if name == self.playlist_name and next_state == self.load_state:
@@ -522,6 +525,8 @@ class AppState:
                 self.source, playlist_id if self.source == "Apple Music" else normalized_id, _progress
             )
             loading_active = False
+            if gen != self._load_gen:
+                return
             if isinstance(meta, PlaylistMeta):
                 self.playlist_name = meta.name
                 self.playlist_description = meta.description or ""
@@ -534,17 +539,22 @@ class AppState:
             self.load_state    = LoadState.READY
         except RateLimitError as e:
             loading_active = False
+            if gen != self._load_gen:
+                return
             self.cb[self.source].trip(e.retry_after)
             self.load_state = LoadState.ERROR
             self.load_error = f"Rate limit en {e.platform}. Espera {e.retry_after}s."
         except Exception as e:  # pylint: disable=broad-exception-caught
             loading_active = False
+            if gen != self._load_gen:
+                return
             self._transfer_runner._record_auth_operation_failure(self.source, e)
             self.load_state = LoadState.ERROR
             self.load_error = str(e)
         finally:
             loading_active = False
-            self.notify()
+            if gen == self._load_gen:
+                self.notify()
 
     def load_local_tracks(self, tracks: list, playlist_name: str | None = None,
                              playlist_description: str = "", *,
@@ -553,6 +563,7 @@ class AppState:
             self._log("[WARN] Transferencia en curso; no se pueden cargar pistas locales.")
             return
         self.cancel_lazy_scan()
+        self._load_gen += 1
         self.playlist_id   = f"local_{uuid.uuid4().hex[:8]}"
         self.playlist_name = t("manage.playlist.default_local") if playlist_name is None else playlist_name
         self.playlist_description = playlist_description or ""
@@ -586,6 +597,7 @@ class AppState:
             self._log("[WARN] Transferencia en curso; no se pueden fusionar playlists.")
             return []
         self.cancel_lazy_scan()
+        self._load_gen += 1
         materialized = [list(src) for src in sources if src]
         raw_total = sum(len(src) for src in materialized)
         merged = merge_playlists(materialized, deduplicate=deduplicate)
@@ -625,6 +637,7 @@ class AppState:
             self._log("[WARN] Transferencia en curso; no se puede reiniciar la sesión.")
             return
         self.cancel_lazy_scan()
+        self._load_gen += 1
         self.playlist_id   = ""
         self.playlist_name = "Cargar una playlist"
         self.playlist_description = ""

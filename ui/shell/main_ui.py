@@ -659,8 +659,8 @@ class PlaylistManagerUI:
         if self._playlist_section.visible != (not is_local_src):
             self._playlist_section.visible = not is_local_src
             self._playlist_divider.visible = not is_local_src
-            self._playlist_section.update()
-            self._playlist_divider.update()
+            safe_update(self._playlist_section)
+            safe_update(self._playlist_divider)
         from ui.mobile import is_compact
 
         hint_key = {
