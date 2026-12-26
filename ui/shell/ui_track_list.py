@@ -17,6 +17,8 @@ from ui.theme.icons import PIcons
 # Por encima de este número conviene un único update del ListView en vez de
 # publicar una actualización por fila (transferencias masivas, reordenamientos).
 _ROW_UPDATE_BATCH_THRESHOLD = 16
+_INITIAL_LIST_ROW_BATCH = 40
+_LIST_ROW_CHUNK_SIZE = 40
 
 
 def _calc_skeleton_count(ui) -> int:
@@ -331,7 +333,6 @@ def _sync_list_state(ui, s, is_loading: bool, is_ready: bool, is_error: bool, is
     if is_error:
         ui._error_text.value = s.load_error
     if is_ready:
-        ui._stop_skeleton_pulse()
         # SOURCE|RESULT: izq = base original cuando hay transformación, si no display (lista única)
         is_dual = bool(getattr(s, 'show_dual', False) or getattr(s, 'dual_mode', 'lista') in ("doble", "preview"))
         if is_dual and getattr(s, 'source_tracks', None) and len(s.source_tracks) > 0:
@@ -339,6 +340,7 @@ def _sync_list_state(ui, s, is_loading: bool, is_ready: bool, is_error: bool, is
             ui._sync_list_view(s.source_tracks)
         else:
             ui._sync_list_view(s.display_tracks)
+        ui._stop_skeleton_pulse()
     has_tracks = len(s.tracks) > 0
     ui._organize_btn.disabled = not has_tracks
     ui._split_btn.disabled = not has_tracks
@@ -437,6 +439,16 @@ def _sync_list_view(ui, tracks: list[Track]) -> None:
                 ui._trigger_shimmer_reload(duration_ms=280)
         except Exception:
             pass
+        prev_batch = getattr(ui, "_list_batch_task", None)
+        if prev_batch is not None and not prev_batch.done():
+            try:
+                prev_batch.cancel()
+            except Exception:
+                pass
+        ui._list_batch_task = None
+        ui._list_batch_gen = int(getattr(ui, "_list_batch_gen", 0)) + 1
+        batch_gen = ui._list_batch_gen
+
         lv.controls.clear()
         show_album = not getattr(getattr(ui, "player_queue", None), "is_open", False)
         stream_enabled = bool(
@@ -448,35 +460,67 @@ def _sync_list_view(ui, tracks: list[Track]) -> None:
         use_compact_rows = _is_compact_rows(ui.page)
         if use_compact_rows:
             from ui.mobile.manage_mobile import CompactTrackRow
-        for i, track in enumerate(tracks, 1):
+
+        def _make_row(i: int, track: Track):
             has_local = bool(track.source_path and os.path.isfile(track.source_path))
             can_play = has_pb and (has_local or (stream_enabled and is_streamable_track(track)))
             if use_compact_rows:
-                lv.controls.append(
-                    CompactTrackRow(
-                        track,
-                        on_tap=lambda tr: ui.state.toggle_track(tr.id),
-                        on_toggle=lambda tr: ui.state.toggle_track(tr.id),
-                        on_menu=ui._open_compact_track_menu,
-                        draggable=True,
-                    )
+                return CompactTrackRow(
+                    track,
+                    on_tap=lambda tr: ui.state.toggle_track(tr.id),
+                    on_toggle=lambda tr: ui.state.toggle_track(tr.id),
+                    on_menu=ui._open_compact_track_menu,
+                    draggable=True,
                 )
+            return SongRow(
+                track, i, ui.state.toggle_track,
+                on_move=ui.state.move_track_to_position,
+                on_download=ui._on_row_download,
+                on_play=ui._on_row_play if can_play else None,
+                on_play_next=ui._on_row_play_next if can_play else None,
+                on_start_radio=ui.player_bar.start_radio if has_pb else None,
+                on_add_to_queue=ui._on_row_enqueue if can_play else None,
+                on_add_to_playlist=ui._on_row_add_to_playlist,
+                download_busy=download_busy,
+                download_done=(track.id in done_by_id),
+                show_album=show_album,
+            )
+
+        initial_batch = tracks[:_INITIAL_LIST_ROW_BATCH]
+        remaining = tracks[_INITIAL_LIST_ROW_BATCH:]
+        for i, track in enumerate(initial_batch, 1):
+            lv.controls.append(_make_row(i, track))
+        if remaining:
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                for i, track in enumerate(remaining, _INITIAL_LIST_ROW_BATCH + 1):
+                    lv.controls.append(_make_row(i, track))
             else:
-                lv.controls.append(
-                    SongRow(
-                        track, i, ui.state.toggle_track,
-                        on_move=ui.state.move_track_to_position,
-                        on_download=ui._on_row_download,
-                        on_play=ui._on_row_play if can_play else None,
-                        on_play_next=ui._on_row_play_next if can_play else None,
-                        on_start_radio=ui.player_bar.start_radio if has_pb else None,
-                        on_add_to_queue=ui._on_row_enqueue if can_play else None,
-                        on_add_to_playlist=ui._on_row_add_to_playlist,
-                        download_busy=download_busy,
-                        download_done=(track.id in done_by_id),
-                        show_album=show_album,
-                    )
-                )
+                async def _append_rest(rem_tracks=list(remaining), gen=batch_gen) -> None:
+                    idx = _INITIAL_LIST_ROW_BATCH + 1
+                    try:
+                        for offset in range(0, len(rem_tracks), _LIST_ROW_CHUNK_SIZE):
+                            await asyncio.sleep(0)
+                            if getattr(ui, "_list_batch_gen", 0) != gen:
+                                return
+                            chunk = rem_tracks[offset:offset + _LIST_ROW_CHUNK_SIZE]
+                            new_rows = [_make_row(j, tr) for j, tr in enumerate(chunk, idx)]
+                            idx += len(chunk)
+                            if getattr(ui, "_list_batch_gen", 0) != gen:
+                                return
+                            lv.controls.extend(new_rows)
+                            try:
+                                lv.update()
+                            except Exception:
+                                pass
+                    except asyncio.CancelledError:
+                        return
+                    finally:
+                        if getattr(ui, "_list_batch_task", None) is asyncio.current_task():
+                            ui._list_batch_task = None
+
+                ui._list_batch_task = loop.create_task(_append_rest())
         try:
             lv.update()
         except Exception:

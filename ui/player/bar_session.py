@@ -26,18 +26,21 @@ def _persist_playback_state(bar, *, sync: bool = False) -> None:
     abs_path = "" if cur_is_stream else os.path.abspath(cur.path)
 
     ordered = bar.queue.ordered_tracks()[:_MAX_PERSISTED_QUEUE]
-    raw_items: list[tuple[bool, dict]] = []
-    for it in ordered:
-        serialized = bar._serialize_playback_item(it)
-        if serialized is not None:
-            raw_items.append((it is cur, serialized))
-    if not any(is_cur for is_cur, _ in raw_items):
-        raw_items.insert(0, (True, cur_item))
+    snapshot_items: list[tuple[bool, PlayableTrack]] = [(it is cur, it) for it in ordered]
 
     pos_ms = max(0, int(bar._position_ms))
     setter = getattr(settings_store, "set_last_playback", None)
     if not callable(setter):
         return
+
+    src_pl = getattr(bar, "_source_playlist", None)
+    pl_payload = None
+    if src_pl is not None:
+        pl_id = str(getattr(src_pl, "id", "") or "").strip()
+        pl_plat = str(getattr(src_pl, "platform", "") or "").strip()
+        pl_name = str(getattr(src_pl, "name", "") or "").strip()
+        if pl_id and pl_plat:
+            pl_payload = {"platform": pl_plat, "id": pl_id, "name": pl_name}
 
     bar._persist_seq += 1
     seq = bar._persist_seq
@@ -48,6 +51,13 @@ def _persist_playback_state(bar, *, sync: bool = False) -> None:
                 return
             if not cur_is_stream and not os.path.isfile(abs_path):
                 return
+            raw_items: list[tuple[bool, dict]] = []
+            for is_cur, it in snapshot_items:
+                serialized = bar._serialize_playback_item(it)
+                if serialized is not None:
+                    raw_items.append((is_cur, serialized))
+            if not any(is_cur for is_cur, _ in raw_items):
+                raw_items.insert(0, (True, cur_item))
             valid_items: list[dict] = []
             q_paths: list[str] = []
             cur_index = 0
@@ -64,14 +74,6 @@ def _persist_playback_state(bar, *, sync: bool = False) -> None:
                 return
             if seq < bar._persist_seq:
                 return
-            src_pl = getattr(bar, "_source_playlist", None)
-            pl_payload = None
-            if src_pl is not None:
-                pl_id = str(getattr(src_pl, "id", "") or "").strip()
-                pl_plat = str(getattr(src_pl, "platform", "") or "").strip()
-                pl_name = str(getattr(src_pl, "name", "") or "").strip()
-                if pl_id and pl_plat:
-                    pl_payload = {"platform": pl_plat, "id": pl_id, "name": pl_name}
             try:
                 setter({
                     "path": abs_path,

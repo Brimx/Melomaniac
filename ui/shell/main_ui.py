@@ -954,6 +954,11 @@ class PlaylistManagerUI:
         except Exception:
             pass
         try:
+            if getattr(self, "_list_batch_task", None) and not self._list_batch_task.done():
+                self._list_batch_task.cancel()
+        except Exception:
+            pass
+        try:
             if self._view_shimmer_task and not self._view_shimmer_task.done():
                 self._view_shimmer_task.cancel()
         except Exception:

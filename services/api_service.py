@@ -95,12 +95,25 @@ NETWORK_CONCURRENCY = CFG_NETWORK_CONCURRENCY
 RATE_LIMIT_BACKOFF_STEPS = CFG_RATE_LIMIT_BACKOFF_STEPS
 
 
-def _client_prop(client_attr: str, field_name: str) -> property:
-    """Delega propiedades de autenticación/sesión al cliente compuesto."""
-    return property(
-        lambda self: getattr(getattr(self, client_attr), field_name),
-        lambda self, value: setattr(getattr(self, client_attr), field_name, value),
-    )
+def _client_prop(platform: str, client_attr: str, field_name: str, default: Any = "") -> property:
+    """Delega propiedades de autenticación/sesión al cliente compuesto sin instanciarlo al leer."""
+    def _getter(self):
+        clients = getattr(self, "_clients", None)
+        if clients is not None and isinstance(getattr(clients, "data", None), dict):
+            client = clients.data.get(platform)
+            if client is None:
+                if field_name == "auth_error":
+                    return getattr(self, "_unconfigured_auth_errors", {}).get(platform, default)
+                return default
+            return getattr(client, field_name)
+        return getattr(getattr(self, client_attr), field_name)
+
+    def _setter(self, value) -> None:
+        if field_name == "auth_error":
+            getattr(self, "_unconfigured_auth_errors", {}).pop(platform, None)
+        setattr(getattr(self, client_attr), field_name, value)
+
+    return property(_getter, _setter)
 
 
 def _platform_client(platform: str) -> property:
@@ -160,15 +173,15 @@ class MusicApiService:
     _apple = _platform_client("Apple Music")
     _spotify = _platform_client("Spotify")
 
-    youtube_auth_error = _client_prop("_youtube", "auth_error")
-    apple_auth_error = _client_prop("_apple", "auth_error")
-    spotify_auth_error = _client_prop("_spotify", "auth_error")
-    youtube_session_source = _client_prop("_youtube", "session_source")
-    apple_session_source = _client_prop("_apple", "session_source")
-    spotify_session_source = _client_prop("_spotify", "session_source")
-    youtube_preferred_source = _client_prop("_youtube", "preferred_source")
-    apple_preferred_source = _client_prop("_apple", "preferred_source")
-    spotify_preferred_source = _client_prop("_spotify", "preferred_source")
+    youtube_auth_error = _client_prop("YouTube Music", "_youtube", "auth_error", "")
+    apple_auth_error = _client_prop("Apple Music", "_apple", "auth_error", "")
+    spotify_auth_error = _client_prop("Spotify", "_spotify", "auth_error", "")
+    youtube_session_source = _client_prop("YouTube Music", "_youtube", "session_source", "")
+    apple_session_source = _client_prop("Apple Music", "_apple", "session_source", "")
+    spotify_session_source = _client_prop("Spotify", "_spotify", "session_source", "")
+    youtube_preferred_source = _client_prop("YouTube Music", "_youtube", "preferred_source", None)
+    apple_preferred_source = _client_prop("Apple Music", "_apple", "preferred_source", None)
+    spotify_preferred_source = _client_prop("Spotify", "_spotify", "preferred_source", None)
 
     def __init__(self, circuit_breakers: dict[str, CircuitBreaker]):
         """Inicializa la fachada con circuit breakers y clientes por plataforma."""
@@ -198,6 +211,7 @@ class MusicApiService:
             verify=shared_httpx_verify(),
         )
         self._clients = _PlatformClients(self._http_session)
+        self._unconfigured_auth_errors: dict[str, str] = {}
         self._library_identity = AccountVerifier(self)
         self._library_accounts = {}
 
@@ -228,16 +242,58 @@ class MusicApiService:
 
     async def init_youtube(self, creds: Optional[dict] = None) -> bool:
         """Inicializa y valida el cliente de YouTube Music."""
+        if creds is None:
+            from core.platform import is_android
+            from services import browser_session
+            from services.authentication import missing_session_error
+
+            if is_android() and not any(browser_session.youtube_candidates(None)):
+                if self._clients.data.get("YouTube Music") is not None:
+                    return await self._clients.data["YouTube Music"].init(None)
+                eff = browser_session.effective_preferred_source(None, "YouTube Music")
+                self._unconfigured_auth_errors["YouTube Music"] = missing_session_error(
+                    eff, "config/browser.json", browser_session.browser_diagnostic_note(eff)
+                )
+                return False
+        self._unconfigured_auth_errors.pop("YouTube Music", None)
         client = await asyncio.to_thread(getattr, self, "_youtube")
         return await client.init(creds)
 
     async def init_apple(self, creds: Optional[dict] = None) -> bool:
         """Inicializa y valida el cliente de Apple Music."""
+        if creds is None:
+            from core.platform import is_android
+            from services import browser_session
+            from services.authentication import missing_session_error
+
+            if is_android() and not any(browser_session.apple_candidates(None)):
+                if self._clients.data.get("Apple Music") is not None:
+                    return await self._clients.data["Apple Music"].init(None)
+                eff = browser_session.effective_preferred_source(None, "Apple Music")
+                self._unconfigured_auth_errors["Apple Music"] = missing_session_error(
+                    eff, "config/.env", browser_session.browser_diagnostic_note(eff)
+                )
+                return False
+        self._unconfigured_auth_errors.pop("Apple Music", None)
         client = await asyncio.to_thread(getattr, self, "_apple")
         return await client.init(creds)
 
     async def init_spotify(self, creds: Optional[dict] = None) -> bool:
         """Inicializa y valida el cliente de Spotify."""
+        if creds is None:
+            from core.platform import is_android
+            from services import browser_session
+            from services.authentication import missing_session_error
+
+            if is_android() and not any(browser_session.spotify_candidates(None)):
+                if self._clients.data.get("Spotify") is not None:
+                    return await self._clients.data["Spotify"].init(None)
+                eff = browser_session.effective_preferred_source(None, "Spotify")
+                self._unconfigured_auth_errors["Spotify"] = missing_session_error(
+                    eff, "config/spotify_cookies.json", browser_session.browser_diagnostic_note(eff)
+                )
+                return False
+        self._unconfigured_auth_errors.pop("Spotify", None)
         client = await asyncio.to_thread(getattr, self, "_spotify")
         return await client.init(creds)
 
