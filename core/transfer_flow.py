@@ -812,7 +812,19 @@ class TransferRunner:
         def digest(items):
             return hashlib.sha256(json.dumps(items).encode()).hexdigest()
 
+        def _is_partial_subset(observed_ids: list[str], prior_data: dict) -> bool:
+            before_ids = prior_data.get("before_ids")
+            req_ids = prior_data.get("requested_ids")
+            if not isinstance(before_ids, list) or not isinstance(req_ids, list):
+                return False
+            obs_c = Counter(observed_ids)
+            bef_c = Counter(before_ids)
+            req_c = Counter(req_ids)
+            # Todo lo previo sigue ahí y lo añadido desde entonces es un subconjunto de lo pedido.
+            return bef_c <= obs_c and (obs_c - bef_c) <= req_c
+
         target = {"platform": platform, "playlist": playlist_id, "title": title}
+        reused_remote_id = ""
         with journal.claim("transfer") as claimed:
             if not claimed:
                 raise RuntimeError("Otra transferencia está activa")
@@ -824,6 +836,28 @@ class TransferRunner:
                     await asyncio.to_thread(journal.update, job, "cancelled")
                     continue
                 remote = prior.get("remote")
+                if not remote and not playlist_id:
+                    # Creación fallida antes de recibir ID remoto: comprobar si llegó a crearse
+                    # en la plataforma para reutilizarla sin crear duplicados.
+                    lister = getattr(service, "list_library_playlists", None)
+                    if callable(lister):
+                        try:
+                            existing_pls = await lister(platform)
+                        except Exception:
+                            existing_pls = None
+                        if isinstance(existing_pls, list):
+                            match_pl = next(
+                                (p for p in existing_pls if getattr(p, "name", None) == title and getattr(p, "id", "")),
+                                None,
+                            )
+                            if match_pl is not None:
+                                remote = str(match_pl.id)
+                            else:
+                                await asyncio.to_thread(journal.update, job, "cancelled")
+                                continue
+                    else:
+                        await asyncio.to_thread(journal.update, job, "cancelled")
+                        continue
                 if remote:
                     observed = await service.read_playlist_ids(platform, remote)
                     # Orden insensible además del exacto: algunas plataformas
@@ -836,14 +870,21 @@ class TransferRunner:
                         if prior["request"] == digest(ids):
                             return True, remote, len(ids), []
                     elif (
-                        prior.get("before")
-                        and (
-                            digest(observed) == prior["before"]
-                            or digest(sorted(observed)) == prior.get("before_sorted")
+                        (
+                            prior.get("before")
+                            and (
+                                digest(observed) == prior["before"]
+                                or digest(sorted(observed)) == prior.get("before_sorted")
+                            )
                         )
+                        or _is_partial_subset(observed, prior)
                     ):
-                        # El destino sigue idéntico al estado previo: la petición anterior no escribió nada.
+                        # El destino sigue igual o solo recibió una parte de nuestra petición:
+                        # se cancela el trabajo incompleto y se continúa con las pistas faltantes.
                         await asyncio.to_thread(journal.update, job, "cancelled")
+                        if not playlist_id:
+                            # La playlist nueva ya se creó: reutilizarla sin crear duplicados.
+                            reused_remote_id = str(remote)
                         continue
                 if phase == "review" and playlist_id and remote == playlist_id:
                     # La verificación ya falló una vez (p. ej. la plataforma
@@ -853,6 +894,22 @@ class TransferRunner:
                     await asyncio.to_thread(journal.update, job, "cancelled")
                     continue
                 raise RuntimeError("Comprueba el destino antes de repetir la operación anterior")
+
+            if not playlist_id and reused_remote_id:
+                playlist_id = reused_remote_id
+                if tracks is None:
+                    tracks = [
+                        Track(
+                            id=tid,
+                            name="",
+                            artist="",
+                            album="",
+                            duration="",
+                            img_url="",
+                            platform=platform,
+                        )
+                        for tid in ids
+                    ]
 
             before_sets: list[set[str]] | None = None
             if playlist_id:
@@ -868,7 +925,7 @@ class TransferRunner:
                     before = await service.read_playlist_ids(platform, playlist_id)
                     present = set(before)
                 # El destino puede cambiar entre la prelectura de UI y el bloqueo.
-                tracks = [tr for tr in tracks if tr.id not in present]
+                tracks = [tr for tr in (tracks or []) if tr.id not in present]
                 ids = [tr.id for tr in tracks]
                 if not ids:
                     return True, playlist_id, 0, []
@@ -878,6 +935,8 @@ class TransferRunner:
                 "target": target, "remote": playlist_id, "request": digest(ids),
                 "before": digest(before),
                 "before_sorted": digest(sorted(before)),
+                "before_ids": list(before),
+                "requested_ids": list(ids),
                 "expected": digest(before + ids),
                 "expected_sorted": digest(sorted(before + ids)),
             })

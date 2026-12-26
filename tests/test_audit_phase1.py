@@ -469,6 +469,99 @@ class TestBug07To10And68LoadsAndNavigation(_IsolatedConfigTestCase):
         added = await runner.append_remote_tracks("Spotify", "pl_net", tracks)
         self.assertEqual(added, 1)
 
+    async def test_bug09_partial_append_and_failed_create_retry_without_duplicates(self) -> None:
+        from unittest.mock import AsyncMock
+        from core.jobs import JobJournal
+        from core.transfer_flow import TransferRunner
+
+        # 1) Corte de red tras escribir solo una parte: relee destino y añade solo lo que falta
+        service = MagicMock()
+        # Lecturas:
+        # 1a: before de intento 1 -> ["orig"]
+        # 2a: recovery de intento 2 -> ["orig", "id1"] (escritura parcial)
+        # 3a: before fresco de intento 2 -> ["orig", "id1"]
+        # 4a: verificación tras añadir id2 -> ["orig", "id1", "id2"]
+        service.read_playlist_ids = AsyncMock(side_effect=[
+            ["orig"],
+            ["orig", "id1"],
+            ["orig", "id1"],
+            ["orig", "id1", "id2"],
+        ])
+        appended_batches: list[list[str]] = []
+
+        async def _add_tracks(_plat, _pid, trs):
+            appended_batches.append([t.id for t in trs])
+            if len(appended_batches) == 1:
+                raise TimeoutError("cut mid-batch")
+            return len(trs)
+
+        service.add_tracks_to_playlist = AsyncMock(side_effect=_add_tracks)
+        journal = JobJournal(self.cfg_dir / "jobs_partial.sqlite3")
+        runner = TransferRunner(MagicMock(service=service, job_journal=journal))
+        tracks = [
+            Track("id1", "One", "Artist", "", "3:00", "", "Spotify"),
+            Track("id2", "Two", "Artist", "", "3:00", "", "Spotify"),
+        ]
+        with self.assertRaises(TimeoutError):
+            await runner.append_remote_tracks("Spotify", "pl_part", tracks)
+
+        added = await runner.append_remote_tracks("Spotify", "pl_part", tracks)
+        self.assertEqual(added, 1)
+        self.assertEqual(appended_batches, [["id1", "id2"], ["id2"]])
+
+        # 2a) Fallo al crear playlist nueva ANTES de crearse (sin remote): permite reintentar
+        svc_create = MagicMock()
+        svc_create.list_library_playlists = AsyncMock(return_value=[])
+        create_calls = 0
+
+        async def _create_before_id(plat, title, ids, desc, *, on_created):
+            nonlocal create_calls
+            create_calls += 1
+            if create_calls == 1:
+                raise TimeoutError("network before create")
+            on_created("pl_new_1")
+            return True, "pl_new_1", len(ids), []
+
+        svc_create.create_playlist = AsyncMock(side_effect=_create_before_id)
+        j_create = JobJournal(self.cfg_dir / "jobs_create1.sqlite3")
+        r_create = TransferRunner(MagicMock(service=svc_create, job_journal=j_create, _log=MagicMock()))
+        first = await r_create.create_remote_playlist("Spotify", "Nueva Lista", ["id1", "id2"])
+        self.assertFalse(first[0])
+        second = await r_create.create_remote_playlist("Spotify", "Nueva Lista", ["id1", "id2"])
+        self.assertEqual(second, (True, "pl_new_1", 2, []))
+        self.assertEqual(create_calls, 2)
+
+        # 2b) Fallo al crear playlist nueva DESPUÉS de crearse con escritura parcial:
+        # reutiliza la playlist ya creada y añade solo las faltantes sin crear duplicado
+        svc_dup = MagicMock()
+        svc_dup.read_playlist_ids = AsyncMock(side_effect=[
+            ["id1"],         # recovery observa solo id1 en pl_created
+            ["id1"],         # before fresco en pl_created
+            ["id1", "id2"],  # verificación tras añadir id2
+        ])
+        dup_added: list[list[str]] = []
+
+        async def _add_missing(_plat, _pid, trs):
+            dup_added.append([t.id for t in trs])
+            return len(trs)
+
+        svc_dup.add_tracks_to_playlist = AsyncMock(side_effect=_add_missing)
+
+        async def _create_partial(plat, title, ids, desc, *, on_created):
+            on_created("pl_created")
+            raise TimeoutError("network after partial insert")
+
+        svc_dup.create_playlist = AsyncMock(side_effect=_create_partial)
+        j_dup = JobJournal(self.cfg_dir / "jobs_create2.sqlite3")
+        r_dup = TransferRunner(MagicMock(service=svc_dup, job_journal=j_dup, _log=MagicMock()))
+        res1 = await r_dup.create_remote_playlist("Spotify", "Sin Duplicado", ["id1", "id2"])
+        self.assertFalse(res1[0])
+        res2 = await r_dup.create_remote_playlist("Spotify", "Sin Duplicado", ["id1", "id2"])
+        self.assertEqual(res2[0], True)
+        self.assertEqual(res2[1], "pl_created")
+        self.assertEqual(svc_dup.create_playlist.await_count, 1)
+        self.assertEqual(dup_added, [["id2"]])
+
     def test_bug10_home_view_recovers_after_will_unmount_and_did_mount(self) -> None:
         from core.state import AppState
         from ui.views.home_view import HomeView
