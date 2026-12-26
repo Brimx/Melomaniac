@@ -282,6 +282,7 @@ async def _verify_platform_async(view, platform: str) -> None:
         refs["verify_btn"].disabled = True
         safe_update(view)
     try:
+        settings_store.set_platform_signed_out(platform, False)
         browser_session.clear_cache()
         if view._auth_manager is not None:
             results = await view._auth_manager.check_sessions([platform])
@@ -332,28 +333,33 @@ def _on_sign_out_platform(view, platform: str) -> None:
 
 
 async def _sign_out_platform_async(view, platform: str) -> None:
+    from collections.abc import Mapping
     from services.authentication import clear_platform_credentials
 
     def _clear() -> None:
         clear_platform_credentials(platform)
+        settings_store.set_platform_signed_out(platform, True)
         browser_session.clear_cache()
 
     await asyncio.to_thread(_clear)
     svc = view._resolve_service()
     clients = getattr(svc, "_clients", None) if svc is not None else None
-    if isinstance(clients, dict) and platform in clients:
+    if svc is not None and callable(getattr(svc, "sign_out", None)):
+        svc.sign_out(platform)
+    elif isinstance(clients, Mapping) and platform in clients and clients[platform] is not None:
         cl = clients[platform]
-        for attr in ("_ytm", "_sp_login", "_apple_headers", "_apple_token"):
-            if hasattr(cl, attr):
-                setattr(cl, attr, None)
+        if callable(getattr(cl, "cleanup", None)):
+            cl.cleanup()
     if view._auth_manager is not None:
         st = getattr(view._auth_manager, "state", None)
         if st is not None and hasattr(st, "auth_session_ok"):
             st.auth_session_ok[platform] = False
+        if st is not None and hasattr(st, "auth_session_hint"):
+            st.auth_session_hint[platform] = ""
     view._provider_status[platform] = {
-        "ok": False,
-        "source": "",
-        "error": t("manage.sidebar.signed_out_one", platform=platform),
+        "kind": "muted",
+        "label": t("config.connections.status.unchecked"),
+        "meta": t("manage.sidebar.signed_out_one", platform=platform),
     }
     view._apply_provider_status_ui(platform)
     safe_update(view)

@@ -543,6 +543,9 @@ class ConfigWizard:
                 self.on_saved()
 
         async def _verify(p: str) -> PreFlightResult:
+            from services import settings_store
+
+            settings_store.set_platform_signed_out(p, False)
             am = self._auth_manager
             if am is None or not hasattr(am, "check_sessions"):
                 return PreFlightResult(p)
@@ -938,6 +941,9 @@ class ConfigWizard:
             self._set_preferred_source(platform, dd.value)
 
         async def _run() -> None:
+            from services import settings_store
+
+            settings_store.set_platform_signed_out(platform, False)
             browser_session.clear_cache()
             results = await self._auth_manager.check_sessions([platform])
             self._auth_manager.ingest_preflight_results(results)

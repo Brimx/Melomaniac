@@ -260,5 +260,118 @@ class TestBug04MirrorPreservesManualTracks(_IsolatedConfigTestCase):
             self.assertEqual([tr.id for tr in after.tracks], ["a", "manual-1"])
 
 
+class TestBug05And06SessionSignOut(_IsolatedConfigTestCase):
+    async def test_sign_out_clears_memory_clients_and_config_connections_has_no_keyerror(self) -> None:
+        from services.api_service import MusicApiService
+        from services.circuit_breaker import CircuitBreaker
+        from ui.shell import ui_session
+        from ui.views import config_connections
+
+        cbs = {p: CircuitBreaker(p) for p in ("YouTube Music", "Apple Music", "Spotify")}
+        svc = MusicApiService(cbs)
+
+        # Simular clientes ya iniciados en _PlatformClients (UserDict, no dict)
+        yt = SimpleNamespace(_ytm=object(), library_session=object(), session_source="Firefox", auth_error="")
+        yt.cleanup = MagicMock(side_effect=lambda: setattr(yt, "_ytm", None))
+        am = SimpleNamespace(
+            _am_headers={"Authorization": "Bearer x", "media-user-token": "tok"},
+            _am_public_headers={"Authorization": "Bearer pub"},
+            library_session=object(),
+            session_source="Firefox",
+            auth_error="",
+        )
+        am.cleanup = MagicMock(side_effect=lambda: (am._am_headers.clear(), am._am_public_headers.clear()))
+        sp = SimpleNamespace(_sp_login=object(), _sp_cfg=object(), library_session=object(), session_source="Firefox", auth_error="")
+        sp.cleanup = MagicMock(side_effect=lambda: setattr(sp, "_sp_login", None))
+        svc._clients.data["YouTube Music"] = yt
+        svc._clients.data["Apple Music"] = am
+        svc._clients.data["Spotify"] = sp
+        svc._http_session.headers["Authorization"] = "Bearer x"
+        svc._http_session.headers["media-user-token"] = "tok"
+
+        # 1) Cerrar sesión desde ui_session limpia memoria de _PlatformClients (incluido Apple _am_headers)
+        tasks = []
+        page = MagicMock()
+        page.run_task.side_effect = lambda fn, *a: tasks.append(fn(*a))
+        fake_ui = SimpleNamespace(
+            page=page,
+            state=SimpleNamespace(
+                service=svc,
+                source="Apple Music",
+                auth_session_ok={"YouTube Music": True, "Apple Music": True, "Spotify": True},
+                auth_session_hint={"YouTube Music": "ok", "Apple Music": "ok", "Spotify": "ok"},
+                notify=MagicMock(),
+            ),
+            _snack=MagicMock(),
+            _refresh_playlist_picker=MagicMock(),
+        )
+        with patch("services.authentication.clear_platform_credentials"):
+            ui_session._sign_out_platforms(fake_ui, ["Apple Music", "YouTube Music", "Spotify"])
+            for coro in tasks:
+                await coro
+
+        self.assertIsNone(yt._ytm)
+        self.assertEqual(am._am_headers, {})
+        self.assertIsNone(sp._sp_login)
+        self.assertNotIn("media-user-token", svc._http_session.headers)
+
+        # 2) Cerrar sesión desde Config → Conexiones no lanza KeyError: 'label' y limpia memoria
+        am._am_headers["media-user-token"] = "tok2"
+        badge_box = ft.Container()
+        meta_txt = ft.Text("")
+        view = SimpleNamespace(
+            _page_ref=page,
+            _service=svc,
+            _auth_manager=SimpleNamespace(service=svc, state=fake_ui.state),
+            _provider_status={},
+            _provider_ui={"Apple Music": {"badge": badge_box, "meta": meta_txt}},
+        )
+        view._resolve_service = lambda: config_connections._resolve_service(view)
+        view._apply_provider_status_ui = lambda p: config_connections._apply_provider_status_ui(view, p)
+
+        with patch("services.authentication.clear_platform_credentials"), \
+             patch("ui.views.config_connections.notify"), \
+             patch("ui.views.config_connections.safe_update"):
+            await config_connections._sign_out_platform_async(view, "Apple Music")
+
+        self.assertEqual(am._am_headers, {})
+        self.assertIn("label", view._provider_status["Apple Music"])
+
+    def test_signed_out_platform_does_not_relogin_from_browser_until_reconnected(self) -> None:
+        from services import browser_session
+
+        fake_prof = SimpleNamespace(browser="firefox", label="Firefox")
+        yt_cookies = [
+            (".youtube.com", "SAPISID", "abc123"),
+            (".youtube.com", "SID", "sid123"),
+            (".youtube.com", "HSID", "hsid123"),
+        ]
+        sp_cookies = [(".spotify.com", "sp_dc", "dc123")]
+        am_cookies = [(".music.apple.com", "media-user-token", "mut123")]
+
+        with patch.object(browser_session, "detect", return_value=[fake_prof]), \
+             patch.object(browser_session, "read_browser_json", return_value={}), \
+             patch.object(browser_session, "read_spotify_cookies", return_value={}), \
+             patch.object(browser_session, "read_env_values", return_value={}), \
+             patch.object(browser_session, "derive_apple_public_bearer", return_value="eyJ.fake.jwt"):
+            # Antes de cerrar sesión, lee el navegador
+            with patch.object(browser_session, "_profile_cookies", return_value=yt_cookies):
+                self.assertTrue(list(browser_session.youtube_candidates()))
+            # Tras cerrar sesión, recuerda el cierre y NO vuelve a leer el navegador
+            settings_store.set_platform_signed_out("YouTube Music", True)
+            settings_store.set_platform_signed_out("Spotify", True)
+            settings_store.set_platform_signed_out("Apple Music", True)
+            with patch.object(browser_session, "_profile_cookies", return_value=yt_cookies):
+                self.assertEqual(list(browser_session.youtube_candidates()), [])
+            with patch.object(browser_session, "_profile_cookies", return_value=sp_cookies):
+                self.assertEqual(list(browser_session.spotify_candidates()), [])
+            with patch.object(browser_session, "_profile_cookies", return_value=am_cookies):
+                self.assertEqual(list(browser_session.apple_candidates()), [])
+            # Al reconectar explícitamente, vuelve a leer el navegador
+            settings_store.set_platform_signed_out("Spotify", False)
+            with patch.object(browser_session, "_profile_cookies", return_value=sp_cookies):
+                self.assertTrue(list(browser_session.spotify_candidates()))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -240,8 +240,38 @@ class MusicApiService:
     def cleanup_sessions(self) -> None:
         self._cleanup_sessions()
 
+    def sign_out(self, platform: str) -> None:
+        """Cierra la sesión en memoria de ``platform`` sin instanciar clientes nuevos."""
+        client = self._clients.data.get(platform)
+        if client is not None:
+            if callable(getattr(client, "cleanup", None)):
+                client.cleanup()
+            else:
+                for attr in ("_ytm", "_sp_login", "_sp_cfg", "_sp_base", "_sp_song"):
+                    if hasattr(client, attr):
+                        setattr(client, attr, None)
+                for attr in ("_am_headers", "_am_public_headers"):
+                    if hasattr(client, attr):
+                        setattr(client, attr, {})
+            if hasattr(client, "session_source"):
+                client.session_source = ""
+            if hasattr(client, "auth_error"):
+                client.auth_error = ""
+        if platform == "Apple Music":
+            for hdr in ("Authorization", "media-user-token", "x-apple-music-user-token"):
+                self._http_session.headers.pop(hdr, None)
+        self._library_accounts.pop(platform, None)
+        self._unconfigured_auth_errors.pop(platform, None)
+        with self._details_lock:
+            for key in [k for k in self._details if k[0] == platform]:
+                self._details.pop(key, None)
+
     async def init_youtube(self, creds: Optional[dict] = None) -> bool:
         """Inicializa y valida el cliente de YouTube Music."""
+        if creds is not None:
+            from services import settings_store
+
+            settings_store.set_platform_signed_out("YouTube Music", False)
         if creds is None:
             from core.platform import is_android
             from services import browser_session
@@ -261,6 +291,10 @@ class MusicApiService:
 
     async def init_apple(self, creds: Optional[dict] = None) -> bool:
         """Inicializa y valida el cliente de Apple Music."""
+        if creds is not None:
+            from services import settings_store
+
+            settings_store.set_platform_signed_out("Apple Music", False)
         if creds is None:
             from core.platform import is_android
             from services import browser_session
@@ -280,6 +314,10 @@ class MusicApiService:
 
     async def init_spotify(self, creds: Optional[dict] = None) -> bool:
         """Inicializa y valida el cliente de Spotify."""
+        if creds is not None:
+            from services import settings_store
+
+            settings_store.set_platform_signed_out("Spotify", False)
         if creds is None:
             from core.platform import is_android
             from services import browser_session

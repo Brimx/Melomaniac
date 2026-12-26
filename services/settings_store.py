@@ -70,6 +70,7 @@ _KEY_BG_TEXTURE_INTENSITY = "bg_texture_intensity"
 _KEY_HOME_SHOW_RELEASES = "home_show_releases"
 _KEY_EXPLICIT_BADGE_STYLE = "explicit_badge_style"
 _KEY_PREFERRED_BROWSER = "preferred_browser"
+_KEY_SIGNED_OUT_PLATFORMS = "signed_out_platforms"
 _KEY_PREFERRED_BROWSERS = "preferred_browsers"
 _KEY_FADE_SECONDS = "fade_seconds"
 _KEY_RESUME_ON_OPEN = "resume_on_open"
@@ -1537,3 +1538,43 @@ def set_library_home_menu(entries: list[dict[str, Any]] | None) -> list[dict[str
         data[_KEY_LIBRARY_HOME_MENU] = clean
         save_settings(data)
         return clean
+
+
+def get_signed_out_platforms() -> set[str]:
+    """Plataformas donde el usuario cerró sesión explícitamente."""
+    raw = load_settings().get(_KEY_SIGNED_OUT_PLATFORMS)
+    if not isinstance(raw, list):
+        return set()
+    return {str(p).strip() for p in raw if isinstance(p, str) and p.strip()}
+
+
+def is_platform_signed_out(platform: str) -> bool:
+    """Indica si ``platform`` fue desconectada manualmente por el usuario."""
+    key = str(platform or "").strip()
+    if not key:
+        return False
+    return key in get_signed_out_platforms()
+
+
+def set_platform_signed_out(platform: str, signed_out: bool) -> None:
+    """Recuerda o limpia el cierre de sesión manual de ``platform``."""
+    key = str(platform or "").strip()
+    if not key:
+        return
+    with _LOCK:
+        data = load_settings()
+        raw = data.get(_KEY_SIGNED_OUT_PLATFORMS)
+        current = {str(p).strip() for p in raw if isinstance(p, str) and p.strip()} if isinstance(raw, list) else set()
+        if signed_out:
+            if key in current:
+                return
+            current.add(key)
+        else:
+            if key not in current:
+                return
+            current.discard(key)
+        if current:
+            data[_KEY_SIGNED_OUT_PLATFORMS] = sorted(current)
+        else:
+            data.pop(_KEY_SIGNED_OUT_PLATFORMS, None)
+        save_settings(data)

@@ -750,16 +750,27 @@ def derive_apple_public_bearer() -> str | None:
     return None
 
 
+def _browser_allowed(platform: str) -> bool:
+    """Devuelve False si el usuario cerró sesión en ``platform`` y no se ha reconectado."""
+    try:
+        from services import settings_store
+
+        return not settings_store.is_platform_signed_out(platform)
+    except Exception:
+        return True
+
+
 def youtube_candidates(
     preferred_source: str | None = None,
 ) -> Iterator[tuple[str, dict]]:
     """Itera candidatos ``(origen, headers)`` para YouTube Music: navegador primero, archivo después."""
     items: list[tuple[str, dict]] = []
-    for prof in detect():
-        cookies = _extract_youtube_cookie_map(_profile_cookies(prof))
-        headers = build_youtube_headers_from_cookies(cookies)
-        if headers is not None:
-            items.append((prof.label, headers))
+    if _browser_allowed("YouTube Music"):
+        for prof in detect():
+            cookies = _extract_youtube_cookie_map(_profile_cookies(prof))
+            headers = build_youtube_headers_from_cookies(cookies)
+            if headers is not None:
+                items.append((prof.label, headers))
 
     bj = read_browser_json()
     raw_cookie = str(bj.get("Cookie", "") or "").strip()
@@ -779,27 +790,28 @@ def spotify_candidates(
 ) -> Iterator[tuple[str, dict]]:
     """Itera candidatos ``(origen, dump)`` para Spotify: navegador primero, archivo después."""
     items: list[tuple[str, dict]] = []
-    for prof in detect():
-        sp_cookies: dict[str, str] = {}
-        for host, name, val in _profile_cookies(prof):
-            host_l = host.lower()
-            if name in SPOTIFY_ALLOWED_COOKIES and (
-                host_l == "spotify.com" or host_l.endswith(".spotify.com")
-            ):
-                sp_cookies[name] = val
-        if sp_cookies.get("sp_dc"):
-            cookie_dump = {"sp_dc": sp_cookies["sp_dc"]}
-            if sp_cookies.get("sp_key"):
-                cookie_dump["sp_key"] = sp_cookies["sp_key"]
-            items.append(
-                (
-                    prof.label,
-                    {
-                        "identifier": "browser",
-                        "cookies": cookie_dump,
-                    },
+    if _browser_allowed("Spotify"):
+        for prof in detect():
+            sp_cookies: dict[str, str] = {}
+            for host, name, val in _profile_cookies(prof):
+                host_l = host.lower()
+                if name in SPOTIFY_ALLOWED_COOKIES and (
+                    host_l == "spotify.com" or host_l.endswith(".spotify.com")
+                ):
+                    sp_cookies[name] = val
+            if sp_cookies.get("sp_dc"):
+                cookie_dump = {"sp_dc": sp_cookies["sp_dc"]}
+                if sp_cookies.get("sp_key"):
+                    cookie_dump["sp_key"] = sp_cookies["sp_key"]
+                items.append(
+                    (
+                        prof.label,
+                        {
+                            "identifier": "browser",
+                            "cookies": cookie_dump,
+                        },
+                    )
                 )
-            )
 
     sc = read_spotify_cookies()
     cookies = sc.get("cookies", {})
@@ -828,15 +840,16 @@ def apple_candidates(
 ) -> Iterator[tuple[str, dict]]:
     """Itera candidatos ``(origen, {'bearer', 'user_token'})`` para Apple Music."""
     profile_tokens: list[tuple[str, str]] = []
-    for prof in detect():
-        token = ""
-        for host, name, val in _profile_cookies(prof):
-            host_l = host.lower()
-            if name == "media-user-token" and "music.apple.com" in host_l:
-                if host_l in (".music.apple.com", "music.apple.com") or not token:
-                    token = val
-        if token:
-            profile_tokens.append((prof.label, token))
+    if _browser_allowed("Apple Music"):
+        for prof in detect():
+            token = ""
+            for host, name, val in _profile_cookies(prof):
+                host_l = host.lower()
+                if name == "media-user-token" and "music.apple.com" in host_l:
+                    if host_l in (".music.apple.com", "music.apple.com") or not token:
+                        token = val
+            if token:
+                profile_tokens.append((prof.label, token))
 
     env = read_env_values()
     env_bearer = env.get("APPLE_AUTH_BEARER", "").strip()
