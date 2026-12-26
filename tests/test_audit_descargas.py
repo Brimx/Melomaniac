@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import inspect
+import tempfile
+import unittest
 import asyncio
 import errno
 import subprocess
@@ -10,8 +13,6 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
-
-import pytest
 
 from core.models import Track
 
@@ -203,17 +204,18 @@ def test_downloads_view_install_ffmpeg_unblocks_button_on_exception():
 # Fallo 32: Deduplicación preserva versiones Live, Acústica, Radio Edit, Remix
 # ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize(
-    "variant_name",
-    [
+def test_deduplicate_preserves_distinct_versions():
+    for variant_name in (
         "Creep (Live)",
         "Creep (Acústica)",
         "Creep (Acoustic)",
         "Creep (Radio Edit)",
         "Creep (Remix)",
-    ],
-)
-def test_deduplicate_preserves_distinct_versions(variant_name):
+    ):
+        _check_version_is_preserved(variant_name)
+
+
+def _check_version_is_preserved(variant_name):
     from engine.organizer import deduplicate_tracks
 
     studio = _track(id="1", name="Creep", artist="Radiohead", duration_ms=238_000, platform="Spotify")
@@ -559,11 +561,39 @@ def test_job_journal_claim_cleans_up_lock_file(tmp_path):
     from core.jobs import JobJournal
 
     journal = JobJournal(tmp_path / "jobs.sqlite3")
-    with journal.claim("job123") as acquired:
+    with journal.claim("0123456789abcdef0123456789abcdef") as acquired:
         assert acquired is True
+    assert list(tmp_path.glob("*.lock")) == []
 
-    leftover_locks = list(tmp_path.glob("*.lock"))
-    assert leftover_locks == []
+    # Un bloqueo compartido conserva su archivo: borrarlo admitiría dos dueños en POSIX.
+    with journal.claim("transfer") as acquired:
+        assert acquired is True
+    assert [p.name for p in tmp_path.glob("*.lock")] == ["jobs.sqlite3.transfer.lock"]
+
+
+def test_storage_error_reported_as_text_marks_failed_not_paused(tmp_path):
+    from core.download_flow import _run_durable_download
+    from core.jobs import JobJournal
+    from engine.downloader import DOWNLOAD_PAUSED, DownloadResult
+
+    def _run(error):
+        journal = JobJournal(tmp_path / "text.sqlite3")
+        job_id = journal.create("download", {})
+
+        def _download(*_args, on_resolved, **_kwargs):
+            on_resolved("abc123")
+            return DownloadResult(ok=False, error=error)
+
+        result = _run_durable_download(
+            journal, job_id, _track(platform="Spotify"), tmp_path / "dest", _download,
+            threading.Event(), threading.Event(), skip_existing=False,
+        )
+        return journal.get(job_id)[0], result.code
+
+    state, code = _run("Descarga fallida: unable to write data: [Errno 28] No space left on device")
+    assert state == "failed"
+    assert code != DOWNLOAD_PAUSED
+    assert _run("Descarga fallida: HTTP Error 503")[0] == "paused"
 
 
 # ---------------------------------------------------------------------------
@@ -655,3 +685,27 @@ def test_track_list_cancels_pending_batch_when_search_narrows_to_visible_prefix(
             assert len(lv.controls) == utl._INITIAL_LIST_ROW_BATCH
 
     asyncio.run(_run())
+
+
+class TestAuditDescargas(unittest.TestCase):
+    """Expone las funciones ``test_*`` a ``unittest``, que es lo que ejecuta la CI."""
+
+
+def _as_method(func):
+    def method(self):
+        if "tmp_path" not in inspect.signature(func).parameters:
+            func()
+            return
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            func(Path(tmp))
+
+    return method
+
+
+for _name, _func in list(globals().items()):
+    if _name.startswith("test_") and callable(_func):
+        setattr(TestAuditDescargas, _name, _as_method(_func))
+
+
+if __name__ == "__main__":
+    unittest.main()

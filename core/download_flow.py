@@ -30,6 +30,12 @@ _STORAGE_ERRNOS = frozenset({
     errno.EROFS,
 })
 
+_STORAGE_ERROR_TOKENS = (
+    *(f"[errno {code}]" for code in sorted(_STORAGE_ERRNOS)),
+    "no space left on device",
+    "read-only file system",
+)
+
 _TRANSIENT_SEARCH_TOKENS = (
     "búsqueda fallida:",
     "timed out",
@@ -62,6 +68,12 @@ def _is_storage_error(exc: BaseException) -> bool:
     return isinstance(exc, PermissionError) or (
         isinstance(exc, OSError) and getattr(exc, "errno", None) in _STORAGE_ERRNOS
     )
+
+
+def _is_storage_error_text(error: object) -> bool:
+    """yt-dlp entrega disco lleno y permisos como texto, no como ``OSError``."""
+    low = str(error or "").lower()
+    return any(tok in low for tok in _STORAGE_ERROR_TOKENS)
 
 
 def _is_transient_search_error(error: object) -> bool:
@@ -167,6 +179,10 @@ def _run_durable_download(journal, job_id, track, target_dir, download, pause, c
                 shutil.rmtree(staged_dir, ignore_errors=True)
                 return DownloadResult(False, code=DOWNLOAD_PAUSED)
             if not result.ok:
+                if _is_storage_error_text(result.error):
+                    journal.update(job_id, "failed", error=result.error)
+                    shutil.rmtree(staged_dir, ignore_errors=True)
+                    return result
                 if not video_id:
                     if _is_transient_search_error(result.error):
                         journal.update(job_id, "paused", error="interrupted")

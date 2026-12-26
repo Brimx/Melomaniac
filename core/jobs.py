@@ -180,7 +180,9 @@ class JobJournal:
                             except OSError:
                                 pass
         finally:
-            if acquired:
+            # Solo los de cada descarga, que son de un uso. Borrar uno compartido
+            # («transfer», «app-instance») permitiría dos dueños a la vez en Linux y Android.
+            if acquired and re.fullmatch(r"[0-9a-f]{32}", scope):
                 try:
                     lock.unlink(missing_ok=True)
                 except OSError:
