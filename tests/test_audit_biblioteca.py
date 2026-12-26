@@ -243,5 +243,292 @@ class TestPlaylistDetailAudit(unittest.TestCase):
             self.assertEqual(played_items[0][0], "C:\\fake\\t1.mp3")
 
 
+class TestLibraryViewsAndCatalogAudit(unittest.TestCase):
+    def test_add_songs_reloads_open_playlist_detail(self) -> None:
+        from types import SimpleNamespace
+        from core.config import LOCAL_LIBRARY_LABEL
+        from core.library_models import PlaylistSummary
+        from ui.views import library_dialogs
+
+        summary = PlaylistSummary(platform=LOCAL_LIBRARY_LABEL, id="manifest-1", name="Mi Lista")
+        reloaded: list[str] = []
+
+        async def _fake_reload() -> None:
+            reloaded.append("reloaded")
+
+        captured_on_select: list = []
+
+        class _FakePanel:
+            def __init__(self, _page, _seed, *, on_select, **_kw):
+                captured_on_select.append(on_select)
+
+            def close(self) -> None:
+                pass
+
+        view = SimpleNamespace(
+            _page_ref=SimpleNamespace(),
+            app_state=SimpleNamespace(),
+            library_state=SimpleNamespace(notify=lambda: None),
+            _local_item_kind=lambda _s: "manifest",
+            _can_edit_remote=lambda _s: True,
+            _detail=SimpleNamespace(summary=summary, _unmounted=False, reload=_fake_reload),
+        )
+
+        async def _run() -> None:
+            with patch("ui.dialogs.recovery_panel.AlternativeSearchPanel", _FakePanel), \
+                 patch("ui.components.widgets.show_dialog"), \
+                 patch("ui.components.widgets.app_dialog", return_value=SimpleNamespace(on_dismiss=None)), \
+                 patch("ui.components.widgets.dialog_action", return_value=SimpleNamespace()), \
+                 patch("ui.views.library_dialogs.notify"), \
+                 patch("engine.local_manifests.append_tracks_to_manifest", return_value=(object(), 1)):
+                library_dialogs._open_add_songs_dialog(view, summary)
+                self.assertEqual(len(captured_on_select), 1)
+                cand = SimpleNamespace(track=_mk_track("Nueva", "Artista", track_id="t9"))
+                await captured_on_select[0](cand)
+                await asyncio.sleep(0.05)
+
+        asyncio.run(_run())
+        self.assertEqual(reloaded, ["reloaded"])
+
+    def test_filter_menu_in_catalog_does_not_mutate_global_sort_or_playlist_filters(self) -> None:
+        from types import SimpleNamespace
+        from ui.views import library_filters
+        from ui.views.library_catalog_view import ARTISTS_TAB_KEY
+
+        captured_actions: list = []
+        catalog_sorts: list[tuple[str, str]] = []
+        global_sorts: list[int] = []
+
+        view = SimpleNamespace(
+            _platform=ARTISTS_TAB_KEY,
+            _active_filters=set(),
+            _sort_mode=0,
+            _catalog_sort={},
+            _page_ref=SimpleNamespace(),
+            _toggle_filter=lambda k: None,
+            _clear_filters=lambda: None,
+            _sync_filter_btn_label=lambda: None,
+            _set_sort_mode=lambda m: global_sorts.append(m),
+            _set_catalog_sort=lambda tab, mode: catalog_sorts.append((tab, mode)),
+            _on_refresh=lambda: None,
+        )
+
+        with patch(
+            "ui.views.library_filters.show_context_menu",
+            side_effect=lambda _page, actions, **_kw: captured_actions.extend(actions),
+        ):
+            library_filters._open_filter_menu(view)
+
+        # No debe ofrecer filtros de playlist ni llamar _set_sort_mode global
+        for act in captured_actions:
+            act.on_click()
+        self.assertEqual(global_sorts, [])
+        self.assertGreater(len(catalog_sorts), 0)
+
+    def test_catalog_load_error_stops_retrying_and_shows_error_state(self) -> None:
+        from types import SimpleNamespace
+        import flet as ft
+        from ui.views import library_sections
+        from ui.views.library_catalog_view import ARTISTS_TAB_KEY
+
+        load_calls = 0
+
+        def _failing_loader():
+            nonlocal load_calls
+            load_calls += 1
+            raise RuntimeError("boom catalog")
+
+        async def _run() -> None:
+            view = SimpleNamespace(
+                visible=True,
+                _detail=None,
+                _platform=ARTISTS_TAB_KEY,
+                _catalog=None,
+                _catalog_loading=False,
+                _catalog_dirty=True,
+                _catalog_sort={},
+                _catalog_gen=0,
+                _catalog_card_cache={},
+                _search_query="",
+                _page_ref=SimpleNamespace(width=1100),
+                _rebuild_platform_selector=lambda: None,
+                _lib_bar=SimpleNamespace(visible=False),
+                _sort_btn=SimpleNamespace(visible=True),
+                _add_folder_btn=SimpleNamespace(visible=True),
+                _import_manifest_btn=SimpleNamespace(visible=True),
+                _local_seg=SimpleNamespace(visible=True),
+                _local_legend=SimpleNamespace(visible=True),
+                _filter_chip_btns={},
+                _loading_bar=SimpleNamespace(value=0, visible=False),
+                _status_text=SimpleNamespace(value=""),
+                _status_row=None,
+                _result_count_text=SimpleNamespace(value=""),
+                _catalog_list=SimpleNamespace(controls=[], padding=None),
+                _catalog_stack=SimpleNamespace(controls=[]),
+                _catalog_pane=SimpleNamespace(controls=[], visible=False),
+                _grid=SimpleNamespace(visible=True),
+                _empty=SimpleNamespace(visible=False),
+                _filter_empty=SimpleNamespace(visible=False),
+                _on_platform_select=lambda _p: None,
+                _set_catalog_sort=lambda _k, _m: None,
+            )
+            view._request_catalog = lambda force=False: library_sections._request_catalog(view, force=force)
+            view._refresh = lambda: library_sections._refresh_catalog(view, ARTISTS_TAB_KEY)
+
+            with patch("core.library_catalog.load_library_catalog", side_effect=_failing_loader):
+                library_sections._refresh_catalog(view, ARTISTS_TAB_KEY)
+                await asyncio.sleep(0.08)
+
+            self.assertEqual(load_calls, 1)
+            self.assertFalse(view._loading_bar.visible)
+            self.assertTrue(len(view._catalog_list.controls) > 0)
+
+        asyncio.run(_run())
+
+    def test_catalog_changes_during_load_trigger_followup_reload(self) -> None:
+        from types import SimpleNamespace
+        from core.library_catalog import build_library_catalog
+        from ui.views import library_sections
+        from ui.views.library_catalog_view import ARTISTS_TAB_KEY
+
+        calls = 0
+        cat_v1 = build_library_catalog([_mk_track("Old", "Artist 1")])
+        cat_v2 = build_library_catalog([_mk_track("Old", "Artist 1"), _mk_track("New", "Artist 2")])
+
+        async def _run() -> None:
+            started = asyncio.Event()
+            release = asyncio.Event()
+            loop = asyncio.get_running_loop()
+
+            def _loader():
+                nonlocal calls
+                calls += 1
+                if calls == 1:
+                    loop.call_soon_threadsafe(started.set)
+                    import time
+                    deadline = time.monotonic() + 2.0
+                    while not release.is_set() and time.monotonic() < deadline:
+                        time.sleep(0.01)
+                    return cat_v1
+                return cat_v2
+
+            view = SimpleNamespace(
+                visible=True,
+                _detail=None,
+                _platform=ARTISTS_TAB_KEY,
+                _catalog=None,
+                _catalog_loading=False,
+                _catalog_dirty=True,
+                _local_dirty=False,
+                _catalog_card_cache={},
+                _refresh=lambda: None,
+            )
+            view._request_catalog = lambda force=False: library_sections._request_catalog(view, force=force)
+
+            with patch("core.library_catalog.load_library_catalog", side_effect=_loader):
+                library_sections._request_catalog(view)
+                await asyncio.wait_for(started.wait(), timeout=2.0)
+                # Simular cambio de biblioteca mientras la carga 1 está en curso
+                library_sections._invalidate_local(view)
+                release.set()
+                for _ in range(50):
+                    if calls >= 2 and not view._catalog_loading:
+                        break
+                    await asyncio.sleep(0.02)
+
+            self.assertEqual(calls, 2)
+            self.assertIs(view._catalog, cat_v2)
+
+        asyncio.run(_run())
+
+    def test_playlist_card_remove_label_specifies_platform_for_remote(self) -> None:
+        from core.config import LOCAL_LIBRARY_LABEL
+        from core.library_models import PlaylistSummary
+        from ui.components.playlist_card import PlaylistCard
+
+        remote_summary = PlaylistSummary(platform="Spotify", id="sp-1", name="Remote PL")
+        local_summary = PlaylistSummary(platform=LOCAL_LIBRARY_LABEL, id="loc-1", name="Local PL")
+
+        remote_card = PlaylistCard(remote_summary, on_remove=lambda _s: None)
+        local_card = PlaylistCard(local_summary, on_remove=lambda _s: None)
+
+        remote_labels = [a.label for a in remote_card.context_actions()]
+        local_labels = [a.label for a in local_card.context_actions()]
+
+        self.assertTrue(
+            any("Spotify" in lbl for lbl in remote_labels),
+            f"Expected platform name in remote remove label, got {remote_labels}",
+        )
+        self.assertFalse(any("Spotify" in lbl for lbl in local_labels))
+
+    def test_catalog_cards_expose_context_menu_button_and_right_click(self) -> None:
+        import flet as ft
+        from core.library_catalog import build_library_catalog
+        from ui.components.context_menu import ContextMenuAction
+        from ui.views.library_catalog_view import build_catalog_card
+
+        cat = build_library_catalog([_mk_track("Song", "Artist X", album="Album Y")])
+        artist_group = cat.artists[0]
+        album_group = cat.albums[0]
+        actions = [ContextMenuAction("Abrir", on_click=lambda: None)]
+
+        def _has_gesture_detector(ctrl: ft.Control) -> bool:
+            if isinstance(ctrl, ft.GestureDetector) and (
+                ctrl.on_secondary_tap_down is not None or ctrl.on_secondary_tap_up is not None
+            ):
+                return True
+            content = getattr(ctrl, "content", None)
+            if isinstance(content, ft.Control) and _has_gesture_detector(content):
+                return True
+            for child in getattr(ctrl, "controls", None) or ():
+                if isinstance(child, ft.Control) and _has_gesture_detector(child):
+                    return True
+            return False
+
+        from core.i18n import t as _t
+        expected_tooltip = _t("library.catalog.options_tooltip")
+
+        def _has_dots_button(ctrl: ft.Control) -> bool:
+            if getattr(ctrl, "tooltip", None) == expected_tooltip:
+                return True
+            content = getattr(ctrl, "content", None)
+            if isinstance(content, ft.Control) and _has_dots_button(content):
+                return True
+            for child in getattr(ctrl, "controls", None) or ():
+                if isinstance(child, ft.Control) and _has_dots_button(child):
+                    return True
+            return False
+
+        for grp in (artist_group, album_group):
+            card = build_catalog_card(
+                grp,
+                on_open=lambda _g: None,
+                on_context_actions=lambda _g: actions,
+            )
+            self.assertTrue(_has_gesture_detector(card), f"Missing right-click GestureDetector for {grp.kind}")
+            self.assertTrue(_has_dots_button(card), f"Missing context menu button for {grp.kind}")
+
+    def test_hydrate_artist_photos_respects_covers_online_setting(self) -> None:
+        import flet as ft
+        from ui.views.library_catalog_view import hydrate_artist_photos
+
+        holder = ft.Container()
+        holder._artist_key = "daft_punk"
+        called = False
+
+        def _fake_resolve(_name: str):
+            nonlocal called
+            called = True
+            return None
+
+        async def _run() -> None:
+            with patch("services.settings_store.get_covers_online", return_value=False), \
+                 patch("services.covers.resolve_artist_photo_path", side_effect=_fake_resolve):
+                await hydrate_artist_photos([("Daft Punk", holder)], is_stale=lambda: False)
+
+        asyncio.run(_run())
+        self.assertFalse(called)
+
+
 if __name__ == "__main__":
     unittest.main()

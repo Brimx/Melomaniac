@@ -211,6 +211,9 @@ def _open_all_downloaded_tracks(view) -> None:
 def _invalidate_local(view) -> None:
     view._local_dirty = True
     view._catalog_dirty = True
+    view._catalog_error = ""
+    if getattr(view, "_catalog_loading", False):
+        view._catalog_reload_pending = True
     if view.visible and view._platform in CATALOG_TAB_KIND and view._detail is None:
         view._request_catalog(force=True)
         return
@@ -532,6 +535,8 @@ def _refresh_all_playlists(view) -> None:
 
     view._rebuild_platform_selector()
     view._lib_bar.visible = True
+    if getattr(view, "_sort_btn", None) is not None:
+        view._sort_btn.visible = True
     view._add_folder_btn.visible = False
     view._import_manifest_btn.visible = False
     view._local_seg.visible = False
@@ -622,26 +627,42 @@ def _refresh_all_playlists(view) -> None:
 
 def _request_catalog(view, *, force: bool = False) -> None:
     if view._catalog_loading:
+        if force or view._catalog_dirty:
+            view._catalog_reload_pending = True
+        return
+    if not force and getattr(view, "_catalog_error", "") and view._catalog is None:
         return
     if not force and not view._catalog_dirty and view._catalog is not None:
         return
     view._catalog_loading = True
+    view._catalog_dirty = False
+    view._catalog_reload_pending = False
+    view._catalog_error = ""
 
     async def _load() -> None:
         from core.library_catalog import load_library_catalog
 
+        err = ""
         try:
             catalog = await asyncio.to_thread(load_library_catalog)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001
             catalog = None
+            err = str(exc) or exc.__class__.__name__
         finally:
             view._catalog_loading = False
         if catalog is not None:
             view._catalog = catalog
-            view._catalog_dirty = False
+            view._catalog_error = ""
             card_cache = getattr(view, "_catalog_card_cache", None)
             if isinstance(card_cache, dict):
                 card_cache.clear()
+        else:
+            view._catalog_error = err
+        if getattr(view, "_catalog_reload_pending", False) or view._catalog_dirty:
+            view._catalog_reload_pending = False
+            view._catalog_dirty = True
+            view._request_catalog(force=True)
+            return
         if view.visible and view._detail is None and (
             view._platform in CATALOG_TAB_KIND or view._platform == HOME_TAB_KEY
         ):
@@ -675,12 +696,84 @@ def _open_catalog_group(view, group) -> None:
     view._show_playlist_detail()
 
 
+def _catalog_group_actions(view, group):
+    """Acciones de menú contextual (⋮ y clic derecho) para tarjetas de catálogo."""
+    from ui.components.context_menu import ContextMenuAction
+    from ui.components.widgets import notify
+
+    tracks = list(group.tracks)
+    actions: list[ContextMenuAction] = [
+        ContextMenuAction(
+            t("library.catalog.action_open"),
+            icon=PIcons.FOLDER_OPEN,
+            on_click=lambda g=group: view._open_catalog_group(g),
+        ),
+    ]
+    pb = getattr(view, "player_bar", None)
+    if pb is not None and tracks:
+        if hasattr(pb, "play_tracks"):
+            actions.append(
+                ContextMenuAction(
+                    t("components.playlist_card.action_play"),
+                    icon=PIcons.PLAY,
+                    on_click=lambda trs=tracks: pb.play_tracks(trs, start_index=0, include_remote=True),
+                )
+            )
+            actions.append(
+                ContextMenuAction(
+                    t("components.playlist_card.action_shuffle"),
+                    icon=PIcons.SHUFFLE,
+                    on_click=lambda trs=tracks: pb.play_tracks(trs, include_remote=True, shuffle=True),
+                )
+            )
+        if hasattr(pb, "enqueue_track"):
+            def _enqueue(trs=tracks) -> None:
+                added = sum(1 for tr in trs if pb.enqueue_track(tr))
+                if added:
+                    notify(view._page_ref, tn("playlist_detail.notify.enqueued_one", "playlist_detail.notify.enqueued_other", added))
+            actions.append(
+                ContextMenuAction(
+                    t("components.playlist_card.action_add_queue"),
+                    icon=PIcons.QUEUE,
+                    on_click=_enqueue,
+                )
+            )
+    on_gestion = getattr(view, "_on_open_gestion", None)
+    if callable(on_gestion) and tracks:
+        def _send_gestion(lbl=group.label, trs=tracks) -> None:
+            try:
+                on_gestion(lbl, list(trs), platform="")
+            except TypeError:
+                on_gestion(lbl, list(trs))
+        actions.append(
+            ContextMenuAction(
+                t("search.detail.load_in_gestion"),
+                icon=PIcons.ARROWS_LEFT_RIGHT,
+                on_click=_send_gestion,
+                divider_before=True,
+            )
+        )
+    on_export = getattr(view, "_on_export_list", None)
+    if callable(on_export) and tracks:
+        actions.append(
+            ContextMenuAction(
+                t("playlist_detail.btn.export_list"),
+                icon=PIcons.EXPORT,
+                on_click=lambda lbl=group.label, trs=tracks: on_export(lbl, list(trs)),
+            )
+        )
+    return actions
+
+
 def _refresh_catalog(view, tab_key: str) -> None:
     """Vista agrupada de Biblioteca (Artistas, Álbumes, Géneros o Años) con orden alfabético."""
     from core.library_catalog import filter_catalog_groups
+    from ui.components.widgets import empty_state
 
     view._rebuild_platform_selector()
     view._lib_bar.visible = True
+    if getattr(view, "_sort_btn", None) is not None:
+        view._sort_btn.visible = False
     view._add_folder_btn.visible = False
     view._import_manifest_btn.visible = False
     view._local_seg.visible = False
@@ -690,6 +783,49 @@ def _refresh_catalog(view, tab_key: str) -> None:
 
     kind = CATALOG_TAB_KIND[tab_key]
     sort_mode = view._catalog_sort.get(tab_key) or default_sort_for_kind(kind)
+
+    catalog_err = str(getattr(view, "_catalog_error", "") or "")
+    if catalog_err and view._catalog is None:
+        view._loading_bar.value = 0
+        view._loading_bar.visible = False
+        view._status_text.value = catalog_err[:120]
+        if getattr(view, "_status_row", None) is not None:
+            view._status_row.visible = True
+
+        def _retry_catalog(_e=None) -> None:
+            view._catalog_error = ""
+            view._catalog_dirty = True
+            view._request_catalog(force=True)
+            view._refresh()
+
+        view._catalog_list.controls = [
+            ft.Container(
+                padding=ft.Padding.symmetric(horizontal=16, vertical=24),
+                content=empty_state(
+                    PIcons.WARNING_CIRCLE,
+                    t("library.catalog.error_title"),
+                    catalog_err[:200],
+                    action_label=t("playlist_detail.btn.retry"),
+                    on_action=_retry_catalog,
+                ),
+            )
+        ]
+        view._catalog_stack.controls = [view._catalog_list]
+        view._catalog_pane.controls = [
+            build_catalog_header(
+                tab_key,
+                0,
+                sort_mode=sort_mode,
+                on_back=lambda: view._on_platform_select(HOME_TAB_KEY),
+                on_sort_change=lambda m, k=tab_key: view._set_catalog_sort(k, m),
+            ),
+            view._catalog_stack,
+        ]
+        view._grid.visible = False
+        view._catalog_pane.visible = True
+        view._empty.visible = False
+        view._filter_empty.visible = False
+        return
 
     if view._catalog is None or view._catalog_dirty:
         view._loading_bar.value = None
@@ -767,6 +903,7 @@ def _refresh_catalog(view, tab_key: str) -> None:
     _is_stale = lambda g=gen, k=tab_key: (
         view._catalog_gen != g or view._platform != k or view._detail is not None
     )
+    _group_actions = lambda g: _catalog_group_actions(view, g)
     if len(row_specs) > _CATALOG_INITIAL_ROWS:
         try:
             loop = asyncio.get_running_loop()
@@ -776,6 +913,7 @@ def _refresh_catalog(view, tab_key: str) -> None:
                 cols=cols,
                 art_box=art_box,
                 on_open=view._open_catalog_group,
+                on_context_actions=_group_actions,
                 pending_artist_slots=pending_artists if kind == "artists" else None,
                 card_cache=card_cache,
             )
@@ -785,6 +923,7 @@ def _refresh_catalog(view, tab_key: str) -> None:
                 cols=cols,
                 art_box=art_box,
                 on_open=view._open_catalog_group,
+                on_context_actions=_group_actions,
                 pending_artist_slots=pending_artists if kind == "artists" else None,
                 card_cache=card_cache,
             )
@@ -813,6 +952,7 @@ def _refresh_catalog(view, tab_key: str) -> None:
                             cols=cur_cols,
                             art_box=cur_art,
                             on_open=view._open_catalog_group,
+                            on_context_actions=_group_actions,
                             pending_artist_slots=chunk_pending if cur_kind == "artists" else None,
                             card_cache=card_cache,
                         )
@@ -835,6 +975,7 @@ def _refresh_catalog(view, tab_key: str) -> None:
             cols=cols,
             art_box=art_box,
             on_open=view._open_catalog_group,
+            on_context_actions=_group_actions,
             pending_artist_slots=pending_artists if kind == "artists" else None,
             card_cache=card_cache,
         )
@@ -876,6 +1017,8 @@ def _refresh_catalog(view, tab_key: str) -> None:
 def _refresh_local(view) -> None:
     """Fuente Local: separa Carpetas (3.3) y Playlists locales (descargadas + importadas)."""
     view._rebuild_platform_selector()
+    if getattr(view, "_sort_btn", None) is not None:
+        view._sort_btn.visible = True
     folders, downloaded, imported = view._local_sections
 
     view._add_folder_btn.visible = True

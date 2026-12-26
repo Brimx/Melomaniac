@@ -19,11 +19,17 @@ from core.i18n import t, tn
 from core.library_catalog import CatalogGroup, group_catalog_by_letter
 from core.library_models import PlaylistSummary
 from core.models import PlaylistMeta
+from ui.components.context_menu import (
+    ContextMenuAction,
+    build_context_menu_button,
+    wrap_with_context_menu,
+)
 from ui.components.widgets import (
     _ghost_btn,
     app_dialog,
     app_text,
     close_dialog,
+    control_page,
     dialog_action,
     safe_update,
     show_dialog,
@@ -236,6 +242,7 @@ def build_catalog_card(
     group: CatalogGroup,
     *,
     on_open: Callable[[CatalogGroup], None],
+    on_context_actions: Callable[[CatalogGroup], list[ContextMenuAction]] | None = None,
     pending_artist_slots: list[tuple[str, ft.Container]] | None = None,
     art_box: int = _ART_BOX,
     expand: bool = False,
@@ -279,6 +286,75 @@ def build_catalog_card(
     else:
         sub_text = tracks_label
 
+    title_txt = app_text(
+        group.label,
+        size=FS_SM,
+        color=TEXT_PRIMARY,
+        font_family=FONT_HEADLINE,
+        weight=ft.FontWeight.W_600,
+        max_lines=1,
+    )
+    sub_ctrl = app_text(
+        sub_text,
+        size=FS_META,
+        color=TEXT_MUTED,
+        max_lines=1,
+    )
+
+    card_ref: list[ft.Container | None] = [None]
+
+    if on_context_actions is not None:
+        actions_fn = lambda g=group: on_context_actions(g)
+        menu_btn = build_context_menu_button(
+            actions_fn,
+            title=group.label,
+            tooltip=t("library.catalog.options_tooltip"),
+            icon_size=15,
+            width=24,
+            height=24,
+            compact_target=False,
+        )
+        footer_row: ft.Control = ft.Row(
+            controls=[
+                ft.Column(
+                    controls=[title_txt, sub_ctrl],
+                    spacing=SPACE_0,
+                    horizontal_alignment=ft.CrossAxisAlignment.START,
+                    tight=True,
+                    expand=True,
+                ),
+                menu_btn,
+            ],
+            spacing=SPACE_1,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        )
+        inner_col: ft.Control = ft.Column(
+            controls=[
+                ft.Container(content=art_holder, alignment=ft.Alignment.CENTER),
+                footer_row,
+            ],
+            spacing=SPACE_1,
+            horizontal_alignment=ft.CrossAxisAlignment.START,
+            tight=True,
+        )
+        body: ft.Control = wrap_with_context_menu(
+            inner_col,
+            actions_fn,
+            title=group.label,
+            get_page=lambda: control_page(card_ref[0]) if card_ref[0] is not None else None,
+        )
+    else:
+        body = ft.Column(
+            controls=[
+                ft.Container(content=art_holder, alignment=ft.Alignment.CENTER),
+                title_txt,
+                sub_ctrl,
+            ],
+            spacing=SPACE_1,
+            horizontal_alignment=ft.CrossAxisAlignment.START,
+            tight=True,
+        )
+
     card = ft.Container(
         key=f"cat_card_{group.kind}_{group.key}",
         width=None if expand else _CARD_W,
@@ -289,29 +365,9 @@ def build_catalog_card(
         padding=SPACE_2,
         ink=True,
         on_click=lambda _e, g=group: on_open(g),
-        content=ft.Column(
-            controls=[
-                ft.Container(content=art_holder, alignment=ft.Alignment.CENTER),
-                app_text(
-                    group.label,
-                    size=FS_SM,
-                    color=TEXT_PRIMARY,
-                    font_family=FONT_HEADLINE,
-                    weight=ft.FontWeight.W_600,
-                    max_lines=1,
-                ),
-                app_text(
-                    sub_text,
-                    size=FS_META,
-                    color=TEXT_MUTED,
-                    max_lines=1,
-                ),
-            ],
-            spacing=SPACE_1,
-            horizontal_alignment=ft.CrossAxisAlignment.START,
-            tight=True,
-        ),
+        content=body,
     )
+    card_ref[0] = card
     card._isolated = True
     return card
 
@@ -413,6 +469,7 @@ def materialize_catalog_rows(
     cols: int,
     art_box: int,
     on_open: Callable[[CatalogGroup], None],
+    on_context_actions: Callable[[CatalogGroup], list[ContextMenuAction]] | None = None,
     pending_artist_slots: list[tuple[str, ft.Container]] | None = None,
     card_cache: dict[tuple, ft.Control] | None = None,
 ) -> list[ft.Control]:
@@ -433,6 +490,7 @@ def materialize_catalog_rows(
                 g.track_count,
                 tuple(g.cover_urls or ()),
                 art_box,
+                on_context_actions is not None,
             )
             cached = card_cache.get(cache_key)
             if cached is not None:
@@ -441,6 +499,7 @@ def materialize_catalog_rows(
         card = build_catalog_card(
             g,
             on_open=on_open,
+            on_context_actions=on_context_actions,
             pending_artist_slots=pending_artist_slots,
             art_box=art_box,
             expand=True,
@@ -478,6 +537,7 @@ def build_catalog_sectioned_rows(
     art_box: int,
     use_letter_headers: bool,
     on_open: Callable[[CatalogGroup], None],
+    on_context_actions: Callable[[CatalogGroup], list[ContextMenuAction]] | None = None,
     pending_artist_slots: list[tuple[str, ft.Container]] | None = None,
     card_cache: dict[tuple, ft.Control] | None = None,
 ) -> tuple[list[ft.Control], list[str], dict[str, float]]:
@@ -498,6 +558,7 @@ def build_catalog_sectioned_rows(
         cols=cols,
         art_box=art_box,
         on_open=on_open,
+        on_context_actions=on_context_actions,
         pending_artist_slots=pending_artist_slots,
         card_cache=card_cache,
     )
@@ -655,7 +716,11 @@ async def hydrate_artist_photos(
     max_fetch: int = 24,
 ) -> None:
     """Descarga y cachea fotos de perfil de artista en segundo plano sin bloquear la UI."""
+    from services import settings_store
     from services.covers import artist_key, resolve_artist_photo_path
+
+    if not settings_store.get_covers_online():
+        return
 
     for artist_name, holder in slots[:max_fetch]:
         if is_stale():

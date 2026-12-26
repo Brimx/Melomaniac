@@ -9,6 +9,7 @@ from typing import Any, Callable, Optional, Sequence
 
 import flet as ft
 
+from core.config import LOCAL_LIBRARY_LABEL
 from core.i18n import t, tn
 from core.library_models import LibraryLoadState, PlaylistSummary
 from ui.theme.fonts import FONT_HEADLINE_BOLD, font_family_for, mono_family
@@ -370,9 +371,15 @@ class PlaylistCard(ft.Container):
                 )
             )
         if self._on_remove is not None:
+            if summary.platform == LOCAL_LIBRARY_LABEL:
+                remove_label = t("components.playlist_card.action_remove_library")
+            else:
+                remove_label = t("components.playlist_card.action_delete_platform", platform=summary.platform)
+                if remove_label == "components.playlist_card.action_delete_platform":
+                    remove_label = f"Eliminar de {summary.platform}"
             actions.append(
                 ContextMenuAction(
-                    t("components.playlist_card.action_remove_library"),
+                    remove_label,
                     icon=PIcons.TRASH,
                     on_click=lambda: self._on_remove(summary),
                     danger=True,
