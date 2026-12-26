@@ -24,6 +24,7 @@ from services.audio_extensions import (
     save_extension_credentials,
     set_extension_enabled,
     uninstall_extension,
+    verify_opensubsonic_credentials,
 )
 from ui.components.widgets import (
     _ghost_btn,
@@ -349,6 +350,19 @@ def open_extension_credentials_dialog(view: Any, ext: Any) -> None:
 
     async def _on_save(_e=None) -> None:
         payload = {k: str(tf.value or "").strip() for k, tf in inputs.items()}
+        if getattr(ext, "protocol", "") == "opensubsonic":
+            ep = payload.get("endpoint") or (ext.endpoints[0] if getattr(ext, "endpoints", ()) else "")
+            ok, err_msg = await asyncio.to_thread(
+                verify_opensubsonic_credentials,
+                ep,
+                payload.get("username", ""),
+                payload.get("password", ""),
+            )
+            if not ok:
+                status_txt.value = err_msg or t("config.playback.extensions.install_failed")
+                status_txt.color = ERROR_COL
+                safe_update(status_txt)
+                return
         try:
             await asyncio.to_thread(save_extension_credentials, ext.id, payload)
         except Exception as exc:
@@ -581,6 +595,7 @@ def open_personal_server_dialog(view: Any, _e=None) -> None:
             endpoint=str(url_field.value or "").strip(),
             username=str(user_field.value or "").strip(),
             password=str(pass_field.value or "").strip(),
+            verify=True,
         )
         if not res.ok or res.manifest is None:
             status_txt.value = res.error or t("config.playback.extensions.install_failed")

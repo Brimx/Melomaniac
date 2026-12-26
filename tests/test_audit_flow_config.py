@@ -170,5 +170,201 @@ class TestBatch1SettingsDialogsNetwork(unittest.TestCase):
             self.assertEqual(st.transport, "wifi")
 
 
+class TestBatch2TemporaryFailuresAndExtensions(unittest.TestCase):
+    def test_artist_photo_transient_failure_not_cached_as_nonexistent(self) -> None:
+        from services import cover_cache, covers
+
+        with tempfile.TemporaryDirectory() as tmp:
+            orig_dir, orig_idx, orig_memo = cover_cache.CACHE_DIR, cover_cache.INDEX_JSON, cover_cache._INDEX_MEMO
+            cover_cache.CACHE_DIR = Path(tmp)
+            cover_cache.INDEX_JSON = Path(tmp) / "index.json"
+            cover_cache._INDEX_MEMO = None
+            covers._ARTIST_NEGATIVE_CACHE.clear()
+            try:
+                resolver = covers.CoverResolver()
+                # Primera llamada: fallo de red temporal (503/excepción en ambos proveedores)
+                fake_session = mock.MagicMock()
+                fake_session.get.side_effect = RuntimeError("timeout")
+                resolver._session = fake_session
+                resolver._owns_session = False
+                with mock.patch.object(resolver, "_from_ytmusic_artist", side_effect=lambda _a: (setattr(resolver, "_last_net_error", True), covers.CoverResolution())[1]):
+                    self.assertIsNone(resolver.resolve_artist_photo("Transient Artist"))
+
+                # Segunda llamada: la red se recupera y devuelve foto válida
+                fake_img = b"\xff\xd8\xff\xe0OK"
+                with (
+                    mock.patch.object(
+                        resolver,
+                        "_get_json",
+                        return_value={"data": [{"name": "Transient Artist", "nb_fan": 50000, "picture_big": "https://cdn.deezer.com/a.jpg"}]},
+                    ),
+                    mock.patch.object(resolver, "_get_bytes", return_value=fake_img),
+                    mock.patch.object(covers, "normalize_cover", return_value=fake_img),
+                ):
+                    got = resolver.resolve_artist_photo("Transient Artist")
+                    self.assertIsNotNone(got)
+            finally:
+                cover_cache.CACHE_DIR, cover_cache.INDEX_JSON, cover_cache._INDEX_MEMO = orig_dir, orig_idx, orig_memo
+                covers._ARTIST_NEGATIVE_CACHE.clear()
+
+    def test_releases_http_error_not_cached_as_empty(self) -> None:
+        from services import releases
+
+        class _Resp:
+            def __init__(self, ok: bool, status_code: int, payload: dict) -> None:
+                self.ok = ok
+                self.status_code = status_code
+                self._payload = payload
+
+            def json(self) -> dict:
+                return self._payload
+
+        class _Sess:
+            def __init__(self, resps: list[_Resp]) -> None:
+                self._resps = list(resps)
+
+            def get(self, *_a, **_kw) -> _Resp:
+                return self._resps.pop(0)
+
+            def close(self) -> None:
+                pass
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_path = Path(tmp) / "releases_cache.json"
+            # Primera llamada: HTTP 503 temporal
+            sess_err = _Sess([_Resp(False, 503, {})])
+            res1 = releases.fetch_recent_releases(["Daft Punk"], cache_path=cache_path, session=sess_err)
+            self.assertEqual(res1, [])
+            # No debe haber guardado lista vacía como fresca en disco
+            self.assertFalse(cache_path.exists())
+
+    def test_netease_error_code_not_definitive_miss(self) -> None:
+        from services import lyrics
+
+        fake_resp = mock.MagicMock()
+        fake_resp.status_code = 200
+        fake_resp.json.return_value = {"code": -460, "msg": "Cheating"}
+        with mock.patch("services.lyrics.requests.get", return_value=fake_resp):
+            res, definitive = lyrics._fetch_netease_lyrics("One More Time", "Daft Punk", 320000)
+            self.assertIsNone(res)
+            self.assertFalse(definitive)
+
+    def test_extension_remote_pool_failure_not_cached_for_full_ttl(self) -> None:
+        import httpx
+        from core.audio_extensions import parse_extension_manifest
+        from services.audio_extensions import ExtensionStreamResolver
+
+        manifest = parse_extension_manifest({
+            "schema_version": 1,
+            "id": "pool-test",
+            "name": "Pool Test",
+            "version": "1.0.0",
+            "endpoints_url": "https://pool.example.test/list.json",
+            "endpoints_ttl_s": 3600,
+            "resolve": {"path": "/stream/{id}", "url_path": "url"},
+        })
+        calls = [0]
+
+        def _handler(_req: httpx.Request) -> httpx.Response:
+            calls[0] += 1
+            if calls[0] == 1:
+                return httpx.Response(503)
+            return httpx.Response(200, json=["https://ep1.example.test"])
+
+        resolver = ExtensionStreamResolver()
+        with httpx.Client(transport=httpx.MockTransport(_handler)) as client:
+            first = resolver._endpoints_for(manifest, client, timeout_s=2.0)
+            self.assertEqual(first, [])
+            second = resolver._endpoints_for(manifest, client, timeout_s=2.0)
+            self.assertEqual(second, ["https://ep1.example.test"])
+
+    def test_cover_warmer_remembers_failed_url_temporarily(self) -> None:
+        from services import cover_warmer
+
+        async def _scenario() -> int:
+            cover_warmer.stop()
+            cover_warmer._done.clear()
+            attempts = [0]
+
+            def _fail_cache(_url: str):
+                attempts[0] += 1
+                return None
+
+            with (
+                mock.patch.object(cover_warmer.cover_cache, "cached_path_for_url", return_value=None),
+                mock.patch.object(cover_warmer.cover_cache, "ensure_cached", side_effect=_fail_cache),
+            ):
+                cover_warmer.request("https://cdn.example.test/broken.jpg")
+                await asyncio.sleep(0.05)
+                # Segundo intento inmediato no debe volver a descargar
+                cover_warmer.request("https://cdn.example.test/broken.jpg")
+                await asyncio.sleep(0.05)
+            cover_warmer.stop()
+            return attempts[0]
+
+        self.assertEqual(asyncio.run(_scenario()), 1)
+
+    def test_extension_update_preserves_enabled_and_priority(self) -> None:
+        from services.audio_extensions import (
+            install_extension_from_file,
+            list_installed_extensions,
+            set_extension_enabled,
+            set_extension_priority,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ext_root = Path(tmp) / "extensions"
+            mf1 = Path(tmp) / "v1.json"
+            mf2 = Path(tmp) / "v2.json"
+            base = {
+                "schema_version": 1,
+                "id": "demo-ext",
+                "name": "Demo Ext",
+                "version": "1.0.0",
+                "endpoints": ["https://demo.example.test"],
+                "resolve": {"path": "/stream/{id}", "url_path": "url"},
+            }
+            mf1.write_text(json.dumps(base), encoding="utf-8")
+            mf2.write_text(json.dumps({**base, "version": "1.1.0"}), encoding="utf-8")
+
+            res1 = install_extension_from_file(mf1, base_dir=ext_root)
+            self.assertTrue(res1.ok)
+            set_extension_enabled("demo-ext", False, base_dir=ext_root)
+            set_extension_priority("demo-ext", 5, base_dir=ext_root)
+
+            res2 = install_extension_from_file(mf2, base_dir=ext_root)
+            self.assertTrue(res2.ok)
+            installed = list_installed_extensions(base_dir=ext_root)
+            self.assertEqual(len(installed), 1)
+            self.assertEqual(installed[0].version, "1.1.0")
+            self.assertFalse(installed[0].enabled)
+            self.assertEqual(installed[0].priority, 5)
+
+    def test_opensubsonic_wrong_password_rejected_when_verified(self) -> None:
+        import httpx
+        from services.audio_extensions import install_opensubsonic_server, list_installed_extensions
+
+        def _handler(_req: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                200,
+                json={"subsonic-response": {"status": "failed", "error": {"code": 40, "message": "Wrong username or password"}}},
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ext_root = Path(tmp) / "extensions"
+            with httpx.Client(transport=httpx.MockTransport(_handler)) as client:
+                res = install_opensubsonic_server(
+                    endpoint="https://navidrome.example.test",
+                    username="santi",
+                    password="bad-password",
+                    base_dir=ext_root,
+                    verify=True,
+                    client=client,
+                )
+            self.assertFalse(res.ok)
+            self.assertTrue(res.error)
+            self.assertEqual(list_installed_extensions(base_dir=ext_root), [])
+
+
 if __name__ == "__main__":
     unittest.main()

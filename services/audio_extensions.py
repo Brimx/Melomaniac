@@ -436,6 +436,22 @@ def _install_from_bytes(
         tmp_asset.write_bytes(asset_bytes)
         os.replace(tmp_asset, asset_path)
     mf_path = dest_dir / "manifest.json"
+    if mf_path.is_file():
+        try:
+            existing_raw = json.loads(mf_path.read_text(encoding="utf-8"))
+            if isinstance(existing_raw, dict):
+                overrides: dict[str, Any] = {}
+                if "enabled" in existing_raw:
+                    overrides["enabled"] = bool(existing_raw["enabled"])
+                if "priority" in existing_raw:
+                    try:
+                        overrides["priority"] = int(existing_raw["priority"])
+                    except (TypeError, ValueError):
+                        pass
+                if overrides:
+                    manifest = replace(manifest, **overrides)
+        except Exception:
+            pass
     _atomic_write_json(mf_path, manifest.to_dict())
     return ExtensionInstallResult(ok=True, manifest=manifest, path=str(mf_path))
 
@@ -539,6 +555,62 @@ async def install_extension_from_url(
     )
 
 
+def verify_opensubsonic_credentials(
+    endpoint: str,
+    username: str,
+    password: str,
+    *,
+    timeout_s: float = 5.0,
+    client: httpx.Client | None = None,
+) -> tuple[bool, str]:
+    """Comprueba la conexión y credenciales contra ``/rest/ping.view``."""
+    try:
+        safe_ep = validate_endpoint_url(endpoint)
+    except ValueError as exc:
+        return False, str(exc)
+    user = str(username or "").strip()
+    pwd = str(password or "").strip()
+    if not user or not pwd:
+        return False, "Introduce usuario y contraseña/token del servidor."
+    salt = secrets.token_hex(6)
+    token = hashlib.md5(f"{pwd}{salt}".encode("utf-8")).hexdigest()
+    params = {
+        "u": user,
+        "t": token,
+        "s": salt,
+        "v": "1.16.1",
+        "c": "Melomaniac",
+        "f": "json",
+    }
+    ping_url = f"{safe_ep.rstrip('/')}/rest/ping.view?{urlencode(params)}"
+    owns = client is None
+    http = client or _new_client(timeout_s)
+    try:
+        resp = _request_limited(http, "GET", ping_url, timeout=timeout_s)
+    except Exception as exc:
+        return False, f"No se pudo conectar con el servidor: {exc}"
+    finally:
+        if owns:
+            http.close()
+    if resp.status_code != 200 or _is_html_response(resp):
+        return False, f"El servidor respondió con HTTP {resp.status_code}."
+    try:
+        data = resp.json()
+    except Exception:
+        return False, "El servidor no devolvió una respuesta OpenSubsonic válida."
+    sub_resp = data.get("subsonic-response") if isinstance(data, dict) else None
+    if not isinstance(sub_resp, dict):
+        return False, "Respuesta OpenSubsonic inesperada."
+    if sub_resp.get("status") == "ok":
+        return True, ""
+    err = sub_resp.get("error") or {}
+    code = err.get("code")
+    msg = str(err.get("message") or "").strip()
+    if code == 40:
+        return False, "Usuario o contraseña incorrectos en el servidor OpenSubsonic."
+    return False, f"Error del servidor OpenSubsonic: {msg or code or 'autenticación fallida'}."
+
+
 def install_opensubsonic_server(
     *,
     endpoint: str,
@@ -546,6 +618,9 @@ def install_opensubsonic_server(
     password: str,
     name: str = "Navidrome / OpenSubsonic",
     base_dir: Path | str | None = None,
+    verify: bool = False,
+    timeout_s: float = 5.0,
+    client: httpx.Client | None = None,
 ) -> ExtensionInstallResult:
     """Instala en 1 paso un servidor personal OpenSubsonic (Navidrome, Gonic, etc.)."""
     try:
@@ -556,6 +631,12 @@ def install_opensubsonic_server(
     pwd = str(password or "").strip()
     if not user or not pwd:
         return ExtensionInstallResult(ok=False, error="Introduce usuario y contraseña/token del servidor.")
+    if verify:
+        ok, err_msg = verify_opensubsonic_credentials(
+            safe_ep, user, pwd, timeout_s=timeout_s, client=client
+        )
+        if not ok:
+            return ExtensionInstallResult(ok=False, error=err_msg)
 
     display = str(name or "").strip()[:80] or "Navidrome / OpenSubsonic"
     host_slug = "".join(ch if ch.isalnum() else "-" for ch in safe_ep.split("://", 1)[-1].lower()).strip("-")
@@ -709,6 +790,7 @@ class ExtensionStreamResolver:
                     cached = entry[1]
             if cached is None:
                 fetched: list[str] = []
+                fetch_ok = False
                 try:
                     resp = _request_limited(
                         client, "GET", manifest.endpoints_url,
@@ -719,6 +801,7 @@ class ExtensionStreamResolver:
                         payload = resp.json()
                         raw_list = extract_json_path(payload, manifest.endpoints_json_path)
                         if isinstance(raw_list, list):
+                            fetch_ok = True
                             for item in raw_list:
                                 raw_u = item.get("url") if isinstance(item, dict) else item
                                 try:
@@ -727,9 +810,11 @@ class ExtensionStreamResolver:
                                     continue
                 except Exception:
                     fetched = []
+                    fetch_ok = False
                 cached = tuple(dict.fromkeys(fetched))
-                with self._lock:
-                    self._remote_pools[manifest.id] = (now + manifest.endpoints_ttl_s, cached)
+                if fetch_ok:
+                    with self._lock:
+                        self._remote_pools[manifest.id] = (now + manifest.endpoints_ttl_s, cached)
             for u in cached:
                 if u not in urls:
                     urls.append(u)
@@ -1107,6 +1192,17 @@ class ExtensionStreamResolver:
 
         sub_resp = data.get("subsonic-response") or {}
         if sub_resp.get("status") != "ok":
+            err = sub_resp.get("error") or {}
+            code = err.get("code")
+            msg = str(err.get("message") or "").strip()
+            logger.warning(
+                "OpenSubsonic %s rechazó la consulta (código=%s, mensaje=%s)",
+                manifest.id,
+                code,
+                msg or "sin detalle",
+            )
+            if code == 40:
+                self._penalize(endpoint, COOLDOWN_ERROR_S)
             return None
         songs = (sub_resp.get("searchResult3") or {}).get("song") or []
         if not isinstance(songs, list) or not songs:
@@ -1401,4 +1497,5 @@ __all__ = [
     "set_extension_enabled",
     "set_extension_priority",
     "uninstall_extension",
+    "verify_opensubsonic_credentials",
 ]
