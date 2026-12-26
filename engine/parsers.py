@@ -177,7 +177,7 @@ def _parse_xspf(text: str) -> list[tuple[str, str]]:
         XML son capturados y retornan lista vacía en lugar de fallar.
     """
     try:
-        root = ET.fromstring(text)
+        root = ET.fromstring(text.lstrip("\ufeff"))
         ns   = {'s': 'http://xspf.org/ns/0/'}
         pairs: list[tuple[str, str]] = []
         for track in root.findall('.//s:track', ns):
@@ -222,7 +222,7 @@ def _parse_wpl(text: str, order: str = "artist-title") -> list[tuple[str, str]]:
          backslashes que son normalizadas a forward slashes.
      """
     try:
-        root  = ET.fromstring(text)
+        root  = ET.fromstring(text.lstrip("\ufeff"))
         pairs: list[tuple[str, str]] = []
         for media in root.findall('.//media'):
             src  = media.get('src', '')
@@ -270,7 +270,7 @@ def _parse_csv(text: str, order: str = "artist-title") -> list[tuple[str, str]]:
          - CSV de una columna: Parsea cada línea con _parse_local_line(order)
      """
     pairs: list[tuple[str, str]] = []
-    reader = csv.reader(io.StringIO(text))
+    reader = csv.reader(io.StringIO(text.lstrip("\ufeff")))
     rows   = list(reader)
     if not rows:
         return pairs
@@ -319,6 +319,7 @@ def parse_local_playlist(text: str, filename: str = "", order: str = "artist-tit
      Args:
          order: "artist-title" (default, TuneMyMusic-compatible) o "title-artist".
      """
+    text = text.lstrip("\ufeff")
     ext = os.path.splitext(filename)[1].lower() if filename else ""
 
     if ext in ('.xspf', '.xml'):
@@ -361,7 +362,9 @@ def parse_local_playlist(text: str, filename: str = "", order: str = "artist-tit
             continue
         if line.startswith('#'):
             continue
-        raw = pending if pending else os.path.basename(line.replace('\\', '/'))
+        raw = pending if pending else (
+            os.path.basename(line.replace('\\', '/')) if _looks_like_file_path(line) else line
+        )
         pending = ""
         pair = _parse_local_line(raw, order=order)
         if pair:
@@ -378,6 +381,7 @@ def unreadable_playlist_entries(
     que no se pudieron decodificar (``\ufffd``). En XSPF/XML/WPL la «línea» es
     el número de pista dentro del archivo.
     """
+    text = text.lstrip("\ufeff")
     ext = os.path.splitext(filename)[1].lower() if filename else ""
     if ext in ('.xspf', '.xml', '.wpl'):
         try:
@@ -433,7 +437,9 @@ def unreadable_playlist_entries(
             continue
         if line.startswith('#'):
             continue
-        raw = pending if pending else os.path.basename(line.replace('\\', '/'))
+        raw = pending if pending else (
+            os.path.basename(line.replace('\\', '/')) if _looks_like_file_path(line) else line
+        )
         pending = ""
         if not _parse_local_line(raw, order=order) or '\ufffd' in raw:
             result.append((number, line))
@@ -443,6 +449,20 @@ def unreadable_playlist_entries(
 _LOCAL_AUDIO_EXTENSIONS = frozenset({
     ".mp3", ".flac", ".aac", ".ogg", ".wav", ".m4a", ".wma", ".opus", ".aiff", ".aif",
 })
+
+_WIN_DRIVE_RE = re.compile(r"^[A-Za-z]:[\\/]")
+
+
+def _looks_like_file_path(line: str) -> bool:
+    """True si ``line`` parece una ruta de archivo y no texto libre («AC/DC - Hola»)."""
+    s = (line or "").strip().strip('"').strip("'")
+    if not s:
+        return False
+    if s.lower().startswith("file://"):
+        return True
+    if s.startswith(("/", "\\", "./", "../", ".\\", "..\\")) or _WIN_DRIVE_RE.match(s):
+        return True
+    return os.path.splitext(s)[1].lower() in _LOCAL_AUDIO_EXTENSIONS
 
 
 def _resolve_audio_path(raw: str, playlist_filename: str = "") -> str:
@@ -460,6 +480,7 @@ def _resolve_audio_path(raw: str, playlist_filename: str = "") -> str:
 
 def _playlist_audio_paths(text: str, filename: str = "") -> list[str]:
     """Extrae rutas de audio para poder leer sus tags sin romper el parser."""
+    text = text.lstrip("\ufeff")
     ext = os.path.splitext(filename)[1].lower() if filename else ""
     raw_paths: list[str] = []
     try:

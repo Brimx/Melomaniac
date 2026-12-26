@@ -636,7 +636,7 @@ class LibraryState:
             raise FileNotFoundError(path_str)
 
         def _parse_file() -> tuple[str, list, list]:
-            text = src.read_text(encoding="utf-8", errors="replace")
+            text = src.read_text(encoding="utf-8-sig", errors="replace")
             pairs = parse_local_playlist_with_paths(
                 text,
                 filename=str(src),
