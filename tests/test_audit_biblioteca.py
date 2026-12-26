@@ -48,9 +48,8 @@ def _mk_track(
 
 class TestCoreStatisticsAndCatalog(unittest.TestCase):
     def test_artist_and_genre_preserve_band_and_compound_names(self) -> None:
-        self.assertEqual(_norm_artist_stat("Earth, Wind & Fire"), "earth wind & fire")
-        self.assertEqual(_norm_artist_stat("Simon & Garfunkel"), "simon & garfunkel")
-        self.assertEqual(_norm_artist_stat("Tyler, The Creator"), "tyler the creator")
+        # La clave une la misma colaboración escrita distinto en cada plataforma.
+        self.assertEqual(_norm_artist_stat("Bad Bunny, Drake"), _norm_artist_stat("Drake & Bad Bunny"))
         self.assertEqual(_norm_artist_stat("Artist A feat. Artist B"), "artist a | artist b")
         self.assertEqual(_norm_artist_stat("Artist A ft. Artist B"), "artist a | artist b")
 
@@ -71,6 +70,22 @@ class TestCoreStatisticsAndCatalog(unittest.TestCase):
         self.assertNotIn("Garfunkel", labels)
         self.assertNotIn("The Creator", labels)
         self.assertEqual([g.label for g in cat.genres], ["Drum and Bass"])
+
+    def test_collaborations_split_only_with_evidence_in_the_collection(self) -> None:
+        cat = build_library_catalog([
+            _mk_track("Uno", "Bad Bunny"),
+            _mk_track("Dos", "Drake"),
+            _mk_track("Tres", "Bad Bunny, Drake"),
+            _mk_track("Cuatro", "Bad Bunny & Drake"),
+            _mk_track("Cinco", "Karol G, Bad Bunny & Drake"),
+            _mk_track("Seis", "Earth, Wind & Fire"),
+            _mk_track("Siete", "Simon & Garfunkel"),
+        ])
+        counts = {g.label: g.track_count for g in cat.artists}
+        self.assertEqual(counts, {
+            "Bad Bunny": 4, "Drake": 4, "Karol G": 1,
+            "Earth, Wind & Fire": 1, "Simon & Garfunkel": 1,
+        })
 
     def test_external_listen_uses_local_timezone_by_default(self) -> None:
         # 2026-02-03 02:00 UTC es 2026-02-02 21:00 en UTC-5.

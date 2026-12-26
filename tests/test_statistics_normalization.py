@@ -40,8 +40,8 @@ class TestStatisticsNormalization(unittest.TestCase):
         self.assertEqual(_norm_artist_stat("X Ambassadors"), "x ambassadors")
         self.assertEqual(_norm_artist_stat("Lil Nas X"), "lil nas x")
         self.assertEqual(_norm_artist_stat("With Confidence"), "with confidence")
-        self.assertEqual(_norm_artist_stat("Canserbero & Apache"), "canserbero & apache")
-        self.assertEqual(_norm_artist_stat("Apache y Canserbero"), "apache y canserbero")
+        self.assertEqual(_norm_artist_stat("Canserbero & Apache"), "apache | canserbero")
+        self.assertEqual(_norm_artist_stat("Apache y Canserbero"), "apache | canserbero")
         self.assertEqual(_norm_artist_stat("Artist A x Artist B"), "artist a | artist b")
         self.assertEqual(_norm_artist_stat("Main feat. Guest"), "guest | main")
 

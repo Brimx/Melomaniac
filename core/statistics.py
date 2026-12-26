@@ -36,6 +36,11 @@ _ARTIST_SPLIT_RE = re.compile(
     r"\s*(?:;|\+|\s+/\s+|(?<=\S)\s+\b(?:(?:feat|ft)\b\.?\s*|featuring\b\s+|(?:with|x)\b\s+)(?=\S))\s*",
     re.I,
 )
+# Solo para claves: une «A, B» (Spotify) con «A & B» (Apple). Nunca se muestra.
+_ARTIST_KEY_SPLIT_RE = re.compile(
+    r"\s*(?:,|;|\+|\s+&\s+|\s+/\s+|(?<=\S)\s+\b(?:(?:feat|ft)\b\.?\s*|featuring\b\s+|(?:with|and|y|x)\b\s+)(?=\S))\s*",
+    re.I,
+)
 _GENRE_SPLIT_RE = re.compile(
     r"\s*(?:,|;|/)\s*",
     re.I,
@@ -55,7 +60,7 @@ def _norm_stat_text(value: str) -> str:
 
 def _norm_artist_stat(value: str) -> str:
     raw = _strip_accents(unicodedata.normalize("NFKC", value or "")).casefold()
-    parts = [p for seg in _ARTIST_SPLIT_RE.split(raw) if (p := _norm_stat_text(seg))]
+    parts = [p for seg in _ARTIST_KEY_SPLIT_RE.split(raw) if (p := _norm_stat_text(seg))]
     if not parts:
         return _norm_stat_text(value)
     return " | ".join(sorted(set(parts)))
