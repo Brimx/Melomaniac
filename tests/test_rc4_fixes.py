@@ -669,6 +669,76 @@ class TestRc5IndexedStackExtension(unittest.TestCase):
         self.assertGreater(len(payload), 0)
         self.assertIn(b"IndexedStack", payload)
 
+    def test_flow_mix_switch_keeps_skeleton_while_online_radio_loads(self) -> None:
+        from ui.components.skeletons import FlowSkeletonCard
+        from ui.views.flow_view import FlowView
+
+        page = _fake_page(width=1200.0, height=800.0, android=False)
+        state = SimpleNamespace(service=MagicMock(), insights=MagicMock())
+        view = FlowView(
+            page,
+            state,
+            player_bar=MagicMock(),
+            on_artist=lambda *_a: None,
+            on_album=lambda *_a: None,
+            on_listening=lambda: None,
+            on_statistics=lambda: None,
+        )
+        song_local = _make_tracks(1)[0]
+        song_online = _make_tracks(2)[1]
+        rec_local = SimpleNamespace(track=song_local, reason="local", score=1.0, seeds=())
+        rec_online = SimpleNamespace(track=song_online, reason="radio", score=1.0, seeds=())
+        local_res = SimpleNamespace(
+            songs=[rec_local], rotation=[], new_releases=[], artists=[], albums=[],
+            profile=SimpleNamespace(affinities=[("Daft Punk", 1.0)]),
+        )
+        online_res = SimpleNamespace(
+            songs=[rec_online], rotation=[], new_releases=[], artists=[], albums=[],
+            profile=SimpleNamespace(affinities=[("Daft Punk", 1.0)]),
+        )
+        # Simular estado ya pintado con mezcla inicial "balanced" y cambiar a "discover".
+        view._rendered_mix = "balanced"
+        view._mix = "discover"
+        view._show_loading_skeleton(update=False)
+        seen_before_online: list[object] = []
+
+        def _fake_local(_cat, _mix):
+            return MagicMock(), local_res, {"personal": [rec_local], "discovery": [rec_local]}, False
+
+        def _fake_expand(_cat, _mix):
+            seen_before_online.append(view._status.content)
+            return MagicMock(), online_res, {"personal": [rec_online], "discovery": [rec_online]}, False
+
+        with (
+            patch.object(view, "_load_local", side_effect=_fake_local),
+            patch.object(view, "_expand_catalog_with_radio", side_effect=_fake_expand),
+            patch.object(view, "_fetch_missing_artist_images", return_value={}),
+            patch.object(view, "_apply_loaded_state") as apply_mock,
+        ):
+            asyncio.run(view._reload())
+
+        self.assertEqual(len(seen_before_online), 1)
+        self.assertIsInstance(seen_before_online[0], FlowSkeletonCard)
+        self.assertEqual(apply_mock.call_count, 1)
+        self.assertIs(apply_mock.call_args.args[1], online_res)
+
+    def test_mpv_lazy_init_defers_player_creation_until_warmup(self) -> None:
+        from core.audio_effects import AudioEffectsConfig
+        from services import mpv_audio_backend
+
+        fake_mpv_inst = MagicMock()
+        fake_mpv_mod = SimpleNamespace(MPV=MagicMock(return_value=fake_mpv_inst))
+        with patch.object(mpv_audio_backend, "_import_mpv", return_value=fake_mpv_mod):
+            backend = mpv_audio_backend.MpvAudioBackend(volume=0.75, lazy_init=True)
+            fake_mpv_mod.MPV.assert_not_called()
+            cfg = AudioEffectsConfig(speed=1.25)
+            backend.apply_effects(cfg)
+            self.assertIs(backend._pending_effects, cfg)
+            self.assertTrue(backend.ensure_initialized())
+            fake_mpv_mod.MPV.assert_called_once()
+            self.assertEqual(backend._applied_speed, 1.25)
+            backend.release()
+
 
 if __name__ == "__main__":
     unittest.main()

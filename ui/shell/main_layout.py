@@ -680,8 +680,9 @@ class LayoutController:
         ui._list_view_wrap = ft.Container(
             content=ui._list_view, bgcolor=ft.Colors.TRANSPARENT, visible=False, **_sf
         )
-        init_cnt = ui._calc_skeleton_count() if hasattr(ui, "_calc_skeleton_count") else ui.SKELETON_COUNT
-        ui._skeletons = [SkeletonRow(i) for i in range(init_cnt)]
+        # Skeletons construidos bajo demanda al entrar en carga (evita ~1.150 controles
+        # ocultos en el primer pintado en Windows, Linux y Android).
+        ui._skeletons = []
         ui._skeleton_view = ft.ListView(
             item_extent=ITEM_H,
             cache_extent=ITEM_H * 8,
@@ -775,7 +776,7 @@ class LayoutController:
         ui._preview_view_wrap = ft.Container(
             content=ui._preview_list_view, bgcolor=ft.Colors.TRANSPARENT, visible=False, **_sf
         )
-        ui._preview_skeletons = [PreviewSkeletonRow(i) for i in range(len(ui._skeletons))]
+        ui._preview_skeletons = []
         ui._preview_skeleton_view = ft.ListView(
             item_extent=ITEM_H,
             cache_extent=ITEM_H * 8,

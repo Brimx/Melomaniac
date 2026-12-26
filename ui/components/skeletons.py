@@ -582,25 +582,29 @@ class LibrarySkeletonRow(_BaseSkeletonRow):
 
 
 def _build_flow_cover_ascii(box: int) -> tuple[ft.Container, list[_AsciiCell]]:
-    """Bloque de portada ASCII para la tarjeta destacada de Flow."""
-    cols = 14 if box >= 180 else 10
-    rows = 7 if box >= 180 else 5
+    """Bloque de portada ASCII limpio alineado al estilo de LibrarySkeletonRow."""
+    cols = 10 if box >= 180 else 7
+    lines = (
+        _ASCII_BASE_PATTERN[:cols],
+        "░▒▓█▓▒░▒▓▒"[:cols],
+        _ASCII_BASE_PATTERN[2 : 2 + cols],
+    )
     cells = [
         _AsciiCell(
-            _ASCII_BASE_PATTERN[idx : idx + cols],
-            offset=idx,
+            line,
+            offset=idx * 2,
             size=FS_META,
             base_color=DECOR_LINE,
             text_align=ft.TextAlign.CENTER,
         )
-        for idx in range(rows)
+        for idx, line in enumerate(lines)
     ]
     cover = ft.Container(
         width=box,
         height=box,
-        border_radius=RADIUS_SHARP,
+        border_radius=RADIUS_SM,
         bgcolor=BG_SURFACE,
-        border=ft.Border.all(1, BORDER_MUTED),
+        border=ft.Border.all(0.5, BORDER_ROW),
         alignment=ft.Alignment.CENTER,
         content=ft.Column(
             controls=[c.text for c in cells],
@@ -619,15 +623,34 @@ class FlowSkeletonCard(_BaseSkeletonRow):
     def __init__(self, *, compact: bool = False, reduced_motion: bool | None = None):
         cover_box, cover_cells = _build_flow_cover_ascii(FLOW_ART_SIZE)
         cover_wrap = ft.Container(cover_box, alignment=ft.Alignment.CENTER)
-        title_cell = _AsciiCell(_ASCII_BASE_PATTERN[:26], offset=6, size=FS_SM, base_color=BORDER_MUTED)
-        sub_cell = _AsciiCell(_ASCII_BASE_PATTERN[2:24], offset=8, size=FS_META, base_color=DECOR_LINE)
-        reason_cell = _AsciiCell(_ASCII_BASE_PATTERN[1:31], offset=10, size=FS_META, base_color=BORDER_MUTED)
-        sources_cell = _AsciiCell(_ASCII_BASE_PATTERN[3:21], offset=12, size=FS_META, base_color=DECOR_LINE)
-        btn_primary = _AsciiCell("[░░░░░░░░░░░]", offset=14, size=FS_META, base_color=BORDER_MUTED)
-        btn_secondary = _AsciiCell("[░░░░░░░░]", offset=18, size=FS_META, base_color=DECOR_LINE)
+        title_cell = _AsciiCell(_ASCII_BASE_PATTERN[:24], offset=6, size=FS_SM, base_color=BORDER_MUTED)
+        sub_cell = _AsciiCell(_ASCII_BASE_PATTERN[2:20], offset=8, size=FS_META, base_color=DECOR_LINE)
+        reason_cell = _AsciiCell(_ASCII_BASE_PATTERN[1:28], offset=10, size=FS_META, base_color=BORDER_MUTED)
+        sources_cell = _AsciiCell(_ASCII_BASE_PATTERN[3:19], offset=12, size=FS_META, base_color=DECOR_LINE)
+        btn_primary = _AsciiCell(_ASCII_BASE_PATTERN[:10], offset=14, size=FS_META, base_color=BORDER_MUTED)
+        btn_secondary = _AsciiCell(_ASCII_BASE_PATTERN[1:9], offset=18, size=FS_META, base_color=DECOR_LINE)
         actions_row = ft.Row(
-            controls=[btn_primary.text, btn_secondary.text],
-            spacing=SPACE_3,
+            controls=[
+                ft.Container(
+                    content=btn_primary.text,
+                    height=32,
+                    padding=ft.Padding.symmetric(horizontal=SPACE_3),
+                    alignment=ft.Alignment.CENTER,
+                    bgcolor=BG_SURFACE,
+                    border=ft.Border.all(1, BORDER_MUTED),
+                    border_radius=RADIUS_SHARP,
+                ),
+                ft.Container(
+                    content=btn_secondary.text,
+                    height=32,
+                    padding=ft.Padding.symmetric(horizontal=SPACE_3),
+                    alignment=ft.Alignment.CENTER,
+                    bgcolor=BG_SURFACE,
+                    border=ft.Border.all(1, BORDER_ROW),
+                    border_radius=RADIUS_SHARP,
+                ),
+            ],
+            spacing=SPACE_2,
             wrap=True,
         )
         info = ft.Column(

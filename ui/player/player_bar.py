@@ -271,6 +271,7 @@ class PlayerBar(ft.Container):
                         on_state_change=self._on_state_change,
                         on_position_change=self._on_position_change,
                         on_seek_complete=self._on_seek_complete,
+                        lazy_init=True,
                     )
                     try:
                         backend.apply_effects(self.get_audio_effects())

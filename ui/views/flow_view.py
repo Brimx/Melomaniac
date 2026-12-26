@@ -346,9 +346,10 @@ class FlowView(ft.Container):
             return
         settings_store.set_flow_mix(mix)
         self._mix = mix
+        # Mostrar feedback inmediato incluso si hay una carga previa en curso.
+        self._show_loading_skeleton()
         if not self._busy:
             self._busy = True
-            self._show_loading_skeleton()
             offline = getattr(self._state, "service", None) is None
             self._page_ref.run_task(self._reload, None, self._catalog if offline else None)
 
@@ -536,7 +537,8 @@ class FlowView(ft.Container):
                 will_expand_online = (
                     catalog is None and getattr(self._state, "service", None) is not None
                 )
-                painted_local = bool(result.songs) or not will_expand_online
+                switching_mix = self._rendered_mix is not None and mix != self._rendered_mix
+                painted_local = (bool(result.songs) and not (switching_mix and will_expand_online)) or not will_expand_online
                 if painted_local:
                     self._stop_skeleton_pulse()
                     self._apply_loaded_state(local_cat, result, stations, reduced_motion, mix)

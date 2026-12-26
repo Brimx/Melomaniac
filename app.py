@@ -663,6 +663,9 @@ async def main(page: ft.Page) -> None:
             """Verifica todas las sesiones e inicializa tareas de fondo después de montar la UI."""
             nonlocal sync_task, library_task
             if getattr(ui, "player_bar", None) is not None and not _shutdown_once[0]:
+                audio_backend = getattr(ui.player_bar, "audio", None)
+                if callable(getattr(audio_backend, "ensure_initialized", None)):
+                    asyncio.create_task(asyncio.to_thread(audio_backend.ensure_initialized))
                 try:
                     await asyncio.to_thread(state.insights.start)
                 except Exception as exc:  # pylint: disable=broad-exception-caught

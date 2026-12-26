@@ -196,9 +196,8 @@ class MpvAudioBackend:
         on_position_change: Callable[[Any], None] | None = None,
         on_seek_complete: Callable[[Any], None] | None = None,
         loop: asyncio.AbstractEventLoop | None = None,
+        lazy_init: bool = False,
     ) -> None:
-        mpv = _import_mpv()
-
         self.src = None
         self._volume: float = max(0.0, min(1.0, float(volume)))
         self.release_mode = release_mode
@@ -220,29 +219,47 @@ class MpvAudioBackend:
         self._paused: bool = False
         self._last_duration_ms: int = 0
         self._pending_start_ms: int = 0
+        self._pending_effects: AudioEffectsConfig | None = None
         self._applied_af: str | None = None
         self._applied_rg: str | None = None
         self._applied_speed: float | None = None
         self._applied_pitch: bool | None = None
         self._applied_channels: str | None = None
         self._applied_device: str | None = None
-        try:
-            if locale.setlocale(locale.LC_NUMERIC, None) != "C":
-                locale.setlocale(locale.LC_NUMERIC, "C")
-        except locale.Error:
-            pass
-        self._mpv = mpv.MPV(
-            video=False,
-            ytdl=False,
-            terminal=False,
-            input_default_bindings=False,
-            input_vo_keyboard=False,
-            audio_client_name="Melomaniac",
-            keep_open="no",
-            idle="yes",
-        )
-        self._mpv.volume = round(self._volume * 100.0, 2)
-        self._bind_events()
+        self._mpv: Any = None
+        if not lazy_init:
+            self.ensure_initialized()
+
+    def ensure_initialized(self) -> bool:
+        """Crea la instancia ``mpv.MPV`` bajo demanda (thread-safe) para no bloquear el arranque."""
+        with self._lock:
+            if self._disposed:
+                return False
+            if self._mpv is not None:
+                return True
+            mpv = _import_mpv()
+            try:
+                if locale.setlocale(locale.LC_NUMERIC, None) != "C":
+                    locale.setlocale(locale.LC_NUMERIC, "C")
+            except locale.Error:
+                pass
+            self._mpv = mpv.MPV(
+                video=False,
+                ytdl=False,
+                terminal=False,
+                input_default_bindings=False,
+                input_vo_keyboard=False,
+                audio_client_name="Melomaniac",
+                keep_open="no",
+                idle="yes",
+            )
+            self._mpv.volume = round(self._volume * 100.0, 2)
+            self._bind_events()
+            pending = self._pending_effects
+            self._pending_effects = None
+        if pending is not None:
+            self.apply_effects(pending)
+        return True
 
     @property
     def src(self) -> str | None:
@@ -355,7 +372,9 @@ class MpvAudioBackend:
 
     def play(self, position_ms: int = 0) -> None:
         with self._lock:
-            if self._disposed or self._mpv is None or not self.src:
+            if self._disposed or not self.src:
+                return
+            if self._mpv is None and not self.ensure_initialized():
                 return
             self._last_duration_ms = 0
             self._pending_start_ms = max(0, int(position_ms or 0))
@@ -447,7 +466,10 @@ class MpvAudioBackend:
     def apply_effects(self, cfg: AudioEffectsConfig) -> None:
         """Aplica solo las propiedades cambiadas para evitar reinicios/chirridos del AO."""
         with self._lock:
-            if self._disposed or self._mpv is None:
+            if self._disposed:
+                return
+            if self._mpv is None:
+                self._pending_effects = cfg
                 return
             af_chain = build_mpv_af_chain(cfg)
             if af_chain != self._applied_af:
@@ -497,7 +519,14 @@ class MpvAudioBackend:
         devices: list[tuple[str, str]] = [("auto", "Automático (sistema)")]
         seen = {"auto"}
         with self._lock:
-            if self._disposed or self._mpv is None:
+            if self._disposed:
+                return devices
+            if self._mpv is None:
+                try:
+                    self.ensure_initialized()
+                except Exception:
+                    return devices
+            if self._mpv is None:
                 return devices
             try:
                 raw_list = self._mpv.audio_device_list or []

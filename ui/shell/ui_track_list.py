@@ -45,11 +45,15 @@ def _calc_skeleton_count(ui) -> int:
     return cnt
 
 
-def _sync_skeleton_count(ui) -> None:
-    """Recrea skeletons si cambió el count según resolución (on_resize/dual) — ambos paneles."""
+def _sync_skeleton_count(ui, *, force: bool = False) -> None:
+    """Construye o ajusta skeletons según resolución; difiere creación si no están visibles."""
     try:
-        new_cnt = ui._calc_skeleton_count()
+        skel_vis = bool(getattr(ui, '_skeleton_view_wrap', None) and ui._skeleton_view_wrap.visible)
+        prev_vis = bool(getattr(ui, '_preview_skeleton_wrap', None) and ui._preview_skeleton_wrap.visible)
         cur_cnt = len(getattr(ui, '_skeletons', []))
+        if not force and not skel_vis and not prev_vis and cur_cnt == 0:
+            return
+        new_cnt = ui._calc_skeleton_count()
         if new_cnt != cur_cnt:
             # detener pulso previo antes de recrear (evita tasks huérfanas)
             try:
@@ -69,13 +73,16 @@ def _sync_skeleton_count(ui) -> None:
                 except Exception:
                     pass
             # si skeleton está visible, actualiza primero y luego reinicia pulso
-            ui._skeleton_view.update()
-            if getattr(ui, '_skeleton_view_wrap', None) and ui._skeleton_view_wrap.visible:
+            try:
+                ui._skeleton_view.update()
+            except Exception:
+                pass
+            if skel_vis:
                 try:
                     ui._ensure_skeletons_pulsing()
                 except Exception:
                     pass
-            if getattr(ui, '_preview_skeleton_wrap', None) and ui._preview_skeleton_wrap.visible:
+            if prev_vis:
                 try:
                     ui._ensure_preview_skeletons_pulsing()
                 except Exception:
@@ -803,11 +810,15 @@ def _on_row_add_to_playlist(ui, track: Track) -> None:
 
 
 def _ensure_skeletons_pulsing(ui) -> None:
+    if not getattr(ui, "_skeletons", None):
+        _sync_skeleton_count(ui, force=True)
     from ui.components.skeletons import start_skeleton_pulse_tasks
     start_skeleton_pulse_tasks(ui._skeletons, ui._skeleton_tasks)
 
 
 def _ensure_preview_skeletons_pulsing(ui) -> None:
+    if not getattr(ui, "_preview_skeletons", None):
+        _sync_skeleton_count(ui, force=True)
     from ui.components.skeletons import start_skeleton_pulse_tasks
     if getattr(ui, '_preview_skeleton_tasks', None) is None:
         ui._preview_skeleton_tasks = []
