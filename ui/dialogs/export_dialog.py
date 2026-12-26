@@ -45,8 +45,11 @@ async def open_export_dialog(
     *,
     initial_mode: str = "file",
     custom_tracks: list[Track] | None = None,
+    playlist_name: str | None = None,
 ) -> None:
     """Diálogo de exportación local o inserción en una playlist destino (2.4/2.5)."""
+    # Una lista de Biblioteca se exporta con su nombre, sin tocar la cargada en Gestión.
+    list_name = playlist_name or host.state.playlist_name
     if custom_tracks is not None:
         src_tracks = list(custom_tracks)
     else:
@@ -72,7 +75,7 @@ async def open_export_dialog(
         fmt = e.control.value
         host.state.local_export_format = fmt
         current = (path_field.value or "").strip()
-        new_default = str(default_export_path(host.state.playlist_name, fmt))
+        new_default = str(default_export_path(list_name, fmt))
         path_field.hint_text = new_default
         if not current or current == last_suggested[0]:
             path_field.value = new_default
@@ -108,7 +111,7 @@ async def open_export_dialog(
         fmt_dd.expand = True
     order_seg = host._make_order_segmented(order_val, on_change=_on_order_change_exp)
 
-    default_path = str(default_export_path(host.state.playlist_name, fmt_val))
+    default_path = str(default_export_path(list_name, fmt_val))
     last_suggested = [default_path]
     path_field = app_text_field(
         value=default_path,
@@ -195,7 +198,7 @@ async def open_export_dialog(
         visible=False,
     )
     new_name_field = app_text_field(
-        value=host.state.playlist_name or t("dialogs.export.default_exported_name"),
+        value=list_name or t("dialogs.export.default_exported_name"),
         label=t("dialogs.export.or_create_new_label"),
         hint_text=t("dialogs.export.or_create_new_hint"),
         visible=False,
@@ -336,7 +339,7 @@ async def open_export_dialog(
             "dialogs.export.info_summary.one",
             "dialogs.export.info_summary.other",
             len(src_tracks),
-            name=(host.state.playlist_name or t("dialogs.export.selection_fallback"))[:30],
+            name=(list_name or t("dialogs.export.selection_fallback"))[:30],
         ),
         size=FS_META,
         color=TEXT_MUTED,
@@ -349,7 +352,7 @@ async def open_export_dialog(
             fmt = getattr(host.state, "local_export_format", "txt")
             order = getattr(host.state, "local_export_order", "artist-title")
             path = (path_field.value or "").strip() or str(
-                default_export_path(host.state.playlist_name, fmt)
+                default_export_path(list_name, fmt)
             )
             p = resolve_export_path(path, fmt)
             try:
@@ -358,7 +361,7 @@ async def open_export_dialog(
                     p,
                     fmt=fmt,
                     order=order,
-                    playlist_name=host.state.playlist_name,
+                    playlist_name=list_name,
                 )
                 host._close_dlg(dlg_ref["dlg"])
                 host._snack(
@@ -400,7 +403,7 @@ async def open_export_dialog(
                 host._snack(t("dialogs.export.no_compatible_tracks", dest=dest), error=True)
                 return
             ok_create, msg, confirmed, _rej = await host.state.create_remote_playlist(
-                dest, new_title, [t.id for t in resolved if t.id], host.state.playlist_description
+                dest, new_title, [t.id for t in resolved if t.id], ("" if playlist_name else host.state.playlist_description)
             )
             if ok_create:
                 host._snack(

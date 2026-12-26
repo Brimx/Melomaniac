@@ -95,7 +95,8 @@ class PlaylistDetailView(ft.Container):
                  on_open_downloads: Optional[Callable[[], None]] = None,
                  on_open_gestion: Optional[Callable[[str, list], None]] = None,
                  player_bar=None,
-                 is_imported_manifest: bool = False):
+                 is_imported_manifest: bool = False,
+                 on_export_list: Optional[Callable[[str, list], None]] = None):
         super().__init__(expand=True, bgcolor=ft.Colors.TRANSPARENT)
         self.app_state = app_state
         self.library_state = library_state
@@ -103,6 +104,7 @@ class PlaylistDetailView(ft.Container):
         self._loader = loader
         self._on_open_downloads = on_open_downloads
         self._on_open_gestion = on_open_gestion
+        self._on_export_list = on_export_list
         self._is_manifest = bool(is_imported_manifest)
         self._is_local = summary.platform == LOCAL_LIBRARY_LABEL
         self._page_ref = page
@@ -251,6 +253,13 @@ class PlaylistDetailView(ft.Container):
             visible=False,
         )
 
+        self._covers_btn = _header_icon_btn(
+            PIcons.IMAGE,
+            t("playlist_detail.btn.find_covers"),
+            self._on_find_covers,
+            visible=False,
+        )
+
         self._sync_manifest_btn: Optional[ft.Container] = None
         right_actions: list[ft.Control] = []
         if self._is_manifest:
@@ -308,6 +317,13 @@ class PlaylistDetailView(ft.Container):
             )
             right_actions = [
                 self._repair_tags_btn,
+                self._covers_btn,
+                _header_icon_btn(
+                    PIcons.LIST_BULLETS,
+                    t("playlist_detail.btn.export_list"),
+                    self._on_export_list_click,
+                    visible=on_export_list is not None,
+                ),
                 self._export_audio_btn,
                 self._select_mode_btn,
                 self._create_btn,
@@ -714,6 +730,21 @@ class PlaylistDetailView(ft.Container):
                     t("playlist_detail.btn.repair_tags"),
                     icon=PIcons.WRENCH,
                     on_click=lambda: self._on_repair_tags(None),
+                )
+            )
+            actions.append(
+                ContextMenuAction(
+                    t("playlist_detail.btn.find_covers"),
+                    icon=PIcons.IMAGE,
+                    on_click=lambda: self._on_find_covers(None),
+                )
+            )
+        if self._on_export_list is not None and self._tracks:
+            actions.append(
+                ContextMenuAction(
+                    t("playlist_detail.btn.export_list"),
+                    icon=PIcons.LIST_BULLETS,
+                    on_click=lambda: self._on_export_list_click(None),
                 )
             )
         if self._export_audio_btn.visible and not self._export_audio_btn.disabled:
@@ -1174,10 +1205,14 @@ class PlaylistDetailView(ft.Container):
         if getattr(self, "_repair_tags_btn", None) is not None:
             self._repair_tags_btn.visible = downloaded > 0
             self._repair_tags_btn.disabled = downloaded == 0
+            self._covers_btn.visible = downloaded > 0
+            self._covers_btn.disabled = downloaded == 0
         self._select_mode_btn.disabled = total == 0
 
     _on_repair_tags = playlist_detail_downloads._on_repair_tags
     _on_export_audios = playlist_detail_downloads._on_export_audios
+    _on_find_covers = playlist_detail_downloads._on_find_covers
+    _on_export_list_click = playlist_detail_downloads._on_export_list_click
     _download_recovered_track = playlist_detail_downloads._download_recovered_track
     _open_track_recovery = playlist_detail_downloads._open_track_recovery
     _download_single_track = playlist_detail_downloads._download_single_track

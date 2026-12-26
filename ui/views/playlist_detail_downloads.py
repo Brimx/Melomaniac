@@ -12,10 +12,20 @@ from core.i18n import t, tn
 from core.models import Track, TransferState
 from engine.download_paths import open_in_file_manager
 from services import settings_store
-from ui.components.widgets import close_dialog, notify, safe_update, spawn_task
+from ui.components.widgets import (
+    app_dialog,
+    app_text,
+    close_dialog,
+    dialog_action,
+    notify,
+    safe_update,
+    show_dialog,
+    spawn_task,
+)
 from ui.dialogs.recovery_panel import AlternativeSearchPanel, RecoveryCandidate
 from ui.theme.icons import PIcons, app_icon
-from ui.theme.tokens import ACCENT, TEXT_MUTED
+from ui.theme.fonts import FONT_TEXT
+from ui.theme.tokens import ACCENT, FS_BODY, TEXT_MUTED
 from ui.views.library_dialogs import _notify_manifest_import_result
 from ui.views.download_recovery import (
     candidate_to_recovery,
@@ -213,13 +223,81 @@ def _on_repair_tags(view, _e=None) -> None:
 
     def _after_repair(_count: int) -> None:
         try:
-            view._render_tracks()
+            view._on_track_metadata_saved(None)
             if getattr(view, "library_state", None) is not None:
                 view.library_state.notify()
         except Exception:
             pass
 
     open_tag_repair_dialog(view._page_ref, target_tracks, on_applied=_after_repair)
+
+
+def _on_export_list_click(view, _e=None) -> None:
+    """Exporta los nombres de la lista (no los audios) a TXT, CSV, M3U…"""
+    if not view._tracks or view._on_export_list is None:
+        notify(view._page_ref, t("playlist_detail.notify.no_tracks_for_playlist"), kind="warn")
+        return
+    view._on_export_list(view.summary.name, list(view._tracks))
+
+
+def _on_find_covers(view, _e=None) -> None:
+    """Busca portada para los archivos que no tienen; pide permiso antes de escribir."""
+    targets = [tr for tr in view._tracks if view._has_disk_file(tr)]
+    if not targets:
+        notify(view._page_ref, t("dialogs.tag_repair.no_local_files"), kind="info")
+        return
+    if getattr(view, "_finding_covers", False):
+        return
+    view._finding_covers = True
+
+    async def _search() -> None:
+        from services.covers import find_missing_covers
+
+        notify(view._page_ref, t("playlist_detail.covers.searching"))
+        try:
+            report = await asyncio.to_thread(find_missing_covers, targets)
+        except Exception as exc:  # noqa: BLE001
+            notify(view._page_ref, t("playlist_detail.covers.failed", error=exc), kind="error")
+            return
+        finally:
+            view._finding_covers = False
+        found = len(report.previews)
+        if not found:
+            msg = "playlist_detail.covers.none_found" if report.missing else "playlist_detail.covers.all_ok"
+            notify(view._page_ref, t(msg, count=report.missing))
+            return
+
+        async def _apply(_ev=None) -> None:
+            from services.covers import save_covers
+
+            close_dialog(view._page_ref, dlg)
+            ok = await asyncio.to_thread(save_covers, report.previews)
+            await view.reload()  # relee las miniaturas de los archivos
+            if view.library_state is not None:
+                view.library_state.notify()
+            notify(
+                view._page_ref,
+                tn("playlist_detail.covers.saved.one", "playlist_detail.covers.saved.other", ok),
+                kind="success" if ok == found else "warn",
+            )
+
+        body = t("playlist_detail.covers.confirm_body", found=found, total=report.total)
+        if report.missing:
+            body += " " + t("playlist_detail.covers.confirm_missing", count=report.missing)
+        dlg = app_dialog(
+            t("playlist_detail.covers.confirm_title"),
+            app_text(body, size=FS_BODY, color=TEXT_MUTED, font_family=FONT_TEXT),
+            [
+                dialog_action(t("dialogs.common.cancel"), lambda _ev: close_dialog(view._page_ref, dlg), kind="muted"),
+                dialog_action(t("playlist_detail.covers.confirm_btn"), _apply, kind="primary"),
+            ],
+            width=440,
+            icon=PIcons.IMAGE,
+            page=view._page_ref,
+        )
+        show_dialog(view._page_ref, dlg)
+
+    spawn_task(_search())
 
 
 def _on_export_audios(view, _e=None) -> None:

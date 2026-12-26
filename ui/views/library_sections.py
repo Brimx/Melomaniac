@@ -98,6 +98,7 @@ def _open_favorite_tracks(view) -> None:
         loader=_load_favorites,
         on_open_downloads=view._on_open_downloads,
         on_open_gestion=view._on_open_gestion,
+        on_export_list=getattr(view, "_on_export_list", None),
         player_bar=getattr(view, "player_bar", None),
         is_imported_manifest=True,
     )
@@ -178,6 +179,7 @@ def _open_all_downloaded_tracks(view) -> None:
         loader=_load_all_downloads,
         on_open_downloads=view._on_open_downloads,
         on_open_gestion=view._on_open_gestion,
+        on_export_list=getattr(view, "_on_export_list", None),
         player_bar=getattr(view, "player_bar", None),
         is_imported_manifest=False,
     )
@@ -641,6 +643,7 @@ def _open_catalog_group(view, group) -> None:
         loader=loader,
         on_open_downloads=view._on_open_downloads,
         on_open_gestion=view._on_open_gestion,
+        on_export_list=getattr(view, "_on_export_list", None),
         player_bar=getattr(view, "player_bar", None),
         is_imported_manifest=True,
     )

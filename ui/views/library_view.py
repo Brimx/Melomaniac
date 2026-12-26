@@ -51,9 +51,10 @@ SOURCES = (*PLATFORM_ORDER, LOCAL_LIBRARY_LABEL)
 class LibraryView(ft.Container):
     def __init__(self, page: ft.Page, library_state: LibraryState, service,
                  app_state=None, on_open_downloads=None, on_open_gestion=None, on_follow=None,
-                 player_bar=None, on_open_wizard=None):
+                 player_bar=None, on_open_wizard=None, on_export_list=None):
         super().__init__(expand=True, bgcolor=ft.Colors.TRANSPARENT)
         self._on_open_gestion = on_open_gestion
+        self._on_export_list = on_export_list
         self._on_open_wizard = on_open_wizard
         self._page_ref = page
         self.library_state = library_state
@@ -513,6 +514,7 @@ class LibraryView(ft.Container):
             on_add_songs=(lambda: self._open_add_songs_dialog(summary)) if can_add else None,
             on_open_downloads=self._on_open_downloads,
             on_open_gestion=self._on_open_gestion,
+            on_export_list=self._on_export_list,
             player_bar=getattr(self, "player_bar", None),
             is_imported_manifest=is_manifest,
         )

@@ -1173,6 +1173,7 @@ class LayoutController:
                 on_open_downloads=lambda: ui._select_module(2),
                 on_follow=getattr(ui, "_follow_playlist", None),
                 on_open_gestion=ui._open_folder_in_gestion,
+                on_export_list=ui._actions._export_library_list,
                 on_open_wizard=ui._open_wizard_for_platform,
             )
         except Exception as exc:

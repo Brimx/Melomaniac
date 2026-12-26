@@ -142,6 +142,13 @@ class ActionsController:
         ui.state.reset_session()
         ui._snack(t("manage.actions.session_cleared"))
 
+    def _export_library_list(self, name: str, tracks: list) -> None:
+        """Exporta a TXT, CSV, M3U… una lista de Biblioteca con el diálogo de Gestión."""
+        self._ui.page.run_task(self._run_library_export, name, list(tracks))
+
+    async def _run_library_export(self, name: str, tracks: list) -> None:
+        await open_export_dialog(self._ui, custom_tracks=tracks, playlist_name=name)
+
     def _open_folder_in_gestion(self, name: str, tracks: list, *, platform: str = "") -> None:
         """Carga una carpeta o playlist de Biblioteca en Gestión."""
         ui = self._ui

@@ -712,6 +712,50 @@ def _current_cover(path: str) -> bytes:
         return b""
 
 
+def find_missing_covers(tracks: Iterable[Track], *, resolver: CoverResolver | None = None) -> RefreshReport:
+    """Busca portada solo para archivos que no tienen ninguna. No escribe nada.
+
+    Bloqueante (red y Mutagen): despacharla con ``asyncio.to_thread``.
+    """
+    report = RefreshReport()
+    res = resolver or CoverResolver()
+    try:
+        for track in tracks:
+            path = track.source_path or ""
+            if not os.path.isfile(path):
+                continue
+            report.total += 1
+            if _current_cover(path):
+                report.unchanged += 1
+                continue
+            try:
+                found = res.resolve(track) if track.artist.strip() else CoverResolution()
+            except Exception:
+                found = CoverResolution()
+            if found.data:
+                report.previews.append((path, found.data, found.source))
+            else:
+                report.missing += 1
+    finally:
+        if resolver is None:
+            res.close()
+    return report
+
+
+def save_covers(previews: Iterable[tuple[str, bytes, str]]) -> int:
+    """Guarda las portadas en los archivos y olvida sus datos en caché. Devuelve cuántas."""
+    from services.local_index import save_shared_index, shared_index
+
+    saved = 0
+    for path, data, _source in previews:
+        if _write_cover_to_file(path, data):
+            saved += 1
+            shared_index().drop(path)
+    if saved:
+        save_shared_index(include_thumbnails=False)
+    return saved
+
+
 def refresh_downloaded_covers(
     folder: str | Path,
     *,
