@@ -17,6 +17,8 @@
 - **Reproduciendo.** El vinilo gira siempre que hay música, la iluminación ambiental se mueve con suavidad y el dibujado se detiene al perder el foco.
 - **Apple Music y Spotify más ligeros.** Menos peticiones para cargar playlists, favoritos y Biblioteca.
 - **Privacidad en los informes de fallos.** Se ocultan las direcciones de servidores propios y addons, y los parámetros de cualquier enlace.
+- **Carpetas propias en Biblioteca.** Una carpeta con tu música permite reparar tags, buscar las portadas que faltan (solo en archivos sin portada y con confirmación) y exportar la lista a TXT, CSV, M3U y otros formatos sin pasar por Gestión. La lista se actualiza al terminar de reparar tags.
+- **Extensiones protegidas.** Lo que responde un addon tiene límite de tamaño, no puede llevar a la app a HTTP sin cifrar ni desde internet a tu red local, y se descarta el audio cifrado.
 
 ## 5.10.2 — 2026-12-23
 

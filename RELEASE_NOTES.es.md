@@ -19,6 +19,7 @@ La versión estable documentada es `5.11.0`. El detalle técnico está en [`CHAN
 - **Audio lossless con extensiones (opcional).** Pega la dirección de un addon compatible o conecta tu servidor Navidrome para escuchar y descargar en FLAC. Sin una extensión, el audio sigue saliendo de YouTube. Melomaniac no incluye proveedores.
 - **Hasta un 60 % menos de memoria en Windows.** De 1.237 a 473 MB en la misma prueba con gráfica Intel, y un arranque más ligero. Linux libera además la memoria temporal de portadas.
 - **Informes claros.** Al transferir, importar o sincronizar verás qué se añadió, qué ya estaba y qué falta por revisar.
+- **Tu propia música.** En una carpeta tuya puedes reparar tags, buscar portadas que faltan y exportar la lista a TXT, CSV o M3U desde Biblioteca.
 
 ## v5.10.2 — Matching de reproducción, respaldo de streaming y Flow con Spotify (2026-12-23)
 

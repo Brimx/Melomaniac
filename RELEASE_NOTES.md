@@ -19,6 +19,7 @@ The current documented stable version is `5.11.0`. See the [changelog](CHANGELOG
 - **Lossless audio through extensions (optional).** Paste the address of a compatible addon or connect your Navidrome server to listen and download in FLAC. Without an extension, audio still comes from YouTube. Melomaniac ships no providers.
 - **Up to 60% less memory on Windows.** From 1,237 to 473 MB in the same test on Intel graphics, plus a lighter startup. Linux also frees temporary artwork memory.
 - **Clear reports.** Transfers, imports and syncs show what was added, what was already there and what needs review.
+- **Your own music.** In your own folders you can repair tags, find missing artwork and export the list to TXT, CSV or M3U from Library.
 
 ## v5.10.2 — Playback matching, streaming fallback & Flow Spotify fixes (2026-12-23)
 

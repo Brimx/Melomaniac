@@ -17,6 +17,8 @@
 - **Now Playing.** The vinyl always spins while music plays, ambient lighting moves gently and drawing stops when the window loses focus.
 - **Lighter Apple Music and Spotify.** Fewer requests to load playlists, favourites and Library.
 - **Crash report privacy.** Addresses of personal servers and addons, and the query of any link, are hidden.
+- **Your own folders in Library.** A folder with your music can repair tags, find missing artwork (only for files without it, after confirmation) and export the list to TXT, CSV, M3U and other formats without going through Manage. The list now refreshes after repairing tags.
+- **Hardened extensions.** Addon answers have a size limit, cannot take the app to unencrypted HTTP or from the internet into your local network, and encrypted audio is skipped.
 
 ## 5.10.2 — 2026-12-23
 
