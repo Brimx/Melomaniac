@@ -44,17 +44,34 @@ def applied_message(summaries: list) -> str:
     return " · ".join(parts)
 
 
-def show_favorite_import(page: ft.Page, picker: ft.FilePicker, service) -> None:
-    connected = connected_direct_sources(service)
-    labels: dict[str, str] = {}
-    if connected:
-        labels[ALL_CONNECTED] = t(_KEY + "all_connected_label")
-    labels.update({
+def show_favorite_import(
+    page: ft.Page,
+    picker: ft.FilePicker,
+    service,
+    *,
+    on_imported=None,
+) -> None:
+    connected = list(connected_direct_sources(service))
+    direct_labels = {
         SPOTIFY: t(_KEY + "spotify_direct_label"),
         APPLE_MUSIC: t(_KEY + "apple_direct_label"),
-        YOUTUBE_MUSIC: "YouTube Music",
+        YOUTUBE_MUSIC: t(_KEY + "youtube_direct_label"),
+    }
+    all_origin_labels: dict[str, str] = {
+        ALL_CONNECTED: t(_KEY + "all_connected_label"),
+        **direct_labels,
         SPOTIFY_EXPORT: t(_KEY + "spotify_file_label"),
         APPLE_CSV: t(_KEY + "apple_file_label"),
+    }
+    labels: dict[str, str] = {}
+    if len(connected) >= 2:
+        labels[ALL_CONNECTED] = all_origin_labels[ALL_CONNECTED]
+    for src in (SPOTIFY, APPLE_MUSIC, YOUTUBE_MUSIC):
+        if src in connected:
+            labels[src] = direct_labels[src]
+    labels.update({
+        SPOTIFY_EXPORT: all_origin_labels[SPOTIFY_EXPORT],
+        APPLE_CSV: all_origin_labels[APPLE_CSV],
     })
     help_keys = {
         ALL_CONNECTED: "all_connected_help",
@@ -64,7 +81,12 @@ def show_favorite_import(page: ft.Page, picker: ft.FilePicker, service) -> None:
         SPOTIFY: "spotify_direct_help",
         APPLE_MUSIC: "apple_direct_help",
     }
-    default_source = ALL_CONNECTED if len(connected) >= 2 else SPOTIFY
+    if len(connected) >= 2:
+        default_source = ALL_CONNECTED
+    elif len(connected) == 1:
+        default_source = connected[0]
+    else:
+        default_source = SPOTIFY_EXPORT
     source_icons = {
         ALL_CONNECTED: PIcons.SPARKLE,
         SPOTIFY: PIcons.SPOTIFY_LOGO,
@@ -116,7 +138,7 @@ def show_favorite_import(page: ft.Page, picker: ft.FilePicker, service) -> None:
         status.color = ERROR_COL if error else TEXT_MUTED
 
     def _format_errors(errors: list[tuple[str, str]] | tuple[tuple[str, str], ...]) -> str:
-        return ", ".join(f"{labels.get(src, src)} ({t(_KEY + code)})" for src, code in errors)
+        return ", ".join(f"{all_origin_labels.get(src, src)} ({t(_KEY + code)})" for src, code in errors)
 
     def render() -> None:
         if dismissed:
@@ -281,6 +303,11 @@ def show_favorite_import(page: ft.Page, picker: ft.FilePicker, service) -> None:
                 set_status("save_error", error=True)
             else:
                 close_dialog(page, dialog)
+                if callable(on_imported):
+                    try:
+                        on_imported()
+                    except Exception:
+                        pass
                 if failed:
                     notify(
                         page,
@@ -317,6 +344,11 @@ def show_favorite_import(page: ft.Page, picker: ft.FilePicker, service) -> None:
             set_status("save_error", error=True)
         else:
             close_dialog(page, dialog)
+            if callable(on_imported):
+                try:
+                    on_imported()
+                except Exception:
+                    pass
             notify(page, applied_message([summary]), kind="success")
         finally:
             busy = False
@@ -324,9 +356,9 @@ def show_favorite_import(page: ft.Page, picker: ft.FilePicker, service) -> None:
 
     def set_import_choices(rows: list[tuple[str, str]]) -> None:
         nonlocal imports
-        imports = [(origin, ref) for origin, ref in rows if origin in labels]
+        imports = [(origin, ref) for origin, ref in rows if origin in all_origin_labels]
         import_choice.options = [
-            ft.dropdown.Option(key=str(index), text=t(_KEY + "batch", source=labels[origin], ref=ref[:10]))
+            ft.dropdown.Option(key=str(index), text=t(_KEY + "batch", source=all_origin_labels[origin], ref=ref[:10]))
             for index, (origin, ref) in enumerate(imports)
         ]
         import_choice.value = None

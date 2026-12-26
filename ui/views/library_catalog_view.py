@@ -91,8 +91,10 @@ def sort_options_for_kind(kind: str) -> tuple[tuple[str, str], ...]:
     )
 
 
-def _img_widget(src: Any, size: int) -> ft.Control:
+def _img_widget(src: Any, size: int, *, key: str | None = None) -> ft.Control:
+    img_key = key or f"cat_img_{size}_{src}"
     return ft.Image(
+        key=img_key,
         src=src,
         width=size,
         height=size,
@@ -100,7 +102,7 @@ def _img_widget(src: Any, size: int) -> ft.Control:
         border_radius=RADIUS_SM,
         cache_width=size * 2,
         cache_height=size * 2,
-        gapless_playback=True,
+        gapless_playback=False,
     )
 
 
@@ -241,23 +243,31 @@ def build_catalog_card(
     """Construye una tarjeta aislada para un Artista, Álbum, Género o Año."""
     is_artist = group.kind == "artists"
     art_holder = ft.Container(
+        key=f"cat_art_{group.kind}_{group.key}",
         width=art_box,
         height=art_box,
         alignment=ft.Alignment.CENTER,
     )
+    art_holder._art_box = art_box  # type: ignore[attr-defined]
 
     if is_artist:
-        from services.covers import cached_artist_photo_path
+        from services.covers import artist_key, cached_artist_photo_path
 
+        akey = artist_key(group.label)
+        art_holder._artist_key = akey  # type: ignore[attr-defined]
         cached = cached_artist_photo_path(group.label)
         if cached is not None:
-            art_holder.content = _img_widget(str(cached), art_box)
+            art_holder.content = _img_widget(
+                str(cached), art_box, key=f"artist_{akey}_{cached}"
+            )
         else:
             if group.cover_urls:
-                art_holder.content = _img_widget(group.cover_urls[0], art_box)
+                art_holder.content = _img_widget(
+                    group.cover_urls[0], art_box, key=f"artist_fb_{akey}_{group.cover_urls[0]}"
+                )
             else:
                 art_holder.content = _placeholder_art("artists", group.label, art_box)
-            if pending_artist_slots is not None:
+            if pending_artist_slots is not None and akey:
                 pending_artist_slots.append((group.label, art_holder))
     else:
         art_holder.content = _collage_or_single(group.cover_urls, group.kind, group.label, art_box)
@@ -270,6 +280,7 @@ def build_catalog_card(
         sub_text = tracks_label
 
     card = ft.Container(
+        key=f"cat_card_{group.kind}_{group.key}",
         width=None if expand else _CARD_W,
         expand=expand,
         bgcolor=BG_SURFACE,
@@ -396,7 +407,9 @@ def build_catalog_sectioned_rows(
             ]
             for _ in range(cols - len(chunk)):
                 row_ctrls.append(ft.Container(expand=True))
+            row_key = "_".join(g.key for g in chunk)
             row_box = ft.Container(
+                key=f"cat_row_{row_key}",
                 height=row_h,
                 content=ft.Row(controls=row_ctrls, spacing=SPACE_3),
             )
@@ -568,19 +581,28 @@ async def hydrate_artist_photos(
     max_fetch: int = 24,
 ) -> None:
     """Descarga y cachea fotos de perfil de artista en segundo plano sin bloquear la UI."""
-    from services.covers import resolve_artist_photo_path
+    from services.covers import artist_key, resolve_artist_photo_path
 
     for artist_name, holder in slots[:max_fetch]:
         if is_stale():
             return
+        expected_key = artist_key(artist_name)
+        if not expected_key:
+            continue
         try:
             path: Path | None = await asyncio.to_thread(resolve_artist_photo_path, artist_name)
         except Exception:
             path = None
         if is_stale():
             return
+        holder_key = getattr(holder, "_artist_key", None)
+        if holder_key is not None and holder_key != expected_key:
+            continue
         if path is not None and path.is_file() and not is_stale():
-            holder.content = _img_widget(str(path), _ART_BOX)
+            box = int(getattr(holder, "_art_box", _ART_BOX) or _ART_BOX)
+            holder.content = _img_widget(
+                str(path), box, key=f"artist_{expected_key}_{path}"
+            )
             safe_update(holder)
 
 

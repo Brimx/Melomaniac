@@ -85,8 +85,25 @@ def _open_favorite_tracks(view) -> None:
         return tracks
 
     async def _load_favorites():
+        fresh_favs = await asyncio.to_thread(favorites_store.list_favorite_tracks)
+        raw_favs[:] = fresh_favs
         tracks = await asyncio.to_thread(_favorite_tracks)
         return PlaylistMeta(name=summary.name, description=summary.description), tracks
+
+    def _import_favorites() -> None:
+        from ui.dialogs.favorite_import import show_favorite_import
+
+        def _after_import() -> None:
+            detail = getattr(view, "_detail", None)
+            if detail is not None and not getattr(detail, "_unmounted", False):
+                spawn_task(detail.reload())
+
+        show_favorite_import(
+            view._page_ref,
+            getattr(view, "_picker", None),
+            view.service,
+            on_imported=_after_import,
+        )
 
     view._detail = PlaylistDetailView(
         view._page_ref,
@@ -101,6 +118,10 @@ def _open_favorite_tracks(view) -> None:
         on_export_list=getattr(view, "_on_export_list", None),
         player_bar=getattr(view, "player_bar", None),
         is_imported_manifest=True,
+        empty_title=t("library.favorites_empty.title"),
+        empty_subtitle=t("library.favorites_empty.subtitle"),
+        empty_action_label=t("library.favorites_empty.action"),
+        on_empty_action=_import_favorites,
     )
     view._show_playlist_detail()
 

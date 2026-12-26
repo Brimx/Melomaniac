@@ -120,6 +120,13 @@ class TestTokensAndWidgetsHelpers(unittest.TestCase):
         self.assertEqual(inner.shadow, [])
         self.assertIsNone(inner.animate)
 
+        from ui.components.widgets import build_accessibility_theme
+
+        sb_theme = build_accessibility_theme().scrollbar_theme
+        self.assertIsNotNone(sb_theme)
+        self.assertTrue(sb_theme.thumb_visibility)
+        self.assertTrue(sb_theme.interactive)
+
 
 class TestCollapsibleNavRail(unittest.TestCase):
     def setUp(self) -> None:

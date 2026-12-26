@@ -240,6 +240,58 @@ class TestMedia3AudioBackend(unittest.IsolatedAsyncioTestCase):
         bar._ensure_ticker.assert_called_once()
         self.assertEqual(bar._notify_listeners.call_count, 2)
 
+    def test_android_media3_kotlin_and_lifecycle_guards(self) -> None:
+        """Verifica orden playWhenReady->prepare, limpieza onTaskRemoved y manejo de DETACH."""
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parent.parent
+        media_svc = (
+            root
+            / "extensions/flet_media3_audio/flutter/flet_media3_audio/android/src/main/kotlin/com/brimx/media3/MelomaniacMediaService.kt"
+        ).read_text(encoding="utf-8")
+        plugin_kt = (
+            root
+            / "extensions/flet_media3_audio/flutter/flet_media3_audio/android/src/main/kotlin/com/brimx/media3/Media3AudioPlugin.kt"
+        ).read_text(encoding="utf-8")
+        app_py = (root / "app.py").read_text(encoding="utf-8")
+
+        self.assertLess(media_svc.index("exo.playWhenReady = true"), media_svc.index("exo.prepare()"))
+        self.assertIn("!preparingNewItem && !exo.playWhenReady", media_svc)
+        self.assertIn("com.brimx.jobs.JobService", media_svc)
+        self.assertIn("Process.killProcess", media_svc)
+        self.assertIn("attachedActivity?.isFinishing", plugin_kt)
+        self.assertIn("AppLifecycleState.DETACH", app_py)
+
+    def test_media3_rpc_position_and_duration_timeout_safely(self) -> None:
+        import asyncio
+
+        class _HungCtrl(_FakeMedia3Control):
+            async def get_position(self):
+                await asyncio.sleep(5)
+                return 999
+
+            async def get_duration(self):
+                await asyncio.sleep(5)
+                return 999
+
+        fake_page = SimpleNamespace(overlay=[], update=lambda: None)
+        backend = Media3AudioBackend(fake_page, control=_HungCtrl())
+        backend._last_pos_ms = 4200
+        backend._last_dur_ms = 0
+
+        async def _run():
+            def _timeout_close(coro, **_kw):
+                coro.close()
+                raise asyncio.TimeoutError
+
+            with mock.patch("services.media3_audio_backend.asyncio.wait_for", side_effect=_timeout_close):
+                pos = await backend.get_current_position()
+                dur = await backend.get_duration()
+            self.assertEqual(pos, 4200)
+            self.assertEqual(dur, 0)
+
+        asyncio.run(_run())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -144,6 +144,27 @@ def _render_visible_tracks(view, *, gen: int | None = None, update_ui: bool = Tr
         view._filter_empty_box.visible = True
         view._list_view.visible = True
         view._list_view.controls = [view._detail_header, view._filter_empty_box]
+    elif not view._tracks and getattr(view, "_empty_title", ""):
+        from ui.components.widgets import empty_state
+        from ui.theme.icons import PIcons
+
+        view._filter_empty_box.visible = False
+        view._list_view.visible = True
+        empty_box = ft.Container(
+            padding=ft.Padding.symmetric(horizontal=16, vertical=24),
+            content=empty_state(
+                PIcons.HEART,
+                view._empty_title,
+                getattr(view, "_empty_subtitle", ""),
+                action_label=getattr(view, "_empty_action_label", "") or None,
+                on_action=(
+                    (lambda _e: view._on_empty_action())
+                    if callable(getattr(view, "_on_empty_action", None))
+                    else None
+                ),
+            ),
+        )
+        view._list_view.controls = [view._detail_header, empty_box]
     else:
         view._filter_empty_box.visible = False
         view._list_view.visible = True

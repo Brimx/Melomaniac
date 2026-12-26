@@ -96,7 +96,11 @@ class PlaylistDetailView(ft.Container):
                  on_open_gestion: Optional[Callable[[str, list], None]] = None,
                  player_bar=None,
                  is_imported_manifest: bool = False,
-                 on_export_list: Optional[Callable[[str, list], None]] = None):
+                 on_export_list: Optional[Callable[[str, list], None]] = None,
+                 empty_title: str = "",
+                 empty_subtitle: str = "",
+                 empty_action_label: str = "",
+                 on_empty_action: Optional[Callable[[], None]] = None):
         super().__init__(expand=True, bgcolor=ft.Colors.TRANSPARENT)
         self.app_state = app_state
         self.library_state = library_state
@@ -105,6 +109,10 @@ class PlaylistDetailView(ft.Container):
         self._on_open_downloads = on_open_downloads
         self._on_open_gestion = on_open_gestion
         self._on_export_list = on_export_list
+        self._empty_title = empty_title
+        self._empty_subtitle = empty_subtitle
+        self._empty_action_label = empty_action_label
+        self._on_empty_action = on_empty_action
         self._is_manifest = bool(is_imported_manifest)
         self._is_local = summary.platform == LOCAL_LIBRARY_LABEL
         self._page_ref = page
@@ -294,10 +302,20 @@ class PlaylistDetailView(ft.Container):
                 self._sync_manifest_btn,
                 self._download_btn,
                 self._repair_tags_btn,
+                self._covers_btn,
                 self._export_audio_btn,
                 self._select_mode_btn,
                 self._create_btn,
             ]
+            if self._on_empty_action is not None and self._empty_action_label:
+                right_actions.insert(
+                    0,
+                    _header_icon_btn(
+                        PIcons.DOWNLOAD_SIMPLE,
+                        self._empty_action_label,
+                        lambda _e: self._on_empty_action(),
+                    ),
+                )
             if on_remove is not None:
                 right_actions.append(
                     _header_icon_btn(
@@ -356,6 +374,7 @@ class PlaylistDetailView(ft.Container):
             right_actions = [
                 self._download_btn,
                 self._repair_tags_btn,
+                self._covers_btn,
                 self._export_audio_btn,
                 self._select_mode_btn,
             ]
@@ -392,14 +411,18 @@ class PlaylistDetailView(ft.Container):
                 height=max(24, btn_h - 2),
                 icon_size=18,
                 compact_target=False,
+                get_page=lambda: self._page_ref,
             ),
         )
 
         if self._compact_view:
-            # En compacto (B3): izquierda [Reproducir, Aleatorio, Descargar] y solo [⋮] alineado a la derecha.
+            # En compacto (B3): izquierda [Reproducir, Aleatorio, Descargar] (o en carpetas
+            # locales [Reparar tags, Buscar portadas]) y [⋮] alineado a la derecha.
             compact_left: list[ft.Control] = [self._play_all_btn, self._shuffle_btn]
             if self._download_btn is not None:
                 compact_left.append(self._download_btn)
+            elif self._is_local and not self._is_manifest:
+                compact_left.extend([self._repair_tags_btn, self._covers_btn])
             actions_row = ft.Row(
                 controls=[*compact_left, ft.Container(expand=True), self._more_actions_btn],
                 spacing=SPACE_2,
@@ -583,6 +606,7 @@ class PlaylistDetailView(ft.Container):
             cache_extent=ITEM_H * 8,
             expand=True,
             spacing=SPACE_0,
+            scroll=ft.ScrollMode.ALWAYS,
             visible=True,
         )
         self._error_box = ft.Container(visible=False, bgcolor=BG_SURFACE, border=ft.Border.all(0.8, BORDER_MUTED), border_radius=RADIUS_SM, padding=ft.Padding.all(12), content=ft.Column(controls=[
@@ -724,7 +748,19 @@ class PlaylistDetailView(ft.Container):
                     on_click=self._toggle_selection_mode,
                 )
             )
-        if getattr(self, "_repair_tags_btn", None) is not None and self._repair_tags_btn.visible and not self._repair_tags_btn.disabled:
+        if self._on_empty_action is not None and self._empty_action_label:
+            actions.append(
+                ContextMenuAction(
+                    self._empty_action_label,
+                    icon=PIcons.HEART,
+                    on_click=self._on_empty_action,
+                )
+            )
+        has_disk = (
+            any(self._has_file_by_id.values())
+            or any(self._has_disk_file(tr) for tr in self._tracks)
+        )
+        if has_disk:
             actions.append(
                 ContextMenuAction(
                     t("playlist_detail.btn.repair_tags"),
@@ -1205,6 +1241,7 @@ class PlaylistDetailView(ft.Container):
         if getattr(self, "_repair_tags_btn", None) is not None:
             self._repair_tags_btn.visible = downloaded > 0
             self._repair_tags_btn.disabled = downloaded == 0
+        if getattr(self, "_covers_btn", None) is not None:
             self._covers_btn.visible = downloaded > 0
             self._covers_btn.disabled = downloaded == 0
         self._select_mode_btn.disabled = total == 0

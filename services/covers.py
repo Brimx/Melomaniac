@@ -109,12 +109,44 @@ class CoverResolution:
 _ARTIST_NEGATIVE_CACHE: set[str] = set()
 _ARTIST_RESOLVER_LOCK = threading.Lock()
 _SHARED_ARTIST_RESOLVER: Optional["CoverResolver"] = None
+_GENERIC_ARTIST_NAMES = frozenset({
+    "unknown",
+    "unknown artist",
+    "desconocido",
+    "artista desconocido",
+    "various",
+    "various artists",
+    "varios",
+    "varios artistas",
+    "local",
+    "archivo local",
+    "local file",
+})
+_DEEZER_PLACEHOLDER_MARKERS = (
+    "/artist//",
+    "d41d8cd98f00b204e9800998ecf8427e",
+    "default",
+    "placeholder",
+)
+
+
+def _parse_subscriber_count(raw: object) -> int | None:
+    """Convierte cadenas tipo '1.2M subscribers' / '45 K' en entero aproximado."""
+    txt = str(raw or "").strip().lower().replace(",", ".")
+    if not txt:
+        return None
+    m = re.search(r"(\d+(?:\.\d+)?)\s*([kmb])?", txt)
+    if not m:
+        return None
+    val = float(m.group(1))
+    mult = {"k": 1_000, "m": 1_000_000, "b": 1_000_000_000}.get(m.group(2) or "", 1)
+    return int(val * mult)
 
 
 def artist_key(artist_name: str) -> str:
     """Clave canónica estable para la caché de fotos de perfil de artista."""
     norm = _norm(artist_name)
-    if not norm:
+    if not norm or norm in _GENERIC_ARTIST_NAMES:
         return ""
     digest = hashlib.sha1(norm.encode("utf-8")).hexdigest()[:16]
     return f"{digest}:{norm}"
@@ -366,32 +398,42 @@ class CoverResolver:
 
     def _from_deezer_artist(self, artist_name: str) -> CoverResolution:
         want = _norm(artist_name)
-        if not want:
+        if not want or want in _GENERIC_ARTIST_NAMES:
             return CoverResolution()
         data = self._get_json(
             _DEEZER_ARTIST_SEARCH_URL,
             provider="deezer",
-            params={"q": artist_name, "limit": "5"},
+            params={"q": artist_name, "limit": "8"},
             interval=COVER_DEEZER_INTERVAL,
         )
+        candidates: list[tuple[int, str]] = []
         for item in data.get("data") or []:
-            got_name = str(item.get("name") or "")
-            if not got_name:
+            if not isinstance(item, dict):
                 continue
+            item_type = str(item.get("type") or "").strip().lower()
+            if item_type and item_type != "artist":
+                continue
+            got_name = str(item.get("name") or "")
+            if not got_name or _norm(got_name) != want:
+                continue
+            fans = int(item.get("nb_fan") or 0)
             # Exigir coincidencia exacta normalizada y un mínimo de seguidores
             # para evitar perfiles fantasma o memes ajenos en Deezer.
-            if _norm(got_name) != want:
+            if fans < 50:
                 continue
-            if int(item.get("nb_fan") or 0) < 50:
-                continue
-            raw_url = (
+            raw_url = str(
                 item.get("picture_big")
                 or item.get("picture_xl")
                 or item.get("picture_medium")
                 or ""
-            )
-            if not raw_url or "/artist//" in raw_url or "default" in raw_url.lower():
+            ).strip()
+            low_url = raw_url.lower()
+            if not raw_url or any(m in low_url for m in _DEEZER_PLACEHOLDER_MARKERS):
                 continue
+            candidates.append((fans, raw_url))
+        # Priorizar el perfil canónico con más seguidores cuando hay homónimos.
+        candidates.sort(key=lambda pair: pair[0], reverse=True)
+        for _fans, raw_url in candidates:
             payload = self._get_bytes(
                 raw_url, provider="deezer", interval=COVER_DEEZER_INTERVAL
             )
@@ -404,7 +446,7 @@ class CoverResolver:
     def _from_ytmusic_artist(self, artist_name: str) -> CoverResolution:
         """Respaldo público sin credenciales vía catálogo de artistas de YouTube Music."""
         want = _norm(artist_name)
-        if not want:
+        if not want or want in _GENERIC_ARTIST_NAMES:
             return CoverResolution()
         try:
             from ytmusicapi import YTMusic
@@ -415,11 +457,21 @@ class CoverResolver:
             items = YTMusic().search(artist_name, filter="artists", limit=5) or []
         except Exception:
             return CoverResolution()
+        candidates: list[tuple[int, str]] = []
         for item in items:
             if not isinstance(item, dict):
                 continue
+            res_type = str(item.get("resultType") or "").strip().lower()
+            if res_type and res_type != "artist":
+                continue
+            browse_id = str(item.get("browseId") or "").strip()
+            if browse_id and not browse_id.startswith("UC"):
+                continue
             got_name = str(item.get("artist") or item.get("name") or "").strip()
             if not got_name or _norm(got_name) != want:
+                continue
+            subs = _parse_subscriber_count(item.get("subscribers"))
+            if subs is not None and subs < 200:
                 continue
             thumbs = item.get("thumbnails") or []
             if not isinstance(thumbs, list) or not thumbs:
@@ -430,10 +482,19 @@ class CoverResolver:
                 default=None,
             )
             raw_url = str((best or {}).get("url") or "").strip()
-            if not raw_url:
+            low_url = raw_url.lower()
+            if (
+                not raw_url
+                or is_video_thumbnail_url(raw_url)
+                or "default" in low_url
+                or "placeholder" in low_url
+            ):
                 continue
             # Pedir tamaño cuadrado razonable si es URL de Google/YT (lh3.googleusercontent.com)
             raw_url = re.sub(r"=w\d+-h\d+[^=]*$", "=w544-h544-l90-rj", raw_url)
+            candidates.append((subs if subs is not None else 0, raw_url))
+        candidates.sort(key=lambda pair: pair[0], reverse=True)
+        for _subs, raw_url in candidates:
             payload = self._get_bytes(raw_url, provider="ytmusic_artist", interval=COVER_DEEZER_INTERVAL)
             if payload:
                 cover = normalize_cover(payload)

@@ -1170,6 +1170,105 @@ class TestSpectrumRepeatAndQueueEnhancements(unittest.TestCase):
             apply_accessibility_theme(page)
         self.assertGreater(overlay_txt.size, 14)
 
+    def test_ambient_tinting_pause_reopen_dark_bw_and_transient_miss(self) -> None:
+        """Verifica los escenarios críticos del tintado ambiental en Reproduciendo."""
+        from unittest.mock import patch
+        import flet_audio as fta
+        from ui.player.now_playing_scene import NowPlayingScene
+        from ui.player.player_bar import PlayerBar
+
+        async def _run() -> None:
+            with tempfile.TemporaryDirectory() as tmp:
+                settings_path = Path(tmp) / "settings.json"
+                color_a = Path(tmp) / "color_a.png"
+                im_a = Image.new("RGB", (64, 64), (210, 40, 40))
+                for x in range(32, 64):
+                    for y in range(64):
+                        im_a.putpixel((x, y), (30, 120, 230))
+                im_a.save(color_a)
+
+                dark_subtle = Path(tmp) / "dark_subtle.png"
+                im_dark = Image.new("RGB", (64, 64), (4, 4, 4))
+                # 16 píxeles con tono azul marino oscuro (s ~0.35, v ~0.07)
+                for x in range(28, 32):
+                    for y in range(28, 32):
+                        im_dark.putpixel((x, y), (10, 12, 18))
+                im_dark.save(dark_subtle)
+
+                bw_img = Path(tmp) / "bw.png"
+                Image.new("RGB", (64, 64), (20, 20, 20)).save(bw_img)
+
+                # Portada oscura con tono sutil sí extrae tinte; B/N pura sigue en None
+                self.assertIsNotNone(extract_ambient_pair(dark_subtle))
+                self.assertIsNone(extract_ambient_pair(bw_img))
+
+                with (
+                    patch.object(settings_store, "SETTINGS_JSON", settings_path),
+                    patch.object(settings_store, "ensure_config_dir", lambda: None),
+                ):
+                    page = _FakePage()
+                    bar = PlayerBar(page)
+                    it_a = _make_playable(1)
+                    it_a.track.img_url = str(color_a)
+                    it_bw = _make_playable(2)
+                    it_bw.track.img_url = str(bw_img)
+                    it_miss = _make_playable(3)
+                    it_miss.track.img_url = "https://example.invalid/transient.jpg"
+
+                    bar.queue.set_tracks([it_a, it_bw, it_miss], start_index=0)
+                    bar._audio_state = fta.AudioState.PLAYING
+                    scene = NowPlayingScene(page, bar)
+
+                    # 1) Abrir antes de on_size_change: blobs reciben geometría numérica
+                    scene.open()
+                    await asyncio.sleep(0.08)
+                    self.assertTrue(scene._amb_blobs.visible)
+                    self.assertIsNotNone(scene._amb_active_pair)
+                    for drv in scene._amb_drivers:
+                        self.assertIsNotNone(drv.control.width)
+                        self.assertIsNotNone(drv.control.left)
+
+                    # 2) Cerrar, pausar fuera de Reproduciendo y volver a entrar: sigue tintado
+                    scene.close()
+                    bar._audio_state = fta.AudioState.PAUSED
+                    scene.open()
+                    await asyncio.sleep(0.05)
+                    self.assertTrue(scene._amb_blobs.visible)
+                    self.assertIsNotNone(scene._amb_active_pair)
+                    for drv in scene._amb_drivers:
+                        self.assertIsInstance(drv.control.content.content, ft.Image)
+                        self.assertIsNotNone(drv.control.content.content.width)
+
+                    # 3) Canción B/N/negra (None) -> canción con color: recupera el tinte
+                    bar.queue.select(1)
+                    scene.refresh()
+                    await asyncio.sleep(0.08)
+                    self.assertIsNone(scene._amb_active_pair)
+                    self.assertFalse(scene._amb_blobs.visible)
+
+                    bar.queue.select(0)
+                    scene.refresh()
+                    await asyncio.sleep(0.08)
+                    self.assertIsNotNone(scene._amb_active_pair)
+                    self.assertTrue(scene._amb_blobs.visible)
+
+                    # 4) Fallo transitorio de descarga no cachea None permanentemente
+                    bar.queue.select(2)
+                    with patch("ui.player.scene_ambient._resolve_local_cover", return_value=None):
+                        scene.refresh()
+                        await asyncio.sleep(0.08)
+                    self.assertNotIn(it_miss.track.img_url, scene._amb_cache)
+                    with patch("ui.player.scene_ambient._resolve_local_cover", return_value=color_a):
+                        scene._refresh_ambient_for_cover(it_miss.track.img_url)
+                        await asyncio.sleep(0.08)
+                    self.assertIsNotNone(scene._amb_active_pair)
+                    self.assertTrue(scene._amb_blobs.visible)
+
+                    scene.dispose()
+                    bar.release()
+
+        asyncio.run(_run())
+
 
 if __name__ == "__main__":
     unittest.main()

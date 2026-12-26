@@ -664,6 +664,7 @@ class NowPlayingScene(ft.Container):
             show_default_drag_handles=False,
             on_reorder=self._on_reorder,
             expand=True,
+            scroll=ft.ScrollMode.ALWAYS,
             padding=ft.Padding.symmetric(horizontal=SPACE_1, vertical=SPACE_1),
         )
         self._queue_empty = ft.Container(
@@ -1087,6 +1088,7 @@ class NowPlayingScene(ft.Container):
     _hide_right_panel = scene_panel._hide_right_panel
     _apply_ambient_pair = scene_ambient._apply_ambient_pair
     _sync_ambient_motion = scene_ambient._sync_ambient_motion
+    _ensure_ambient_layout = scene_ambient._ensure_ambient_layout
     _layout_ambient = scene_ambient._layout_ambient
     _apply_ascii_art = scene_ambient._apply_ascii_art
     _refresh_ambient_for_cover = scene_ambient._refresh_ambient_for_cover

@@ -563,19 +563,25 @@ def _refresh_bar_ambient(bar, img_url: str, *, has_track: bool, playing: bool) -
     gen = bar._ambient_gen
 
     async def _load() -> None:
-        def _worker() -> tuple[str, str] | None:
-            cover_src = cover_art.resolve_local_cover(img_url)
-            if cover_src is None:
-                return None
-            return cover_art.extract_ambient_pair(cover_src, max_y=0.28)
+        def _worker() -> tuple[bool, tuple[str, str] | None]:
+            try:
+                cover_src = cover_art.resolve_local_cover(img_url)
+                if cover_src is None:
+                    return False, None
+                return True, cover_art.extract_ambient_pair(cover_src, max_y=0.28)
+            except Exception:
+                return False, None
 
-        pair = await asyncio.to_thread(_worker)
+        resolved_ok, pair = await asyncio.to_thread(_worker)
         if gen != bar._ambient_gen or bar._disposed:
             return
-        if len(bar._ambient_cache) >= _AMBIENT_CACHE_MAX:
-            bar._ambient_cache.pop(next(iter(bar._ambient_cache)), None)
-        bar._ambient_cache[img_url] = pair
-        bar._ambient_loaded_url = img_url
+        if resolved_ok:
+            if len(bar._ambient_cache) >= _AMBIENT_CACHE_MAX:
+                bar._ambient_cache.pop(next(iter(bar._ambient_cache)), None)
+            bar._ambient_cache[img_url] = pair
+            bar._ambient_loaded_url = img_url
+        else:
+            bar._ambient_loaded_url = None
         bar._apply_bar_ambient(
             pair,
             has_track=bar.queue.current is not None,

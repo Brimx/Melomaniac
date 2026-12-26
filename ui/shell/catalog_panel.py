@@ -156,6 +156,7 @@ class CatalogController:
         ui._catalog_results_lv = ft.ListView(
             spacing=SPACE_2,
             expand=True,
+            scroll=ft.ScrollMode.ALWAYS,
             padding=ft.Padding.only(bottom=12),
         )
         return ft.Container(

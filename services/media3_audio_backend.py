@@ -375,7 +375,7 @@ class Media3AudioBackend:
         if self._last_pos_at > 0.0 and (time.monotonic() - self._last_pos_at) < 2.5:
             return self._last_pos_ms
         try:
-            pos = int(await self._ctrl.get_position())
+            pos = int(await asyncio.wait_for(self._ctrl.get_position(), timeout=1.0))
             self._last_pos_ms = max(0, pos)
             return self._last_pos_ms
         except Exception:
@@ -387,7 +387,7 @@ class Media3AudioBackend:
         if self._last_dur_ms > 0:
             return self._last_dur_ms
         try:
-            dur = int(await self._ctrl.get_duration())
+            dur = int(await asyncio.wait_for(self._ctrl.get_duration(), timeout=1.0))
             if dur > 0:
                 self._last_dur_ms = dur
             return self._last_dur_ms

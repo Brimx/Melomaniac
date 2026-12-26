@@ -613,6 +613,7 @@ class HomeView(ft.Container):
         )
 
         self._body = ft.ListView(
+            scroll=ft.ScrollMode.ALWAYS,
             controls=[
                 self._hero,
                 ft.Container(

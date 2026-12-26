@@ -130,7 +130,22 @@ def open(scene) -> None:
     else:
         scene._body.offset = ft.Offset(0, 0.04)
         scene._body.scale = ft.Scale(scale_x=0.97, scale_y=0.97)
+    if hasattr(scene, "_ensure_ambient_layout"):
+        scene._ensure_ambient_layout(update=False)
+    prev_amb_gen = scene._amb_gen
     scene.refresh(publish=False)
+    # Al reabrir (p. ej. tras pausar fuera de Reproduciendo o remontar el overlay),
+    # garantiza que las manchas se re-sincronicen aunque track_sig no haya cambiado.
+    if scene._amb_gen == prev_amb_gen:
+        cur_item = getattr(getattr(scene.player_bar, "queue", None), "current", None)
+        cur_tr = getattr(cur_item, "track", None) if cur_item is not None else None
+        cur_cover = ""
+        if cur_tr is not None:
+            from ui.player.now_playing_scene import _display_cover_src
+
+            cur_cover = _display_cover_src(cur_tr.img_url, cur_item.path) or (cur_tr.img_url or "")
+        if cur_cover:
+            scene._refresh_ambient_for_cover(cur_cover, force=True, publish=False)
     scene._apply_right_panel(animate=False, publish=False)
     scene._apply_tab_styles()
     scene._letra_view.set_active_visibility(

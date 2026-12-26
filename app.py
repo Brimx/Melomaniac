@@ -816,6 +816,9 @@ async def main(page: ft.Page) -> None:
         async def _on_lifecycle(event: ft.AppLifecycleStateChangeEvent) -> None:
             if background_jobs is not None:
                 background_jobs.changed()
+            if event.state == ft.AppLifecycleState.DETACH:
+                await hard_cleanup(ui, state, auth_manager, service)
+                return
             if event.state in (
                 ft.AppLifecycleState.PAUSE,
                 ft.AppLifecycleState.HIDE,

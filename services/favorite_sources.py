@@ -239,21 +239,37 @@ def connected_direct_sources(service) -> list[str]:
     """Detecta qué fuentes directas tienen sesión activa en ``service`` sin login interactivo."""
     if service is None:
         return []
+    clients_obj = getattr(service, "_clients", None)
+    clients_data = getattr(clients_obj, "data", None)
+    has_lazy_map = isinstance(clients_data, dict)
+
+    def _peek_client(platform: str, attr: str):
+        if has_lazy_map:
+            return clients_data.get(platform)
+        return getattr(service, attr, None)
+
     connected: list[str] = []
     for source in _DIRECT_ORDER:
         if source == SPOTIFY:
-            client = getattr(service, "_spotify", None)
+            client = _peek_client("Spotify", "_spotify")
             login = getattr(client, "_sp_login", None)
-            if login and getattr(login, "logged_in", False) and not getattr(service, "spotify_auth_error", ""):
+            if (
+                login
+                and getattr(login, "logged_in", False)
+                and not getattr(service, "spotify_auth_error", "")
+            ):
                 connected.append(source)
         elif source == YOUTUBE_MUSIC:
-            client = getattr(service, "_youtube", None)
+            client = _peek_client("YouTube Music", "_youtube")
             session = getattr(client, "_ytm", None)
-            if (session is not None and callable(getattr(session, "get_liked_songs", None))
-                    and not getattr(service, "youtube_auth_error", "")):
+            if (
+                session is not None
+                and callable(getattr(session, "get_liked_songs", None))
+                and not getattr(service, "youtube_auth_error", "")
+            ):
                 connected.append(source)
         elif source == APPLE_MUSIC:
-            client = getattr(service, "_apple", None)
+            client = _peek_client("Apple Music", "_apple")
             headers = getattr(client, "_am_headers", None)
             if headers and not getattr(service, "apple_auth_error", ""):
                 connected.append(source)

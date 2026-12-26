@@ -90,9 +90,31 @@ def _build_ambient_blobs() -> tuple[ft.Stack, list[MotionDriver]]:
     return stack, drivers
 
 
-def _layout_ambient(scene, width: float, height: float) -> None:
+def _ensure_ambient_layout(scene, *, update: bool = False) -> None:
+    """Garantiza dimensiones y posición válidas de las manchas antes de pintarlas."""
+    w, h = getattr(scene, "_amb_size", (0.0, 0.0))
+    if w <= 0 or h <= 0:
+        page = getattr(scene, "_page_ref", None)
+        win = getattr(page, "window", None) if page is not None else None
+        w = float(
+            getattr(scene, "_scene_w", 0)
+            or getattr(page, "width", 0)
+            or getattr(win, "width", 0)
+            or 420.0
+        )
+        h = float(
+            getattr(page, "height", 0)
+            or getattr(win, "height", 0)
+            or 800.0
+        )
+    _layout_ambient(scene, w, h, force=any(d.control.width is None for d in scene._amb_drivers), update=update)
+
+
+def _layout_ambient(scene, width: float, height: float, *, force: bool = False, update: bool = True) -> None:
     """Coloca y dimensiona las manchas según la vista."""
-    if width <= 0 or height <= 0 or (width, height) == scene._amb_size:
+    if width <= 0 or height <= 0:
+        return
+    if not force and (width, height) == scene._amb_size:
         return
     scene._amb_size = (width, height)
     for driver, (ax, ay, radius, _alpha, _points) in zip(scene._amb_drivers, _BLOBS):
@@ -105,18 +127,28 @@ def _layout_ambient(scene, width: float, height: float) -> None:
         image = blob.content.content
         if isinstance(image, ft.Image):
             image.width = image.height = side
-    safe_update(scene._amb_blobs)
+    if update:
+        safe_update(scene._amb_blobs)
 
 
-def _set_blob_colors(scene, pair: tuple[str, str]) -> None:
+def _set_blob_colors(scene, pair: tuple[str, str], *, force: bool = False) -> None:
+    _ensure_ambient_layout(scene, update=False)
     fade_ms = 0 if scene._reduce_motion_setting else MOTION_AMBIENT_FADE_MS
     for driver, png, color in zip(scene._amb_drivers, _blob_pngs(pair), _blob_colors(pair)):
         switcher = driver.control.content
         switcher.duration = switcher.reverse_duration = fade_ms
-        if png is None or getattr(switcher.content, "key", None) == color:
+        cur_img = switcher.content
+        same_key = getattr(cur_img, "key", None) == color
+        same_size = (
+            isinstance(cur_img, ft.Image)
+            and cur_img.width == driver.control.width
+            and cur_img.height == driver.control.height
+        )
+        if png is None or (not force and same_key and same_size):
             continue
+        img_key = f"{color}_{scene._open_gen}" if force else color
         switcher.content = ft.Image(
-            key=color,
+            key=img_key,
             src=png,
             width=driver.control.width,
             height=driver.control.height,
@@ -125,11 +157,20 @@ def _set_blob_colors(scene, pair: tuple[str, str]) -> None:
         )
 
 
+def _clear_blob_colors(scene) -> None:
+    for idx, driver in enumerate(scene._amb_drivers):
+        switcher = driver.control.content
+        if isinstance(switcher.content, ft.Image):
+            switcher.content = ft.Container(key=f"amb_empty_{idx}_{scene._amb_gen}")
+
+
 def _apply_ambient_pair(
     scene,
     pair: tuple[str, str] | None,
     *,
     blur_bytes: bytes | None = None,
+    publish: bool = True,
+    force_blobs: bool = False,
 ) -> None:
     scene._amb_active_pair = pair
     has_blur = bool(blur_bytes) and settings_store.get_scene_blur_bg()
@@ -141,13 +182,15 @@ def _apply_ambient_pair(
         scene._amb_blur_img.visible = False
         scene._amb_blur_clip.visible = False
     if pair is not None:
-        _set_blob_colors(scene, pair)
+        _set_blob_colors(scene, pair, force=force_blobs)
         if getattr(scene, "_scene_cava", None) is not None:
             try:
                 scene._scene_cava.set_palette(pair)
             except Exception:
                 pass
-    scene._sync_motion_state()
+    else:
+        _clear_blob_colors(scene)
+    scene._sync_motion_state(publish=publish)
 
 
 def _sync_ambient_motion(scene, active: bool) -> None:
@@ -156,52 +199,74 @@ def _sync_ambient_motion(scene, active: bool) -> None:
         driver.set(active)
 
 
-def _apply_ascii_art(scene, ascii_art: str | None) -> None:
+def _apply_ascii_art(scene, ascii_art: str | None, *, publish: bool = True) -> None:
     scene._ascii_txt.value = ascii_art or ""
     scene._ascii_layer.visible = bool(ascii_art) and scene._show_amb_setting
-    safe_update(scene._ascii_layer)
+    if publish:
+        safe_update(scene._ascii_layer)
 
 
-def _refresh_ambient_for_cover(scene, img_url: str) -> None:
+def _refresh_ambient_for_cover(
+    scene,
+    img_url: str,
+    *,
+    force: bool = False,
+    publish: bool = True,
+) -> None:
     if not scene._is_open:
         return
-    if img_url == scene._last_cover_url:
+    if (
+        not force
+        and img_url == scene._last_cover_url
+        and (not img_url or scene._amb_active_pair is not None or img_url in scene._amb_cache)
+    ):
         return
     scene._last_cover_url = img_url
     scene._amb_gen += 1
     gen = scene._amb_gen
     if not img_url or not scene._show_amb_setting:
-        scene._apply_ascii_art(None)
-        scene._apply_ambient_pair(None)
+        scene._apply_ascii_art(None, publish=publish)
+        scene._apply_ambient_pair(None, publish=publish)
         return
     if img_url in scene._amb_cache:
-        scene._apply_ascii_art(scene._ascii_cache.get(img_url))
+        scene._apply_ascii_art(scene._ascii_cache.get(img_url), publish=publish)
         scene._apply_ambient_pair(
             scene._amb_cache[img_url],
             blur_bytes=scene._blur_cache.get(img_url),
+            publish=publish,
+            force_blobs=force,
         )
         return
 
     async def _load() -> None:
-        def _worker() -> tuple[tuple[str, str] | None, str | None, bytes | None]:
-            path = _resolve_local_cover(img_url)
-            if path is None:
-                return None, None, None
-            pair = extract_ambient_pair(path)
-            if pair is not None:
-                _blob_pngs(pair)  # precalienta la caché fuera del bucle de UI
-            return (
-                pair,
-                extract_ascii_art(path),
-                extract_blurred_backdrop(path) if settings_store.get_scene_blur_bg() else None,
-            )
+        def _worker() -> tuple[bool, tuple[str, str] | None, str | None, bytes | None]:
+            try:
+                path = _resolve_local_cover(img_url)
+                if path is None:
+                    return False, None, None, None
+                pair = extract_ambient_pair(path)
+                if pair is not None:
+                    _blob_pngs(pair)  # precalienta la caché fuera del bucle de UI
+                return (
+                    True,
+                    pair,
+                    extract_ascii_art(path),
+                    extract_blurred_backdrop(path) if settings_store.get_scene_blur_bg() else None,
+                )
+            except Exception:
+                return False, None, None, None
 
-        pair, ascii_art, blur_bytes = await asyncio.to_thread(_worker)
+        resolved_ok, pair, ascii_art, blur_bytes = await asyncio.to_thread(_worker)
         if gen != scene._amb_gen or scene._disposed:
             return
-        if len(scene._amb_cache) >= _SCENE_CACHE_MAX:
-            scene._amb_cache.pop(next(iter(scene._amb_cache)), None)
-        scene._amb_cache[img_url] = pair
+        # Solo cachea None si la imagen realmente se leyó (acromática), nunca por error/red.
+        if resolved_ok:
+            if len(scene._amb_cache) >= _SCENE_CACHE_MAX:
+                scene._amb_cache.pop(next(iter(scene._amb_cache)), None)
+            scene._amb_cache[img_url] = pair
+        else:
+            if scene._last_cover_url == img_url:
+                scene._last_cover_url = None
         if blur_bytes is not None:
             if len(scene._blur_cache) >= _SCENE_CACHE_MAX:
                 scene._blur_cache.pop(next(iter(scene._blur_cache)), None)
@@ -210,6 +275,9 @@ def _refresh_ambient_for_cover(scene, img_url: str) -> None:
             if len(scene._ascii_cache) >= _SCENE_CACHE_MAX:
                 scene._ascii_cache.pop(next(iter(scene._ascii_cache)), None)
             scene._ascii_cache[img_url] = ascii_art
+        if not scene._is_open:
+            scene._amb_active_pair = pair
+            return
         scene._apply_ascii_art(ascii_art)
         scene._apply_ambient_pair(pair, blur_bytes=blur_bytes)
 

@@ -403,12 +403,14 @@ class PlayerQueuePanel(ft.Container):
             show_default_drag_handles=False,
             on_reorder=self._on_reorder,
             expand=True,
+            scroll=ft.ScrollMode.ALWAYS,
             padding=ft.Padding.symmetric(horizontal=SPACE_1, vertical=SPACE_1),
         )
 
         self._history_list = ft.ListView(
             item_extent=QUEUE_ROW_H,
             expand=True,
+            scroll=ft.ScrollMode.ALWAYS,
             padding=ft.Padding.symmetric(horizontal=SPACE_1, vertical=SPACE_1),
             visible=False,
         )

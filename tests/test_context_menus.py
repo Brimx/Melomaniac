@@ -180,6 +180,42 @@ class TestContextMenuHelpers(unittest.TestCase):
         self.assertEqual(ov.controls[1].left, 120.0)
         self.assertEqual(ov.controls[1].top, 80.0)
 
+    def test_backdrop_is_full_bleed_tap_down_and_skips_page_update_for_service_overlays(self) -> None:
+        page = _DummyPage()
+        page.width = 400
+        page.height = 800
+        page.update = lambda: setattr(page, "_updates", getattr(page, "_updates", 0) + 1)
+
+        # Primer despliegue registra el host en overlay (1 page.update).
+        ov1 = show_context_menu(
+            page,
+            [ContextMenuAction("Uno", icon=PIcons.PLAY)],
+        )
+        self.assertIsNotNone(ov1)
+        self.assertEqual(ov1.fit, ft.StackFit.EXPAND)
+        backdrop_wrap = ov1.controls[0]
+        self.assertEqual((backdrop_wrap.left, backdrop_wrap.top, backdrop_wrap.right, backdrop_wrap.bottom), (0, 0, 0, 0))
+        self.assertIsInstance(backdrop_wrap.content, ft.GestureDetector)
+        self.assertIsNotNone(backdrop_wrap.content.on_tap_down)
+
+        # Un control de servicio invisible encima del host no debe forzar page.update.
+        host_updates = [0]
+        page._context_menu_host.update = lambda: host_updates.__setitem__(0, host_updates[0] + 1)
+        Media3Audio = type("Media3Audio", (ft.Container,), {})
+        page.overlay.append(Media3Audio())
+        updates_before = getattr(page, "_updates", 0)
+        ov2 = show_context_menu(
+            page,
+            [ContextMenuAction("Dos", icon=PIcons.QUEUE)],
+        )
+        self.assertIsNotNone(ov2)
+        self.assertEqual(getattr(page, "_updates", 0), updates_before)
+        self.assertGreaterEqual(host_updates[0], 1)
+
+        # Tocar fuera (on_tap_down) cierra el menú de inmediato.
+        ov2.controls[0].content.on_tap_down(None)
+        self.assertFalse(page._context_menu_host.visible)
+
 
 class TestCardAndSongRowContextMenus(unittest.TestCase):
     def test_playlist_card_context_actions_and_secondary_tap(self) -> None:

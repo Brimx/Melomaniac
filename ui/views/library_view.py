@@ -327,6 +327,7 @@ class LibraryView(ft.Container):
             expand=True,
             spacing=SPACE_3,
             cache_extent=360,
+            scroll=ft.ScrollMode.ALWAYS,
         )
         self._catalog_stack = ft.Stack(
             controls=[self._catalog_list],

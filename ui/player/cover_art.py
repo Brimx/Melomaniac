@@ -115,28 +115,33 @@ def extract_ambient_pair(
         return None
 
     bins = 36
-    bin_w = [0.0] * bins
-    bin_r = [0.0] * bins
-    bin_g = [0.0] * bins
-    bin_b = [0.0] * bins
-    chromatic_px = 0
 
-    for i in range(0, len(raw), 3):
-        r, g, b = raw[i], raw[i + 1], raw[i + 2]
-        h, s, v = colorsys.rgb_to_hsv(r / 255.0, g / 255.0, b / 255.0)
-        if s < 0.12 or v < 0.08:
-            continue
-        chromatic_px += 1
-        weight = s * (0.4 + 0.6 * v)
-        idx = int(h * bins) % bins
-        bin_w[idx] += weight
-        bin_r[idx] += r * weight
-        bin_g[idx] += g * weight
-        bin_b[idx] += b * weight
+    def _collect_bins(min_s: float, min_v: float):
+        bw = [0.0] * bins
+        br = [0.0] * bins
+        bg = [0.0] * bins
+        bb = [0.0] * bins
+        count = 0
+        for i in range(0, len(raw), 3):
+            r, g, b = raw[i], raw[i + 1], raw[i + 2]
+            h, s, v = colorsys.rgb_to_hsv(r / 255.0, g / 255.0, b / 255.0)
+            if s < min_s or v < min_v:
+                continue
+            count += 1
+            weight = s * (0.4 + 0.6 * v)
+            idx = int(h * bins) % bins
+            bw[idx] += weight
+            br[idx] += r * weight
+            bg[idx] += g * weight
+            bb[idx] += b * weight
+        return count, bw, br, bg, bb
 
-    # Menos de ~0.6% de píxeles con color real -> portada acromática (B/N)
+    chromatic_px, bin_w, bin_r, bin_g, bin_b = _collect_bins(0.12, 0.08)
+    # Portadas muy oscuras con tintes sutiles: segundo pase relajado manteniendo B/N fuera.
     if chromatic_px < 24:
-        return None
+        chromatic_px, bin_w, bin_r, bin_g, bin_b = _collect_bins(0.08, 0.05)
+        if chromatic_px < 10:
+            return None
 
     smoothed = [
         bin_w[(i - 1) % bins] + bin_w[i] + bin_w[(i + 1) % bins]

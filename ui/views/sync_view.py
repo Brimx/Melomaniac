@@ -150,7 +150,7 @@ class SyncView(ft.Container):
         self._links: list[SyncLink] = []
         self._latest: dict[str, SyncResult] = {}
         self._reviews: dict[str, int] = {}
-        self._list = ft.ListView(expand=True, spacing=SPACE_3)
+        self._list = ft.ListView(expand=True, spacing=SPACE_3, scroll=ft.ScrollMode.ALWAYS)
         self._operation = ft.Container(
             visible=False,
             bgcolor=BG_INSET,

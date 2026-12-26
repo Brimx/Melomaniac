@@ -1063,6 +1063,7 @@ class PlayerBar(ft.Container):
             self.listening.finish("error")
         if state == fta.AudioState.PLAYING:
             self._playback_confirmed_playing = True
+            self._stream_fail_streak = 0
             pending_post_seek = self._post_play_seek_ms
             if pending_post_seek is not None and pending_post_seek > 0:
                 self._post_play_seek_ms = None

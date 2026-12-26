@@ -285,7 +285,7 @@ class DownloadsView(ft.Container):
             visible=False,
         )
 
-        self._queue_list = ft.ListView(expand=True, spacing=SPACE_0, padding=SPACE_0, cache_extent=384)
+        self._queue_list = ft.ListView(expand=True, spacing=SPACE_0, padding=SPACE_0, cache_extent=384, scroll=ft.ScrollMode.ALWAYS)
         self._queue_count_text = app_text("0", size=FS_META, color=TEXT_MUTED, font_family=mono_family("regular"))
         self._queue_caret = app_icon(PIcons.CARET_DOWN, size=14, color=TEXT_PRIMARY)
         self._queue_header = ft.Container(
@@ -348,7 +348,7 @@ class DownloadsView(ft.Container):
             t("downloads.btn.index_to_library"), PIcons.PLUS, self._on_index, height=36,
         )
         self._index_btn.visible = self.library_state is not None
-        self._history_list = ft.ListView(expand=True, spacing=SPACE_0, padding=SPACE_0, cache_extent=384)
+        self._history_list = ft.ListView(expand=True, spacing=SPACE_0, padding=SPACE_0, cache_extent=384, scroll=ft.ScrollMode.ALWAYS)
         self._history_empty = ft.Container(
             expand=True,
             alignment=ft.Alignment.TOP_LEFT,

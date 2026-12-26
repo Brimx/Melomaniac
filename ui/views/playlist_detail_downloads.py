@@ -116,8 +116,7 @@ def _apply_downloaded_tracks(view, downloaded_tracks: list[Track]) -> None:
     if updated:
         view._persist_manifest_downloads(updated)
         view._update_header_play_count()
-        safe_update(view._play_all_btn)
-        safe_update(view._shuffle_btn)
+        safe_update(view._detail_header)
 
 
 def _watch_download_task(view, task: asyncio.Task, target_tracks: list[Track]) -> None:
