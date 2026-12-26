@@ -106,7 +106,8 @@ class CoverResolution:
         return bool(self.data)
 
 
-_ARTIST_NEGATIVE_CACHE: set[str] = set()
+_ARTIST_NEGATIVE_CACHE: dict[str, float] = {}
+_ARTIST_NEGATIVE_TTL_S = 3600.0
 _ARTIST_RESOLVER_LOCK = threading.Lock()
 _SHARED_ARTIST_RESOLVER: Optional["CoverResolver"] = None
 _GENERIC_ARTIST_NAMES = frozenset({
@@ -291,9 +292,11 @@ class CoverResolver:
         try:
             resp = self._sess().get(url, timeout=COVER_HTTP_TIMEOUT, stream=True)
             if resp.status_code == 429:
+                self._last_net_error = True
                 cover_breaker.trip(COVER_RATE_LIMIT_COOLDOWN)
                 return b""
             if resp.status_code >= 400:
+                self._last_net_error = True
                 return b""
             total = 0
             chunks: list[bytes] = []
@@ -306,16 +309,19 @@ class CoverResolver:
                 chunks.append(chunk)
             return b"".join(chunks)
         except Exception:
+            self._last_net_error = True
             return b""
 
     def _get_json(self, url: str, *, provider: str, params: dict, interval: float) -> dict:
         """GET JSON con throttle por proveedor. Devuelve ``{}`` si falla."""
         if cover_breaker.is_open:
+            self._last_net_error = True
             return {}
         if self._get_json_hook is not None:
             try:
                 data = self._get_json_hook(url, params)
             except Exception:
+                self._last_net_error = True
                 return {}
             return data if isinstance(data, dict) else {}
         self._throttle(provider, interval)
@@ -323,13 +329,16 @@ class CoverResolver:
         try:
             resp = self._sess().get(url, params=params, timeout=COVER_HTTP_TIMEOUT)
             if resp.status_code == 429:
+                self._last_net_error = True
                 cover_breaker.trip(COVER_RATE_LIMIT_COOLDOWN)
                 return {}
             if resp.status_code >= 400:
+                self._last_net_error = True
                 return {}
             data = resp.json()
             return data if isinstance(data, dict) else {}
         except Exception:
+            self._last_net_error = True
             return {}
 
     # ── proveedores ────────────────────────────────────────────────────
@@ -456,6 +465,7 @@ class CoverResolver:
         try:
             items = YTMusic().search(artist_name, filter="artists", limit=5) or []
         except Exception:
+            self._last_net_error = True
             return CoverResolution()
         candidates: list[tuple[int, str]] = []
         for item in items:
@@ -510,13 +520,20 @@ class CoverResolver:
         cached = cover_cache.get_artist_cover(key)
         if cached is not None:
             return cached
-        if key in _ARTIST_NEGATIVE_CACHE:
+        now = time.monotonic()
+        if _ARTIST_NEGATIVE_CACHE.get(key, 0.0) > now:
             return None
+        _ARTIST_NEGATIVE_CACHE.pop(key, None)
+        self._last_net_error = False
         res = self._from_deezer_artist(artist_name)
+        had_error = bool(getattr(self, "_last_net_error", False))
         if not res.data:
+            self._last_net_error = False
             res = self._from_ytmusic_artist(artist_name)
+            had_error = had_error or bool(getattr(self, "_last_net_error", False))
         if not res.data:
-            _ARTIST_NEGATIVE_CACHE.add(key)
+            if not had_error:
+                _ARTIST_NEGATIVE_CACHE[key] = now + _ARTIST_NEGATIVE_TTL_S
             return None
         cover_cache.CACHE_DIR.mkdir(parents=True, exist_ok=True)
         digest = hashlib.sha1(key.encode("utf-8")).hexdigest()[:20]
