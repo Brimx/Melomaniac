@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "flet-track-list"
+version = "0.1.0"
+description = "Native virtualized Flutter SliverFixedExtentList track list with Image.file support for Flet (Melomaniac)."
+requires-python = ">=3.10"
+dependencies = [
+    "flet>=1.1.0",
+]
+
+[tool.setuptools]
+include-package-data = true
+
+[tool.setuptools.packages.find]
+include = ["flet_track_list*", "flutter*"]
+
+[tool.setuptools.package-data]
+"*" = ["**/*"]

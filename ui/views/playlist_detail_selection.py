@@ -44,7 +44,12 @@ def set_selection_mode(view, enabled: bool) -> None:
     view._selection_mode = target
     if not target:
         view._selected_ids.clear()
-    if getattr(view, "_compact_view", False) and not getattr(view, "_loading", False):
+    native_list = getattr(view, "_native_list", None)
+    if native_list is not None:
+        from ui.views import playlist_detail_native
+
+        playlist_detail_native.sync_native_state(view, update_ui=False)
+    elif getattr(view, "_compact_view", False) and not getattr(view, "_loading", False):
         prev_rendered = max(
             _INITIAL_ROW_BATCH,
             int(getattr(view, "_paged_rendered", _INITIAL_ROW_BATCH) or _INITIAL_ROW_BATCH),
@@ -71,7 +76,8 @@ def set_selection_mode(view, enabled: bool) -> None:
         view._select_mode_btn.border = ft.Border.all(1, ACCENT if target else BORDER_MUTED)
         safe_update(view._select_mode_btn)
     view._sync_selection_ui(notify_ui=False)
-    for ctrl in (view._batch_bar, view._header_chk_spacer, view._list_view):
+    list_ctrl = native_list if native_list is not None else view._list_view
+    for ctrl in (view._batch_bar, view._header_chk_spacer, list_ctrl):
         try:
             ctrl.update()
         except Exception:
@@ -87,16 +93,22 @@ def toggle_track_selection(view, track: Track) -> None:
     else:
         view._selected_ids.add(tid)
     is_sel = tid in view._selected_ids
-    chk = view._row_checkboxes.get(tid)
-    if chk is not None:
-        chk.value = is_sel
-    row = view._row_containers.get(tid)
-    if row is not None:
-        view._apply_row_visual_state(row, selected=is_sel)
-        try:
-            row.update()
-        except Exception:
-            pass
+    native_list = getattr(view, "_native_list", None)
+    if native_list is not None:
+        from ui.views import playlist_detail_native
+
+        playlist_detail_native.sync_native_state(view, update_ui=True)
+    else:
+        chk = view._row_checkboxes.get(tid)
+        if chk is not None:
+            chk.value = is_sel
+        row = view._row_containers.get(tid)
+        if row is not None:
+            view._apply_row_visual_state(row, selected=is_sel)
+            try:
+                row.update()
+            except Exception:
+                pass
     view._sync_selection_ui(notify_ui=False)
     try:
         view._batch_bar.update()
@@ -239,16 +251,22 @@ def _render_visible_tracks(
         if has_query and view._tracks
         else ""
     )
+    native_list = getattr(view, "_native_list", None)
     if view._tracks and not visible and has_query:
         view._filter_empty_box.visible = True
-        view._list_view.visible = True
-        view._list_view.controls = [view._detail_header, view._filter_empty_box]
+        if native_list is not None:
+            view._native_tracks = []
+            native_list.header = view._detail_header
+            native_list.sub_header = view._filter_empty_box
+            native_list.items = []
+        else:
+            view._list_view.visible = True
+            view._list_view.controls = [view._detail_header, view._filter_empty_box]
     elif not view._tracks:
         from ui.components.widgets import empty_state
         from ui.theme.icons import PIcons
 
         view._filter_empty_box.visible = False
-        view._list_view.visible = True
         custom_title = getattr(view, "_empty_title", "")
         if custom_title:
             icon_glyph = PIcons.HEART
@@ -292,29 +310,52 @@ def _render_visible_tracks(
                 on_action=on_act,
             ),
         )
-        view._list_view.controls = [view._detail_header, empty_box]
+        if native_list is not None:
+            view._native_tracks = []
+            native_list.header = view._detail_header
+            native_list.sub_header = empty_box
+            native_list.items = []
+        else:
+            view._list_view.visible = True
+            view._list_view.controls = [view._detail_header, empty_box]
     else:
         view._filter_empty_box.visible = False
-        view._list_view.visible = True
         has_file_snapshot = dict(view._has_file_by_id)
-        page_limit = initial_limit if (initial_limit and initial_limit > 0) else _page_size_for(view)
-        initial_tracks = visible[:page_limit]
-        view._paged_tracks = list(visible)
-        view._paged_has_file = has_file_snapshot
-        view._paged_rendered = len(initial_tracks)
-        controls: list[ft.Control] = [
-            view._detail_header,
-            view._tracks_header,
-            *[
-                view._build_track_row(tr, i, has_file=has_file_snapshot.get(id(tr), False))
-                for i, tr in enumerate(initial_tracks, 1)
-            ],
-        ]
-        remaining = len(visible) - len(initial_tracks)
-        if remaining > 0:
-            view._load_more_ctrl = _build_load_more_control(view, remaining)
-            controls.append(view._load_more_ctrl)
-        view._list_view.controls = controls
+        if native_list is not None:
+            from ui.views import playlist_detail_native
+
+            view._native_tracks = list(visible)
+            view._paged_tracks = list(visible)
+            view._paged_has_file = has_file_snapshot
+            view._paged_rendered = len(visible)
+            native_list.header = view._detail_header
+            native_list.sub_header = view._tracks_header
+            native_list.items = playlist_detail_native.build_native_items(
+                visible,
+                has_file_snapshot,
+                getattr(view, "_native_thumb_map", None),
+            )
+            playlist_detail_native.sync_native_state(view, update_ui=False)
+        else:
+            view._list_view.visible = True
+            page_limit = initial_limit if (initial_limit and initial_limit > 0) else _page_size_for(view)
+            initial_tracks = visible[:page_limit]
+            view._paged_tracks = list(visible)
+            view._paged_has_file = has_file_snapshot
+            view._paged_rendered = len(initial_tracks)
+            controls: list[ft.Control] = [
+                view._detail_header,
+                view._tracks_header,
+                *[
+                    view._build_track_row(tr, i, has_file=has_file_snapshot.get(id(tr), False))
+                    for i, tr in enumerate(initial_tracks, 1)
+                ],
+            ]
+            remaining = len(visible) - len(initial_tracks)
+            if remaining > 0:
+                view._load_more_ctrl = _build_load_more_control(view, remaining)
+                controls.append(view._load_more_ctrl)
+            view._list_view.controls = controls
     view._sync_selection_ui(notify_ui=False)
     if update_ui:
         safe_update(view)
@@ -327,14 +368,21 @@ def select_all(view, selected: bool = True) -> None:
     else:
         visible_ids = {id(t) for t in view._visible_tracks()}
         view._selected_ids.difference_update(visible_ids)
-    for tid, chk in view._row_checkboxes.items():
-        is_sel = tid in view._selected_ids
-        chk.value = is_sel
-        row = view._row_containers.get(tid)
-        if row is not None:
-            view._apply_row_visual_state(row, selected=is_sel)
+    native_list = getattr(view, "_native_list", None)
+    if native_list is not None:
+        from ui.views import playlist_detail_native
+
+        playlist_detail_native.sync_native_state(view, update_ui=False)
+    else:
+        for tid, chk in view._row_checkboxes.items():
+            is_sel = tid in view._selected_ids
+            chk.value = is_sel
+            row = view._row_containers.get(tid)
+            if row is not None:
+                view._apply_row_visual_state(row, selected=is_sel)
     view._sync_selection_ui(notify_ui=False)
-    for ctrl in (view._batch_bar, view._list_view):
+    list_ctrl = native_list if native_list is not None else view._list_view
+    for ctrl in (view._batch_bar, list_ctrl):
         try:
             ctrl.update()
         except Exception:

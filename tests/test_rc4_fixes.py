@@ -606,5 +606,69 @@ class TestRc4SignOutClearsLibrarySection(unittest.TestCase):
                 self.assertEqual(opened_cfg, [True])
 
 
+class TestRc5IndexedStackExtension(unittest.TestCase):
+    def test_indexed_stack_serializes_and_syncs_index_on_android(self) -> None:
+        import sys
+
+        import msgpack
+        from flet.controls.object_patch import ObjectPatch
+        from ui.shell.nav_rail import activate_stack_panel, build_module_stack
+
+        ext_dir = str(Path(__file__).resolve().parents[1] / "extensions" / "flet_indexed_stack")
+        if ext_dir not in sys.path:
+            sys.path.insert(0, ext_dir)
+        from flet_indexed_stack import IndexedStack
+
+        p0 = ft.Container(content=ft.Text("Gestion"))
+        p1 = ft.Container(content=ft.Text("Biblioteca"))
+        p2 = ft.Container(content=ft.Text("Config"))
+
+        # Escritorio cae limpiamente a ft.Stack.
+        desk_stack = build_module_stack(_fake_page(width=1280.0, height=800.0, android=False), p0)
+        self.assertIsInstance(desk_stack, ft.Stack)
+        self.assertFalse(hasattr(desk_stack, "index"))
+
+        # Android instancia la extensión nativa IndexedStack.
+        android_stack = build_module_stack(_fake_page(width=390.0, height=844.0, android=True), p0)
+        self.assertIsInstance(android_stack, IndexedStack)
+        self.assertEqual(android_stack.index, 0)
+        self.assertTrue(android_stack._internals.get("host_positioned"))
+
+        # Cambiar entre paneles mantiene todos montados y actualiza index + visible.
+        self.assertTrue(activate_stack_panel(android_stack, p1))
+        self.assertEqual(android_stack.controls, [p0, p1])
+        self.assertEqual(android_stack.index, 1)
+        self.assertFalse(p0.visible)
+        self.assertTrue(p1.visible)
+
+        self.assertTrue(activate_stack_panel(android_stack, p2))
+        self.assertEqual(android_stack.controls, [p0, p1, p2])
+        self.assertEqual(android_stack.index, 2)
+        self.assertTrue(p2.visible)
+
+        # Volver al primero no desmonta ni reordena controles; solo mueve index a 0.
+        self.assertTrue(activate_stack_panel(android_stack, p0))
+        self.assertEqual(android_stack.controls, [p0, p1, p2])
+        self.assertEqual(android_stack.index, 0)
+        self.assertTrue(p0.visible)
+        self.assertFalse(p1.visible)
+        self.assertFalse(p2.visible)
+
+        # Serialización Flet completa (ObjectPatch + MessagePack).
+        from flet.messaging.protocol import configure_encode_object_for_msgpack
+
+        patch_obj, added, _removed = ObjectPatch.from_diff(
+            None, android_stack, control_cls=ft.BaseControl
+        )
+        payload = msgpack.packb(
+            patch_obj.to_message(),
+            default=configure_encode_object_for_msgpack(ft.BaseControl),
+            use_bin_type=True,
+        )
+        self.assertGreater(len(added), 0)
+        self.assertGreater(len(payload), 0)
+        self.assertIn(b"IndexedStack", payload)
+
+
 if __name__ == "__main__":
     unittest.main()

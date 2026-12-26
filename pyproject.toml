@@ -9,6 +9,8 @@ dependencies = [
     "flet-auth-webview",
     "flet-media-session",
     "flet-media3-audio",
+    "flet-indexed-stack",
+    "flet-track-list",
     "httpx==0.29.0",
     "requests==2.34.2",
     "ytmusicapi==1.12.5",
@@ -84,6 +86,8 @@ spotapi = "../android-wheels/spotapi-1.2.8+android.1-py3-none-any.whl"
 flet-auth-webview = "extensions/flet_auth_webview"
 flet-media-session = "extensions/flet_media_session"
 flet-media3-audio = "extensions/flet_media3_audio"
+flet-indexed-stack = "extensions/flet_indexed_stack"
+flet-track-list = "extensions/flet_track_list"
 
 [tool.flet.android.permission]
 "android.permission.INTERNET" = true

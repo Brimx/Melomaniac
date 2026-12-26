@@ -16,6 +16,7 @@ from ui.shell.nav_rail import (
     SEARCH_MODULE_IDX,
     STATISTICS_MODULE_IDX,
     SYNC_MODULE_IDX,
+    activate_stack_panel,
 )
 from ui.views.home_view import HomeView
 
@@ -47,12 +48,7 @@ def _mount_home_view(ui) -> None:
     else:
         panels.append(home)
     if getattr(ui, "_current_module", 0) == HOME_MODULE_IDX:
-        for ctrl in stack.controls:
-            if ctrl is not home:
-                ctrl.visible = False
-        home.visible = True
-        if home not in stack.controls:
-            stack.controls.append(home)
+        activate_stack_panel(stack, home)
     ui._mount_search_view()
     ui._mount_music_views()
     if (
@@ -214,12 +210,7 @@ def _mount_search_view(ui) -> None:
     else:
         panels.append(search)
     if getattr(ui, "_current_module", 0) == SEARCH_MODULE_IDX:
-        for ctrl in stack.controls:
-            if ctrl is not search:
-                ctrl.visible = False
-        search.visible = True
-        if search not in stack.controls:
-            stack.controls.append(search)
+        activate_stack_panel(stack, search)
 
 
 def _active_module_panel(ui) -> Any:
@@ -243,9 +234,10 @@ def _close_entity_overlay(ui) -> None:
     if was_open:
         curr = _active_module_panel(ui)
         if curr is not None:
-            curr.visible = True
-            if stack is not None and curr not in stack.controls:
-                stack.controls.append(curr)
+            if stack is not None:
+                activate_stack_panel(stack, curr)
+            else:
+                curr.visible = True
     if changed:
         if not safe_update(stack):
             safe_update(ev)
@@ -265,14 +257,9 @@ def _open_entity_target(ui) -> Any:
             curr.visible = False
             changed = True
         if stack is not None:
-            for ctrl in list(stack.controls):
-                if ctrl is not ev and getattr(ctrl, "visible", True):
-                    ctrl.visible = False
-                    changed = True
-            if ev not in stack.controls:
-                stack.controls.append(ev)
+            if activate_stack_panel(stack, ev):
                 changed = True
-        if not ev.visible:
+        elif not ev.visible:
             ev.visible = True
             changed = True
         if changed:

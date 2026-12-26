@@ -95,6 +95,10 @@ def _mark_tracks_downloading(view, tracks: list[Track]) -> None:
         if ic is not None:
             ic.content = ft.ProgressRing(width=16, height=16, stroke_width=2, color=ACCENT)
             safe_update(ic)
+    if getattr(view, "_native_list", None) is not None:
+        from ui.views import playlist_detail_native
+
+        playlist_detail_native.sync_native_state(view, update_ui=True)
 
 
 def _apply_downloaded_tracks(view, downloaded_tracks: list[Track]) -> None:
@@ -113,6 +117,10 @@ def _apply_downloaded_tracks(view, downloaded_tracks: list[Track]) -> None:
         elif ic is not None:
             ic.content = app_icon(PIcons.DOWNLOAD_SIMPLE, size=16, color=TEXT_MUTED)
             safe_update(ic)
+    if getattr(view, "_native_list", None) is not None:
+        from ui.views import playlist_detail_native
+
+        playlist_detail_native.sync_native_state(view, update_ui=True)
     if updated:
         view._persist_manifest_downloads(updated)
         view._update_header_play_count()
@@ -417,51 +425,64 @@ def _download_recovered_track(
     )
 
     async def _run_recovery_download() -> None:
+        tid = id(track)
+        view._downloading_track_ids.add(tid)
         if action_container is not None:
             action_container.content = ft.ProgressRing(width=16, height=16, stroke_width=2, color=ACCENT)
             try:
                 action_container.update()
             except Exception:
                 pass
+        if getattr(view, "_native_list", None) is not None:
+            from ui.views import playlist_detail_native
+
+            playlist_detail_native.sync_native_state(view, update_ui=True)
         notify(view._page_ref, t("playlist_detail.notify.downloading_format", name=track.name, fmt=fmt.upper()))
         try:
-            await st.download_tracks(
-                [target],
-                audio_format=fmt,
-                **view._download_context(),
-            )
-        except Exception as exc:  # noqa: BLE001
-            notify(view._page_ref, t("playlist_detail.notify.download_error", error=exc), kind="error")
-            if action_container is not None:
+            try:
+                await st.download_tracks(
+                    [target],
+                    audio_format=fmt,
+                    **view._download_context(),
+                )
+            except Exception as exc:  # noqa: BLE001
+                notify(view._page_ref, t("playlist_detail.notify.download_error", error=exc), kind="error")
+                if action_container is not None:
+                    action_container.content = app_icon(PIcons.DOWNLOAD_SIMPLE, size=16, color=TEXT_MUTED)
+                    try:
+                        action_container.update()
+                    except Exception:
+                        pass
+                return
+
+            if target.source_path and os.path.isfile(target.source_path):
+                track.source_path = target.source_path
+                view._has_file_by_id[tid] = True
+                view._persist_manifest_downloads([track])
+                if action_container is not None:
+                    action_container.content = app_icon(PIcons.PLAY, size=16, color=ACCENT, fill=True)
+                    safe_update(action_container)
+                view._update_header_play_count()
+                safe_update(view._play_all_btn)
+                safe_update(view._shuffle_btn)
+                notify(
+                    view._page_ref,
+                    t("playlist_detail.notify.download_ready", artist=track.artist, name=track.name),
+                    action=t("playlist_detail.btn.play"),
+                    on_action=lambda _e: view._play_single_track(track, 1),
+                )
+            elif action_container is not None:
                 action_container.content = app_icon(PIcons.DOWNLOAD_SIMPLE, size=16, color=TEXT_MUTED)
                 try:
                     action_container.update()
                 except Exception:
                     pass
-            return
+        finally:
+            view._downloading_track_ids.discard(tid)
+            if getattr(view, "_native_list", None) is not None:
+                from ui.views import playlist_detail_native
 
-        if target.source_path and os.path.isfile(target.source_path):
-            track.source_path = target.source_path
-            view._has_file_by_id[id(track)] = True
-            view._persist_manifest_downloads([track])
-            if action_container is not None:
-                action_container.content = app_icon(PIcons.PLAY, size=16, color=ACCENT, fill=True)
-                safe_update(action_container)
-            view._update_header_play_count()
-            safe_update(view._play_all_btn)
-            safe_update(view._shuffle_btn)
-            notify(
-                view._page_ref,
-                t("playlist_detail.notify.download_ready", artist=track.artist, name=track.name),
-                action=t("playlist_detail.btn.play"),
-                on_action=lambda _e: view._play_single_track(track, 1),
-            )
-        elif action_container is not None:
-            action_container.content = app_icon(PIcons.DOWNLOAD_SIMPLE, size=16, color=TEXT_MUTED)
-            try:
-                action_container.update()
-            except Exception:
-                pass
+                playlist_detail_native.sync_native_state(view, update_ui=True)
 
     view._page_ref.run_task(_run_recovery_download)
 
@@ -512,7 +533,7 @@ async def _open_track_recovery(
     return panel
 
 
-def _download_single_track(view, track: Track, action_container: ft.Control) -> None:
+def _download_single_track(view, track: Track, action_container: ft.Control | None) -> None:
     """Descarga o encola una pista individual y al completarse habilita su reproducción inmediata."""
     st = view.app_state
     if st is None:
@@ -527,11 +548,16 @@ def _download_single_track(view, track: Track, action_container: ft.Control) -> 
 
     async def _do_download() -> None:
         try:
-            action_container.content = ft.ProgressRing(width=16, height=16, stroke_width=2, color=ACCENT)
-            try:
-                action_container.update()
-            except Exception:
-                pass
+            if action_container is not None:
+                action_container.content = ft.ProgressRing(width=16, height=16, stroke_width=2, color=ACCENT)
+                try:
+                    action_container.update()
+                except Exception:
+                    pass
+            if getattr(view, "_native_list", None) is not None:
+                from ui.views import playlist_detail_native
+
+                playlist_detail_native.sync_native_state(view, update_ui=True)
 
             notify(
                 view._page_ref,
@@ -549,11 +575,12 @@ def _download_single_track(view, track: Track, action_container: ft.Control) -> 
                     await task
             except Exception as exc:  # noqa: BLE001
                 notify(view._page_ref, t("playlist_detail.notify.download_error", error=exc), kind="error")
-                action_container.content = app_icon(PIcons.DOWNLOAD_SIMPLE, size=16, color=TEXT_MUTED)
-                try:
-                    action_container.update()
-                except Exception:
-                    pass
+                if action_container is not None:
+                    action_container.content = app_icon(PIcons.DOWNLOAD_SIMPLE, size=16, color=TEXT_MUTED)
+                    try:
+                        action_container.update()
+                    except Exception:
+                        pass
                 return
 
             if track.source_path and os.path.isfile(track.source_path):
@@ -565,20 +592,26 @@ def _download_single_track(view, track: Track, action_container: ft.Control) -> 
                     action=t("playlist_detail.btn.play"),
                     on_action=lambda e: view._play_single_track(track, 1),
                 )
-                action_container.content = app_icon(PIcons.PLAY, size=16, color=ACCENT, fill=True)
-                safe_update(action_container)
+                if action_container is not None:
+                    action_container.content = app_icon(PIcons.PLAY, size=16, color=ACCENT, fill=True)
+                    safe_update(action_container)
                 view._update_header_play_count()
                 safe_update(view._play_all_btn)
                 safe_update(view._shuffle_btn)
             else:
                 notify(view._page_ref, t("playlist_detail.notify.download_failed_single", name=track.name), kind="error")
-                action_container.content = app_icon(PIcons.DOWNLOAD_SIMPLE, size=16, color=TEXT_MUTED)
-                try:
-                    action_container.update()
-                except Exception:
-                    pass
+                if action_container is not None:
+                    action_container.content = app_icon(PIcons.DOWNLOAD_SIMPLE, size=16, color=TEXT_MUTED)
+                    try:
+                        action_container.update()
+                    except Exception:
+                        pass
         finally:
             view._downloading_track_ids.discard(tid)
+            if getattr(view, "_native_list", None) is not None:
+                from ui.views import playlist_detail_native
+
+                playlist_detail_native.sync_native_state(view, update_ui=True)
 
     try:
         view._page_ref.run_task(_do_download)

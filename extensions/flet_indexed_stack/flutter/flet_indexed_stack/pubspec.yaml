@@ -1,0 +1,13 @@
+name: flet_indexed_stack
+description: Native Flutter IndexedStack control for Flet (Melomaniac).
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: '>=3.2.3 <4.0.0'
+  flutter: '>=3.16.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flet: ^1.1.2

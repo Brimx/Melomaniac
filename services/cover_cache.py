@@ -23,6 +23,7 @@ from core.platform import share_requests_tls
 from services.authentication import CONFIG_DIR, ensure_config_dir
 
 CACHE_DIR = CONFIG_DIR / "cover_cache"
+THUMB_CACHE_DIR = CACHE_DIR / "thumbs"
 INDEX_JSON = CACHE_DIR / "index.json"
 
 _LOCK = threading.RLock()
@@ -36,6 +37,9 @@ _INDEX_MEMO: tuple[Path, int, int, dict] | None = None
 _MEMO_MAX = 64
 _DATA_URI_MEMO: dict[tuple[str, int, int], str] = {}
 _BYTES_MEMO: dict[tuple[str, int, int], bytes] = {}
+# Miniaturas locales materializadas en disco (data URI -> ruta absoluta en THUMB_CACHE_DIR).
+_THUMB_MEMO_MAX = 512
+_THUMB_PATH_MEMO: dict[str, str] = {}
 
 # Sesión común: abrir una por portada relee los certificados CA (~0,3 s de CPU
 # en Windows) y repite el saludo TLS con el mismo CDN.
@@ -439,4 +443,119 @@ def prune_cover_cache(
         if removed > 0:
             _index_save(idx)
             _DATA_URI_MEMO.clear()
+        removed += prune_thumb_cache()
+        return removed
+
+
+def ensure_local_thumb_file(data_uri: str) -> str:
+    """Materializa un ``data:image/...;base64,...`` en ``THUMB_CACHE_DIR`` por hash de contenido.
+
+    Las rutas viven en el almacenamiento privado de la app (accesible con ``Image.file``
+    en Android sin Scoped Storage) y usan hash de contenido para invalidación automática.
+    """
+    if not data_uri or not data_uri.startswith("data:image/"):
+        return ""
+    sep = data_uri.find(";base64,")
+    if sep <= 0:
+        return ""
+    cached = _THUMB_PATH_MEMO.get(data_uri)
+    if cached and os.path.isfile(cached):
+        return cached
+    mime = data_uri[5:sep].strip().lower()
+    b64_part = data_uri[sep + 8 :]
+    if not b64_part:
+        return ""
+    ext = MIME_EXT.get(mime, ".jpg")
+    digest = hashlib.sha1(b64_part.encode("ascii", "ignore")).hexdigest()[:20]
+    target = THUMB_CACHE_DIR / f"{digest}{ext}"
+    if not target.is_file():
+        try:
+            raw = base64.b64decode(b64_part, validate=False)
+        except Exception:
+            return ""
+        if not raw or len(raw) > MAX_BYTES:
+            return ""
+        try:
+            ensure_config_dir()
+            THUMB_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            tmp = target.with_name(f".{target.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+            with open(tmp, "wb") as fh:
+                fh.write(raw)
+            os.replace(tmp, target)
+        except OSError:
+            try:
+                if "tmp" in locals() and tmp.exists():
+                    tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return ""
+    resolved = str(target)
+    if len(_THUMB_PATH_MEMO) >= _THUMB_MEMO_MAX:
+        _THUMB_PATH_MEMO.pop(next(iter(_THUMB_PATH_MEMO)), None)
+    _THUMB_PATH_MEMO[data_uri] = resolved
+    return resolved
+
+
+def resolve_native_thumb(img_url: str) -> tuple[str, str]:
+    """Resuelve ``(file_path, remote_url)`` para listas nativas (``Image.file`` / ``Image.network``)."""
+    raw = str(img_url or "").strip()
+    if not raw:
+        return "", ""
+    if raw.startswith("data:image/"):
+        return ensure_local_thumb_file(raw), ""
+    if raw.startswith(("http://", "https://")):
+        cached = cached_path_for_url(raw)
+        if cached is not None and cached.is_file():
+            return str(cached), raw
+        return "", raw
+    if "://" not in raw and os.path.isfile(raw):
+        return raw, ""
+    return "", ""
+
+
+def prune_thumb_cache(
+    *,
+    max_files: int = 2500,
+    max_bytes: int = 20 * 1024 * 1024,
+) -> int:
+    """Poda ``cover_cache/thumbs`` eliminando las miniaturas más antiguas si superan los límites."""
+    with _LOCK:
+        if not THUMB_CACHE_DIR.exists():
+            return 0
+        entries: list[tuple[float, int, Path]] = []
+        try:
+            for item in THUMB_CACHE_DIR.iterdir():
+                if not item.is_file():
+                    continue
+                if item.name.endswith(".tmp"):
+                    try:
+                        item.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                    continue
+                try:
+                    st = item.stat()
+                except OSError:
+                    continue
+                entries.append((st.st_mtime, st.st_size, item))
+        except OSError:
+            return 0
+        total_bytes = sum(e[1] for e in entries)
+        keep_count = len(entries)
+        if keep_count <= max_files and total_bytes <= max_bytes:
+            return 0
+        entries.sort(key=lambda e: e[0])
+        removed = 0
+        for _mtime, size, path in entries:
+            if keep_count <= max_files and total_bytes <= max_bytes:
+                break
+            try:
+                path.unlink(missing_ok=True)
+                keep_count -= 1
+                total_bytes -= size
+                removed += 1
+            except OSError:
+                pass
+        if removed > 0:
+            _THUMB_PATH_MEMO.clear()
         return removed

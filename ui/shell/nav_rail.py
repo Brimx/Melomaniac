@@ -114,6 +114,53 @@ def _brand_logo_bytes() -> bytes:
     return brand_logo_bytes()
 
 
+def build_module_stack(page, initial_panel: ft.Control) -> ft.Control:
+    """Construye el contenedor de módulos: IndexedStack nativo en Android, Stack en escritorio."""
+    from core.platform import is_android
+
+    if is_android(page):
+        try:
+            from flet_indexed_stack import IndexedStack
+
+            return IndexedStack(
+                controls=[initial_panel],
+                index=0,
+                expand=True,
+                fit=ft.StackFit.EXPAND,
+            )
+        except Exception:
+            log.debug("flet_indexed_stack no disponible; usando ft.Stack", exc_info=True)
+    return ft.Stack(
+        controls=[initial_panel],
+        expand=True,
+        fit=ft.StackFit.EXPAND,
+    )
+
+
+def activate_stack_panel(stack: ft.Control | None, target: ft.Control | None) -> bool:
+    """Activa ``target`` en ``_module_stack`` sin desmontar los paneles ya visitados."""
+    if stack is None or target is None:
+        return False
+    changed = False
+    controls = stack.controls
+    for ctrl in list(controls):
+        if ctrl is not target and getattr(ctrl, "visible", False):
+            ctrl.visible = False
+            changed = True
+    if target not in controls:
+        controls.append(target)
+        changed = True
+    if not getattr(target, "visible", False):
+        target.visible = True
+        changed = True
+    if hasattr(stack, "index"):
+        new_idx = controls.index(target)
+        if getattr(stack, "index", None) != new_idx:
+            stack.index = new_idx
+            changed = True
+    return changed
+
+
 def apply_bg_texture(layer: ft.Container | None) -> None:
     """Aplica atmósfera difusa amplia (Tier A) y textura Seigaiha global."""
     if layer is None:
@@ -295,12 +342,7 @@ def build_nav_rail(ui) -> None:
             for i, panel in enumerate(ui._module_panels):
                 panel.visible = (i == idx)
             stack = getattr(ui, "_module_stack", None)
-            if stack is not None and curr_panel is not None:
-                for ctrl in stack.controls:
-                    if ctrl is not curr_panel and getattr(ctrl, "visible", False):
-                        ctrl.visible = False
-                if curr_panel not in stack.controls:
-                    stack.controls.append(curr_panel)
+            activate_stack_panel(stack, curr_panel)
             if curr_panel is not None and hasattr(curr_panel, "refresh"):
                 try:
                     curr_panel.refresh(update=False)

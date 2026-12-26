@@ -583,7 +583,7 @@ jobs:
           python scripts/build_android.py --wheel-dir "$RUNNER_TEMP/android-wheels"
           uv venv "$RUNNER_TEMP/android-tests"
           PYTHON="$RUNNER_TEMP/android-tests/bin/python"
-          python -c 'import tomllib; from pathlib import Path; print(*(d for d in tomllib.loads(Path("pyproject.toml").read_text())["project"]["dependencies"] if not d.startswith(("spotapi==", "flet-auth-webview", "flet-media-session", "flet-media3-audio"))), sep="\n")' > "$RUNNER_TEMP/android-tests/requirements.txt"
+          python -c 'import tomllib; from pathlib import Path; print(*(d for d in tomllib.loads(Path("pyproject.toml").read_text())["project"]["dependencies"] if not d.startswith(("spotapi==", "flet-auth-webview", "flet-media-session", "flet-media3-audio", "flet-indexed-stack", "flet-track-list"))), sep="\n")' > "$RUNNER_TEMP/android-tests/requirements.txt"
           uv pip install --python "$PYTHON" -r "$RUNNER_TEMP/android-tests/requirements.txt" "$RUNNER_TEMP"/android-wheels/*.whl
           uv pip check --python "$PYTHON"
           ANDROID_ROOT=/system "$PYTHON" -c 'from importlib.metadata import version; from importlib.util import find_spec; assert find_spec("curl_cffi") is None; assert version("spotapi") == "1.2.8+android.1"; from services.platforms import spotify; assert spotify.HAS_SPOTIFY, spotify._SPOTIFY_IMPORT_ERROR; import yt_dlp'
@@ -600,6 +600,14 @@ jobs:
       - name: Verify Media3Audio event handlers
         run: |
           python -c "import sys; sys.path.insert(0, 'extensions/flet_media3_audio'); from flet_media3_audio import Media3Audio; from flet.controls.control_event import get_event_field_type; w = Media3Audio(); [get_event_field_type(w, f) for f in ('on_state_change', 'on_duration_change', 'on_seek_complete', 'on_pcm_bands', 'on_media_action')]"
+
+      - name: Verify IndexedStack control
+        run: |
+          python -c "import sys; sys.path.insert(0, 'extensions/flet_indexed_stack'); from flet_indexed_stack import IndexedStack; s = IndexedStack(controls=[], index=0); assert s.index == 0 and s._internals.get('host_positioned') is True"
+
+      - name: Verify NativeTrackList event handlers
+        run: |
+          python -c "import sys; sys.path.insert(0, 'extensions/flet_track_list'); from flet_track_list import NativeTrackList; from flet.controls.control_event import get_event_field_type; w = NativeTrackList(); [get_event_field_type(w, f) for f in ('on_row_tap', 'on_row_long_press', 'on_row_action', 'on_row_menu')]"
 
       - name: Build Android APK (arm64-v8a)
         id: apk

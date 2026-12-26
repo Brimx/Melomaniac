@@ -1314,13 +1314,9 @@ class LayoutController:
         ]
         for i, p in enumerate(ui._module_panels):
             p.visible = (i == 0)
-        ui._module_stack = ft.Stack(
-            controls=[ui._module_panels[0]],
-            expand=True,
-            fit=ft.StackFit.EXPAND,
-        )
+        from ui.shell.nav_rail import apply_bg_texture, build_module_stack
 
-        from ui.shell.nav_rail import apply_bg_texture
+        ui._module_stack = build_module_stack(ui.page, ui._module_panels[0])
 
         ui._bg_texture_layer = ft.Container(
             expand=True,

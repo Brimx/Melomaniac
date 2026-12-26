@@ -57,7 +57,7 @@ from ui.components.context_menu import (
     ContextMenuAction,
     build_context_menu_button,
 )
-from ui.views import playlist_detail_downloads, playlist_detail_selection
+from ui.views import playlist_detail_downloads, playlist_detail_native, playlist_detail_selection
 
 
 _DETAIL_PLATFORM_ICONS = {
@@ -523,6 +523,9 @@ class PlaylistDetailView(ft.Container):
         self._paged_has_file: dict[int, bool] = {}
         self._load_more_ctrl: ft.Container | None = None
         self._loading_more_rows: bool = False
+        self._native_tracks: list[Track] = []
+        self._native_thumb_map: dict[int, tuple[str, str]] = {}
+        self._native_list = playlist_detail_native.create_native_track_list(self)
         self._skeleton_list = ft.ListView(
             item_extent=ITEM_H,
             cache_extent=ITEM_H * 8,
@@ -670,17 +673,27 @@ class PlaylistDetailView(ft.Container):
         self._detail_header = header
         self._tracks_header = tracks_header
         self._reset_compact_header = lambda: None
-        self._list_view.controls = [
-            self._detail_header,
-            self._tracks_header,
-            self._loading_banner,
-            *self._skeletons,
-        ]
+        if self._native_list is not None:
+            self._native_list.header = self._detail_header
+            self._native_list.sub_header = ft.Column(
+                controls=[self._tracks_header, self._loading_banner, *self._skeletons],
+                spacing=SPACE_0,
+                tight=True,
+            )
+            list_host: ft.Control = self._native_list
+        else:
+            self._list_view.controls = [
+                self._detail_header,
+                self._tracks_header,
+                self._loading_banner,
+                *self._skeletons,
+            ]
+            list_host = self._list_view
 
         body = ft.Column(controls=[
             top_row,
             self._batch_bar,
-            self._list_view,
+            list_host,
         ], spacing=SPACE_2, expand=True)
 
         self.content = ft.Container(content=body, padding=ft.Padding.all(12), expand=True)
@@ -865,16 +878,26 @@ class PlaylistDetailView(ft.Container):
                 self._stop_skeleton_pulse()
                 self._skeletons = [LibrarySkeletonRow(i, compact=self._compact_view) for i in range(new_cnt)]
                 if self._skeleton_wrap.visible and hasattr(self, "_detail_header"):
-                    self._list_view.controls = [
-                        self._detail_header,
-                        self._tracks_header,
-                        self._loading_banner,
-                        *self._skeletons,
-                    ]
-                    try:
-                        self._list_view.update()
-                    except Exception:
-                        pass
+                    if self._native_list is not None:
+                        self._native_list.header = self._detail_header
+                        self._native_list.sub_header = ft.Column(
+                            controls=[self._tracks_header, self._loading_banner, *self._skeletons],
+                            spacing=SPACE_0,
+                            tight=True,
+                        )
+                        self._native_list.items = []
+                        safe_update(self._native_list)
+                    else:
+                        self._list_view.controls = [
+                            self._detail_header,
+                            self._tracks_header,
+                            self._loading_banner,
+                            *self._skeletons,
+                        ]
+                        try:
+                            self._list_view.update()
+                        except Exception:
+                            pass
                     self._ensure_skeletons_pulsing()
         except Exception:
             pass
@@ -946,13 +969,25 @@ class PlaylistDetailView(ft.Container):
         self._skeleton_wrap.visible = True
         self._filter_empty_box.visible = False
         self._error_box.visible = False
-        self._list_view.visible = True
-        self._list_view.controls = [
-            self._detail_header,
-            self._tracks_header,
-            self._loading_banner,
-            *self._skeletons,
-        ]
+        if self._native_list is not None:
+            self._native_tracks = []
+            self._native_thumb_map = {}
+            self._native_list.header = self._detail_header
+            self._native_list.sub_header = ft.Column(
+                controls=[self._tracks_header, self._loading_banner, *self._skeletons],
+                spacing=SPACE_0,
+                tight=True,
+            )
+            self._native_list.items = []
+            playlist_detail_native.sync_native_state(self, update_ui=False)
+        else:
+            self._list_view.visible = True
+            self._list_view.controls = [
+                self._detail_header,
+                self._tracks_header,
+                self._loading_banner,
+                *self._skeletons,
+            ]
         try:
             self.update()
         except Exception:
@@ -990,6 +1025,10 @@ class PlaylistDetailView(ft.Container):
                 self._has_file_by_id = await asyncio.to_thread(
                     self._compute_has_file_map, tracks
                 )
+            if self._native_list is not None:
+                self._native_thumb_map = await asyncio.to_thread(
+                    playlist_detail_native.materialize_native_thumbs, tracks
+                )
             if gen != self._load_gen or self._unmounted:
                 return
 
@@ -1022,8 +1061,14 @@ class PlaylistDetailView(ft.Container):
             self._loading_progress.visible = False
             self._skeleton_wrap.visible = False
             self._error_box.visible = True
-            self._list_view.visible = True
-            self._list_view.controls = [self._detail_header, self._error_box]
+            if self._native_list is not None:
+                self._native_tracks = []
+                self._native_list.header = self._detail_header
+                self._native_list.sub_header = self._error_box
+                self._native_list.items = []
+            else:
+                self._list_view.visible = True
+                self._list_view.controls = [self._detail_header, self._error_box]
             try:
                 self._error_box.content.controls[1].value = self._error  # type: ignore
             except Exception:

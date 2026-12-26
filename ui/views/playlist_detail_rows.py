@@ -120,16 +120,17 @@ def build_track_context_actions(
                     on_click=lambda: view._enqueue_single_track(track),
                 ),
             ])
+        can_dl_single = action_icon is not None or getattr(view, "_native_list", None) is not None
         actions.extend([
             ContextMenuAction(
                 t("playlist_detail.menu.download_track"),
                 icon=PIcons.DOWNLOAD_SIMPLE,
                 on_click=(
                     (lambda: view._download_single_track(track, action_icon))
-                    if action_icon is not None
+                    if can_dl_single
                     else None
                 ),
-                disabled=view.app_state is None or action_icon is None,
+                disabled=view.app_state is None or not can_dl_single,
             ),
             ContextMenuAction(
                 t("playlist_detail.menu.find_alternative"),

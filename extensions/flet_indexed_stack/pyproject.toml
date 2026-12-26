@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "flet-indexed-stack"
+version = "0.1.0"
+description = "Native Flutter IndexedStack control for Flet (keeps visited views alive offstage for instant switching)."
+requires-python = ">=3.10"
+dependencies = [
+    "flet>=1.1.0",
+]
+
+[tool.setuptools]
+include-package-data = true
+
+[tool.setuptools.packages.find]
+include = ["flet_indexed_stack*", "flutter*"]
+
+[tool.setuptools.package-data]
+"*" = ["**/*"]
