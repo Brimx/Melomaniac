@@ -1531,6 +1531,7 @@
   "library.import_report.title": "Lines not read correctly",
   "library.local.import_playlist_btn": "Import playlist",
   "library.local.legend": "Downloaded: folder with playlist.json · Imported: manifest without audio",
+  "library.local.truncated_notice": "This folder has {total} audio files; showing the {shown} most recent.",
   "library.local_card.downloaded": "Downloaded",
   "library.local_card.folder": "Local folder",
   "library.local_card.imported": "Imported · no audio",

@@ -515,5 +515,84 @@ class TestBug07To10And68LoadsAndNavigation(_IsolatedConfigTestCase):
         self.assertFalse(fake_ui._playlist_divider.visible)
 
 
+class TestBug11_12_25FileHandling(_IsolatedConfigTestCase):
+    def test_bug11_flac_can_clear_empty_field_without_failing(self) -> None:
+        from engine.audio_metadata import read_audio_metadata, write_audio_metadata
+        from tests.test_audio_extensions import _flac_bytes
+
+        flac_path = self.cfg_dir / "sample.flac"
+        flac_path.write_bytes(_flac_bytes(10))
+
+        ok1 = write_audio_metadata(
+            str(flac_path),
+            {"title": "Track One", "artist": "Artist One", "album": "Old Album", "genre": "Rock"},
+        )
+        self.assertTrue(ok1)
+        meta1 = read_audio_metadata(str(flac_path))
+        self.assertEqual(meta1.get("album"), "Old Album")
+        self.assertEqual(meta1.get("genre"), "Rock")
+
+        # Vaciar "album" y "genre" con clear_empty=True no debe fallar por list.pop(key, None)
+        ok2 = write_audio_metadata(
+            str(flac_path),
+            {"title": "Track One", "artist": "Artist One", "album": "", "genre": ""},
+            clear_empty=True,
+        )
+        self.assertTrue(ok2)
+        meta2 = read_audio_metadata(str(flac_path))
+        self.assertEqual(meta2.get("album", ""), "")
+        self.assertEqual(meta2.get("genre", ""), "")
+        self.assertEqual(meta2.get("title"), "Track One")
+
+    def test_bug12_download_dir_with_dot_is_not_truncated_to_parent(self) -> None:
+        from engine.download_paths import resolve_download_dir
+
+        acdc_dir = self.cfg_dir / "AC.DC"
+        vol2_dir = self.cfg_dir / "Vol. 2"
+        vol2_dir.mkdir()
+        existing_file = self.cfg_dir / "song.mp3"
+        existing_file.write_bytes(b"ID3")
+
+        self.assertEqual(resolve_download_dir(acdc_dir, create=False), acdc_dir)
+        self.assertEqual(resolve_download_dir(vol2_dir, create=False), vol2_dir)
+        self.assertEqual(resolve_download_dir(existing_file, create=False), self.cfg_dir)
+
+    def test_bug25_large_folder_prioritizes_most_recent_and_reports_truncation(self) -> None:
+        import os
+        from engine.parsers import list_audio_files, scan_audio_folder
+
+        folder = self.cfg_dir / "big_music"
+        sub_a = folder / "a_old"
+        sub_b = folder / "z_new"
+        sub_a.mkdir(parents=True)
+        sub_b.mkdir(parents=True)
+
+        # Crear 5 archivos antiguos en a_old y 2 más recientes en z_new
+        for i in range(5):
+            p = sub_a / f"old_{i}.mp3"
+            p.write_bytes(b"ID3")
+            os.utime(p, (1_600_000_000 + i, 1_600_000_000 + i))
+        newest_paths = []
+        for i in range(2):
+            p = sub_b / f"new_{i}.mp3"
+            p.write_bytes(b"ID3")
+            os.utime(p, (1_700_000_000 + i, 1_700_000_000 + i))
+            newest_paths.append(str(p))
+
+        # Con limit=3 debe conservar los 2 archivos más recientes de z_new (no cortar antes de verlos)
+        picked = list_audio_files(folder, limit=3)
+        self.assertEqual(len(picked), 3)
+        self.assertEqual(picked[0], newest_paths[1])
+        self.assertEqual(picked[1], newest_paths[0])
+
+        # scan_audio_folder informa truncamiento cuando hay más archivos que limit
+        stats: dict = {}
+        tracks = scan_audio_folder(folder, limit=3, stats_out=stats)
+        self.assertEqual(len(tracks), 3)
+        self.assertTrue(stats.get("truncated"))
+        self.assertEqual(stats.get("total"), 7)
+        self.assertEqual(stats.get("shown"), 3)
+
+
 if __name__ == "__main__":
     unittest.main()

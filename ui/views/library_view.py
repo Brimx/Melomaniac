@@ -494,7 +494,18 @@ class LibraryView(ft.Container):
             # pistas ya conocidas vuelven con sus tags y su portada.
             from services.local_index import scan_folder_async
 
-            tracks = await scan_folder_async(summary.id)
+            stats: dict = {}
+            tracks = await scan_folder_async(summary.id, stats_out=stats)
+            if stats.get("truncated"):
+                notify(
+                    self._page_ref,
+                    t(
+                        "library.local.truncated_notice",
+                        shown=stats["shown"],
+                        total=stats["total"],
+                    ),
+                    kind="warn",
+                )
             return None, tracks
 
         loader = _load_manifest if is_manifest else (_load_local if local else None)

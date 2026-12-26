@@ -1531,6 +1531,7 @@
   "library.import_report.title": "Líneas sin leer bien",
   "library.local.import_playlist_btn": "Importar playlist",
   "library.local.legend": "Descargada: carpeta con playlist.json · Importada: manifiesto sin audio",
+  "library.local.truncated_notice": "Esta carpeta tiene {total} audios; se muestran los {shown} más recientes.",
   "library.local_card.downloaded": "Descargada",
   "library.local_card.folder": "Carpeta local",
   "library.local_card.imported": "Importada · sin audio",

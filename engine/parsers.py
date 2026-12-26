@@ -737,18 +737,18 @@ def build_local_tracks(
     return tracks
 
 
-def list_audio_files(folder: str | os.PathLike, *, recursive: bool = True,
-                     limit: int = 5000) -> list[str]:
-    """Lista archivos de audio de una carpeta, más recientes primero.
+def list_audio_files_counted(
+    folder: str | os.PathLike, *, recursive: bool = True, limit: int = 5000
+) -> tuple[list[str], int]:
+    """Lista hasta ``limit`` audios más recientes y devuelve también el total encontrado."""
+    import heapq
 
-    Solo considera ``_LOCAL_AUDIO_EXTENSIONS``, ignora ocultos (incluidos los
-    temporales ``.nombre.pid`` del descargador) y corta en ``limit`` para no
-    bloquear con carpetas enormes.
-    """
     root = os.path.expanduser(str(folder))
-    found: list[tuple[float, str]] = []
     if not os.path.isdir(root):
-        return []
+        return [], 0
+    cap = max(0, int(limit))
+    heap: list[tuple[float, str]] = []
+    total = 0
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if not d.startswith(".")]
         for fname in filenames:
@@ -756,19 +756,37 @@ def list_audio_files(folder: str | os.PathLike, *, recursive: bool = True,
                 continue
             full = os.path.join(dirpath, fname)
             try:
-                found.append((os.path.getmtime(full), full))
+                mtime = os.path.getmtime(full)
             except OSError:
                 continue
-            if len(found) >= limit:
-                break
-        if not recursive or len(found) >= limit:
+            total += 1
+            if cap <= 0:
+                continue
+            item = (mtime, full)
+            if len(heap) < cap:
+                heapq.heappush(heap, item)
+            elif item > heap[0]:
+                heapq.heapreplace(heap, item)
+        if not recursive:
             break
-    found.sort(key=lambda item: item[0], reverse=True)
-    return [path for _, path in found]
+    heap.sort(key=lambda item: item[0], reverse=True)
+    return [path for _, path in heap], total
+
+
+def list_audio_files(folder: str | os.PathLike, *, recursive: bool = True,
+                     limit: int = 5000) -> list[str]:
+    """Lista archivos de audio de una carpeta, más recientes primero.
+
+    Solo considera ``_LOCAL_AUDIO_EXTENSIONS``, ignora ocultos (incluidos los
+    temporales ``.nombre.pid`` del descargador) y conserva los ``limit`` más
+    recientes para no bloquear ni desbordar memoria con carpetas enormes.
+    """
+    return list_audio_files_counted(folder, recursive=recursive, limit=limit)[0]
 
 
 def scan_audio_folder(
     folder: str | os.PathLike, *, limit: int = 5000, index=None,
+    stats_out: dict | None = None,
 ) -> list[Track]:
     """Convierte los audios de una carpeta en ``Track`` (tags con Mutagen).
 
@@ -778,8 +796,12 @@ def scan_audio_folder(
     Args:
         index: ``LocalIndex`` opcional; con él solo se lee Mutagen de los
             archivos nuevos o modificados, y se podan los que ya no existen.
+        stats_out: diccionario opcional donde se informa ``total``, ``shown`` y
+            ``truncated`` cuando la carpeta excede ``limit``.
     """
-    paths = list_audio_files(folder, limit=limit)
+    paths, total = list_audio_files_counted(folder, limit=limit)
+    if stats_out is not None:
+        stats_out.update(total=total, shown=len(paths), truncated=total > len(paths))
     triples: list[tuple[str, str, str]] = []
     for path in paths:
         stem = os.path.splitext(os.path.basename(path))[0]
