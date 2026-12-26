@@ -40,16 +40,16 @@
         "body": "Explora tu biblioteca por Artistas, Álbumes, Géneros y Años con fotos de artista, y limpia los metadatos de tus archivos locales con vista previa y compatibilidad ID3v2.3 / Apple Music iOS."
       },
       {
-        "kind": "improvement",
-        "icon": "SPARKLE",
-        "title": "Spotify más rápido y sincronización en segundo plano",
-        "body": "Las playlists grandes de Spotify cargan varias veces más rápido con paginación paralela. En escritorio puedes activar la sincronización silenciosa en segundo plano desde la bandeja del sistema."
+        "kind": "fix",
+        "icon": "ARROWS_CLOCKWISE",
+        "title": "Sincronización más fiable y en segundo plano",
+        "body": "Sincronizar completa las canciones que ya faltaban sin duplicar ediciones, avisa de forma discreta solo si hubo novedades, valida vínculos de Apple Music al rotar el token y suma el modo silencioso desde la bandeja en escritorio."
       },
       {
-        "kind": "fix",
+        "kind": "improvement",
         "icon": "WRENCH",
-        "title": "Estabilidad en Android Media3 1.11.2",
-        "body": "Corregidos cierres inesperados al pulsar Play (incluidos equipos Motorola), añadido fallback de decodificadores, permisos en tiempo de ejecución, pantalla de inicio nativa, diagnóstico de cierres y volumen sincronizado sin parpadeo."
+        "title": "Optimización y estabilidad en Android (Media3 1.11.2)",
+        "body": "Menor carga gráfica al ocultar el fondo bajo Reproduciendo y pausar el espectro nativo en reposo, pantalla de inicio nativa, fallback de decodificadores, menos cierres (incluidos equipos Motorola), diagnóstico con pila nativa y volumen sincronizado sin parpadeo."
       },
       {
         "kind": "improvement",

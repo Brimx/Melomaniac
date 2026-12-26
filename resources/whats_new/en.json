@@ -40,16 +40,16 @@
         "body": "Browse your Library by Artists, Albums, Genres, and Years with artist photos, and clean up local file metadata with preview and ID3v2.3 / Apple Music iOS compatibility."
       },
       {
-        "kind": "improvement",
-        "icon": "SPARKLE",
-        "title": "Faster Spotify loading & background sync",
-        "body": "Large Spotify playlists load significantly faster with parallel pagination. On desktop, opt into silent background synchronization from the system tray."
+        "kind": "fix",
+        "icon": "ARROWS_CLOCKWISE",
+        "title": "More reliable & background playlist sync",
+        "body": "Sync fills tracks already missing in the destination without duplicating editions, sends unobtrusive notices only when changes happen, keeps Apple Music links valid across rotating tokens, and adds silent desktop tray sync."
       },
       {
-        "kind": "fix",
+        "kind": "improvement",
         "icon": "WRENCH",
-        "title": "Android Media3 1.11.2 stability",
-        "body": "Fixed unexpected crashes on Play (including Motorola devices), added decoder fallback, runtime permissions, native splash screen, persistent crash diagnostics, and flicker-free hardware volume sync."
+        "title": "Android optimization & Media3 1.11.2 stability",
+        "body": "Lower GPU/CPU load by hiding the background tree behind Now Playing and idling the native PCM spectrum sink, plus a native boot splash, decoder fallback, crash fixes (including Motorola), native crash stack traces, and flicker-free volume sync."
       },
       {
         "kind": "improvement",
