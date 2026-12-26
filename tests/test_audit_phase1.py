@@ -1146,6 +1146,34 @@ class TestBug46_55_56_57AppLifecycleAndShell(_IsolatedConfigTestCase):
         self.assertTrue(activated.wait(timeout=2.0))
         self.assertEqual(received, [True])
 
+    def test_bug57_guard_local_failures_allow_app_to_open(self) -> None:
+        import socket
+        import sqlite3
+        from services.tray_runtime import SingleInstanceGuard
+
+        # 1) Fallo al enlazar el socket UDP local -> no bloquea el arranque
+        guard_sock = SingleInstanceGuard(self.cfg_dir / "sock_err")
+        self.addCleanup(guard_sock.close)
+        with patch.object(socket.socket, "bind", side_effect=OSError("bind blocked")):
+            self.assertTrue(guard_sock.start())
+
+        # 2) Fallo de SQLite en claim (ej. base bloqueada/permisos) -> no bloquea el arranque
+        guard_db = SingleInstanceGuard(self.cfg_dir / "db_err")
+        self.addCleanup(guard_db.close)
+        with patch.object(
+            guard_db._journal,
+            "claim",
+            side_effect=sqlite3.OperationalError("database is locked"),
+        ):
+            self.assertTrue(guard_db.start())
+
+        # 3) Directorio de configuración inválido/no creable (archivo en esa ruta) -> no bloquea el arranque
+        not_a_dir = self.cfg_dir / "blocked_path"
+        not_a_dir.write_text("file", encoding="utf-8")
+        guard_dir = SingleInstanceGuard(not_a_dir)
+        self.addCleanup(guard_dir.close)
+        self.assertTrue(guard_dir.start())
+
 
 if __name__ == "__main__":
     unittest.main()

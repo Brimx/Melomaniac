@@ -30,6 +30,7 @@ class SingleInstanceGuard:
         self._endpoint = self._config_dir / _APP_ENDPOINT
         self._ready = Event()
         self._acquired = False
+        self._other_instance = False
         self._address: tuple[int, str] | None = None
         self._on_activate = None
         self._thread: Thread | None = None
@@ -40,16 +41,21 @@ class SingleInstanceGuard:
     def start(self, *, downloads: bool = False) -> bool:
         """Toma el bloqueo de instancia única o avisa a la instancia ya abierta.
 
-        Devuelve True si esta instancia es la principal; False si ya había otra
-        abierta (a la que se le pidió mostrarse al frente).
+        Devuelve True si esta instancia es la principal (o si el guardián falló
+        por un error local que no implica otra ventana abierta); False solo si
+        ya había otra instancia abierta (a la que se le pidió mostrarse al frente).
         """
-        self._config_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            self._config_dir.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            return True
         self._ready.clear()
         self._acquired = False
+        self._other_instance = False
         self._thread = Thread(target=self._run, name="single-instance", daemon=True)
         self._thread.start()
         self._ready.wait(timeout=3.0)
-        if self._acquired:
+        if self._acquired or not self._other_instance:
             return True
         deadline = time.monotonic() + 2.0
         action = "downloads" if downloads else "show"
@@ -79,6 +85,7 @@ class SingleInstanceGuard:
         try:
             with self._journal.claim("app-instance") as claimed:
                 if not claimed:
+                    self._other_instance = True
                     return
                 with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as listener:
                     listener.bind(("127.0.0.1", 0))
@@ -112,6 +119,10 @@ class SingleInstanceGuard:
                             self._endpoint.unlink(missing_ok=True)
                         except OSError:
                             pass
+        except Exception:
+            # Un error local (socket, permisos, SQLite, disco) no implica que
+            # exista otra ventana abierta: permitir que la app arranque igual.
+            pass
         finally:
             self._ready.set()
 
