@@ -48,7 +48,6 @@ from core.audio_quality import AUDIO_QUALITY_TIERS, DOWNLOAD_QUALITY_TIERS
 
 _VALID_STREAM_QUALITIES = AUDIO_QUALITY_TIERS
 _VALID_DOWNLOAD_QUALITIES = DOWNLOAD_QUALITY_TIERS
-_KEY_QUEUE_MODE = "queue_mode"
 _KEY_LYRICS_ENABLED = "lyrics_enabled"
 _KEY_LYRICS_PROVIDER = "lyrics_provider"
 _KEY_LYRICS_SAVE_LRC = "lyrics_save_lrc"
@@ -91,7 +90,6 @@ _RECENT_ALBUMS_MAX = 12
 
 _VALID_REPEAT = ("off", "all", "one")
 _VALID_QUEUE_TABS = ("cola", "letra")
-_VALID_QUEUE_MODES = ("push", "overlay")
 _VALID_LYRICS_PROVIDERS = ("lrclib", "lrclib_only", "local", "off")
 _VALID_LYRICS_MP4_MODES = ("lrc", "plain")
 VALID_THEMES = ("system", "sala", "bermellon", "matcha", "valvula", "glicina", "hielo", "washi")
@@ -306,11 +304,20 @@ def _set_choice(key: str, value: str, default: str, valid: tuple[str, ...]) -> N
 
 
 def reset_settings(*, preserve_onboarding: bool = True) -> None:
-    """Restablece las preferencias del usuario sin tocar credenciales ni descargas."""
+    """Restablece las preferencias del usuario conservando carpetas de música y descargas."""
     with _LOCK:
+        current = load_settings()
         data: dict[str, Any] = {}
         if preserve_onboarding and get_onboarding_done():
             data[_KEY_ONBOARDING_DONE] = True
+        download_dir = str(current.get(_KEY_DOWNLOAD_DIR) or "").strip()
+        if download_dir:
+            data[_KEY_DOWNLOAD_DIR] = download_dir
+        raw_folders = current.get(_KEY_LOCAL_FOLDERS)
+        if isinstance(raw_folders, list):
+            folders = [str(p) for p in raw_folders if p]
+            if folders:
+                data[_KEY_LOCAL_FOLDERS] = folders
         save_settings(data)
 
 
@@ -907,22 +914,6 @@ def get_data_saver() -> bool:
 def set_data_saver(enabled: bool) -> None:
     """Persiste el modo ahorro de datos."""
     _set_bool(_KEY_DATA_SAVER, enabled)
-
-
-def get_queue_mode() -> str:
-    """Comportamiento del panel de cola ('push' o 'overlay')."""
-    raw = str(load_settings().get(_KEY_QUEUE_MODE) or "").strip().lower()
-    if raw == "over":
-        return "overlay"
-    return raw if raw in _VALID_QUEUE_MODES else "push"
-
-
-def set_queue_mode(mode: str) -> None:
-    """Persiste el modo del panel de cola ('push' o 'overlay')."""
-    val = str(mode or "").strip().lower()
-    if val == "over":
-        val = "overlay"
-    _set_choice(_KEY_QUEUE_MODE, val, "push", _VALID_QUEUE_MODES)
 
 
 def get_lyrics_enabled() -> bool:

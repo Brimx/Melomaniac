@@ -12,9 +12,20 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 from typing import Any, Callable
 
 from core.audio_quality import NetworkState
+from core.platform import is_android
+
+_DESKTOP_REFRESH_TTL_S = 30.0
+
+
+def supports_metered_network_detection(page: Any = None) -> bool:
+    """Indica si la plataforma actual detecta redes medidas (Android y Linux)."""
+    if is_android(page):
+        return True
+    return sys.platform.startswith("linux")
 
 
 class NetworkMonitor:
@@ -24,6 +35,7 @@ class NetworkMonitor:
         self._lock = threading.Lock()
         self._state = NetworkState()
         self._listeners: list[Callable[[NetworkState], None]] = []
+        self._last_desktop_refresh: float = 0.0
 
     @property
     def state(self) -> NetworkState:
@@ -31,9 +43,23 @@ class NetworkMonitor:
             return self._state
 
     def subscribe(self, cb: Callable[[NetworkState], None]) -> None:
+        should_probe = False
         with self._lock:
             if cb not in self._listeners:
                 self._listeners.append(cb)
+            if (
+                self._last_desktop_refresh <= 0.0
+                and sys.platform.startswith("linux")
+                and not is_android()
+                and shutil.which("nmcli")
+            ):
+                should_probe = True
+        if should_probe:
+            threading.Thread(
+                target=self.ensure_fresh_desktop,
+                name="network-state-linux",
+                daemon=True,
+            ).start()
 
     def unsubscribe(self, cb: Callable[[NetworkState], None]) -> None:
         with self._lock:
@@ -65,6 +91,17 @@ class NetworkMonitor:
         metered = bool(payload.get("metered", transport == "cellular"))
         return self.update(NetworkState(transport=transport, metered=metered, connected=connected))
 
+    def ensure_fresh_desktop(self, *, force: bool = False) -> NetworkState:
+        """Refresca el estado en Linux/NetworkManager si caducó el TTL."""
+        if not (sys.platform.startswith("linux") and not is_android() and shutil.which("nmcli")):
+            return self.state
+        now = time.monotonic()
+        with self._lock:
+            if not force and self._last_desktop_refresh > 0.0 and (now - self._last_desktop_refresh) < _DESKTOP_REFRESH_TTL_S:
+                return self._state
+            self._last_desktop_refresh = now
+        return self.refresh_desktop()
+
     def refresh_desktop(self) -> NetworkState:
         """Consulta ligera en escritorio (NetworkManager en Linux; fallback no medida)."""
         if sys.platform.startswith("linux") and shutil.which("nmcli"):
@@ -91,6 +128,8 @@ class NetworkMonitor:
                         val = low.split(":", 1)[1].strip()
                         if "yes" in val:
                             metered = True
+                with self._lock:
+                    self._last_desktop_refresh = time.monotonic()
                 self.update(NetworkState(transport=transport, metered=metered, connected=True))
                 return self.state
             except Exception:
@@ -106,7 +145,7 @@ def get_network_monitor() -> NetworkMonitor:
 
 
 def current_network_state() -> NetworkState:
-    return _MONITOR.state
+    return _MONITOR.ensure_fresh_desktop()
 
 
 __all__ = [
@@ -114,4 +153,5 @@ __all__ = [
     "NetworkState",
     "current_network_state",
     "get_network_monitor",
+    "supports_metered_network_detection",
 ]

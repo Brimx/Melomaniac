@@ -18,6 +18,11 @@ import flet as ft
 from core.config import APP_VERSION, AUDIO_FORMATS, PLATFORM_ORDER
 from core.i18n import t
 from services import settings_store
+from services.network_state import supports_metered_network_detection
+
+
+def _supports_metered_network(view: Any) -> bool:
+    return supports_metered_network_detection(getattr(view, "_page_ref", None))
 from ui.components.widgets import (
     _ghost_btn,
     _primary_btn,
@@ -471,26 +476,34 @@ def build_reproduccion_section(view: Any) -> list[ft.Control]:
                     on_select=lambda e: settings_store.set_stream_quality_wifi(str(e.control.value or "high")),
                 ),
             ),
-            cfg_row(
-                t("config.playback.audio.quality_cellular_label"),
-                t("config.playback.audio.quality_cellular_desc"),
-                organize_dropdown(
-                    _stream_quality_options(view, settings_store.get_stream_quality_cellular()),
-                    settings_store.get_stream_quality_cellular(),
-                    t("config.playback.audio.quality_cellular_label"),
-                    width=300,
-                    on_select=lambda e: settings_store.set_stream_quality_cellular(str(e.control.value or "medium")),
-                ),
-            ),
-            cfg_row(
-                t("config.playback.audio.data_saver_label"),
-                t("config.playback.audio.data_saver_desc"),
-                app_switch(
-                    value=settings_store.get_data_saver(),
-                    on_change=lambda e: view._persist_bool(
-                        settings_store.set_data_saver, e.control.value
+            *(
+                [
+                    cfg_row(
+                        t("config.playback.audio.quality_cellular_label"),
+                        t("config.playback.audio.quality_cellular_desc"),
+                        organize_dropdown(
+                            _stream_quality_options(view, settings_store.get_stream_quality_cellular()),
+                            settings_store.get_stream_quality_cellular(),
+                            t("config.playback.audio.quality_cellular_label"),
+                            width=300,
+                            on_select=lambda e: settings_store.set_stream_quality_cellular(
+                                str(e.control.value or "medium")
+                            ),
+                        ),
                     ),
-                ),
+                    cfg_row(
+                        t("config.playback.audio.data_saver_label"),
+                        t("config.playback.audio.data_saver_desc"),
+                        app_switch(
+                            value=settings_store.get_data_saver(),
+                            on_change=lambda e: view._persist_bool(
+                                settings_store.set_data_saver, e.control.value
+                            ),
+                        ),
+                    ),
+                ]
+                if _supports_metered_network(view)
+                else []
             ),
             cfg_row(
                 t("config.playback.audio.smart_shuffle_label"),
@@ -648,15 +661,21 @@ def build_descargas_section(view: Any) -> list[ft.Control]:
                     on_select=lambda e: settings_store.set_download_quality(str(e.control.value or "high")),
                 ),
             ),
-            cfg_row(
-                t("config.downloads.file.unmetered_only_label"),
-                t("config.downloads.file.unmetered_only_desc"),
-                app_switch(
-                    value=settings_store.get_download_only_unmetered(),
-                    on_change=lambda e: view._persist_bool(
-                        settings_store.set_download_only_unmetered, e.control.value
+            *(
+                [
+                    cfg_row(
+                        t("config.downloads.file.unmetered_only_label"),
+                        t("config.downloads.file.unmetered_only_desc"),
+                        app_switch(
+                            value=settings_store.get_download_only_unmetered(),
+                            on_change=lambda e: view._persist_bool(
+                                settings_store.set_download_only_unmetered, e.control.value
+                            ),
+                        ),
                     ),
-                ),
+                ]
+                if _supports_metered_network(view)
+                else []
             ),
             cfg_row(
                 t("config.downloads.file.save_lrc_label"),
