@@ -110,24 +110,15 @@ def _on_prev_click(bar, _e=None) -> None:
         bar._crossfade_triggered = False
         bar._position_ms = 0
         was_paused = bar._audio_state == fta.AudioState.PAUSED
+        if not was_paused and bar._audio_state != fta.AudioState.PLAYING:
+            bar._pending_seek_ms = None
+            bar._load_and_play_current(seek_ms=0)
+            return
         if was_paused and bar._pending_seek_ms is not None:
             bar._pending_seek_ms = 0
         else:
             bar._pending_seek_ms = None
             bar._call_audio("seek", 0)
-        if not was_paused and bar._audio_state != fta.AudioState.PLAYING:
-            cur_prev = bar.queue.current
-            if cur_prev is not None and cur_prev.is_stream and cur_prev.is_stream_expired():
-                bar._pending_seek_ms = None
-                bar._load_and_play_current(seek_ms=0)
-                return
-            bar._audio_state = fta.AudioState.PLAYING
-            if bar._pending_seek_ms is not None:
-                bar._pending_seek_ms = None
-                bar._call_audio("play", 0)
-            else:
-                bar._call_audio("resume")
-            bar._ensure_ticker()
         bar._sync_ui()
         return
     prev_cur = bar.queue.current
@@ -204,6 +195,13 @@ def _on_repeat_click(bar, _e=None) -> None:
     setter = getattr(settings_store, "set_repeat", None)
     if callable(setter):
         setter(mode.name.lower())
+    if mode is not RepeatMode.OFF and (bar.autoplay or bar._context_autoplay):
+        # Con repetir activo la cola nunca termina y ∞ quedaría encendido sin efecto.
+        bar._context_autoplay = None
+        bar.autoplay = False
+        ap_setter = getattr(settings_store, "set_autoplay", None)
+        if callable(ap_setter):
+            ap_setter(False)
     bar._sync_ui()
     bar._notify_listeners()
     request = bar._radio_request

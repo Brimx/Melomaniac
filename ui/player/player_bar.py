@@ -1025,28 +1025,45 @@ class PlayerBar(ft.Container):
         if (
             state == fta.AudioState.STOPPED
             and prev_state == fta.AudioState.PLAYING
-            and self._expected_playing_stream is not None
-            and self.queue.current is self._expected_playing_stream
+            and self.queue.current is not None
         ):
-            stream_item = self._expected_playing_stream
-            dur_ms = max(0, int(self._duration_ms or stream_item.duration_ms or 0))
+            cur_item = self.queue.current
+            dur_ms = max(0, int(self._duration_ms or cur_item.duration_ms or 0))
             pos_ms = max(0, int(self._position_ms or 0))
             is_startup_drop = pos_ms == 0
             is_mid_track_drop = dur_ms > 0 and 0 < pos_ms < max(0, dur_ms - 3000)
-            if (is_startup_drop or is_mid_track_drop) and self._stream_retry_count < 1:
+            is_unexpected_stop = is_startup_drop or is_mid_track_drop or dur_ms <= 0
+            if (
+                self._expected_playing_stream is cur_item
+                and (is_startup_drop or is_mid_track_drop)
+                and self._stream_retry_count < 1
+            ):
                 self._stream_retry_count += 1
                 self._expected_playing_stream = None
                 self._stream_req_seq += 1
                 resume_ms = pos_ms if is_mid_track_drop else 0
                 self._spawn_ui_task(
                     self._refresh_stream_and_play(
-                        stream_item,
+                        cur_item,
                         self._stream_req_seq,
                         seek_ms=resume_ms,
                         is_retry=True,
                         extension_failed=is_startup_drop,
                     )
                 )
+                return
+            if is_unexpected_stop:
+                self._audio_state = state
+                if self.listening:
+                    self.listening.finish("error")
+                self._expected_playing_stream = None
+                self._stop_ticker()
+                err_key = (
+                    "player.bar.stream_resolve_failed"
+                    if cur_item.is_stream
+                    else "player.bar.track_unavailable"
+                )
+                self._skip_unresolvable(f"{cur_item.track.name}: {t(err_key)}")
                 return
         self._audio_state = state
         if self.listening and state == fta.AudioState.COMPLETED:
