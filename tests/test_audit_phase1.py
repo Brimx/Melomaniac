@@ -674,6 +674,39 @@ class TestBug19_38_39_40_49_66SharedBackend(_IsolatedConfigTestCase):
         backups = list(self.cfg_dir.glob("jobs.sqlite3.corrupt.*"))
         self.assertEqual(len(backups), 1)
 
+    def test_bug19_transient_lock_preserves_jobs_and_failed_backup_does_not_delete(self) -> None:
+        import sqlite3
+        from core.jobs import JobJournal
+
+        db_path = self.cfg_dir / "jobs.sqlite3"
+        journal = JobJournal(db_path)
+        job_id = journal.create("download", {"track": "keep-me"})
+
+        # 1) Un bloqueo puntual ("database is locked") NO debe apartar ni vaciar la base sana
+        real_connect = sqlite3.connect
+        locked_conn = MagicMock()
+        locked_conn.execute.side_effect = sqlite3.OperationalError("database is locked")
+        locked_conn.__enter__.return_value = locked_conn
+        locked_conn.__exit__.return_value = False
+
+        with patch("core.jobs.sqlite3.connect", return_value=locked_conn):
+            with self.assertRaises(sqlite3.OperationalError):
+                journal.get(job_id)
+
+        self.assertEqual(list(self.cfg_dir.glob("jobs.sqlite3.corrupt.*")), [])
+        state, payload = journal.get(job_id)
+        self.assertEqual((state, payload), ("pending", {"track": "keep-me"}))
+
+        # 2) Si el archivo está dañado pero no se puede respaldar, NO se borra y se propaga el error
+        corrupt_path = self.cfg_dir / "corrupt_unmovable.sqlite3"
+        corrupt_path.write_bytes(b"NOT A VALID SQLITE DATABASE!!!")
+        corrupt_journal = JobJournal(corrupt_path)
+        with patch("core.jobs.os.replace", side_effect=PermissionError("cannot move")):
+            with self.assertRaises(OSError):
+                corrupt_journal.create("download", {"track": "x"})
+        self.assertTrue(corrupt_path.exists())
+        self.assertEqual(corrupt_path.read_bytes(), b"NOT A VALID SQLITE DATABASE!!!")
+
     def test_bug38_transient_youtube_error_does_not_set_auth_error(self) -> None:
         from services.platforms.youtube import YouTubeClient
 

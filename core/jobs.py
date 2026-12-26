@@ -31,6 +31,14 @@ def track_snapshot(track: Track) -> dict:
     }
 
 
+def _is_corrupt_sqlite_error(exc: BaseException) -> bool:
+    """True solo cuando SQLite reporta corrupción real, no bloqueos ni disco lleno."""
+    if not isinstance(exc, sqlite3.DatabaseError):
+        return False
+    msg = str(exc).lower()
+    return "file is not a database" in msg or "malformed" in msg
+
+
 class JobJournal:
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
@@ -40,14 +48,9 @@ class JobJournal:
         backup = self.path.with_name(f"{self.path.name}.corrupt.{stamp}")
         if backup.exists():
             backup = self.path.with_name(f"{self.path.name}.corrupt.{time.time_ns()}")
-        try:
-            if self.path.exists():
-                os.replace(self.path, backup)
-        except OSError:
-            try:
-                self.path.unlink(missing_ok=True)
-            except OSError:
-                pass
+        if self.path.exists():
+            # Si no se puede respaldar, propagar el error y nunca borrar el original.
+            os.replace(self.path, backup)
         for suffix in ("-wal", "-shm", "-journal"):
             sidecar = Path(f"{self.path}{suffix}")
             try:
@@ -76,9 +79,9 @@ class JobJournal:
                         )
                     """)
                 return db
-            except sqlite3.DatabaseError:
+            except sqlite3.DatabaseError as exc:
                 db.close()
-                if attempt == 0:
+                if attempt == 0 and _is_corrupt_sqlite_error(exc):
                     self._quarantine_corrupt_db()
                     continue
                 raise
