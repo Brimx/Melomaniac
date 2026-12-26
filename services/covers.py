@@ -520,6 +520,10 @@ class CoverResolver:
         cached = cover_cache.get_artist_cover(key)
         if cached is not None:
             return cached
+        from services import settings_store
+
+        if not settings_store.get_covers_online():
+            return None
         now = time.monotonic()
         if _ARTIST_NEGATIVE_CACHE.get(key, 0.0) > now:
             return None

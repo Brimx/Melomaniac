@@ -102,6 +102,7 @@ class FlowView(ft.Container):
         self._drag_start_x: float | None = None
         self._selected = 0
         self._busy = False
+        self._pending_refresh = False
         self._undo = []
         self._status = ft.Container()
         self._feedback = ft.Container(visible=False)
@@ -229,8 +230,20 @@ class FlowView(ft.Container):
     def will_unmount(self) -> None:
         self._stop_skeleton_pulse()
 
+    def _sync_mix_from_settings(self) -> None:
+        stored = settings_store.get_flow_mix()
+        if stored in FLOW_MIXES and stored != self._mix:
+            self._mix = stored
+            index = FLOW_MIXES.index(stored)
+            self._mix_preview = index
+            if len(FLOW_MIXES) > 1:
+                self._mix_slider.value = index / (len(FLOW_MIXES) - 1)
+            self._paint_mix(index)
+            safe_update(self._mix_panel)
+
     def refresh(self) -> None:
         """Carga las fuentes autorizadas al entrar sin bloquear la vista."""
+        self._sync_mix_from_settings()
         if not self._busy:
             self._busy = True
             self._base_catalog = None
@@ -338,39 +351,72 @@ class FlowView(ft.Container):
             offline = getattr(self._state, "service", None) is None
             self._page_ref.run_task(self._reload, None, self._catalog if offline else None)
 
-    def _load(self, catalog, mix):
-        if catalog is None:
-            # El catálogo base se conserva: cambiar de mezcla solo reexpande la radio.
-            if getattr(self, "_base_catalog", None) is None:
-                self._base_catalog = self._state.insights.catalog()
-            catalog = self._base_catalog
-            expansion = self._expanded_candidates(catalog, mix)
-            if expansion is not None:
-                tracks, artist_refs, related = expansion
-                catalog = self._state.insights.catalog(
-                    extra_candidates=tracks, artist_refs=artist_refs, related=related,
-                )
+    def _build_snapshot(self, catalog, mix):
         previous = frozenset()
         if self._result and mix != self._rendered_mix:
             previous = frozenset(recording_ref(item.track) for item in self._result.songs)
         result = catalog.build(mix=mix, previous=previous)
         stations = {"personal": catalog.station("personal", mix=mix), "discovery": result.songs}
-        artist_images: dict[str, str] = {}
-        if getattr(self._state, "service", None) is not None and result.artists:
-            known = frozenset(self._artist_images)
-            missing = [
-                g.label
-                for g in result.artists[:FLOW_SHELF_SIZE]
-                if artist_key(g.label) and artist_key(g.label) not in known
-            ]
-            if missing:
-                try:
-                    from services.releases import fetch_artist_images
+        return catalog, result, stations, settings_store.get_reduce_motion()
 
-                    artist_images = fetch_artist_images(missing)
-                except Exception:
-                    artist_images = {}
-        return catalog, result, stations, settings_store.get_reduce_motion(), artist_images
+    def _load_local(self, catalog, mix):
+        if catalog is None:
+            if getattr(self, "_base_catalog", None) is None:
+                self._base_catalog = self._state.insights.catalog()
+            catalog = self._base_catalog
+        return self._build_snapshot(catalog, mix)
+
+    def _expand_catalog_with_radio(self, base_catalog, mix):
+        expansion = self._expanded_candidates(base_catalog, mix)
+        if expansion is None:
+            return None
+        tracks, artist_refs, related = expansion
+        flow = getattr(self._state.insights, "flow", None)
+        expand_fn = getattr(flow, "expand_catalog", None) if flow is not None else None
+        catalog = None
+        if callable(expand_fn):
+            catalog = expand_fn(
+                base_catalog, extra_candidates=tracks, artist_refs=artist_refs, related=related,
+            )
+        if catalog is None:
+            catalog = self._state.insights.catalog(
+                extra_candidates=tracks, artist_refs=artist_refs, related=related,
+            )
+        return self._build_snapshot(catalog, mix)
+
+    def _fetch_missing_artist_images(self, result) -> dict[str, str]:
+        if (
+            getattr(self._state, "service", None) is None
+            or not result.artists
+            or not settings_store.get_covers_online()
+        ):
+            return {}
+        known = frozenset(self._artist_images)
+        missing = [
+            g.label
+            for g in result.artists[:FLOW_SHELF_SIZE]
+            if artist_key(g.label) and artist_key(g.label) not in known
+        ]
+        if not missing:
+            return {}
+        try:
+            from services.releases import fetch_artist_images
+
+            return fetch_artist_images(missing)
+        except Exception:
+            return {}
+
+    def _load(self, catalog, mix):
+        if catalog is None:
+            if getattr(self, "_base_catalog", None) is None:
+                self._base_catalog = self._state.insights.catalog()
+            catalog = self._base_catalog
+            expanded = self._expand_catalog_with_radio(catalog, mix)
+            if expanded is not None:
+                catalog, result, stations, reduced_motion = expanded
+                return catalog, result, stations, reduced_motion, {}
+        catalog, result, stations, reduced_motion = self._build_snapshot(catalog, mix)
+        return catalog, result, stations, reduced_motion, {}
 
     def _rotate_radio(self, _event=None):
         if not self._busy:
@@ -412,6 +458,55 @@ class FlowView(ft.Container):
                         related.setdefault(artist, origin)
         return (list(unique.values()), {}, related) if unique else None
 
+    def _apply_loaded_state(self, catalog, result, stations, reduced_motion, mix) -> None:
+        previous = self._current() if mix == self._rendered_mix else None
+        if previous is None:
+            self._selected = 0
+        self._rendered_mix = mix
+        self._catalog = catalog
+        self._result, self._stations = result, stations
+        self._selected = min(self._selected, max(0, len(result.songs) - 1))
+        if previous:
+            previous_ref = recording_ref(previous.track)
+            self._selected = next((
+                index for index, item in enumerate(result.songs)
+                if recording_ref(item.track) == previous_ref
+            ), self._selected)
+        if result.songs:
+            if reduced_motion and self._card_gesture.content is self._switcher:
+                self._card_gesture.content = ft.Container()
+            elif not reduced_motion:
+                self._card_gesture.content = self._switcher
+            self._show_song()
+        self._feature.visible = bool(result.songs)
+        self._pager.visible = len(result.songs) > 1
+        self._supplement.visible = True
+        self._status.visible = not result.songs
+        if not result.songs:
+            key = "flow.empty.catalog" if result.profile.affinities else "flow.empty.profile"
+            self._status.content = empty_state(PIcons.MUSIC_NOTES, t("flow.empty.title"), t(key))
+        self._render_supplement(result)
+        self._feedback.visible = bool(self._undo)
+        if self._undo:
+            kind, track, _ = self._undo[-1]
+            message = "flow.feedback.hidden" if kind == "hidden" else "flow.feedback.rejected"
+            self._feedback.content = _actions(
+                _text(t(message, song=track.name), muted=True),
+                _ghost_btn(t("flow.undo"), PIcons.ARROWS_COUNTER_CLOCKWISE, lambda _: self._undo_last()),
+            )
+        safe_update(self)
+
+    def _render_supplement(self, result) -> None:
+        self._supplement.controls = [self._station_actions()]
+        if result.rotation:
+            self._supplement.controls.append(self._rotation(result.rotation))
+        if result.new_releases:
+            self._supplement.controls.append(self._group_section(result.new_releases, album=True, releases=True))
+        for groups, album in ((result.artists, False), (result.albums, True)):
+            if groups:
+                self._supplement.controls.append(self._group_section(groups, album=album))
+        self._supplement.controls.append(self._profile(result.profile))
+
     async def _reload(self, change=None, catalog=None) -> None:
         try:
             if change:
@@ -421,19 +516,39 @@ class FlowView(ft.Container):
                 changed = await asyncio.to_thread(
                     self._state.insights.flow.set_feedback, kind, track, active=active,
                 )
-                if changed:
-                    if active:
+                if active:
+                    if changed:
                         self._undo.append((kind, track, False))
-                    else:
-                        self._undo.pop()
+                elif self._undo:
+                    self._undo.pop()
             while True:
                 mix = self._mix
-                loaded = await asyncio.to_thread(self._load, catalog, mix)
-                if len(loaded) == 5:
-                    catalog, result, stations, reduced_motion, artist_images = loaded
-                else:
-                    catalog, result, stations, reduced_motion = loaded
-                    artist_images = {}
+                # 1. Pintar primero el catálogo local (sin esperar radio ni fotos).
+                local_cat, result, stations, reduced_motion = await asyncio.to_thread(
+                    self._load_local, catalog, mix,
+                )
+                if mix != self._mix:
+                    catalog = None
+                    continue
+                self._stop_skeleton_pulse()
+                self._apply_loaded_state(local_cat, result, stations, reduced_motion, mix)
+
+                # 2. Sumar radio online al llegar sin releer Biblioteca ni historial.
+                if catalog is None and getattr(self._state, "service", None) is not None:
+                    expanded = await asyncio.to_thread(self._expand_catalog_with_radio, local_cat, mix)
+                    if mix != self._mix:
+                        catalog = None
+                        continue
+                    if expanded is not None:
+                        exp_cat, result, stations, reduced_motion = expanded
+                        self._apply_loaded_state(exp_cat, result, stations, reduced_motion, mix)
+
+                # 3. Resolver fotos de artistas fuera del camino crítico.
+                artist_images = await asyncio.to_thread(self._fetch_missing_artist_images, result)
+                if artist_images and mix == self._mix and self._result is result:
+                    self._artist_images.update(artist_images)
+                    self._render_supplement(result)
+                    safe_update(self._supplement)
                 if mix == self._mix:
                     break
                 catalog = None
@@ -446,56 +561,12 @@ class FlowView(ft.Container):
             self._status.visible = True
             self._feature.visible = self._supplement.visible = self._feedback.visible = False
             safe_update(self)
-        else:
-            previous = self._current() if mix == self._rendered_mix else None
-            if previous is None:
-                self._selected = 0
-            self._rendered_mix = mix
-            self._catalog = catalog
-            self._result, self._stations = result, stations
-            if artist_images:
-                self._artist_images.update(artist_images)
-            self._selected = min(self._selected, max(0, len(result.songs) - 1))
-            if previous:
-                previous_ref = recording_ref(previous.track)
-                self._selected = next((
-                    index for index, item in enumerate(result.songs)
-                    if recording_ref(item.track) == previous_ref
-                ), self._selected)
-            if result.songs:
-                if reduced_motion and self._card_gesture.content is self._switcher:
-                    self._card_gesture.content = ft.Container()
-                elif not reduced_motion:
-                    self._card_gesture.content = self._switcher
-                self._show_song()
-            self._feature.visible = bool(result.songs)
-            self._pager.visible = len(result.songs) > 1
-            self._supplement.visible = True
-            self._status.visible = not result.songs
-            if not result.songs:
-                key = "flow.empty.catalog" if result.profile.affinities else "flow.empty.profile"
-                self._status.content = empty_state(PIcons.MUSIC_NOTES, t("flow.empty.title"), t(key))
-            self._supplement.controls = [self._station_actions()]
-            if result.rotation:
-                self._supplement.controls.append(self._rotation(result.rotation))
-            if result.new_releases:
-                self._supplement.controls.append(self._group_section(result.new_releases, album=True, releases=True))
-            for groups, album in ((result.artists, False), (result.albums, True)):
-                if groups:
-                    self._supplement.controls.append(self._group_section(groups, album=album))
-            self._supplement.controls.append(self._profile(result.profile))
-            self._feedback.visible = bool(self._undo)
-            if self._undo:
-                kind, track, _ = self._undo[-1]
-                message = "flow.feedback.hidden" if kind == "hidden" else "flow.feedback.rejected"
-                self._feedback.content = _actions(
-                    _text(t(message, song=track.name), muted=True),
-                    _ghost_btn(t("flow.undo"), PIcons.ARROWS_COUNTER_CLOCKWISE, lambda _: self._undo_last()),
-                )
-            safe_update(self)
         finally:
             self._stop_skeleton_pulse()
             self._busy = False
+            if self._pending_refresh:
+                self._pending_refresh = False
+                self.refresh()
 
     def _current(self) -> FlowRecommendation | None:
         return self._result.songs[self._selected] if self._result and self._result.songs else None
@@ -791,7 +862,12 @@ class FlowView(ft.Container):
     def _on_profile_changed(self) -> None:
         self._base_catalog = None
         self._expanded.clear()
-        self.refresh()
+        self._undo.clear()
+        self._feedback.visible = False
+        if self._busy:
+            self._pending_refresh = True
+        else:
+            self.refresh()
 
     def _exclude_artist(self, artist: str) -> None:
         if not artist or self._busy:

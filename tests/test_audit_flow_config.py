@@ -550,5 +550,210 @@ class TestBatch3SearchAndMobileManage(unittest.TestCase):
         self.assertIn(expected_empty, after_texts)
 
 
+class TestBatch4FlowAndPerformance(unittest.TestCase):
+    def test_corrupt_flow_feedback_recovers_and_backs_up(self) -> None:
+        from core.flow import FlowFeedback
+        from services.flow import FlowService
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fb_path = Path(tmp) / "flow_feedback.json"
+            fb_path.write_text("{corrupt json", encoding="utf-8")
+            svc = FlowService(fb_path)
+            fb = svc.feedback()
+            self.assertEqual(fb, FlowFeedback())
+            backups = list(Path(tmp).glob("flow_feedback.json.corrupt.*"))
+            self.assertTrue(backups, "Debe respaldar el archivo corrupto antes de continuar")
+
+            # Esquema inválido también se recupera
+            fb_path.write_text(json.dumps({"version": 99, "hidden": "bad"}), encoding="utf-8")
+            fb2 = svc.feedback()
+            self.assertEqual(fb2, FlowFeedback())
+
+    def test_flow_mix_changed_in_config_applies_on_refresh(self) -> None:
+        from core.models import Track
+        from services.flow import FlowService
+        from ui.views.flow_view import FlowView
+
+        async def _scenario() -> tuple[str, float]:
+            with tempfile.TemporaryDirectory() as tmp:
+                flow = FlowService(Path(tmp) / "fb.json")
+                fav = Track("f1", "Fav", "Artista", "Alb", "", "", "Spotify", genre="rock")
+                cand = Track("c1", "Cand", "Artista", "Alb", "", "", "Spotify", genre="rock")
+                tasks: list[asyncio.Task] = []
+                page = mock.Mock()
+                page.width = 1024
+                page.run_task.side_effect = lambda fn, *args: tasks.append(asyncio.create_task(fn(*args)))
+                state = SimpleNamespace(
+                    insights=SimpleNamespace(catalog=lambda **kw: flow.catalog([cand], favorites=[fav]), flow=flow)
+                )
+                current_mix = ["balanced"]
+                with (
+                    mock.patch("ui.views.flow_view.settings_store.get_flow_mix", side_effect=lambda: current_mix[0]),
+                    mock.patch("ui.views.flow_view.settings_store.get_reduce_motion", return_value=False),
+                ):
+                    view = FlowView(
+                        page, state, player_bar=mock.Mock(),
+                        on_artist=mock.Mock(), on_album=mock.Mock(),
+                        on_listening=mock.Mock(), on_statistics=mock.Mock(),
+                    )
+                    self.assertEqual(view._mix, "balanced")
+                    # Usuario cambia la mezcla en Configuración
+                    current_mix[0] = "exploratory"
+                    view.refresh()
+                    await tasks.pop()
+                    return view._mix, float(view._mix_slider.value)
+
+        mix, slider_val = asyncio.run(_scenario())
+        self.assertEqual(mix, "exploratory")
+        self.assertAlmostEqual(slider_val, 1.0)
+
+    def test_flow_undo_clears_even_when_already_reverted(self) -> None:
+        from core.models import Track
+        from services.flow import FlowService
+        from ui.views.flow_view import FlowView
+
+        async def _scenario() -> tuple[bool, int]:
+            with tempfile.TemporaryDirectory() as tmp:
+                flow = FlowService(Path(tmp) / "fb.json")
+                fav = Track("f1", "Fav", "Artista", "Alb", "", "", "Spotify", genre="rock")
+                c1 = Track("c1", "Cand 1", "Artista", "Alb", "", "", "Spotify", genre="rock")
+                c2 = Track("c2", "Cand 2", "Artista 2", "Alb 2", "", "", "Spotify", genre="rock")
+                tasks: list[asyncio.Task] = []
+                page = mock.Mock()
+                page.width = 1024
+                page.run_task.side_effect = lambda fn, *args: tasks.append(asyncio.create_task(fn(*args)))
+                state = SimpleNamespace(
+                    insights=SimpleNamespace(catalog=lambda **kw: flow.catalog([c1, c2], favorites=[fav]), flow=flow)
+                )
+                with (
+                    mock.patch("ui.views.flow_view.settings_store.get_flow_mix", return_value="balanced"),
+                    mock.patch("ui.views.flow_view.settings_store.get_reduce_motion", return_value=False),
+                ):
+                    view = FlowView(
+                        page, state, player_bar=mock.Mock(),
+                        on_artist=mock.Mock(), on_album=mock.Mock(),
+                        on_listening=mock.Mock(), on_statistics=mock.Mock(),
+                    )
+                    view.refresh()
+                    await tasks.pop()
+                    view._correct("hidden", c1)
+                    await tasks.pop()
+                    self.assertTrue(view._feedback.visible)
+                    # Feedback se limpia externamente (ej. en diálogo de perfil)
+                    flow.clear_track_feedback()
+                    # Pulsar Deshacer debe limpiar la pila y ocultar la barra aunque set_feedback devuelva False
+                    view._undo_last()
+                    await tasks.pop()
+                    return bool(view._feedback.visible), len(view._undo)
+
+        visible, undo_len = asyncio.run(_scenario())
+        self.assertFalse(visible)
+        self.assertEqual(undo_len, 0)
+
+    def test_covers_online_off_blocks_artist_photo_network_lookups(self) -> None:
+        from services import cover_cache, covers, settings_store
+
+        with tempfile.TemporaryDirectory() as tmp:
+            orig_dir, orig_idx, orig_memo = cover_cache.CACHE_DIR, cover_cache.INDEX_JSON, cover_cache._INDEX_MEMO
+            cover_cache.CACHE_DIR = Path(tmp)
+            cover_cache.INDEX_JSON = Path(tmp) / "index.json"
+            cover_cache._INDEX_MEMO = None
+            covers._ARTIST_NEGATIVE_CACHE.clear()
+            try:
+                resolver = covers.CoverResolver()
+                with (
+                    mock.patch.object(settings_store, "get_covers_online", return_value=False),
+                    mock.patch.object(resolver, "_from_deezer_artist") as mock_dz,
+                    mock.patch.object(resolver, "_from_ytmusic_artist") as mock_yt,
+                ):
+                    self.assertIsNone(resolver.resolve_artist_photo("Daft Punk"))
+                    mock_dz.assert_not_called()
+                    mock_yt.assert_not_called()
+            finally:
+                cover_cache.CACHE_DIR, cover_cache.INDEX_JSON, cover_cache._INDEX_MEMO = orig_dir, orig_idx, orig_memo
+                covers._ARTIST_NEGATIVE_CACHE.clear()
+
+    def test_radio_disk_cache_and_seed_budget(self) -> None:
+        from core.models import Track
+        from services import radio
+
+        seed = Track("s1", "One More Time", "Daft Punk", "Discovery", "5:20", "", "Spotify", duration_ms=320000)
+        cand = Track("r1", "D.A.N.C.E.", "Justice", "Cross", "4:02", "", "YouTube Music", duration_ms=242000)
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_path = Path(tmp) / "radio_cache.json"
+            with (
+                mock.patch.object(radio, "RADIO_CACHE_JSON", cache_path),
+                mock.patch.object(radio, "_youtube", return_value=[cand]) as mock_yt,
+                mock.patch.object(radio, "_deezer", return_value=[]) as mock_dz,
+                mock.patch.object(radio, "match_radio_tracks", lambda _t: None),
+            ):
+                first = radio.get_radio_candidates(seed)
+                self.assertEqual(len(first), 1)
+                self.assertEqual(mock_yt.call_count, 1)
+                mock_dz.assert_not_called()
+                # Segunda llamada sale del caché en disco sin consultar red
+                second = radio.get_radio_candidates(seed)
+                self.assertEqual(len(second), 1)
+                self.assertEqual(second[0].name, "D.A.N.C.E.")
+                self.assertEqual(mock_yt.call_count, 1)
+
+            # Límite total por semilla: si el presupuesto vence, _TimedSession aborta antes de pedir red
+            sess = radio._TimedSession(deadline=0.0)
+            with self.assertRaises(TimeoutError):
+                sess.request("GET", "https://api.deezer.com/search/track")
+
+    def test_flow_load_does_not_reread_catalog_and_queues_profile_change_while_busy(self) -> None:
+        from core.models import Track
+        from services.flow import FlowService
+        from ui.views.flow_view import FlowView
+
+        async def _scenario() -> tuple[int, int]:
+            with tempfile.TemporaryDirectory() as tmp:
+                flow = FlowService(Path(tmp) / "fb.json")
+                fav = Track("f1", "Fav", "Artista", "Alb", "", "", "Spotify", genre="rock")
+                local_c = Track("c1", "Local", "Artista", "Alb", "", "", "Spotify", genre="rock")
+                radio_c = Track("r1", "Radio", "Nuevo Artista", "Alb R", "", "", "YouTube Music", genre="rock")
+                catalog_calls = [0]
+
+                def _catalog(**kw):
+                    catalog_calls[0] += 1
+                    return flow.catalog([local_c, *kw.pop("extra_candidates", ())], favorites=[fav], **kw)
+
+                tasks: list[asyncio.Task] = []
+                page = mock.Mock()
+                page.width = 1024
+                page.run_task.side_effect = lambda fn, *args: tasks.append(asyncio.create_task(fn(*args)))
+                state = SimpleNamespace(
+                    service=mock.Mock(),
+                    insights=SimpleNamespace(catalog=_catalog, flow=flow),
+                )
+                with (
+                    mock.patch("ui.views.flow_view.settings_store.get_flow_mix", return_value="balanced"),
+                    mock.patch("ui.views.flow_view.settings_store.get_reduce_motion", return_value=False),
+                    mock.patch("ui.views.flow_view.settings_store.get_covers_online", return_value=False),
+                    mock.patch.object(FlowService, "online_candidates", return_value=[radio_c]),
+                ):
+                    view = FlowView(
+                        page, state, player_bar=mock.Mock(),
+                        on_artist=mock.Mock(), on_album=mock.Mock(),
+                        on_listening=mock.Mock(), on_statistics=mock.Mock(),
+                    )
+                    view.refresh()
+                    # Cambio de perfil mientras está cargando (_busy=True) no se descarta
+                    self.assertTrue(view._busy)
+                    view._on_profile_changed()
+                    await tasks.pop(0)
+                    # Debe haber encolado un segundo reload automáticamente
+                    queued = len(tasks)
+                    while tasks:
+                        await tasks.pop(0)
+                    return catalog_calls[0], queued
+
+        catalog_calls, queued = asyncio.run(_scenario())
+        self.assertGreaterEqual(queued, 1, "Un cambio de perfil durante _busy debe relanzar la carga")
+        # 2 cargas completas (inicial + cambio de perfil), 1 lectura de insights.catalog() por carga (no 2x)
+        self.assertEqual(catalog_calls, 2)
+
+
 if __name__ == "__main__":
     unittest.main()

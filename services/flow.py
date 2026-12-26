@@ -6,10 +6,12 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import replace
 from datetime import datetime
 import json
+import logging
 import os
 from pathlib import Path
 import tempfile
 from threading import RLock
+import time
 
 from core.flow import DEFAULT_FLOW_MIX, FlowCatalog, FlowFeedback, FlowRecommendation, FlowResult
 from core.models import Track
@@ -18,6 +20,7 @@ from engine.flow import AcousticFeatures, artist_key
 from services.authentication import FLOW_FEEDBACK_JSON
 
 _FEEDBACK_LOCK = RLock()
+_LOGGER = logging.getLogger(__name__)
 
 
 class FlowService:
@@ -25,6 +28,19 @@ class FlowService:
         self.feedback_path = Path(feedback_path)
         self._pilot = None
         self._roots = ()
+        self._last_catalog_id: int | None = None
+        self._last_catalog_inputs: dict | None = None
+
+    def _backup_corrupt_feedback(self, reason: str) -> None:
+        path = self.feedback_path
+        try:
+            backup = path.with_name(f"{path.name}.corrupt.{int(time.time())}")
+            if backup.exists():
+                backup = path.with_name(f"{path.name}.corrupt.{time.time_ns()}")
+            os.replace(path, backup)
+            _LOGGER.warning("flow_feedback.json corrupto (%s); respaldo en %s", reason, backup)
+        except OSError as exc:
+            _LOGGER.warning("flow_feedback.json corrupto (%s) y no se pudo respaldar: %s", reason, exc)
 
     def feedback(self) -> FlowFeedback:
         with _FEEDBACK_LOCK:
@@ -32,14 +48,22 @@ class FlowService:
                 data = json.loads(self.feedback_path.read_text(encoding="utf-8"))
             except FileNotFoundError:
                 return FlowFeedback()
+            except ValueError as exc:
+                self._backup_corrupt_feedback(str(exc))
+                return FlowFeedback()
+            except OSError as exc:
+                _LOGGER.warning("No se pudo leer flow_feedback.json: %s", exc)
+                return FlowFeedback()
             if not isinstance(data, dict) or data.get("version") != 1:
-                raise ValueError("Versión de preferencias de Flow desconocida")
+                self._backup_corrupt_feedback("versión desconocida")
+                return FlowFeedback()
             if any(
                 not isinstance(data.get(field, []), list)
                 or not all(isinstance(item, str) for item in data.get(field, []))
                 for field in ("hidden", "rejected", "artist_seeds", "excluded_artists")
             ):
-                raise ValueError("Preferencias de Flow dañadas")
+                self._backup_corrupt_feedback("campos inválidos")
+                return FlowFeedback()
             return FlowFeedback(
                 frozenset(data.get("hidden", ())), frozenset(data.get("rejected", ())),
                 frozenset(data.get("artist_seeds", ())),
@@ -144,11 +168,62 @@ class FlowService:
         playlist_weights: Mapping[str, float] | None = None,
     ) -> FlowCatalog:
         """Proyecta un snapshot. El llamante entrega únicamente fuentes autorizadas."""
-        return FlowCatalog(
-            candidates, favorites=favorites, listens=listens, seeds=seeds, now=now,
+        cand_tuple = tuple(candidates)
+        fav_tuple = tuple(favorites)
+        listens_tuple = tuple(listens)
+        seeds_tuple = tuple(seeds)
+        exclude_tuple = tuple(exclude)
+        lib_tuple = tuple(library_tracks)
+        pw_copy = dict(playlist_weights) if playlist_weights is not None else None
+        result = FlowCatalog(
+            cand_tuple, favorites=fav_tuple, listens=listens_tuple, seeds=seeds_tuple, now=now,
             feedback=self.feedback(), acoustics=acoustics, artist_refs=artist_refs,
-            recording_aliases=recording_aliases, related=related, exclude=exclude,
-            library_tracks=library_tracks, playlist_weights=playlist_weights,
+            recording_aliases=recording_aliases, related=related, exclude=exclude_tuple,
+            library_tracks=lib_tuple, playlist_weights=pw_copy,
+        )
+        if not artist_refs and not related:
+            self._last_catalog_id = id(result)
+            self._last_catalog_inputs = {
+                "candidates": cand_tuple,
+                "favorites": fav_tuple,
+                "listens": listens_tuple,
+                "seeds": seeds_tuple,
+                "now": now,
+                "acoustics": acoustics,
+                "recording_aliases": recording_aliases,
+                "exclude": exclude_tuple,
+                "library_tracks": lib_tuple,
+                "playlist_weights": pw_copy,
+            }
+        return result
+
+    def expand_catalog(
+        self,
+        base_catalog: FlowCatalog,
+        *,
+        extra_candidates: Iterable[Track] = (),
+        artist_refs: Mapping[str, str] | None = None,
+        related: Mapping[str, str] | None = None,
+    ) -> FlowCatalog | None:
+        """Amplía ``base_catalog`` con candidatos extra sin releer Biblioteca ni historial."""
+        if self._last_catalog_id != id(base_catalog) or self._last_catalog_inputs is None:
+            return None
+        snap = self._last_catalog_inputs
+        merged = (*snap["candidates"], *tuple(extra_candidates))
+        return FlowCatalog(
+            merged,
+            favorites=snap["favorites"],
+            listens=snap["listens"],
+            seeds=snap["seeds"],
+            now=snap["now"],
+            feedback=self.feedback(),
+            acoustics=snap["acoustics"],
+            artist_refs=artist_refs,
+            recording_aliases=snap["recording_aliases"],
+            related=related,
+            exclude=snap["exclude"],
+            library_tracks=snap["library_tracks"],
+            playlist_weights=snap["playlist_weights"],
         )
 
     def build(
