@@ -37,6 +37,7 @@ from core.audio_extensions import (
     decode_stream_url_field,
     extract_json_path,
     infer_lossless,
+    is_private_url,
     parse_extension_manifest,
     parse_repository_index,
     pick_best_match,
@@ -52,6 +53,7 @@ from services.authentication import CONFIG_DIR, ensure_config_dir
 logger = logging.getLogger(__name__)
 
 MAX_EXTENSION_PACKAGE_BYTES: int = 2 * 1024 * 1024  # 2 MiB (solo manifiestos/datos)
+MAX_JSON_BYTES: int = 4 * 1024 * 1024  # respuesta de búsqueda o de enlace
 COOLDOWN_ERROR_S: float = 30.0
 COOLDOWN_HTML_S: float = 60.0
 COOLDOWN_RATE_LIMIT_S: float = 60.0
@@ -93,6 +95,8 @@ def _atomic_write_json(target: Path, payload: dict[str, Any]) -> None:
     text = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
     try:
         tmp.write_text(text, encoding="utf-8")
+        if target.name == "credentials.json" and os.name == "posix":
+            tmp.chmod(0o600)
         os.replace(tmp, target)
     except Exception:
         try:
@@ -281,18 +285,22 @@ async def fetch_repository_index(
         async with httpx.AsyncClient(
             timeout=timeout_s,
             follow_redirects=True,
+            event_hooks={"request": [_guard_request_async]},
             headers=headers,
             transport=transport,
             verify=shared_httpx_verify(),
         ) as client:
-            resp = await client.get(safe_url)
-            if resp.status_code != 200:
-                return None, f"El repositorio devolvió HTTP {resp.status_code}."
-            if _is_html_response(resp):
-                return None, "La URL devolvió HTML en lugar de un índice JSON."
-            if len(resp.content) > MAX_EXTENSION_PACKAGE_BYTES:
-                return None, "El índice supera el tamaño máximo permitido."
-            raw = resp.json()
+            async with client.stream("GET", safe_url) as resp:
+                if resp.status_code != 200:
+                    return None, f"El repositorio devolvió HTTP {resp.status_code}."
+                if _is_html_headers(resp.headers):
+                    return None, "La URL devolvió HTML en lugar de un índice JSON."
+                body = bytearray()
+                async for chunk in resp.aiter_bytes():
+                    body.extend(chunk)
+                    if len(body) > MAX_EXTENSION_PACKAGE_BYTES:
+                        return None, "El índice supera el tamaño máximo permitido."
+            raw = json.loads(bytes(body))
     except Exception as exc:
         return None, f"No se pudo leer el repositorio: {exc}"
     try:
@@ -477,8 +485,9 @@ async def install_extension_from_url(
     last_seg = parsed.path.rstrip("/").rsplit("/", 1)[-1] if parsed.path.strip("/") else ""
     candidates = [safe_url]
     if not Path(last_seg).suffix:
+        # Primero el manifiesto: la portada de un addon puede responder cualquier cosa.
         base_no_q = safe_url.split("?", 1)[0].rstrip("/")
-        candidates.append(f"{base_no_q}/manifest.json")
+        candidates.insert(0, f"{base_no_q}/manifest.json")
 
     headers = {"User-Agent": f"Melomaniac/{APP_VERSION} ({REPO_URL})", "Accept": "application/json, */*"}
     last_err = "No se pudo descargar la extensión."
@@ -488,6 +497,7 @@ async def install_extension_from_url(
         async with httpx.AsyncClient(
             timeout=timeout_s,
             follow_redirects=True,
+            event_hooks={"request": [_guard_request_async]},
             headers=headers,
             transport=transport,
             verify=shared_httpx_verify(),
@@ -598,6 +608,42 @@ def _safe_int(value: Any) -> int | None:
     return num if num > 0 else None
 
 
+def _guard_request(request: httpx.Request) -> None:
+    """Se ejecuta en cada petición, también tras una redirección.
+
+    Impide que un servidor remoto lleve a la app a HTTP sin cifrar.
+    """
+    validate_endpoint_url(str(request.url.copy_with(username=None, password=None)))
+
+
+async def _guard_request_async(request: httpx.Request) -> None:
+    _guard_request(request)
+
+
+def _new_client(timeout_s: float) -> httpx.Client:
+    return httpx.Client(
+        timeout=timeout_s,
+        follow_redirects=True,
+        verify=shared_httpx_verify(),
+        event_hooks={"request": [_guard_request]},
+    )
+
+
+def _request_limited(client: httpx.Client, method: str, url: str, **kwargs: Any) -> httpx.Response:
+    """Petición cuyo cuerpo no puede llenar la memoria."""
+    with client.stream(method, url, **kwargs) as resp:
+        body = bytearray()
+        for chunk in resp.iter_bytes():
+            body.extend(chunk)
+            if len(body) > MAX_JSON_BYTES:
+                raise ValueError("La respuesta de la extensión es demasiado grande.")
+    headers = [
+        (k, v) for k, v in resp.headers.multi_items()
+        if k.lower() not in ("content-encoding", "content-length", "transfer-encoding")
+    ]
+    return httpx.Response(resp.status_code, headers=headers, content=bytes(body), request=resp.request)
+
+
 class ExtensionStreamResolver:
     """Ejecuta extensiones declarativas con pool de endpoints y failover anti-HTML."""
 
@@ -664,8 +710,8 @@ class ExtensionStreamResolver:
             if cached is None:
                 fetched: list[str] = []
                 try:
-                    resp = client.get(
-                        manifest.endpoints_url,
+                    resp = _request_limited(
+                        client, "GET", manifest.endpoints_url,
                         headers=manifest.headers,
                         timeout=min(timeout_s, 5.0),
                     )
@@ -719,12 +765,14 @@ class ExtensionStreamResolver:
                     k: (render_template(v, variables) if isinstance(v, str) else v)
                     for k, v in step.body.items()
                 }
-                resp = client.post(url, params=params, json=body, headers=headers, timeout=eff_timeout)
+                resp = _request_limited(
+                    client, "POST", url, params=params, json=body, headers=headers, timeout=eff_timeout
+                )
             else:
                 if params:
                     sep = "&" if "?" in url else "?"
                     url = f"{url}{sep}{urlencode(params)}"
-                resp = client.get(url, headers=headers, timeout=eff_timeout)
+                resp = _request_limited(client, "GET", url, headers=headers, timeout=eff_timeout)
         except Exception:
             return None, COOLDOWN_ERROR_S
 
@@ -825,6 +873,8 @@ class ExtensionStreamResolver:
         }
 
         matched_id = ""
+        matched_step: HttpStepSpec | None = None
+        matched_row: Any = None
         tolerance_s = manifest.duration_tolerance_s
         if manifest.match_isrc is not None and isrc:
             data, pen = self._run_json_step(
@@ -839,6 +889,7 @@ class ExtensionStreamResolver:
                 hit = pick_best_match(items, track, manifest.match_isrc, tolerance_s=manifest.duration_tolerance_s)
                 if hit:
                     matched_id = hit["id"]
+                    matched_step, matched_row = manifest.match_isrc, hit["_raw"]
                     if hit["isrc"] == isrc:
                         tolerance_s = 15.0
 
@@ -855,6 +906,7 @@ class ExtensionStreamResolver:
                 hit = pick_best_match(items, track, manifest.match_query, tolerance_s=manifest.duration_tolerance_s)
                 if hit:
                     matched_id = hit["id"]
+                    matched_step, matched_row = manifest.match_query, hit["_raw"]
                     if isrc and hit["isrc"] == isrc:
                         tolerance_s = 15.0
 
@@ -862,20 +914,27 @@ class ExtensionStreamResolver:
             return None
 
         variables["id"] = matched_id
-        res_data, pen = self._run_json_step(
-            client, endpoint, manifest.resolve, manifest.headers, variables, timeout_s=timeout_s
-        )
-        if pen > 0:
-            self._penalize(endpoint, pen)
-            return None
+        step = manifest.resolve
+        if matched_step is not None and matched_step.url_path and extract_json_path(matched_row, matched_step.url_path):
+            # El propio resultado trae el enlace: no hace falta pedirlo.
+            step, res_data = matched_step, matched_row
+        else:
+            res_data, pen = self._run_json_step(
+                client, endpoint, step, manifest.headers, variables, timeout_s=timeout_s
+            )
+            if pen > 0:
+                self._penalize(endpoint, pen)
+                return None
         if res_data is None:
             return None
+        if isinstance(res_data, dict) and res_data.get("encrypted") in (True, 1, "true", "1"):
+            return None  # audio con DRM: no se puede reproducir
 
-        raw_url_val = extract_json_path(res_data, manifest.resolve.url_path)
+        raw_url_val = extract_json_path(res_data, step.url_path)
         raw_url = decode_stream_url_field(
             raw_url_val,
-            url_encoding=manifest.resolve.url_encoding,
-            inner_url_path=manifest.resolve.inner_url_path,
+            url_encoding=step.url_encoding,
+            inner_url_path=step.inner_url_path,
         )
         if not raw_url:
             return None
@@ -886,10 +945,14 @@ class ExtensionStreamResolver:
         except ValueError:
             self._penalize(endpoint, COOLDOWN_ERROR_S)
             return None
+        if is_private_url(stream_url) and not is_private_url(endpoint):
+            # Un servidor de internet no tiene por qué mandar a la app a tu red local.
+            self._penalize(endpoint, COOLDOWN_ERROR_S)
+            return None
 
         stream_headers = dict(manifest.headers)
-        if manifest.resolve.headers_path:
-            extra_hdrs = extract_json_path(res_data, manifest.resolve.headers_path)
+        if step.headers_path:
+            extra_hdrs = extract_json_path(res_data, step.headers_path)
             if isinstance(extra_hdrs, dict):
                 for k, v in extra_hdrs.items():
                     key = str(k or "").strip()
@@ -913,39 +976,39 @@ class ExtensionStreamResolver:
                 return None
 
         container = (
-            str(extract_json_path(res_data, manifest.resolve.container_path) or "").strip().lower().lstrip(".")
-            if manifest.resolve.container_path
+            str(extract_json_path(res_data, step.container_path) or "").strip().lower().lstrip(".")
+            if step.container_path
             else ""
-        ) or manifest.resolve.default_container or "flac"
+        ) or step.default_container or "flac"
         codec = (
-            str(extract_json_path(res_data, manifest.resolve.codec_path) or "").strip().lower()
-            if manifest.resolve.codec_path
+            str(extract_json_path(res_data, step.codec_path) or "").strip().lower()
+            if step.codec_path
             else ""
-        ) or manifest.resolve.default_codec or container
+        ) or step.default_codec or container
         abr = (
-            _safe_int(extract_json_path(res_data, manifest.resolve.bitrate_path))
-            if manifest.resolve.bitrate_path
+            _safe_int(extract_json_path(res_data, step.bitrate_path))
+            if step.bitrate_path
             else None
         )
         if abr is not None and abr > 5000:
             abr = int(round(abr / 1000))
         asr = (
-            _safe_int(extract_json_path(res_data, manifest.resolve.sample_rate_path))
-            if manifest.resolve.sample_rate_path
+            _safe_int(extract_json_path(res_data, step.sample_rate_path))
+            if step.sample_rate_path
             else None
         )
         bit_depth = (
-            _safe_int(extract_json_path(res_data, manifest.resolve.bit_depth_path))
-            if manifest.resolve.bit_depth_path
+            _safe_int(extract_json_path(res_data, step.bit_depth_path))
+            if step.bit_depth_path
             else None
         )
         explicit_lossless = (
-            extract_json_path(res_data, manifest.resolve.lossless_path)
-            if manifest.resolve.lossless_path
+            extract_json_path(res_data, step.lossless_path)
+            if step.lossless_path
             else None
         )
         is_lossless = infer_lossless(
-            container, explicit_lossless, manifest.resolve.default_lossless, codec
+            container, explicit_lossless, step.default_lossless, codec
         )
 
         return ResolvedExtensionStream(
@@ -1021,7 +1084,10 @@ class ExtensionStreamResolver:
         }
         url = f"{endpoint.rstrip('/')}/rest/search3.view?{urlencode(params)}"
         try:
-            resp = client.get(url, headers={"Accept": "application/json", **manifest.headers}, timeout=timeout_s)
+            resp = _request_limited(
+                client, "GET", url,
+                headers={"Accept": "application/json", **manifest.headers}, timeout=timeout_s,
+            )
         except Exception:
             self._penalize(endpoint, COOLDOWN_ERROR_S)
             return None
@@ -1107,11 +1173,7 @@ class ExtensionStreamResolver:
             return None
 
         owns_client = client is None
-        http = client or httpx.Client(
-            timeout=timeout_s,
-            follow_redirects=True,
-            verify=shared_httpx_verify(),
-        )
+        http = client or _new_client(timeout_s)
         try:
             for manifest in manifests:
                 if capability == "stream" and self._stream_failed(manifest.id, track):
@@ -1157,11 +1219,7 @@ class ExtensionStreamResolver:
     ) -> list[dict[str, Any]]:
         """Prueba cada endpoint de una extensión (diagnóstico en Config)."""
         owns_client = client is None
-        http = client or httpx.Client(
-            timeout=timeout_s,
-            follow_redirects=True,
-            verify=shared_httpx_verify(),
-        )
+        http = client or _new_client(timeout_s)
         results: list[dict[str, Any]] = []
         try:
             if manifest.protocol == "opensubsonic":
@@ -1170,7 +1228,7 @@ class ExtensionStreamResolver:
                     t0 = time.monotonic()
                     try:
                         ping_url = f"{endpoint.rstrip('/')}/rest/ping.view?{urlencode(self._opensubsonic_auth_params(creds))}"
-                        resp = http.get(ping_url, headers=manifest.headers, timeout=timeout_s)
+                        resp = _request_limited(http, "GET", ping_url, headers=manifest.headers, timeout=timeout_s)
                         ms = int((time.monotonic() - t0) * 1000)
                         html = _is_html_response(resp)
                         sub_ok = False

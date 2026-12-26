@@ -16,6 +16,8 @@ Melomaniac admite extensiones **declarativas** opcionales para conectar fuentes 
 - **Cabeceras (`headers`, `headers_path`):** se envían al verificar, descargar y reproducir con el motor libmpv (escritorio), solo para la URL que las pidió; no se guardan en la sesión. Android y `flet-audio` no pueden enviarlas al reproducir: ahí el resultado se usa solo si la URL responde sin ellas y, si no, se pasa a YouTube.
 - **Verificación de la URL:** si `HEAD` falla (salvo `429` o página HTML), se prueba un `GET` con `Range: bytes=0-63`.
 - **Descargas:** antes de guardar se comprueba que el archivo sea del contenedor anunciado y que dure lo que la pista, con un margen del mayor entre 5 s, 5 % y la tolerancia del matching (`duration_tolerance_s`; 15 s con ISRC exacto). Si no, se descarta y se usa YouTube.
+- **Límites de seguridad:** cada respuesta JSON admite hasta 4 MiB; las redirecciones a `http://` público se cortan; un servidor de internet no puede entregar enlaces a `localhost` ni a la red local; el audio con `encrypted: true` se descarta.
+- **Addons:** se aceptan enlaces en el propio resultado (`streamURL`), los ajustes que declare (`settings`), sus nombres de calidad y `allowDownloads: 0`.
 - **Fallo al reproducir:** si el stream de una extensión no arranca, se reproduce desde YouTube y esa extensión no se vuelve a ofrecer para esa pista durante 10 minutos.
 
 ## Variables de plantilla disponibles

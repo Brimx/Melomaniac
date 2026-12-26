@@ -58,6 +58,11 @@ def _is_private_or_local_host(hostname: str) -> bool:
     return bool(ip.is_loopback or ip.is_private or ip.is_link_local)
 
 
+def is_private_url(url: str) -> bool:
+    """La dirección apunta a este equipo o a la red local."""
+    return _is_private_or_local_host(urlparse(str(url or "")).hostname or "")
+
+
 def validate_endpoint_url(url: str, *, allow_private_http: bool = True) -> str:
     """Valida que una URL sea HTTPS o HTTP únicamente en loopback/LAN privada."""
     raw = str(url or "").strip()
@@ -108,8 +113,17 @@ def _clean_str_map(raw: Any, field_name: str) -> dict[str, str]:
 
 
 def extract_json_path(data: Any, path: str) -> Any:
-    """Extrae un valor anidado de dict/list usando rutas tipo ``data.items[0].url``."""
+    """Extrae un valor anidado de dict/list usando rutas tipo ``data.items[0].url``.
+
+    ``a|b`` prueba cada ruta y devuelve la primera con valor.
+    """
     expr = str(path or "").strip()
+    if "|" in expr:
+        for option in expr.split("|"):
+            value = extract_json_path(data, option)
+            if value not in (None, ""):
+                return value
+        return None
     if not expr or expr == "$":
         return data
     cur = data
@@ -866,6 +880,37 @@ def _slugify_extension_id(raw_id: str) -> str:
     return slug[:48]
 
 
+def _addon_settings(raw: Any) -> tuple[dict[str, str], dict[str, str]]:
+    """Ajustes que declara un addon: valores por defecto y nombres de sus calidades.
+
+    El protocolo espera que se manden siempre. Si enumera calidades, la primera es la
+    mejor y mandarle otra palabra lo haría caer en su valor de reserva.
+    """
+    query: dict[str, str] = {}
+    quality_map = {"high": "HIGH", "lossless": "LOSSLESS", "hires": "HI_RES"}
+    for setting in raw if isinstance(raw, list) else []:
+        if not isinstance(setting, dict):
+            continue
+        key = str(setting.get("key") or "").strip()
+        if not key or key == "q":
+            continue
+        if key == "quality":
+            options = [
+                str(o.get("value")).strip() for o in setting.get("options") or []
+                if isinstance(o, dict) and o.get("value") not in (None, "")
+            ]
+            if options:
+                high = next((o for o in options if "high" in o.lower() or "320" in o), options[-1])
+                quality_map = {"high": high, "lossless": options[0], "hires": options[0]}
+            continue
+        default = setting.get("default")
+        if isinstance(default, bool):
+            default = str(default).lower()
+        if isinstance(default, (str, int, float)) and str(default):
+            query[key] = str(default)
+    return query, quality_map
+
+
 def adapt_external_addon_manifest(
     raw: dict[str, Any],
     *,
@@ -883,7 +928,8 @@ def adapt_external_addon_manifest(
     if not isinstance(resources, list):
         return None
     res_set = {str(r).strip().lower() for r in resources if r}
-    if not ({"search", "stream"} <= res_set):
+    # Sin ``stream`` aún puede servir: cada resultado trae su propio ``streamURL``.
+    if "search" not in res_set:
         return None
     if bool(raw.get("bitchordAuth")):
         raise ValueError(
@@ -899,6 +945,8 @@ def adapt_external_addon_manifest(
     name = str(raw.get("name") or ext_id).strip()[:80]
     version = str(raw.get("version") or "1.0.0").strip()[:32]
     description = str(raw.get("description") or "").strip()[:240]
+    settings_query, quality_map = _addon_settings(raw.get("settings"))
+    no_downloads = str(raw.get("allowDownloads", "1")).strip().lower() in ("0", "false")
     return {
         "schema_version": EXTENSION_SCHEMA_VERSION,
         "protocol": "http_json",
@@ -906,17 +954,16 @@ def adapt_external_addon_manifest(
         "name": name,
         "version": version,
         "description": description,
-        "capabilities": ["stream", "download"],
+        "capabilities": ["stream"] if no_downloads else ["stream", "download"],
         "qualities": ["high", "lossless", "hires"],
         "endpoints": [safe_base],
-        "quality_map": {
-            "high": "HIGH",
-            "lossless": "LOSSLESS",
-            "hires": "HI_RES",
-        },
+        "quality_map": quality_map,
         "match_query": {
             "path": "/search",
-            "query": {"q": "{query}"},
+            "query": {**settings_query, "q": "{query}"},
+            "url_path": "streamURL",
+            "container_path": "format",
+            "lossless_path": "audioQuality",
             "items_path": "tracks",
             "id_path": "id",
             "title_path": "title",
@@ -928,14 +975,14 @@ def adapt_external_addon_manifest(
         },
         "resolve": {
             "path": "/stream/{id}",
-            "query": {"quality": "{quality}"},
+            "query": {**settings_query, "quality": "{quality}"},
             "url_path": "url",
-            "container_path": "container",
-            "codec_path": "codec",
+            "container_path": "container|containerFormat|format|fileCodec|codec",
+            "codec_path": "codec|fileCodec|format",
             "bitrate_path": "bitrate",
             "sample_rate_path": "sampleRate",
             "bit_depth_path": "bitDepth",
-            "lossless_path": "quality",
+            "lossless_path": "quality|streamQuality|audioQuality",
             "default_container": "flac",
             "default_lossless": False,
         },
@@ -990,6 +1037,7 @@ __all__ = [
     "decode_stream_url_field",
     "extract_json_path",
     "infer_lossless",
+    "is_private_url",
     "parse_extension_manifest",
     "parse_repository_index",
     "pick_best_match",

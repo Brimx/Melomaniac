@@ -608,8 +608,13 @@ def _attempt_direct_http_download(
                 total_bytes = 0
             downloaded = 0
             first_chunk = True
+            # 1,5 MB/s cubre 24 bit/192 kHz: más que eso no es esta canción.
+            seconds = int(getattr(track, "duration_ms", 0) or 0) / 1000
+            max_bytes = max(300 * 1024 * 1024, int(seconds * 1_500_000))
             with part_path.open("wb") as fh:
                 for chunk in resp.iter_bytes(chunk_size=65536):
+                    if downloaded > max_bytes:
+                        raise ValueError("el archivo es demasiado grande para esta pista")
                     if pause_event is not None and pause_event.is_set():
                         return DownloadResult(ok=False, error="Descarga pausada", code=DOWNLOAD_PAUSED)
                     if not chunk:
