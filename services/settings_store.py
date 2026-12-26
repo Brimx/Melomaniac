@@ -148,15 +148,41 @@ def _coerce_bool(raw: Any, default: bool) -> bool:
     return bool(raw)
 
 
+_LAST_READ_ERROR: Path | None = None
+
+
+def _backup_corrupt_settings(path: Path, reason: str) -> bool:
+    """Respalda un ``settings.json`` corrupto antes de escribir encima."""
+    try:
+        backup = path.with_name(f"{path.name}.corrupt.{int(time.time())}")
+        if backup.exists():
+            backup = path.with_name(f"{path.name}.corrupt.{time.time_ns()}")
+        os.replace(path, backup)
+        logger.warning(
+            "settings.json corrupto (%s); respaldo guardado en %s", reason, backup
+        )
+        return True
+    except OSError as exc:
+        logger.warning(
+            "settings.json corrupto (%s) y no se pudo respaldar: %s", reason, exc
+        )
+        return False
+
+
 def load_settings() -> dict[str, Any]:
     """Devuelve los ajustes guardados; un archivo ausente o corrupto da ``{}``."""
-    global _CACHE
+    global _CACHE, _LAST_READ_ERROR
     with _LOCK:
-        path = SETTINGS_JSON
+        path = Path(SETTINGS_JSON)
         try:
             st = path.stat()
+        except FileNotFoundError:
+            _CACHE = None
+            _LAST_READ_ERROR = None
+            return {}
         except OSError:
             _CACHE = None
+            _LAST_READ_ERROR = path
             return {}
         if (
             _CACHE is not None
@@ -164,29 +190,63 @@ def load_settings() -> dict[str, Any]:
             and _CACHE[1] == st.st_mtime_ns
             and _CACHE[2] == st.st_size
         ):
+            _LAST_READ_ERROR = None
             return dict(_CACHE[3])
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except ValueError:
             _CACHE = None
+            _LAST_READ_ERROR = None
+            return {}
+        except OSError:
+            _CACHE = None
+            _LAST_READ_ERROR = path
             return {}
         if not isinstance(data, dict):
             _CACHE = None
+            _LAST_READ_ERROR = None
             return {}
+        _LAST_READ_ERROR = None
         _CACHE = (path, st.st_mtime_ns, st.st_size, dict(data))
         return dict(data)
 
 
 def save_settings(data: dict[str, Any], *, notify: bool = True) -> None:
-    """Persiste los ajustes de forma atómica."""
-    global _CACHE
+    """Persiste los ajustes de forma atómica con ``fsync``, sin pisar lecturas fallidas."""
+    global _CACHE, _LAST_READ_ERROR
     with _LOCK:
         ensure_config_dir()
-        path = SETTINGS_JSON
+        path = Path(SETTINGS_JSON)
+        if _LAST_READ_ERROR is not None and _LAST_READ_ERROR == path and path.exists():
+            raise OSError("settings.json no se pudo leer; se evita sobrescribirlo")
+        if path.exists() and (_CACHE is None or _CACHE[0] != path):
+            try:
+                existing = json.loads(path.read_text(encoding="utf-8"))
+            except ValueError as exc:
+                if not _backup_corrupt_settings(path, str(exc)):
+                    _LAST_READ_ERROR = path
+                    raise OSError("settings.json corrupto y no se pudo respaldar") from exc
+            except OSError:
+                _LAST_READ_ERROR = path
+                raise
+            else:
+                if not isinstance(existing, dict):
+                    if not _backup_corrupt_settings(path, f"raíz {type(existing).__name__}"):
+                        _LAST_READ_ERROR = path
+                        raise OSError("settings.json corrupto y no se pudo respaldar")
         tmp = path.with_suffix(".json.tmp")
         payload = dict(data)
-        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-        os.replace(tmp, path)
+        serialized = json.dumps(payload, ensure_ascii=False, indent=2)
+        try:
+            with open(tmp, "w", encoding="utf-8") as fh:
+                fh.write(serialized)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp, path)
+        except OSError:
+            tmp.unlink(missing_ok=True)
+            raise
+        _LAST_READ_ERROR = None
         try:
             st = path.stat()
             _CACHE = (path, st.st_mtime_ns, st.st_size, payload)

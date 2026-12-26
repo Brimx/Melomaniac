@@ -528,6 +528,7 @@
   "dialogs.add_to_playlist.enter_local_name": "Escribe un nombre para la playlist local",
   "dialogs.add_to_playlist.local_added.one": "{n} añadida a «{playlist}»",
   "dialogs.add_to_playlist.local_added.other": "{n} añadidas a «{playlist}»",
+  "dialogs.add_to_playlist.local_already_exists": "Ya existe una playlist local llamada «{name}». Elige otro nombre o añádelas a la existente.",
   "dialogs.add_to_playlist.local_created": "Playlist «{name}» creada en Local ({count})",
   "dialogs.add_to_playlist.local_not_found": "La playlist local ya no está disponible. Elige otra o crea una nueva.",
   "dialogs.add_to_playlist.local_playlist_label": "Playlist local",
