@@ -457,16 +457,24 @@ class DownloadsView(ft.Container):
                     banner_txt.value = t("config.about.deps_install_ffmpeg_progress", pct=pct)
                     safe_update(self._ffmpeg_banner)
 
-            res = await install_ffmpeg(on_progress=_prog)
-            self._installing_ffmpeg = False
-            self._install_ffmpeg_btn.disabled = False
-            if res.ok:
+            res = None
+            err_msg = ""
+            try:
+                res = await install_ffmpeg(on_progress=_prog)
+            except Exception as exc:  # noqa: BLE001 - nunca dejar el botón bloqueado
+                err_msg = str(exc)
+            finally:
+                self._installing_ffmpeg = False
+                self._install_ffmpeg_btn.disabled = False
+
+            if res is not None and res.ok:
                 notify(self._page_ref, t("config.about.deps_install_ffmpeg_done"), kind="success")
                 self._refresh()
             else:
                 banner_txt.value = t("downloads.ffmpeg.banner")
                 safe_update(self._ffmpeg_banner)
-                notify(self._page_ref, res.error or t("downloads.ffmpeg.banner"), kind="error")
+                msg = (res.error if res is not None else err_msg) or t("downloads.ffmpeg.banner")
+                notify(self._page_ref, msg, kind="error")
 
         self._page_ref.run_task(_run)
 
