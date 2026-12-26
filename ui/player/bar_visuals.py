@@ -548,6 +548,7 @@ def _refresh_bar_ambient(bar, img_url: str, *, has_track: bool, playing: bool) -
         bar._apply_bar_ambient(None, has_track=True, playing=playing, update_now=False)
         return
     if img_url in bar._ambient_cache:
+        bar._ambient_gen += 1
         bar._ambient_loaded_url = img_url
         bar._apply_bar_ambient(
             bar._ambient_cache[img_url],
