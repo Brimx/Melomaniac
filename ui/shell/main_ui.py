@@ -967,12 +967,19 @@ class PlaylistManagerUI:
             self._search_task.cancel()
         if getattr(self, "_catalog_search_task", None) and not self._catalog_search_task.done():
             self._catalog_search_task.cancel()
+        if getattr(self, "_countdown_task", None) and not self._countdown_task.done():
+            self._countdown_task.cancel()
+            self._countdown_task = None
 
     # ── Circuit breaker reactions ──────────────────────────────────────
 
     def _on_circuit_change(self, platform: str, is_open: bool, remaining: int) -> None:
         if self._dispatch_to_ui_loop(lambda: self._on_circuit_change(platform, is_open, remaining)):
             return
+        prev = getattr(self, "_countdown_task", None)
+        if prev is not None and not prev.done():
+            prev.cancel()
+        self._countdown_task = None
         banner_text = self._rl_banner.content.controls[1]
         self._rl_banner.visible = is_open
         if is_open:
@@ -982,20 +989,21 @@ class PlaylistManagerUI:
             except RuntimeError:
                 loop = None
             if loop is not None:
-                loop.create_task(self._countdown(platform, remaining))
+                self._countdown_task = loop.create_task(self._countdown(platform, remaining))
         else:
             banner_text.value = ""
-        self._rl_banner.update()
+        safe_update(self._rl_banner)
 
     async def _countdown(self, platform: str, seconds: int) -> None:
         banner_text = self._rl_banner.content.controls[1]
-        for rem in range(seconds, 0, -1):
-            banner_text.value = t("manage.circuit.rate_limit", platform=platform, sec=rem)
-            try:
-                banner_text.update()
-            except Exception:  # pylint: disable=broad-exception-caught
-                break
-            await asyncio.sleep(1)
+        try:
+            for rem in range(seconds, 0, -1):
+                banner_text.value = t("manage.circuit.rate_limit", platform=platform, sec=rem)
+                safe_update(banner_text)
+                await asyncio.sleep(1)
+        finally:
+            if getattr(self, "_countdown_task", None) is asyncio.current_task():
+                self._countdown_task = None
 
     # ── Helpers ────────────────────────────────────────────────────────
 

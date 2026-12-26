@@ -245,8 +245,9 @@ def _step_system(view: "OnboardingView") -> list[ft.Control]:
 
     action_slot = ft.Container()
 
-    def _render_action() -> None:
-        st = desktop_integration.get_shortcut_status()
+    def _render_action(st=None) -> None:
+        if st is None:
+            st = desktop_integration.get_shortcut_status()
         if env.is_windows_installer:
             action_slot.content = ft.Row(
                 controls=[
@@ -294,12 +295,29 @@ def _step_system(view: "OnboardingView") -> list[ft.Control]:
             pass
 
     def _on_click_install(e=None) -> None:
-        ok, msg = desktop_integration.install_shortcut()
-        kind = "info" if ok else "error"
-        notify(view._page_ref, msg, kind=kind)
-        _render_action()
+        async def _install_async() -> None:
+            ok, msg = await asyncio.to_thread(desktop_integration.install_shortcut)
+            kind = "info" if ok else "error"
+            notify(view._page_ref, msg, kind=kind)
+            st = await asyncio.to_thread(desktop_integration.get_shortcut_status)
+            _render_action(st)
 
-    _render_action()
+        try:
+            asyncio.get_running_loop().create_task(_install_async())
+        except RuntimeError:
+            ok, msg = desktop_integration.install_shortcut()
+            kind = "info" if ok else "error"
+            notify(view._page_ref, msg, kind=kind)
+            _render_action()
+
+    async def _load_status_async() -> None:
+        st = await asyncio.to_thread(desktop_integration.get_shortcut_status)
+        _render_action(st)
+
+    try:
+        asyncio.get_running_loop().create_task(_load_status_async())
+    except RuntimeError:
+        _render_action()
 
     return [
         *features,

@@ -18,6 +18,102 @@ from core.jobs import JobJournal
 
 _RETRY_SECONDS = 30
 _ENDPOINT = "tray.endpoint"
+_APP_ENDPOINT = "app.endpoint"
+
+
+class SingleInstanceGuard:
+    """Garantiza una única ventana de escritorio y activa la existente al relanzar."""
+
+    def __init__(self, config_dir: Path) -> None:
+        self._config_dir = Path(config_dir)
+        self._journal = JobJournal(self._config_dir / "jobs.sqlite3")
+        self._endpoint = self._config_dir / _APP_ENDPOINT
+        self._ready = Event()
+        self._acquired = False
+        self._address: tuple[int, str] | None = None
+        self._on_activate = None
+        self._thread: Thread | None = None
+
+    def set_on_activate(self, cb) -> None:
+        self._on_activate = cb
+
+    def start(self, *, downloads: bool = False) -> bool:
+        """Toma el bloqueo de instancia única o avisa a la instancia ya abierta.
+
+        Devuelve True si esta instancia es la principal; False si ya había otra
+        abierta (a la que se le pidió mostrarse al frente).
+        """
+        self._config_dir.mkdir(parents=True, exist_ok=True)
+        self._ready.clear()
+        self._acquired = False
+        self._thread = Thread(target=self._run, name="single-instance", daemon=True)
+        self._thread.start()
+        self._ready.wait(timeout=3.0)
+        if self._acquired:
+            return True
+        deadline = time.monotonic() + 2.0
+        action = "downloads" if downloads else "show"
+        while True:
+            try:
+                port, token = json.loads(self._endpoint.read_text(encoding="ascii"))
+                _message(int(port), str(token), action)
+                return False
+            except (OSError, ValueError, TypeError):
+                if time.monotonic() >= deadline:
+                    return False
+                time.sleep(0.05)
+
+    def close(self) -> None:
+        address = self._address
+        if address is not None:
+            try:
+                _message(*address, "stop")
+            except OSError:
+                pass
+        thread = self._thread
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=1.0)
+        self._thread = None
+
+    def _run(self) -> None:
+        try:
+            with self._journal.claim("app-instance") as claimed:
+                if not claimed:
+                    return
+                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as listener:
+                    listener.bind(("127.0.0.1", 0))
+                    port = listener.getsockname()[1]
+                    token = token_hex(16)
+                    temporary = self._endpoint.with_suffix(".tmp")
+                    temporary.write_text(json.dumps([port, token]), encoding="ascii")
+                    temporary.replace(self._endpoint)
+                    self._address = (port, token)
+                    self._acquired = True
+                    self._ready.set()
+                    try:
+                        while True:
+                            raw, _ = listener.recvfrom(256)
+                            parts = raw.decode("ascii", "ignore").split(None, 1)
+                            if len(parts) != 2 or parts[0] != token:
+                                continue
+                            cmd = parts[1].strip()
+                            if cmd == "stop":
+                                break
+                            if cmd in ("show", "downloads"):
+                                cb = self._on_activate
+                                if callable(cb):
+                                    try:
+                                        cb(cmd == "downloads")
+                                    except Exception:
+                                        pass
+                    finally:
+                        self._address = None
+                        try:
+                            self._endpoint.unlink(missing_ok=True)
+                        except OSError:
+                            pass
+        finally:
+            self._ready.set()
 
 
 def next_due(path: Path) -> float | None:

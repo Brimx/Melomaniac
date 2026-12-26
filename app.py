@@ -100,6 +100,188 @@ from ui.theme.tokens import BG_LIST, WINDOW_MIN_H, WINDOW_MIN_W
 
 # Dimensión solicitada por `--mobile` / `--mobile=WxH` en escritorio.
 _MOBILE_PREVIEW_SIZE: tuple[int, int] | None = None
+_SINGLE_INSTANCE = None
+
+
+def _default_arm_force_exit(delay_s: float = 4.0) -> None:
+    """Arma el temporizador de salida forzada al inicio del cierre en escritorio."""
+    import threading as _threading
+
+    def _force_exit() -> None:
+        time.sleep(delay_s)
+        os._exit(0)
+
+    _threading.Thread(target=_force_exit, daemon=True, name="force-exit").start()
+
+
+async def run_hard_cleanup(
+    app_inst,
+    state_inst,
+    auth_inst,
+    service_inst,
+    *,
+    page,
+    shutdown_event: asyncio.Event,
+    shutdown_once: list[bool],
+    on_android: bool,
+    pending_tasks: list | None = None,
+    background_jobs=None,
+    single_instance=None,
+    arm_force_exit=None,
+) -> None:
+    """Protocolo de limpieza profunda tolerante a fallos parciales.
+
+    Arma el temporizador de respaldo en escritorio antes de cualquier paso que
+    pueda fallar y garantiza ``shutdown_event.set()`` en ``finally`` para que la
+    ventana nunca quede sin responder al botón X.
+    """
+    if shutdown_once[0]:
+        shutdown_event.set()
+        return
+    shutdown_once[0] = True
+    if not on_android:
+        try:
+            (arm_force_exit or _default_arm_force_exit)()
+        except Exception:  # pylint: disable=broad-exception-caught
+            pass
+    try:
+        pending = [task for task in (pending_tasks or ()) if task is not None]
+        for task in pending:
+            try:
+                task.cancel()
+            except Exception:
+                pass
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+
+        if hasattr(getattr(app_inst, "library_state", None), "cancel_pending"):
+            try:
+                await app_inst.library_state.cancel_pending()
+            except Exception:  # pylint: disable=broad-exception-caught
+                pass
+
+        try:
+            recorder = getattr(getattr(state_inst, "insights", None), "recorder", None)
+            if recorder is not None and callable(getattr(recorder, "close", None)):
+                await asyncio.to_thread(recorder.close)
+        except Exception:  # pylint: disable=broad-exception-caught
+            pass
+
+        if background_jobs is not None:
+            try:
+                await background_jobs.close()
+            except Exception:  # pylint: disable=broad-exception-caught
+                pass
+
+        if single_instance is not None:
+            try:
+                await asyncio.to_thread(single_instance.close)
+            except Exception:  # pylint: disable=broad-exception-caught
+                pass
+
+        try:
+            for cb in state_inst.cb.values():
+                cb.cancel()
+        except Exception:  # pylint: disable=broad-exception-caught
+            pass
+
+        try:
+            from services.covers import cover_breaker
+            cover_breaker.cancel()
+        except Exception:  # pylint: disable=broad-exception-caught
+            pass
+        try:
+            from services import cover_warmer
+            cover_warmer.stop()
+        except Exception:  # pylint: disable=broad-exception-caught
+            pass
+
+        try:
+            player_bar = getattr(app_inst, "player_bar", None)
+            if player_bar is not None and hasattr(player_bar, "release"):
+                try:
+                    await player_bar.close_media_session()
+                finally:
+                    player_bar.release()
+            for svc in list(getattr(page, "services", []) or []):
+                rel = getattr(svc, "release", None)
+                if callable(rel):
+                    res = rel()
+                    if asyncio.iscoroutine(res):
+                        try:
+                            await asyncio.wait_for(res, timeout=0.3)
+                        except Exception:
+                            pass
+            win = getattr(page, "window", None)
+            destroy = getattr(win, "destroy", None) or getattr(win, "close", None)
+            if callable(destroy):
+                res = destroy()
+                if asyncio.iscoroutine(res):
+                    try:
+                        await asyncio.wait_for(res, timeout=0.5)
+                    except Exception:
+                        pass
+        except Exception:  # pylint: disable=broad-exception-caught
+            pass
+
+        try:
+            from engine.download_search import cleanup_stream_temp_cache
+
+            cleanup_stream_temp_cache()
+        except Exception:  # pylint: disable=broad-exception-caught
+            pass
+
+        try:
+            app_inst.stop()
+        except Exception:  # pylint: disable=broad-exception-caught
+            pass
+
+        try:
+            state_inst.cancel_lazy_scan()
+        except Exception:  # pylint: disable=broad-exception-caught
+            pass
+
+        try:
+            auth_reload = getattr(auth_inst, "_reload_task", None)
+            if auth_reload and not auth_reload.done():
+                auth_reload.cancel()
+        except Exception:  # pylint: disable=broad-exception-caught
+            pass
+
+        try:
+            current = asyncio.current_task()
+            for task in asyncio.all_tasks():
+                if task is current or task.done():
+                    continue
+                try:
+                    name = task.get_name()
+                    if "hard_cleanup" in name or "main" in name:
+                        continue
+                except AttributeError:
+                    pass
+                task.cancel()
+        except Exception:  # pylint: disable=broad-exception-caught
+            pass
+
+        await asyncio.sleep(0.05)
+
+        import gc
+        gc.collect()
+
+        try:
+            library_state = getattr(app_inst, "library_state", None)
+            if library_state is not None:
+                await asyncio.to_thread(library_state.forget_local_index)
+        except Exception:  # pylint: disable=broad-exception-caught
+            pass
+
+        try:
+            if hasattr(service_inst, "cleanup_sessions"):
+                await asyncio.to_thread(service_inst.cleanup_sessions)
+        except Exception:  # pylint: disable=broad-exception-caught
+            pass
+    finally:
+        shutdown_event.set()
 
 # Recursos empaquetados: fuentes, logotipo y clave pública de actualizaciones.
 ASSETS_DIR = Path(__file__).resolve().parent / "resources"
@@ -477,7 +659,7 @@ async def main(page: ft.Page) -> None:
             library_state = getattr(ui, "library_state", None)
             if not on_android:
                 from services import desktop_integration
-                desktop_integration.auto_sync_if_installed()
+                await asyncio.to_thread(desktop_integration.auto_sync_if_installed)
             if library_state is not None and not _shutdown_once[0]:
                 library_task = asyncio.create_task(_load_library(library_state))
             state.notify()
@@ -573,165 +755,19 @@ async def main(page: ft.Page) -> None:
         _shutdown_once = [False]
 
         async def hard_cleanup(app_inst, state_inst, auth_inst, service_inst) -> None:
-            """
-            Protocolo de limpieza profunda de recursos del sistema.
-            
-            Implementa una estrategia de cierre ordenado que garantiza:
-            1. Cancelación de circuit breakers (tareas de auto-reset)
-            2. Detención de la instancia de UI (app_inst)
-            3. Cancelación de tareas de escaneo lazy (state_inst)
-            4. Cancelación de tareas de recarga de autenticación (auth_inst)
-            5. Cancelación de todas las tareas asyncio pendientes
-            6. Recolección de basura forzada (gc.collect)
-            7. Limpieza de sesiones HTTP (service_inst)
-            8. os._exit(0) como último recurso si threads bloqueados siguen vivos
-            
-            Args:
-                app_inst: Instancia de PlaylistManagerUI.
-                state_inst: Instancia de AppState.
-                auth_inst: Instancia de AuthManager.
-                service_inst: Instancia de MusicApiService.
-            
-            Note:
-                Utiliza un flag _shutdown_once para prevenir ejecuciones
-                múltiples y garantizar idempotencia. Este patrón es crítico
-                para evitar condiciones de carrera durante el cierre y
-                prevenir procesos huérfanos en el sistema operativo.
-            """
-            if _shutdown_once[0]:
-                shutdown_event.set()
-                return
-            _shutdown_once[0] = True
-            pending = [task for task in (sync_task, library_task) if task is not None]
-            for task in pending:
-                task.cancel()
-            await asyncio.gather(*pending, return_exceptions=True)
-            if hasattr(getattr(app_inst, "library_state", None), "cancel_pending"):
-                await app_inst.library_state.cancel_pending()
-            await asyncio.to_thread(state_inst.insights.recorder.close)
-            if background_jobs is not None:
-                await background_jobs.close()
-            
-            # Cancelar circuit breakers — evita tareas _auto_reset huérfanas
-            # cuando se cierra durante un cooldown de rate-limit
-            try:
-                for cb in state_inst.cb.values():
-                    cb.cancel()
-            except Exception:  # pylint: disable=broad-exception-caught
-                pass
-
-            # Breaker de portadas: vive en services/covers.py a propósito, fuera
-            # de state.cb para no aparecer como rate limit de plataforma.
-            try:
-                from services.covers import cover_breaker
-                cover_breaker.cancel()
-            except Exception:  # pylint: disable=broad-exception-caught
-                pass
-            try:
-                from services import cover_warmer
-                cover_warmer.stop()
-            except Exception:  # pylint: disable=broad-exception-caught
-                pass
-
-            # Liberar reproductor de audio nativo (flet-audio) y cerrar ventana antes de cancelar el socket Flet
-            try:
-                player_bar = getattr(app_inst, "player_bar", None)
-                if player_bar is not None and hasattr(player_bar, "release"):
-                    try:
-                        await player_bar.close_media_session()
-                    finally:
-                        player_bar.release()
-                for svc in list(getattr(page, "services", []) or []):
-                    rel = getattr(svc, "release", None)
-                    if callable(rel):
-                        res = rel()
-                        if asyncio.iscoroutine(res):
-                            try:
-                                await asyncio.wait_for(res, timeout=0.3)
-                            except Exception:
-                                pass
-                win = getattr(page, "window", None)
-                destroy = getattr(win, "destroy", None) or getattr(win, "close", None)
-                if callable(destroy):
-                    res = destroy()
-                    if asyncio.iscoroutine(res):
-                        try:
-                            await asyncio.wait_for(res, timeout=0.5)
-                        except Exception:
-                            pass
-            except Exception:  # pylint: disable=broad-exception-caught
-                pass
-
-            # Limpiar caché efímero de streaming
-            try:
-                from engine.download_search import cleanup_stream_temp_cache
-
-                cleanup_stream_temp_cache()
-            except Exception:  # pylint: disable=broad-exception-caught
-                pass
-
-            # Detener instancia de UI
-            try:
-                app_inst.stop()
-            except Exception:  # pylint: disable=broad-exception-caught
-                pass
-            
-            # Cancelar tareas de escaneo lazy
-            try:
-                state_inst.cancel_lazy_scan()
-            except Exception:  # pylint: disable=broad-exception-caught
-                pass
-            
-            # Cancelar tarea de recarga de autenticación si existe
-            auth_reload = getattr(auth_inst, "_reload_task", None)
-            if auth_reload and not auth_reload.done():
-                auth_reload.cancel()
-            
-            # Cancelar todas las tareas asyncio pendientes excepto la actual
-            current = asyncio.current_task()
-            for task in asyncio.all_tasks():
-                if task is current or task.done():
-                    continue
-                try:
-                    name = task.get_name()
-                    if "hard_cleanup" in name or "main" in name:
-                        continue
-                except AttributeError:
-                    pass
-                task.cancel()
-            
-            # Breve pausa para permitir cancelaciones pendientes
-            await asyncio.sleep(0.05)
-            
-            # Forzar recolección de basura para liberar memoria
-            import gc
-            gc.collect()
-            
-            # Guardar el índice y las miniaturas sin bloquear el loop de UI.
-            try:
-                library_state = getattr(app_inst, "library_state", None)
-                if library_state is not None:
-                    await asyncio.to_thread(library_state.forget_local_index)
-            except Exception:  # pylint: disable=broad-exception-caught
-                pass
-
-            # Limpiar sesiones HTTP si el servicio lo soporta
-            if hasattr(service_inst, "cleanup_sessions"):
-                await asyncio.to_thread(service_inst.cleanup_sessions)
-            
-            shutdown_event.set()
-
-            # Último recurso: si asyncio.to_thread tiene threads bloqueados
-            # (p. ej. búsquedas en curso), no son cancelables — forzar salida solo en escritorio.
-            if not on_android:
-                def _force_exit() -> None:
-                    import time as _time
-                    _time.sleep(3)
-                    os._exit(0)
-
-                import threading as _threading
-                _t = _threading.Thread(target=_force_exit, daemon=True, name="force-exit")
-                _t.start()
+            await run_hard_cleanup(
+                app_inst,
+                state_inst,
+                auth_inst,
+                service_inst,
+                page=page,
+                shutdown_event=shutdown_event,
+                shutdown_once=_shutdown_once,
+                on_android=on_android,
+                pending_tasks=[sync_task, library_task],
+                background_jobs=background_jobs,
+                single_instance=_SINGLE_INSTANCE,
+            )
 
         closing_to_tray = False
 
@@ -843,6 +879,29 @@ async def main(page: ft.Page) -> None:
                 tb._on_close_cb = lambda: page.run_task(_close_desktop)
             if "--show-downloads" in sys.argv[1:]:
                 ui._select_module(2)
+            if _SINGLE_INSTANCE is not None:
+                ui_loop = asyncio.get_running_loop()
+
+                async def _bring_to_front(show_downloads: bool = False) -> None:
+                    try:
+                        page.window.visible = True
+                        page.window.minimized = False
+                        to_front = getattr(page.window, "to_front", None)
+                        if callable(to_front):
+                            res = to_front()
+                            if asyncio.iscoroutine(res):
+                                await res
+                        if show_downloads:
+                            ui._select_module(2)
+                        page.update()
+                    except Exception:
+                        pass
+
+                _SINGLE_INSTANCE.set_on_activate(
+                    lambda dl: ui_loop.call_soon_threadsafe(
+                        lambda show_dl=dl: ui_loop.create_task(_bring_to_front(show_dl))
+                    )
+                )
             page.update()
         page.on_close = _on_close
         await shutdown_event.wait()
@@ -894,9 +953,13 @@ if __name__ == "__main__":
                 os.environ.pop("LD_LIBRARY_PATH", None)
     if not _is_android_startup() and _MOBILE_PREVIEW_SIZE is None:
         from services.authentication import CONFIG_DIR
-        from services.tray_runtime import stop_running_tray
+        from services.tray_runtime import SingleInstanceGuard, stop_running_tray
 
-        if not stop_running_tray(CONFIG_DIR, downloads="--show-downloads" in sys.argv[1:]):
+        show_dl = "--show-downloads" in sys.argv[1:]
+        if not stop_running_tray(CONFIG_DIR, downloads=show_dl):
+            raise SystemExit(0)
+        _SINGLE_INSTANCE = SingleInstanceGuard(CONFIG_DIR)
+        if not _SINGLE_INSTANCE.start(downloads=show_dl):
             raise SystemExit(0)
     try:
         ft.run(main)

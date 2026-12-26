@@ -837,5 +837,139 @@ class TestBug19_38_39_40_49_66SharedBackend(_IsolatedConfigTestCase):
             self.assertEqual(svc._load_search_cache(), {})
 
 
+class TestBug46_55_56_57AppLifecycleAndShell(_IsolatedConfigTestCase):
+    async def test_bug46_hard_cleanup_sets_shutdown_event_and_arms_exit_even_on_early_error(self) -> None:
+        import asyncio
+        import app
+
+        shutdown_event = asyncio.Event()
+        armed: list[bool] = []
+        closed_sessions = False
+
+        def _arm_exit() -> None:
+            armed.append(True)
+
+        def _cleanup_sessions() -> None:
+            nonlocal closed_sessions
+            closed_sessions = True
+
+        fake_app = SimpleNamespace(
+            library_state=SimpleNamespace(
+                cancel_pending=MagicMock(side_effect=RuntimeError("boom early")),
+                forget_local_index=MagicMock(),
+            ),
+            player_bar=None,
+            stop=MagicMock(),
+        )
+        fake_state = SimpleNamespace(
+            insights=SimpleNamespace(recorder=SimpleNamespace(close=MagicMock(side_effect=OSError("db locked")))),
+            cb={},
+            cancel_lazy_scan=MagicMock(),
+        )
+        fake_auth = SimpleNamespace(_reload_task=None)
+        fake_service = SimpleNamespace(cleanup_sessions=_cleanup_sessions)
+        fake_page = SimpleNamespace(services=[], window=None)
+
+        await app.run_hard_cleanup(
+            fake_app,
+            fake_state,
+            fake_auth,
+            fake_service,
+            page=fake_page,
+            shutdown_event=shutdown_event,
+            shutdown_once=[False],
+            on_android=False,
+            pending_tasks=[],
+            background_jobs=None,
+            arm_force_exit=_arm_exit,
+        )
+        self.assertTrue(shutdown_event.is_set())
+        self.assertTrue(armed)
+        self.assertTrue(closed_sessions)
+
+    async def test_bug55_windows_shortcut_status_runs_off_ui_thread(self) -> None:
+        import asyncio
+        import threading
+        from services import desktop_integration
+        from ui.setup import onboarding
+
+        ui_loop = asyncio.get_running_loop()
+        ui_tid = threading.get_ident()
+        call_tids: list[int] = []
+        done = asyncio.Event()
+
+        def _fake_status():
+            call_tids.append(threading.get_ident())
+            ui_loop.call_soon_threadsafe(done.set)
+            return desktop_integration.ShortcutStatus(
+                supported=True, installed=False, is_current=False
+            )
+
+        fake_env = SimpleNamespace(
+            os_name="windows",
+            is_frozen=True,
+            is_windows_installer=False,
+            is_windows_portable=True,
+            is_appimage=False,
+            is_macos_bundle=False,
+        )
+        view = SimpleNamespace(_page_ref=MagicMock())
+        with patch.object(desktop_integration, "get_runtime_environment", return_value=fake_env), \
+             patch.object(desktop_integration, "get_shortcut_status", side_effect=_fake_status):
+            onboarding._step_system(view)
+            await asyncio.wait_for(done.wait(), timeout=2.0)
+
+        self.assertEqual(len(call_tids), 1)
+        self.assertNotEqual(call_tids[0], ui_tid)
+
+    async def test_bug56_rate_limit_countdown_cancels_previous_task(self) -> None:
+        import asyncio
+        from ui.shell.main_ui import PlaylistManagerUI
+
+        banner_text = ft.Text("")
+        banner = ft.Container(visible=False, content=ft.Row([ft.Container(), banner_text]))
+        fake_ui = SimpleNamespace(
+            _rl_banner=banner,
+            _dispatch_to_ui_loop=lambda _fn: False,
+            _countdown_task=None,
+        )
+        fake_ui._countdown = lambda plat, secs: PlaylistManagerUI._countdown(fake_ui, plat, secs)
+
+        PlaylistManagerUI._on_circuit_change(fake_ui, "Spotify", True, 30)
+        first_task = getattr(fake_ui, "_countdown_task", None)
+        self.assertIsNotNone(first_task)
+
+        PlaylistManagerUI._on_circuit_change(fake_ui, "Apple Music", True, 60)
+        second_task = getattr(fake_ui, "_countdown_task", None)
+        self.assertIsNotNone(second_task)
+        self.assertIsNot(first_task, second_task)
+        await asyncio.sleep(0)
+        self.assertTrue(first_task.cancelled())
+
+        # Al cerrarse el breaker también cancela la cuenta atrás activa
+        PlaylistManagerUI._on_circuit_change(fake_ui, "Apple Music", False, 0)
+        await asyncio.sleep(0)
+        self.assertTrue(second_task.cancelled())
+
+    def test_bug57_single_instance_notifies_existing_window_and_exits_second(self) -> None:
+        import threading
+        from services.tray_runtime import SingleInstanceGuard
+
+        activated = threading.Event()
+        received: list[bool] = []
+
+        first = SingleInstanceGuard(self.cfg_dir)
+        self.addCleanup(first.close)
+        first.set_on_activate(lambda dl: (received.append(dl), activated.set()))
+        self.assertTrue(first.start())
+
+        second = SingleInstanceGuard(self.cfg_dir)
+        self.addCleanup(second.close)
+        self.assertFalse(second.start(downloads=True))
+
+        self.assertTrue(activated.wait(timeout=2.0))
+        self.assertEqual(received, [True])
+
+
 if __name__ == "__main__":
     unittest.main()
