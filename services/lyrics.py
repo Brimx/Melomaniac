@@ -471,7 +471,7 @@ def _fetch_netease_lyrics(
     except ValueError:
         _set_last_error("Respuesta inválida de NetEase para letras.")
         return None, False
-    if not isinstance(parsed, dict) or parsed.get("code") != 200:
+    if not isinstance(parsed, dict) or parsed.get("code") not in (None, 200):
         _set_last_error("Respuesta de error de NetEase para letras.")
         return None, False
     songs = []
@@ -503,7 +503,7 @@ def _fetch_netease_lyrics(
         except ValueError:
             saw_failure = True
             continue
-        if not isinstance(lyric_data, dict) or lyric_data.get("code") != 200:
+        if not isinstance(lyric_data, dict) or lyric_data.get("code") not in (None, 200):
             saw_failure = True
             continue
         raw = str(((lyric_data.get("lrc") or {}).get("lyric")) or "").strip()

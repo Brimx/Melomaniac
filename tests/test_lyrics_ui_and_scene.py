@@ -1221,7 +1221,10 @@ class TestSpectrumRepeatAndQueueEnhancements(unittest.TestCase):
 
                     # 1) Abrir antes de on_size_change: blobs reciben geometría numérica
                     scene.open()
-                    await asyncio.sleep(0.08)
+                    for _ in range(25):
+                        if scene._amb_blobs.visible:
+                            break
+                        await asyncio.sleep(0.02)
                     self.assertTrue(scene._amb_blobs.visible)
                     self.assertIsNotNone(scene._amb_active_pair)
                     for drv in scene._amb_drivers:

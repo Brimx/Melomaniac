@@ -856,6 +856,7 @@ class TestPoint4AndBajas(unittest.TestCase):
         async def _run() -> None:
             cover_warmer._pending.clear()
             cover_warmer._done.clear()
+            cover_warmer._failed.clear()
             cover_warmer._started = False
             cover_warmer._queue = None
             cover_warmer._loop = None
@@ -867,7 +868,9 @@ class TestPoint4AndBajas(unittest.TestCase):
                 cover_warmer.request("https://example.com/fail.jpg")
                 await asyncio.sleep(0.05)
                 self.assertNotIn("https://example.com/fail.jpg", cover_warmer._done)
+                self.assertIn("https://example.com/fail.jpg", cover_warmer._failed)
 
+            cover_warmer._failed.clear()
             with (
                 patch("services.cover_warmer.cover_cache.cached_path_for_url", return_value=None),
                 patch("services.cover_warmer.cover_cache.ensure_cached", return_value=Path("/tmp/ok.jpg")),

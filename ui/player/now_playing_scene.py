@@ -41,6 +41,7 @@ from ui.player.cover_art import (
 )
 from ui.player.player_queue import (
     LyricsPane,
+    QUEUE_RENDER_WINDOW,
     QUEUE_ROW_H,
     _TAB_COLA,
     _TAB_LETRA,

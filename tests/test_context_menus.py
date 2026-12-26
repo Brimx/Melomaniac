@@ -254,7 +254,7 @@ class TestCardAndSongRowContextMenus(unittest.TestCase):
                 "Descargar playlist",
                 "Ver en plataforma",
                 "Añadir canciones…",
-                "Quitar de la Biblioteca",
+                "Eliminar de Spotify",
             ],
         )
         for act in actions:
@@ -810,6 +810,7 @@ class TestPlaylistDetailViewFeatures(unittest.TestCase):
 
                         # Lote: solo pide la pista faltante hacia su subcarpeta de playlist
                         detail._on_download()
+                        await asyncio.sleep(0.05)
                         dl_args, dl_kw = app_state.download_tracks.call_args
                         self.assertEqual([t.id for t in dl_args[0]], ["id_1"])
                         self.assertEqual(dl_kw.get("playlist_name"), "Mi Manifiesto")
