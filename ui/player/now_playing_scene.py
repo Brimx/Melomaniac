@@ -677,6 +677,34 @@ class NowPlayingScene(ft.Container):
                 t("player.queue.empty_subtitle"),
             ),
         )
+        self._queue_render_limit: int = QUEUE_RENDER_WINDOW
+        self._queue_show_more_txt = app_text(
+            "",
+            size=FS_META,
+            color=TEXT_MUTED,
+            font_family=FONT_TEXT,
+        )
+        self._queue_show_more_btn = ft.Container(
+            visible=False,
+            height=30,
+            padding=ft.Padding.symmetric(horizontal=SPACE_2),
+            bgcolor=BG_SURFACE,
+            border=ft.Border.all(0.8, BORDER_MUTED),
+            border_radius=RADIUS_SHARP,
+            alignment=ft.Alignment.CENTER,
+            ink=True,
+            on_click=self._on_queue_show_more_click,
+            content=ft.Row(
+                controls=[
+                    app_icon(PIcons.CARET_DOWN, size=13, color=TEXT_MUTED),
+                    self._queue_show_more_txt,
+                ],
+                spacing=SPACE_1,
+                alignment=ft.MainAxisAlignment.CENTER,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                tight=True,
+            ),
+        )
         self._cola_view = ft.Column(
             controls=[
                 ft.Row(
@@ -694,6 +722,7 @@ class NowPlayingScene(ft.Container):
                     expand=True,
                     fit=ft.StackFit.EXPAND,
                 ),
+                self._queue_show_more_btn,
             ],
             spacing=SPACE_2,
             expand=True,
@@ -1410,6 +1439,7 @@ class NowPlayingScene(ft.Container):
     _show_similar_tracks = scene_actions._show_similar_tracks
     _on_artist_line_click = scene_actions._on_artist_line_click
     _on_more_options_click = scene_actions._on_more_options_click
+    _on_queue_show_more_click = scene_panel._on_queue_show_more_click
     _sync_scene_cava = scene_transport._sync_scene_cava
     _on_volume_change = scene_transport._on_volume_change
     _on_volume_change_end = scene_transport._on_volume_change_end

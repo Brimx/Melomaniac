@@ -377,10 +377,39 @@ class PlayerQueuePanel(ft.Container):
 
         self._queue_section: str = "up_next"  # up_next | history
         self._up_next_offset: int = 0
+        self._render_limit: int = QUEUE_RENDER_WINDOW
         self._row_gen: int = 0
         self._queue_dirty: bool = True
         self._last_queue_sig: Any = None
         self._last_queue_base_sig: Any = None
+
+        self._show_more_txt = app_text(
+            "",
+            size=FS_META,
+            color=TEXT_MUTED,
+            font_family=FONT_TEXT,
+        )
+        self._show_more_btn = ft.Container(
+            visible=False,
+            height=30,
+            padding=ft.Padding.symmetric(horizontal=SPACE_2),
+            bgcolor=BG_SURFACE,
+            border=ft.Border.all(0.8, BORDER_MUTED),
+            border_radius=RADIUS_SHARP,
+            alignment=ft.Alignment.CENTER,
+            ink=True,
+            on_click=self._on_show_more_click,
+            content=ft.Row(
+                controls=[
+                    app_icon(PIcons.CARET_DOWN, size=13, color=TEXT_MUTED),
+                    self._show_more_txt,
+                ],
+                spacing=SPACE_1,
+                alignment=ft.MainAxisAlignment.CENTER,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                tight=True,
+            ),
+        )
 
         self._section_toggle = app_segmented_toggle(
             [
@@ -469,6 +498,7 @@ class PlayerQueuePanel(ft.Container):
                     expand=True,
                     fit=ft.StackFit.EXPAND,
                 ),
+                self._show_more_btn,
             ],
             spacing=SPACE_2,
             expand=True,
@@ -742,6 +772,12 @@ class PlayerQueuePanel(ft.Container):
 
     def _on_queue_section_change(self, e) -> None:
         self._queue_section = str(getattr(e.control, "value", "up_next") or "up_next")
+        self._render_limit = QUEUE_RENDER_WINDOW
+        self._queue_dirty = True
+        self.refresh()
+
+    def _on_show_more_click(self, _e=None) -> None:
+        self._render_limit += QUEUE_RENDER_WINDOW
         self._queue_dirty = True
         self.refresh()
 
@@ -788,7 +824,7 @@ class PlayerQueuePanel(ft.Container):
         self._autoplay_btn.icon_text.font_family = FONT_TEXT
         self._autoplay_btn.border = ft.Border.all(1, ACCENT if ap_on else BORDER_MUTED)
         self._autoplay_btn.tooltip = t("player.radio.on" if ap_on else "player.radio.off")
-        queue_sig = (base_sig, self._queue_section, ap_on)
+        queue_sig = (base_sig, self._queue_section, ap_on, self._render_limit)
         if not self._queue_dirty and queue_sig == self._last_queue_sig:
             return
         self._queue_dirty = False
@@ -803,6 +839,7 @@ class PlayerQueuePanel(ft.Container):
 
         if not items:
             self._up_next_offset = 0
+            self._render_limit = QUEUE_RENDER_WINDOW
             self._section_toggle_wrap.visible = False
             self._list_view.controls = []
             self._history_list.controls = []
@@ -810,6 +847,7 @@ class PlayerQueuePanel(ft.Container):
             self._history_list.visible = False
             self._section_empty_box.visible = False
             self._empty_box.visible = True
+            self._show_more_btn.visible = False
         else:
             self._row_gen += 1
             gen_prefix = f"p{self._row_gen}"
@@ -835,7 +873,8 @@ class PlayerQueuePanel(ft.Container):
             if show_history:
                 self._list_view.controls = []
                 self._list_view.visible = False
-                visible_hist = history[:QUEUE_RENDER_WINDOW]
+                visible_hist = history[:self._render_limit]
+                remaining = max(0, len(history) - len(visible_hist))
                 history_rows: list[ft.Control] = []
                 for idx, pt in visible_hist:
                     row = self._build_row(
@@ -850,7 +889,8 @@ class PlayerQueuePanel(ft.Container):
             else:
                 self._history_list.controls = []
                 self._history_list.visible = False
-                visible_next = up_next[:QUEUE_RENDER_WINDOW]
+                visible_next = up_next[:self._render_limit]
+                remaining = max(0, len(up_next) - len(visible_next))
                 self._list_view.controls = [
                     self._build_row(
                         idx, pt, False, reorderable=True, key_prefix=f"{gen_prefix}_n"
@@ -860,6 +900,9 @@ class PlayerQueuePanel(ft.Container):
                 self._list_view.visible = bool(visible_next)
                 self._section_empty_txt.value = t("player.queue.empty_up_next")
                 self._section_empty_box.visible = not visible_next
+            self._show_more_btn.visible = remaining > 0
+            if remaining > 0:
+                self._show_more_txt.value = t("player.queue.show_more", n=remaining)
 
         if update:
             try:
