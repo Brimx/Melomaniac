@@ -105,5 +105,143 @@ class TestCoreStatisticsAndCatalog(unittest.TestCase):
         self.assertIn("2024", year_labels)
 
 
+class TestPlaylistDetailAudit(unittest.TestCase):
+    def test_download_once_runs_disk_matching_off_ui_thread(self) -> None:
+        import threading
+        from types import SimpleNamespace
+        from ui.views import playlist_detail_downloads
+
+        main_tid = threading.get_ident()
+        match_tids: list[int] = []
+        downloaded_batches: list[list[Track]] = []
+        tr = _mk_track("Song 1", "Artist 1", platform="Spotify", track_id="sp1")
+
+        async def _run() -> None:
+            done_evt = asyncio.Event()
+            tasks: list[asyncio.Task] = []
+
+            def _run_task(coro_fn):
+                t = asyncio.create_task(coro_fn())
+                tasks.append(t)
+                return t
+
+            def _match_local_files():
+                match_tids.append(threading.get_ident())
+                return 0
+
+            def _download_tracks(missing, **_kw):
+                downloaded_batches.append(list(missing))
+                done_evt.set()
+                return None
+
+            view = SimpleNamespace(
+                app_state=SimpleNamespace(download_state=None, download_tracks=_download_tracks),
+                _tracks=[tr],
+                _unmounted=False,
+                _page_ref=SimpleNamespace(run_task=_run_task),
+                _match_local_files=_match_local_files,
+                _update_header_play_count=lambda: None,
+                _play_all_btn=None,
+                _shuffle_btn=None,
+                _mark_tracks_downloading=lambda _m: None,
+                _downloading_track_ids=set(),
+                _download_context=lambda: {"destination_dir": "", "playlist_name": "P", "platform": "Spotify"},
+                _watch_download_task=lambda _task, _tracks: None,
+                _on_open_downloads=None,
+            )
+            with patch("ui.views.playlist_detail_downloads.notify"):
+                playlist_detail_downloads._download_once(view)
+                # Debe haber encolado la preparación en segundo plano sin correr _match_local_files en el hilo principal.
+                await asyncio.wait_for(done_evt.wait(), timeout=2.0)
+                if tasks:
+                    await asyncio.gather(*tasks)
+
+        asyncio.run(_run())
+        self.assertEqual(len(match_tids), 1)
+        self.assertNotEqual(match_tids[0], main_tid)
+        self.assertEqual(len(downloaded_batches), 1)
+        self.assertEqual(downloaded_batches[0], [tr])
+
+    def test_empty_playlist_and_disconnected_folder_show_explanation(self) -> None:
+        from types import SimpleNamespace
+        import flet as ft
+        from core.config import LOCAL_LIBRARY_LABEL
+        from core.library_models import PlaylistSummary
+        from ui.views import playlist_detail_selection
+
+        def _make_view(*, is_local: bool, folder_id: str) -> SimpleNamespace:
+            return SimpleNamespace(
+                _cancel_batch_task=lambda: None,
+                _row_checkboxes={},
+                _row_containers={},
+                _action_containers={},
+                _load_gen=1,
+                _visible_tracks=lambda: [],
+                _search_query="",
+                _search_count=SimpleNamespace(value=""),
+                _tracks=[],
+                _filter_empty_box=SimpleNamespace(visible=False),
+                _list_view=SimpleNamespace(visible=False, controls=[]),
+                _detail_header=ft.Container(key="hdr"),
+                _tracks_header=ft.Container(key="tracks_hdr"),
+                _has_file_by_id={},
+                _unmounted=False,
+                _sync_selection_ui=lambda notify_ui=False: None,
+                _is_local=is_local,
+                _is_manifest=False,
+                summary=PlaylistSummary(
+                    platform=LOCAL_LIBRARY_LABEL if is_local else "Spotify",
+                    id=folder_id,
+                    name="Lista",
+                ),
+            )
+
+        # 1. Playlist vacía normal
+        v_empty = _make_view(is_local=False, folder_id="pl-empty")
+        playlist_detail_selection._render_visible_tracks(v_empty, update_ui=False)
+        self.assertEqual(len(v_empty._list_view.controls), 2)
+        self.assertIsNot(v_empty._list_view.controls[1], v_empty._tracks_header)
+
+        # 2. Carpeta local desconectada / inexistente
+        v_missing = _make_view(is_local=True, folder_id="Z:\\carpeta_inexistente_melo_audit_99999")
+        playlist_detail_selection._render_visible_tracks(v_missing, update_ui=False)
+        self.assertEqual(len(v_missing._list_view.controls), 2)
+        self.assertIsNot(v_missing._list_view.controls[1], v_missing._tracks_header)
+
+    def test_playable_context_and_play_all_use_has_file_map_without_disk_stat(self) -> None:
+        from types import SimpleNamespace
+        from ui.views.playlist_detail_view import PlaylistDetailView
+
+        tr1 = _mk_track("T1", "A1", source_path="C:\\fake\\t1.mp3", platform="Spotify", track_id="1")
+        tr2 = _mk_track("T2", "A2", source_path="", platform="Spotify", track_id="2")
+        played_items: list = []
+
+        view = SimpleNamespace(
+            _tracks=[tr1, tr2],
+            _has_file_by_id={id(tr1): True, id(tr2): False},
+            _is_local=False,
+            _is_manifest=False,
+            _stream_enabled=lambda: False,
+            _has_disk_file=PlaylistDetailView._has_disk_file.__get__(object()),
+            _record_recent=lambda: None,
+            _page_ref=SimpleNamespace(),
+            player_bar=SimpleNamespace(play_files=lambda items, start_index=0: played_items.extend(items)),
+        )
+        # Bind helper methods from PlaylistDetailView
+        view._playable_context = PlaylistDetailView._playable_context.__get__(view)
+        if hasattr(PlaylistDetailView, "_track_has_file"):
+            view._track_has_file = PlaylistDetailView._track_has_file.__get__(view)
+        view._on_play_all = PlaylistDetailView._on_play_all.__get__(view)
+
+        with patch("ui.views.playlist_detail_view.os.path.isfile", side_effect=AssertionError("disk stat called!")), \
+             patch("ui.views.playlist_detail_view.notify"):
+            tracks, with_remote = view._playable_context()
+            self.assertEqual(tracks, [tr1])
+            self.assertFalse(with_remote)
+            view._on_play_all()
+            self.assertEqual(len(played_items), 1)
+            self.assertEqual(played_items[0][0], "C:\\fake\\t1.mp3")
+
+
 if __name__ == "__main__":
     unittest.main()

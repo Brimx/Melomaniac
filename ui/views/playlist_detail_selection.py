@@ -144,24 +144,53 @@ def _render_visible_tracks(view, *, gen: int | None = None, update_ui: bool = Tr
         view._filter_empty_box.visible = True
         view._list_view.visible = True
         view._list_view.controls = [view._detail_header, view._filter_empty_box]
-    elif not view._tracks and getattr(view, "_empty_title", ""):
+    elif not view._tracks:
         from ui.components.widgets import empty_state
         from ui.theme.icons import PIcons
 
         view._filter_empty_box.visible = False
         view._list_view.visible = True
+        custom_title = getattr(view, "_empty_title", "")
+        if custom_title:
+            icon_glyph = PIcons.HEART
+            title_txt = custom_title
+            sub_txt = getattr(view, "_empty_subtitle", "")
+            act_lbl = getattr(view, "_empty_action_label", "") or None
+            on_act = (
+                (lambda _e: view._on_empty_action())
+                if callable(getattr(view, "_on_empty_action", None))
+                else None
+            )
+        else:
+            summary_id = str(getattr(getattr(view, "summary", None), "id", "") or "")
+            is_local_folder = (
+                bool(getattr(view, "_is_local", False))
+                and not bool(getattr(view, "_is_manifest", False))
+                and bool(summary_id)
+                and not summary_id.startswith("__")
+            )
+            if is_local_folder and not os.path.isdir(summary_id):
+                icon_glyph = PIcons.FOLDER
+                title_txt = t("playlist_detail.empty.folder_missing_title")
+                sub_txt = t("playlist_detail.empty.folder_missing_subtitle", path=summary_id)
+            elif is_local_folder:
+                icon_glyph = PIcons.FOLDER
+                title_txt = t("playlist_detail.empty.folder_title")
+                sub_txt = t("playlist_detail.empty.folder_subtitle")
+            else:
+                icon_glyph = PIcons.MUSIC_NOTES
+                title_txt = t("playlist_detail.empty.playlist_title")
+                sub_txt = t("playlist_detail.empty.playlist_subtitle")
+            act_lbl = None
+            on_act = None
         empty_box = ft.Container(
             padding=ft.Padding.symmetric(horizontal=16, vertical=24),
             content=empty_state(
-                PIcons.HEART,
-                view._empty_title,
-                getattr(view, "_empty_subtitle", ""),
-                action_label=getattr(view, "_empty_action_label", "") or None,
-                on_action=(
-                    (lambda _e: view._on_empty_action())
-                    if callable(getattr(view, "_on_empty_action", None))
-                    else None
-                ),
+                icon_glyph,
+                title_txt,
+                sub_txt,
+                action_label=act_lbl,
+                on_action=on_act,
             ),
         )
         view._list_view.controls = [view._detail_header, empty_box]

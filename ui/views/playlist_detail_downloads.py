@@ -167,48 +167,74 @@ def _download_once(view, *, audio_format="", context=None, tracks=None) -> None:
     st = view.app_state
     if st is None or not (tracks if tracks is not None else view._tracks):
         return
+    if getattr(view, "_preparing_download", False):
+        return
+    view._preparing_download = True
     was_running = getattr(st, "download_state", None) == TransferState.RUNNING
-    view._match_local_files()
-    if tracks is None:
-        tracks = view._tracks
-    else:
-        displayed = {(track.platform, track.id): track for track in view._tracks if track.id}
-        tracks = [displayed.get((track.platform, track.id), track) for track in tracks]
-    missing = [
-        t for t in tracks
-        if not (t.source_path and os.path.isfile(t.source_path))
-    ]
-    if not missing:
-        view._update_header_play_count()
-        safe_update(view._play_all_btn)
-        safe_update(view._shuffle_btn)
-        notify(view._page_ref, t("playlist_detail.notify.all_downloaded"))
-        return
-    view._mark_tracks_downloading(missing)
-    try:
-        task = st.download_tracks(
-            missing,
-            audio_format=audio_format,
-            **(context if context is not None else view._download_context()),
+    dl_context = context if context is not None else view._download_context()
+
+    def _find_missing() -> list[Track]:
+        view._match_local_files()
+        if tracks is None:
+            resolved = list(view._tracks)
+        else:
+            displayed = {(track.platform, track.id): track for track in view._tracks if track.id}
+            resolved = [displayed.get((track.platform, track.id), track) for track in tracks]
+        return [
+            t for t in resolved
+            if not (t.source_path and os.path.isfile(t.source_path))
+        ]
+
+    async def _prepare_and_enqueue() -> None:
+        try:
+            missing = await asyncio.to_thread(_find_missing)
+        except Exception as exc:  # noqa: BLE001
+            if not getattr(view, "_unmounted", False):
+                notify(view._page_ref, t("playlist_detail.notify.download_start_error", error=exc), kind="error")
+            return
+        finally:
+            view._preparing_download = False
+        if getattr(view, "_unmounted", False):
+            return
+        if not missing:
+            view._update_header_play_count()
+            safe_update(view._play_all_btn)
+            safe_update(view._shuffle_btn)
+            notify(view._page_ref, t("playlist_detail.notify.all_downloaded"))
+            return
+        view._mark_tracks_downloading(missing)
+        try:
+            task = st.download_tracks(
+                missing,
+                audio_format=audio_format,
+                **dl_context,
+            )
+        except Exception as exc:  # noqa: BLE001
+            for tr in missing:
+                view._downloading_track_ids.discard(id(tr))
+            notify(view._page_ref, t("playlist_detail.notify.download_start_error", error=exc), kind="error")
+            return
+        if task is not None:
+            view._watch_download_task(task, list(missing))
+        cb = view._on_open_downloads
+        msg = (
+            tn("playlist_detail.notify.queued_tracks_one", "playlist_detail.notify.queued_tracks_other", len(missing))
+            if was_running
+            else tn("playlist_detail.notify.downloading_tracks_one", "playlist_detail.notify.downloading_tracks_other", len(missing))
         )
-    except Exception as exc:  # noqa: BLE001
-        for tr in missing:
-            view._downloading_track_ids.discard(id(tr))
-        notify(view._page_ref, t("playlist_detail.notify.download_start_error", error=exc), kind="error")
-        return
-    if task is not None:
-        view._watch_download_task(task, list(missing))
-    cb = view._on_open_downloads
-    msg = (
-        tn("playlist_detail.notify.queued_tracks_one", "playlist_detail.notify.queued_tracks_other", len(missing))
-        if was_running
-        else tn("playlist_detail.notify.downloading_tracks_one", "playlist_detail.notify.downloading_tracks_other", len(missing))
-    )
-    notify(
-        view._page_ref, msg,
-        action=t("playlist_detail.notify.action_view") if cb else None,
-        on_action=(lambda e: cb()) if cb else None,
-    )
+        notify(
+            view._page_ref, msg,
+            action=t("playlist_detail.notify.action_view") if cb else None,
+            on_action=(lambda e: cb()) if cb else None,
+        )
+
+    try:
+        view._page_ref.run_task(_prepare_and_enqueue)
+    except Exception:
+        try:
+            spawn_task(_prepare_and_enqueue())
+        except Exception:
+            view._preparing_download = False
 
 
 def _on_repair_tags(view, _e=None) -> None:

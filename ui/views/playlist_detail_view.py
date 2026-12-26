@@ -1137,22 +1137,31 @@ class PlaylistDetailView(ft.Container):
     def _has_disk_file(self, track: Track) -> bool:
         return bool(track.source_path and os.path.isfile(track.source_path))
 
+    def _track_has_file(self, track: Track) -> bool:
+        cached = self._has_file_by_id.get(id(track))
+        if cached is not None:
+            return cached
+        return self._has_disk_file(track)
+
     def _playable_context(self) -> tuple[list[Track], bool]:
         """Pistas a encolar al reproducir la playlist y si incluyen remotas por streaming.
 
         Con streaming activo la cola refleja la playlist completa: las pistas sin
         archivo entran como pendientes y se resuelven cuando les toca sonar.
         """
-        local = [t for t in self._tracks if self._has_disk_file(t)]
+        has_file_flags = [(t, self._track_has_file(t)) for t in self._tracks]
+        local = [t for t, has_file in has_file_flags if has_file]
         if not self._stream_enabled():
             return local, False
         is_pure_local = self._is_local and not self._is_manifest
-        full = [
-            t for t in self._tracks
-            if self._has_disk_file(t)
-            or (is_streamable_track(t) and not (is_pure_local and bool(t.source_path)))
-        ]
-        has_remote = any(not self._has_disk_file(t) for t in full)
+        full: list[Track] = []
+        has_remote = False
+        for t, has_file in has_file_flags:
+            if has_file:
+                full.append(t)
+            elif is_streamable_track(t) and not (is_pure_local and bool(t.source_path)):
+                full.append(t)
+                has_remote = True
         return (full, True) if has_remote else (local, False)
 
     def _update_header_play_count(self, has_file_map: Optional[dict[int, bool]] = None) -> None:
@@ -1227,7 +1236,7 @@ class PlaylistDetailView(ft.Container):
                 self._record_recent()
                 notify(self._page_ref, tn("playlist_detail.notify.playing_one", "playlist_detail.notify.playing_other", n))
             return
-        items = [(t.source_path, t) for t in tracks if self._has_disk_file(t)]
+        items = [(t.source_path, t) for t in tracks if self._track_has_file(t)]
         if not items:
             notify(self._page_ref, t("playlist_detail.notify.no_files_on_disk"), kind="error")
             return
