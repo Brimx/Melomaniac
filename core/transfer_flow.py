@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import inspect
 import json
 import time
 from collections import Counter
@@ -823,6 +824,25 @@ class TransferRunner:
             # Todo lo previo sigue ahí y lo añadido desde entonces es un subconjunto de lo pedido.
             return bef_c <= obs_c and (obs_c - bef_c) <= req_c
 
+        async def _list_named_ids() -> list[str] | None:
+            lister = getattr(service, "list_library_playlists", None)
+            if not callable(lister):
+                return None
+            try:
+                res = lister(platform)
+                if not inspect.isawaitable(res):
+                    return None
+                pls = await res
+            except Exception:
+                return None
+            if not isinstance(pls, list):
+                return None
+            return [
+                str(p.id)
+                for p in pls
+                if getattr(p, "name", None) == title and getattr(p, "id", "")
+            ]
+
         target = {"platform": platform, "playlist": playlist_id, "title": title}
         reused_remote_id = ""
         with journal.claim("transfer") as claimed:
@@ -837,21 +857,19 @@ class TransferRunner:
                     continue
                 remote = prior.get("remote")
                 if not remote and not playlist_id:
-                    # Creación fallida antes de recibir ID remoto: comprobar si llegó a crearse
-                    # en la plataforma para reutilizarla sin crear duplicados.
-                    lister = getattr(service, "list_library_playlists", None)
-                    if callable(lister):
-                        try:
-                            existing_pls = await lister(platform)
-                        except Exception:
-                            existing_pls = None
-                        if isinstance(existing_pls, list):
-                            match_pl = next(
-                                (p for p in existing_pls if getattr(p, "name", None) == title and getattr(p, "id", "")),
+                    # Creación fallida antes de recibir ID remoto: reutilizar solo
+                    # una playlist con ese nombre que no existiera antes del intento.
+                    preexisting = prior.get("preexisting_ids")
+                    if isinstance(preexisting, list):
+                        current_ids = await _list_named_ids()
+                        if isinstance(current_ids, list):
+                            preexisting_set = set(preexisting)
+                            new_id = next(
+                                (pid for pid in current_ids if pid not in preexisting_set),
                                 None,
                             )
-                            if match_pl is not None:
-                                remote = str(match_pl.id)
+                            if new_id is not None:
+                                remote = new_id
                             else:
                                 await asyncio.to_thread(journal.update, job, "cancelled")
                                 continue
@@ -886,11 +904,11 @@ class TransferRunner:
                             # La playlist nueva ya se creó: reutilizarla sin crear duplicados.
                             reused_remote_id = str(remote)
                         continue
-                if phase == "review" and playlist_id and remote == playlist_id:
-                    # La verificación ya falló una vez (p. ej. la plataforma
-                    # deduplicó ids repetidos): el llamante anexa solo las que
-                    # faltan según una lectura fresca, así que el trabajo
-                    # anterior se supersede en vez de bloquear para siempre.
+                if phase in ("review", "submitted") and playlist_id and remote == playlist_id:
+                    # La verificación falló o el destino cambió por fuera tras un
+                    # corte: el llamante vuelve a leer el destino y anexa solo las
+                    # pistas que faltan, así que el trabajo anterior se cancela en
+                    # vez de bloquear la playlist para siempre.
                     await asyncio.to_thread(journal.update, job, "cancelled")
                     continue
                 raise RuntimeError("Comprueba el destino antes de repetir la operación anterior")
@@ -931,12 +949,14 @@ class TransferRunner:
                     return True, playlist_id, 0, []
             else:
                 before = []
+            preexisting_ids = None if playlist_id else await _list_named_ids()
             job = await asyncio.to_thread(journal.create, "mutation", {
                 "target": target, "remote": playlist_id, "request": digest(ids),
                 "before": digest(before),
                 "before_sorted": digest(sorted(before)),
                 "before_ids": list(before),
                 "requested_ids": list(ids),
+                "preexisting_ids": preexisting_ids,
                 "expected": digest(before + ids),
                 "expected_sorted": digest(sorted(before + ids)),
             })

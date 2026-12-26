@@ -562,6 +562,112 @@ class TestBug07To10And68LoadsAndNavigation(_IsolatedConfigTestCase):
         self.assertEqual(svc_dup.create_playlist.await_count, 1)
         self.assertEqual(dup_added, [["id2"]])
 
+    async def test_bug09_submitted_append_after_external_edit_reads_and_adds_only_missing(self) -> None:
+        from unittest.mock import AsyncMock
+        from core.jobs import JobJournal
+        from core.transfer_flow import TransferRunner
+
+        service = MagicMock()
+        # Intento 1 lee ["orig"] y falla con TimeoutError (queda en "submitted").
+        # El usuario edita la playlist por fuera: borra "orig" y agrega "manual"; "id1" ya quedó.
+        # Intento 2 lee ["manual", "id1"] en recuperación y lectura fresca, añade solo "id2" y verifica.
+        service.read_playlist_ids = AsyncMock(side_effect=[
+            ["orig"],
+            ["manual", "id1"],
+            ["manual", "id1"],
+            ["manual", "id1", "id2"],
+        ])
+        batches: list[list[str]] = []
+
+        async def _add_tracks(_plat, _pid, trs):
+            batches.append([t.id for t in trs])
+            if len(batches) == 1:
+                raise TimeoutError("cut before response")
+            return len(trs)
+
+        service.add_tracks_to_playlist = AsyncMock(side_effect=_add_tracks)
+        journal = JobJournal(self.cfg_dir / "jobs_ext_edit.sqlite3")
+        runner = TransferRunner(MagicMock(service=service, job_journal=journal))
+        tracks = [
+            Track("id1", "One", "Artist", "", "3:00", "", "Spotify"),
+            Track("id2", "Two", "Artist", "", "3:00", "", "Spotify"),
+        ]
+
+        with self.assertRaises(TimeoutError):
+            await runner.append_remote_tracks("Spotify", "pl_ext", tracks)
+
+        added = await runner.append_remote_tracks("Spotify", "pl_ext", tracks)
+        self.assertEqual(added, 1)
+        self.assertEqual(batches, [["id1", "id2"], ["id2"]])
+
+    async def test_bug09_failed_create_does_not_reuse_preexisting_same_name_playlist(self) -> None:
+        from unittest.mock import AsyncMock
+        from core.jobs import JobJournal
+        from core.transfer_flow import TransferRunner
+
+        # Caso A: Ya existe una playlist con el mismo nombre antes del intento (con otras canciones
+        # o vacía). Tras fallar create_playlist sin crear nada, el reintento NO debe reutilizarla ni
+        # bloquearse: debe crear la nueva playlist.
+        preexisting = SimpleNamespace(id="pl_existing", name="Repetida")
+        for existing_contents in ([], ["other_song"]):
+            with self.subTest(existing_contents=existing_contents):
+                svc = MagicMock()
+                svc.list_library_playlists = AsyncMock(return_value=[preexisting])
+                svc.read_playlist_ids = AsyncMock(return_value=list(existing_contents))
+                svc.add_tracks_to_playlist = AsyncMock()
+                calls = 0
+
+                async def _create(plat, title, ids, desc, *, on_created):
+                    nonlocal calls
+                    calls += 1
+                    if calls == 1:
+                        raise TimeoutError("failed before create")
+                    on_created("pl_brand_new")
+                    return True, "pl_brand_new", len(ids), []
+
+                svc.create_playlist = AsyncMock(side_effect=_create)
+                journal = JobJournal(self.cfg_dir / f"jobs_pre_{len(existing_contents)}.sqlite3")
+                runner = TransferRunner(MagicMock(service=svc, job_journal=journal, _log=MagicMock()))
+
+                res1 = await runner.create_remote_playlist("Spotify", "Repetida", ["id1", "id2"])
+                self.assertFalse(res1[0])
+                res2 = await runner.create_remote_playlist("Spotify", "Repetida", ["id1", "id2"])
+                self.assertEqual(res2, (True, "pl_brand_new", 2, []))
+                self.assertEqual(calls, 2)
+                svc.add_tracks_to_playlist.assert_not_awaited()
+
+        # Caso B: Existía "pl_existing" antes del intento Y el intento 1 alcanzó a crear "pl_new_orphan"
+        # (con "id1") antes de cortarse sin disparar on_created. El reintento reutiliza SOLO la nueva.
+        orphan = SimpleNamespace(id="pl_new_orphan", name="Repetida")
+        svc_b = MagicMock()
+        svc_b.list_library_playlists = AsyncMock(side_effect=[
+            [preexisting],              # snapshot previo al intento 1
+            [preexisting, orphan],      # listado en recuperación del intento 2
+        ])
+        svc_b.read_playlist_ids = AsyncMock(side_effect=[
+            ["id1"],
+            ["id1"],
+            ["id1", "id2"],
+        ])
+        added_targets: list[tuple[str, list[str]]] = []
+
+        async def _add_b(_plat, pid, trs):
+            added_targets.append((pid, [t.id for t in trs]))
+            return len(trs)
+
+        svc_b.add_tracks_to_playlist = AsyncMock(side_effect=_add_b)
+        svc_b.create_playlist = AsyncMock(side_effect=TimeoutError("timeout after server create"))
+        journal_b = JobJournal(self.cfg_dir / "jobs_pre_orphan.sqlite3")
+        runner_b = TransferRunner(MagicMock(service=svc_b, job_journal=journal_b, _log=MagicMock()))
+
+        r1 = await runner_b.create_remote_playlist("Spotify", "Repetida", ["id1", "id2"])
+        self.assertFalse(r1[0])
+        r2 = await runner_b.create_remote_playlist("Spotify", "Repetida", ["id1", "id2"])
+        self.assertEqual(r2[0], True)
+        self.assertEqual(r2[1], "pl_new_orphan")
+        self.assertEqual(svc_b.create_playlist.await_count, 1)
+        self.assertEqual(added_targets, [("pl_new_orphan", ["id2"])])
+
     def test_bug10_home_view_recovers_after_will_unmount_and_did_mount(self) -> None:
         from core.state import AppState
         from ui.views.home_view import HomeView

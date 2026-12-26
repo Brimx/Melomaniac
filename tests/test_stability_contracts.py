@@ -224,13 +224,17 @@ class TestResolvedWrites(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await restarted.append_remote_tracks("Spotify", "pl", self.tracks), 1)
         self.service.add_tracks_to_playlist.assert_awaited_once()
 
-    async def test_remote_mutation_blocks_replay(self):
+    async def test_remote_mutation_avoids_duplicate_replay_without_blocking(self):
         self.service.add_tracks_to_playlist = AsyncMock(side_effect=TimeoutError)
-        self.service.read_playlist_ids.side_effect = [["orig"], ["another", "id"]]
+        self.service.read_playlist_ids.side_effect = [
+            ["orig"],
+            ["another", "id"],
+            ["another", "id"],
+        ]
         with self.assertRaises(TimeoutError):
             await self.runner.append_remote_tracks("Spotify", "pl", self.tracks)
-        with self.assertRaises(RuntimeError):
-            await self.runner.append_remote_tracks("Spotify", "pl", self.tracks)
+        added = await self.runner.append_remote_tracks("Spotify", "pl", self.tracks)
+        self.assertEqual(added, 0)
         self.service.add_tracks_to_playlist.assert_awaited_once()
 
     async def test_division_lost_response_after_creation_only_reads(self):
