@@ -369,28 +369,57 @@ def _letter_header_row(letter: str, count: int) -> ft.Container:
     return hdr
 
 
-def build_catalog_sectioned_rows(
+def plan_catalog_sectioned_rows(
     groups: list[CatalogGroup],
     *,
     cols: int,
     art_box: int,
     use_letter_headers: bool,
-    on_open: Callable[[CatalogGroup], None],
-    pending_artist_slots: list[tuple[str, ft.Container]] | None = None,
-    card_cache: dict[tuple, ft.Control] | None = None,
-) -> tuple[list[ft.Control], list[str], dict[str, float]]:
-    """Construye filas virtualizables con alturas fijas y offsets exactos por letra.
+) -> tuple[list[tuple], list[str], dict[str, float]]:
+    """Planifica filas ligeras (sin construir controles Flet) y offsets exactos por letra.
 
-    Usar ``scroll_to(offset=...)`` en vez de ``scroll_key`` permite saltar
-    instantáneamente a cualquier letra aunque esa sección aún no esté montada
-    en el viewport del ``ft.ListView`` virtualizado.
+    Permite montar las primeras filas al instante y materializar el resto por
+    tandas sin bloquear el hilo UI en bibliotecas grandes.
     """
     cols = max(1, int(cols))
     row_h = art_box + 66
-    controls: list[ft.Control] = []
+    specs: list[tuple] = []
     letters: list[str] = []
     section_offsets: dict[str, float] = {}
     y_cursor = 0.0
+
+    def _plan_grid_rows(items: list[CatalogGroup]) -> None:
+        nonlocal y_cursor
+        for i in range(0, len(items), cols):
+            specs.append(("row", items[i : i + cols]))
+            y_cursor += row_h + SPACE_3
+
+    if use_letter_headers:
+        for letter, items in group_catalog_by_letter(groups):
+            letters.append(letter)
+            section_offsets[letter] = y_cursor
+            specs.append(("header", letter, len(items)))
+            y_cursor += _LETTER_HEADER_H + SPACE_3
+            _plan_grid_rows(items)
+    else:
+        _plan_grid_rows(groups)
+
+    return specs, letters, section_offsets
+
+
+def materialize_catalog_rows(
+    specs: list[tuple],
+    *,
+    cols: int,
+    art_box: int,
+    on_open: Callable[[CatalogGroup], None],
+    pending_artist_slots: list[tuple[str, ft.Container]] | None = None,
+    card_cache: dict[tuple, ft.Control] | None = None,
+) -> list[ft.Control]:
+    """Materializa una tanda de especificaciones en controles Flet listos para montar."""
+    cols = max(1, int(cols))
+    row_h = art_box + 66
+    controls: list[ft.Control] = []
 
     def _get_or_build_card(g: CatalogGroup) -> ft.Control:
         cache_key = None
@@ -422,33 +451,56 @@ def build_catalog_sectioned_rows(
             card_cache[cache_key] = card
         return card
 
-    def _append_grid_rows(items: list[CatalogGroup]) -> None:
-        nonlocal y_cursor
-        for i in range(0, len(items), cols):
-            chunk = items[i : i + cols]
-            row_ctrls: list[ft.Control] = [_get_or_build_card(g) for g in chunk]
-            for _ in range(cols - len(chunk)):
-                row_ctrls.append(ft.Container(expand=True))
-            row_key = "_".join(g.key for g in chunk)
-            row_box = ft.Container(
-                key=f"cat_row_{row_key}",
-                height=row_h,
-                content=ft.Row(controls=row_ctrls, spacing=SPACE_3),
-            )
-            row_box._isolated = True
-            controls.append(row_box)
-            y_cursor += row_h + SPACE_3
+    for spec in specs:
+        if spec[0] == "header":
+            controls.append(_letter_header_row(spec[1], spec[2]))
+            continue
+        chunk: list[CatalogGroup] = spec[1]
+        row_ctrls: list[ft.Control] = [_get_or_build_card(g) for g in chunk]
+        for _ in range(cols - len(chunk)):
+            row_ctrls.append(ft.Container(expand=True))
+        row_key = "_".join(g.key for g in chunk)
+        row_box = ft.Container(
+            key=f"cat_row_{row_key}",
+            height=row_h,
+            content=ft.Row(controls=row_ctrls, spacing=SPACE_3),
+        )
+        row_box._isolated = True
+        controls.append(row_box)
 
-    if use_letter_headers:
-        for letter, items in group_catalog_by_letter(groups):
-            letters.append(letter)
-            section_offsets[letter] = y_cursor
-            controls.append(_letter_header_row(letter, len(items)))
-            y_cursor += _LETTER_HEADER_H + SPACE_3
-            _append_grid_rows(items)
-    else:
-        _append_grid_rows(groups)
+    return controls
 
+
+def build_catalog_sectioned_rows(
+    groups: list[CatalogGroup],
+    *,
+    cols: int,
+    art_box: int,
+    use_letter_headers: bool,
+    on_open: Callable[[CatalogGroup], None],
+    pending_artist_slots: list[tuple[str, ft.Container]] | None = None,
+    card_cache: dict[tuple, ft.Control] | None = None,
+) -> tuple[list[ft.Control], list[str], dict[str, float]]:
+    """Construye filas virtualizables con alturas fijas y offsets exactos por letra.
+
+    Usar ``scroll_to(offset=...)`` en vez de ``scroll_key`` permite saltar
+    instantáneamente a cualquier letra aunque esa sección aún no esté montada
+    en el viewport del ``ft.ListView`` virtualizado.
+    """
+    specs, letters, section_offsets = plan_catalog_sectioned_rows(
+        groups,
+        cols=cols,
+        art_box=art_box,
+        use_letter_headers=use_letter_headers,
+    )
+    controls = materialize_catalog_rows(
+        specs,
+        cols=cols,
+        art_box=art_box,
+        on_open=on_open,
+        pending_artist_slots=pending_artist_slots,
+        card_cache=card_cache,
+    )
     return controls, letters, section_offsets
 
 

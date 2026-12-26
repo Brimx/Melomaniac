@@ -751,6 +751,58 @@ class TestBug13AlbumsPerformance(_IsolatedConfigTestCase):
         await asyncio.sleep(0.32)
         self.assertEqual(refresh_calls, 1)
 
+    async def test_bug13_700_albums_first_mount_and_first_search_build_lazily_under_200ms(self) -> None:
+        import time
+        from core.library_catalog import CatalogGroup, LibraryCatalog
+        from services.library_state import LibraryState
+        from ui.views.library_catalog_view import ALBUMS_TAB_KEY
+        from ui.views.library_view import LibraryView
+
+        letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        groups = [
+            CatalogGroup(
+                kind="albums",
+                key=f"alb_{i}",
+                label=f"{letters[i % 26]} Album {i:04d}",
+                subtitle=f"Artist {i}",
+                tracks=[],
+                cover_urls=[f"https://example.invalid/cover_{i}.jpg"],
+            )
+            for i in range(700)
+        ]
+        page = MagicMock()
+        page.width = 1280
+        page.height = 800
+        page.overlay = []
+        page.services = []
+        lv = LibraryView(page, LibraryState(service=None), service=None)
+        lv._catalog = LibraryCatalog(artists=[], albums=groups, genres=[], years=[], total_tracks=700)
+        lv._catalog_dirty = False
+        lv._platform = ALBUMS_TAB_KEY
+
+        # 1) Primer montaje: NO debe construir las 700 tarjetas síncronamente y debe quedar < 200 ms
+        t0 = time.perf_counter()
+        lv._refresh()
+        mount_ms = (time.perf_counter() - t0) * 1000.0
+        self.assertLess(mount_ms, 200.0, f"Primer montaje tardó {mount_ms:.1f} ms")
+        self.assertLess(len(lv._catalog_card_cache), 100)
+        batch_task = lv._catalog_batch_task
+        self.assertIsNotNone(batch_task)
+        batch_task.cancel()
+
+        # 2) Primera búsqueda amplia (con caché fría) tampoco debe bloquear >= 200 ms ni construir todo de golpe
+        lv._catalog_card_cache.clear()
+        lv._search_query = "Album"
+        t1 = time.perf_counter()
+        lv._refresh()
+        search_ms = (time.perf_counter() - t1) * 1000.0
+        self.assertLess(search_ms, 200.0, f"Primera búsqueda tardó {search_ms:.1f} ms")
+        self.assertLess(len(lv._catalog_card_cache), 100)
+        batch_task2 = lv._catalog_batch_task
+        self.assertIsNotNone(batch_task2)
+        await batch_task2
+        self.assertEqual(len(lv._catalog_card_cache), 700)
+
 
 class TestBug19_38_39_40_49_66SharedBackend(_IsolatedConfigTestCase):
     def test_bug19_corrupt_jobs_sqlite_is_quarantined_and_recreated(self) -> None:

@@ -42,11 +42,12 @@ from ui.views.library_catalog_view import (
     YEARS_TAB_KEY,
     build_alphabet_scrubber,
     build_catalog_header,
-    build_catalog_sectioned_rows,
     compute_catalog_layout,
     default_sort_for_kind,
     hydrate_artist_photos,
     make_catalog_summary_and_loader,
+    materialize_catalog_rows,
+    plan_catalog_sectioned_rows,
 )
 from ui.views.library_filters import ALL_PLAYLISTS_TAB_KEY, HOME_TAB_KEY, _short_label
 from ui.views.playlist_detail_view import PlaylistDetailView
@@ -752,30 +753,51 @@ def _refresh_catalog(view, tab_key: str) -> None:
     pending_artists: list[tuple[str, ft.Container]] = []
     cols, art_box = compute_catalog_layout(view._page_ref)
     use_letter_headers = kind in ("artists", "albums", "genres") and sort_mode in ("alpha_asc", "alpha_desc")
-    rows_ctrl, letters, section_offsets = build_catalog_sectioned_rows(
+    row_specs, letters, section_offsets = plan_catalog_sectioned_rows(
         filtered,
         cols=cols,
         art_box=art_box,
         use_letter_headers=use_letter_headers,
-        on_open=view._open_catalog_group,
-        pending_artist_slots=pending_artists if kind == "artists" else None,
-        card_cache=card_cache,
     )
     show_scrubber = use_letter_headers and len(letters) >= 2
     compact = is_compact(view._page_ref)
     view._catalog_list.padding = ft.Padding.only(right=(34 if compact else 30) if show_scrubber else 0)
     _CATALOG_INITIAL_ROWS = 8
-    _CATALOG_CHUNK_ROWS = 12
-    if len(rows_ctrl) > _CATALOG_INITIAL_ROWS:
+    _CATALOG_CHUNK_ROWS = 8
+    _is_stale = lambda g=gen, k=tab_key: (
+        view._catalog_gen != g or view._platform != k or view._detail is not None
+    )
+    if len(row_specs) > _CATALOG_INITIAL_ROWS:
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
-            view._catalog_list.controls = rows_ctrl
+            view._catalog_list.controls = materialize_catalog_rows(
+                row_specs,
+                cols=cols,
+                art_box=art_box,
+                on_open=view._open_catalog_group,
+                pending_artist_slots=pending_artists if kind == "artists" else None,
+                card_cache=card_cache,
+            )
         else:
-            view._catalog_list.controls = rows_ctrl[:_CATALOG_INITIAL_ROWS]
-            remaining_rows = rows_ctrl[_CATALOG_INITIAL_ROWS:]
+            view._catalog_list.controls = materialize_catalog_rows(
+                row_specs[:_CATALOG_INITIAL_ROWS],
+                cols=cols,
+                art_box=art_box,
+                on_open=view._open_catalog_group,
+                pending_artist_slots=pending_artists if kind == "artists" else None,
+                card_cache=card_cache,
+            )
+            remaining_specs = row_specs[_CATALOG_INITIAL_ROWS:]
 
-            async def _append_catalog_rows(rem=remaining_rows, cur_gen=gen, cur_tab=tab_key) -> None:
+            async def _append_catalog_rows(
+                rem=remaining_specs,
+                cur_gen=gen,
+                cur_tab=tab_key,
+                cur_kind=kind,
+                cur_cols=cols,
+                cur_art=art_box,
+            ) -> None:
                 try:
                     for offset in range(0, len(rem), _CATALOG_CHUNK_ROWS):
                         await asyncio.sleep(0.016)
@@ -785,8 +807,21 @@ def _refresh_catalog(view, tab_key: str) -> None:
                             or view._detail is not None
                         ):
                             return
-                        view._catalog_list.controls.extend(rem[offset : offset + _CATALOG_CHUNK_ROWS])
+                        chunk_pending: list[tuple[str, ft.Container]] = []
+                        chunk_ctrls = materialize_catalog_rows(
+                            rem[offset : offset + _CATALOG_CHUNK_ROWS],
+                            cols=cur_cols,
+                            art_box=cur_art,
+                            on_open=view._open_catalog_group,
+                            pending_artist_slots=chunk_pending if cur_kind == "artists" else None,
+                            card_cache=card_cache,
+                        )
+                        view._catalog_list.controls.extend(chunk_ctrls)
                         safe_update(view._catalog_list)
+                        if chunk_pending:
+                            spawn_task(
+                                hydrate_artist_photos(chunk_pending, is_stale=_is_stale)
+                            )
                 except asyncio.CancelledError:
                     return
                 finally:
@@ -795,7 +830,14 @@ def _refresh_catalog(view, tab_key: str) -> None:
 
             view._catalog_batch_task = loop.create_task(_append_catalog_rows())
     else:
-        view._catalog_list.controls = rows_ctrl
+        view._catalog_list.controls = materialize_catalog_rows(
+            row_specs,
+            cols=cols,
+            art_box=art_box,
+            on_open=view._open_catalog_group,
+            pending_artist_slots=pending_artists if kind == "artists" else None,
+            card_cache=card_cache,
+        )
 
     stack_controls: list[ft.Control] = [view._catalog_list]
     if show_scrubber:
