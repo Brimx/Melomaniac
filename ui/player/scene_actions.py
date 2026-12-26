@@ -95,17 +95,28 @@ def _on_edit_meta_click(scene, _e=None) -> None:
 
 
 def _show_similar_tracks(scene, seed: PlayableTrack) -> None:
+    from services.network_state import current_network_state
     from ui.components.widgets import app_dialog, close_dialog, dialog_action, notify
 
     async def _show() -> None:
+        if not current_network_state().connected:
+            notify(scene._page_ref, t("player.radio.offline"), kind="warn")
+            return
+        failed = False
         try:
             tracks = await scene.player_bar.similar_tracks(seed)
         except Exception:
             tracks = []
+            failed = True
         if scene.player_bar.queue.current is not seed:
             return
         if not tracks:
-            notify(scene._page_ref, t("player.radio.empty"), kind="warn")
+            key = (
+                "player.radio.offline"
+                if (failed or not current_network_state().connected)
+                else "player.radio.empty"
+            )
+            notify(scene._page_ref, t(key), kind="warn")
             return
 
         def _play(track) -> None:

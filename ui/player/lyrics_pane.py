@@ -598,20 +598,50 @@ class LyricsPane(ft.Container):
         self._safe_update()
 
         async def _run() -> None:
-            lyrics_svc = _import_lyrics_service()
-            res = await asyncio.to_thread(
-                lyrics_svc.translate_lyrics_lines,
-                raw_lines,
-                target_lang,
-            )
-            if tgen != self._translate_gen or fgen != self._fetch_gen:
-                return
-            self._translating = False
-            if res.error:
+            from services.network_state import current_network_state
+            from ui.components.widgets import notify
+
+            if not current_network_state().connected:
+                if tgen != self._translate_gen or fgen != self._fetch_gen:
+                    return
+                self._translating = False
                 self._translation = None
                 self._show_translation = False
                 self._sync_translate_btn()
                 self._safe_update()
+                notify(self._page_ref, t("player.lyrics.translate_offline"), kind="warn")
+                return
+            lyrics_svc = _import_lyrics_service()
+            if lyrics_svc is None:
+                if tgen != self._translate_gen or fgen != self._fetch_gen:
+                    return
+                self._translating = False
+                self._sync_translate_btn()
+                self._safe_update()
+                notify(self._page_ref, t("player.lyrics.translate_error"), kind="error")
+                return
+            try:
+                res = await asyncio.to_thread(
+                    lyrics_svc.translate_lyrics_lines,
+                    raw_lines,
+                    target_lang,
+                )
+            except Exception:
+                res = None
+            if tgen != self._translate_gen or fgen != self._fetch_gen:
+                return
+            self._translating = False
+            if res is None or getattr(res, "error", ""):
+                self._translation = None
+                self._show_translation = False
+                self._sync_translate_btn()
+                self._safe_update()
+                err_key = (
+                    "player.lyrics.translate_offline"
+                    if not current_network_state().connected
+                    else "player.lyrics.translate_error"
+                )
+                notify(self._page_ref, t(err_key), kind="error")
                 return
             self._translation = res
             self._show_translation = not res.same_language and bool(res.lines)
