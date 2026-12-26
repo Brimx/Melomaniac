@@ -496,9 +496,11 @@ class AppState:
         def _apply_progress(total: int, name: str) -> None:
             if not loading_active:
                 return
+            next_state = LoadState.LOADING_TRACKS if total else self.load_state
+            if name == self.playlist_name and next_state == self.load_state:
+                return
             self.playlist_name = name
-            if total:
-                self.load_state = LoadState.LOADING_TRACKS
+            self.load_state = next_state
             self.notify()
 
         def _progress(_fetched: int, total: int, name: str) -> None:

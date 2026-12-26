@@ -467,7 +467,7 @@ class MusicApiService:
         """Solo lecturas completas de red. El caché de disco no identifica al propietario."""
         with self._details_lock:
             return {
-                key: tracks for key, (marker, tracks) in self._details.items()
+                key: tracks for key, (marker, _meta, tracks) in self._details.items()
                 if marker is getattr(self._clients.get(key[0]), "library_session", None)
             }
 
@@ -481,9 +481,22 @@ class MusicApiService:
             if meta.read_complete is not True or meta.from_stale_cache or meta.source_total != len(tracks):
                 return
             # Conservar referencias acotadas en RAM, sin copiar audio o credenciales.
-            self._details[key] = (marker, tuple(tracks))
-            while sum(len(rows) for _, rows in self._details.values()) > 20_000 or len(self._details) > 100:
+            self._details[key] = (marker, meta, tuple(tracks))
+            while sum(len(rows) for _, _, rows in self._details.values()) > 20_000 or len(self._details) > 100:
                 self._details.pop(next(iter(self._details)))
+
+    def _fast_library_account(self, platform: str) -> str:
+        """Cuenta local conocida sin llamadas de red (reutilizable para caché de Biblioteca)."""
+        account = self.known_library_account(platform)
+        if account:
+            return account
+        if platform == "Apple Music":
+            client = self._clients.data.get("Apple Music")
+            headers = getattr(client, "_am_headers", None) or {}
+            token = headers.get("media-user-token")
+            if token:
+                return account_id_for("Apple Music/library", token)
+        return ""
 
     async def fetch_playlist(
         self,
@@ -515,13 +528,28 @@ class MusicApiService:
         if storefront and not playlist_id.startswith("p."):
             fetch = partial(client.fetch_playlist, playlist_id, storefront=storefront)
             cache_id = f"{storefront}:{playlist_id}"
-        cached = playlist_cache.load(platform, cache_id) if use_cache and persist_cache else None
-        if cached is not None:
-            is_fresh = cached.is_fresh()
-            cached.meta.from_stale_cache = not is_fresh
-            if not is_fresh:
-                self._schedule_playlist_refresh(platform, cache_id, fetch)
-            return cached.meta, cached.tracks
+        if use_cache and persist_cache:
+            # 1) Copia en memoria de la sesión actual (0 ms, sin disco ni red).
+            marker = getattr(client, "library_session", None)
+            with self._details_lock:
+                mem = self._details.get((platform, cache_id))
+            if mem is not None and marker is not None and mem[0] is marker:
+                return mem[1], list(mem[2])
+            # 2) Caché general de playlists (leído fuera del loop UI).
+            cached = await asyncio.to_thread(playlist_cache.load, platform, cache_id)
+            # 3) Si falta, reutilizar la copia ya sincronizada por Biblioteca de la cuenta activa.
+            if cached is None:
+                account = self._fast_library_account(platform)
+                if account:
+                    cached = await asyncio.to_thread(
+                        playlist_cache.load, platform, cache_id, account_ref=account
+                    )
+            if cached is not None:
+                is_fresh = cached.is_fresh()
+                cached.meta.from_stale_cache = not is_fresh
+                if not is_fresh:
+                    self._schedule_playlist_refresh(platform, cache_id, fetch)
+                return cached.meta, cached.tracks
         # El breaker protege llamadas de red: una copia en disco se sirve
         # aunque la plataforma esté en cooldown.
         self._cb[platform].check_or_raise()

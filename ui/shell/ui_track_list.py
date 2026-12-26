@@ -17,8 +17,9 @@ from ui.theme.icons import PIcons
 # Por encima de este número conviene un único update del ListView en vez de
 # publicar una actualización por fila (transferencias masivas, reordenamientos).
 _ROW_UPDATE_BATCH_THRESHOLD = 16
-_INITIAL_LIST_ROW_BATCH = 40
+_INITIAL_LIST_ROW_BATCH = 20
 _LIST_ROW_CHUNK_SIZE = 40
+_LIST_ROW_CHUNK_YIELD_S = 0.016
 
 
 def _calc_skeleton_count(ui) -> int:
@@ -330,6 +331,18 @@ def _sync_list_state(ui, s, is_loading: bool, is_ready: bool, is_error: bool, is
         ui._list_area.visible = not catalog_open
     if hasattr(ui, "_catalog_panel"):
         ui._catalog_panel.visible = catalog_open
+    if is_loading:
+        prev_batch = getattr(ui, "_list_batch_task", None)
+        if prev_batch is not None and not prev_batch.done():
+            try:
+                prev_batch.cancel()
+            except Exception:
+                pass
+        ui._list_batch_task = None
+        ui._list_batch_gen = int(getattr(ui, "_list_batch_gen", 0)) + 1
+        ui._list_target_order = []
+        if getattr(ui, "_list_view", None) is not None and ui._list_view.controls:
+            ui._list_view.controls.clear()
     if is_error:
         ui._error_text.value = s.load_error
     if is_ready:
@@ -337,9 +350,9 @@ def _sync_list_state(ui, s, is_loading: bool, is_ready: bool, is_error: bool, is
         is_dual = bool(getattr(s, 'show_dual', False) or getattr(s, 'dual_mode', 'lista') in ("doble", "preview"))
         if is_dual and getattr(s, 'source_tracks', None) and len(s.source_tracks) > 0:
             # izquierda = SOURCE intacta (§25) — muestra base sin filtro de segmento
-            ui._sync_list_view(s.source_tracks)
+            ui._sync_list_view(s.source_tracks, update_lv=False)
         else:
-            ui._sync_list_view(s.display_tracks)
+            ui._sync_list_view(s.display_tracks, update_lv=False)
         ui._stop_skeleton_pulse()
     has_tracks = len(s.tracks) > 0
     ui._organize_btn.disabled = not has_tracks
@@ -376,7 +389,7 @@ def _on_reorder_track(ui, e) -> None:
     ui.state.move_track_to_position(tracks[int(old_idx)].id, int(new_idx) + 1)
 
 
-def _sync_list_view(ui, tracks: list[Track]) -> None:
+def _sync_list_view(ui, tracks: list[Track], *, update_lv: bool = True) -> None:
     lv = ui._list_view
     download_busy = ui.state.download_state == TransferState.RUNNING
     done_by_id = {
@@ -398,7 +411,15 @@ def _sync_list_view(ui, tracks: list[Track]) -> None:
     # compara orden además de conjunto para detectar reorden (SOURCE vs RESULT §25)
     existing_order = [c.track.id for c in lv.controls if hasattr(c, "track")]
     incoming_order = [t.id for t in tracks]
-    if existing_order != incoming_order:
+    batch_task = getattr(ui, "_list_batch_task", None)
+    batch_active = batch_task is not None and not batch_task.done()
+    same_streaming_target = (
+        batch_active
+        and getattr(ui, "_list_target_order", None) == incoming_order
+        and len(existing_order) <= len(incoming_order)
+        and incoming_order[:len(existing_order)] == existing_order
+    )
+    if existing_order != incoming_order and not same_streaming_target:
         # Si es solo un reordenamiento de las mismas pistas, reutilizar las filas en sitio
         # (sin shimmer ni reconstrucción completa al arrastrar o cambiar el número).
         if (
@@ -428,10 +449,12 @@ def _sync_list_view(ui, tracks: list[Track]) -> None:
                 reordered.append(row)
             if len(reordered) == len(tracks):
                 lv.controls[:] = reordered
-                try:
-                    lv.update()
-                except Exception:
-                    pass
+                ui._list_target_order = incoming_order
+                if update_lv:
+                    try:
+                        lv.update()
+                    except Exception:
+                        pass
                 return
         # shimmer entre recargas organizar/dividir (reemplaza opacity, mantiene zoom)
         try:
@@ -439,15 +462,15 @@ def _sync_list_view(ui, tracks: list[Track]) -> None:
                 ui._trigger_shimmer_reload(duration_ms=280)
         except Exception:
             pass
-        prev_batch = getattr(ui, "_list_batch_task", None)
-        if prev_batch is not None and not prev_batch.done():
+        if batch_active and batch_task is not None:
             try:
-                prev_batch.cancel()
+                batch_task.cancel()
             except Exception:
                 pass
         ui._list_batch_task = None
         ui._list_batch_gen = int(getattr(ui, "_list_batch_gen", 0)) + 1
         batch_gen = ui._list_batch_gen
+        ui._list_target_order = incoming_order
 
         lv.controls.clear()
         show_album = not getattr(getattr(ui, "player_queue", None), "is_open", False)
@@ -501,7 +524,7 @@ def _sync_list_view(ui, tracks: list[Track]) -> None:
                     idx = _INITIAL_LIST_ROW_BATCH + 1
                     try:
                         for offset in range(0, len(rem_tracks), _LIST_ROW_CHUNK_SIZE):
-                            await asyncio.sleep(0)
+                            await asyncio.sleep(_LIST_ROW_CHUNK_YIELD_S)
                             if getattr(ui, "_list_batch_gen", 0) != gen:
                                 return
                             chunk = rem_tracks[offset:offset + _LIST_ROW_CHUNK_SIZE]
@@ -521,10 +544,11 @@ def _sync_list_view(ui, tracks: list[Track]) -> None:
                             ui._list_batch_task = None
 
                 ui._list_batch_task = loop.create_task(_append_rest())
-        try:
-            lv.update()
-        except Exception:
-            pass
+        if update_lv:
+            try:
+                lv.update()
+            except Exception:
+                pass
         return
 
     # Mismo orden: refresca solo las filas cuyo contenido cambió. El zip
