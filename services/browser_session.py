@@ -23,9 +23,16 @@ import tempfile
 import time
 from typing import Iterator
 
-import httpx
-
 from core.i18n import t
+
+
+def __getattr__(name: str):
+    if name == "httpx":
+        import httpx
+
+        globals()["httpx"] = httpx
+        return httpx
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 from core.platform import is_android, shared_httpx_verify
 from services.authentication import (
     BROWSER_JSON_FIXED,
@@ -727,7 +734,7 @@ def derive_apple_public_bearer() -> str | None:
         "Chrome/131.0.0.0 Safari/537.36"
     )
     try:
-        with httpx.Client(
+        with __getattr__("httpx").Client(
             timeout=8.0,
             follow_redirects=True,
             headers={"User-Agent": ua},

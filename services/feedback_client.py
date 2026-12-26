@@ -19,10 +19,11 @@ import platform
 import re
 import threading
 from dataclasses import dataclass
-from typing import Any, Sequence
+from typing import TYPE_CHECKING, Any, Sequence
 from urllib.parse import urlencode
 
-import httpx
+if TYPE_CHECKING:
+    import httpx
 
 from core.i18n import t
 from core.config import (
@@ -464,6 +465,7 @@ async def submit_feedback(
     base_url = api_url.rstrip("/")
     headers = _build_headers()
     post_started = False
+    import httpx
 
     try:
         async with httpx.AsyncClient(

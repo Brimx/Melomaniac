@@ -5,9 +5,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from hashlib import md5
+from typing import TYPE_CHECKING
 from urllib.parse import quote, urlencode
 
-import httpx
+if TYPE_CHECKING:
+    import httpx
 
 from core.listening import ExternalListen, ListenEvent
 from services.listening_import import account_reference, parse_lastfm, parse_listenbrainz
@@ -35,6 +37,8 @@ class ListenWindow:
 
 
 def _json(http: httpx.Client, method: str, url: str, **kwargs) -> dict:
+    import httpx
+
     ambiguous = "uncertain" if method == "POST" else "waiting"
     try:
         response = http.request(method, url, timeout=15.0, follow_redirects=False, **kwargs)

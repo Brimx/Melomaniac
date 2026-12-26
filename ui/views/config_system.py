@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import flet as ft
 
 from core.config import APP_VERSION, REPO_URL
 from core.i18n import t
-from services import desktop_integration, settings_store, update_flow
+from services import desktop_integration, settings_store
+
+if TYPE_CHECKING:
+    from services import update_flow
 from services.authentication import CONFIG_DIR
 from ui.components.widgets import (
     _ghost_btn,
@@ -345,6 +348,8 @@ async def _on_check_updates(view, e=None) -> None:
     view._update_check_btn.disabled = True
     safe_update(view._update_check_btn)
     try:
+        from services import update_flow
+
         plan = await update_flow.check_update()
         view._render_update_result(plan)
     finally:
@@ -368,6 +373,8 @@ def _render_update_result(view, plan: update_flow.UpdatePlan) -> None:
             )
         )
     elif plan.has_update:
+        from services import update_flow
+
         size_txt = update_flow.format_bytes(plan.effective_download_size)
         mode_txt = ""
         if plan.can_auto_update:

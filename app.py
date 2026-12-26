@@ -83,9 +83,6 @@ import flet as ft
 
 from core import i18n
 from core.i18n import t
-from core.jobs import JobJournal
-from core.state import AppState
-from services.api_service import MusicApiService
 from services import settings_store
 from services.authentication import ensure_config_dir, load_runtime_env
 from ui.mobile import (
@@ -95,7 +92,6 @@ from ui.mobile import (
     set_mobile_preview,
 )
 from ui.theme.fonts import build_font_registry
-from ui.shell.main_ui import PlaylistManagerUI
 from ui.theme.tokens import BG_LIST, WINDOW_MIN_H, WINDOW_MIN_W
 
 # Dimensión solicitada por `--mobile` / `--mobile=WxH` en escritorio.
@@ -491,22 +487,25 @@ async def main(page: ft.Page) -> None:
         # de breakers huérfanos (regla 1). Se crea State primero con service
         # temporal None y luego se inyecta el Service.
 
+        from core.insights import MusicInsights
+        from core.jobs import JobJournal
+        from core.state import AppState
+        from core.sync_runtime import make_runner, watch_schedule
+        from services.api_service import MusicApiService
+        from ui.shell.main_ui import PlaylistManagerUI
+
         state = AppState(
             service=None,  # type: ignore[arg-type]
             job_journal=JobJournal(config_dir / "jobs.sqlite3"),
         )
         service = MusicApiService(state.cb)
         state.service = service
-        from core.insights import MusicInsights
-        from core.sync_runtime import make_runner, watch_schedule
-
         state.insights = MusicInsights(state.job_journal, session_details=service.session_details)
         state.playlist_sync = make_runner(service, state.job_journal)
         ui           = PlaylistManagerUI(page, state)
         if getattr(ui, "player_bar", None) is not None:
             ui.player_bar.listening = state.insights.recorder
             ui.player_bar.listening.rate = ui.player_bar.get_audio_effects().speed
-            await asyncio.to_thread(state.insights.start)
         sync_task = None
         library_task = None
 
@@ -584,7 +583,6 @@ async def main(page: ft.Page) -> None:
         ui.auth_manager       = auth_manager
         service.auth_manager  = auth_manager
         state.on_auth_failure = auth_manager.record_operation_failure
-        await state.load_recoverable_jobs()
 
         # Pila raíz: la app y, encima, la bienvenida (primera ejecución o
         # reabierta desde Config). Al cerrar se retira el overlay.
@@ -662,8 +660,18 @@ async def main(page: ft.Page) -> None:
             )
 
         async def _startup() -> None:
-            """Verifica todas las sesiones después de montar la interfaz."""
+            """Verifica todas las sesiones e inicializa tareas de fondo después de montar la UI."""
             nonlocal sync_task, library_task
+            if getattr(ui, "player_bar", None) is not None and not _shutdown_once[0]:
+                try:
+                    await asyncio.to_thread(state.insights.start)
+                except Exception as exc:  # pylint: disable=broad-exception-caught
+                    state.log(f"[WARN] insights ({type(exc).__name__})")
+            if not _shutdown_once[0]:
+                try:
+                    await state.load_recoverable_jobs()
+                except Exception as exc:  # pylint: disable=broad-exception-caught
+                    state.log(f"[WARN] recoverable_jobs ({type(exc).__name__})")
             await auth_manager.run_startup_check()
             if not _shutdown_once[0]:
                 sync_task = asyncio.create_task(_check_follows())

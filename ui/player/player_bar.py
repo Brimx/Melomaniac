@@ -18,7 +18,7 @@ import threading
 import time
 from collections import deque
 from datetime import datetime
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 import flet as ft
 import flet_audio as fta
@@ -32,8 +32,10 @@ from core.playback import (
     deserialize_playback_item,
     serialize_playback_item,
 )
-from services.mpris_service import MPRISService
 from services import settings_store
+
+if TYPE_CHECKING:
+    from services.mpris_service import MPRISService
 from ui.theme.tokens import (
     BG_PANEL,
     BG_SURFACE,

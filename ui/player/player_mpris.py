@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import os
+from typing import TYPE_CHECKING
 
 from core.models import Track
 from core.playback import PlayableTrack, PlaybackState, RepeatMode, normalize_playback_state
 from services import settings_store
-from services.mpris_service import LoopStatus, MPRISService, PlaybackStatus
+
+if TYPE_CHECKING:
+    from services.mpris_service import MPRISService
 
 
 class MprisController:
@@ -123,6 +126,8 @@ class MprisController:
         svc = p._dbus_mpris
         if svc is None:
             return
+        from services.mpris_service import LoopStatus, PlaybackStatus
+
         if p.queue.current is None:
             svc.clear_track()
         st = normalize_playback_state(p._audio_state)

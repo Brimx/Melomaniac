@@ -13,9 +13,19 @@ import os
 import threading
 import time
 from pathlib import Path
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 
-import requests
+if TYPE_CHECKING:
+    import requests
+
+
+def __getattr__(name: str):
+    if name == "requests":
+        import requests
+
+        globals()["requests"] = requests
+        return requests
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 from core.config import COVER_HTTP_TIMEOUT as TIMEOUT
 from core.config import COVER_MAX_BYTES as MAX_BYTES
@@ -273,7 +283,7 @@ def _shared_session() -> requests.Session:
     global _SESSION
     with _LOCK:
         if _SESSION is None:
-            _SESSION = share_requests_tls(requests.Session())
+            _SESSION = share_requests_tls(__getattr__("requests").Session())
         return _SESSION
 
 

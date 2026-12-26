@@ -19,14 +19,27 @@ from core.playback import (
     build_playable_track,
     build_stream_playable_track,
 )
-from engine.download_search import (
-    invalidate_stream_cache,
-    resolve_stream_info,
-    search_playback_candidates,
-)
 from services import settings_store
 from services.audio_extensions import report_stream_failure, resolve_stream_with_extensions
 from ui.components.widgets import notify, safe_update
+
+
+def resolve_stream_info(*args, **kwargs):
+    from engine.download_search import resolve_stream_info as _impl
+
+    return _impl(*args, **kwargs)
+
+
+def invalidate_stream_cache(*args, **kwargs):
+    from engine.download_search import invalidate_stream_cache as _impl
+
+    return _impl(*args, **kwargs)
+
+
+def search_playback_candidates(*args, **kwargs):
+    from engine.download_search import search_playback_candidates as _impl
+
+    return _impl(*args, **kwargs)
 
 _STREAM_PREFETCH_AHEAD = 4
 _STREAM_PREFETCH_CONCURRENCY = 2

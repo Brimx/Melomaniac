@@ -12,10 +12,8 @@ from core.i18n import t
 from core.models import Track
 from core.playback import PlayableTrack, RepeatMode, build_playable_for_track
 from core.radio import select_radio_tracks
-from engine.download_search import resolve_stream_info
 from services import settings_store
 from services.audio_extensions import resolve_stream_with_extensions
-from services.radio import get_radio_candidates
 from ui.components.widgets import notify
 from ui.player.bar_playback import _header_options
 
@@ -138,10 +136,14 @@ async def similar_tracks(bar, item: PlayableTrack) -> list[Track]:
         if request.candidates is not None:
             candidates = request.candidates
         else:
+            from services.radio import get_radio_candidates
+
             candidates = await asyncio.to_thread(
                 get_radio_candidates, item.track, webpage_url=item.webpage_url,
             )
     else:
+        from services.radio import get_radio_candidates
+
         candidates = await asyncio.to_thread(
             get_radio_candidates, item.track, webpage_url=item.webpage_url,
         )
@@ -152,6 +154,8 @@ async def similar_tracks(bar, item: PlayableTrack) -> list[Track]:
 
 async def _fetch_radio(bar, request: _RadioRequest) -> None:
     try:
+        from services.radio import get_radio_candidates
+
         request.candidates = await asyncio.to_thread(
             get_radio_candidates, request.seed.track,
             webpage_url=request.seed.webpage_url, radio=request.explicit,
@@ -165,6 +169,8 @@ async def _fetch_radio(bar, request: _RadioRequest) -> None:
         next_tracks = bar._radio_batch(request, 1)
         if next_tracks and not next_tracks[0].source_path:
             try:
+                from engine.download_search import resolve_stream_info
+
                 quality = bar._active_stream_quality()
                 await asyncio.to_thread(
                     resolve_stream_with_extensions,

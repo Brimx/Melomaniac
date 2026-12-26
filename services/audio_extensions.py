@@ -22,11 +22,12 @@ import shutil
 import tempfile
 import threading
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode, urlsplit
 import zipfile
 
-import httpx
+if TYPE_CHECKING:
+    import httpx
 
 from core.audio_extensions import (
     AudioExtensionManifest,
@@ -281,6 +282,8 @@ async def fetch_repository_index(
     except ValueError as exc:
         return None, str(exc)
     headers = {"User-Agent": f"Melomaniac/{APP_VERSION} ({REPO_URL})", "Accept": "application/json"}
+    import httpx
+
     try:
         async with httpx.AsyncClient(
             timeout=timeout_s,
@@ -509,6 +512,8 @@ async def install_extension_from_url(
     last_err = "No se pudo descargar la extensión."
     final_url = safe_url
     downloaded: bytes | None = None
+    import httpx
+
     try:
         async with httpx.AsyncClient(
             timeout=timeout_s,
@@ -702,6 +707,8 @@ async def _guard_request_async(request: httpx.Request) -> None:
 
 
 def _new_client(timeout_s: float) -> httpx.Client:
+    import httpx
+
     return httpx.Client(
         timeout=timeout_s,
         follow_redirects=True,
@@ -712,6 +719,8 @@ def _new_client(timeout_s: float) -> httpx.Client:
 
 def _request_limited(client: httpx.Client, method: str, url: str, **kwargs: Any) -> httpx.Response:
     """Petición cuyo cuerpo no puede llenar la memoria."""
+    import httpx
+
     with client.stream(method, url, **kwargs) as resp:
         body = bytearray()
         for chunk in resp.iter_bytes():

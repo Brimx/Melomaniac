@@ -1,24 +1,31 @@
 """Diálogos modales y flujos de organización, transferencia, exportación y recuperación."""
 
-from ui.dialogs.export_dialog import open_export_dialog
-from ui.dialogs.feedback_dialog import open_feedback_dialog
-from ui.dialogs.merge_dialog import open_merge_dialog
-from ui.dialogs.playlist_meta_dialog import PlaylistMetaDialog, PlaylistMetaResult
-from ui.dialogs.recovery_panel import AlternativeSearchPanel, RecoveryCandidate
-from ui.dialogs.transfer_dialog import execute_new_playlist_transfer, open_transfer_dialog
-from ui.dialogs.transfer_report import TransferReportDialog
-from ui.dialogs.update_dialog import open_update_dialog
+from __future__ import annotations
 
-__all__ = [
-    "AlternativeSearchPanel",
-    "PlaylistMetaDialog",
-    "PlaylistMetaResult",
-    "RecoveryCandidate",
-    "TransferReportDialog",
-    "execute_new_playlist_transfer",
-    "open_export_dialog",
-    "open_feedback_dialog",
-    "open_merge_dialog",
-    "open_transfer_dialog",
-    "open_update_dialog",
-]
+import importlib
+
+_LAZY_EXPORTS: dict[str, tuple[str, str]] = {
+    "AlternativeSearchPanel": ("ui.dialogs.recovery_panel", "AlternativeSearchPanel"),
+    "PlaylistMetaDialog": ("ui.dialogs.playlist_meta_dialog", "PlaylistMetaDialog"),
+    "PlaylistMetaResult": ("ui.dialogs.playlist_meta_dialog", "PlaylistMetaResult"),
+    "RecoveryCandidate": ("ui.dialogs.recovery_panel", "RecoveryCandidate"),
+    "TransferReportDialog": ("ui.dialogs.transfer_report", "TransferReportDialog"),
+    "execute_new_playlist_transfer": ("ui.dialogs.transfer_dialog", "execute_new_playlist_transfer"),
+    "open_export_dialog": ("ui.dialogs.export_dialog", "open_export_dialog"),
+    "open_feedback_dialog": ("ui.dialogs.feedback_dialog", "open_feedback_dialog"),
+    "open_merge_dialog": ("ui.dialogs.merge_dialog", "open_merge_dialog"),
+    "open_transfer_dialog": ("ui.dialogs.transfer_dialog", "open_transfer_dialog"),
+    "open_update_dialog": ("ui.dialogs.update_dialog", "open_update_dialog"),
+}
+
+__all__ = list(_LAZY_EXPORTS)
+
+
+def __getattr__(name: str):
+    target = _LAZY_EXPORTS.get(name)
+    if target is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    mod_name, attr_name = target
+    value = getattr(importlib.import_module(mod_name), attr_name)
+    globals()[name] = value
+    return value

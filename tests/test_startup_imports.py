@@ -46,6 +46,61 @@ assert not loaded, f"índice local importó módulos pesados: {loaded}"
 """
 
 
+_FULL_ANDROID_UI_CHECK = r"""
+import asyncio
+import sys
+import tempfile
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import app
+from core.insights import MusicInsights
+from core.jobs import JobJournal
+from core.state import AppState
+from core.sync_runtime import make_runner
+from services.api_service import MusicApiService
+from ui.shell.main_ui import PlaylistManagerUI
+
+
+async def _run():
+    with tempfile.TemporaryDirectory() as tmp:
+        page = SimpleNamespace(
+            width=390.0,
+            height=844.0,
+            platform=app.ft.PagePlatform.ANDROID,
+            overlay=[],
+            controls=[],
+            services=[],
+            fonts={},
+            update=MagicMock(),
+            run_task=lambda c, *a, **kw: None,
+            window=SimpleNamespace(),
+        )
+        state = AppState(service=None, job_journal=JobJournal(Path(tmp) / "jobs.sqlite3"))
+        service = MusicApiService(state.cb)
+        state.service = service
+        state.insights = MusicInsights(state.job_journal, session_details=service.session_details)
+        state.playlist_sync = make_runner(service, state.job_journal)
+        PlaylistManagerUI(page, state)
+
+
+asyncio.run(_run())
+forbidden = (
+    "yt_dlp",
+    "ytmusicapi",
+    "spotapi",
+    "mutagen",
+    "cryptography",
+    "httpx",
+    "requests",
+    "dbus_next",
+)
+loaded = [name for name in forbidden if name in sys.modules]
+assert not loaded, f"imports pesados al montar la UI inicial Android: {loaded}"
+"""
+
+
 class StartupImportTest(unittest.TestCase):
     def test_startup_does_not_load_platform_clients(self) -> None:
         proc = subprocess.run(
@@ -63,6 +118,19 @@ class StartupImportTest(unittest.TestCase):
     def test_local_index_and_library_do_not_load_ytdlp(self) -> None:
         proc = subprocess.run(
             [sys.executable, "-c", _LOCAL_INDEX_CHECK],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(
+            proc.returncode,
+            0,
+            msg=f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}",
+        )
+
+    def test_android_initial_ui_mount_defers_heavy_runtime_libraries(self) -> None:
+        proc = subprocess.run(
+            [sys.executable, "-c", _FULL_ANDROID_UI_CHECK],
             capture_output=True,
             text=True,
             check=False,

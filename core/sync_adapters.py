@@ -23,7 +23,6 @@ from core.playlist_sync import (
 from core.sync_store import SyncStore
 from engine.audio_metadata import read_stream_info
 from engine.download_paths import ffmpeg_available
-from engine.downloader import download_audio
 from engine.local_manifests import load_local_manifest, mutate_local_manifest
 from engine.normalizer import normalize_isrc
 from services.platforms._common import GLOBAL_API_SEMAPHORE
@@ -155,18 +154,25 @@ class MusicSyncAdapter:
 
 class LocalDownloadSyncAdapter:
     def __init__(self, store: SyncStore, music: MusicSyncAdapter, manifests_dir: Path,
-                 *, download=download_audio) -> None:
+                 *, download=None) -> None:
         self.store = store
         self.music = music
         self.manifests_dir = Path(manifests_dir)
         self._download = download
+
+    def _resolve_download(self):
+        if self._download is not None:
+            return self._download
+        from engine.downloader import download_audio
+
+        return download_audio
 
     async def validate(self, target: DownloadTarget) -> None:
         await asyncio.to_thread(self._target, target)
         if is_android():
             if target.audio_format != ANDROID_AUDIO_FORMAT:
                 raise SyncBlocked(SyncStatus.ERROR, "unsupported_android_format")
-        elif self._download is download_audio and not await asyncio.to_thread(ffmpeg_available):
+        elif self._download is None and not await asyncio.to_thread(ffmpeg_available):
             raise SyncBlocked(SyncStatus.ERROR, "ffmpeg_unavailable")
 
     def _target(self, target: DownloadTarget):
@@ -216,8 +222,10 @@ class LocalDownloadSyncAdapter:
             return DownloadOutcome("retry", "not_enough_disk_space", job)
         self.store.require_current(link)
 
+        download_fn = self._resolve_download()
+
         def checked_download(track, **kwargs):
-            result = self._download(track, **kwargs)
+            result = download_fn(track, **kwargs)
             if result.ok and not self._usable(Path(result.path), target, track):
                 raise SyncBlocked(SyncStatus.REVIEW, "unexpected_audio")
             return result

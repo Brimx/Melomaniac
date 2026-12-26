@@ -56,9 +56,10 @@ from functools import partial
 import json
 import os
 from threading import Lock
-from typing import Any, Callable, Optional
+from typing import TYPE_CHECKING, Any, Callable, Optional
 
-import httpx
+if TYPE_CHECKING:
+    import httpx
 
 from core.cache import SingleFlight, make_cache_key, make_search_flight_key
 from core.library_models import PlaylistSummary
@@ -126,9 +127,9 @@ def _platform_client(platform: str) -> property:
 class _PlatformClients(UserDict):
     """Conserva las claves de plataforma y crea cada cliente al consultarlo."""
 
-    def __init__(self, http_session: httpx.Client):
+    def __init__(self, http_session_provider: Callable[[], Any]):
         super().__init__({"YouTube Music": None, "Apple Music": None, "Spotify": None})
-        self._http_session = http_session
+        self._http_session_provider = http_session_provider
         self._lock = Lock()
 
     def __getitem__(self, platform: str):
@@ -146,11 +147,11 @@ class _PlatformClients(UserDict):
         if platform == "Apple Music":
             from services.platforms.apple import AppleClient
 
-            return AppleClient(self._http_session)
+            return AppleClient(self._http_session_provider())
         if platform == "Spotify":
             from services.platforms.spotify import SpotifyClient
 
-            return SpotifyClient(self._http_session)
+            return SpotifyClient(self._http_session_provider())
         raise KeyError(platform)
 
     def cleanup(self) -> None:
@@ -199,21 +200,41 @@ class MusicApiService:
         self._playlist_refresh_tasks: set[asyncio.Task] = set()
         self.auth_manager = None
 
-        _am_ua = (
+        self._am_ua = (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
             "AppleWebKit/537.36 (KHTML, like Gecko) "
             "Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0"
         )
-        self._http_session = httpx.Client(
-            headers={"User-Agent": _am_ua},
-            timeout=10.0,
-            follow_redirects=True,
-            verify=shared_httpx_verify(),
-        )
-        self._clients = _PlatformClients(self._http_session)
+        self._http_session_lock = Lock()
+        self._http_session_obj: Any = None
+        self._clients = _PlatformClients(self._get_http_session)
         self._unconfigured_auth_errors: dict[str, str] = {}
         self._library_identity = AccountVerifier(self)
         self._library_accounts = {}
+
+    def _get_http_session(self):
+        sess = self._http_session_obj
+        if sess is not None:
+            return sess
+        with self._http_session_lock:
+            if self._http_session_obj is None:
+                import httpx
+
+                self._http_session_obj = httpx.Client(
+                    headers={"User-Agent": self._am_ua},
+                    timeout=10.0,
+                    follow_redirects=True,
+                    verify=shared_httpx_verify(),
+                )
+            return self._http_session_obj
+
+    @property
+    def _http_session(self):
+        return self._get_http_session()
+
+    @_http_session.setter
+    def _http_session(self, value) -> None:
+        self._http_session_obj = value
 
     def _require_client(self, platform: str):
         client = self._clients.get(platform)
@@ -225,10 +246,12 @@ class MusicApiService:
         if getattr(self, "_shutdown_cleaned", False):
             return
         self._shutdown_cleaned = True
-        try:
-            self._http_session.close()
-        except OSError:
-            pass
+        sess = self._http_session_obj
+        if sess is not None:
+            try:
+                sess.close()
+            except OSError:
+                pass
         for task in list(self._playlist_refresh_tasks):
             if not task.done():
                 task.cancel()
@@ -480,7 +503,9 @@ class MusicApiService:
     # ── Playlist Fetching ──────────────────────────────────────────────
 
     def library_session_marker(self, platform: str):
-        return getattr(self._clients.get(platform), "library_session", None)
+        """Referencia de sesión activa sin instanciar clientes que aún no se han inicializado."""
+        client = self._clients.data.get(platform)
+        return getattr(client, "library_session", None) if client is not None else None
 
     def has_library_session(self, platform: str) -> bool:
         client = self._clients.data.get(platform)
