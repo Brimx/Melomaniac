@@ -6,8 +6,8 @@
       {
         "kind": "improvement",
         "icon": "SPARKLE",
-        "title": "Menos RAM en PC y navegación fluida en móvil",
-        "body": "Hasta un 60 % menos de memoria en Windows (1.237 → 473 MB) y liberación de memoria en Linux. En móvil, listas paginadas bajo demanda, cambio de vistas sin reconstruir la pantalla y menús ⋮ instantáneos."
+        "title": "Menos RAM en PC, arranque rápido y móvil nativo",
+        "body": "Hasta un 60 % menos de memoria en Windows (1.237 → 473 MB), liberación en Linux y arranque más rápido al cargar dependencias bajo demanda. En Android, listas virtualizadas nativas con portadas en disco, cambio de vistas instantáneo y menús ⋮ ágiles."
       },
       {
         "kind": "improvement",
@@ -31,7 +31,7 @@
         "kind": "fix",
         "icon": "WRENCH",
         "title": "Estabilidad Android y más de 70 correcciones",
-        "body": "Media3 1.11.2, cierre y reapertura en Android sin pantalla negra ni avisos colgados, primer Play directo, favoritos en barra/cola/Reproduciendo, descargas que ya no se pausan solas al fallar y cierre de sesión limpio en Biblioteca."
+        "body": "Media3 1.11.2 con blindaje de audio y segundo plano (Motorola G22/G32), cierre y reapertura sin pantalla negra ni avisos colgados, primer Play directo, favoritos en barra/cola/Reproduciendo, descargas que no se pausan solas y cierre de sesión limpio."
       }
     ]
   },

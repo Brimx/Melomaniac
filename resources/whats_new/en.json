@@ -6,8 +6,8 @@
       {
         "kind": "improvement",
         "icon": "SPARKLE",
-        "title": "Lower desktop RAM & smooth mobile navigation",
-        "body": "Up to 60% less memory on Windows (1,237 → 473 MB) and memory trim on Linux. On mobile, on-demand paginated lists, instant view switching without rebuilding screens, and snappy ⋮ menus."
+        "title": "Lower desktop RAM, faster startup & native mobile UI",
+        "body": "Up to 60% less memory on Windows (1,237 → 473 MB), memory trim on Linux, and faster startup with on-demand library loading. On Android, native virtualized track lists with disk cover cache, instant view switching, and snappy ⋮ menus."
       },
       {
         "kind": "improvement",
@@ -31,7 +31,7 @@
         "kind": "fix",
         "icon": "WRENCH",
         "title": "Android stability & 70+ audit fixes",
-        "body": "Media3 1.11.2, clean Android close and reopen without black screens or stuck notifications, direct first Play, fixed favorites across bar/queue/Now Playing, downloads no longer auto-pausing on errors, and clean sign-out in Library."
+        "body": "Media3 1.11.2 with audio & background hardening (Motorola G22/G32), clean close and reopen without black screens or stuck notifications, direct first Play, fixed favorites across bar/queue/Now Playing, downloads no longer auto-pausing, and clean sign-out."
       }
     ]
   },

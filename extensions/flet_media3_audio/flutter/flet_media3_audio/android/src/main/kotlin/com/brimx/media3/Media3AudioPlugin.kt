@@ -133,20 +133,25 @@ class Media3AudioPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCall
         eventChannel.setStreamHandler(null)
         eventSink = null
         Media3AudioEngine.setEventEmitter(null)
-        try {
-            Media3AudioEngine.pause()
-            Media3AudioEngine.release()
-        } catch (_: Throwable) {
-        }
-        stopAllBackgroundServices()
-        // Cuando MainActivity destruye el FlutterEngine (cierre por Atrás o Recientes),
-        // terminar el proceso evita que SeriousPython quede colgado y abra en negro.
-        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+        // En dispositivos de 4 GB RAM (Moto G22/G32), Android puede reciclar el FlutterEngine
+        // en segundo plano mientras suena música; conservar MelomaniacMediaService vivo si
+        // hay reproducción activa. El cierre por Recientes lo atiende onTaskRemoved().
+        if (!Media3AudioEngine.isPlaying()) {
             try {
-                android.os.Process.killProcess(android.os.Process.myPid())
+                Media3AudioEngine.pause()
+                Media3AudioEngine.release()
             } catch (_: Throwable) {
             }
-        }, 200L)
+            stopAllBackgroundServices()
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                try {
+                    if (!Media3AudioEngine.isPlaying()) {
+                        android.os.Process.killProcess(android.os.Process.myPid())
+                    }
+                } catch (_: Throwable) {
+                }
+            }, 200L)
+        }
     }
 
     private fun registerVolumeReceiver() {

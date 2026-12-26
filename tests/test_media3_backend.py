@@ -261,6 +261,15 @@ class TestMedia3AudioBackend(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Process.killProcess", media_svc)
         self.assertIn("attachedActivity?.isFinishing", plugin_kt)
         self.assertIn("AppLifecycleState.DETACH", app_py)
+        # Blindajes preventivos Motorola G22/G32 (PCM 16-bit, sin offload, EQ en STATE_READY,
+        # WAKE_MODE_LOCAL, artwork base64 y preservación de música activa en onDetachedFromEngine).
+        self.assertIn("setEnableFloatOutput(false)", media_svc)
+        self.assertIn("AudioOffloadPreferences.DEFAULT", media_svc)
+        self.assertIn("WAKE_MODE_LOCAL", media_svc)
+        self.assertNotIn("WAKE_MODE_NETWORK", media_svc)
+        self.assertIn("player?.playbackState != Player.STATE_READY", media_svc)
+        self.assertIn("PICTURE_TYPE_FRONT_COVER", media_svc)
+        self.assertIn("if (!Media3AudioEngine.isPlaying())", plugin_kt)
 
     def test_media3_rpc_position_and_duration_timeout_safely(self) -> None:
         import asyncio

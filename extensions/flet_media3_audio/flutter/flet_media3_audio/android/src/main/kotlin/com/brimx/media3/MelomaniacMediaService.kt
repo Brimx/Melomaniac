@@ -25,6 +25,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
@@ -52,6 +53,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -402,14 +404,29 @@ object Media3AudioEngine {
         val mediaSourceFactory = DefaultMediaSourceFactory(ctx)
             .setDataSourceFactory(DefaultDataSource.Factory(ctx, httpFactory))
 
-        val renderersFactory = DefaultRenderersFactory(ctx)
-            .setEnableDecoderFallback(true)
+        val renderersFactory = object : DefaultRenderersFactory(ctx) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean,
+            ): AudioSink {
+                // Fuerza PCM entero estándar (evita float 32-bit en HALs MediaTek/Motorola).
+                return DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(false)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .build()
+            }
+        }.setEnableDecoderFallback(true)
 
         val exo = ExoPlayer.Builder(ctx, renderersFactory)
             .setMediaSourceFactory(mediaSourceFactory)
             .setAudioAttributes(attrs, true)
             .setHandleAudioBecomingNoisy(true)
-            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .setWakeMode(C.WAKE_MODE_LOCAL)
+            .build()
+        exo.trackSelectionParameters = exo.trackSelectionParameters
+            .buildUpon()
+            .setAudioOffloadPreferences(TrackSelectionParameters.AudioOffloadPreferences.DEFAULT)
             .build()
 
         exo.addListener(object : Player.Listener {
@@ -489,7 +506,11 @@ object Media3AudioEngine {
             }
 
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
-                attachEqualizer(audioSessionId)
+                // Solo enlazar Equalizer cuando el AudioTrack ya está listo (STATE_READY),
+                // evitando conflictos tempranos con Dolby Atmos / AudioFlinger en Motorola.
+                if (exo.playbackState == Player.STATE_READY) {
+                    attachEqualizer(audioSessionId)
+                }
             }
         })
 
@@ -531,7 +552,8 @@ object Media3AudioEngine {
     }
 
     private fun attachEqualizer(sessionId: Int) {
-        if (!eqEnabled) {
+        val hasActiveGain = eqEnabled && eqBandsDb.any { abs(it) > 0.05 }
+        if (!hasActiveGain) {
             if (equalizer != null) {
                 try {
                     equalizer?.release()
@@ -542,6 +564,7 @@ object Media3AudioEngine {
             }
             return
         }
+        if (player?.playbackState != Player.STATE_READY) return
         if (sessionId == C.AUDIO_SESSION_ID_UNSET || sessionId <= 0) return
         if (equalizer != null && equalizerSessionId == sessionId) {
             applyEqualizerBands()
@@ -606,9 +629,21 @@ object Media3AudioEngine {
             .setDisplayTitle(title)
             .setSubtitle(artist)
         val trimmedArt = artworkUrl.trim()
-        if (trimmedArt.startsWith("http://") || trimmedArt.startsWith("https://") || trimmedArt.startsWith("file://")) {
+        if (trimmedArt.startsWith("data:image/")) {
+            val sep = trimmedArt.indexOf(";base64,")
+            if (sep > 0) {
+                try {
+                    val b64 = trimmedArt.substring(sep + 8)
+                    val bytes = Base64.decode(b64, Base64.DEFAULT)
+                    if (bytes.isNotEmpty() && bytes.size <= 512 * 1024) {
+                        metaBuilder.setArtworkData(bytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+                    }
+                } catch (_: Throwable) {
+                }
+            }
+        } else if (trimmedArt.startsWith("http://") || trimmedArt.startsWith("https://") || trimmedArt.startsWith("file://")) {
             metaBuilder.setArtworkUri(Uri.parse(trimmedArt))
-        } else if (trimmedArt.isNotEmpty()) {
+        } else if (trimmedArt.isNotEmpty() && trimmedArt.length <= 1024) {
             val f = File(trimmedArt)
             if (f.isFile) {
                 metaBuilder.setArtworkUri(Uri.fromFile(f))
