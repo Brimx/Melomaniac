@@ -404,9 +404,18 @@ class LibraryView(ft.Container):
         sources = tuple(self._visible_sources())
         if sources == self._visible_sources_cache:
             return
+        prev_platform = self._platform
         self._rebuild_platform_selector()
+        if self._detail is not None:
+            detail_plat = getattr(getattr(self._detail, "summary", None), "platform", "")
+            if detail_plat and detail_plat != LOCAL_LIBRARY_LABEL and detail_plat not in sources:
+                self._on_back_from_detail()
+                return
         if self._detail is None:
-            safe_update(self._platform_row)
+            if self._platform != prev_platform:
+                self._refresh()
+            else:
+                safe_update(self._platform_row)
 
     _filter_menu_label = library_filters._filter_menu_label
     _sync_filter_btn_label = library_filters._sync_filter_btn_label
@@ -600,7 +609,8 @@ class LibraryView(ft.Container):
 
     def refresh(self, *, update: bool = True) -> None:
         """Refresca la vista al volver desde el rail sin pisar detalles abiertos."""
-        self._local_dirty = True
+        if self._detail is None:
+            self._local_dirty = True
         self._refresh(update=update)
 
     _invalidate_local = library_sections._invalidate_local
@@ -616,6 +626,14 @@ class LibraryView(ft.Container):
             self._lib_dirty = True
             return
         self._lib_dirty = False
+        sources = tuple(self._visible_sources())
+        if sources != self._visible_sources_cache:
+            self._rebuild_platform_selector()
+        if self._detail is not None:
+            detail_plat = getattr(getattr(self._detail, "summary", None), "platform", "")
+            if detail_plat and detail_plat != LOCAL_LIBRARY_LABEL and detail_plat not in sources:
+                self._on_back_from_detail()
+                return
         self._request_local_sections()
         if self._detail is not None:
             return

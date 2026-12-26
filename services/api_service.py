@@ -581,16 +581,25 @@ class MusicApiService:
             fetch = partial(client.fetch_playlist, playlist_id, storefront=storefront)
             cache_id = f"{storefront}:{playlist_id}"
         if use_cache and persist_cache:
+            from services import settings_store as _ss
+
+            allow_disk_cache = not _ss.is_platform_signed_out(platform)
+            if platform == "Apple Music" and playlist_id.startswith("p.") and not getattr(client, "_am_headers", None):
+                allow_disk_cache = False
             # 1) Copia en memoria de la sesión actual (0 ms, sin disco ni red).
             marker = getattr(client, "library_session", None)
             with self._details_lock:
                 mem = self._details.get((platform, cache_id))
-            if mem is not None and marker is not None and mem[0] is marker:
+            if allow_disk_cache and mem is not None and marker is not None and mem[0] is marker:
                 return mem[1], list(mem[2])
             # 2) Caché general de playlists (leído fuera del loop UI).
-            cached = await asyncio.to_thread(playlist_cache.load, platform, cache_id)
+            cached = (
+                await asyncio.to_thread(playlist_cache.load, platform, cache_id)
+                if allow_disk_cache
+                else None
+            )
             # 3) Si falta, reutilizar la copia ya sincronizada por Biblioteca de la cuenta activa.
-            if cached is None:
+            if allow_disk_cache and cached is None:
                 account = self._fast_library_account(platform)
                 if account:
                     cached = await asyncio.to_thread(

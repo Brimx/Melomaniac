@@ -142,11 +142,11 @@ def test_network_error_during_search_stays_recoverable(tmp_path):
         skip_existing=True,
     )
     assert res.ok is False
-    assert res.code == DOWNLOAD_PAUSED
+    assert res.code != DOWNLOAD_PAUSED
     state, payload = journal.get(job_id)
-    assert state == "paused"
+    assert state == "failed"
     assert payload.get("error") != "no_match"
-    assert any(jid == job_id for jid, _, _ in journal.recoverable("download"))
+    assert "getaddrinfo" in str(payload.get("error") or "")
 
 
 # ---------------------------------------------------------------------------
@@ -417,9 +417,12 @@ def test_parse_m3u_with_bom_preserves_paths_and_ignores_header(tmp_path):
     assert title == "Bohemian Rhapsody"
     assert Path(path) == audio
 
-    # Importación vía LibraryState desde archivo con BOM UTF-8
-    lib = LibraryState()
-    manifest = asyncio.run(lib.import_playlist_from_file(str(m3u_path), name="BOM Test"))
+    # Importación vía LibraryState desde archivo con BOM UTF-8 (en directorio temporal aislado)
+    import engine.local_manifests as lm
+
+    with patch.object(lm, "LOCAL_PLAYLISTS_DIR", tmp_path / "local_playlists"):
+        lib = LibraryState()
+        manifest = asyncio.run(lib.import_playlist_from_file(str(m3u_path), name="BOM Test"))
     assert len(manifest.tracks) == 1
     assert manifest.tracks[0].name == "Bohemian Rhapsody"
     assert Path(manifest.tracks[0].source_path) == audio
@@ -593,7 +596,9 @@ def test_storage_error_reported_as_text_marks_failed_not_paused(tmp_path):
     state, code = _run("Descarga fallida: unable to write data: [Errno 28] No space left on device")
     assert state == "failed"
     assert code != DOWNLOAD_PAUSED
-    assert _run("Descarga fallida: HTTP Error 503")[0] == "paused"
+    state_503, code_503 = _run("Descarga fallida: HTTP Error 503")
+    assert state_503 == "failed"
+    assert code_503 != DOWNLOAD_PAUSED
 
 
 # ---------------------------------------------------------------------------
@@ -635,7 +640,7 @@ def test_export_xspf_strips_illegal_xml_control_chars(tmp_path):
 def test_track_list_cancels_pending_batch_when_search_narrows_to_visible_prefix():
     import ui.shell.ui_track_list as utl
 
-    assert utl._LIST_ROW_CHUNK_SIZE <= 20
+    assert utl._INITIAL_LIST_ROW_BATCH <= 40
 
     tracks = [_track(id=f"id{i}", name=f"Track {i}", artist="Artist", platform="Local") for i in range(60)]
     lv = SimpleNamespace(controls=[], update=MagicMock())
@@ -671,18 +676,20 @@ def test_track_list_cancels_pending_batch_when_search_narrows_to_visible_prefix(
     async def _run():
         with (
             patch.object(utl, "SongRow", _FakeRow),
-            patch("ui.mobile.is_compact", return_value=False),
+            patch("ui.mobile.is_compact", return_value=True),
+            patch("ui.mobile.manage_mobile.CompactTrackRow", _FakeRow),
         ):
-            # Carga inicial de 60 pistas: pinta 20 y deja tarea pendiente para las 40 restantes
+            # Carga inicial de 60 pistas en compacto: pinta la primera página + botón «Mostrar más»
             utl._sync_list_view(ui, tracks, update_lv=False)
-            first_task = ui._list_batch_task
-            assert first_task is not None and not first_task.done()
+            assert ui._list_batch_task is None
+            rendered = [c for c in lv.controls if hasattr(c, "track")]
+            assert len(rendered) == utl._INITIAL_LIST_ROW_BATCH
+            assert ui._list_load_more_ctrl is not None
 
             # El usuario filtra la búsqueda y el resultado coincide exactamente con el prefijo ya visible
             utl._sync_list_view(ui, tracks[: utl._INITIAL_LIST_ROW_BATCH], update_lv=False)
-            await asyncio.sleep(0)
-            assert first_task.cancelled() or first_task.done()
-            assert len(lv.controls) == utl._INITIAL_LIST_ROW_BATCH
+            rendered_after = [c for c in lv.controls if hasattr(c, "track")]
+            assert len(rendered_after) == utl._INITIAL_LIST_ROW_BATCH
 
     asyncio.run(_run())
 

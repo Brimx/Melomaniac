@@ -514,8 +514,19 @@ async def main(page: ft.Page) -> None:
             # Primero los catálogos pequeños de todas las sesiones verificadas.
             ready = []
             from core.library_models import LibraryLoadState
+            from services import settings_store as _ss
+
+            no_creds = getattr(state, "auth_no_credentials", None) or {}
             for platform in state.PLATFORMS:
                 if state.auth_session_ok.get(platform) is not True:
+                    if (
+                        _ss.is_platform_signed_out(platform)
+                        or no_creds.get(platform) is True
+                    ) and callable(getattr(library_state, "clear_platform_snapshot", None)):
+                        try:
+                            library_state.clear_platform_snapshot(platform)
+                        except Exception:
+                            pass
                     continue
                 snapshot = await library_state.sync_source(platform)
                 if snapshot.state == LibraryLoadState.READY:

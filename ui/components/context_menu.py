@@ -280,7 +280,12 @@ def show_context_menu(
     overlay_holder: dict[str, ft.Control | None] = {"control": None}
     host_holder: dict[str, ft.Container | None] = {"host": None}
 
-    def _dismiss(_e=None, *, update_page: bool = True) -> None:
+    def _dismiss(_e=None, *, update_page: bool = True, disable_auto: bool = False) -> None:
+        if disable_auto:
+            try:
+                ft.context.disable_auto_update()
+            except Exception:
+                pass
         ctrl = overlay_holder["control"]
         host = host_holder["host"]
         if page is not None:
@@ -432,9 +437,9 @@ def show_context_menu(
             right=0,
             bottom=0,
             content=ft.GestureDetector(
-                on_tap=_dismiss,
-                on_tap_down=_dismiss,
-                on_secondary_tap_down=_dismiss,
+                on_tap=lambda _e: _dismiss(_e, disable_auto=True),
+                on_tap_down=lambda _e: _dismiss(_e, disable_auto=True),
+                on_secondary_tap_down=lambda _e: _dismiss(_e, disable_auto=True),
                 content=ft.Container(expand=True, bgcolor=ft.Colors.with_opacity(0.55, ft.Colors.BLACK)),
             ),
         )
@@ -462,9 +467,9 @@ def show_context_menu(
             right=0,
             bottom=0,
             content=ft.GestureDetector(
-                on_tap=_dismiss,
-                on_tap_down=_dismiss,
-                on_secondary_tap_down=_dismiss,
+                on_tap=lambda _e: _dismiss(_e, disable_auto=True),
+                on_tap_down=lambda _e: _dismiss(_e, disable_auto=True),
+                on_secondary_tap_down=lambda _e: _dismiss(_e, disable_auto=True),
                 content=ft.Container(expand=True, bgcolor=ft.Colors.TRANSPARENT),
             ),
         )
@@ -524,14 +529,26 @@ def show_context_menu(
                 pass
         else:
             # Solo reordena el overlay (coste de page.update) si hay otro control
-            # visual visible encima; ignora servicios invisibles (Media3Audio/MediaSession).
+            # visual visible encima; ignora servicios invisibles y diálogos cerrados.
             host_idx = overlay.index(host)
             above = overlay[host_idx + 1 :]
+            service_cls = getattr(ft, "Service", ())
+            closed_modal_types = tuple(
+                cls
+                for cls in (
+                    getattr(ft, "AlertDialog", None),
+                    getattr(ft, "BottomSheet", None),
+                    getattr(ft, "SnackBar", None),
+                    getattr(ft, "Banner", None),
+                )
+                if isinstance(cls, type)
+            )
             needs_z_bump = any(
                 bool(getattr(ctrl, "visible", True))
                 and not (
-                    type(ctrl).__name__ in ("Media3Audio", "MediaSession")
-                    or (isinstance(ctrl, (ft.AlertDialog, ft.BottomSheet)) and not getattr(ctrl, "open", False))
+                    (isinstance(service_cls, type) and isinstance(ctrl, service_cls))
+                    or type(ctrl).__name__ in ("Media3Audio", "MediaSession", "FilePicker", "Audio")
+                    or (closed_modal_types and isinstance(ctrl, closed_modal_types) and not getattr(ctrl, "open", False))
                 )
                 for ctrl in above
             )
@@ -540,6 +557,11 @@ def show_context_menu(
                     overlay.remove(host)
                     overlay.append(host)
                 except ValueError:
+                    pass
+            else:
+                try:
+                    ft.context.disable_auto_update()
+                except Exception:
                     pass
             host.content = overlay_ctrl
             host.visible = True

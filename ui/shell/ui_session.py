@@ -114,6 +114,7 @@ def _sign_out_platforms(ui, platforms: list[str]) -> None:
         await asyncio.to_thread(_clear_sync)
         svc = getattr(ui.state, "service", None)
         clients = getattr(svc, "_clients", None) if svc is not None else None
+        lib_state = getattr(ui, "library_state", None)
         for p in platforms:
             if hasattr(ui.state, "auth_session_ok"):
                 ui.state.auth_session_ok[p] = False
@@ -125,6 +126,11 @@ def _sign_out_platforms(ui, platforms: list[str]) -> None:
                 cl = clients[p]
                 if callable(getattr(cl, "cleanup", None)):
                     cl.cleanup()
+            if lib_state is not None and callable(getattr(lib_state, "clear_platform_snapshot", None)):
+                try:
+                    lib_state.clear_platform_snapshot(p)
+                except Exception:
+                    pass
         if len(platforms) == 1:
             ui._snack(t("manage.sidebar.signed_out_one", platform=platforms[0]))
         else:

@@ -280,14 +280,33 @@ def clear_platform_credentials(platform: str) -> None:
         except OSError:
             pass
     elif plat == "Apple Music":
-        if ENV_FILE.exists():
-            try:
-                for key in ENV_KEYS_APPLE:
-                    unset_key(str(ENV_FILE), key)
-            except Exception:
-                pass
-        for key in ENV_KEYS_APPLE:
-            os.environ.pop(key, None)
+        with credential_lock:
+            if ENV_FILE.exists():
+                try:
+                    raw_lines = ENV_FILE.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
+                    kept: list[str] = []
+                    has_other_keys = False
+                    for line in raw_lines:
+                        stripped = line.strip()
+                        if stripped and not stripped.startswith("#") and "=" in stripped:
+                            k = stripped.split("=", 1)[0].strip()
+                            if k.startswith("export "):
+                                k = k[len("export "):].strip()
+                            if k in ENV_KEYS_APPLE:
+                                continue
+                            has_other_keys = True
+                        kept.append(line)
+                    if has_other_keys:
+                        write_credential_bytes(ENV_FILE, "".join(kept).encode("utf-8"))
+                    else:
+                        ENV_FILE.unlink(missing_ok=True)
+                except OSError:
+                    try:
+                        ENV_FILE.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+            for key in ENV_KEYS_APPLE:
+                os.environ.pop(key, None)
 
 
 class AuthFailureCode:

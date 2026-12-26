@@ -152,6 +152,9 @@ class AppleClient:
         self._am_headers = {}
         self.library_session = object()
         self._am_public_headers = {}
+        if self._http_session is not None:
+            for hdr in ("Authorization", "media-user-token", "x-apple-music-user-token"):
+                self._http_session.headers.pop(hdr, None)
 
     def ensure_ready(self) -> None:
         """Inicialización perezosa homogénea (Apple inicializa bajo demanda)."""

@@ -531,10 +531,12 @@ class TestDialogsM3(unittest.IsolatedAsyncioTestCase):
         # LOADING_META -> 1x LOADING_TRACKS (no 3x) -> READY
         self.assertEqual(events, [LoadState.LOADING_META, LoadState.LOADING_TRACKS, LoadState.READY])
 
-        # 4) _sync_list_view no reinicia una carga por lotes en curso ante notifies intermedios
+        # 4) _sync_list_view pagina bajo demanda sin saturar el puente ni hacer shimmer ante notifies repetidos
+        from ui.shell.ui_track_list import _DESKTOP_LIST_PAGE_SIZE, _append_next_gestion_page
+
         many = [
             Track(id=f"id_{i}", name=f"S{i}", artist="A", album="B", duration="3:00", img_url="", platform="Spotify")
-            for i in range(_INITIAL_LIST_ROW_BATCH + 25)
+            for i in range(_DESKTOP_LIST_PAGE_SIZE + 25)
         ]
         lv = ft.ListView()
         fake_ui = SimpleNamespace(
@@ -559,15 +561,18 @@ class TestDialogsM3(unittest.IsolatedAsyncioTestCase):
             _trigger_shimmer_reload=MagicMock(),
         )
         _sync_list_view(fake_ui, many, update_lv=False)
-        first_task = fake_ui._list_batch_task
-        self.assertIsNotNone(first_task)
-        self.assertEqual(len(lv.controls), _INITIAL_LIST_ROW_BATCH)
-        # Segundo notify mientras el batch sigue corriendo NO debe cancelar ni hacer shimmer
+        self.assertIsNone(fake_ui._list_batch_task)
+        rendered = [c for c in lv.controls if hasattr(c, "track")]
+        self.assertEqual(len(rendered), _DESKTOP_LIST_PAGE_SIZE)
+        self.assertIsNotNone(fake_ui._list_load_more_ctrl)
+        # Segundo notify con el mismo orden NO debe reconstruir ni hacer shimmer
         _sync_list_view(fake_ui, many, update_lv=False)
-        self.assertIs(fake_ui._list_batch_task, first_task)
         fake_ui._trigger_shimmer_reload.assert_not_called()
-        await first_task
-        self.assertEqual(len(lv.controls), len(many))
+        # Cargar siguiente página completa la lista y retira el pie
+        added = _append_next_gestion_page(fake_ui)
+        self.assertEqual(added, 25)
+        self.assertIsNone(fake_ui._list_load_more_ctrl)
+        self.assertEqual(len([c for c in lv.controls if hasattr(c, "track")]), len(many))
 
 
 if __name__ == "__main__":

@@ -222,6 +222,10 @@ def build_detail_track_row(
     if has_file is None:
         has_file = view._has_file_by_id.get(id(track), False)
 
+    from ui.mobile import is_compact
+
+    _compact_row = is_compact(getattr(view, "_page_ref", None))
+
     thumb = ft.Container(
         width=48,
         height=48,
@@ -246,86 +250,119 @@ def build_detail_track_row(
         max_lines=1,
         overflow=ft.TextOverflow.ELLIPSIS,
     )
-    album = ft.Text(
-        track.album or "—",
-        size=11,
-        color=TEXT_MUTED,
-        font_family=font_family_for(track.album or ""),
-        max_lines=1,
-        overflow=ft.TextOverflow.ELLIPSIS,
-    )
     dur = ft.Text(track.duration, size=11, color=TEXT_MUTED, font_family=mono_family("light"))
 
-    chk = ft.Checkbox(
-        value=id(track) in view._selected_ids,
-        visible=view._selection_mode,
-        fill_color={
-            ft.ControlState.SELECTED: ACCENT,
-            ft.ControlState.DEFAULT: BG_SURFACE,
-        },
-        check_color=TEXT_PRIMARY,
-        border_side=ft.BorderSide(1.5, DECOR_LINE),
-        on_change=lambda _e, tr=track: view.toggle_track_selection(tr),
-    )
-    view._row_checkboxes[id(track)] = chk
+    chk: ft.Checkbox | None = None
+    if not _compact_row or view._selection_mode:
+        chk = ft.Checkbox(
+            value=id(track) in view._selected_ids,
+            visible=view._selection_mode,
+            fill_color={
+                ft.ControlState.SELECTED: ACCENT,
+                ft.ControlState.DEFAULT: BG_SURFACE,
+            },
+            check_color=TEXT_PRIMARY,
+            border_side=ft.BorderSide(1.5, DECOR_LINE),
+            on_change=lambda _e, tr=track: view.toggle_track_selection(tr),
+        )
+        view._row_checkboxes[id(track)] = chk
 
     is_downloading = id(track) in getattr(view, "_downloading_track_ids", set())
-    action_icon = ft.Container(
-        content=(
-            ft.ProgressRing(width=16, height=16, stroke_width=2, color=ACCENT)
-            if is_downloading
-            else app_icon(
-                PIcons.CHECK_CIRCLE if has_file else PIcons.DOWNLOAD_SIMPLE,
-                size=16,
-                color=ACCENT if has_file else TEXT_MUTED,
-                fill=has_file,
-            )
-        ),
-        tooltip="Descargada" if has_file else "Descargar",
-        width=28,
-        height=28,
-        border_radius=RADIUS_PILL,
-        bgcolor=ft.Colors.TRANSPARENT,
-        alignment=ft.Alignment.CENTER,
-        scale=1.0,
-        animate=ft.Animation(MOTION_HOVER_MS, ft.AnimationCurve.EASE_OUT),
-        animate_scale=ft.Animation(MOTION_HOVER_MS, ft.AnimationCurve.EASE_OUT),
+    action_content = (
+        ft.ProgressRing(width=16, height=16, stroke_width=2, color=ACCENT)
+        if is_downloading
+        else app_icon(
+            PIcons.CHECK_CIRCLE if has_file else PIcons.DOWNLOAD_SIMPLE,
+            size=16,
+            color=ACCENT if has_file else TEXT_MUTED,
+            fill=has_file,
+        )
     )
 
-    def _on_action_hover(e: ft.HoverEvent) -> None:
-        hovering = e.data == "true" or e.data is True
-        action_icon.bgcolor = OVERLAY_14 if hovering else ft.Colors.TRANSPARENT
-        action_icon.scale = 1.12 if hovering else 1.0
-        safe_update(action_icon)
+    def _has_local_file() -> bool:
+        cached = view._has_file_by_id.get(id(track))
+        if cached is not None:
+            return bool(cached)
+        return bool(track.source_path and os.path.isfile(track.source_path))
+
+    if _compact_row:
+        action_icon = ft.Container(
+            content=action_content,
+            width=28,
+            height=28,
+            border_radius=RADIUS_PILL,
+            bgcolor=ft.Colors.TRANSPARENT,
+            alignment=ft.Alignment.CENTER,
+        )
+    else:
+        action_icon = ft.Container(
+            content=action_content,
+            tooltip="Descargada" if has_file else "Descargar",
+            width=28,
+            height=28,
+            border_radius=RADIUS_PILL,
+            bgcolor=ft.Colors.TRANSPARENT,
+            alignment=ft.Alignment.CENTER,
+            scale=1.0,
+            animate=ft.Animation(MOTION_HOVER_MS, ft.AnimationCurve.EASE_OUT),
+            animate_scale=ft.Animation(MOTION_HOVER_MS, ft.AnimationCurve.EASE_OUT),
+        )
+
+        def _on_action_hover(e: ft.HoverEvent) -> None:
+            hovering = e.data == "true" or e.data is True
+            action_icon.bgcolor = OVERLAY_14 if hovering else ft.Colors.TRANSPARENT
+            action_icon.scale = 1.12 if hovering else 1.0
+            safe_update(action_icon)
+
+        action_icon.on_hover = _on_action_hover
 
     def _on_action_click(_e) -> None:
-        if track.source_path and os.path.isfile(track.source_path):
+        if _has_local_file():
             view._play_single_track(track, index)
         else:
             view._download_single_track(track, action_icon)
 
-    action_icon.on_hover = _on_action_hover
     action_icon.on_click = _on_action_click
     view._action_containers[id(track)] = action_icon
 
-    from ui.mobile import is_compact
-
-    _compact_row = is_compact(getattr(view, "_page_ref", None))
     menu_btn = build_context_menu_button(
         lambda tr=track, idx=index, ic=action_icon: view._track_context_actions(tr, idx, ic),
         tooltip=None,
         width=28,
-        height=28,
+        height=36 if _compact_row else 28,
+        compact_target=False,
         icon_size=16,
         title=track.name,
         get_page=lambda: view._page_ref,
     )
-    if _compact_row:
-        menu_btn.width = 28
-        menu_btn.height = 36
 
-    row_inner = ft.Row(
-        controls=[
+    if _compact_row:
+        row_controls: list[ft.Control] = []
+        if chk is not None:
+            row_controls.append(chk)
+        row_controls.extend([
+            thumb,
+            ft.Column(
+                controls=[title_line_with_explicit(title, bool(track.is_explicit)), artist],
+                spacing=SPACE_0,
+                expand=3,
+                tight=True,
+                alignment=ft.MainAxisAlignment.CENTER,
+            ),
+            ft.Container(content=dur, width=40, alignment=ft.Alignment.CENTER_RIGHT),
+            action_icon,
+            menu_btn,
+        ])
+    else:
+        album = ft.Text(
+            track.album or "—",
+            size=11,
+            color=TEXT_MUTED,
+            font_family=font_family_for(track.album or ""),
+            max_lines=1,
+            overflow=ft.TextOverflow.ELLIPSIS,
+        )
+        row_controls = [
             chk,
             ft.Container(
                 content=ft.Text(
@@ -333,7 +370,6 @@ def build_detail_track_row(
                 ),
                 width=TRACK_POSITION_W,
                 alignment=ft.Alignment.CENTER_LEFT,
-                visible=not _compact_row,
             ),
             thumb,
             ft.Column(
@@ -347,35 +383,58 @@ def build_detail_track_row(
                 content=album,
                 expand=2,
                 alignment=ft.Alignment.CENTER_LEFT,
-                visible=not _compact_row,
             ),
-            ft.Container(content=dur, width=40 if _compact_row else 48, alignment=ft.Alignment.CENTER_RIGHT),
+            ft.Container(content=dur, width=48, alignment=ft.Alignment.CENTER_RIGHT),
             action_icon,
             menu_btn,
-        ],
+        ]
+
+    row_inner = ft.Row(
+        controls=row_controls,
         spacing=SPACE_2 if _compact_row else SPACE_4,
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
     )
 
     is_selected = id(track) in view._selected_ids
+
+    def _on_compact_long_press(e) -> None:
+        from ui.components.context_menu import show_context_menu
+        from ui.components.widgets import haptic
+
+        haptic(view._page_ref, "medium")
+        pos = getattr(e, "global_position", None)
+        show_context_menu(
+            view._page_ref,
+            lambda tr=track, idx=index, ic=action_icon: view._track_context_actions(tr, idx, ic),
+            title=track.name,
+            x=getattr(pos, "x", None),
+            y=getattr(pos, "y", None),
+        )
+
     row = ft.Container(
         height=ITEM_H,
         bgcolor=BG_HOVER if is_selected else ft.Colors.TRANSPARENT,
         border=selection_border(is_selected),
         border_radius=RADIUS_NONE,
         padding=ft.Padding.symmetric(horizontal=8 if _compact_row else 12, vertical=8),
-        content=wrap_with_context_menu(
-            row_inner,
-            lambda tr=track, idx=index, ic=action_icon: view._track_context_actions(tr, idx, ic),
-            title=track.name,
-            get_page=lambda: view._page_ref,
+        ink=True,
+        on_long_press=_on_compact_long_press if _compact_row else None,
+        content=(
+            row_inner
+            if _compact_row
+            else wrap_with_context_menu(
+                row_inner,
+                lambda tr=track, idx=index, ic=action_icon: view._track_context_actions(tr, idx, ic),
+                title=track.name,
+                get_page=lambda: view._page_ref,
+            )
         ),
     )
     view._row_containers[id(track)] = row
     row._isolated = True
 
     def _trigger_row_click() -> None:
-        if track.source_path and os.path.isfile(track.source_path):
+        if _has_local_file():
             view._play_single_track(track, index)
         elif _can_stream_track(view, track):
             view._stream_single_track(track)
@@ -388,30 +447,7 @@ def build_detail_track_row(
         if view._selection_mode:
             view.toggle_track_selection(track)
             return
-
-        async def _press_and_act() -> None:
-            try:
-                row.opacity = 0.85
-                safe_update(row)
-                try:
-                    await asyncio.sleep(0.08)
-                except asyncio.CancelledError:
-                    raise
-            finally:
-                row.opacity = 1.0
-                safe_update(row)
-            _trigger_row_click()
-
-        try:
-            task = asyncio.get_running_loop().create_task(_press_and_act())
-            view._press_tasks.add(task)
-            task.add_done_callback(view._press_tasks.discard)
-        except Exception:
-            try:
-                row.opacity = 1.0
-            except Exception:
-                pass
-            _trigger_row_click()
+        _trigger_row_click()
 
     row.on_click = _on_click
     return row

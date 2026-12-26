@@ -170,6 +170,33 @@ def invalidate(platform: str, playlist_id: str) -> None:
             continue
 
 
+def clear_platform(platform: str) -> int:
+    """Elimina del caché de playlists y detalles remotos todas las entradas de ``platform``."""
+    plat = str(platform or "").strip()
+    if not plat:
+        return 0
+    removed = 0
+    for directory in (CACHE_DIR, LIBRARY_DETAIL_DIR):
+        try:
+            if not directory.is_dir():
+                continue
+            entries = [p for p in directory.glob("*.json") if p.is_file()]
+        except OSError:
+            continue
+        for path in entries:
+            try:
+                raw = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if isinstance(raw, dict) and str(raw.get("platform") or "").strip() == plat:
+                try:
+                    path.unlink(missing_ok=True)
+                    removed += 1
+                except OSError:
+                    pass
+    return removed
+
+
 def prune(max_files: int = PLAYLIST_CACHE_MAX_FILES) -> None:
     """Borra las entradas más antiguas cuando se supera el tope de archivos."""
     if max_files <= 0:

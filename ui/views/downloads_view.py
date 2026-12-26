@@ -88,12 +88,20 @@ class DownloadsView(ft.Container):
         library_state: ``LibraryState`` opcional; habilita «Indexar a Biblioteca».
     """
 
-    def __init__(self, page: ft.Page, app_state, library_state=None, player_bar=None) -> None:
+    def __init__(
+        self,
+        page: ft.Page,
+        app_state,
+        library_state=None,
+        player_bar=None,
+        on_open_settings=None,
+    ) -> None:
         super().__init__(expand=True, bgcolor=ft.Colors.TRANSPARENT)
         self._page_ref = page
         self.app_state = app_state
         self.library_state = library_state
         self.player_bar = player_bar
+        self._on_open_settings = on_open_settings
         self._cancel_requested = False
         self._was_running = False
         self._queue_started_at: float | None = None
@@ -124,15 +132,69 @@ class DownloadsView(ft.Container):
 
     # ── construcción ───────────────────────────────────────────────────
 
+    @staticmethod
+    def _quality_options(current_value: str) -> list[tuple[str, str]]:
+        has_lossless = False
+        try:
+            from services.audio_extensions import has_download_extension
+
+            has_lossless = bool(has_download_extension())
+        except Exception:
+            has_lossless = False
+        opts: list[tuple[str, str]] = []
+        if has_lossless or str(current_value or "").lower() == "lossless":
+            opts.append(("lossless", t("config.quality.lossless")))
+        opts.extend(
+            [
+                ("high", t("config.quality.high")),
+                ("medium", t("config.quality.medium")),
+                ("low", t("config.quality.low")),
+            ]
+        )
+        return opts
+
     def _build(self) -> None:
+        from ui.mobile import is_compact, is_mobile_preview
+        from ui.theme.tokens import MOBILE_TOUCH_TARGET
+
+        _on_android = is_android(self._page_ref)
+        _compact = is_compact(self._page_ref)
+        _btn_sz = MOBILE_TOUCH_TARGET if _compact else 32
+
         self._format_dd = organize_dropdown(
             [(fmt, fmt.upper()) for fmt in AUDIO_FORMATS],
             settings_store.get_download_format(),
             "",
-            width=116,
+            width=96 if _compact else 116,
         )
         self._format_dd.tooltip = t("downloads.format.tooltip")
         self._format_dd.on_select = self._on_format_change
+
+        cur_quality = settings_store.get_download_quality()
+        self._quality_opts_sig = tuple(k for k, _ in self._quality_options(cur_quality))
+        self._quality_dd = organize_dropdown(
+            self._quality_options(cur_quality),
+            cur_quality,
+            "",
+            width=None if _compact else 170,
+        )
+        if _compact:
+            self._quality_dd.expand = True
+        self._quality_dd.tooltip = t("config.downloads.file.quality_label")
+        self._quality_dd.on_select = self._on_quality_change
+
+        self._settings_btn = app_icon_button(
+            PIcons.GEAR,
+            icon_color=TEXT_MUTED,
+            hover_color_icon=TEXT_PRIMARY,
+            size=18,
+            tooltip=t("nav.config"),
+            on_click=self._on_open_settings_click,
+            width=_btn_sz,
+            height=_btn_sz,
+        )
+        self._settings_btn.visible = callable(self._on_open_settings)
+
         self._dir_text = app_text("", size=11, color=TEXT_PRIMARY, font_family=mono_family("light"),
                                   max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
 
@@ -145,12 +207,6 @@ class DownloadsView(ft.Container):
             width=120, disabled=True,
         )
 
-        from ui.mobile import is_compact, is_mobile_preview
-        from ui.theme.tokens import MOBILE_TOUCH_TARGET
-
-        _on_android = is_android(self._page_ref)
-        _compact = is_compact(self._page_ref)
-        _btn_sz = MOBILE_TOUCH_TARGET if _compact else 32
         self._open_dir_btn = app_icon_button(
             PIcons.FOLDER_OPEN, icon_color=TEXT_MUTED, hover_color_icon=TEXT_PRIMARY, size=18,
             tooltip=t("downloads.dir.open_tooltip"), on_click=self._on_open_dir, width=_btn_sz, height=_btn_sz,
@@ -170,7 +226,12 @@ class DownloadsView(ft.Container):
             strip_content: ft.Control = ft.Column(
                 controls=[
                     ft.Row(
-                        controls=[kicker(t("downloads.strip.format_kicker")), self._format_dd],
+                        controls=[
+                            kicker(t("downloads.strip.format_kicker")),
+                            self._format_dd,
+                            self._quality_dd,
+                            self._settings_btn,
+                        ],
                         spacing=SPACE_2,
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
                     ),
@@ -194,12 +255,15 @@ class DownloadsView(ft.Container):
                 controls=[
                     kicker(t("downloads.strip.format_kicker")),
                     self._format_dd,
+                    kicker(t("config.downloads.file.quality_label").upper()),
+                    self._quality_dd,
                     ft.Container(width=SPACE_2),
                     kicker(t("downloads.strip.dest_kicker")),
                     self._dir_text,
                     self._open_dir_btn,
                     self._pick_dir_btn,
                     self._reset_dir_btn,
+                    self._settings_btn,
                 ],
                 spacing=SPACE_3,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -483,6 +547,16 @@ class DownloadsView(ft.Container):
         settings_store.set_download_format(
             str(getattr(e.control, "value", "") or "")
         )
+
+    def _on_quality_change(self, e=None) -> None:
+        """Persiste la calidad de descarga elegida para Config y la próxima cola."""
+        settings_store.set_download_quality(
+            str(getattr(e.control, "value", "") or "high")
+        )
+
+    def _on_open_settings_click(self, _e=None) -> None:
+        if callable(self._on_open_settings):
+            self._on_open_settings()
 
     def _on_pause(self, e=None) -> None:
         """Pausa la cola; si ya estaba pausada, la reanuda."""
@@ -860,10 +934,21 @@ class DownloadsView(ft.Container):
 
     # ── refresco ───────────────────────────────────────────────────────
 
+    def _sync_quality_dropdown(self, *, running: bool) -> None:
+        cur_q = settings_store.get_download_quality()
+        opts = self._quality_options(cur_q)
+        sig = tuple(k for k, _ in opts)
+        if sig != getattr(self, "_quality_opts_sig", ()):
+            self._quality_opts_sig = sig
+            self._quality_dd.options = [ft.dropdown.Option(k, lbl) for k, lbl in opts]
+        self._quality_dd.value = cur_q
+        self._quality_dd.disabled = running
+
     def refresh(self, *, update: bool = True) -> None:
-        """Recarga preferencias externas (formato por defecto desde Config)."""
+        """Recarga preferencias externas (formato y calidad por defecto desde Config)."""
         self._downloads_dirty = False
         self._format_dd.value = settings_store.get_download_format()
+        self._sync_quality_dropdown(running=self.app_state.download_state == TransferState.RUNNING)
         self._refresh(update=update)
 
     def set_ui_suspended(self, suspended: bool) -> None:
@@ -889,12 +974,12 @@ class DownloadsView(ft.Container):
 
 
         on_android = is_android(self._page_ref)
-        ffmpeg_ok = ffmpeg_available()
-        can_download = ffmpeg_ok or on_android
+        can_download = on_android or ffmpeg_available()
         self._ffmpeg_banner.visible = not can_download
         if on_android:
             self._format_dd.value = ANDROID_AUDIO_FORMAT
         self._format_dd.disabled = running or on_android
+        self._sync_quality_dropdown(running=running)
         paused = bool(getattr(st, "download_paused", False))
         self._pause_btn.disabled = not running and not paused
         self._pause_btn.tooltip = (

@@ -137,6 +137,15 @@ class AuthManager:
         self.state.notify()
 
     def _sync_auth_ui_state(self, results: list[PreFlightResult]) -> None:
+        from services.authentication import AuthFailureCode
+
+        no_creds = getattr(self.state, "auth_no_credentials", None)
+        if not isinstance(no_creds, dict):
+            no_creds = {}
+            try:
+                setattr(self.state, "auth_no_credentials", no_creds)
+            except Exception:
+                pass
         for r in results:
             if r.platform == "YouTube Music" and not r.ok and r.code in (
                 "YT_RATE_LIMITED", "YT_CHECK_FAILED",
@@ -144,6 +153,7 @@ class AuthManager:
                 self.state.auth_session_hint[r.platform] = auth_failure_tooltip(r)
                 continue
             self.state.auth_session_ok[r.platform]   = r.ok
+            no_creds[r.platform] = bool(not r.ok and r.code == AuthFailureCode.NO_CREDENTIALS)
             self.state.auth_session_hint[r.platform] = (
                 f"{r.platform} · {r.source}" if (r.ok and r.source) else ("" if r.ok else auth_failure_tooltip(r))
             )

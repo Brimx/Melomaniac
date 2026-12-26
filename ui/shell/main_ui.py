@@ -573,7 +573,7 @@ class PlaylistManagerUI:
         if not want and getattr(self, "_gestion_dirty", False) and getattr(self, "_current_module", 0) == 0:
             self._on_state_changed()
 
-    def _on_state_changed(self) -> None:
+    def _on_state_changed(self, *, update: bool = True) -> None:
         s = self.state
         cur_dl_state = getattr(s, "download_state", TransferState.IDLE)
         prev_dl_state = getattr(self, "_last_download_state", TransferState.IDLE)
@@ -644,9 +644,10 @@ class PlaylistManagerUI:
             self._sync_dual_view(s)
         except Exception:
             pass
-        panel = getattr(self, "_panel_gestion", None)
-        if not safe_update(panel):
-            self.page.update()
+        if update:
+            panel = getattr(self, "_panel_gestion", None)
+            if not safe_update(panel):
+                self.page.update()
         if is_loading:
             self._ensure_skeletons_pulsing()
 
@@ -875,6 +876,8 @@ class PlaylistManagerUI:
 
 
     _on_reorder_track = ui_track_list._on_reorder_track
+    _on_gestion_list_scroll = ui_track_list._on_gestion_list_scroll
+    _append_next_gestion_page = ui_track_list._append_next_gestion_page
     _sync_list_view = ui_track_list._sync_list_view
 
     # ── EVENT HANDLERS ─────────────────────────────────────────────────

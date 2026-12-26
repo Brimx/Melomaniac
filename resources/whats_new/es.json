@@ -1,61 +1,37 @@
 {
   "5.11.0": {
-    "headline": "Menos memoria, transferencias fiables y lossless opcional",
-    "summary": "Melomaniac 5.11.0 reduce la memoria en Windows, deja de añadir canciones equivocadas al transferir, admite extensiones lossless y suma calidad por red, catálogo agrupado y un gran salto de estabilidad en Android.",
+    "headline": "Más rápida, menos RAM y más de 70 correcciones",
+    "summary": "Melomaniac 5.11.0 reduce la memoria en PC, hace fluida la navegación en móvil, acelera cargas y transferencias y suma catálogo agrupado, reparador de tags y portadas, calidad por red y lossless opcional.",
     "items": [
       {
         "kind": "improvement",
         "icon": "SPARKLE",
-        "title": "Hasta un 60 % menos de memoria en Windows",
-        "body": "En la misma prueba, Melomaniac pasó de 1.237 a 473 MB y arranca con mucho menos trabajo. En Linux libera además la memoria temporal de portadas."
+        "title": "Menos RAM en PC y navegación fluida en móvil",
+        "body": "Hasta un 60 % menos de memoria en Windows (1.237 → 473 MB) y liberación de memoria en Linux. En móvil, listas paginadas bajo demanda, cambio de vistas sin reconstruir la pantalla y menús ⋮ instantáneos."
       },
       {
-        "kind": "fix",
+        "kind": "improvement",
         "icon": "ARROWS_CLOCKWISE",
-        "title": "Transferencias sin canciones equivocadas",
-        "body": "Lo que no cuadra en título, artista o duración queda para que lo revises en vez de añadirse. La música clásica se reconoce por intérpretes y obra, y cada operación termina con un informe claro."
+        "title": "Carga, importación y transferencias más precisas",
+        "body": "Carga paralela en Spotify y menos peticiones en Apple Music, arranque rápido con colas grandes e importación de listas (M3U/CSV/TXT/XSPF) sin congelar la app. Matching más estricto con informes claros y soporte para música clásica."
       },
       {
         "kind": "feat",
         "icon": "DISC",
-        "title": "Audio lossless con extensiones",
-        "body": "En Configuración → Reproducción puedes pegar la dirección de un addon compatible o conectar tu servidor Navidrome para escuchar y descargar en FLAC. Sin extensión, el audio sigue saliendo de YouTube."
+        "title": "Vistas en Biblioteca, reparador de tags y portadas",
+        "body": "Explora tu biblioteca por Artistas, Álbumes, Géneros y Años con fotos de artista. En tus carpetas y descargas locales puedes reparar metadatos con vista previa y buscar portadas faltantes con confirmación."
       },
       {
         "kind": "feat",
         "icon": "SLIDERS_HORIZONTAL",
-        "title": "Calidad por red y consumo estimado",
-        "body": "Elige calidades distintas para Wi-Fi y datos móviles, activa el ahorro de datos o pausa descargas en redes medidas. En Reproduciendo verás el formato, bitrate, frecuencia real y el consumo estimado (≈MB/h)."
-      },
-      {
-        "kind": "feat",
-        "icon": "ARROWS_CLOCKWISE",
-        "title": "Playlists incrementales e importación de archivos",
-        "body": "Al volver a importar una playlist o pulsar «Buscar canciones nuevas», Melomaniac añade solo las pistas nuevas sin repetir las que ya tienes. También puedes importar archivos M3U, M3U8, CSV, TXT, PLS, WPL y XSPF directo en Biblioteca."
-      },
-      {
-        "kind": "feat",
-        "icon": "DISC",
-        "title": "Catálogo agrupado y reparador de tags",
-        "body": "Explora tu biblioteca por Artistas, Álbumes, Géneros y Años con fotos de artista, y limpia los metadatos de tus archivos locales con vista previa y compatibilidad ID3v2.3 / Apple Music iOS."
+        "title": "Calidad por red, lossless opcional y tema del sistema",
+        "body": "Calidad distinta para Wi-Fi y datos móviles con consumo estimado (≈MB/h), extensiones lossless opcionales (addons o Navidrome/OpenSubsonic en FLAC), playlists incrementales y modo «Sistema» (Sala / Washi)."
       },
       {
         "kind": "fix",
-        "icon": "ARROWS_CLOCKWISE",
-        "title": "Sincronización más fiable y en segundo plano",
-        "body": "Sincronizar completa las canciones que ya faltaban sin duplicar ediciones, avisa de forma discreta solo si hubo novedades, valida vínculos de Apple Music al rotar el token y suma el modo silencioso desde la bandeja en escritorio."
-      },
-      {
-        "kind": "improvement",
         "icon": "WRENCH",
-        "title": "Optimización y estabilidad en Android (Media3 1.11.2)",
-        "body": "Menor carga gráfica al ocultar el fondo bajo Reproduciendo y pausar el espectro nativo en reposo, pantalla de inicio nativa, fallback de decodificadores, menos cierres (incluidos equipos Motorola), diagnóstico con pila nativa y volumen sincronizado sin parpadeo."
-      },
-      {
-        "kind": "improvement",
-        "icon": "EYE",
-        "title": "Tema del sistema y pulido de Washi",
-        "body": "El modo «Sistema» alterna automáticamente entre Sala (oscuro) y Washi (claro) según tu dispositivo, actualizando vinilo, logotipo y superficies en vivo."
+        "title": "Estabilidad Android y más de 70 correcciones",
+        "body": "Media3 1.11.2, cierre y reapertura en Android sin pantalla negra ni avisos colgados, primer Play directo, favoritos en barra/cola/Reproduciendo, descargas que ya no se pausan solas al fallar y cierre de sesión limpio en Biblioteca."
       }
     ]
   },

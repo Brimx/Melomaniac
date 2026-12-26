@@ -11,12 +11,15 @@ from core.i18n import t, tn
 from core.models import Track, TransferState
 from core.playback import is_streamable_track
 from services import settings_store
-from ui.components.widgets import notify, safe_update
-from ui.theme.icons import set_icon_button_state
+from ui.components.song_row import ITEM_H
+from ui.components.widgets import _ghost_btn, notify, safe_update
+from ui.theme.icons import PIcons, set_icon_button_state
 from ui.theme.tokens import ACCENT, ACCENT_HALO, BG_PANEL, BORDER_MUTED, TEXT_MUTED
 
 _INITIAL_ROW_BATCH = 40
 _ROW_CHUNK_SIZE = 40
+_DESKTOP_ROW_PAGE_SIZE = 80
+_SCROLL_LOAD_THRESHOLD_PX = ITEM_H * 6
 
 
 def _reset_selection_state(view) -> None:
@@ -41,14 +44,21 @@ def set_selection_mode(view, enabled: bool) -> None:
     view._selection_mode = target
     if not target:
         view._selected_ids.clear()
-    for tid, chk in view._row_checkboxes.items():
-        is_sel = tid in view._selected_ids if target else False
-        chk.visible = target
-        chk.value = is_sel
-        row = view._row_containers.get(tid)
-        if row is not None:
-            view._apply_row_visual_state(row, selected=is_sel)
-            safe_update(row)
+    if getattr(view, "_compact_view", False) and not getattr(view, "_loading", False):
+        prev_rendered = max(
+            _INITIAL_ROW_BATCH,
+            int(getattr(view, "_paged_rendered", _INITIAL_ROW_BATCH) or _INITIAL_ROW_BATCH),
+        )
+        _render_visible_tracks(view, update_ui=False, initial_limit=prev_rendered)
+    else:
+        for tid, chk in view._row_checkboxes.items():
+            is_sel = tid in view._selected_ids if target else False
+            chk.visible = target
+            chk.value = is_sel
+            row = view._row_containers.get(tid)
+            if row is not None:
+                view._apply_row_visual_state(row, selected=is_sel)
+                safe_update(row)
     view._batch_bar.visible = target
     view._header_chk_spacer.visible = target
     if hasattr(view, "_select_mode_btn"):
@@ -125,14 +135,103 @@ def _clear_search(view) -> None:
         safe_update(view._search_field)
 
 
-def _render_visible_tracks(view, *, gen: int | None = None, update_ui: bool = True) -> None:
+def _page_size_for(view) -> int:
+    return _INITIAL_ROW_BATCH if getattr(view, "_compact_view", False) else _DESKTOP_ROW_PAGE_SIZE
+
+
+def _build_load_more_control(view, remaining: int) -> ft.Container:
+    btn = _ghost_btn(
+        t("player.queue.show_more", n=remaining),
+        PIcons.CARET_DOWN,
+        lambda _e: _append_next_page(view),
+    )
+    box = ft.Container(
+        height=ITEM_H,
+        alignment=ft.Alignment.CENTER,
+        content=btn,
+    )
+    box._isolated = True
+    return box
+
+
+def _append_next_page(view) -> int:
+    """Anexa el siguiente bloque de pistas bajo demanda sin saturar el puente."""
+    try:
+        ft.context.disable_auto_update()
+    except Exception:
+        pass
+    if getattr(view, "_unmounted", False) or getattr(view, "_loading_more_rows", False):
+        return 0
+    tracks = getattr(view, "_paged_tracks", None) or []
+    start = int(getattr(view, "_paged_rendered", 0) or 0)
+    if start >= len(tracks):
+        return 0
+    view._loading_more_rows = True
+    try:
+        step = _page_size_for(view)
+        end = min(len(tracks), start + step)
+        chunk = tracks[start:end]
+        has_file_map = getattr(view, "_paged_has_file", None) or getattr(view, "_has_file_by_id", {})
+        footer = getattr(view, "_load_more_ctrl", None)
+        controls = view._list_view.controls
+        if footer is not None and controls and controls[-1] is footer:
+            controls.pop()
+        new_rows = [
+            view._build_track_row(tr, i, has_file=has_file_map.get(id(tr), False))
+            for i, tr in enumerate(chunk, start + 1)
+        ]
+        controls.extend(new_rows)
+        view._paged_rendered = end
+        remaining = len(tracks) - end
+        if remaining > 0:
+            view._load_more_ctrl = _build_load_more_control(view, remaining)
+            controls.append(view._load_more_ctrl)
+        else:
+            view._load_more_ctrl = None
+        safe_update(view._list_view)
+        return len(new_rows)
+    finally:
+        view._loading_more_rows = False
+
+
+def _on_list_scroll(view, e) -> None:
+    try:
+        ft.context.disable_auto_update()
+    except Exception:
+        pass
+    if getattr(view, "_loading_more_rows", False) or getattr(view, "_loading", False):
+        return
+    tracks = getattr(view, "_paged_tracks", None) or []
+    rendered = int(getattr(view, "_paged_rendered", 0) or 0)
+    if rendered >= len(tracks):
+        return
+    try:
+        pixels = float(getattr(e, "pixels", 0) or 0)
+        max_ext = float(getattr(e, "max_scroll_extent", 0) or 0)
+    except (TypeError, ValueError):
+        return
+    if max_ext > 0 and pixels >= max_ext - _SCROLL_LOAD_THRESHOLD_PX:
+        _append_next_page(view)
+
+
+def _render_visible_tracks(
+    view,
+    *,
+    gen: int | None = None,
+    update_ui: bool = True,
+    initial_limit: int | None = None,
+) -> None:
+    del gen
     view._cancel_batch_task()
     if hasattr(view, "_reset_compact_header"):
         view._reset_compact_header()
     view._row_checkboxes.clear()
     view._row_containers.clear()
     view._action_containers.clear()
-    load_gen = view._load_gen if gen is None else gen
+    view._paged_tracks = []
+    view._paged_rendered = 0
+    view._load_more_ctrl = None
+    view._loading_more_rows = False
     visible = view._visible_tracks()
     has_query = bool(view._search_query.strip())
     view._search_count.value = (
@@ -198,9 +297,12 @@ def _render_visible_tracks(view, *, gen: int | None = None, update_ui: bool = Tr
         view._filter_empty_box.visible = False
         view._list_view.visible = True
         has_file_snapshot = dict(view._has_file_by_id)
-        initial_tracks = visible[:_INITIAL_ROW_BATCH]
-        remaining_tracks = visible[_INITIAL_ROW_BATCH:]
-        view._list_view.controls = [
+        page_limit = initial_limit if (initial_limit and initial_limit > 0) else _page_size_for(view)
+        initial_tracks = visible[:page_limit]
+        view._paged_tracks = list(visible)
+        view._paged_has_file = has_file_snapshot
+        view._paged_rendered = len(initial_tracks)
+        controls: list[ft.Control] = [
             view._detail_header,
             view._tracks_header,
             *[
@@ -208,22 +310,11 @@ def _render_visible_tracks(view, *, gen: int | None = None, update_ui: bool = Tr
                 for i, tr in enumerate(initial_tracks, 1)
             ],
         ]
-        if remaining_tracks and load_gen == view._load_gen and not view._unmounted:
-            try:
-                asyncio.get_running_loop()
-                view._batch_task = asyncio.create_task(
-                    view._append_remaining_rows(
-                        remaining_tracks,
-                        start_index=_INITIAL_ROW_BATCH + 1,
-                        gen=load_gen,
-                        has_file_map=has_file_snapshot,
-                    )
-                )
-            except RuntimeError:
-                view._list_view.controls.extend(
-                    view._build_track_row(tr, i, has_file=has_file_snapshot.get(id(tr), False))
-                    for i, tr in enumerate(remaining_tracks, _INITIAL_ROW_BATCH + 1)
-                )
+        remaining = len(visible) - len(initial_tracks)
+        if remaining > 0:
+            view._load_more_ctrl = _build_load_more_control(view, remaining)
+            controls.append(view._load_more_ctrl)
+        view._list_view.controls = controls
     view._sync_selection_ui(notify_ui=False)
     if update_ui:
         safe_update(view)

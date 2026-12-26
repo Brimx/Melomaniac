@@ -5,21 +5,23 @@ from __future__ import annotations
 import asyncio
 import os
 
+import flet as ft
+
 from core.i18n import t, tn
 from core.models import LoadState, Track, TransferState
 from core.playback import is_streamable_track
 from services import settings_store
 from ui.components.skeletons import PreviewSkeletonRow, SkeletonRow
 from ui.components.song_row import ITEM_H, SongRow, build_preview_row
-from ui.components.widgets import notify
+from ui.components.widgets import _ghost_btn, notify, safe_update
 from ui.theme.icons import PIcons
 
 # Por encima de este número conviene un único update del ListView en vez de
 # publicar una actualización por fila (transferencias masivas, reordenamientos).
 _ROW_UPDATE_BATCH_THRESHOLD = 16
-_INITIAL_LIST_ROW_BATCH = 20
-_LIST_ROW_CHUNK_SIZE = 20
-_LIST_ROW_CHUNK_YIELD_S = 0.016
+_INITIAL_LIST_ROW_BATCH = 40
+_DESKTOP_LIST_PAGE_SIZE = 80
+_LIST_SCROLL_LOAD_THRESHOLD_PX = ITEM_H * 6
 
 
 def _calc_skeleton_count(ui) -> int:
@@ -382,11 +384,92 @@ def _on_reorder_track(ui, e) -> None:
     if old_idx is None or new_idx is None:
         return
     tracks = ui.state.visible_tracks()
-    if not (0 <= int(old_idx) < len(tracks) and 0 <= int(new_idx) < len(tracks)):
+    lv = getattr(ui, "_list_view", None)
+    rendered_count = (
+        sum(1 for c in getattr(lv, "controls", ()) if hasattr(c, "track"))
+        if lv is not None
+        else len(tracks)
+    )
+    limit = min(len(tracks), rendered_count) if rendered_count > 0 else len(tracks)
+    old_i = int(old_idx)
+    new_i = min(int(new_idx), max(0, limit - 1))
+    if not (0 <= old_i < limit and 0 <= new_i < limit):
         return
-    if int(old_idx) == int(new_idx):
+    if old_i == new_i:
         return
-    ui.state.move_track_to_position(tracks[int(old_idx)].id, int(new_idx) + 1)
+    ui.state.move_track_to_position(tracks[old_i].id, new_i + 1)
+
+
+def _build_gestion_load_more(ui, remaining: int) -> ft.Container:
+    btn = _ghost_btn(
+        t("player.queue.show_more", n=remaining),
+        PIcons.CARET_DOWN,
+        lambda _e: _append_next_gestion_page(ui),
+    )
+    box = ft.Container(
+        height=ITEM_H,
+        alignment=ft.Alignment.CENTER,
+        content=btn,
+    )
+    box._isolated = True
+    return box
+
+
+def _append_next_gestion_page(ui) -> int:
+    """Anexa el siguiente bloque de filas en Gestión bajo demanda."""
+    try:
+        ft.context.disable_auto_update()
+    except Exception:
+        pass
+    if getattr(ui, "_list_loading_more", False):
+        return 0
+    all_tracks = getattr(ui, "_list_all_tracks", None) or []
+    start = int(getattr(ui, "_list_rendered_count", 0) or 0)
+    make_row = getattr(ui, "_list_row_factory", None)
+    if not callable(make_row) or start >= len(all_tracks):
+        return 0
+    ui._list_loading_more = True
+    try:
+        page_size = int(getattr(ui, "_list_page_size", _INITIAL_LIST_ROW_BATCH) or _INITIAL_LIST_ROW_BATCH)
+        end = min(len(all_tracks), start + page_size)
+        lv = ui._list_view
+        footer = getattr(ui, "_list_load_more_ctrl", None)
+        if footer is not None and lv.controls and lv.controls[-1] is footer:
+            lv.controls.pop()
+        chunk = all_tracks[start:end]
+        new_rows = [make_row(i, tr) for i, tr in enumerate(chunk, start + 1)]
+        lv.controls.extend(new_rows)
+        ui._list_rendered_count = end
+        remaining = len(all_tracks) - end
+        if remaining > 0:
+            ui._list_load_more_ctrl = _build_gestion_load_more(ui, remaining)
+            lv.controls.append(ui._list_load_more_ctrl)
+        else:
+            ui._list_load_more_ctrl = None
+        safe_update(lv)
+        return len(new_rows)
+    finally:
+        ui._list_loading_more = False
+
+
+def _on_gestion_list_scroll(ui, e) -> None:
+    try:
+        ft.context.disable_auto_update()
+    except Exception:
+        pass
+    if getattr(ui, "_list_loading_more", False):
+        return
+    all_tracks = getattr(ui, "_list_all_tracks", None) or []
+    rendered = int(getattr(ui, "_list_rendered_count", 0) or 0)
+    if rendered >= len(all_tracks):
+        return
+    try:
+        pixels = float(getattr(e, "pixels", 0) or 0)
+        max_ext = float(getattr(e, "max_scroll_extent", 0) or 0)
+    except (TypeError, ValueError):
+        return
+    if max_ext > 0 and pixels >= max_ext - _LIST_SCROLL_LOAD_THRESHOLD_PX:
+        _append_next_gestion_page(ui)
 
 
 def _sync_list_view(ui, tracks: list[Track], *, update_lv: bool = True) -> None:
@@ -412,24 +495,19 @@ def _sync_list_view(ui, tracks: list[Track], *, update_lv: bool = True) -> None:
     existing_order = [c.track.id for c in lv.controls if hasattr(c, "track")]
     incoming_order = [t.id for t in tracks]
     batch_task = getattr(ui, "_list_batch_task", None)
-    batch_active = batch_task is not None and not batch_task.done()
-    same_streaming_target = (
-        batch_active
+    if batch_task is not None and not batch_task.done():
+        try:
+            batch_task.cancel()
+        except Exception:
+            pass
+    ui._list_batch_task = None
+    same_paginated_target = (
+        bool(existing_order)
         and getattr(ui, "_list_target_order", None) == incoming_order
         and len(existing_order) <= len(incoming_order)
         and incoming_order[:len(existing_order)] == existing_order
     )
-    if batch_active and not same_streaming_target:
-        if batch_task is not None:
-            try:
-                batch_task.cancel()
-            except Exception:
-                pass
-        ui._list_batch_task = None
-        ui._list_batch_gen = int(getattr(ui, "_list_batch_gen", 0)) + 1
-        ui._list_target_order = incoming_order
-        batch_active = False
-    if existing_order != incoming_order and not same_streaming_target:
+    if existing_order != incoming_order and not same_paginated_target:
         # Si es solo un reordenamiento de las mismas pistas, reutilizar las filas en sitio
         # (sin shimmer ni reconstrucción completa al arrastrar o cambiar el número).
         if (
@@ -460,6 +538,9 @@ def _sync_list_view(ui, tracks: list[Track], *, update_lv: bool = True) -> None:
             if len(reordered) == len(tracks):
                 lv.controls[:] = reordered
                 ui._list_target_order = incoming_order
+                ui._list_all_tracks = list(tracks)
+                ui._list_rendered_count = len(tracks)
+                ui._list_load_more_ctrl = None
                 if update_lv:
                     try:
                         lv.update()
@@ -472,14 +553,7 @@ def _sync_list_view(ui, tracks: list[Track], *, update_lv: bool = True) -> None:
                 ui._trigger_shimmer_reload(duration_ms=280)
         except Exception:
             pass
-        if batch_active and batch_task is not None:
-            try:
-                batch_task.cancel()
-            except Exception:
-                pass
-        ui._list_batch_task = None
         ui._list_batch_gen = int(getattr(ui, "_list_batch_gen", 0)) + 1
-        batch_gen = ui._list_batch_gen
         ui._list_target_order = incoming_order
 
         lv.controls.clear()
@@ -519,41 +593,20 @@ def _sync_list_view(ui, tracks: list[Track], *, update_lv: bool = True) -> None:
                 show_album=show_album,
             )
 
-        initial_batch = tracks[:_INITIAL_LIST_ROW_BATCH]
-        remaining = tracks[_INITIAL_LIST_ROW_BATCH:]
+        page_size = _INITIAL_LIST_ROW_BATCH if use_compact_rows else _DESKTOP_LIST_PAGE_SIZE
+        initial_batch = tracks[:page_size]
+        remaining = len(tracks) - len(initial_batch)
+        ui._list_all_tracks = list(tracks)
+        ui._list_rendered_count = len(initial_batch)
+        ui._list_page_size = page_size
+        ui._list_row_factory = _make_row
+        ui._list_loading_more = False
+        ui._list_load_more_ctrl = None
         for i, track in enumerate(initial_batch, 1):
             lv.controls.append(_make_row(i, track))
-        if remaining:
-            try:
-                loop = asyncio.get_running_loop()
-            except RuntimeError:
-                for i, track in enumerate(remaining, _INITIAL_LIST_ROW_BATCH + 1):
-                    lv.controls.append(_make_row(i, track))
-            else:
-                async def _append_rest(rem_tracks=list(remaining), gen=batch_gen) -> None:
-                    idx = _INITIAL_LIST_ROW_BATCH + 1
-                    try:
-                        for offset in range(0, len(rem_tracks), _LIST_ROW_CHUNK_SIZE):
-                            await asyncio.sleep(_LIST_ROW_CHUNK_YIELD_S)
-                            if getattr(ui, "_list_batch_gen", 0) != gen:
-                                return
-                            chunk = rem_tracks[offset:offset + _LIST_ROW_CHUNK_SIZE]
-                            new_rows = [_make_row(j, tr) for j, tr in enumerate(chunk, idx)]
-                            idx += len(chunk)
-                            if getattr(ui, "_list_batch_gen", 0) != gen:
-                                return
-                            lv.controls.extend(new_rows)
-                            try:
-                                lv.update()
-                            except Exception:
-                                pass
-                    except asyncio.CancelledError:
-                        return
-                    finally:
-                        if getattr(ui, "_list_batch_task", None) is asyncio.current_task():
-                            ui._list_batch_task = None
-
-                ui._list_batch_task = loop.create_task(_append_rest())
+        if remaining > 0:
+            ui._list_load_more_ctrl = _build_gestion_load_more(ui, remaining)
+            lv.controls.append(ui._list_load_more_ctrl)
         if update_lv:
             try:
                 lv.update()
@@ -561,10 +614,10 @@ def _sync_list_view(ui, tracks: list[Track], *, update_lv: bool = True) -> None:
                 pass
         return
 
-    # Mismo orden: refresca solo las filas cuyo contenido cambió. El zip
-    # conserva la correspondencia incluso si la fuente trae IDs repetidos.
+    # Mismo orden: refresca solo las filas montadas cuyo contenido cambió.
+    ui._list_all_tracks = list(tracks)
     changed: list[SongRow] = []
-    for row, current in zip(lv.controls, tracks):
+    for row, current in zip((c for c in lv.controls if hasattr(c, "track")), tracks):
         if not hasattr(row, "refresh"):
             continue
         try:

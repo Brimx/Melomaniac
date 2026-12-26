@@ -139,3 +139,28 @@ def save_library(snapshots: Dict[str, LibrarySnapshot], *, activate: bool = True
             write_credential_bytes(LIBRARY_JSON, json.dumps(payload, ensure_ascii=False).encode())
         except OSError:
             pass
+
+
+def clear_library_platform(platform: str) -> None:
+    """Elimina del índice en disco el snapshot remoto de ``platform``."""
+    if platform not in PLATFORM_ORDER:
+        return
+    with _lock:
+        raw = _read_index()
+        sources = raw.get("sources") if isinstance(raw.get("sources"), dict) else {}
+        accounts = raw.get("accounts") if isinstance(raw.get("accounts"), dict) else {}
+        removed = False
+        if platform in sources:
+            sources.pop(platform, None)
+            removed = True
+        if platform in accounts:
+            accounts.pop(platform, None)
+            removed = True
+        if not removed:
+            return
+        payload = {"version": VERSION, "sources": sources, "accounts": accounts}
+        try:
+            ensure_config_dir()
+            write_credential_bytes(LIBRARY_JSON, json.dumps(payload, ensure_ascii=False).encode())
+        except OSError:
+            pass

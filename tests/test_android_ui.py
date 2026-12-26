@@ -849,14 +849,14 @@ class TestMobileScrollCollapseB2(unittest.TestCase):
         compact_page = _fake_page(width=390, height=844)
         detail = PlaylistDetailView(compact_page, summary, service=None, on_back=lambda: None, loader=lambda: [])
         self.assertIsNone(detail._list_view.item_extent)
-        self.assertIsNone(detail._list_view.on_scroll)
+        self.assertIsNotNone(detail._list_view.on_scroll)
         self.assertIs(detail._list_view.controls[0], detail._detail_header)
         self.assertIs(detail._list_view.controls[1], detail._tracks_header)
 
         desktop_page = _fake_page(width=1280, height=800)
         desktop_detail = PlaylistDetailView(desktop_page, summary, service=None, on_back=lambda: None, loader=lambda: [])
         self.assertIs(desktop_detail._list_view.controls[0], desktop_detail._detail_header)
-        self.assertIsNone(desktop_detail._list_view.on_scroll)
+        self.assertIsNotNone(desktop_detail._list_view.on_scroll)
 
 
 class TestBlock4PolishB10B3C5I2(unittest.TestCase):

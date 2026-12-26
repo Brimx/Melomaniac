@@ -270,6 +270,10 @@ def build_nav_rail(ui) -> None:
     ui._rail_viewport = 0.0  # Desconocido hasta el primer desplazamiento.
 
     def _select_module(idx: int, *, reveal: bool = True) -> None:
+        try:
+            ft.context.disable_auto_update()
+        except Exception:
+            pass
         if idx == ui._current_module:
             close_overlay = getattr(ui, "_close_entity_overlay", None)
             if callable(close_overlay):
@@ -283,12 +287,6 @@ def build_nav_rail(ui) -> None:
         prev_idx = ui._current_module
         ui._current_module = idx
         try:
-            refreshed_self = False
-            prev_panel = (
-                ui._module_panels[prev_idx]
-                if 0 <= prev_idx < len(ui._module_panels)
-                else None
-            )
             curr_panel = (
                 ui._module_panels[idx]
                 if 0 <= idx < len(ui._module_panels)
@@ -298,7 +296,11 @@ def build_nav_rail(ui) -> None:
                 panel.visible = (i == idx)
             stack = getattr(ui, "_module_stack", None)
             if stack is not None and curr_panel is not None:
-                stack.controls = [curr_panel]
+                for ctrl in stack.controls:
+                    if ctrl is not curr_panel and getattr(ctrl, "visible", False):
+                        ctrl.visible = False
+                if curr_panel not in stack.controls:
+                    stack.controls.append(curr_panel)
             if curr_panel is not None and hasattr(curr_panel, "refresh"):
                 try:
                     curr_panel.refresh(update=False)
@@ -307,7 +309,10 @@ def build_nav_rail(ui) -> None:
             if idx == 0:
                 ui._sync_skeleton_count()
                 if getattr(ui, "_gestion_dirty", False):
-                    ui._on_state_changed()
+                    try:
+                        ui._on_state_changed(update=False)
+                    except TypeError:
+                        ui._on_state_changed()
             mobile_shell = getattr(ui, "_mobile_shell", None)
             if mobile_shell is None:
                 ui._refresh_rail_selection()

@@ -673,6 +673,8 @@ class LayoutController:
             padding=ft.Padding.only(bottom=20),
             show_default_drag_handles=False,
             on_reorder=getattr(ui, "_on_reorder_track", None),
+            on_scroll=getattr(ui, "_on_gestion_list_scroll", None),
+            scroll_interval=120,
         )
         _sf = dict(left=0, top=0, right=0, bottom=0)
         ui._list_view_wrap = ft.Container(
@@ -1249,8 +1251,18 @@ class LayoutController:
         try:
             from ui.views.downloads_view import DownloadsView
 
+            def _open_downloads_settings() -> None:
+                if hasattr(ui, "_select_module"):
+                    ui._select_module(3)
+                cfg = getattr(ui, "_panel_config", None)
+                if cfg is not None and hasattr(cfg, "select_section"):
+                    cfg.select_section("descargas")
+
             ui._panel_descargas = DownloadsView(
-                ui.page, ui.state, library_state=getattr(ui, "library_state", None)
+                ui.page,
+                ui.state,
+                library_state=getattr(ui, "library_state", None),
+                on_open_settings=_open_downloads_settings,
             )
             ui._panel_descargas.player_bar = ui.player_bar  # type: ignore[attr-defined]
         except Exception as exc:

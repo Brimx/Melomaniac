@@ -80,27 +80,27 @@ def _reload_motion_settings(scene) -> None:
 
 
 def _set_background_host_visible(scene, visible: bool) -> None:
-    """Deja de pintar la app de fondo mientras la escena cubre el 100 % de la ventana.
+    """Oculta visualmente la app de fondo sin desmontar ni reinflar el árbol.
 
-    Android la oculta; escritorio usa ``opacity=0``, que conserva estado y scroll.
+    Usar ``opacity=0`` en escritorio y Android evita reconstruir miles de
+    controles al abrir y cerrar Reproduciendo, y conserva el scroll.
     """
-    from ui.mobile import is_android
-
     host = getattr(scene._page_ref, "_ui_scale_host", None)
     if host is None:
         return
-    if is_android(scene._page_ref):
-        attr, value = "visible", visible
-    else:
-        attr, value = "opacity", 1.0 if visible else 0.0
-    if getattr(host, attr, None) != value:
-        setattr(host, attr, value)
+    value = 1.0 if visible else 0.0
+    if getattr(host, "opacity", None) != value:
+        host.opacity = value
         safe_update(host)
 
 
 def open(scene) -> None:
     if scene._disposed:
         return
+    try:
+        ft.context.disable_auto_update()
+    except Exception:
+        pass
     scene._open_gen += 1
     gen = scene._open_gen
     scene._is_open = True
@@ -113,8 +113,13 @@ def open(scene) -> None:
     scene._reload_motion_settings()
 
     overlay = getattr(scene._page_ref, "overlay", None)
-    if isinstance(overlay, list) and scene not in overlay:
-        overlay.append(scene)
+    was_in_overlay = isinstance(overlay, list) and scene in overlay
+    if isinstance(overlay, list) and not was_in_overlay:
+        menu_host = getattr(scene._page_ref, "_context_menu_host", None)
+        if menu_host is not None and menu_host in overlay:
+            overlay.insert(overlay.index(menu_host), scene)
+        else:
+            overlay.append(scene)
 
     reduce = scene._reduce_motion_setting
     scene.animate_opacity = (
@@ -161,7 +166,10 @@ def open(scene) -> None:
             scene._applied_scales = cur_scales
     except Exception:
         pass
-    scene._safe_page_update()
+    if was_in_overlay:
+        scene._safe_update()
+    else:
+        scene._safe_page_update()
 
     if reduce:
         scene._sync_motion_state(reload_settings=False, force_disc=True, publish=True)
@@ -214,6 +222,10 @@ def _reset_body_motion(scene) -> None:
 def close(scene) -> None:
     if not scene._is_open:
         return
+    try:
+        ft.context.disable_auto_update()
+    except Exception:
+        pass
     scene._open_gen += 1
     gen = scene._open_gen
     scene._is_open = False
@@ -248,14 +260,6 @@ def close(scene) -> None:
 
 def _detach_from_overlay(scene) -> None:
     scene.visible = False
-    overlay = getattr(scene._page_ref, "overlay", None)
-    if isinstance(overlay, list) and scene in overlay:
-        try:
-            overlay.remove(scene)
-        except ValueError:
-            pass
-        scene._safe_page_update()
-        return
     scene._safe_update()
 
 
@@ -270,6 +274,12 @@ def dispose(scene) -> None:
     scene._disposed = True
     scene._is_open = False
     scene._set_background_host_visible(True)
+    overlay = getattr(scene._page_ref, "overlay", None)
+    if isinstance(overlay, list) and scene in overlay:
+        try:
+            overlay.remove(scene)
+        except ValueError:
+            pass
     cava_task = getattr(scene, "_scene_cava_task", None)
     if cava_task is not None and not cava_task.done():
         cava_task.cancel()

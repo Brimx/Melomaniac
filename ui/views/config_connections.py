@@ -276,11 +276,14 @@ def _on_verify_platform(view, platform: str) -> None:
 
 
 async def _verify_platform_async(view, platform: str) -> None:
+    from services.authentication import AuthFailureCode
+
     refs = view._provider_ui.get(platform)
     if refs:
         refs["spinner"].visible = True
         refs["verify_btn"].disabled = True
         safe_update(view)
+    was_signed_out = settings_store.is_platform_signed_out(platform)
     try:
         settings_store.set_platform_signed_out(platform, False)
         browser_session.clear_cache()
@@ -290,6 +293,8 @@ async def _verify_platform_async(view, platform: str) -> None:
         else:
             svc = view._resolve_service()
             if svc is None:
+                if was_signed_out:
+                    settings_store.set_platform_signed_out(platform, True)
                 view._provider_status[platform] = {
                     "kind": "warn",
                     "label": t("config.connections.status.no_service"),
@@ -302,6 +307,16 @@ async def _verify_platform_async(view, platform: str) -> None:
         for res in results:
             if res.platform != platform:
                 continue
+            if not res.ok:
+                if was_signed_out:
+                    settings_store.set_platform_signed_out(platform, True)
+                if res.code == AuthFailureCode.NO_CREDENTIALS:
+                    lib_state = getattr(view, "_library_state", None)
+                    if lib_state is not None and callable(getattr(lib_state, "clear_platform_snapshot", None)):
+                        try:
+                            lib_state.clear_platform_snapshot(platform)
+                        except Exception:
+                            pass
             view._provider_status[platform] = {
                 "kind": "ok" if res.ok else ("err" if res.expired else "warn"),
                 "label": t("config.connections.status.valid") if res.ok else t("config.connections.status.check"),
@@ -350,12 +365,23 @@ async def _sign_out_platform_async(view, platform: str) -> None:
         cl = clients[platform]
         if callable(getattr(cl, "cleanup", None)):
             cl.cleanup()
+    lib_state = getattr(view, "_library_state", None)
+    if lib_state is not None and callable(getattr(lib_state, "clear_platform_snapshot", None)):
+        try:
+            lib_state.clear_platform_snapshot(platform)
+        except Exception:
+            pass
     if view._auth_manager is not None:
         st = getattr(view._auth_manager, "state", None)
         if st is not None and hasattr(st, "auth_session_ok"):
             st.auth_session_ok[platform] = False
         if st is not None and hasattr(st, "auth_session_hint"):
             st.auth_session_hint[platform] = ""
+        if st is not None and callable(getattr(st, "notify", None)):
+            try:
+                st.notify()
+            except Exception:
+                pass
     view._provider_status[platform] = {
         "kind": "muted",
         "label": t("config.connections.status.unchecked"),

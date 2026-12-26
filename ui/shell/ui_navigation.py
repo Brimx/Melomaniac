@@ -47,8 +47,12 @@ def _mount_home_view(ui) -> None:
     else:
         panels.append(home)
     if getattr(ui, "_current_module", 0) == HOME_MODULE_IDX:
+        for ctrl in stack.controls:
+            if ctrl is not home:
+                ctrl.visible = False
         home.visible = True
-        stack.controls = [home]
+        if home not in stack.controls:
+            stack.controls.append(home)
     ui._mount_search_view()
     ui._mount_music_views()
     if (
@@ -210,8 +214,12 @@ def _mount_search_view(ui) -> None:
     else:
         panels.append(search)
     if getattr(ui, "_current_module", 0) == SEARCH_MODULE_IDX:
+        for ctrl in stack.controls:
+            if ctrl is not search:
+                ctrl.visible = False
         search.visible = True
-        stack.controls = [search]
+        if search not in stack.controls:
+            stack.controls.append(search)
 
 
 def _active_module_panel(ui) -> Any:
@@ -232,18 +240,12 @@ def _close_entity_overlay(ui) -> None:
         ev.visible = False
         changed = True
         was_open = True
-    if stack is not None and ev is not None and ev in stack.controls:
-        was_open = True
-        changed = True
     if was_open:
         curr = _active_module_panel(ui)
         if curr is not None:
             curr.visible = True
-        if stack is not None:
-            if curr is not None:
-                stack.controls = [curr]
-            elif ev in stack.controls:
-                stack.controls.remove(ev)
+            if stack is not None and curr not in stack.controls:
+                stack.controls.append(curr)
     if changed:
         if not safe_update(stack):
             safe_update(ev)
@@ -267,8 +269,8 @@ def _open_entity_target(ui) -> Any:
                 if ctrl is not ev and getattr(ctrl, "visible", True):
                     ctrl.visible = False
                     changed = True
-            if stack.controls != [ev]:
-                stack.controls = [ev]
+            if ev not in stack.controls:
+                stack.controls.append(ev)
                 changed = True
         if not ev.visible:
             ev.visible = True

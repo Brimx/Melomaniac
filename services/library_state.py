@@ -13,7 +13,12 @@ from typing import Callable, Dict, Optional
 
 from core.config import LOCAL_LIBRARY_LABEL, PLATFORM_ORDER, PLAYLIST_CACHE_MAX_UNVERIFIED_S
 from core.library_models import LibraryLoadState, LibrarySnapshot, PlaylistSummary
-from core.library_store import load_library, load_library_account, save_library
+from core.library_store import (
+    clear_library_platform,
+    load_library,
+    load_library_account,
+    save_library,
+)
 from engine.parsers import _folder_cover, _sidecar_data_uri
 from services import playlist_cache, settings_store
 from services.circuit_breaker import RateLimitError
@@ -31,9 +36,15 @@ def visible_library_sources(app_state=None, library_state=None) -> list[str]:
     if app_state is None:
         return [*sorted(PLATFORM_ORDER, key=str.casefold), LOCAL_LIBRARY_LABEL]
     auth_ok = getattr(app_state, "auth_session_ok", None) or {}
+    no_creds = getattr(app_state, "auth_no_credentials", None) or {}
     visible: list[str] = []
     for plat in sorted(PLATFORM_ORDER, key=str.casefold):
         has_session = auth_ok.get(plat) is True
+        if not has_session and (
+            settings_store.is_platform_signed_out(plat)
+            or no_creds.get(plat) is True
+        ):
+            continue
         has_cache = False
         if library_state is not None:
             try:
@@ -83,6 +94,13 @@ class LibraryState:
         self._sync_inflight: Dict[str, asyncio.Task] = {}
         self._detail_inflight: dict[tuple, asyncio.Task] = {}
         self._hydrating: set[tuple] = set()
+        for plat in PLATFORM_ORDER:
+            if settings_store.is_platform_signed_out(plat):
+                snap = self._snapshots.get(plat)
+                if snap is not None and (snap.items or snap.synced_at or snap.account_ref):
+                    self._snapshots[plat] = LibrarySnapshot(platform=plat)
+                    clear_library_platform(plat)
+                    playlist_cache.clear_platform(plat)
 
     # Observer
     def subscribe(self, cb: Callable[[], None]) -> None:
@@ -102,6 +120,32 @@ class LibraryState:
 
     def get_snapshot(self, platform: str) -> LibrarySnapshot:
         return self._snapshots.get(platform) or LibrarySnapshot(platform=platform)
+
+    def clear_platform_snapshot(self, platform: str) -> None:
+        """Limpia el snapshot remoto en memoria y en disco al cerrar sesión.
+
+        No toca las carpetas locales, playlists descargadas ni favoritos.
+        """
+        if platform not in PLATFORM_ORDER:
+            return
+        task = self._sync_inflight.pop(platform, None)
+        if task is not None and not task.done():
+            try:
+                task.cancel()
+            except Exception:
+                pass
+        for key in list(self._detail_inflight):
+            if isinstance(key, tuple) and key and key[0] == platform:
+                d_task = self._detail_inflight.pop(key, None)
+                if d_task is not None and not d_task.done():
+                    try:
+                        d_task.cancel()
+                    except Exception:
+                        pass
+        self._snapshots[platform] = LibrarySnapshot(platform=platform)
+        clear_library_platform(platform)
+        playlist_cache.clear_platform(platform)
+        self.notify()
 
     def get_playlists(self, platform: str) -> list[PlaylistSummary]:
         return list(self.get_snapshot(platform).items)

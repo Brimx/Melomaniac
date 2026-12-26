@@ -58,9 +58,6 @@ from ui.components.context_menu import (
     build_context_menu_button,
 )
 from ui.views import playlist_detail_downloads, playlist_detail_selection
-from ui.views.playlist_detail_selection import (
-    _ROW_CHUNK_SIZE,
-)
 
 
 _DETAIL_PLATFORM_ICONS = {
@@ -521,6 +518,11 @@ class PlaylistDetailView(ft.Container):
         self._skeleton_tasks: list[asyncio.Task] = []
         self._press_tasks: set[asyncio.Task] = set()
         self._manifest_cache: dict[str, dict] = {}
+        self._paged_tracks: list[Track] = []
+        self._paged_rendered: int = 0
+        self._paged_has_file: dict[int, bool] = {}
+        self._load_more_ctrl: ft.Container | None = None
+        self._loading_more_rows: bool = False
         self._skeleton_list = ft.ListView(
             item_extent=ITEM_H,
             cache_extent=ITEM_H * 8,
@@ -561,6 +563,8 @@ class PlaylistDetailView(ft.Container):
             expand=True,
             spacing=SPACE_0,
             scroll=ft.ScrollMode.ALWAYS,
+            on_scroll=self._on_list_scroll,
+            scroll_interval=120,
             visible=True,
         )
         self._error_box = ft.Container(visible=False, bgcolor=BG_SURFACE, border=ft.Border.all(0.8, BORDER_MUTED), border_radius=RADIUS_SM, padding=ft.Padding.all(12), content=ft.Column(controls=[
@@ -711,10 +715,7 @@ class PlaylistDetailView(ft.Container):
                     on_click=self._on_empty_action,
                 )
             )
-        has_disk = (
-            any(self._has_file_by_id.values())
-            or any(self._has_disk_file(tr) for tr in self._tracks)
-        )
+        has_disk = any(self._has_file_by_id.values())
         if has_disk:
             actions.append(
                 ContextMenuAction(
@@ -1034,39 +1035,8 @@ class PlaylistDetailView(ft.Container):
         except Exception:
             pass
 
-    async def _append_remaining_rows(
-        self,
-        tracks: list[Track],
-        *,
-        start_index: int,
-        gen: int,
-        has_file_map: dict[int, bool],
-    ) -> None:
-        current_task = asyncio.current_task()
-        try:
-            idx = start_index
-            for offset in range(0, len(tracks), _ROW_CHUNK_SIZE):
-                await asyncio.sleep(0)
-                if gen != self._load_gen or self._unmounted:
-                    return
-                chunk = tracks[offset:offset + _ROW_CHUNK_SIZE]
-                new_rows = [
-                    self._build_track_row(tr, i, has_file=has_file_map.get(id(tr), False))
-                    for i, tr in enumerate(chunk, idx)
-                ]
-                idx += len(chunk)
-                if gen != self._load_gen or self._unmounted:
-                    return
-                self._list_view.controls.extend(new_rows)
-                try:
-                    self._list_view.update()
-                except Exception:
-                    pass
-        except asyncio.CancelledError:
-            return
-        finally:
-            if self._batch_task is current_task:
-                self._batch_task = None
+    _on_list_scroll = playlist_detail_selection._on_list_scroll
+    _append_next_page = playlist_detail_selection._append_next_page
 
     def _apply_manifest_order(self, tracks: list[Track]) -> list[Track]:
         """Ordena una carpeta descargada según el ``playlist.json``.
@@ -1376,7 +1346,7 @@ class PlaylistDetailView(ft.Container):
 
     def _track_context_actions(self, track: Track, index: int, action_icon: ft.Control | None = None) -> list[ContextMenuAction]:
         actions = build_track_context_actions(self, track, index, action_icon)
-        if self._has_disk_file(track):
+        if self._track_has_file(track):
             edit_action = ContextMenuAction(
                 t("playlist_detail.menu.edit_metadata"),
                 icon=PIcons.PENCIL_SIMPLE,

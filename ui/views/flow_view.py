@@ -214,13 +214,14 @@ class FlowView(ft.Container):
             self._body_wrap.width = target
             safe_update(self._body_wrap)
 
-    def _show_loading_skeleton(self) -> None:
+    def _show_loading_skeleton(self, *, update: bool = True) -> None:
         self._stop_skeleton_pulse()
         self._skeleton_card = FlowSkeletonCard(compact=is_compact(self._page_ref))
         self._status.content = self._skeleton_card
         self._status.visible = True
         self._feature.visible = False
-        safe_update(self)
+        if update:
+            safe_update(self)
         start_skeleton_pulse_tasks([self._skeleton_card], self._skeleton_tasks)
 
     def _stop_skeleton_pulse(self) -> None:
@@ -241,14 +242,14 @@ class FlowView(ft.Container):
             self._paint_mix(index)
             safe_update(self._mix_panel)
 
-    def refresh(self) -> None:
+    def refresh(self, *, update: bool = True) -> None:
         """Carga las fuentes autorizadas al entrar sin bloquear la vista."""
         self._sync_mix_from_settings()
         if not self._busy:
             self._busy = True
             self._base_catalog = None
             if self._result is None:
-                self._show_loading_skeleton()
+                self._show_loading_skeleton(update=update)
             # Releer Biblioteca y preferencias. Solo se reutiliza la radio de la semilla.
             self._page_ref.run_task(self._reload)
 
@@ -523,25 +524,36 @@ class FlowView(ft.Container):
                     self._undo.pop()
             while True:
                 mix = self._mix
-                # 1. Pintar primero el catálogo local (sin esperar radio ni fotos).
+                # 1. Pintar primero el catálogo local si ya tiene canciones; si está vacío
+                #    y todavía falta consultar la radio online, mantener el skeleton de carga
+                #    en lugar de mostrar un falso «sin datos» antes de que lleguen resultados.
                 local_cat, result, stations, reduced_motion = await asyncio.to_thread(
                     self._load_local, catalog, mix,
                 )
                 if mix != self._mix:
                     catalog = None
                     continue
-                self._stop_skeleton_pulse()
-                self._apply_loaded_state(local_cat, result, stations, reduced_motion, mix)
+                will_expand_online = (
+                    catalog is None and getattr(self._state, "service", None) is not None
+                )
+                painted_local = bool(result.songs) or not will_expand_online
+                if painted_local:
+                    self._stop_skeleton_pulse()
+                    self._apply_loaded_state(local_cat, result, stations, reduced_motion, mix)
 
                 # 2. Sumar radio online al llegar sin releer Biblioteca ni historial.
-                if catalog is None and getattr(self._state, "service", None) is not None:
+                if will_expand_online:
                     expanded = await asyncio.to_thread(self._expand_catalog_with_radio, local_cat, mix)
                     if mix != self._mix:
                         catalog = None
                         continue
                     if expanded is not None:
                         exp_cat, result, stations, reduced_motion = expanded
+                        self._stop_skeleton_pulse()
                         self._apply_loaded_state(exp_cat, result, stations, reduced_motion, mix)
+                    elif not painted_local:
+                        self._stop_skeleton_pulse()
+                        self._apply_loaded_state(local_cat, result, stations, reduced_motion, mix)
 
                 # 3. Resolver fotos de artistas fuera del camino crítico.
                 artist_images = await asyncio.to_thread(self._fetch_missing_artist_images, result)

@@ -179,20 +179,25 @@ def _run_durable_download(journal, job_id, track, target_dir, download, pause, c
                 shutil.rmtree(staged_dir, ignore_errors=True)
                 return DownloadResult(False, code=DOWNLOAD_PAUSED)
             if not result.ok:
+                if pause.is_set() or result.code == DOWNLOAD_PAUSED:
+                    journal.update(job_id, "paused", error="interrupted")
+                    result.code = DOWNLOAD_PAUSED
+                    return result
                 if _is_storage_error_text(result.error):
                     journal.update(job_id, "failed", error=result.error)
                     shutil.rmtree(staged_dir, ignore_errors=True)
                     return result
                 if not video_id:
-                    if _is_transient_search_error(result.error):
-                        journal.update(job_id, "paused", error="interrupted")
-                        result.code = DOWNLOAD_PAUSED
-                        return result
-                    journal.update(job_id, "failed", error="no_match")
+                    err_detail = (
+                        result.error
+                        if _is_transient_search_error(result.error) and result.error
+                        else "no_match"
+                    )
+                    journal.update(job_id, "failed", error=err_detail)
                     shutil.rmtree(staged_dir, ignore_errors=True)
                     return result
-                journal.update(job_id, "paused", error="interrupted")
-                result.code = DOWNLOAD_PAUSED
+                journal.update(job_id, "failed", error=result.error or "download_failed")
+                shutil.rmtree(staged_dir, ignore_errors=True)
                 return result
             if result.skipped:
                 journal.update(job_id, "confirmed", final_path=result.path)
@@ -1089,7 +1094,6 @@ class DownloadRunner:
                         item["status"] = "running"
                         self._state.download_current = f"{track.artist} — {track.name}"[:80]
                         self._state.notify()
-                    fatal_storage = False
                     try:
                         from services.audio_extensions import (
                             has_download_extension,
@@ -1121,8 +1125,7 @@ class DownloadRunner:
                     except Exception as exc:  # noqa: BLE001 - nunca debe tumbar la cola
                         result = None
                         error = str(exc)
-                        fatal_storage = _is_storage_error(exc)
-                        if fatal_storage and journal is not None and job_id:
+                        if journal is not None and job_id:
                             try:
                                 journal.update(job_id, "failed", error=error)
                             except Exception:
@@ -1132,9 +1135,7 @@ class DownloadRunner:
 
                     from engine.downloader import DOWNLOAD_PAUSED as _PAUSED_CODE
 
-                    if (result is not None and result.code == _PAUSED_CODE) or (
-                        result is None and not fatal_storage and journal is not None and job_id
-                    ):
+                    if result is not None and result.code == _PAUSED_CODE:
                         async with lock:
                             if cancel.is_set():
                                 item["status"] = "cancelled"
@@ -1225,7 +1226,7 @@ class DownloadRunner:
                     if item.get("status") in ("pending", "paused"):
                         item["status"] = "cancelled"
                         item["error"] = ""
-            elif self._state.job_journal is not None and self._state._download_pending_tracks:
+            elif pause.is_set() and self._state._download_pending_tracks:
                 self._state.download_paused = True
             if pause.is_set() and not cancelled:
                 finished = {

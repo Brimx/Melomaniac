@@ -1,61 +1,37 @@
 {
   "5.11.0": {
-    "headline": "Less memory, reliable transfers and optional lossless",
-    "summary": "Melomaniac 5.11.0 cuts memory use on Windows, stops adding wrong songs when transferring, supports lossless extensions, and brings per-network quality, a grouped catalogue and a big stability jump on Android.",
+    "headline": "Faster, lower RAM, and 70+ fixes",
+    "summary": "Melomaniac 5.11.0 cuts desktop RAM use, makes mobile navigation smooth, speeds up loading and transfers, and adds grouped Library views, tag & cover repair, per-network quality, and optional lossless.",
     "items": [
       {
         "kind": "improvement",
         "icon": "SPARKLE",
-        "title": "Up to 60% less memory on Windows",
-        "body": "In the same test Melomaniac went from 1,237 to 473 MB, and it starts with far less work. On Linux it also frees temporary artwork memory."
+        "title": "Lower desktop RAM & smooth mobile navigation",
+        "body": "Up to 60% less memory on Windows (1,237 → 473 MB) and memory trim on Linux. On mobile, on-demand paginated lists, instant view switching without rebuilding screens, and snappy ⋮ menus."
       },
       {
-        "kind": "fix",
+        "kind": "improvement",
         "icon": "ARROWS_CLOCKWISE",
-        "title": "Transfers without wrong songs",
-        "body": "Anything that does not match in title, artist or duration is left for you to review instead of being added. Classical music is recognised by performers and work, and every operation ends with a clear report."
+        "title": "Faster loading, imports & accurate transfers",
+        "body": "Parallel Spotify loading and fewer Apple Music requests, quick startup with large queues, and non-blocking file imports (M3U/CSV/TXT/XSPF). Stricter transfer matching with clear reports and classical music support."
       },
       {
         "kind": "feat",
         "icon": "DISC",
-        "title": "Lossless audio through extensions",
-        "body": "In Settings → Playback you can paste the address of a compatible addon or connect your Navidrome server to listen and download in FLAC. Without an extension, audio still comes from YouTube."
+        "title": "Grouped Library views, tag repair & covers",
+        "body": "Browse your Library by Artists, Albums, Genres, and Years with artist photos. In local folders and downloads you can repair metadata with a preview and fetch missing cover art with confirmation."
       },
       {
         "kind": "feat",
         "icon": "SLIDERS_HORIZONTAL",
-        "title": "Network-aware quality & data estimates",
-        "body": "Pick separate streaming qualities for Wi-Fi and mobile data, enable Data Saver, or auto-pause downloads on metered networks. Now Playing displays the live format, bitrate, sample rate, and estimated ≈MB/h."
-      },
-      {
-        "kind": "feat",
-        "icon": "ARROWS_CLOCKWISE",
-        "title": "Incremental playlist sync & file import",
-        "body": "Re-importing a playlist or tapping “Check for new tracks” adds only new songs without duplicating existing ones. Library also imports local M3U, M3U8, CSV, TXT, PLS, WPL, and XSPF playlist files."
-      },
-      {
-        "kind": "feat",
-        "icon": "DISC",
-        "title": "Grouped catalog & local tag repair",
-        "body": "Browse your Library by Artists, Albums, Genres, and Years with artist photos, and clean up local file metadata with preview and ID3v2.3 / Apple Music iOS compatibility."
+        "title": "Per-network quality, optional lossless & system theme",
+        "body": "Separate Wi-Fi and mobile-data quality tiers with estimated data use (≈MB/h), optional lossless extensions (addons or Navidrome/OpenSubsonic in FLAC), incremental playlists, and “System” theme (Sala / Washi)."
       },
       {
         "kind": "fix",
-        "icon": "ARROWS_CLOCKWISE",
-        "title": "More reliable & background playlist sync",
-        "body": "Sync fills tracks already missing in the destination without duplicating editions, sends unobtrusive notices only when changes happen, keeps Apple Music links valid across rotating tokens, and adds silent desktop tray sync."
-      },
-      {
-        "kind": "improvement",
         "icon": "WRENCH",
-        "title": "Android optimization & Media3 1.11.2 stability",
-        "body": "Lower GPU/CPU load by hiding the background tree behind Now Playing and idling the native PCM spectrum sink, plus a native boot splash, decoder fallback, crash fixes (including Motorola), native crash stack traces, and flicker-free volume sync."
-      },
-      {
-        "kind": "improvement",
-        "icon": "EYE",
-        "title": "System theme & Washi polish",
-        "body": "The “System” appearance mode automatically switches between Sala (dark) and Washi (light) to match your device, live-retheming the vinyl disc, logo, and surfaces."
+        "title": "Android stability & 70+ audit fixes",
+        "body": "Media3 1.11.2, clean Android close and reopen without black screens or stuck notifications, direct first Play, fixed favorites across bar/queue/Now Playing, downloads no longer auto-pausing on errors, and clean sign-out in Library."
       }
     ]
   },
