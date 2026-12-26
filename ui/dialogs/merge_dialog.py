@@ -187,15 +187,26 @@ def open_merge_dialog(host) -> None:
         if not files or busy or closed or not dlg.open:
             return
         f = files[0]
-        try:
-            with open(f.path, encoding="utf-8", errors="replace") as fh:
+        order = host.state.local_parse_order
+
+        def _read_local_file() -> list[Track]:
+            with open(f.path, encoding="utf-8-sig", errors="replace") as fh:
                 text = fh.read()
             pairs = parse_local_playlist_with_paths(
-                text, filename=f.path, order=host.state.local_parse_order
+                text, filename=f.path, order=order
             )
-            tracks = build_local_tracks(pairs)
+            return build_local_tracks(pairs)
+
+        _set_busy(True)
+        try:
+            tracks = await asyncio.to_thread(_read_local_file)
         except Exception as exc:  # pylint: disable=broad-exception-caught
             host._snack(t("dialogs.merge.read_error", name=f.name, error=exc), error=True)
+            return
+        finally:
+            if not closed and dlg.open:
+                _set_busy(False)
+        if closed or not dlg.open:
             return
         if not tracks:
             host._snack(t("dialogs.merge.no_tracks_in_file", name=f.name), error=True)

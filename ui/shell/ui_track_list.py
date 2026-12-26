@@ -18,7 +18,7 @@ from ui.theme.icons import PIcons
 # publicar una actualización por fila (transferencias masivas, reordenamientos).
 _ROW_UPDATE_BATCH_THRESHOLD = 16
 _INITIAL_LIST_ROW_BATCH = 20
-_LIST_ROW_CHUNK_SIZE = 40
+_LIST_ROW_CHUNK_SIZE = 20
 _LIST_ROW_CHUNK_YIELD_S = 0.016
 
 
@@ -419,6 +419,16 @@ def _sync_list_view(ui, tracks: list[Track], *, update_lv: bool = True) -> None:
         and len(existing_order) <= len(incoming_order)
         and incoming_order[:len(existing_order)] == existing_order
     )
+    if batch_active and not same_streaming_target:
+        if batch_task is not None:
+            try:
+                batch_task.cancel()
+            except Exception:
+                pass
+        ui._list_batch_task = None
+        ui._list_batch_gen = int(getattr(ui, "_list_batch_gen", 0)) + 1
+        ui._list_target_order = incoming_order
+        batch_active = False
     if existing_order != incoming_order and not same_streaming_target:
         # Si es solo un reordenamiento de las mismas pistas, reutilizar las filas en sitio
         # (sin shimmer ni reconstrucción completa al arrastrar o cambiar el número).
