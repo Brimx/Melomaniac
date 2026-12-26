@@ -19,6 +19,7 @@ from core.playlist_sync import PlaylistRef, PlaylistSync, SyncLink, SyncResult, 
 from core.state import AppState
 from core.sync_adapters import MusicSyncAdapter
 from core.sync_store import SyncStore
+from services import authentication, settings_store
 from services.circuit_breaker import RateLimitError
 from services.tray_runtime import TrayRuntime
 from tests.test_playlist_sync import Provider, song
@@ -52,6 +53,16 @@ class Spanish(unittest.IsolatedAsyncioTestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
+        settings_store._CACHE = None
+        for p in (
+            patch.object(authentication, "CONFIG_DIR", self.root),
+            patch.object(settings_store, "CONFIG_DIR", self.root),
+            patch.object(settings_store, "SETTINGS_JSON", self.root / "settings.json"),
+            patch.object(settings_store, "ensure_config_dir", lambda: self.root.mkdir(parents=True, exist_ok=True)),
+        ):
+            p.start()
+            self.addCleanup(p.stop)
+        self.addCleanup(setattr, settings_store, "_CACHE", None)
 
 
 class RunSummaryTest(Spanish):
@@ -306,7 +317,7 @@ class HomeAndCardTest(Spanish):
         self.assertEqual([type(b) for b in buttons if isinstance(b, ft.Button)], [ft.Button])
 
 
-class RailScrollTest(unittest.IsolatedAsyncioTestCase):
+class RailScrollTest(Spanish):
     async def test_scrolls_only_as_far_as_needed_and_never_on_click(self):
         state = AppState(service=None)
         panels = [ft.Container() for _ in range(SYNC_MODULE_IDX + 1)]

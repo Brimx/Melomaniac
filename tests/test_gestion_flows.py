@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import ast
+import os
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -751,12 +753,15 @@ sys.exit(0 if result.wasSuccessful() else 1)
 
 class TestGestionFlowsSuite(unittest.TestCase):
     def test_gestion_flows_in_subprocess(self) -> None:
-        res = subprocess.run(
-            [sys.executable, "-X", "utf8", "-"],
-            input=_SUBPROC_TESTS,
-            capture_output=True,
-            encoding="utf-8",
-        )
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {**os.environ, "MELOMANIAC_CONFIG_DIR": tmp}
+            res = subprocess.run(
+                [sys.executable, "-X", "utf8", "-"],
+                input=_SUBPROC_TESTS,
+                capture_output=True,
+                encoding="utf-8",
+                env=env,
+            )
         self.assertEqual(
             res.returncode,
             0,
