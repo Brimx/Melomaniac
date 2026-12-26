@@ -453,7 +453,30 @@ class LibraryView(ft.Container):
 
     def _on_search_change(self, e) -> None:
         self._search_query = str(getattr(e.control, "value", "") or "")
-        self._refresh()
+        prev = getattr(self, "_search_debounce_task", None)
+        if prev is not None and not prev.done():
+            try:
+                prev.cancel()
+            except Exception:
+                pass
+        self._search_debounce_task = None
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            self._refresh()
+            return
+
+        async def _debounced() -> None:
+            try:
+                await asyncio.sleep(0.25)
+                self._refresh()
+            except asyncio.CancelledError:
+                return
+            finally:
+                if getattr(self, "_search_debounce_task", None) is asyncio.current_task():
+                    self._search_debounce_task = None
+
+        self._search_debounce_task = loop.create_task(_debounced())
 
     _toggle_filter = library_filters._toggle_filter
     _cycle_sort_mode = library_filters._cycle_sort_mode

@@ -594,5 +594,70 @@ class TestBug11_12_25FileHandling(_IsolatedConfigTestCase):
         self.assertEqual(stats.get("shown"), 3)
 
 
+class TestBug13AlbumsPerformance(_IsolatedConfigTestCase):
+    async def test_bug13_catalog_mounts_in_batches_reuses_cards_and_debounces_search(self) -> None:
+        import asyncio
+        from core.library_catalog import CatalogGroup, LibraryCatalog
+        from services.library_state import LibraryState
+        from ui.views.library_catalog_view import ALBUMS_TAB_KEY, build_catalog_sectioned_rows
+        from ui.views.library_view import LibraryView
+
+        # 1) build_catalog_sectioned_rows reutiliza tarjetas ya creadas vía card_cache
+        groups = [
+            CatalogGroup(
+                kind="albums",
+                key=f"alb_{i}",
+                label=f"Album {i:03d}",
+                subtitle=f"Artist {i}",
+                tracks=[],
+                cover_urls=[],
+            )
+            for i in range(60)
+        ]
+        cache: dict = {}
+        rows1, _, _ = build_catalog_sectioned_rows(
+            groups, cols=5, art_box=148, use_letter_headers=False, on_open=lambda _g: None, card_cache=cache
+        )
+        rows2, _, _ = build_catalog_sectioned_rows(
+            groups, cols=5, art_box=148, use_letter_headers=False, on_open=lambda _g: None, card_cache=cache
+        )
+        self.assertIs(rows1[0].content.controls[0], rows2[0].content.controls[0])
+
+        # 2) _refresh_catalog monta por tandas cuando hay muchas filas (no todas de golpe)
+        page = MagicMock()
+        page.width = 1280
+        page.height = 800
+        page.overlay = []
+        page.services = []
+        lv = LibraryView(page, LibraryState(service=None), service=None)
+        lv._catalog = LibraryCatalog(artists=[], albums=groups, genres=[], years=[], total_tracks=60)
+        lv._catalog_dirty = False
+        lv._platform = ALBUMS_TAB_KEY
+        lv._refresh()
+        batch_task = getattr(lv, "_catalog_batch_task", None)
+        self.assertIsNotNone(batch_task)
+        self.assertEqual(len(lv._catalog_list.controls), 8)
+        await batch_task
+        # 60 álbumes a 6 cols (width=1280) = 10 filas + 1 cabecera de letra 'A' = 11 controles
+        self.assertEqual(len(lv._catalog_list.controls), 11)
+
+        # 3) _on_search_change aplica debounce (~250 ms) en vez de refrescar en cada tecla
+        refresh_calls = 0
+        orig_refresh = lv._refresh
+
+        def _count_refresh():
+            nonlocal refresh_calls
+            refresh_calls += 1
+            orig_refresh()
+
+        lv._refresh = _count_refresh
+        lv._on_search_change(SimpleNamespace(control=SimpleNamespace(value="A")))
+        lv._on_search_change(SimpleNamespace(control=SimpleNamespace(value="Al")))
+        lv._on_search_change(SimpleNamespace(control=SimpleNamespace(value="Album 001")))
+        self.assertEqual(refresh_calls, 0)
+        await asyncio.sleep(0.32)
+        self.assertEqual(refresh_calls, 1)
+
+
 if __name__ == "__main__":
     unittest.main()

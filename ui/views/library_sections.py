@@ -12,7 +12,7 @@ from core.i18n import t, tn
 from core.library_models import LibraryLoadState
 from core.models import PlaylistMeta
 from services import settings_store
-from ui.components.widgets import app_text, apply_paper_relief, section_label, spawn_task
+from ui.components.widgets import app_text, apply_paper_relief, safe_update, section_label, spawn_task
 from ui.theme.fonts import FONT_HEADLINE, FONT_HEADLINE_BOLD, mono_family
 from ui.theme.icons import PIcons, app_icon, app_icon_button
 from ui.theme.tokens import (
@@ -638,6 +638,9 @@ def _request_catalog(view, *, force: bool = False) -> None:
         if catalog is not None:
             view._catalog = catalog
             view._catalog_dirty = False
+            card_cache = getattr(view, "_catalog_card_cache", None)
+            if isinstance(card_cache, dict):
+                card_cache.clear()
         if view.visible and view._detail is None and (
             view._platform in CATALOG_TAB_KIND or view._platform == HOME_TAB_KEY
         ):
@@ -735,6 +738,17 @@ def _refresh_catalog(view, tab_key: str) -> None:
 
     view._catalog_gen += 1
     gen = view._catalog_gen
+    prev_batch = getattr(view, "_catalog_batch_task", None)
+    if prev_batch is not None and not prev_batch.done():
+        try:
+            prev_batch.cancel()
+        except Exception:
+            pass
+    view._catalog_batch_task = None
+    card_cache = getattr(view, "_catalog_card_cache", None)
+    if card_cache is None:
+        card_cache = {}
+        view._catalog_card_cache = card_cache
     pending_artists: list[tuple[str, ft.Container]] = []
     cols, art_box = compute_catalog_layout(view._page_ref)
     use_letter_headers = kind in ("artists", "albums", "genres") and sort_mode in ("alpha_asc", "alpha_desc")
@@ -745,11 +759,43 @@ def _refresh_catalog(view, tab_key: str) -> None:
         use_letter_headers=use_letter_headers,
         on_open=view._open_catalog_group,
         pending_artist_slots=pending_artists if kind == "artists" else None,
+        card_cache=card_cache,
     )
     show_scrubber = use_letter_headers and len(letters) >= 2
     compact = is_compact(view._page_ref)
     view._catalog_list.padding = ft.Padding.only(right=(34 if compact else 30) if show_scrubber else 0)
-    view._catalog_list.controls = rows_ctrl
+    _CATALOG_INITIAL_ROWS = 8
+    _CATALOG_CHUNK_ROWS = 12
+    if len(rows_ctrl) > _CATALOG_INITIAL_ROWS:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            view._catalog_list.controls = rows_ctrl
+        else:
+            view._catalog_list.controls = rows_ctrl[:_CATALOG_INITIAL_ROWS]
+            remaining_rows = rows_ctrl[_CATALOG_INITIAL_ROWS:]
+
+            async def _append_catalog_rows(rem=remaining_rows, cur_gen=gen, cur_tab=tab_key) -> None:
+                try:
+                    for offset in range(0, len(rem), _CATALOG_CHUNK_ROWS):
+                        await asyncio.sleep(0.016)
+                        if (
+                            view._catalog_gen != cur_gen
+                            or view._platform != cur_tab
+                            or view._detail is not None
+                        ):
+                            return
+                        view._catalog_list.controls.extend(rem[offset : offset + _CATALOG_CHUNK_ROWS])
+                        safe_update(view._catalog_list)
+                except asyncio.CancelledError:
+                    return
+                finally:
+                    if getattr(view, "_catalog_batch_task", None) is asyncio.current_task():
+                        view._catalog_batch_task = None
+
+            view._catalog_batch_task = loop.create_task(_append_catalog_rows())
+    else:
+        view._catalog_list.controls = rows_ctrl
 
     stack_controls: list[ft.Control] = [view._catalog_list]
     if show_scrubber:

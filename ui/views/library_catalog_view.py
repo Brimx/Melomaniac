@@ -377,6 +377,7 @@ def build_catalog_sectioned_rows(
     use_letter_headers: bool,
     on_open: Callable[[CatalogGroup], None],
     pending_artist_slots: list[tuple[str, ft.Container]] | None = None,
+    card_cache: dict[tuple, ft.Control] | None = None,
 ) -> tuple[list[ft.Control], list[str], dict[str, float]]:
     """Construye filas virtualizables con alturas fijas y offsets exactos por letra.
 
@@ -391,20 +392,41 @@ def build_catalog_sectioned_rows(
     section_offsets: dict[str, float] = {}
     y_cursor = 0.0
 
+    def _get_or_build_card(g: CatalogGroup) -> ft.Control:
+        cache_key = None
+        if card_cache is not None and g.kind != "artists":
+            cache_key = (
+                g.kind,
+                g.key,
+                g.label,
+                g.subtitle,
+                g.year,
+                g.track_count,
+                tuple(g.cover_urls or ()),
+                art_box,
+            )
+            cached = card_cache.get(cache_key)
+            if cached is not None:
+                cached.on_click = lambda _e, grp=g: on_open(grp)
+                return cached
+        card = build_catalog_card(
+            g,
+            on_open=on_open,
+            pending_artist_slots=pending_artist_slots,
+            art_box=art_box,
+            expand=True,
+        )
+        if cache_key is not None and card_cache is not None:
+            if len(card_cache) > 2500:
+                card_cache.clear()
+            card_cache[cache_key] = card
+        return card
+
     def _append_grid_rows(items: list[CatalogGroup]) -> None:
         nonlocal y_cursor
         for i in range(0, len(items), cols):
             chunk = items[i : i + cols]
-            row_ctrls: list[ft.Control] = [
-                build_catalog_card(
-                    g,
-                    on_open=on_open,
-                    pending_artist_slots=pending_artist_slots,
-                    art_box=art_box,
-                    expand=True,
-                )
-                for g in chunk
-            ]
+            row_ctrls: list[ft.Control] = [_get_or_build_card(g) for g in chunk]
             for _ in range(cols - len(chunk)):
                 row_ctrls.append(ft.Container(expand=True))
             row_key = "_".join(g.key for g in chunk)
