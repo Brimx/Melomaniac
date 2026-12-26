@@ -23,6 +23,53 @@ from core.platform import get_storage_data_dir, is_android
 
 _LOG = logging.getLogger(__name__)
 
+_STORAGE_ERRNOS = frozenset({
+    errno.ENOSPC,
+    errno.EACCES,
+    errno.EPERM,
+    errno.EROFS,
+})
+
+_TRANSIENT_SEARCH_TOKENS = (
+    "búsqueda fallida:",
+    "timed out",
+    "timeout",
+    "connection",
+    "network",
+    "unreachable",
+    "temporary failure",
+    "name or service not known",
+    "getaddrinfo",
+    "nodename nor servname",
+    "failed to resolve",
+    "dns",
+    "ssl",
+    "eof occurred",
+    "reset by peer",
+    "broken pipe",
+    "remote disconnected",
+    "urlerror",
+    "urlopen error",
+    "http error 5",
+    "http error 429",
+    "offline",
+    "sin conexión",
+    "no internet",
+)
+
+
+def _is_storage_error(exc: BaseException) -> bool:
+    return isinstance(exc, PermissionError) or (
+        isinstance(exc, OSError) and getattr(exc, "errno", None) in _STORAGE_ERRNOS
+    )
+
+
+def _is_transient_search_error(error: object) -> bool:
+    low = str(error or "").strip().lower()
+    if not low:
+        return False
+    return any(tok in low for tok in _TRANSIENT_SEARCH_TOKENS)
+
 
 def _file_digest(path: Path) -> str:
     digest = hashlib.sha256()
@@ -99,18 +146,32 @@ def _run_durable_download(journal, job_id, track, target_dir, download, pause, c
                 def is_set(self):
                     return pause.is_set() or cancel.is_set()
 
-            result = download(track, destination_dir=target_dir, staging_dir=staged_dir,
-                              video_id=video_id, pause_event=StopSignal(),
-                              on_resolved=on_resolved, **{
-                                  **kwargs, "skip_existing": kwargs["skip_existing"]
-                                  and phase == "pending" and not video_id,
-                              })
+            try:
+                result = download(track, destination_dir=target_dir, staging_dir=staged_dir,
+                                  video_id=video_id, pause_event=StopSignal(),
+                                  on_resolved=on_resolved, **{
+                                      **kwargs, "skip_existing": kwargs["skip_existing"]
+                                      and phase == "pending" and not video_id,
+                                  })
+            except OSError as exc:
+                if _is_storage_error(exc):
+                    try:
+                        journal.update(job_id, "failed", error=str(exc))
+                    except JournalError:
+                        pass
+                    shutil.rmtree(staged_dir, ignore_errors=True)
+                    return DownloadResult(False, error=str(exc))
+                raise
             if cancel.is_set():
                 journal.update(job_id, "cancelled")
                 shutil.rmtree(staged_dir, ignore_errors=True)
                 return DownloadResult(False, code=DOWNLOAD_PAUSED)
             if not result.ok:
                 if not video_id:
+                    if _is_transient_search_error(result.error):
+                        journal.update(job_id, "paused", error="interrupted")
+                        result.code = DOWNLOAD_PAUSED
+                        return result
                     journal.update(job_id, "failed", error="no_match")
                     shutil.rmtree(staged_dir, ignore_errors=True)
                     return result
@@ -152,6 +213,15 @@ def _run_durable_download(journal, job_id, track, target_dir, download, pause, c
                 collision += 1
                 final = target_dir / f"{staged.stem} ({job_id[:8]}-{collision}){staged.suffix}"
                 journal.update(job_id, "prepared", final_path=str(final))
+            except OSError as exc:
+                if _is_storage_error(exc):
+                    try:
+                        journal.update(job_id, "failed", error=str(exc))
+                    except JournalError:
+                        pass
+                    shutil.rmtree(staged_dir, ignore_errors=True)
+                    return DownloadResult(False, error=str(exc))
+                raise
         for suffix in (".lrc", ".jpg"):
             sidecar = staged.with_suffix(suffix)
             if sidecar.is_file():
@@ -1003,6 +1073,7 @@ class DownloadRunner:
                         item["status"] = "running"
                         self._state.download_current = f"{track.artist} — {track.name}"[:80]
                         self._state.notify()
+                    fatal_storage = False
                     try:
                         from services.audio_extensions import (
                             has_download_extension,
@@ -1034,13 +1105,19 @@ class DownloadRunner:
                     except Exception as exc:  # noqa: BLE001 - nunca debe tumbar la cola
                         result = None
                         error = str(exc)
+                        fatal_storage = _is_storage_error(exc)
+                        if fatal_storage and journal is not None and job_id:
+                            try:
+                                journal.update(job_id, "failed", error=error)
+                            except Exception:
+                                pass
                     else:
                         error = translate(str(getattr(result, "error", "") or ""))
 
                     from engine.downloader import DOWNLOAD_PAUSED as _PAUSED_CODE
 
                     if (result is not None and result.code == _PAUSED_CODE) or (
-                        result is None and journal is not None and job_id
+                        result is None and not fatal_storage and journal is not None and job_id
                     ):
                         async with lock:
                             if cancel.is_set():
