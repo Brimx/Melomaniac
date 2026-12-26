@@ -18,6 +18,8 @@
 - **Crash report privacy.** Addresses of personal servers and addons, and the query of any link, are hidden.
 - **Your own folders in Library.** A folder with your music can repair tags, find missing artwork (only for files without it, after confirmation) and export the list to TXT, CSV, M3U and other formats without going through Manage. The list now refreshes after repairing tags.
 - **Hardened extensions.** Addon answers have a size limit, cannot take the app to unencrypted HTTP or from the internet into your local network, and encrypted audio is skipped.
+- **More than 70 fixes after a full audit.** Favourites work again in the player bar, the queue and **Now Playing**; creating a local playlist with an existing name no longer replaces it; a read error or damaged file no longer wipes favourites, settings or Flow preferences; signing out really signs out and stays that way; a network drop no longer locks a playlist or duplicates songs; loading two playlists in a row no longer mixes them.
+- **Library, import and performance.** Albums and large queues load in batches, Flow shows local results first, bands such as "Earth, Wind & Fire" stay whole, "AC/DC" imports correctly, fields can be cleared in FLAC, Opus and OGG, and download folders with a dot in their name are respected. Damaged files are reported and skipped during playback.
 
 ## 5.10.2 — 2026-12-23
 
