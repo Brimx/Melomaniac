@@ -38,8 +38,11 @@ class SingleInstanceGuard:
     def set_on_activate(self, cb) -> None:
         self._on_activate = cb
 
-    def start(self, *, downloads: bool = False) -> bool:
+    def start(self, *, downloads: bool = False, wait_s: float = 0.0) -> bool:
         """Toma el bloqueo de instancia única o avisa a la instancia ya abierta.
+
+        ``wait_s`` da tiempo a que cierre la versión anterior al reiniciar tras
+        una actualización; sin él, la nueva se cerraría creyéndose duplicada.
 
         Devuelve True si esta instancia es la principal (o si el guardián falló
         por un error local que no implica otra ventana abierta); False solo si
@@ -49,14 +52,19 @@ class SingleInstanceGuard:
             self._config_dir.mkdir(parents=True, exist_ok=True)
         except OSError:
             return True
-        self._ready.clear()
-        self._acquired = False
-        self._other_instance = False
-        self._thread = Thread(target=self._run, name="single-instance", daemon=True)
-        self._thread.start()
-        self._ready.wait(timeout=3.0)
-        if self._acquired or not self._other_instance:
-            return True
+        release_by = time.monotonic() + wait_s
+        while True:
+            self._ready.clear()
+            self._acquired = False
+            self._other_instance = False
+            self._thread = Thread(target=self._run, name="single-instance", daemon=True)
+            self._thread.start()
+            self._ready.wait(timeout=3.0)
+            if self._acquired or not self._other_instance:
+                return True
+            if time.monotonic() >= release_by:
+                break
+            time.sleep(0.1)
         deadline = time.monotonic() + 2.0
         action = "downloads" if downloads else "show"
         while True:

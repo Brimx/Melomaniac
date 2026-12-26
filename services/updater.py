@@ -131,6 +131,10 @@ def resolve_launcher_path(root: Path, *, appimage_path: Path | None = None) -> P
     return None
 
 
+# Avisa a la nueva instancia de que la anterior todavía puede estar cerrando.
+RELAUNCH_ENV = "MELOMANIAC_RELAUNCH"
+
+
 def relaunch_app(root: Path | None = None, *, appimage_path: Path | None = None) -> bool:
     """Lanza la aplicación de forma desacoplada para activar la nueva versión."""
     if is_android():
@@ -143,6 +147,7 @@ def relaunch_app(root: Path | None = None, *, appimage_path: Path | None = None)
     if target is None:
         return False
 
+    env = {**os.environ, RELAUNCH_ENV: "1"}
     try:
         if os.name == "nt":
             creationflags = (
@@ -152,6 +157,7 @@ def relaunch_app(root: Path | None = None, *, appimage_path: Path | None = None)
             subprocess.Popen(
                 [str(target)],
                 cwd=str(target.parent),
+                env=env,
                 creationflags=creationflags,
                 close_fds=True,
             )
@@ -159,6 +165,7 @@ def relaunch_app(root: Path | None = None, *, appimage_path: Path | None = None)
             subprocess.Popen(
                 [str(target)],
                 cwd=str(target.parent),
+                env=env,
                 start_new_session=True,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,

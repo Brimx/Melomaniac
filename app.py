@@ -954,12 +954,14 @@ if __name__ == "__main__":
     if not _is_android_startup() and _MOBILE_PREVIEW_SIZE is None:
         from services.authentication import CONFIG_DIR
         from services.tray_runtime import SingleInstanceGuard, stop_running_tray
+        from services.updater import RELAUNCH_ENV
 
         show_dl = "--show-downloads" in sys.argv[1:]
         if not stop_running_tray(CONFIG_DIR, downloads=show_dl):
             raise SystemExit(0)
         _SINGLE_INSTANCE = SingleInstanceGuard(CONFIG_DIR)
-        if not _SINGLE_INSTANCE.start(downloads=show_dl):
+        relaunched = os.environ.pop(RELAUNCH_ENV, None) is not None
+        if not _SINGLE_INSTANCE.start(downloads=show_dl, wait_s=10.0 if relaunched else 0.0):
             raise SystemExit(0)
     try:
         ft.run(main)

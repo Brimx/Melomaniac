@@ -1252,6 +1252,22 @@ class TestBug46_55_56_57AppLifecycleAndShell(_IsolatedConfigTestCase):
         self.assertTrue(activated.wait(timeout=2.0))
         self.assertEqual(received, [True])
 
+    def test_bug57_relaunch_waits_for_previous_instance_to_close(self) -> None:
+        from threading import Timer
+        from services.tray_runtime import SingleInstanceGuard
+
+        old = SingleInstanceGuard(self.cfg_dir)
+        self.assertTrue(old.start())
+        self.assertFalse(SingleInstanceGuard(self.cfg_dir).start())
+        closing = Timer(0.5, old.close)
+        closing.start()
+        new = SingleInstanceGuard(self.cfg_dir)
+        try:
+            self.assertTrue(new.start(wait_s=10.0))
+        finally:
+            closing.join()
+            new.close()
+
     def test_bug57_guard_local_failures_allow_app_to_open(self) -> None:
         import socket
         import sqlite3
