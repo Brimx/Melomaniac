@@ -426,10 +426,17 @@ def show_context_menu(
             on_click=lambda _e: None,
             content=list_col,
         )
-        backdrop = ft.GestureDetector(
-            on_tap=_dismiss,
-            on_secondary_tap_down=_dismiss,
-            content=ft.Container(expand=True, bgcolor=ft.Colors.with_opacity(0.55, ft.Colors.BLACK)),
+        backdrop = ft.Container(
+            left=0,
+            top=0,
+            right=0,
+            bottom=0,
+            content=ft.GestureDetector(
+                on_tap=_dismiss,
+                on_tap_down=_dismiss,
+                on_secondary_tap_down=_dismiss,
+                content=ft.Container(expand=True, bgcolor=ft.Colors.with_opacity(0.55, ft.Colors.BLACK)),
+            ),
         )
         positioned = ft.Container(
             content=ft.SafeArea(avoid_intrusions_top=False, content=menu_card),
@@ -449,10 +456,17 @@ def show_context_menu(
             content=ft.Column(controls=card_controls, spacing=SPACE_0, tight=True),
         )
 
-        backdrop = ft.GestureDetector(
-            on_tap=_dismiss,
-            on_secondary_tap_down=_dismiss,
-            content=ft.Container(expand=True, bgcolor=ft.Colors.TRANSPARENT),
+        backdrop = ft.Container(
+            left=0,
+            top=0,
+            right=0,
+            bottom=0,
+            content=ft.GestureDetector(
+                on_tap=_dismiss,
+                on_tap_down=_dismiss,
+                on_secondary_tap_down=_dismiss,
+                content=ft.Container(expand=True, bgcolor=ft.Colors.TRANSPARENT),
+            ),
         )
 
         if x is not None and y is not None:
@@ -472,7 +486,11 @@ def show_context_menu(
                 on_click=_dismiss,
             )
 
-    overlay_ctrl = ft.Stack(controls=[backdrop, positioned], expand=True)
+    overlay_ctrl = ft.Stack(
+        controls=[backdrop, positioned],
+        expand=True,
+        fit=ft.StackFit.EXPAND,
+    )
     overlay_ctrl.dismiss = _dismiss  # type: ignore[attr-defined]
     overlay_ctrl.menu_card = menu_card  # type: ignore[attr-defined]
     overlay_holder["control"] = overlay_ctrl
@@ -484,11 +502,16 @@ def show_context_menu(
             pass
         host = getattr(page, "_context_menu_host", None)
         if not isinstance(host, ft.Container):
-            host = ft.Container(visible=False, expand=True)
+            host = ft.Container(visible=False, left=0, top=0, right=0, bottom=0)
             try:
                 setattr(page, "_context_menu_host", host)
             except Exception:
                 pass
+        else:
+            host.left = 0
+            host.top = 0
+            host.right = 0
+            host.bottom = 0
         host_holder["host"] = host
         overlay = page.overlay
         if host not in overlay:
@@ -500,7 +523,18 @@ def show_context_menu(
             except Exception:
                 pass
         else:
-            needs_z_bump = bool(overlay) and overlay[-1] is not host
+            # Solo reordena el overlay (coste de page.update) si hay otro control
+            # visual visible encima; ignora servicios invisibles (Media3Audio/MediaSession).
+            host_idx = overlay.index(host)
+            above = overlay[host_idx + 1 :]
+            needs_z_bump = any(
+                bool(getattr(ctrl, "visible", True))
+                and not (
+                    type(ctrl).__name__ in ("Media3Audio", "MediaSession")
+                    or (isinstance(ctrl, (ft.AlertDialog, ft.BottomSheet)) and not getattr(ctrl, "open", False))
+                )
+                for ctrl in above
+            )
             if needs_z_bump:
                 try:
                     overlay.remove(host)

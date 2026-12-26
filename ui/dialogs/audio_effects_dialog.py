@@ -927,7 +927,7 @@ def open_audio_effects_dialog(page: ft.Page, player_bar: Any) -> ft.Control | No
     )
 
     def _reset_all(_e) -> None:
-        _commit(AudioEffectsConfig())
+        _commit(replace(AudioEffectsConfig(), audio_device=state_ref[0].audio_device))
         _render_tab()
 
     def _close(_e=None) -> None:

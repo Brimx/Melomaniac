@@ -328,6 +328,8 @@ def _render_grid(view) -> None:
         view._refresh_catalog(plat)
         return
     view._lib_bar.visible = True
+    if getattr(view, "_sort_btn", None) is not None:
+        view._sort_btn.visible = True
     if plat == LOCAL_LIBRARY_LABEL:
         view._last_remote_sig = None
         view._refresh_local()

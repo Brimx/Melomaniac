@@ -51,14 +51,18 @@ def quick_count(folder: str, *, limit: int = SYNC_SCAN_LIMIT) -> int:
     return len(list_audio_files(folder, limit=limit))
 
 
-async def scan_folder_async(folder: str, *, limit: int = 5000) -> list:
+async def scan_folder_async(
+    folder: str, *, limit: int = 5000, stats_out: dict | None = None,
+) -> list:
     """Escanea ``folder`` fuera del evento y deja el índice listo para guardar.
 
     Returns:
         ``list[Track]`` con las canciones encontradas.
     """
     index = shared_index()
-    tracks = await asyncio.to_thread(scan_audio_folder, folder, limit=limit, index=index)
+    tracks = await asyncio.to_thread(
+        scan_audio_folder, folder, limit=limit, index=index, stats_out=stats_out
+    )
     return tracks
 
 

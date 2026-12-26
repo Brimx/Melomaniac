@@ -70,7 +70,15 @@ _PURGE_BRACKETS_RE = re.compile(r'\([^)]*\)|\[[^\]]*\]')
 
 # Remueve palabras de ruido catalogadas
 _PURGE_NOISE_WORDS = re.compile(
-    r'\b(?:official\s+video|remaster(?:ed)?|live|deluxe|video\s+edit|feat\.?|ft\.?)\b',
+    r'\b(?:official\s+video|remaster(?:ed)?|deluxe|video\s+edit|feat\.?|ft\.?)\b',
+    re.IGNORECASE,
+)
+
+# «Live» fuera de paréntesis solo se elimina cuando actúa como sufijo separado
+# (p. ej. «Wonderwall - Live at Wembley»), no cuando forma parte del título
+# («Live Forever», «Live and Let Die»).
+_PURGE_LIVE_SUFFIX_RE = re.compile(
+    r'\s*[-–—/|]\s*live(?:\b.*)?$',
     re.IGNORECASE,
 )
 
@@ -234,7 +242,10 @@ def clean_metadata(title: str, artist: str) -> tuple[str, str]:
     # Purga agresiva de paréntesis y corchetes
     t = _PURGE_BRACKETS_RE.sub('', t)
     a = _PURGE_BRACKETS_RE.sub('', a)
-    
+
+    # Eliminación de sufijos «- Live ...» sin recortar títulos como «Live Forever»
+    t = _PURGE_LIVE_SUFFIX_RE.sub('', t)
+
     # Eliminación de palabras de ruido catalogadas
     t = _PURGE_NOISE_WORDS.sub('', t)
     a = _PURGE_NOISE_WORDS.sub('', a)

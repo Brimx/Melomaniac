@@ -33,11 +33,16 @@ _TITLE_VARIANT_RE = re.compile(
 )
 _PUNCT_SPACE_RE = re.compile(r"[-/_·•'’`\".,:;!?]+")
 _ARTIST_SPLIT_RE = re.compile(
+    r"\s*(?:;|\+|\s+/\s+|(?<=\S)\s+\b(?:(?:feat|ft)\b\.?\s*|featuring\b\s+|(?:with|x)\b\s+)(?=\S))\s*",
+    re.I,
+)
+# Solo para claves: une «A, B» (Spotify) con «A & B» (Apple). Nunca se muestra.
+_ARTIST_KEY_SPLIT_RE = re.compile(
     r"\s*(?:,|;|\+|\s+&\s+|\s+/\s+|(?<=\S)\s+\b(?:(?:feat|ft)\b\.?\s*|featuring\b\s+|(?:with|and|y|x)\b\s+)(?=\S))\s*",
     re.I,
 )
 _GENRE_SPLIT_RE = re.compile(
-    r"\s*(?:,|;|/|\s+&\s+|(?<=\S)\s+\b(?:and|y)\b\s+(?=\S))\s*",
+    r"\s*(?:,|;|/)\s*",
     re.I,
 )
 
@@ -55,7 +60,7 @@ def _norm_stat_text(value: str) -> str:
 
 def _norm_artist_stat(value: str) -> str:
     raw = _strip_accents(unicodedata.normalize("NFKC", value or "")).casefold()
-    parts = [p for seg in _ARTIST_SPLIT_RE.split(raw) if (p := _norm_stat_text(seg))]
+    parts = [p for seg in _ARTIST_KEY_SPLIT_RE.split(raw) if (p := _norm_stat_text(seg))]
     if not parts:
         return _norm_stat_text(value)
     return " | ".join(sorted(set(parts)))
@@ -330,6 +335,10 @@ def _streak(days: Counter) -> int:
     return longest
 
 
+def _default_local_tz() -> tzinfo:
+    return datetime.now().astimezone().tzinfo or timezone.utc
+
+
 def listening_statistics(events: Iterable[ListenEvent | ExternalListen], *,
                          start: datetime | None = None, end: datetime | None = None,
                          zone: tzinfo | None = None) -> ListeningStats:
@@ -343,6 +352,7 @@ def listening_statistics(events: Iterable[ListenEvent | ExternalListen], *,
     attempts = plays = measured = duration = partial = 0
     days, hours, tracks, artists, albums, genres, times = (Counter() for _ in range(7))
     artist_names, album_names, genre_names = {}, {}, {}
+    fallback_tz = _default_local_tz() if zone is None else zone
     for event in events:
         local = isinstance(event, ListenEvent)
         if not local and event.anchor == "observed":
@@ -372,7 +382,7 @@ def listening_statistics(events: Iterable[ListenEvent | ExternalListen], *,
         elif event.played_ms is not None and event.played_ms < 30_000:
             continue
         plays += 1
-        target_zone = zone or (timezone(timedelta(minutes=event.offset_min)) if local else timezone.utc)
+        target_zone = zone or (timezone(timedelta(minutes=event.offset_min)) if local else fallback_tz)
         date = instant.astimezone(target_zone)
         days[date.date()] += 1
         if local or event.anchor == "started":

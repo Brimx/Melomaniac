@@ -101,12 +101,14 @@ def _on_sign_out_click(ui, e: ft.ControlEvent) -> None:
 def _sign_out_platforms(ui, platforms: list[str]) -> None:
     """Desconecta y borra credenciales locales de las plataformas indicadas."""
     async def _run() -> None:
-        from services import browser_session
+        from collections.abc import Mapping
+        from services import browser_session, settings_store
         from services.authentication import clear_platform_credentials
 
         def _clear_sync() -> None:
             for p in platforms:
                 clear_platform_credentials(p)
+                settings_store.set_platform_signed_out(p, True)
             browser_session.clear_cache()
 
         await asyncio.to_thread(_clear_sync)
@@ -115,11 +117,14 @@ def _sign_out_platforms(ui, platforms: list[str]) -> None:
         for p in platforms:
             if hasattr(ui.state, "auth_session_ok"):
                 ui.state.auth_session_ok[p] = False
-            if isinstance(clients, dict) and p in clients:
+            if hasattr(ui.state, "auth_session_hint"):
+                ui.state.auth_session_hint[p] = ""
+            if svc is not None and callable(getattr(svc, "sign_out", None)):
+                svc.sign_out(p)
+            elif isinstance(clients, Mapping) and p in clients and clients[p] is not None:
                 cl = clients[p]
-                for attr in ("_ytm", "_sp_login", "_apple_headers", "_apple_token"):
-                    if hasattr(cl, attr):
-                        setattr(cl, attr, None)
+                if callable(getattr(cl, "cleanup", None)):
+                    cl.cleanup()
         if len(platforms) == 1:
             ui._snack(t("manage.sidebar.signed_out_one", platform=platforms[0]))
         else:

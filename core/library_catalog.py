@@ -12,6 +12,7 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Iterable
 
+from core.i18n import t
 from core.models import Track
 from core.music_identity import recording_ref
 from core.statistics import (
@@ -27,7 +28,11 @@ from core.statistics import (
     _strip_accents,
 )
 
-_YEAR_RE = re.compile(r"\b((?:19|20)\d{2})\b")
+_YEAR_YYYYMMDD_RE = re.compile(r"(?<!\d)([12]\d{3})(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?!\d)")
+_YEAR_4D_RE = re.compile(r"(?<!\d)([12]\d{3})(?!\d)")
+_COMMA_RE = re.compile(r"\s*,\s*")
+_CONJUNCTION_RE = re.compile(r"\s+(?:&|and|y)\s+", re.I)
+_UNKNOWN_ARTIST_KEY = "__unknown_artist__"
 
 CATALOG_KINDS: tuple[str, ...] = ("artists", "albums", "genres", "years")
 
@@ -81,7 +86,11 @@ def _track_richness(track: Track) -> tuple[int, int, int, int, int]:
 def _extract_year(raw: str | None) -> str:
     if not raw:
         return ""
-    m = _YEAR_RE.search(str(raw))
+    text = str(raw)
+    m = _YEAR_YYYYMMDD_RE.search(text)
+    if m:
+        return m.group(1)
+    m = _YEAR_4D_RE.search(text)
     return m.group(1) if m else ""
 
 
@@ -91,6 +100,22 @@ def _split_display_artists(raw: str) -> list[str]:
         return []
     parts = [p.strip() for p in _ARTIST_SPLIT_RE.split(text) if p and p.strip()]
     return parts or [text]
+
+
+def _split_known_artists(name: str, known: set[str]) -> list[str]:
+    """Separa «A, B» o «A & B» solo si la colección confirma que son artistas distintos.
+
+    Con comas basta con que uno aparezca solo en otra pista; con «&» o «and» deben
+    aparecer todos. Así «Bad Bunny, Drake» se separa y «Earth, Wind & Fire» no.
+    """
+    def is_known(part: str) -> bool:
+        return all(_norm_stat_text(p) in known for p in _CONJUNCTION_RE.split(part))
+
+    for pattern, required in ((_COMMA_RE, any), (_CONJUNCTION_RE, all)):
+        parts = [p.strip() for p in pattern.split(name) if p.strip()]
+        if len(parts) > 1 and required(is_known(p) for p in parts):
+            return [piece for part in parts for piece in _split_known_artists(part, known)]
+    return [name]
 
 
 def _split_display_genres(raw: str) -> list[str]:
@@ -149,17 +174,35 @@ def build_library_catalog(tracks: Iterable[Track]) -> LibraryCatalog:
 
     year_tracks: dict[str, list[Track]] = {}
 
+    known_artists = {
+        _norm_stat_text(piece)
+        for tr in unique
+        for piece in _split_display_artists((tr.album_artist or tr.artist or "").strip())
+        if not _COMMA_RE.search(piece) and not _CONJUNCTION_RE.search(piece)
+    }
+
     for tr in unique:
         # 1. Artistas (separa colaboraciones igual que statistics)
         raw_artist = (tr.album_artist or tr.artist or "").strip()
         seen_artist_keys: set[str] = set()
-        for piece in _split_display_artists(raw_artist or tr.artist or ""):
+        for piece in (
+            name
+            for part in _split_display_artists(raw_artist)
+            for name in _split_known_artists(part, known_artists)
+        ):
             a_key = _norm_stat_text(piece)
             if not a_key or a_key in seen_artist_keys:
                 continue
             seen_artist_keys.add(a_key)
             artist_tracks.setdefault(a_key, []).append(tr)
             artist_display[a_key] = _prefer_display_text(artist_display.get(a_key), piece)
+        if not seen_artist_keys:
+            artist_tracks.setdefault(_UNKNOWN_ARTIST_KEY, []).append(tr)
+            if _UNKNOWN_ARTIST_KEY not in artist_display:
+                lbl = t("library.catalog.unknown_artist")
+                artist_display[_UNKNOWN_ARTIST_KEY] = (
+                    "Artista desconocido" if lbl == "library.catalog.unknown_artist" else lbl
+                )
 
         # 2. Álbumes (normaliza ediciones Deluxe/Remaster igual que statistics)
         raw_album = (tr.album or "").strip()
@@ -292,8 +335,8 @@ def catalog_letter_bucket(label: str) -> str:
     base = _strip_accents(unicodedata.normalize("NFKC", label or "")).strip()
     if not base:
         return "#"
-    ch = base[0].upper()
-    return ch if "A" <= ch <= "Z" else "#"
+    ch = base[0].upper()[:1]
+    return ch if len(ch) == 1 and "A" <= ch <= "Z" else "#"
 
 
 def group_catalog_by_letter(

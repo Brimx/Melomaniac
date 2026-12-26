@@ -109,6 +109,28 @@ def _set_sort_mode(view, mode: int) -> None:
 def _open_filter_menu(view, e=None) -> None:
     """Abre menú unificado de filtros, orden y sincronización manual discreta (B1)."""
     from ui.components.context_menu import ContextMenuAction
+    from ui.views.library_catalog_view import default_sort_for_kind, sort_options_for_kind
+
+    gx = gy = None
+    if e is not None:
+        pos = getattr(e, "global_position", None)
+        if pos is not None:
+            gx, gy = getattr(pos, "x", None), getattr(pos, "y", None)
+
+    if view._platform in CATALOG_TAB_KIND:
+        tab_key = view._platform
+        kind = CATALOG_TAB_KIND[tab_key]
+        current_sort = getattr(view, "_catalog_sort", {}).get(tab_key) or default_sort_for_kind(kind)
+        cat_actions = [
+            ContextMenuAction(
+                t(lbl_key),
+                icon=PIcons.CHECK_CIRCLE if mode_key == current_sort else PIcons.SLIDERS_HORIZONTAL,
+                on_click=lambda m=mode_key, k=tab_key: view._set_catalog_sort(k, m),
+            )
+            for mode_key, lbl_key in sort_options_for_kind(kind)
+        ]
+        show_context_menu(view._page_ref, cat_actions, x=gx, y=gy)
+        return
 
     is_local = view._platform == LOCAL_LIBRARY_LABEL
     actions: list[ContextMenuAction] = []
@@ -150,11 +172,6 @@ def _open_filter_menu(view, e=None) -> None:
                 on_click=lambda: view._on_refresh(),
             )
         )
-    gx = gy = None
-    if e is not None:
-        pos = getattr(e, "global_position", None)
-        if pos is not None:
-            gx, gy = getattr(pos, "x", None), getattr(pos, "y", None)
     show_context_menu(view._page_ref, actions, x=gx, y=gy)
 
 

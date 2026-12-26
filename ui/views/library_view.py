@@ -327,6 +327,7 @@ class LibraryView(ft.Container):
             expand=True,
             spacing=SPACE_3,
             cache_extent=360,
+            scroll=ft.ScrollMode.ALWAYS,
         )
         self._catalog_stack = ft.Stack(
             controls=[self._catalog_list],
@@ -452,7 +453,30 @@ class LibraryView(ft.Container):
 
     def _on_search_change(self, e) -> None:
         self._search_query = str(getattr(e.control, "value", "") or "")
-        self._refresh()
+        prev = getattr(self, "_search_debounce_task", None)
+        if prev is not None and not prev.done():
+            try:
+                prev.cancel()
+            except Exception:
+                pass
+        self._search_debounce_task = None
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            self._refresh()
+            return
+
+        async def _debounced() -> None:
+            try:
+                await asyncio.sleep(0.25)
+                self._refresh()
+            except asyncio.CancelledError:
+                return
+            finally:
+                if getattr(self, "_search_debounce_task", None) is asyncio.current_task():
+                    self._search_debounce_task = None
+
+        self._search_debounce_task = loop.create_task(_debounced())
 
     _toggle_filter = library_filters._toggle_filter
     _cycle_sort_mode = library_filters._cycle_sort_mode
@@ -493,7 +517,18 @@ class LibraryView(ft.Container):
             # pistas ya conocidas vuelven con sus tags y su portada.
             from services.local_index import scan_folder_async
 
-            tracks = await scan_folder_async(summary.id)
+            stats: dict = {}
+            tracks = await scan_folder_async(summary.id, stats_out=stats)
+            if stats.get("truncated"):
+                notify(
+                    self._page_ref,
+                    t(
+                        "library.local.truncated_notice",
+                        shown=stats["shown"],
+                        total=stats["total"],
+                    ),
+                    kind="warn",
+                )
             return None, tracks
 
         loader = _load_manifest if is_manifest else (_load_local if local else None)

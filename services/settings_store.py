@@ -48,7 +48,6 @@ from core.audio_quality import AUDIO_QUALITY_TIERS, DOWNLOAD_QUALITY_TIERS
 
 _VALID_STREAM_QUALITIES = AUDIO_QUALITY_TIERS
 _VALID_DOWNLOAD_QUALITIES = DOWNLOAD_QUALITY_TIERS
-_KEY_QUEUE_MODE = "queue_mode"
 _KEY_LYRICS_ENABLED = "lyrics_enabled"
 _KEY_LYRICS_PROVIDER = "lyrics_provider"
 _KEY_LYRICS_SAVE_LRC = "lyrics_save_lrc"
@@ -70,6 +69,7 @@ _KEY_BG_TEXTURE_INTENSITY = "bg_texture_intensity"
 _KEY_HOME_SHOW_RELEASES = "home_show_releases"
 _KEY_EXPLICIT_BADGE_STYLE = "explicit_badge_style"
 _KEY_PREFERRED_BROWSER = "preferred_browser"
+_KEY_SIGNED_OUT_PLATFORMS = "signed_out_platforms"
 _KEY_PREFERRED_BROWSERS = "preferred_browsers"
 _KEY_FADE_SECONDS = "fade_seconds"
 _KEY_RESUME_ON_OPEN = "resume_on_open"
@@ -90,7 +90,6 @@ _RECENT_ALBUMS_MAX = 12
 
 _VALID_REPEAT = ("off", "all", "one")
 _VALID_QUEUE_TABS = ("cola", "letra")
-_VALID_QUEUE_MODES = ("push", "overlay")
 _VALID_LYRICS_PROVIDERS = ("lrclib", "lrclib_only", "local", "off")
 _VALID_LYRICS_MP4_MODES = ("lrc", "plain")
 VALID_THEMES = ("system", "sala", "bermellon", "matcha", "valvula", "glicina", "hielo", "washi")
@@ -148,15 +147,41 @@ def _coerce_bool(raw: Any, default: bool) -> bool:
     return bool(raw)
 
 
+_LAST_READ_ERROR: Path | None = None
+
+
+def _backup_corrupt_settings(path: Path, reason: str) -> bool:
+    """Respalda un ``settings.json`` corrupto antes de escribir encima."""
+    try:
+        backup = path.with_name(f"{path.name}.corrupt.{int(time.time())}")
+        if backup.exists():
+            backup = path.with_name(f"{path.name}.corrupt.{time.time_ns()}")
+        os.replace(path, backup)
+        logger.warning(
+            "settings.json corrupto (%s); respaldo guardado en %s", reason, backup
+        )
+        return True
+    except OSError as exc:
+        logger.warning(
+            "settings.json corrupto (%s) y no se pudo respaldar: %s", reason, exc
+        )
+        return False
+
+
 def load_settings() -> dict[str, Any]:
     """Devuelve los ajustes guardados; un archivo ausente o corrupto da ``{}``."""
-    global _CACHE
+    global _CACHE, _LAST_READ_ERROR
     with _LOCK:
-        path = SETTINGS_JSON
+        path = Path(SETTINGS_JSON)
         try:
             st = path.stat()
+        except FileNotFoundError:
+            _CACHE = None
+            _LAST_READ_ERROR = None
+            return {}
         except OSError:
             _CACHE = None
+            _LAST_READ_ERROR = path
             return {}
         if (
             _CACHE is not None
@@ -164,29 +189,63 @@ def load_settings() -> dict[str, Any]:
             and _CACHE[1] == st.st_mtime_ns
             and _CACHE[2] == st.st_size
         ):
+            _LAST_READ_ERROR = None
             return dict(_CACHE[3])
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except ValueError:
             _CACHE = None
+            _LAST_READ_ERROR = None
+            return {}
+        except OSError:
+            _CACHE = None
+            _LAST_READ_ERROR = path
             return {}
         if not isinstance(data, dict):
             _CACHE = None
+            _LAST_READ_ERROR = None
             return {}
+        _LAST_READ_ERROR = None
         _CACHE = (path, st.st_mtime_ns, st.st_size, dict(data))
         return dict(data)
 
 
 def save_settings(data: dict[str, Any], *, notify: bool = True) -> None:
-    """Persiste los ajustes de forma atómica."""
-    global _CACHE
+    """Persiste los ajustes de forma atómica con ``fsync``, sin pisar lecturas fallidas."""
+    global _CACHE, _LAST_READ_ERROR
     with _LOCK:
         ensure_config_dir()
-        path = SETTINGS_JSON
+        path = Path(SETTINGS_JSON)
+        if _LAST_READ_ERROR is not None and _LAST_READ_ERROR == path and path.exists():
+            raise OSError("settings.json no se pudo leer; se evita sobrescribirlo")
+        if path.exists() and (_CACHE is None or _CACHE[0] != path):
+            try:
+                existing = json.loads(path.read_text(encoding="utf-8"))
+            except ValueError as exc:
+                if not _backup_corrupt_settings(path, str(exc)):
+                    _LAST_READ_ERROR = path
+                    raise OSError("settings.json corrupto y no se pudo respaldar") from exc
+            except OSError:
+                _LAST_READ_ERROR = path
+                raise
+            else:
+                if not isinstance(existing, dict):
+                    if not _backup_corrupt_settings(path, f"raíz {type(existing).__name__}"):
+                        _LAST_READ_ERROR = path
+                        raise OSError("settings.json corrupto y no se pudo respaldar")
         tmp = path.with_suffix(".json.tmp")
         payload = dict(data)
-        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-        os.replace(tmp, path)
+        serialized = json.dumps(payload, ensure_ascii=False, indent=2)
+        try:
+            with open(tmp, "w", encoding="utf-8") as fh:
+                fh.write(serialized)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp, path)
+        except OSError:
+            tmp.unlink(missing_ok=True)
+            raise
+        _LAST_READ_ERROR = None
         try:
             st = path.stat()
             _CACHE = (path, st.st_mtime_ns, st.st_size, payload)
@@ -245,11 +304,20 @@ def _set_choice(key: str, value: str, default: str, valid: tuple[str, ...]) -> N
 
 
 def reset_settings(*, preserve_onboarding: bool = True) -> None:
-    """Restablece las preferencias del usuario sin tocar credenciales ni descargas."""
+    """Restablece las preferencias del usuario conservando carpetas de música y descargas."""
     with _LOCK:
+        current = load_settings()
         data: dict[str, Any] = {}
         if preserve_onboarding and get_onboarding_done():
             data[_KEY_ONBOARDING_DONE] = True
+        download_dir = str(current.get(_KEY_DOWNLOAD_DIR) or "").strip()
+        if download_dir:
+            data[_KEY_DOWNLOAD_DIR] = download_dir
+        raw_folders = current.get(_KEY_LOCAL_FOLDERS)
+        if isinstance(raw_folders, list):
+            folders = [str(p) for p in raw_folders if p]
+            if folders:
+                data[_KEY_LOCAL_FOLDERS] = folders
         save_settings(data)
 
 
@@ -846,22 +914,6 @@ def get_data_saver() -> bool:
 def set_data_saver(enabled: bool) -> None:
     """Persiste el modo ahorro de datos."""
     _set_bool(_KEY_DATA_SAVER, enabled)
-
-
-def get_queue_mode() -> str:
-    """Comportamiento del panel de cola ('push' o 'overlay')."""
-    raw = str(load_settings().get(_KEY_QUEUE_MODE) or "").strip().lower()
-    if raw == "over":
-        return "overlay"
-    return raw if raw in _VALID_QUEUE_MODES else "push"
-
-
-def set_queue_mode(mode: str) -> None:
-    """Persiste el modo del panel de cola ('push' o 'overlay')."""
-    val = str(mode or "").strip().lower()
-    if val == "over":
-        val = "overlay"
-    _set_choice(_KEY_QUEUE_MODE, val, "push", _VALID_QUEUE_MODES)
 
 
 def get_lyrics_enabled() -> bool:
@@ -1477,3 +1529,43 @@ def set_library_home_menu(entries: list[dict[str, Any]] | None) -> list[dict[str
         data[_KEY_LIBRARY_HOME_MENU] = clean
         save_settings(data)
         return clean
+
+
+def get_signed_out_platforms() -> set[str]:
+    """Plataformas donde el usuario cerró sesión explícitamente."""
+    raw = load_settings().get(_KEY_SIGNED_OUT_PLATFORMS)
+    if not isinstance(raw, list):
+        return set()
+    return {str(p).strip() for p in raw if isinstance(p, str) and p.strip()}
+
+
+def is_platform_signed_out(platform: str) -> bool:
+    """Indica si ``platform`` fue desconectada manualmente por el usuario."""
+    key = str(platform or "").strip()
+    if not key:
+        return False
+    return key in get_signed_out_platforms()
+
+
+def set_platform_signed_out(platform: str, signed_out: bool) -> None:
+    """Recuerda o limpia el cierre de sesión manual de ``platform``."""
+    key = str(platform or "").strip()
+    if not key:
+        return
+    with _LOCK:
+        data = load_settings()
+        raw = data.get(_KEY_SIGNED_OUT_PLATFORMS)
+        current = {str(p).strip() for p in raw if isinstance(p, str) and p.strip()} if isinstance(raw, list) else set()
+        if signed_out:
+            if key in current:
+                return
+            current.add(key)
+        else:
+            if key not in current:
+                return
+            current.discard(key)
+        if current:
+            data[_KEY_SIGNED_OUT_PLATFORMS] = sorted(current)
+        else:
+            data.pop(_KEY_SIGNED_OUT_PLATFORMS, None)
+        save_settings(data)

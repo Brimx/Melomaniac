@@ -270,13 +270,17 @@ class LocalDownloadSyncAdapter:
     def _prune_manifest(self, link: SyncLink, target: DownloadTarget, active_recording_keys: set[str]) -> int:
         self._target(target)
         kept_keys = set(active_recording_keys)
+        added_by_link: set[str] = set()
         removed = 0
 
         def detach(manifest) -> bool:
             nonlocal removed
             if manifest.manifest_id != target.manifest_id:
                 raise SyncBlocked(SyncStatus.PERMISSION, "manifest_unavailable")
-            kept = [track for track in manifest.tracks if recording_ref(track) in kept_keys]
+            kept = [
+                track for track in manifest.tracks
+                if (rec := recording_ref(track)) in kept_keys or rec not in added_by_link
+            ]
             removed = len(manifest.tracks) - len(kept)
             if removed <= 0:
                 return False
@@ -285,6 +289,11 @@ class LocalDownloadSyncAdapter:
 
         with self.store.effect(link):
             kept_keys |= _shared_manifest_recordings(self.store, link)
+            added_by_link.update(
+                item.recording_key
+                for item in self.store.items(link.link_id)
+                if item.state == "confirmed" and item.recording_key
+            )
             manifest, _ = mutate_local_manifest(target.manifest_id, detach, manifests_dir=self.manifests_dir)
             if manifest is None:
                 raise SyncBlocked(SyncStatus.PERMISSION, "manifest_unavailable")

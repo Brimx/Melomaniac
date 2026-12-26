@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import csv
 import io
+import re
 import unicodedata
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -108,21 +109,29 @@ def _tracks_to_m3u(tracks: list[Track], order: Order) -> str:
     return "\n".join(lines) + ("\n" if tracks else "")
 
 
+_XML_ILLEGAL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ud800-\udfff\ufffe\uffff]")
+
+
+def _xml_safe(text: str) -> str:
+    """Elimina caracteres de control inválidos en XML 1.0."""
+    return _XML_ILLEGAL_RE.sub("", text)
+
+
 def _tracks_to_xspf(tracks: list[Track], playlist_name: str) -> str:
     NS = "http://xspf.org/ns/0/"
     ET.register_namespace("", NS)
     playlist = ET.Element(f"{{{NS}}}playlist", version="1")
     title_el = ET.SubElement(playlist, "title")
-    title_el.text = playlist_name or "Playlist"
+    title_el.text = _xml_safe(playlist_name or "Playlist")
     tracklist = ET.SubElement(playlist, "trackList")
     for t in tracks:
         tr = ET.SubElement(tracklist, "track")
         ti = ET.SubElement(tr, "title")
-        ti.text = unicodedata.normalize("NFC", (t.name or "").strip())
+        ti.text = _xml_safe(unicodedata.normalize("NFC", (t.name or "").strip()))
         cr = ET.SubElement(tr, "creator")
-        cr.text = unicodedata.normalize("NFC", (t.artist or "").strip())
+        cr.text = _xml_safe(unicodedata.normalize("NFC", (t.artist or "").strip()))
         al = ET.SubElement(tr, "album")
-        al.text = unicodedata.normalize("NFC", (t.album or "").strip())
+        al.text = _xml_safe(unicodedata.normalize("NFC", (t.album or "").strip()))
         if getattr(t, "duration_ms", 0):
             du = ET.SubElement(tr, "duration")
             du.text = str(t.duration_ms)
@@ -130,7 +139,7 @@ def _tracks_to_xspf(tracks: list[Track], playlist_name: str) -> str:
             # extensión propia para conservar ISRC
             ext = ET.SubElement(tr, "extension", application="https://melomaniac/isrc")
             isrc_el = ET.SubElement(ext, "isrc")
-            isrc_el.text = t.isrc
+            isrc_el.text = _xml_safe(str(t.isrc))
     # pretty
     ET.indent(playlist, space="  ")
     return ET.tostring(playlist, encoding="unicode", xml_declaration=True)

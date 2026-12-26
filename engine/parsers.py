@@ -177,7 +177,7 @@ def _parse_xspf(text: str) -> list[tuple[str, str]]:
         XML son capturados y retornan lista vacía en lugar de fallar.
     """
     try:
-        root = ET.fromstring(text)
+        root = ET.fromstring(text.lstrip("\ufeff"))
         ns   = {'s': 'http://xspf.org/ns/0/'}
         pairs: list[tuple[str, str]] = []
         for track in root.findall('.//s:track', ns):
@@ -222,7 +222,7 @@ def _parse_wpl(text: str, order: str = "artist-title") -> list[tuple[str, str]]:
          backslashes que son normalizadas a forward slashes.
      """
     try:
-        root  = ET.fromstring(text)
+        root  = ET.fromstring(text.lstrip("\ufeff"))
         pairs: list[tuple[str, str]] = []
         for media in root.findall('.//media'):
             src  = media.get('src', '')
@@ -270,7 +270,7 @@ def _parse_csv(text: str, order: str = "artist-title") -> list[tuple[str, str]]:
          - CSV de una columna: Parsea cada línea con _parse_local_line(order)
      """
     pairs: list[tuple[str, str]] = []
-    reader = csv.reader(io.StringIO(text))
+    reader = csv.reader(io.StringIO(text.lstrip("\ufeff")))
     rows   = list(reader)
     if not rows:
         return pairs
@@ -319,6 +319,7 @@ def parse_local_playlist(text: str, filename: str = "", order: str = "artist-tit
      Args:
          order: "artist-title" (default, TuneMyMusic-compatible) o "title-artist".
      """
+    text = text.lstrip("\ufeff")
     ext = os.path.splitext(filename)[1].lower() if filename else ""
 
     if ext in ('.xspf', '.xml'):
@@ -361,7 +362,9 @@ def parse_local_playlist(text: str, filename: str = "", order: str = "artist-tit
             continue
         if line.startswith('#'):
             continue
-        raw = pending if pending else os.path.basename(line.replace('\\', '/'))
+        raw = pending if pending else (
+            os.path.basename(line.replace('\\', '/')) if _looks_like_file_path(line) else line
+        )
         pending = ""
         pair = _parse_local_line(raw, order=order)
         if pair:
@@ -378,6 +381,7 @@ def unreadable_playlist_entries(
     que no se pudieron decodificar (``\ufffd``). En XSPF/XML/WPL la «línea» es
     el número de pista dentro del archivo.
     """
+    text = text.lstrip("\ufeff")
     ext = os.path.splitext(filename)[1].lower() if filename else ""
     if ext in ('.xspf', '.xml', '.wpl'):
         try:
@@ -433,7 +437,9 @@ def unreadable_playlist_entries(
             continue
         if line.startswith('#'):
             continue
-        raw = pending if pending else os.path.basename(line.replace('\\', '/'))
+        raw = pending if pending else (
+            os.path.basename(line.replace('\\', '/')) if _looks_like_file_path(line) else line
+        )
         pending = ""
         if not _parse_local_line(raw, order=order) or '\ufffd' in raw:
             result.append((number, line))
@@ -443,6 +449,20 @@ def unreadable_playlist_entries(
 _LOCAL_AUDIO_EXTENSIONS = frozenset({
     ".mp3", ".flac", ".aac", ".ogg", ".wav", ".m4a", ".wma", ".opus", ".aiff", ".aif",
 })
+
+_WIN_DRIVE_RE = re.compile(r"^[A-Za-z]:[\\/]")
+
+
+def _looks_like_file_path(line: str) -> bool:
+    """True si ``line`` parece una ruta de archivo y no texto libre («AC/DC - Hola»)."""
+    s = (line or "").strip().strip('"').strip("'")
+    if not s:
+        return False
+    if s.lower().startswith("file://"):
+        return True
+    if s.startswith(("/", "\\", "./", "../", ".\\", "..\\")) or _WIN_DRIVE_RE.match(s):
+        return True
+    return os.path.splitext(s)[1].lower() in _LOCAL_AUDIO_EXTENSIONS
 
 
 def _resolve_audio_path(raw: str, playlist_filename: str = "") -> str:
@@ -460,6 +480,7 @@ def _resolve_audio_path(raw: str, playlist_filename: str = "") -> str:
 
 def _playlist_audio_paths(text: str, filename: str = "") -> list[str]:
     """Extrae rutas de audio para poder leer sus tags sin romper el parser."""
+    text = text.lstrip("\ufeff")
     ext = os.path.splitext(filename)[1].lower() if filename else ""
     raw_paths: list[str] = []
     try:
@@ -737,18 +758,18 @@ def build_local_tracks(
     return tracks
 
 
-def list_audio_files(folder: str | os.PathLike, *, recursive: bool = True,
-                     limit: int = 5000) -> list[str]:
-    """Lista archivos de audio de una carpeta, más recientes primero.
+def list_audio_files_counted(
+    folder: str | os.PathLike, *, recursive: bool = True, limit: int = 5000
+) -> tuple[list[str], int]:
+    """Lista hasta ``limit`` audios más recientes y devuelve también el total encontrado."""
+    import heapq
 
-    Solo considera ``_LOCAL_AUDIO_EXTENSIONS``, ignora ocultos (incluidos los
-    temporales ``.nombre.pid`` del descargador) y corta en ``limit`` para no
-    bloquear con carpetas enormes.
-    """
     root = os.path.expanduser(str(folder))
-    found: list[tuple[float, str]] = []
     if not os.path.isdir(root):
-        return []
+        return [], 0
+    cap = max(0, int(limit))
+    heap: list[tuple[float, str]] = []
+    total = 0
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if not d.startswith(".")]
         for fname in filenames:
@@ -756,19 +777,37 @@ def list_audio_files(folder: str | os.PathLike, *, recursive: bool = True,
                 continue
             full = os.path.join(dirpath, fname)
             try:
-                found.append((os.path.getmtime(full), full))
+                mtime = os.path.getmtime(full)
             except OSError:
                 continue
-            if len(found) >= limit:
-                break
-        if not recursive or len(found) >= limit:
+            total += 1
+            if cap <= 0:
+                continue
+            item = (mtime, full)
+            if len(heap) < cap:
+                heapq.heappush(heap, item)
+            elif item > heap[0]:
+                heapq.heapreplace(heap, item)
+        if not recursive:
             break
-    found.sort(key=lambda item: item[0], reverse=True)
-    return [path for _, path in found]
+    heap.sort(key=lambda item: item[0], reverse=True)
+    return [path for _, path in heap], total
+
+
+def list_audio_files(folder: str | os.PathLike, *, recursive: bool = True,
+                     limit: int = 5000) -> list[str]:
+    """Lista archivos de audio de una carpeta, más recientes primero.
+
+    Solo considera ``_LOCAL_AUDIO_EXTENSIONS``, ignora ocultos (incluidos los
+    temporales ``.nombre.pid`` del descargador) y conserva los ``limit`` más
+    recientes para no bloquear ni desbordar memoria con carpetas enormes.
+    """
+    return list_audio_files_counted(folder, recursive=recursive, limit=limit)[0]
 
 
 def scan_audio_folder(
     folder: str | os.PathLike, *, limit: int = 5000, index=None,
+    stats_out: dict | None = None,
 ) -> list[Track]:
     """Convierte los audios de una carpeta en ``Track`` (tags con Mutagen).
 
@@ -778,8 +817,12 @@ def scan_audio_folder(
     Args:
         index: ``LocalIndex`` opcional; con él solo se lee Mutagen de los
             archivos nuevos o modificados, y se podan los que ya no existen.
+        stats_out: diccionario opcional donde se informa ``total``, ``shown`` y
+            ``truncated`` cuando la carpeta excede ``limit``.
     """
-    paths = list_audio_files(folder, limit=limit)
+    paths, total = list_audio_files_counted(folder, limit=limit)
+    if stats_out is not None:
+        stats_out.update(total=total, shown=len(paths), truncated=total > len(paths))
     triples: list[tuple[str, str, str]] = []
     for path in paths:
         stem = os.path.splitext(os.path.basename(path))[0]

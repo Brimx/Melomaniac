@@ -438,7 +438,8 @@ def write_audio_metadata(
                 if norm:
                     tags[key] = [norm]
                 elif clear_empty:
-                    tags.pop(key, None)
+                    if key in tags:
+                        del tags[key]
             if artwork and hasattr(audio, "add_picture"):
                 picture = Picture()
                 picture.type = 3

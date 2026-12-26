@@ -392,40 +392,24 @@ class SongRow(ft.Container):
         # ELEMENTOS DE TEXTO
         # ──────────────────────────────────────────────────────────────
 
-        # Nº de posición editable para mover la canción sin arrastrarla.
-        if self._on_move is not None:
-            def _on_num_submit(e):
-                try:
-                    new_pos = int((e.control.value or "").strip())
-                    if 1 <= new_pos <= 9999 and new_pos != self._index:
-                        self._on_move(track.id, new_pos)
-                except Exception:
-                    pass
-                # restaura valor visual (será recreado en sync)
-                try:
-                    e.control.value = str(self._index)
-                    e.control.update()
-                except Exception:
-                    pass
-            num_label = track_input_focus(ft.TextField(
-                value=str(index), width=TRACK_POSITION_W, height=28,
-                text_align=ft.TextAlign.CENTER,
-                text_style=ft.TextStyle(size=11, color=TEXT_MUTED, font_family=mono_family("light")),
-                bgcolor=BG_INPUT, border=input_border(ft.Colors.TRANSPARENT, ACCENT, 6),
-                content_padding=ft.Padding.symmetric(horizontal=2, vertical=4),
-                dense=True,
-                on_submit=_on_num_submit,
-                on_blur=_on_num_submit,
-            ))
-        else:
-            num_label = ft.Text(
-                str(index), size=11, color=TEXT_MUTED,
-                font_family=mono_family("light"),
-                text_align=ft.TextAlign.CENTER,
-                opacity=1.0,
-                no_wrap=True,
-            )
+        # Nº de posición ligero: usa Text en reposo y crea TextField bajo demanda al
+        # hacer clic (evita instanciar cientos de TextField al cargar una playlist).
+        num_label = ft.Text(
+            str(index), size=11, color=TEXT_MUTED,
+            font_family=mono_family("light"),
+            text_align=ft.TextAlign.CENTER,
+            opacity=1.0,
+            no_wrap=True,
+        )
         self._num_label = num_label
+        self._num_cell = ft.Container(
+            content=num_label,
+            width=TRACK_POSITION_W,
+            height=28,
+            alignment=ft.Alignment.CENTER,
+            border_radius=RADIUS_SM,
+            on_click=self._begin_index_edit if self._on_move is not None else None,
+        )
 
         title_text = ft.Text(
             track.name, size=13, color=TEXT_PRIMARY,
@@ -516,7 +500,7 @@ class SongRow(ft.Container):
         row_content = ft.Row(
             controls=[
                 *drag_controls,
-                ft.Container(content=num_label, width=TRACK_POSITION_W, alignment=ft.Alignment.CENTER),
+                self._num_cell,
                 self._thumb,
                 ft.Column(
                     controls=[title_line_with_explicit(title_text, bool(track.is_explicit)), artist_text],
@@ -553,12 +537,58 @@ class SongRow(ft.Container):
         )
         self._isolated = True
 
+    def _begin_index_edit(self, _e=None) -> None:
+        """Activa el campo numérico bajo demanda para mover la pista sin crear TextFields en masa."""
+        if self._on_move is None or isinstance(self._num_cell.content, ft.TextField):
+            return
+        done = False
+
+        def _finish(ev) -> None:
+            nonlocal done
+            if done:
+                return
+            done = True
+            try:
+                new_pos = int((ev.control.value or "").strip())
+                if 1 <= new_pos <= 9999 and new_pos != self._index:
+                    self._on_move(self.track.id, new_pos)
+            except Exception:
+                pass
+            self._num_label.value = str(self._index)
+            self._num_cell.content = self._num_label
+            try:
+                self._num_cell.update()
+            except Exception:
+                pass
+
+        editor = track_input_focus(ft.TextField(
+            value=str(self._index),
+            width=TRACK_POSITION_W,
+            height=28,
+            autofocus=True,
+            text_align=ft.TextAlign.CENTER,
+            text_style=ft.TextStyle(size=11, color=TEXT_PRIMARY, font_family=mono_family("light")),
+            bgcolor=BG_INPUT,
+            border=input_border(ft.Colors.TRANSPARENT, ACCENT, 6),
+            content_padding=ft.Padding.symmetric(horizontal=2, vertical=4),
+            dense=True,
+            on_submit=_finish,
+            on_blur=_finish,
+        ))
+        self._num_cell.content = editor
+        try:
+            self._num_cell.update()
+        except Exception:
+            pass
+
     def set_index(self, index: int) -> None:
         """Actualiza la posición visible sin reconstruir la fila."""
         if self._index == index:
             return
         self._index = index
         self._num_label.value = str(index)
+        if isinstance(self._num_cell.content, ft.TextField):
+            self._num_cell.content.value = str(index)
 
     def set_album_visible(self, visible: bool, *, update: bool = True) -> None:
         """Muestra u oculta la columna de álbum (D26 cuando el panel de cola empuja Gestión)."""

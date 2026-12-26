@@ -774,11 +774,17 @@ def clear_stream_cache() -> None:
         _STREAM_CACHE.clear()
 
 
-def invalidate_stream_cache(track: Any) -> None:
-    """Invalida la entrada de caché de streaming para ``track``."""
-    key = _stream_cache_key(track, _youtube_video_id(track))
+def invalidate_stream_cache(track: Any, quality: str | None = None) -> None:
+    """Invalida la caché de streaming para ``track`` (todas las calidades si ``quality`` es ``None``)."""
+    vid = _youtube_video_id(track)
     with _STREAM_CACHE_LOCK:
-        _STREAM_CACHE.pop(key, None)
+        if quality is not None:
+            _STREAM_CACHE.pop(_stream_cache_key(track, vid, quality), None)
+            return
+        base_key = _stream_cache_key(track, vid, "high")
+        prefix = f"{base_key}|q="
+        for k in [k for k in _STREAM_CACHE if k == base_key or k.startswith(prefix)]:
+            _STREAM_CACHE.pop(k, None)
 
 
 def _stream_cache_key(track: Any, vid: str, quality: str = "high") -> str:

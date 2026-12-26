@@ -69,9 +69,9 @@ class TestLibraryCatalog(unittest.TestCase):
         cat = build_library_catalog(tracks)
         self.assertEqual(cat.total_tracks, 3)
 
-        # Artistas: "Árbol" y "arbol" se unifican; "Soda Stereo & Gustavo Cerati" se separa.
+        # Artistas: "Árbol" y "arbol" se unifican; "Soda Stereo & Gustavo Cerati" se conserva intacto.
         artist_labels = [g.label for g in cat.artists]
-        self.assertEqual(artist_labels, ["Árbol", "Gustavo Cerati", "Soda Stereo"])
+        self.assertEqual(artist_labels, ["Árbol", "Soda Stereo & Gustavo Cerati"])
         self.assertEqual(cat.artists[0].track_count, 2)
 
         # Álbumes: "Guau! (Deluxe Edition)" y "Guau!" se unifican por _norm_album_stat.

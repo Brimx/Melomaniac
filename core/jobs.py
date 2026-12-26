@@ -31,28 +31,65 @@ def track_snapshot(track: Track) -> dict:
     }
 
 
+def _is_corrupt_sqlite_error(exc: BaseException) -> bool:
+    """True solo cuando SQLite reporta corrupción real, no bloqueos ni disco lleno."""
+    if not isinstance(exc, sqlite3.DatabaseError):
+        return False
+    msg = str(exc).lower()
+    return "file is not a database" in msg or "malformed" in msg
+
+
 class JobJournal:
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
 
+    def _quarantine_corrupt_db(self) -> None:
+        stamp = int(time.time())
+        backup = self.path.with_name(f"{self.path.name}.corrupt.{stamp}")
+        if backup.exists():
+            backup = self.path.with_name(f"{self.path.name}.corrupt.{time.time_ns()}")
+        if self.path.exists():
+            # Si no se puede respaldar, propagar el error y nunca borrar el original.
+            os.replace(self.path, backup)
+        for suffix in ("-wal", "-shm", "-journal"):
+            sidecar = Path(f"{self.path}{suffix}")
+            try:
+                sidecar.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    def _open_initialized(self) -> sqlite3.Connection:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        for attempt in range(2):
+            db = sqlite3.connect(self.path)
+            try:
+                with db:
+                    db.execute("""
+                        CREATE TABLE IF NOT EXISTS jobs (
+                            id TEXT PRIMARY KEY,
+                            kind TEXT NOT NULL,
+                            state TEXT NOT NULL,
+                            payload TEXT NOT NULL
+                        )
+                    """)
+                    db.execute("""
+                        CREATE TABLE IF NOT EXISTS job_activity (
+                            job_id TEXT PRIMARY KEY, operation_id TEXT NOT NULL,
+                            started REAL NOT NULL, updated REAL NOT NULL
+                        )
+                    """)
+                return db
+            except sqlite3.DatabaseError as exc:
+                db.close()
+                if attempt == 0 and _is_corrupt_sqlite_error(exc):
+                    self._quarantine_corrupt_db()
+                    continue
+                raise
+        raise sqlite3.DatabaseError("No se pudo abrir jobs.sqlite3")
+
     @contextmanager
     def _connect(self):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with closing(sqlite3.connect(self.path)) as db, db:
-            db.execute("""
-                CREATE TABLE IF NOT EXISTS jobs (
-                    id TEXT PRIMARY KEY,
-                    kind TEXT NOT NULL,
-                    state TEXT NOT NULL,
-                    payload TEXT NOT NULL
-                )
-            """)
-            db.execute("""
-                CREATE TABLE IF NOT EXISTS job_activity (
-                    job_id TEXT PRIMARY KEY, operation_id TEXT NOT NULL,
-                    started REAL NOT NULL, updated REAL NOT NULL
-                )
-            """)
+        with closing(self._open_initialized()) as db, db:
             yield db
 
     def create(self, kind: str, payload: dict) -> str:
@@ -118,18 +155,35 @@ class JobJournal:
         """Exclusión por proceso, liberada automáticamente al morir su dueño."""
         lock = self.path.with_name(f"{self.path.name}.{scope}.lock")
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with lock.open("a+b") as handle:
-            handle.seek(0)
-            try:
-                if os.name == "nt":
-                    import msvcrt
-                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        acquired = False
+        try:
+            with lock.open("a+b") as handle:
+                handle.seek(0)
+                try:
+                    if os.name == "nt":
+                        import msvcrt
+                        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                    else:
+                        import fcntl
+                        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except OSError:
+                    yield False
                 else:
-                    import fcntl
-                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except OSError:
-                yield False
-            else:
-                # Cerrar el descriptor suelta el lock. Borrar la ruta aquí
-                # permitiría que otro proceso bloqueara un inode distinto.
-                yield True
+                    acquired = True
+                    try:
+                        yield True
+                    finally:
+                        if os.name == "nt":
+                            try:
+                                handle.seek(0)
+                                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                            except OSError:
+                                pass
+        finally:
+            # Solo los de cada descarga, que son de un uso. Borrar uno compartido
+            # («transfer», «app-instance») permitiría dos dueños a la vez en Linux y Android.
+            if acquired and re.fullmatch(r"[0-9a-f]{32}", scope):
+                try:
+                    lock.unlink(missing_ok=True)
+                except OSError:
+                    pass

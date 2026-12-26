@@ -308,11 +308,12 @@ def build_nav_rail(ui) -> None:
                 ui._sync_skeleton_count()
                 if getattr(ui, "_gestion_dirty", False):
                     ui._on_state_changed()
-            ui._refresh_rail_selection()
-            if reveal:
-                _reveal_rail_item(idx)
             mobile_shell = getattr(ui, "_mobile_shell", None)
-            if mobile_shell is not None and hasattr(mobile_shell, "sync_module"):
+            if mobile_shell is None:
+                ui._refresh_rail_selection()
+                if reveal:
+                    _reveal_rail_item(idx)
+            elif hasattr(mobile_shell, "sync_module"):
                 mobile_shell.sync_module(idx)
             # Una sola publicación del stack ya refrescado evita serializar el panel dos veces.
             safe_update(stack if stack is not None else curr_panel)

@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import logging
 from typing import Callable
-import webbrowser
 
 import flet as ft
 
@@ -24,6 +23,7 @@ from ui.components.widgets import (
     app_dialog,
     app_text,
     apply_paper_relief,
+    open_external,
 )
 from ui.theme.fonts import FONT_HEADLINE_BOLD, mono_family
 from ui.theme.icons import PIcons, app_icon
@@ -137,19 +137,7 @@ def _build_item_card(item: WhatsNewItem) -> ft.Container:
 
 def _open_release_url(page: ft.Page, version: str) -> None:
     url = f"{REPO_URL}/releases/tag/v{version}"
-    try:
-        launcher = getattr(page, "launch_url", None)
-        if callable(launcher):
-            res = launcher(url)
-            if res is not None and hasattr(res, "__await__"):
-                page.run_task(lambda: res)
-            return
-    except Exception as exc:
-        _LOG.debug("page.launch_url falló para %s: %s", url, exc)
-    try:
-        webbrowser.open(url)
-    except Exception as exc:
-        _LOG.debug("webbrowser.open falló para %s: %s", url, exc)
+    open_external(page, url)
 
 
 def build_whats_new_dialog(

@@ -85,7 +85,9 @@ def _radio_pending_at_end(bar) -> bool:
 
 
 def _effective_autoplay(bar) -> bool:
-    """Lo que de verdad se aplicará: el contexto puede desactivarlo temporalmente."""
+    """Lo que de verdad se aplicará: el contexto o Repetir pueden desactivarlo."""
+    if bar.queue.repeat is not RepeatMode.OFF:
+        return False
     return bar.autoplay if bar._context_autoplay is None else bar._context_autoplay
 
 
@@ -210,7 +212,10 @@ def _apply_radio(bar, request: _RadioRequest) -> None:
             bar.queue.enqueue(item)
             added = True
     if not added and (request.explicit or (request.advance and bar._effective_autoplay())):
-        notify(bar._page_ref, t("player.radio.empty"), kind="warn")
+        from services.network_state import current_network_state
+
+        key = "player.radio.offline" if not current_network_state().connected else "player.radio.empty"
+        notify(bar._page_ref, t(key), kind="warn")
     if request.advance:
         bar._advance_after_finish()
     elif added:

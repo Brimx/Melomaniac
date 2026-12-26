@@ -19,11 +19,17 @@ from core.i18n import t, tn
 from core.library_catalog import CatalogGroup, group_catalog_by_letter
 from core.library_models import PlaylistSummary
 from core.models import PlaylistMeta
+from ui.components.context_menu import (
+    ContextMenuAction,
+    build_context_menu_button,
+    wrap_with_context_menu,
+)
 from ui.components.widgets import (
     _ghost_btn,
     app_dialog,
     app_text,
     close_dialog,
+    control_page,
     dialog_action,
     safe_update,
     show_dialog,
@@ -91,8 +97,10 @@ def sort_options_for_kind(kind: str) -> tuple[tuple[str, str], ...]:
     )
 
 
-def _img_widget(src: Any, size: int) -> ft.Control:
+def _img_widget(src: Any, size: int, *, key: str | None = None) -> ft.Control:
+    img_key = key or f"cat_img_{size}_{src}"
     return ft.Image(
+        key=img_key,
         src=src,
         width=size,
         height=size,
@@ -100,7 +108,7 @@ def _img_widget(src: Any, size: int) -> ft.Control:
         border_radius=RADIUS_SM,
         cache_width=size * 2,
         cache_height=size * 2,
-        gapless_playback=True,
+        gapless_playback=False,
     )
 
 
@@ -234,6 +242,7 @@ def build_catalog_card(
     group: CatalogGroup,
     *,
     on_open: Callable[[CatalogGroup], None],
+    on_context_actions: Callable[[CatalogGroup], list[ContextMenuAction]] | None = None,
     pending_artist_slots: list[tuple[str, ft.Container]] | None = None,
     art_box: int = _ART_BOX,
     expand: bool = False,
@@ -241,23 +250,31 @@ def build_catalog_card(
     """Construye una tarjeta aislada para un Artista, Álbum, Género o Año."""
     is_artist = group.kind == "artists"
     art_holder = ft.Container(
+        key=f"cat_art_{group.kind}_{group.key}",
         width=art_box,
         height=art_box,
         alignment=ft.Alignment.CENTER,
     )
+    art_holder._art_box = art_box  # type: ignore[attr-defined]
 
     if is_artist:
-        from services.covers import cached_artist_photo_path
+        from services.covers import artist_key, cached_artist_photo_path
 
+        akey = artist_key(group.label)
+        art_holder._artist_key = akey  # type: ignore[attr-defined]
         cached = cached_artist_photo_path(group.label)
         if cached is not None:
-            art_holder.content = _img_widget(str(cached), art_box)
+            art_holder.content = _img_widget(
+                str(cached), art_box, key=f"artist_{akey}_{cached}"
+            )
         else:
             if group.cover_urls:
-                art_holder.content = _img_widget(group.cover_urls[0], art_box)
+                art_holder.content = _img_widget(
+                    group.cover_urls[0], art_box, key=f"artist_fb_{akey}_{group.cover_urls[0]}"
+                )
             else:
                 art_holder.content = _placeholder_art("artists", group.label, art_box)
-            if pending_artist_slots is not None:
+            if pending_artist_slots is not None and akey:
                 pending_artist_slots.append((group.label, art_holder))
     else:
         art_holder.content = _collage_or_single(group.cover_urls, group.kind, group.label, art_box)
@@ -269,7 +286,77 @@ def build_catalog_card(
     else:
         sub_text = tracks_label
 
+    title_txt = app_text(
+        group.label,
+        size=FS_SM,
+        color=TEXT_PRIMARY,
+        font_family=FONT_HEADLINE,
+        weight=ft.FontWeight.W_600,
+        max_lines=1,
+    )
+    sub_ctrl = app_text(
+        sub_text,
+        size=FS_META,
+        color=TEXT_MUTED,
+        max_lines=1,
+    )
+
+    card_ref: list[ft.Container | None] = [None]
+
+    if on_context_actions is not None:
+        actions_fn = lambda g=group: on_context_actions(g)
+        menu_btn = build_context_menu_button(
+            actions_fn,
+            title=group.label,
+            tooltip=t("library.catalog.options_tooltip"),
+            icon_size=15,
+            width=24,
+            height=24,
+            compact_target=False,
+        )
+        footer_row: ft.Control = ft.Row(
+            controls=[
+                ft.Column(
+                    controls=[title_txt, sub_ctrl],
+                    spacing=SPACE_0,
+                    horizontal_alignment=ft.CrossAxisAlignment.START,
+                    tight=True,
+                    expand=True,
+                ),
+                menu_btn,
+            ],
+            spacing=SPACE_1,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        )
+        inner_col: ft.Control = ft.Column(
+            controls=[
+                ft.Container(content=art_holder, alignment=ft.Alignment.CENTER),
+                footer_row,
+            ],
+            spacing=SPACE_1,
+            horizontal_alignment=ft.CrossAxisAlignment.START,
+            tight=True,
+        )
+        body: ft.Control = wrap_with_context_menu(
+            inner_col,
+            actions_fn,
+            title=group.label,
+            get_page=lambda: control_page(card_ref[0]) if card_ref[0] is not None else None,
+        )
+    else:
+        body = ft.Column(
+            controls=[
+                ft.Container(content=art_holder, alignment=ft.Alignment.CENTER),
+                title_txt,
+                sub_ctrl,
+            ],
+            spacing=SPACE_1,
+            horizontal_alignment=ft.CrossAxisAlignment.START,
+            tight=True,
+        )
+
     card = ft.Container(
+        key=f"cat_card_{group.kind}_{group.key}",
         width=None if expand else _CARD_W,
         expand=expand,
         bgcolor=BG_SURFACE,
@@ -278,29 +365,9 @@ def build_catalog_card(
         padding=SPACE_2,
         ink=True,
         on_click=lambda _e, g=group: on_open(g),
-        content=ft.Column(
-            controls=[
-                ft.Container(content=art_holder, alignment=ft.Alignment.CENTER),
-                app_text(
-                    group.label,
-                    size=FS_SM,
-                    color=TEXT_PRIMARY,
-                    font_family=FONT_HEADLINE,
-                    weight=ft.FontWeight.W_600,
-                    max_lines=1,
-                ),
-                app_text(
-                    sub_text,
-                    size=FS_META,
-                    color=TEXT_MUTED,
-                    max_lines=1,
-                ),
-            ],
-            spacing=SPACE_1,
-            horizontal_alignment=ft.CrossAxisAlignment.START,
-            tight=True,
-        ),
+        content=body,
     )
+    card_ref[0] = card
     card._isolated = True
     return card
 
@@ -358,6 +425,111 @@ def _letter_header_row(letter: str, count: int) -> ft.Container:
     return hdr
 
 
+def plan_catalog_sectioned_rows(
+    groups: list[CatalogGroup],
+    *,
+    cols: int,
+    art_box: int,
+    use_letter_headers: bool,
+) -> tuple[list[tuple], list[str], dict[str, float]]:
+    """Planifica filas ligeras (sin construir controles Flet) y offsets exactos por letra.
+
+    Permite montar las primeras filas al instante y materializar el resto por
+    tandas sin bloquear el hilo UI en bibliotecas grandes.
+    """
+    cols = max(1, int(cols))
+    row_h = art_box + 66
+    specs: list[tuple] = []
+    letters: list[str] = []
+    section_offsets: dict[str, float] = {}
+    y_cursor = 0.0
+
+    def _plan_grid_rows(items: list[CatalogGroup]) -> None:
+        nonlocal y_cursor
+        for i in range(0, len(items), cols):
+            specs.append(("row", items[i : i + cols]))
+            y_cursor += row_h + SPACE_3
+
+    if use_letter_headers:
+        for letter, items in group_catalog_by_letter(groups):
+            letters.append(letter)
+            section_offsets[letter] = y_cursor
+            specs.append(("header", letter, len(items)))
+            y_cursor += _LETTER_HEADER_H + SPACE_3
+            _plan_grid_rows(items)
+    else:
+        _plan_grid_rows(groups)
+
+    return specs, letters, section_offsets
+
+
+def materialize_catalog_rows(
+    specs: list[tuple],
+    *,
+    cols: int,
+    art_box: int,
+    on_open: Callable[[CatalogGroup], None],
+    on_context_actions: Callable[[CatalogGroup], list[ContextMenuAction]] | None = None,
+    pending_artist_slots: list[tuple[str, ft.Container]] | None = None,
+    card_cache: dict[tuple, ft.Control] | None = None,
+) -> list[ft.Control]:
+    """Materializa una tanda de especificaciones en controles Flet listos para montar."""
+    cols = max(1, int(cols))
+    row_h = art_box + 66
+    controls: list[ft.Control] = []
+
+    def _get_or_build_card(g: CatalogGroup) -> ft.Control:
+        cache_key = None
+        if card_cache is not None and g.kind != "artists":
+            cache_key = (
+                g.kind,
+                g.key,
+                g.label,
+                g.subtitle,
+                g.year,
+                g.track_count,
+                tuple(g.cover_urls or ()),
+                art_box,
+                on_context_actions is not None,
+            )
+            cached = card_cache.get(cache_key)
+            if cached is not None:
+                cached.on_click = lambda _e, grp=g: on_open(grp)
+                return cached
+        card = build_catalog_card(
+            g,
+            on_open=on_open,
+            on_context_actions=on_context_actions,
+            pending_artist_slots=pending_artist_slots,
+            art_box=art_box,
+            expand=True,
+        )
+        if cache_key is not None and card_cache is not None:
+            if len(card_cache) > 2500:
+                card_cache.clear()
+            card_cache[cache_key] = card
+        return card
+
+    for spec in specs:
+        if spec[0] == "header":
+            controls.append(_letter_header_row(spec[1], spec[2]))
+            continue
+        chunk: list[CatalogGroup] = spec[1]
+        row_ctrls: list[ft.Control] = [_get_or_build_card(g) for g in chunk]
+        for _ in range(cols - len(chunk)):
+            row_ctrls.append(ft.Container(expand=True))
+        row_key = "_".join(g.key for g in chunk)
+        row_box = ft.Container(
+            key=f"cat_row_{row_key}",
+            height=row_h,
+            content=ft.Row(controls=row_ctrls, spacing=SPACE_3),
+        )
+        row_box._isolated = True
+        controls.append(row_box)
+
+    return controls
+
+
 def build_catalog_sectioned_rows(
     groups: list[CatalogGroup],
     *,
@@ -365,7 +537,9 @@ def build_catalog_sectioned_rows(
     art_box: int,
     use_letter_headers: bool,
     on_open: Callable[[CatalogGroup], None],
+    on_context_actions: Callable[[CatalogGroup], list[ContextMenuAction]] | None = None,
     pending_artist_slots: list[tuple[str, ft.Container]] | None = None,
+    card_cache: dict[tuple, ft.Control] | None = None,
 ) -> tuple[list[ft.Control], list[str], dict[str, float]]:
     """Construye filas virtualizables con alturas fijas y offsets exactos por letra.
 
@@ -373,47 +547,21 @@ def build_catalog_sectioned_rows(
     instantáneamente a cualquier letra aunque esa sección aún no esté montada
     en el viewport del ``ft.ListView`` virtualizado.
     """
-    cols = max(1, int(cols))
-    row_h = art_box + 66
-    controls: list[ft.Control] = []
-    letters: list[str] = []
-    section_offsets: dict[str, float] = {}
-    y_cursor = 0.0
-
-    def _append_grid_rows(items: list[CatalogGroup]) -> None:
-        nonlocal y_cursor
-        for i in range(0, len(items), cols):
-            chunk = items[i : i + cols]
-            row_ctrls: list[ft.Control] = [
-                build_catalog_card(
-                    g,
-                    on_open=on_open,
-                    pending_artist_slots=pending_artist_slots,
-                    art_box=art_box,
-                    expand=True,
-                )
-                for g in chunk
-            ]
-            for _ in range(cols - len(chunk)):
-                row_ctrls.append(ft.Container(expand=True))
-            row_box = ft.Container(
-                height=row_h,
-                content=ft.Row(controls=row_ctrls, spacing=SPACE_3),
-            )
-            row_box._isolated = True
-            controls.append(row_box)
-            y_cursor += row_h + SPACE_3
-
-    if use_letter_headers:
-        for letter, items in group_catalog_by_letter(groups):
-            letters.append(letter)
-            section_offsets[letter] = y_cursor
-            controls.append(_letter_header_row(letter, len(items)))
-            y_cursor += _LETTER_HEADER_H + SPACE_3
-            _append_grid_rows(items)
-    else:
-        _append_grid_rows(groups)
-
+    specs, letters, section_offsets = plan_catalog_sectioned_rows(
+        groups,
+        cols=cols,
+        art_box=art_box,
+        use_letter_headers=use_letter_headers,
+    )
+    controls = materialize_catalog_rows(
+        specs,
+        cols=cols,
+        art_box=art_box,
+        on_open=on_open,
+        on_context_actions=on_context_actions,
+        pending_artist_slots=pending_artist_slots,
+        card_cache=card_cache,
+    )
     return controls, letters, section_offsets
 
 
@@ -568,19 +716,32 @@ async def hydrate_artist_photos(
     max_fetch: int = 24,
 ) -> None:
     """Descarga y cachea fotos de perfil de artista en segundo plano sin bloquear la UI."""
-    from services.covers import resolve_artist_photo_path
+    from services import settings_store
+    from services.covers import artist_key, resolve_artist_photo_path
+
+    if not settings_store.get_covers_online():
+        return
 
     for artist_name, holder in slots[:max_fetch]:
         if is_stale():
             return
+        expected_key = artist_key(artist_name)
+        if not expected_key:
+            continue
         try:
             path: Path | None = await asyncio.to_thread(resolve_artist_photo_path, artist_name)
         except Exception:
             path = None
         if is_stale():
             return
+        holder_key = getattr(holder, "_artist_key", None)
+        if holder_key is not None and holder_key != expected_key:
+            continue
         if path is not None and path.is_file() and not is_stale():
-            holder.content = _img_widget(str(path), _ART_BOX)
+            box = int(getattr(holder, "_art_box", _ART_BOX) or _ART_BOX)
+            holder.content = _img_widget(
+                str(path), box, key=f"artist_{expected_key}_{path}"
+            )
             safe_update(holder)
 
 

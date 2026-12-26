@@ -328,11 +328,17 @@ class ActionsController:
         if os.path.splitext(f.name)[1].lower() in {
             ".mp3", ".flac", ".aac", ".ogg", ".wav", ".m4a", ".wma", ".opus", ".aiff", ".aif",
         }:
-            ui._ingest_audio_file(f.path, os.path.splitext(os.path.basename(f.name))[0])
+            await self._ingest_audio_file_async(
+                f.path, os.path.splitext(os.path.basename(f.name))[0]
+            )
             return
+
+        def _read_text(path: str) -> str:
+            with open(path, encoding="utf-8-sig", errors="replace") as fh:
+                return fh.read()
+
         try:
-            with open(f.path, encoding="utf-8", errors="replace") as fh:
-                text = fh.read()
+            text = await asyncio.to_thread(_read_text, f.path)
         except OSError as exc:
             ui.state.log(t("manage.actions.log_read_error", name=f.name, error=exc))
             ui._snack(t("manage.actions.read_file_error", error=exc), error=True)
@@ -340,7 +346,50 @@ class ActionsController:
         base_name = os.path.splitext(os.path.basename(f.name))[0] or t("manage.actions.local_playlist_default")
         ui._ask_playlist_name_then_ingest(text=text, filename=f.path, suggested_name=base_name)
 
+    def _apply_ingested_tracks(self, tracks: list[Track], label: str) -> None:
+        ui = self._ui
+        name = label.strip() if label and label.strip() else t("manage.actions.local_playlist_default")
+        ui._completion_snack_shown = False
+        ui._pm_cleared_for_load = True
+        ui._telemetry.clear_postmortem()
+        ui.state.load_local_tracks(tracks, playlist_name=name)
+        ui._snack(tn("manage.actions.imported_one", "manage.actions.imported_other", len(tracks), name=name))
+        ui.state.log(t("manage.actions.log_ingest_complete", count=len(tracks), label=label))
+
+    async def _ingest_text_async(self, text: str, label: str = "", filename: str = "") -> None:
+        ui = self._ui
+        order = ui.state.local_parse_order
+
+        def _parse_and_build():
+            pairs = parse_local_playlist_with_paths(
+                text,
+                filename=filename or label,
+                order=order,
+            )
+            if not pairs:
+                return None
+            return build_local_tracks(pairs)
+
+        try:
+            tracks = await asyncio.to_thread(_parse_and_build)
+        except Exception as exc:  # pylint: disable=broad-exception-caught
+            ui.state.log(t("manage.actions.log_parser_error", error=exc))
+            ui._snack(t("manage.actions.parser_error", error=exc), error=True)
+            return
+        if not tracks:
+            ui.state.log(t("manage.actions.log_no_tracks_found", label=label or t("manage.actions.text_fallback")))
+            ui._snack(t("manage.actions.no_tracks_in_file"), error=True)
+            return
+        self._apply_ingested_tracks(tracks, label)
+
     def _ingest_text(self, text: str, label: str = "", filename: str = "") -> None:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+        if loop is not None:
+            loop.create_task(self._ingest_text_async(text, label=label, filename=filename))
+            return
         ui = self._ui
         try:
             pairs = parse_local_playlist_with_paths(
@@ -357,23 +406,10 @@ class ActionsController:
             ui._snack(t("manage.actions.no_tracks_in_file"), error=True)
             return
         tracks = build_local_tracks(pairs)
-        name = label.strip() if label and label.strip() else t("manage.actions.local_playlist_default")
-        ui._completion_snack_shown = False
-        ui._pm_cleared_for_load = True
-        ui._telemetry.clear_postmortem()
-        ui.state.load_local_tracks(tracks, playlist_name=name)
-        ui._snack(tn("manage.actions.imported_one", "manage.actions.imported_other", len(tracks), name=name))
-        ui.state.log(t("manage.actions.log_ingest_complete", count=len(tracks), label=label))
+        self._apply_ingested_tracks(tracks, label)
 
-    def _ingest_audio_file(self, path: str, label: str) -> None:
-        """Importa un archivo de audio leyendo sus tags con Mutagen."""
+    def _apply_ingested_audio(self, tracks: list[Track], path: str, label: str) -> None:
         ui = self._ui
-        try:
-            tracks = build_local_tracks([("", os.path.basename(path), path)])
-        except Exception as exc:
-            ui.state.log(t("manage.actions.log_audio_meta_error", error=exc))
-            ui._snack(t("manage.actions.audio_meta_error", error=exc), error=True)
-            return
         if not tracks:
             ui._snack(t("manage.actions.audio_meta_empty"), error=True)
             return
@@ -384,6 +420,37 @@ class ActionsController:
         ui.state.load_local_tracks(tracks, playlist_name=name)
         ui._snack(t("manage.actions.audio_imported", name=name))
         ui.state.log(t("manage.actions.log_audio_imported", path=path))
+
+    async def _ingest_audio_file_async(self, path: str, label: str) -> None:
+        """Importa un archivo de audio leyendo sus tags fuera del hilo de UI."""
+        ui = self._ui
+        try:
+            tracks = await asyncio.to_thread(
+                build_local_tracks, [("", os.path.basename(path), path)]
+            )
+        except Exception as exc:
+            ui.state.log(t("manage.actions.log_audio_meta_error", error=exc))
+            ui._snack(t("manage.actions.audio_meta_error", error=exc), error=True)
+            return
+        self._apply_ingested_audio(tracks, path, label)
+
+    def _ingest_audio_file(self, path: str, label: str) -> None:
+        """Importa un archivo de audio leyendo sus tags con Mutagen."""
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+        if loop is not None:
+            loop.create_task(self._ingest_audio_file_async(path, label))
+            return
+        ui = self._ui
+        try:
+            tracks = build_local_tracks([("", os.path.basename(path), path)])
+        except Exception as exc:
+            ui.state.log(t("manage.actions.log_audio_meta_error", error=exc))
+            ui._snack(t("manage.actions.audio_meta_error", error=exc), error=True)
+            return
+        self._apply_ingested_audio(tracks, path, label)
 
     def _get_synced_playlists_for(self, dest: str) -> list:
         """Devuelve playlists sincronizadas en Biblioteca para ``dest``."""

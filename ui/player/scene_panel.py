@@ -467,10 +467,12 @@ def _refresh_queue_view(scene, *, update: bool = True) -> None:
         scene._queue_autoplay_btn.icon_text.font_family = FONT_TEXT
         scene._queue_autoplay_btn.border = ft.Border.all(1, ACCENT if ap_on else BORDER_MUTED)
         scene._queue_autoplay_btn.tooltip = t("player.radio.on" if ap_on else "player.radio.off")
+    render_limit = int(getattr(scene, "_queue_render_limit", QUEUE_RENDER_WINDOW) or QUEUE_RENDER_WINDOW)
     queue_sig = (
         tuple((id(pt), pt.path, pt.track.id) for pt in items),
         id(cur) if cur is not None else None,
         ap_on,
+        render_limit,
     )
     if not scene._queue_dirty and queue_sig == scene._last_queue_sig:
         return
@@ -484,12 +486,16 @@ def _refresh_queue_view(scene, *, update: bool = True) -> None:
         "player.queue.track_count_other",
         len(items),
     )
-    if len(items) > QUEUE_RENDER_WINDOW:
+    if not items:
+        scene._queue_render_limit = QUEUE_RENDER_WINDOW
+        render_limit = QUEUE_RENDER_WINDOW
+    if len(items) > render_limit:
         start = max(0, cur_pos - 10) if cur_pos >= 0 else 0
-        end = min(len(items), start + QUEUE_RENDER_WINDOW)
-        start = max(0, end - QUEUE_RENDER_WINDOW)
+        end = min(len(items), start + render_limit)
+        start = max(0, end - render_limit)
     else:
         start, end = 0, len(items)
+    remaining = max(0, len(items) - (end - start))
     scene._queue_window_offset = start
     rows: list[ft.Control] = []
     for idx in range(start, end):
@@ -507,10 +513,18 @@ def _refresh_queue_view(scene, *, update: bool = True) -> None:
     scene._queue_list.controls = rows
     scene._queue_empty.visible = not items
     scene._queue_list.visible = bool(items)
+    show_more_btn = getattr(scene, "_queue_show_more_btn", None)
+    show_more_txt = getattr(scene, "_queue_show_more_txt", None)
+    if show_more_btn is not None:
+        show_more_btn.visible = remaining > 0
+        if remaining > 0 and show_more_txt is not None:
+            show_more_txt.value = t("player.queue.show_more", n=remaining)
     if update:
         safe_update(scene._queue_count_txt)
         safe_update(scene._queue_list)
         safe_update(scene._queue_empty)
+        if show_more_btn is not None:
+            safe_update(show_more_btn)
     # Posiciona la pista actual arriba para ver las siguientes de inmediato;
     # al deslizar hacia arriba queda accesible el historial de pistas anteriores.
     if cur_pos >= start and scene._is_open:
@@ -529,6 +543,12 @@ def _refresh_queue_view(scene, *, update: bool = True) -> None:
                 run_task(_scroll_to_current)
             except Exception:
                 pass
+
+
+def _on_queue_show_more_click(scene, _e=None) -> None:
+    scene._queue_render_limit = int(getattr(scene, "_queue_render_limit", QUEUE_RENDER_WINDOW)) + QUEUE_RENDER_WINDOW
+    scene._queue_dirty = True
+    scene._refresh_queue_view(update=True)
 
 
 def _on_reorder(scene, e: ft.OnReorderEvent) -> None:

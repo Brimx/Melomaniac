@@ -296,7 +296,14 @@ async def _on_clear_search_cache(view, e=None) -> None:
     if not confirmed:
         return
 
-    def _unlink() -> bool:
+    svc = view._resolve_service() if callable(getattr(view, "_resolve_service", None)) else getattr(view, "_service", None)
+
+    def _clear() -> bool:
+        if svc is not None and callable(getattr(svc, "clear_search_cache", None)):
+            return bool(svc.clear_search_cache())
+        if svc is not None and isinstance(getattr(svc, "_search_cache", None), dict):
+            svc._search_cache.clear()
+            svc._search_cache_dirty = 0
         try:
             if SEARCH_CACHE_JSON.is_file():
                 SEARCH_CACHE_JSON.unlink()
@@ -305,7 +312,7 @@ async def _on_clear_search_cache(view, e=None) -> None:
             pass
         return False
 
-    removed = await asyncio.to_thread(_unlink)
+    removed = await asyncio.to_thread(_clear)
     view._schedule_probe()
     notify(
         view._page_ref,

@@ -83,7 +83,6 @@ class SettingsStoreConfigTests(unittest.TestCase):
         self.assertTrue(settings_store.get_scene_show_disc())
         self.assertTrue(settings_store.get_scene_ambient_bg())
         self.assertFalse(settings_store.get_reduce_motion())
-        self.assertEqual(settings_store.get_queue_mode(), "push")
         self.assertEqual(settings_store.get_theme(), "sala")
 
         settings_store.set_lyrics_enabled(False)
@@ -112,12 +111,7 @@ class SettingsStoreConfigTests(unittest.TestCase):
         self.assertEqual(settings_store.get_theme(), "matcha")
         self.assertEqual(settings_store.get_preferred_browser(), "firefox")
 
-    def test_queue_mode_and_theme_validation_and_reset(self) -> None:
-        settings_store.set_queue_mode("over")
-        self.assertEqual(settings_store.get_queue_mode(), "overlay")
-        settings_store.set_queue_mode("invalid")
-        self.assertEqual(settings_store.get_queue_mode(), "push")
-
+    def test_theme_validation_and_reset(self) -> None:
         settings_store.set_theme("desconocido")
         self.assertEqual(settings_store.get_theme(), "sala")
 

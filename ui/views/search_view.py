@@ -145,7 +145,7 @@ class SearchView(ft.Container):
             visible=False,
         )
 
-        self._results_lv = ft.ListView(expand=True, spacing=0, cache_extent=384)
+        self._results_lv = ft.ListView(expand=True, spacing=0, cache_extent=384, scroll=ft.ScrollMode.ALWAYS)
         self._empty_box = ft.Container(
             expand=True,
             alignment=ft.Alignment.CENTER_LEFT,
@@ -208,7 +208,7 @@ class SearchView(ft.Container):
             color=TEXT_MUTED,
             font_family=mono_family("light"),
         )
-        self._detail_lv = ft.ListView(cache_extent=ITEM_H * 8, expand=True, spacing=0)
+        self._detail_lv = ft.ListView(cache_extent=ITEM_H * 8, expand=True, spacing=0, scroll=ft.ScrollMode.ALWAYS)
 
         detail_btn_h = int(scaled_height(40) or 40)
 

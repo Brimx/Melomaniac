@@ -30,9 +30,11 @@ _REISSUE = re.compile(
 _CACHE_VERSION = 1
 _DEFAULT_TTL_S = 86400.0
 _ARTIST_IMAGE_TTL_S = 7 * 86400.0
+_ARTIST_IMAGE_MISS_TTL_S = 6 * 3600.0
 _MAX_ARTISTS_PER_REFRESH = 8
 _MAX_PER_ARTIST = 2
 _ARTIST_IMAGE_MEM: dict[str, str] = {}
+_ARTIST_IMAGE_MISS_MEM: dict[tuple[Path, str], float] = {}
 _CACHE_LOCK = threading.RLock()
 _logger = logging.getLogger(__name__)
 
@@ -143,7 +145,7 @@ def _fetch_deezer_artist_info(
         return None, artist_name, ""
     resp = session.get(_DEEZER_ARTIST_SEARCH, params={"q": artist_name, "limit": 5}, timeout=timeout)
     if not resp.ok:
-        return None, artist_name, ""
+        raise RuntimeError(f"Deezer artist search HTTP {resp.status_code}")
     rows = (resp.json() or {}).get("data") or []
     best = None
     for row in rows:
@@ -191,7 +193,10 @@ def fetch_artist_images(
             cached_mem = _ARTIST_IMAGE_MEM.get(key)
             if cached_mem:
                 resolved[key] = cached_mem
+            elif _ARTIST_IMAGE_MISS_MEM.get((path, key), 0.0) > now:
+                continue
             else:
+                _ARTIST_IMAGE_MISS_MEM.pop((path, key), None)
                 pending.append((key, name))
         if not pending:
             return resolved
@@ -208,6 +213,11 @@ def fetch_artist_images(
                         _ARTIST_IMAGE_MEM[key] = pic
                         resolved[key] = pic
                         continue
+            elif isinstance(entry, dict) and entry.get("picture_missing_at"):
+                missing_at = float(entry.get("picture_missing_at") or 0.0)
+                if (now - missing_at) < _ARTIST_IMAGE_MISS_TTL_S:
+                    _ARTIST_IMAGE_MISS_MEM[(path, key)] = missing_at + _ARTIST_IMAGE_MISS_TTL_S
+                    continue
             to_fetch.append((key, name))
 
     if not to_fetch:
@@ -216,26 +226,35 @@ def fetch_artist_images(
     own_session = session is None
     sess = session or share_requests_tls(requests.Session())
     updates: dict[str, dict] = {}
+    misses: dict[str, float] = {}
     try:
         for key, name in to_fetch:
             try:
                 _aid, _cname, pic = _fetch_deezer_artist_info(name, session=sess, timeout=timeout)
             except Exception:
-                pic = ""
+                continue
             if pic:
                 resolved[key] = pic
                 updates[key] = {"picture_url": pic, "picture_fetched_at": now}
+            else:
+                misses[key] = now + _ARTIST_IMAGE_MISS_TTL_S
+                updates[key] = {"picture_missing_at": now}
     finally:
         if own_session:
             try:
                 sess.close()
             except Exception:
                 pass
-    if updates:
+    if updates or misses:
         with _CACHE_LOCK:
             for key, entry in updates.items():
-                _ARTIST_IMAGE_MEM[key] = entry["picture_url"]
-            _save_cache(path, updates)
+                if entry.get("picture_url"):
+                    _ARTIST_IMAGE_MEM[key] = entry["picture_url"]
+                    _ARTIST_IMAGE_MISS_MEM.pop((path, key), None)
+            for key, exp in misses.items():
+                _ARTIST_IMAGE_MISS_MEM[(path, key)] = exp
+            if updates:
+                _save_cache(path, updates)
     return resolved
 
 
@@ -250,7 +269,7 @@ def _fetch_deezer_artist_releases(
         return []
     resp = session.get(_DEEZER_ARTIST_SEARCH, params={"q": artist_name, "limit": 5}, timeout=timeout)
     if not resp.ok:
-        return []
+        raise RuntimeError(f"Deezer artist search HTTP {resp.status_code}")
     rows = (resp.json() or {}).get("data") or []
     artist_id = None
     canonical_name = artist_name
@@ -270,7 +289,7 @@ def _fetch_deezer_artist_releases(
         timeout=timeout,
     )
     if not alb_resp.ok:
-        return []
+        raise RuntimeError(f"Deezer artist albums HTTP {alb_resp.status_code}")
     items = (alb_resp.json() or {}).get("data") or []
     out: list[dict] = []
     for item in items:

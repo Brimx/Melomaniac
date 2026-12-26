@@ -35,6 +35,7 @@ FAVORITES_JSON = CONFIG_DIR / "favorites.json"
 _LOCK = threading.RLock()
 _CACHE: tuple[Path, int, int, dict[str, Any]] | None = None
 _TRACK_VIEW: tuple[object, list[dict[str, Any]]] | None = None
+_LAST_READ_ERROR: Path | None = None
 _LISTENERS: list[Callable[[], None]] = []
 _COLLECTIONS = ("playlists", "tracks", "track_imports")
 
@@ -53,7 +54,7 @@ def unsubscribe(cb: Callable[[], None]) -> None:
             _LISTENERS.remove(cb)
 
 
-def _backup_corrupt_file(path: Path, reason: str) -> None:
+def _backup_corrupt_file(path: Path, reason: str) -> bool:
     """Respalda un ``favorites.json`` corrupto antes de devolver estado vacío."""
     try:
         backup = path.with_name(f"{path.name}.corrupt.{int(time.time())}")
@@ -63,10 +64,12 @@ def _backup_corrupt_file(path: Path, reason: str) -> None:
         _LOG.warning(
             "favorites.json corrupto (%s); respaldo guardado en %s", reason, backup
         )
+        return True
     except OSError as exc:
         _LOG.warning(
             "favorites.json corrupto (%s) y no se pudo respaldar: %s", reason, exc
         )
+        return False
 
 
 def _notify_listeners(listeners: list[Callable[[], None]]) -> None:
@@ -84,15 +87,23 @@ def _copy_collections(data: dict[str, Any]) -> dict[str, list]:
     }
 
 
-def _load_raw(*, repair: bool = True) -> dict[str, Any]:
-    global _CACHE, _TRACK_VIEW
+def _load_raw(*, repair: bool = True, strict: bool = False) -> dict[str, Any]:
+    global _CACHE, _TRACK_VIEW, _LAST_READ_ERROR
     with _LOCK:
         path = Path(FAVORITES_JSON)
         try:
             st = path.stat()
+        except FileNotFoundError:
+            _CACHE = None
+            _TRACK_VIEW = None
+            _LAST_READ_ERROR = None
+            return _copy_collections({})
         except OSError:
             _CACHE = None
             _TRACK_VIEW = None
+            _LAST_READ_ERROR = path
+            if strict:
+                raise
             return _copy_collections({})
         if (
             _CACHE is not None
@@ -100,6 +111,7 @@ def _load_raw(*, repair: bool = True) -> dict[str, Any]:
             and _CACHE[1] == st.st_mtime_ns
             and _CACHE[2] == st.st_size
         ):
+            _LAST_READ_ERROR = None
             return _copy_collections(_CACHE[3])
         _TRACK_VIEW = None
         try:
@@ -107,27 +119,41 @@ def _load_raw(*, repair: bool = True) -> dict[str, Any]:
         except ValueError as exc:
             _CACHE = None
             if repair:
-                _backup_corrupt_file(path, str(exc))
+                backed_up = _backup_corrupt_file(path, str(exc))
+                if not backed_up and strict:
+                    _LAST_READ_ERROR = path
+                    raise OSError("favorites.json corrupto y no se pudo respaldar") from exc
+            _LAST_READ_ERROR = None
             return _copy_collections({})
         except OSError:
             _CACHE = None
+            _LAST_READ_ERROR = path
+            if strict:
+                raise
             return _copy_collections({})
         if not isinstance(raw, dict):
             _CACHE = None
             if repair:
-                _backup_corrupt_file(path, f"raíz {type(raw).__name__}")
+                backed_up = _backup_corrupt_file(path, f"raíz {type(raw).__name__}")
+                if not backed_up and strict:
+                    _LAST_READ_ERROR = path
+                    raise OSError("favorites.json corrupto y no se pudo respaldar")
+            _LAST_READ_ERROR = None
             return _copy_collections({})
         data = _copy_collections(raw)
+        _LAST_READ_ERROR = None
         _CACHE = (path, st.st_mtime_ns, st.st_size, data)
         return _copy_collections(data)
 
 
 def _save_raw(data: dict[str, Any]) -> list[Callable[[], None]]:
     """Persiste de forma atómica con ``fsync`` y devuelve los listeners a notificar."""
-    global _CACHE, _TRACK_VIEW
+    global _CACHE, _TRACK_VIEW, _LAST_READ_ERROR
     with _LOCK:
         ensure_config_dir()
         path = Path(FAVORITES_JSON)
+        if _LAST_READ_ERROR is not None and _LAST_READ_ERROR == path and path.exists():
+            raise OSError("favorites.json no se pudo leer; se evita sobrescribirlo")
         tmp = path.with_suffix(".json.tmp")
         payload = {"version": 1, **_copy_collections(data)}
         serialized = json.dumps(payload, ensure_ascii=False, indent=2)
@@ -140,6 +166,7 @@ def _save_raw(data: dict[str, Any]) -> list[Callable[[], None]]:
         except OSError:
             tmp.unlink(missing_ok=True)
             raise
+        _LAST_READ_ERROR = None
         _TRACK_VIEW = None
         try:
             st = path.stat()
@@ -217,7 +244,7 @@ def toggle_favorite_playlist(summary: PlaylistSummary) -> bool:
         return False
     marked = False
     with _LOCK:
-        data = _load_raw()
+        data = _load_raw(strict=True)
         items = [e for e in data["playlists"] if isinstance(e, dict)]
         filtered = [
             e for e in items
@@ -259,7 +286,7 @@ def refresh_favorite_playlists(summaries: Iterable[PlaylistSummary]) -> int:
     listeners: list[Callable[[], None]] = []
     updated = 0
     with _LOCK:
-        data = _load_raw()
+        data = _load_raw(strict=True)
         items = [e for e in data["playlists"] if isinstance(e, dict)]
         new_items: list[dict[str, Any]] = []
         for entry in items:
@@ -402,7 +429,7 @@ def toggle_favorite_track(track: Any, *, source_path: str | None = None) -> bool
     if not key:
         return False
     with _LOCK:
-        data = _load_raw()
+        data = _load_raw(strict=True)
         items = _manual_tracks(data)
         existing = _favorite_index(data, include_imports=False).find(entry_to_track(entry))
         if existing is not None:
@@ -543,7 +570,7 @@ def apply_favorite_import(
     scope = opaque_ref(source), opaque_ref(account_ref)
     listeners = []
     with _LOCK:
-        data = _load_raw()
+        data = _load_raw(strict=True)
         summary, previous, snapshot = _plan_import(data, scope, tracks)
         if previous is None and snapshot["tracks"]:
             data["track_imports"].append(snapshot)
@@ -567,7 +594,7 @@ def revoke_favorite_import(
     """Retira las referencias importadas para una sola fuente y cuenta."""
     scope = opaque_ref(source), opaque_ref(account_ref)
     with _LOCK:
-        data = _load_raw()
+        data = _load_raw(strict=True)
         previous = dict(_import_snapshots(data)).get(scope)
         if previous is None:
             return 0

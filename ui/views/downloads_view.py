@@ -285,7 +285,7 @@ class DownloadsView(ft.Container):
             visible=False,
         )
 
-        self._queue_list = ft.ListView(expand=True, spacing=SPACE_0, padding=SPACE_0, cache_extent=384)
+        self._queue_list = ft.ListView(expand=True, spacing=SPACE_0, padding=SPACE_0, cache_extent=384, scroll=ft.ScrollMode.ALWAYS)
         self._queue_count_text = app_text("0", size=FS_META, color=TEXT_MUTED, font_family=mono_family("regular"))
         self._queue_caret = app_icon(PIcons.CARET_DOWN, size=14, color=TEXT_PRIMARY)
         self._queue_header = ft.Container(
@@ -348,7 +348,7 @@ class DownloadsView(ft.Container):
             t("downloads.btn.index_to_library"), PIcons.PLUS, self._on_index, height=36,
         )
         self._index_btn.visible = self.library_state is not None
-        self._history_list = ft.ListView(expand=True, spacing=SPACE_0, padding=SPACE_0, cache_extent=384)
+        self._history_list = ft.ListView(expand=True, spacing=SPACE_0, padding=SPACE_0, cache_extent=384, scroll=ft.ScrollMode.ALWAYS)
         self._history_empty = ft.Container(
             expand=True,
             alignment=ft.Alignment.TOP_LEFT,
@@ -457,16 +457,24 @@ class DownloadsView(ft.Container):
                     banner_txt.value = t("config.about.deps_install_ffmpeg_progress", pct=pct)
                     safe_update(self._ffmpeg_banner)
 
-            res = await install_ffmpeg(on_progress=_prog)
-            self._installing_ffmpeg = False
-            self._install_ffmpeg_btn.disabled = False
-            if res.ok:
+            res = None
+            err_msg = ""
+            try:
+                res = await install_ffmpeg(on_progress=_prog)
+            except Exception as exc:  # noqa: BLE001 - nunca dejar el botón bloqueado
+                err_msg = str(exc)
+            finally:
+                self._installing_ffmpeg = False
+                self._install_ffmpeg_btn.disabled = False
+
+            if res is not None and res.ok:
                 notify(self._page_ref, t("config.about.deps_install_ffmpeg_done"), kind="success")
                 self._refresh()
             else:
                 banner_txt.value = t("downloads.ffmpeg.banner")
                 safe_update(self._ffmpeg_banner)
-                notify(self._page_ref, res.error or t("downloads.ffmpeg.banner"), kind="error")
+                msg = (res.error if res is not None else err_msg) or t("downloads.ffmpeg.banner")
+                notify(self._page_ref, msg, kind="error")
 
         self._page_ref.run_task(_run)
 

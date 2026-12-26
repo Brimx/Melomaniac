@@ -201,6 +201,28 @@ def _effective_duration_ms(track: Track) -> int:
     return 0
 
 
+_VERSION_MARKERS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("live", re.compile(r"\b(?:live|en\s+vivo|en\s+directo)\b", re.IGNORECASE)),
+    ("acoustic", re.compile(r"\b(?:acoustic|ac[uú]stic[oa]|unplugged)\b", re.IGNORECASE)),
+    ("radio_edit", re.compile(r"\bradio\s+edit\b", re.IGNORECASE)),
+    ("remix", re.compile(r"\b(?:remix|club\s+mix|dub\s+mix|vip\s+mix)\b", re.IGNORECASE)),
+    ("instrumental", re.compile(r"\binstrumental\b", re.IGNORECASE)),
+    ("karaoke", re.compile(r"\bkaraoke\b", re.IGNORECASE)),
+    ("demo", re.compile(r"\bdemo\b", re.IGNORECASE)),
+    ("extended", re.compile(r"\bextended\b", re.IGNORECASE)),
+    ("sped_up", re.compile(r"\bsped\s+up\b", re.IGNORECASE)),
+    ("slowed", re.compile(r"\bslowed\b", re.IGNORECASE)),
+    ("acapella", re.compile(r"\ba\s*capp?ella\b", re.IGNORECASE)),
+    ("cover", re.compile(r"\bcover\b", re.IGNORECASE)),
+)
+
+
+def _version_signature(title: str) -> frozenset[str]:
+    """Firma de calificadores de versión (Live, Acústica, Radio Edit, Remix…)."""
+    raw = unicodedata.normalize("NFC", str(title or ""))
+    return frozenset(tag for tag, rx in _VERSION_MARKERS if rx.search(raw))
+
+
 def _normalize_meta_text(text: str) -> str:
     """Normaliza título o artista para deduplicación conservando núcleo semántico."""
     raw = unicodedata.normalize("NFKC", str(text or "")).strip()
@@ -331,10 +353,13 @@ def deduplicate_tracks(
         elif plat_key and plat_key in by_plat_id:
             match_idx = by_plat_id[plat_key]
         elif norm_key and norm_key in by_norm_meta:
+            cand_ver = _version_signature(track.name)
             for idx in by_norm_meta[norm_key]:
                 existing = result[idx]
                 ex_isrc = normalize_isrc(existing.isrc)
                 if cand_isrc and ex_isrc and cand_isrc != ex_isrc:
+                    continue
+                if _version_signature(existing.name) != cand_ver:
                     continue
                 ex_dur = _effective_duration_ms(existing)
                 if cand_dur > 0 and ex_dur > 0 and abs(cand_dur - ex_dur) > duration_tolerance_ms:

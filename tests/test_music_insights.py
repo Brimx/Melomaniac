@@ -91,11 +91,11 @@ class TestProjections(unittest.TestCase):
         self.assertEqual(result.genres, {"Indie Rock": 2})
 
     def test_inventory_merges_collaborations_with_ampersand_comma_or_order(self):
-        a = Track("am1", "Ready", "Canserbero & Apache", "Apa y Can", "3:10", "", "Apple Music",
+        a = Track("am1", "Ready", "Canserbero feat. Apache", "Apa y Can", "3:10", "", "Apple Music",
                   duration_ms=190000, genre="Hip-Hop/Rap")
-        b = Track("sp1", "Ready", "Canserbero, Apache", "Apa y Can", "3:10", "", "Spotify",
+        b = Track("sp1", "Ready", "Canserbero; Apache", "Apa y Can", "3:10", "", "Spotify",
                   duration_ms=190000, genre="Hip Hop, Rap")
-        c = Track("yt1", "Stupid Love Story", "Apache y Canserbero", "Apa y Can", "4:00", "", "YouTube Music",
+        c = Track("yt1", "Stupid Love Story", "Apache ft. Canserbero", "Apa y Can", "4:00", "", "YouTube Music",
                   duration_ms=240000, genre="Rap / Hip-Hop")
         result = inventory([
             Collection("Apple Music", "pl1", 1, (a,)),

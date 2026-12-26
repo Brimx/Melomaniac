@@ -95,12 +95,25 @@ NETWORK_CONCURRENCY = CFG_NETWORK_CONCURRENCY
 RATE_LIMIT_BACKOFF_STEPS = CFG_RATE_LIMIT_BACKOFF_STEPS
 
 
-def _client_prop(client_attr: str, field_name: str) -> property:
-    """Delega propiedades de autenticación/sesión al cliente compuesto."""
-    return property(
-        lambda self: getattr(getattr(self, client_attr), field_name),
-        lambda self, value: setattr(getattr(self, client_attr), field_name, value),
-    )
+def _client_prop(platform: str, client_attr: str, field_name: str, default: Any = "") -> property:
+    """Delega propiedades de autenticación/sesión al cliente compuesto sin instanciarlo al leer."""
+    def _getter(self):
+        clients = getattr(self, "_clients", None)
+        if clients is not None and isinstance(getattr(clients, "data", None), dict):
+            client = clients.data.get(platform)
+            if client is None:
+                if field_name == "auth_error":
+                    return getattr(self, "_unconfigured_auth_errors", {}).get(platform, default)
+                return default
+            return getattr(client, field_name)
+        return getattr(getattr(self, client_attr), field_name)
+
+    def _setter(self, value) -> None:
+        if field_name == "auth_error":
+            getattr(self, "_unconfigured_auth_errors", {}).pop(platform, None)
+        setattr(getattr(self, client_attr), field_name, value)
+
+    return property(_getter, _setter)
 
 
 def _platform_client(platform: str) -> property:
@@ -160,15 +173,15 @@ class MusicApiService:
     _apple = _platform_client("Apple Music")
     _spotify = _platform_client("Spotify")
 
-    youtube_auth_error = _client_prop("_youtube", "auth_error")
-    apple_auth_error = _client_prop("_apple", "auth_error")
-    spotify_auth_error = _client_prop("_spotify", "auth_error")
-    youtube_session_source = _client_prop("_youtube", "session_source")
-    apple_session_source = _client_prop("_apple", "session_source")
-    spotify_session_source = _client_prop("_spotify", "session_source")
-    youtube_preferred_source = _client_prop("_youtube", "preferred_source")
-    apple_preferred_source = _client_prop("_apple", "preferred_source")
-    spotify_preferred_source = _client_prop("_spotify", "preferred_source")
+    youtube_auth_error = _client_prop("YouTube Music", "_youtube", "auth_error", "")
+    apple_auth_error = _client_prop("Apple Music", "_apple", "auth_error", "")
+    spotify_auth_error = _client_prop("Spotify", "_spotify", "auth_error", "")
+    youtube_session_source = _client_prop("YouTube Music", "_youtube", "session_source", "")
+    apple_session_source = _client_prop("Apple Music", "_apple", "session_source", "")
+    spotify_session_source = _client_prop("Spotify", "_spotify", "session_source", "")
+    youtube_preferred_source = _client_prop("YouTube Music", "_youtube", "preferred_source", None)
+    apple_preferred_source = _client_prop("Apple Music", "_apple", "preferred_source", None)
+    spotify_preferred_source = _client_prop("Spotify", "_spotify", "preferred_source", None)
 
     def __init__(self, circuit_breakers: dict[str, CircuitBreaker]):
         """Inicializa la fachada con circuit breakers y clientes por plataforma."""
@@ -198,6 +211,7 @@ class MusicApiService:
             verify=shared_httpx_verify(),
         )
         self._clients = _PlatformClients(self._http_session)
+        self._unconfigured_auth_errors: dict[str, str] = {}
         self._library_identity = AccountVerifier(self)
         self._library_accounts = {}
 
@@ -226,18 +240,98 @@ class MusicApiService:
     def cleanup_sessions(self) -> None:
         self._cleanup_sessions()
 
+    def sign_out(self, platform: str) -> None:
+        """Cierra la sesión en memoria de ``platform`` sin instanciar clientes nuevos."""
+        client = self._clients.data.get(platform)
+        if client is not None:
+            if callable(getattr(client, "cleanup", None)):
+                client.cleanup()
+            else:
+                for attr in ("_ytm", "_sp_login", "_sp_cfg", "_sp_base", "_sp_song"):
+                    if hasattr(client, attr):
+                        setattr(client, attr, None)
+                for attr in ("_am_headers", "_am_public_headers"):
+                    if hasattr(client, attr):
+                        setattr(client, attr, {})
+            if hasattr(client, "session_source"):
+                client.session_source = ""
+            if hasattr(client, "auth_error"):
+                client.auth_error = ""
+        if platform == "Apple Music":
+            for hdr in ("Authorization", "media-user-token", "x-apple-music-user-token"):
+                self._http_session.headers.pop(hdr, None)
+        self._library_accounts.pop(platform, None)
+        self._unconfigured_auth_errors.pop(platform, None)
+        with self._details_lock:
+            for key in [k for k in self._details if k[0] == platform]:
+                self._details.pop(key, None)
+
     async def init_youtube(self, creds: Optional[dict] = None) -> bool:
         """Inicializa y valida el cliente de YouTube Music."""
+        if creds is not None:
+            from services import settings_store
+
+            settings_store.set_platform_signed_out("YouTube Music", False)
+        if creds is None:
+            from core.platform import is_android
+            from services import browser_session
+            from services.authentication import missing_session_error
+
+            if is_android() and not any(browser_session.youtube_candidates(None)):
+                if self._clients.data.get("YouTube Music") is not None:
+                    return await self._clients.data["YouTube Music"].init(None)
+                eff = browser_session.effective_preferred_source(None, "YouTube Music")
+                self._unconfigured_auth_errors["YouTube Music"] = missing_session_error(
+                    eff, "config/browser.json", browser_session.browser_diagnostic_note(eff)
+                )
+                return False
+        self._unconfigured_auth_errors.pop("YouTube Music", None)
         client = await asyncio.to_thread(getattr, self, "_youtube")
         return await client.init(creds)
 
     async def init_apple(self, creds: Optional[dict] = None) -> bool:
         """Inicializa y valida el cliente de Apple Music."""
+        if creds is not None:
+            from services import settings_store
+
+            settings_store.set_platform_signed_out("Apple Music", False)
+        if creds is None:
+            from core.platform import is_android
+            from services import browser_session
+            from services.authentication import missing_session_error
+
+            if is_android() and not any(browser_session.apple_candidates(None)):
+                if self._clients.data.get("Apple Music") is not None:
+                    return await self._clients.data["Apple Music"].init(None)
+                eff = browser_session.effective_preferred_source(None, "Apple Music")
+                self._unconfigured_auth_errors["Apple Music"] = missing_session_error(
+                    eff, "config/.env", browser_session.browser_diagnostic_note(eff)
+                )
+                return False
+        self._unconfigured_auth_errors.pop("Apple Music", None)
         client = await asyncio.to_thread(getattr, self, "_apple")
         return await client.init(creds)
 
     async def init_spotify(self, creds: Optional[dict] = None) -> bool:
         """Inicializa y valida el cliente de Spotify."""
+        if creds is not None:
+            from services import settings_store
+
+            settings_store.set_platform_signed_out("Spotify", False)
+        if creds is None:
+            from core.platform import is_android
+            from services import browser_session
+            from services.authentication import missing_session_error
+
+            if is_android() and not any(browser_session.spotify_candidates(None)):
+                if self._clients.data.get("Spotify") is not None:
+                    return await self._clients.data["Spotify"].init(None)
+                eff = browser_session.effective_preferred_source(None, "Spotify")
+                self._unconfigured_auth_errors["Spotify"] = missing_session_error(
+                    eff, "config/spotify_cookies.json", browser_session.browser_diagnostic_note(eff)
+                )
+                return False
+        self._unconfigured_auth_errors.pop("Spotify", None)
         client = await asyncio.to_thread(getattr, self, "_spotify")
         return await client.init(creds)
 
@@ -337,6 +431,20 @@ class MusicApiService:
         if self._search_cache_dirty >= SEARCH_CACHE_FLUSH_EVERY:
             self.save_search_cache()
 
+    def clear_search_cache(self) -> bool:
+        """Vacía la caché de búsquedas en memoria y borra el archivo en disco."""
+        had_entries = bool(self._search_cache)
+        self._search_cache.clear()
+        self._search_cache_dirty = 0
+        removed_file = False
+        try:
+            if SEARCH_CACHE_JSON.is_file():
+                SEARCH_CACHE_JSON.unlink()
+                removed_file = True
+        except OSError:
+            pass
+        return had_entries or removed_file
+
     def save_search_cache(self) -> None:
         """
         Persiste la caché de búsquedas a disco (config/search_cache.json).
@@ -411,7 +519,7 @@ class MusicApiService:
         """Solo lecturas completas de red. El caché de disco no identifica al propietario."""
         with self._details_lock:
             return {
-                key: tracks for key, (marker, tracks) in self._details.items()
+                key: tracks for key, (marker, _meta, tracks) in self._details.items()
                 if marker is getattr(self._clients.get(key[0]), "library_session", None)
             }
 
@@ -425,9 +533,22 @@ class MusicApiService:
             if meta.read_complete is not True or meta.from_stale_cache or meta.source_total != len(tracks):
                 return
             # Conservar referencias acotadas en RAM, sin copiar audio o credenciales.
-            self._details[key] = (marker, tuple(tracks))
-            while sum(len(rows) for _, rows in self._details.values()) > 20_000 or len(self._details) > 100:
+            self._details[key] = (marker, meta, tuple(tracks))
+            while sum(len(rows) for _, _, rows in self._details.values()) > 20_000 or len(self._details) > 100:
                 self._details.pop(next(iter(self._details)))
+
+    def _fast_library_account(self, platform: str) -> str:
+        """Cuenta local conocida sin llamadas de red (reutilizable para caché de Biblioteca)."""
+        account = self.known_library_account(platform)
+        if account:
+            return account
+        if platform == "Apple Music":
+            client = self._clients.data.get("Apple Music")
+            headers = getattr(client, "_am_headers", None) or {}
+            token = headers.get("media-user-token")
+            if token:
+                return account_id_for("Apple Music/library", token)
+        return ""
 
     async def fetch_playlist(
         self,
@@ -459,13 +580,28 @@ class MusicApiService:
         if storefront and not playlist_id.startswith("p."):
             fetch = partial(client.fetch_playlist, playlist_id, storefront=storefront)
             cache_id = f"{storefront}:{playlist_id}"
-        cached = playlist_cache.load(platform, cache_id) if use_cache and persist_cache else None
-        if cached is not None:
-            is_fresh = cached.is_fresh()
-            cached.meta.from_stale_cache = not is_fresh
-            if not is_fresh:
-                self._schedule_playlist_refresh(platform, cache_id, fetch)
-            return cached.meta, cached.tracks
+        if use_cache and persist_cache:
+            # 1) Copia en memoria de la sesión actual (0 ms, sin disco ni red).
+            marker = getattr(client, "library_session", None)
+            with self._details_lock:
+                mem = self._details.get((platform, cache_id))
+            if mem is not None and marker is not None and mem[0] is marker:
+                return mem[1], list(mem[2])
+            # 2) Caché general de playlists (leído fuera del loop UI).
+            cached = await asyncio.to_thread(playlist_cache.load, platform, cache_id)
+            # 3) Si falta, reutilizar la copia ya sincronizada por Biblioteca de la cuenta activa.
+            if cached is None:
+                account = self._fast_library_account(platform)
+                if account:
+                    cached = await asyncio.to_thread(
+                        playlist_cache.load, platform, cache_id, account_ref=account
+                    )
+            if cached is not None:
+                is_fresh = cached.is_fresh()
+                cached.meta.from_stale_cache = not is_fresh
+                if not is_fresh:
+                    self._schedule_playlist_refresh(platform, cache_id, fetch)
+                return cached.meta, cached.tracks
         # El breaker protege llamadas de red: una copia en disco se sirve
         # aunque la plataforma esté en cooldown.
         self._cb[platform].check_or_raise()

@@ -100,6 +100,83 @@ class TestArtistImages(unittest.TestCase):
             self.assertIsNotNone(path)
             self.assertEqual(path.read_bytes(), fake_img)
 
+    def test_deezer_prefers_highest_fan_count_and_rejects_placeholders_and_generics(self):
+        resolver = covers.CoverResolver()
+        self.assertIsNone(resolver.resolve_artist_photo("Unknown Artist"))
+        self.assertIsNone(resolver.resolve_artist_photo("Desconocido"))
+        self.assertIsNone(resolver.resolve_artist_photo("Various Artists"))
+
+        picked_urls: list[str] = []
+        fake_img = b"\xff\xd8\xff\xe0REAL"
+
+        def _fake_bytes(url: str, **_kw) -> bytes:
+            picked_urls.append(url)
+            return fake_img
+
+        with (
+            mock.patch.object(
+                resolver,
+                "_get_json",
+                return_value={
+                    "data": [
+                        {
+                            "name": "Phoenix",
+                            "type": "artist",
+                            "nb_fan": 80,
+                            "picture_big": "https://cdn.deezer.com/artist/small.jpg",
+                        },
+                        {
+                            "name": "Phoenix",
+                            "type": "artist",
+                            "nb_fan": 900000,
+                            "picture_big": "https://e-cdns-images.dzcdn.net/images/artist/d41d8cd98f00b204e9800998ecf8427e/500x500.jpg",
+                        },
+                        {
+                            "name": "Phoenix",
+                            "type": "artist",
+                            "nb_fan": 750000,
+                            "picture_big": "https://cdn.deezer.com/artist/canonical.jpg",
+                        },
+                    ]
+                },
+            ),
+            mock.patch.object(resolver, "_get_bytes", side_effect=_fake_bytes),
+            mock.patch.object(covers, "normalize_cover", return_value=fake_img),
+        ):
+            path = resolver.resolve_artist_photo("Phoenix")
+            self.assertIsNotNone(path)
+            self.assertEqual(picked_urls, ["https://cdn.deezer.com/artist/canonical.jpg"])
+
+    def test_catalog_card_keys_and_hydrate_guard(self):
+        import asyncio
+        import flet as ft
+        from core.library_catalog import CatalogGroup
+        from ui.views.library_catalog_view import build_catalog_card, hydrate_artist_photos
+
+        g1 = CatalogGroup(kind="artists", key="k_daft", label="Daft Punk", subtitle="", tracks=(), cover_urls=("https://a/1.jpg",))
+        g2 = CatalogGroup(kind="artists", key="k_justice", label="Justice", subtitle="", tracks=(), cover_urls=("https://a/2.jpg",))
+        slots: list[tuple[str, ft.Container]] = []
+        c1 = build_catalog_card(g1, on_open=lambda _g: None, pending_artist_slots=slots, art_box=126)
+        c2 = build_catalog_card(g2, on_open=lambda _g: None, pending_artist_slots=slots, art_box=126)
+        self.assertNotEqual(c1.key, c2.key)
+        self.assertEqual(len(slots), 2)
+        holder1 = slots[0][1]
+        self.assertFalse(holder1.content.gapless_playback)
+        self.assertEqual(holder1._art_box, 126)
+
+        # Si el slot ahora pertenece a otro artista, hydrate_artist_photos no debe sobrescribirlo.
+        fake_file = Path(self._tmp.name) / "justice.jpg"
+        fake_file.write_bytes(b"img")
+        holder1._artist_key = covers.artist_key("Otro Artista")
+        orig_content = holder1.content
+
+        async def _run():
+            with mock.patch("services.covers.resolve_artist_photo_path", return_value=fake_file):
+                await hydrate_artist_photos([("Daft Punk", holder1)], is_stale=lambda: False)
+
+        asyncio.run(_run())
+        self.assertIs(holder1.content, orig_content)
+
 
 if __name__ == "__main__":
     unittest.main()

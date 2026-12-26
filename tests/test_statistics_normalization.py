@@ -47,9 +47,9 @@ class TestStatisticsNormalization(unittest.TestCase):
 
     def test_genre_split_preserves_r_and_b_and_splits_compounds(self) -> None:
         self.assertEqual(_norm_genre_stat("R&B"), "r&b")
-        self.assertEqual(_norm_genre_stat("Hip-Hop & Rap"), "hip hop | rap")
+        self.assertEqual(_norm_genre_stat("Hip-Hop & Rap"), "hip hop & rap")
         self.assertEqual(_norm_genre_stat("R&B / Soul"), "r&b | soul")
-        self.assertEqual(_norm_genre_stat("Indie y Folk"), "folk | indie")
+        self.assertEqual(_norm_genre_stat("Indie y Folk"), "indie y folk")
 
     def test_inventory_preserves_expected_normalized_buckets(self) -> None:
         tracks = (

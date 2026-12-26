@@ -9,6 +9,14 @@ from unittest.mock import patch
 
 @unittest.skipUnless(sys.platform == "linux", "AppImage requiere Linux")
 class AppImageLaunchTests(unittest.TestCase):
+    def setUp(self):
+        # Cada caso ejecuta app.py entero en este proceso: el bloqueo del anterior
+        # seguiría tomado y el siguiente saldría como segunda ventana.
+        for name in ("SingleInstanceGuard.start", "stop_running_tray"):
+            patcher = patch(f"services.tray_runtime.{name}", return_value=True)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
     def test_library_path_at_flet_startup(self):
         entrypoint = Path(__file__).resolve().parents[1] / "app.py"
         bundled = "/bundle/usr/bin/_internal"

@@ -37,6 +37,19 @@ class Media3AudioPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCall
     private var eventSink: EventChannel.EventSink? = null
     private var volumeReceiver: BroadcastReceiver? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var attachedActivity: Activity? = null
+
+    private fun stopAllBackgroundServices() {
+        try {
+            appContext.stopService(Intent(appContext, MelomaniacMediaService::class.java))
+        } catch (_: Throwable) {
+        }
+        try {
+            val jobIntent = Intent().setClassName(appContext.packageName, "com.brimx.jobs.JobService")
+            appContext.stopService(jobIntent)
+        } catch (_: Throwable) {
+        }
+    }
 
     private fun clampFontScale(activity: Activity) {
         try {
@@ -73,19 +86,34 @@ class Media3AudioPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCall
     }
 
     override fun onAttachedToActivity(binding: ActivityPluginBinding) {
+        attachedActivity = binding.activity
         clampFontScale(binding.activity)
         requestRuntimePermissionsIfNeeded(binding.activity)
         Media3AudioEngine.emitSystemBrightness(binding.activity)
     }
 
-    override fun onDetachedFromActivityForConfigChanges() {}
+    override fun onDetachedFromActivityForConfigChanges() {
+        attachedActivity = null
+    }
 
     override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) {
+        attachedActivity = binding.activity
         clampFontScale(binding.activity)
         Media3AudioEngine.emitSystemBrightness(binding.activity)
     }
 
-    override fun onDetachedFromActivity() {}
+    override fun onDetachedFromActivity() {
+        val finishing = attachedActivity?.isFinishing == true
+        attachedActivity = null
+        if (finishing && !Media3AudioEngine.isPlaying()) {
+            try {
+                Media3AudioEngine.pause()
+                Media3AudioEngine.release()
+            } catch (_: Throwable) {
+            }
+            stopAllBackgroundServices()
+        }
+    }
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         appContext = binding.applicationContext
@@ -110,10 +138,15 @@ class Media3AudioPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCall
             Media3AudioEngine.release()
         } catch (_: Throwable) {
         }
-        try {
-            appContext.stopService(Intent(appContext, MelomaniacMediaService::class.java))
-        } catch (_: Throwable) {
-        }
+        stopAllBackgroundServices()
+        // Cuando MainActivity destruye el FlutterEngine (cierre por Atrás o Recientes),
+        // terminar el proceso evita que SeriousPython quede colgado y abra en negro.
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            try {
+                android.os.Process.killProcess(android.os.Process.myPid())
+            } catch (_: Throwable) {
+            }
+        }, 200L)
     }
 
     private fun registerVolumeReceiver() {

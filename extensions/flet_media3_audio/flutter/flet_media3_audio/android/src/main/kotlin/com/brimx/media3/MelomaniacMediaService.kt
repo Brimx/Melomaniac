@@ -433,7 +433,7 @@ object Media3AudioEngine {
                         }
                     }
                     Player.STATE_BUFFERING -> {
-                        if (!exo.playWhenReady) {
+                        if (!preparingNewItem && !exo.playWhenReady) {
                             emitState("paused")
                         }
                     }
@@ -457,6 +457,7 @@ object Media3AudioEngine {
             }
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (preparingNewItem) return
                 if (!playWhenReady &&
                     (exo.playbackState == Player.STATE_READY || exo.playbackState == Player.STATE_BUFFERING)
                 ) {
@@ -625,8 +626,8 @@ object Media3AudioEngine {
         preparingNewItem = true
         try {
             exo.setMediaItem(item, positionMs.coerceAtLeast(0L))
+            exo.playWhenReady = true
             exo.prepare()
-            exo.play()
         } finally {
             preparingNewItem = false
         }
@@ -634,6 +635,11 @@ object Media3AudioEngine {
 
     fun pause() {
         player?.pause()
+    }
+
+    fun isPlaying(): Boolean {
+        val exo = player ?: return false
+        return exo.isPlaying || (exo.playWhenReady && exo.playbackState == Player.STATE_BUFFERING)
     }
 
     fun stop() {
@@ -644,6 +650,13 @@ object Media3AudioEngine {
         } catch (err: Throwable) {
             recordError("stop", err)
         }
+        try {
+            controllerFuture?.let { MediaController.releaseFuture(it) }
+        } catch (_: Throwable) {}
+        controllerFuture = null
+        try {
+            appContext?.stopService(Intent(appContext, MelomaniacMediaService::class.java))
+        } catch (_: Throwable) {}
         lastReportedDurationMs = 0L
         emitState("stopped")
     }
@@ -856,6 +869,11 @@ class MelomaniacMediaService : MediaSessionService() {
         } catch (_: Throwable) {
         }
         try {
+            val jobIntent = Intent().setClassName(packageName, "com.brimx.jobs.JobService")
+            stopService(jobIntent)
+        } catch (_: Throwable) {
+        }
+        try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 stopForeground(STOP_FOREGROUND_REMOVE)
             } else {
@@ -866,6 +884,14 @@ class MelomaniacMediaService : MediaSessionService() {
         }
         stopSelf()
         super.onTaskRemoved(rootIntent)
+        // Al retirar la app de Recientes, cierra el proceso Python/Flutter para que
+        // no quede "1 aplicación activa" en segundo plano ni pantalla negra al reabrir.
+        Handler(Looper.getMainLooper()).postDelayed({
+            try {
+                android.os.Process.killProcess(android.os.Process.myPid())
+            } catch (_: Throwable) {
+            }
+        }, 150L)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {

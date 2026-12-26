@@ -171,20 +171,25 @@ class TestCatalogSidebarAndStateGuards(unittest.TestCase):
 class TestContextMenuLibraryAndSettingsCoercion(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
-        self._settings_path = Path(self._tmp.name) / "settings.json"
+        self._cfg_dir = Path(self._tmp.name)
+        self._settings_path = self._cfg_dir / "settings.json"
         settings_store._CACHE = None
-        self._p1 = patch.object(settings_store, "SETTINGS_JSON", self._settings_path)
-        self._p2 = patch.object(
-            settings_store,
-            "ensure_config_dir",
-            lambda: self._settings_path.parent.mkdir(parents=True, exist_ok=True),
-        )
-        self._p1.start()
-        self._p2.start()
+        self._patches = [
+            patch.object(authentication, "CONFIG_DIR", self._cfg_dir),
+            patch.object(settings_store, "CONFIG_DIR", self._cfg_dir),
+            patch.object(settings_store, "SETTINGS_JSON", self._settings_path),
+            patch.object(
+                settings_store,
+                "ensure_config_dir",
+                lambda: self._cfg_dir.mkdir(parents=True, exist_ok=True),
+            ),
+        ]
+        for p in self._patches:
+            p.start()
 
     def tearDown(self) -> None:
-        self._p2.stop()
-        self._p1.stop()
+        for p in reversed(self._patches):
+            p.stop()
         settings_store._CACHE = None
         self._tmp.cleanup()
 

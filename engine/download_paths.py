@@ -124,6 +124,12 @@ def check_external_dependencies() -> list[ExternalDependency]:
     ]
 
 
+_KNOWN_FILE_SUFFIXES = frozenset({
+    ".mp3", ".m4a", ".flac", ".opus", ".ogg", ".wav", ".wma", ".aac", ".aif", ".aiff",
+    ".m3u", ".m3u8", ".txt", ".csv", ".pls", ".wpl", ".xspf", ".xml", ".json",
+})
+
+
 def resolve_download_dir(preferred: Path | str | None = None, *, create: bool = True) -> Path:
     """Devuelve el directorio de caché de audio, creándolo si no existe.
 
@@ -138,8 +144,10 @@ def resolve_download_dir(preferred: Path | str | None = None, *, create: bool = 
     """
     if preferred:
         target = Path(preferred).expanduser()
-        if target.suffix:
-            # Es un archivo: el directorio es su padre.
+        if target.is_file() or (
+            not target.exists() and target.suffix.lower() in _KNOWN_FILE_SUFFIXES
+        ):
+            # Es un archivo: el directorio es su padre (no truncar carpetas como «AC.DC» o «Vol. 2»).
             target = target.parent
     elif is_android():
         storage_data = get_storage_data_dir()

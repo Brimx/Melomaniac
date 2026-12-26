@@ -413,16 +413,8 @@ class PlayerBar(ft.Container):
             return False
         try:
             from services import favorites_store
-            inner = getattr(cur, "track", None)
-            probe = {
-                "isrc": getattr(inner, "isrc", None) if inner else None,
-                "source_path": "" if getattr(cur, "is_stream", False) else (cur.path or ""),
-                "platform": getattr(inner, "platform", "") if inner else "",
-                "id": getattr(inner, "id", "") if inner else "",
-                "artist": cur.artist,
-                "name": cur.title,
-            }
-            return favorites_store.is_favorite_track(probe)
+
+            return bool(favorites_store.is_favorite_track(cur))
         except Exception:
             return False
 
@@ -450,7 +442,7 @@ class PlayerBar(ft.Container):
         from services import favorites_store
 
         try:
-            return bool(favorites_store.is_favorite(item.track))
+            return bool(favorites_store.is_favorite_track(item))
         except Exception:
             return False
 
@@ -1033,28 +1025,45 @@ class PlayerBar(ft.Container):
         if (
             state == fta.AudioState.STOPPED
             and prev_state == fta.AudioState.PLAYING
-            and self._expected_playing_stream is not None
-            and self.queue.current is self._expected_playing_stream
+            and self.queue.current is not None
         ):
-            stream_item = self._expected_playing_stream
-            dur_ms = max(0, int(self._duration_ms or stream_item.duration_ms or 0))
+            cur_item = self.queue.current
+            dur_ms = max(0, int(self._duration_ms or cur_item.duration_ms or 0))
             pos_ms = max(0, int(self._position_ms or 0))
             is_startup_drop = pos_ms == 0
             is_mid_track_drop = dur_ms > 0 and 0 < pos_ms < max(0, dur_ms - 3000)
-            if (is_startup_drop or is_mid_track_drop) and self._stream_retry_count < 1:
+            is_unexpected_stop = is_startup_drop or is_mid_track_drop or dur_ms <= 0
+            if (
+                self._expected_playing_stream is cur_item
+                and (is_startup_drop or is_mid_track_drop)
+                and self._stream_retry_count < 1
+            ):
                 self._stream_retry_count += 1
                 self._expected_playing_stream = None
                 self._stream_req_seq += 1
                 resume_ms = pos_ms if is_mid_track_drop else 0
                 self._spawn_ui_task(
                     self._refresh_stream_and_play(
-                        stream_item,
+                        cur_item,
                         self._stream_req_seq,
                         seek_ms=resume_ms,
                         is_retry=True,
                         extension_failed=is_startup_drop,
                     )
                 )
+                return
+            if is_unexpected_stop:
+                self._audio_state = state
+                if self.listening:
+                    self.listening.finish("error")
+                self._expected_playing_stream = None
+                self._stop_ticker()
+                err_key = (
+                    "player.bar.stream_resolve_failed"
+                    if cur_item.is_stream
+                    else "player.bar.track_unavailable"
+                )
+                self._skip_unresolvable(f"{cur_item.track.name}: {t(err_key)}")
                 return
         self._audio_state = state
         if self.listening and state == fta.AudioState.COMPLETED:
@@ -1063,6 +1072,7 @@ class PlayerBar(ft.Container):
             self.listening.finish("error")
         if state == fta.AudioState.PLAYING:
             self._playback_confirmed_playing = True
+            self._stream_fail_streak = 0
             pending_post_seek = self._post_play_seek_ms
             if pending_post_seek is not None and pending_post_seek > 0:
                 self._post_play_seek_ms = None

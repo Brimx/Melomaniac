@@ -16,17 +16,21 @@ from __future__ import annotations
 
 import asyncio
 import threading
+import time
 from typing import Optional
 
 from services import cover_cache
 
 _MAX_CONCURRENCY = 4
 _DONE_MAX = 512
+_FAILED_MAX = 512
+_FAILED_TTL_S = 300.0
 
 _queue: Optional["asyncio.Queue[str]"] = None
 _loop: Optional[asyncio.AbstractEventLoop] = None
 _pending: set[str] = set()
 _done: dict[str, None] = {}
+_failed: dict[str, float] = {}
 _drain_task: Optional[asyncio.Task] = None
 _in_flight_tasks: set[asyncio.Task] = set()
 _started = False
@@ -34,9 +38,26 @@ _lock = threading.Lock()
 
 
 def _mark_done(url: str) -> None:
+    _failed.pop(url, None)
     if len(_done) >= _DONE_MAX:
         _done.pop(next(iter(_done)), None)
     _done[url] = None
+
+
+def _mark_failed(url: str) -> None:
+    if len(_failed) >= _FAILED_MAX:
+        _failed.pop(next(iter(_failed)), None)
+    _failed[url] = time.monotonic() + _FAILED_TTL_S
+
+
+def _is_failed(url: str) -> bool:
+    exp = _failed.get(url)
+    if exp is None:
+        return False
+    if time.monotonic() < exp:
+        return True
+    _failed.pop(url, None)
+    return False
 
 
 def stop() -> None:
@@ -55,6 +76,7 @@ def stop() -> None:
             t.cancel()
     _in_flight_tasks.clear()
     _pending.clear()
+    _failed.clear()
 
 
 def _ensure_worker() -> None:
@@ -79,7 +101,7 @@ def request(url: str) -> None:
     """Encola una portada para descargar; no-op si no aplica, ya está o va en vuelo."""
     if not url or not url.startswith(("http://", "https://")):
         return
-    if url in _done or url in _pending:
+    if url in _done or url in _pending or _is_failed(url):
         return
     if cover_cache.cached_path_for_url(url) is not None:
         _mark_done(url)
@@ -111,6 +133,8 @@ async def _drain() -> None:
                 _pending.discard(url)
                 if ok:
                     _mark_done(url)
+                else:
+                    _mark_failed(url)
 
     try:
         while True:

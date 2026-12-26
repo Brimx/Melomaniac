@@ -67,6 +67,11 @@ public final class JobService extends Service {
         stopSelf();
     }
 
+    @Override public void onTaskRemoved(Intent rootIntent) {
+        finishWork();
+        super.onTaskRemoved(rootIntent);
+    }
+
     @Override public void onTimeout(int startId, int type) { finishWork(); }
     @Override public IBinder onBind(Intent intent) { return null; }
 

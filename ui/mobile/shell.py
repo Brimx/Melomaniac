@@ -27,7 +27,7 @@ from ui.shell.nav_rail import (
 )
 from ui.components.context_menu import ContextMenuAction, build_context_menu_button
 from ui.theme.fonts import FONT_HEADLINE_BOLD
-from ui.theme.icons import PIcons, app_icon, app_icon_button
+from ui.theme.icons import FONT_PHOSPHOR, FONT_PHOSPHOR_FILL, PIcons, app_icon, app_icon_button
 from ui.theme.tokens import (
     ACCENT,
     ACCENT_HALO,
@@ -284,17 +284,23 @@ class MobileNavBar(ft.Container):
 
     @selected_index.setter
     def selected_index(self, idx: int) -> None:
-        self._selected_index = int(idx)
-        for i, (_mod_idx, _key, glyph) in enumerate(self._dests):
+        new_idx = int(idx)
+        if new_idx == self._selected_index:
+            return
+        self._selected_index = new_idx
+        for i, (_mod_idx, _key, _glyph) in enumerate(self._dests):
             active = i == self._selected_index
             self._bars[i].bgcolor = ACCENT if active else None
-            ico = app_icon(glyph, size=22, color=ACCENT if active else TEXT_MUTED, fill=active)
-            self._icons[i] = ico
-            self.destinations[i].content.controls[1].content = ico
+            ico = self._icons[i]
+            ico.color = ACCENT if active else TEXT_MUTED
+            ico.font_family = FONT_PHOSPHOR_FILL if active else FONT_PHOSPHOR
 
     def _tap(self, idx: int) -> None:
+        changed = int(idx) != self._selected_index
         self.selected_index = idx
-        safe_update(self)
+        if not changed:
+            self._on_select(idx)
+            return
         self._on_select(idx)
 
 

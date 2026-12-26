@@ -34,9 +34,9 @@ def _sync_track_actions(scene, cur) -> None:
     is_fav = False
     if has_tr:
         try:
-            from services import settings_store as _ss
+            from services import favorites_store
 
-            is_fav = bool(_ss.is_favorite_track(tr))
+            is_fav = bool(favorites_store.is_favorite_track(cur))
         except Exception:
             is_fav = False
     set_icon_button_state(
@@ -61,12 +61,21 @@ def _on_fav_click(scene, _e=None) -> None:
     if tr is None:
         return
     try:
-        from services import settings_store as _ss
+        from services import favorites_store
 
-        _ss.toggle_favorite_track(tr)
+        favorites_store.toggle_favorite_track(
+            cur,
+            source_path="" if getattr(cur, "is_stream", False) else (getattr(cur, "path", "") or ""),
+        )
     except Exception:
         return
     scene._sync_track_actions(cur)
+    pb = getattr(scene, "player_bar", None)
+    if pb is not None:
+        if callable(getattr(pb, "_sync_ui", None)):
+            pb._sync_ui()
+        if callable(getattr(pb, "_notify_listeners", None)):
+            pb._notify_listeners()
 
 
 def _on_edit_meta_click(scene, _e=None) -> None:
@@ -86,17 +95,28 @@ def _on_edit_meta_click(scene, _e=None) -> None:
 
 
 def _show_similar_tracks(scene, seed: PlayableTrack) -> None:
+    from services.network_state import current_network_state
     from ui.components.widgets import app_dialog, close_dialog, dialog_action, notify
 
     async def _show() -> None:
+        if not current_network_state().connected:
+            notify(scene._page_ref, t("player.radio.offline"), kind="warn")
+            return
+        failed = False
         try:
             tracks = await scene.player_bar.similar_tracks(seed)
         except Exception:
             tracks = []
+            failed = True
         if scene.player_bar.queue.current is not seed:
             return
         if not tracks:
-            notify(scene._page_ref, t("player.radio.empty"), kind="warn")
+            key = (
+                "player.radio.offline"
+                if (failed or not current_network_state().connected)
+                else "player.radio.empty"
+            )
+            notify(scene._page_ref, t(key), kind="warn")
             return
 
         def _play(track) -> None:
@@ -231,7 +251,7 @@ def _on_more_options_click(scene, _e=None) -> None:
         )
 
     opts: list[ft.Control] = [
-        _opt(PIcons.HEART, "Añadir o quitar de Favoritos", scene._on_fav_click),
+        _opt(PIcons.HEART, t("player.scene.menu.toggle_favorite"), scene._on_fav_click),
         _opt(PIcons.EQUALIZER, t("player.audio.panel_label"), scene.player_bar.open_audio_effects_dialog),
         _opt(PIcons.BROADCAST, t("player.radio.start"), lambda: scene.player_bar.start_radio(tr)),
         _opt(PIcons.SPARKLE, t("player.radio.similar"), lambda: scene._show_similar_tracks(cur)),
@@ -291,7 +311,7 @@ def _on_more_options_click(scene, _e=None) -> None:
             lambda url=tr.source_url: open_external(scene._page_ref, url),
         ))
     if is_local:
-        opts.append(_opt(PIcons.PENCIL_SIMPLE, "Editar metadatos", scene._on_edit_meta_click))
+        opts.append(_opt(PIcons.PENCIL_SIMPLE, t("player.scene.tooltip.edit_metadata"), scene._on_edit_meta_click))
     def _cleanup_sheet() -> None:
         sh = sheet_ref["sheet"]
         if sh is None:

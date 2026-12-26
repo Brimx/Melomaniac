@@ -505,7 +505,10 @@ def _skip_unresolvable(bar, message: str) -> None:
         bar._stream_fail_streak = 0
         bar._stop_playback()
         return
-    bar._load_and_play_current()
+    try:
+        asyncio.get_running_loop().call_soon(bar._load_and_play_current)
+    except RuntimeError:
+        bar._load_and_play_current()
 
 
 async def _refresh_stream_and_play(
@@ -565,7 +568,6 @@ async def _refresh_stream_and_play(
     if fresh is None:
         bar._skip_unresolvable(f"{item.track.name}: {t('player.bar.stream_invalid_url')}")
         return
-    bar._stream_fail_streak = 0
     idx = bar.queue._find_track_index(item)
     if idx >= 0:
         bar.queue.tracks[idx] = fresh
@@ -711,9 +713,10 @@ def _load_and_play_current(bar, *, seek_ms: int = 0, _is_retry: bool = False) ->
     if not _is_retry:
         bar._stream_retry_count = 0
     visited_positions: set[int] = set()
-    max_attempts = max(1, len(bar.queue.order))
+    max_attempts = min(4, max(1, len(bar.queue.order)))
     cur: PlayableTrack | None = None
     src: str | None = None
+    missing_notified = False
 
     for _ in range(max_attempts):
         cur = bar.queue.current
@@ -721,7 +724,7 @@ def _load_and_play_current(bar, *, seek_ms: int = 0, _is_retry: bool = False) ->
             bar._stop_playback()
             return
         if cur.is_stream and cur.is_pending and cur.track.source_path and os.path.isfile(cur.track.source_path):
-            promoted = build_playable_track(cur.track.source_path, cur.track)
+            promoted = build_playable_track(cur.track.source_path, cur.track, probe_file=False)
             if promoted is not None:
                 idx = bar.queue._find_track_index(cur)
                 if idx >= 0:
@@ -753,11 +756,13 @@ def _load_and_play_current(bar, *, seek_ms: int = 0, _is_retry: bool = False) ->
         src = bar._playable_src(cur)
         if src:
             break
-        notify(
-            bar._page_ref,
-            t("player.bar.file_not_found", filename=os.path.basename(cur.path)),
-            kind="error",
-        )
+        if not missing_notified:
+            missing_notified = True
+            notify(
+                bar._page_ref,
+                t("player.bar.file_not_found", filename=os.path.basename(cur.path)),
+                kind="error",
+            )
         if bar.queue.repeat == RepeatMode.ONE or bar.queue.pos in visited_positions:
             bar._stop_playback()
             return
@@ -792,11 +797,15 @@ def _load_and_play_current(bar, *, seek_ms: int = 0, _is_retry: bool = False) ->
     load_id = bar._playback_load_id
     bar._playback_confirmed_playing = False
     bar._pending_play_start_pos = start_pos
-    bar._post_play_seek_ms = start_pos if start_pos > 0 else None
     fade_s = int(getattr(settings_store, "get_fade_seconds", lambda: 0)() or 0)
     use_fade = fade_s > 0 and not bar._muted and bar._volume > 0.0
     audio = bar._ensure_audio(
         src, initial_volume=0.0 if use_fade else None, http_headers=cur.http_headers
+    )
+    bar._post_play_seek_ms = (
+        start_pos
+        if start_pos > 0 and not getattr(audio, "manages_own_startup", False)
+        else None
     )
     if bar.listening:
         bar.listening.begin(cur.track, retry=_is_retry)

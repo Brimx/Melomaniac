@@ -181,13 +181,25 @@ def _open_add_songs_dialog(view, summary) -> None:
     from types import SimpleNamespace
     from core.models import Track
     from engine.local_manifests import append_tracks_to_manifest
-    from ui.components.widgets import app_dialog, close_dialog, dialog_action, show_dialog
+    from ui.components.widgets import app_dialog, close_dialog, dialog_action, show_dialog, spawn_task
     from ui.dialogs.recovery_panel import AlternativeSearchPanel, RecoveryCandidate
     from ui.dialogs.transfer_helpers import add_tracks_to_existing_destination
 
     is_manifest = view._local_item_kind(summary) == "manifest"
     search_platform = "YouTube Music" if is_manifest else summary.platform
     dlg_ref: list[ft.AlertDialog | None] = [None]
+
+    def _reload_open_detail_if_matching() -> None:
+        detail = getattr(view, "_detail", None)
+        if detail is None or getattr(detail, "_unmounted", False):
+            return
+        det_summary = getattr(detail, "summary", None)
+        if det_summary is None:
+            return
+        if (det_summary.platform, det_summary.id) == (summary.platform, summary.id):
+            reload_fn = getattr(detail, "reload", None)
+            if callable(reload_fn):
+                spawn_task(reload_fn())
 
     async def _search(query: str) -> list[Track]:
         if view.app_state is None:
@@ -202,6 +214,7 @@ def _open_add_songs_dialog(view, summary) -> None:
             if updated is not None and added > 0:
                 if hasattr(view.library_state, "notify"):
                     view.library_state.notify()
+                _reload_open_detail_if_matching()
                 notify(view._page_ref, t("dialogs.add_to_playlist.local_added.one", n=added, playlist=summary.name))
             else:
                 notify(view._page_ref, t("dialogs.add_to_playlist.already_in_playlist", playlist=summary.name))
@@ -226,6 +239,7 @@ def _open_add_songs_dialog(view, summary) -> None:
                 # La escritura ya se confirmó. No ofrecer repetirla si falla la lectura.
                 notify(view._page_ref, t("library.notify.saved_stale"), kind="warn")
             view.library_state.notify()
+            _reload_open_detail_if_matching()
 
     panel = AlternativeSearchPanel(
         view._page_ref,

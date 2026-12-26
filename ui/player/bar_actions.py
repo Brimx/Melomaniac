@@ -32,12 +32,19 @@ def _on_favorite_click(bar, _e=None) -> None:
         bar._sync_ui()
         return
     bar._sync_ui()
+    if hasattr(bar, "_notify_listeners"):
+        bar._notify_listeners()
+    title = (
+        getattr(getattr(cur, "track", None), "name", "")
+        or getattr(cur, "title", "")
+        or ""
+    )
     try:
         notify(
             bar._page_ref,
-            t("player.bar.favorite_added", title=cur.title)
+            t("player.bar.favorite_added", title=title)
             if marked
-            else t("player.bar.favorite_removed", title=cur.title),
+            else t("player.bar.favorite_removed", title=title),
         )
     except Exception:
         pass
@@ -67,7 +74,10 @@ def toggle_favorite_for_item(bar, item: PlayableTrack | None) -> None:
     from services import favorites_store
 
     try:
-        favorites_store.toggle_favorite(item.track)
+        favorites_store.toggle_favorite_track(
+            item,
+            source_path="" if getattr(item, "is_stream", False) else (item.path or ""),
+        )
     except Exception:
         return
     if item is bar.queue.current:

@@ -669,6 +669,7 @@ class LayoutController:
             cache_extent=ITEM_H * 8,
             spacing=SPACE_0,
             expand=True,
+            scroll=ft.ScrollMode.ALWAYS,
             padding=ft.Padding.only(bottom=20),
             show_default_drag_handles=False,
             on_reorder=getattr(ui, "_on_reorder_track", None),
@@ -755,6 +756,7 @@ class LayoutController:
             cache_extent=ITEM_H * 8,
             spacing=SPACE_0,
             expand=True,
+            scroll=ft.ScrollMode.ALWAYS,
             padding=ft.Padding.only(bottom=20),
         )
         ui._preview_count = ft.Text(

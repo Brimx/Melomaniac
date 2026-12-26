@@ -20,6 +20,7 @@ from core.config import LOCAL_LIBRARY_LABEL, PLATFORM_ORDER
 from core.i18n import t, tn
 from core.models import Track
 from engine.local_manifests import (
+    ManifestConflictError,
     append_tracks_to_manifest,
     list_local_manifests,
     save_local_manifest,
@@ -287,6 +288,7 @@ def show_add_to_playlist_dialog(
                         platform=LOCAL_LIBRARY_LABEL,
                         name=name,
                         tracks=track_list,
+                        create_only=True,
                     )
                     message = t("dialogs.add_to_playlist.local_created", name=name, count=len(track_list))
                 else:
@@ -302,6 +304,8 @@ def show_add_to_playlist_dialog(
                         )
                     else:
                         message = t("dialogs.add_to_playlist.already_in_playlist", playlist=updated.name)
+            except ManifestConflictError:
+                error = t("dialogs.add_to_playlist.local_already_exists", name=name)
             except Exception:
                 error = t("dialogs.add_to_playlist.local_write_error")
             if error:

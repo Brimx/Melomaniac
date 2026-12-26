@@ -373,6 +373,202 @@ class TestDialogsM3(unittest.IsolatedAsyncioTestCase):
             self.assertIn(t("library.favorite_import.session_error"), status_txt.value)
             self.assertIn(t("library.favorite_import.spotify_direct_label"), status_txt.value)
 
+    async def test_favorite_import_lists_only_connected_direct_sources_and_defaults_correctly(self) -> None:
+        from services.favorite_sources import APPLE_MUSIC, APPLE_CSV, SPOTIFY, SPOTIFY_EXPORT, YOUTUBE_MUSIC
+
+        page = _fake_page()
+        picker = SimpleNamespace(pick_files=AsyncMock(return_value=None))
+        opened = MagicMock()
+        captured_opts: list[tuple[list[tuple[str, str, str]], str]] = []
+        orig_select = fav_dlg.platform_select
+
+        def _spy_select(options, value, on_select, **kw):
+            captured_opts.append((list(options), value))
+            return orig_select(options, value, on_select, **kw)
+
+        with (
+            patch.object(fav_dlg, "connected_direct_sources", return_value=[APPLE_MUSIC]),
+            patch.object(fav_dlg, "show_dialog", opened),
+            patch.object(fav_dlg, "platform_select", side_effect=_spy_select),
+        ):
+            fav_dlg.show_favorite_import(page, picker, service=object())
+
+        self.assertTrue(captured_opts)
+        opts, selected = captured_opts[0]
+        keys = [k for k, _lbl, _ico in opts]
+        self.assertEqual(selected, APPLE_MUSIC)
+        self.assertEqual(keys, [APPLE_MUSIC, SPOTIFY_EXPORT, APPLE_CSV])
+        self.assertNotIn(SPOTIFY, keys)
+        self.assertNotIn(YOUTUBE_MUSIC, keys)
+
+    async def test_playlist_detail_exposes_covers_and_repair_tags_and_favorites_empty_cta(self) -> None:
+        from ui.views.playlist_detail_view import PlaylistDetailView
+        from ui.views.playlist_detail_selection import _render_visible_tracks
+
+        page = _fake_page()
+        summary = PlaylistSummary(platform="Apple Music", id="p.123", name="Mi Playlist", track_count=1)
+        tr = Track(id="t1", name="Song", artist="Art", album="Alb", duration="3:00", img_url="", platform="Apple Music", source_path="/tmp/a.flac")
+
+        async def _loader():
+            return None, [tr]
+
+        detail = PlaylistDetailView(page, summary, service=None, on_back=lambda: None, loader=_loader)
+        detail._tracks = [tr]
+        detail._has_file_by_id = {id(tr): True}
+        detail._update_header_play_count()
+        self.assertTrue(detail._repair_tags_btn.visible)
+        self.assertTrue(detail._covers_btn.visible)
+        # Las acciones secundarias se agrupan en el botón ⋮ (no saturan la cabecera en desktop ni móvil)
+        all_ctrls = list(_walk_controls(detail._detail_header))
+        self.assertIn(detail._more_actions_btn, all_ctrls)
+        self.assertNotIn(detail._repair_tags_btn, all_ctrls)
+        self.assertNotIn(detail._covers_btn, all_ctrls)
+        more_labels = [a.label for a in detail._detail_more_actions()]
+        self.assertIn(t("playlist_detail.btn.repair_tags"), more_labels)
+        self.assertIn(t("playlist_detail.btn.find_covers"), more_labels)
+
+        # Carpeta local en modo compacto también agrupa ambos en ⋮ sin saturar la fila superior
+        compact_page = _fake_page()
+        compact_page.width = 412
+        local_summary = PlaylistSummary(platform="Local", id="/tmp/music", name="Mi Carpeta", track_count=1)
+        local_detail = PlaylistDetailView(
+            compact_page, local_summary, service=None, on_back=lambda: None, loader=_loader
+        )
+        local_detail._tracks = [tr]
+        local_detail._has_file_by_id = {id(tr): True}
+        local_detail._update_header_play_count()
+        local_hdr_ctrls = list(_walk_controls(local_detail._detail_header))
+        self.assertIn(local_detail._more_actions_btn, local_hdr_ctrls)
+        self.assertNotIn(local_detail._repair_tags_btn, local_hdr_ctrls)
+        self.assertNotIn(local_detail._covers_btn, local_hdr_ctrls)
+        local_more = [a.label for a in local_detail._detail_more_actions()]
+        self.assertIn(t("playlist_detail.btn.repair_tags"), local_more)
+        self.assertIn(t("playlist_detail.btn.find_covers"), local_more)
+
+        # Favoritos vacíos muestran CTA de importar favoritos
+        hits: list[str] = []
+        fav_summary = PlaylistSummary(platform="Local", id="__favorites__", name="Favoritos", track_count=0)
+        fav_detail = PlaylistDetailView(
+            page,
+            fav_summary,
+            service=None,
+            on_back=lambda: None,
+            loader=AsyncMock(return_value=(None, [])),
+            is_imported_manifest=True,
+            empty_title=t("library.favorites_empty.title"),
+            empty_subtitle=t("library.favorites_empty.subtitle"),
+            empty_action_label=t("library.favorites_empty.action"),
+            on_empty_action=lambda: hits.append("import"),
+        )
+        fav_detail._tracks = []
+        _render_visible_tracks(fav_detail, update_ui=False)
+        texts = [getattr(c, "value", "") for c in _walk_controls(fav_detail._list_view)]
+        self.assertIn(t("library.favorites_empty.title"), texts)
+        self.assertIn(t("library.favorites_empty.action"), [a.label for a in fav_detail._detail_more_actions()])
+
+    async def test_gestion_load_perf_reuses_library_cache_and_lazy_song_row_editor(self) -> None:
+        from core.models import LoadState, PlaylistMeta
+        from core.state import AppState
+        from services import playlist_cache
+        from services.api_service import MusicApiService
+        from services.circuit_breaker import CircuitBreaker
+        from ui.components.song_row import SongRow
+        from ui.shell.ui_track_list import _INITIAL_LIST_ROW_BATCH, _sync_list_view
+
+        # 1) SongRow usa Text ligero por defecto y crea TextField solo al hacer clic
+        moves: list[tuple[str, int]] = []
+        tr = Track(id="t1", name="Song", artist="Art", album="Alb", duration="3:00", img_url="", platform="Spotify")
+        row = SongRow(tr, 1, on_toggle=lambda _tid: None, on_move=lambda tid, pos: moves.append((tid, pos)))
+        self.assertIsInstance(row._num_cell.content, ft.Text)
+        row._begin_index_edit()
+        self.assertIsInstance(row._num_cell.content, ft.TextField)
+        row._num_cell.content.value = "4"
+        row._num_cell.content.on_submit(SimpleNamespace(control=row._num_cell.content))
+        self.assertEqual(moves, [("t1", 4)])
+        self.assertIsInstance(row._num_cell.content, ft.Text)
+
+        # 2) fetch_playlist reutiliza la caché de Biblioteca de la cuenta activa sin volver a la red
+        cbs = {p: CircuitBreaker(p) for p in ("Spotify", "Apple Music", "YouTube Music")}
+        svc = MusicApiService(cbs)
+        fake_client = SimpleNamespace(
+            library_session=object(),
+            fetch_playlist=MagicMock(side_effect=AssertionError("no debe ir a red con caché de Biblioteca")),
+        )
+        svc._clients.data["Spotify"] = fake_client
+        svc._library_accounts["Spotify"] = (fake_client.library_session, "acct-sp-1")
+        cached_entry = playlist_cache.CachedPlaylist(
+            meta=PlaylistMeta(name="Cached Mix", source_total=1, read_complete=True),
+            tracks=[tr],
+            fetched_at=1e12,  # siempre fresca dentro del límite? usar time.time()
+        )
+        import time as _time
+        cached_entry.fetched_at = _time.time()
+
+        def _fake_load(platform, pid, *, account_ref=""):
+            if account_ref == "acct-sp-1" and pid == "pl123":
+                return cached_entry
+            return None
+
+        with patch.object(playlist_cache, "load", side_effect=_fake_load):
+            meta, tracks = await svc.fetch_playlist("Spotify", "pl123")
+        self.assertEqual(meta.name, "Cached Mix")
+        self.assertEqual([x.id for x in tracks], ["t1"])
+        fake_client.fetch_playlist.assert_not_called()
+
+        # 3) load_playlist no dispara notify() repetidos cuando el progreso mantiene nombre y estado
+        async def _fake_fetch(_plat, _pid, progress_cb=None):
+            if progress_cb:
+                progress_cb(100, 300, "Big List")
+                progress_cb(200, 300, "Big List")
+                progress_cb(300, 300, "Big List")
+            return PlaylistMeta(name="Big List"), [tr]
+
+        st = AppState(service=SimpleNamespace(fetch_playlist=_fake_fetch))
+        st.source = "Spotify"
+        events: list[LoadState] = []
+        st.subscribe(lambda: events.append(st.load_state))
+        await st.load_playlist("pl123")
+        # LOADING_META -> 1x LOADING_TRACKS (no 3x) -> READY
+        self.assertEqual(events, [LoadState.LOADING_META, LoadState.LOADING_TRACKS, LoadState.READY])
+
+        # 4) _sync_list_view no reinicia una carga por lotes en curso ante notifies intermedios
+        many = [
+            Track(id=f"id_{i}", name=f"S{i}", artist="A", album="B", duration="3:00", img_url="", platform="Spotify")
+            for i in range(_INITIAL_LIST_ROW_BATCH + 25)
+        ]
+        lv = ft.ListView()
+        fake_ui = SimpleNamespace(
+            _list_view=lv,
+            state=SimpleNamespace(
+                download_state=None,
+                download_done=[],
+                tracks=many,
+                toggle_track=lambda _tid: None,
+                move_track_to_position=lambda _tid, _p: None,
+            ),
+            _auto_play_download_ids=set(),
+            player_queue=SimpleNamespace(is_open=False),
+            player_bar=None,
+            page=_fake_page(),
+            _on_row_download=lambda _tid: None,
+            _on_row_play=lambda _tr: None,
+            _on_row_play_next=lambda _tr: None,
+            _on_row_enqueue=lambda _tr: None,
+            _on_row_add_to_playlist=lambda _tr: None,
+            _open_compact_track_menu=lambda _tr, _e=None: None,
+            _trigger_shimmer_reload=MagicMock(),
+        )
+        _sync_list_view(fake_ui, many, update_lv=False)
+        first_task = fake_ui._list_batch_task
+        self.assertIsNotNone(first_task)
+        self.assertEqual(len(lv.controls), _INITIAL_LIST_ROW_BATCH)
+        # Segundo notify mientras el batch sigue corriendo NO debe cancelar ni hacer shimmer
+        _sync_list_view(fake_ui, many, update_lv=False)
+        self.assertIs(fake_ui._list_batch_task, first_task)
+        fake_ui._trigger_shimmer_reload.assert_not_called()
+        await first_task
+        self.assertEqual(len(lv.controls), len(many))
+
 
 if __name__ == "__main__":
     unittest.main()

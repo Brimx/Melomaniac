@@ -18,6 +18,8 @@
 - **Privacidad en los informes de fallos.** Se ocultan las direcciones de servidores propios y addons, y los parámetros de cualquier enlace.
 - **Carpetas propias en Biblioteca.** Una carpeta con tu música permite reparar tags, buscar las portadas que faltan (solo en archivos sin portada y con confirmación) y exportar la lista a TXT, CSV, M3U y otros formatos sin pasar por Gestión. La lista se actualiza al terminar de reparar tags.
 - **Extensiones protegidas.** Lo que responde un addon tiene límite de tamaño, no puede llevar a la app a HTTP sin cifrar ni desde internet a tu red local, y se descarta el audio cifrado.
+- **Más de 70 fallos corregidos tras una auditoría.** Los favoritos vuelven a funcionar en la barra, la cola y **Reproduciendo**; crear una lista local con un nombre repetido ya no borra la anterior; un fallo de lectura o un archivo dañado ya no borra favoritos, ajustes ni preferencias de Flow; cerrar sesión la cierra de verdad y no vuelve sola; un corte de red ya no bloquea una playlist ni duplica canciones; cargar dos playlists seguidas no las mezcla.
+- **Biblioteca, importación y rendimiento.** Álbumes y las colas grandes se cargan por tandas, Flow muestra primero lo local, los grupos como «Earth, Wind & Fire» no se parten, «AC/DC» se importa completo, se pueden vaciar campos en FLAC, Opus y OGG, y las carpetas con punto en el nombre guardan donde corresponde. Si un archivo está dañado, la reproducción avisa y pasa a la siguiente canción.
 
 ## 5.10.2 — 2026-12-23
 

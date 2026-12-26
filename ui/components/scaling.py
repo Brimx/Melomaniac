@@ -275,6 +275,33 @@ def build_accessibility_theme() -> ft.Theme:
             on_primary=ON_ACCENT,
             on_surface=TEXT_PRIMARY,
         ),
+        scrollbar_theme=ft.ScrollbarTheme(
+            thumb_visibility=True,
+            track_visibility={
+                ft.ControlState.HOVERED: True,
+                ft.ControlState.DRAGGED: True,
+                ft.ControlState.DEFAULT: False,
+            },
+            thickness={
+                ft.ControlState.HOVERED: 10,
+                ft.ControlState.DRAGGED: 10,
+                ft.ControlState.DEFAULT: 7,
+            },
+            radius=RADIUS_SHARP,
+            interactive=True,
+            thumb_color={
+                ft.ControlState.DRAGGED: ACCENT,
+                ft.ControlState.HOVERED: TEXT_MUTED,
+                ft.ControlState.DEFAULT: ft.Colors.with_opacity(0.48, TEXT_MUTED),
+            },
+            track_color={
+                ft.ControlState.HOVERED: ft.Colors.with_opacity(0.18, BORDER_MUTED),
+                ft.ControlState.DRAGGED: ft.Colors.with_opacity(0.24, BORDER_MUTED),
+            },
+            track_border_color=ft.Colors.TRANSPARENT,
+            min_thumb_length=40,
+            cross_axis_margin=2,
+        ),
         navigation_bar_theme=ft.NavigationBarTheme(
             bgcolor=BG_PANEL,
             indicator_color=ACCENT_HALO,

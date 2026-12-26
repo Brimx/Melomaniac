@@ -175,7 +175,7 @@ def _verify_binary(ffmpeg_path: Path) -> bool:
     try:
         res = subprocess.run([str(ffmpeg_path), "-version"], **kwargs)
         return res.returncode == 0
-    except OSError:
+    except (OSError, subprocess.SubprocessError):
         return False
 
 

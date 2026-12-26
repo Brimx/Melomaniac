@@ -391,6 +391,15 @@ def open_update_dialog(
             cb_done = state.get("on_done")
             if callable(cb_done):
                 cb_done(res)
+            elif res.ok:
+                suffix = t("dialogs.update.delta_suffix") if res.used_delta else ""
+                if res.installer_started:
+                    msg = t("dialogs.update.installer_started", version=plan.latest_version)
+                else:
+                    msg = t("dialogs.update.ready_to_restart", version=plan.latest_version, suffix=suffix)
+                notify(page, msg, kind="success")
+            elif not res.cancelled:
+                notify(page, res.error or t("dialogs.update.apply_failed"), kind="error")
 
         spawn_task(_run())
 

@@ -39,7 +39,7 @@ _ASCII_BAND_GLYPHS = ("▒▓▓█▓▒", "▓█▓▒░", "▒▓█▓▒"
 _ASCII_ROW_LENGTHS = (32, 26, 34, 28, 31, 24, 30, 27)
 _ASCII_SUB_LENGTHS = (22, 17, 24, 19, 21, 16, 23, 18)
 _ASCII_ALBUM_LENGTHS = (24, 19, 26, 21, 25, 18, 22, 20)
-_ASCII_WAVE_STEP_S = 0.085
+_ASCII_WAVE_STEP_S = 0.115
 _REDUCED_MOTION_TRUTHY = frozenset({"1", "true", "yes", "on", "reduce"})
 _REDUCED_MOTION_FALSY = frozenset({"0", "false", "no", "off"})
 
@@ -245,11 +245,12 @@ class _BaseSkeletonRow(ft.Container):
         for cell in self._ascii_cells:
             cell.render(0, "", static=True)
 
-    def render_ascii_frame(self, phase: int, *, static: bool = False) -> None:
+    def render_ascii_frame(self, phase: int, *, static: bool = False, notify: bool = True) -> None:
         """Actualiza todas las celdas ASCII de la fila con una onda diagonal continua."""
         if static or self._wave_span <= 0:
             self._reset_reveal()
-            self._safe_update(self)
+            if notify:
+                self._safe_update(self)
             return
         band = _ASCII_BAND_GLYPHS[(phase // 2 + self._index) % len(_ASCII_BAND_GLYPHS)]
         bw = len(band)
@@ -261,7 +262,8 @@ class _BaseSkeletonRow(ft.Container):
             wave_pos -= cycle
         for cell in self._ascii_cells:
             cell.render(wave_pos, band, static=False)
-        self._safe_update(self)
+        if notify:
+            self._safe_update(self)
 
     async def start_pulse(self) -> None:
         """Compatibilidad unitaria: corre el barrido ASCII sobre esta sola fila."""
@@ -315,21 +317,46 @@ async def _run_shared_skeleton_wave(skeletons: list[_BaseSkeletonRow]) -> None:
         return
     phase = 0
     had_mounted = False
+    unmounted_streak = 0
     try:
         while True:
             mounted = [sk for sk in skeletons if _control_page(sk) is not None]
             if mounted:
                 had_mounted = True
+                unmounted_streak = 0
             elif had_mounted:
-                break
+                unmounted_streak += 1
+                if unmounted_streak >= 6:
+                    break
+                await asyncio.sleep(_ASCII_WAVE_STEP_S)
+                continue
             if mounted and not reduced_checked:
                 reduced_checked = True
                 if is_reduced_motion(_control_page(mounted[0]), reduced_motion=skeletons[0]._reduced_motion):
                     for sk in mounted:
                         sk.render_ascii_frame(0, static=True)
                     return
-            for sk in mounted:
-                sk.render_ascii_frame(phase)
+            if mounted:
+                parent = getattr(mounted[0], "parent", None)
+                shared_parent = (
+                    parent
+                    if parent is not None
+                    and _control_page(parent) is not None
+                    and all(getattr(sk, "parent", None) is parent for sk in mounted)
+                    and hasattr(parent, "update")
+                    else None
+                )
+                if shared_parent is not None:
+                    for sk in mounted:
+                        sk.render_ascii_frame(phase, notify=False)
+                    try:
+                        shared_parent.update()
+                    except Exception:
+                        for sk in mounted:
+                            sk._safe_update(sk)
+                else:
+                    for sk in mounted:
+                        sk.render_ascii_frame(phase, notify=True)
             phase += 1
             await asyncio.sleep(_ASCII_WAVE_STEP_S)
     except asyncio.CancelledError:

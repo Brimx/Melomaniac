@@ -498,12 +498,16 @@ class DivisionController:
             ],
         )
         def _set_add_crit(v: str):
+            if v != add_criterion["value"]:
+                left_sel.clear()
             add_criterion["value"] = v
             add_icon_ctrl.value = _icon_for(v)
             try: add_popup.update()
             except: pass
             _rebuild_left(left_search.value or "")
         def _set_remove_crit(v: str):
+            if v != remove_criterion["value"]:
+                right_sel.clear()
             remove_criterion["value"] = v
             remove_icon_ctrl.value = _icon_for(v)
             try: remove_popup.update()
