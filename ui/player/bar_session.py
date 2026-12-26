@@ -5,9 +5,11 @@ from __future__ import annotations
 import asyncio
 import os
 
+from dataclasses import replace
+
 import flet_audio as fta
 
-from core.playback import PlayableTrack, build_playable_track
+from core.playback import PlayableTrack, build_playable_track, deserialize_playback_item
 from services import settings_store
 
 _MAX_PERSISTED_QUEUE = 2000
@@ -134,14 +136,14 @@ def restore_last_playback(bar) -> bool:
             want_idx = None
         idx_map: dict[int, int] = {}
         for orig_i, entry in enumerate(raw_items or []):
-            pt = bar._deserialize_playback_item(entry)
+            pt = deserialize_playback_item(entry, probe_file=False)
             if pt is not None:
                 idx_map[orig_i] = len(playables)
                 playables.append(pt)
         if want_idx is not None and want_idx in idx_map:
             start_idx = idx_map[want_idx]
         elif not playables and isinstance(raw_current, dict):
-            pt = bar._deserialize_playback_item(raw_current)
+            pt = deserialize_playback_item(raw_current, probe_file=False)
             if pt is not None:
                 playables = [pt]
                 start_idx = 0
@@ -168,13 +170,13 @@ def restore_last_playback(bar) -> bool:
             p_str = str(p)
             if not p_str or not os.path.isfile(p_str):
                 continue
-            pt = build_playable_track(p_str)
+            pt = deserialize_playback_item({"kind": "local", "path": p_str}, probe_file=False)
             if pt is not None:
                 if os.path.abspath(pt.path) == abs_last:
                     start_idx = len(playables)
                 playables.append(pt)
         if not playables:
-            pt = build_playable_track(abs_last)
+            pt = deserialize_playback_item({"kind": "local", "path": abs_last}, probe_file=False)
             if pt is None:
                 return False
             playables = [pt]
@@ -222,4 +224,68 @@ def restore_last_playback(bar) -> bool:
         bar._schedule_stream_prefetch(delay_s=0.35, include_current=True)
     else:
         bar._schedule_stream_prefetch()
+    _schedule_local_tag_hydration(bar, playables, current=cur)
     return True
+
+
+def _schedule_local_tag_hydration(
+    bar,
+    items: list[PlayableTrack],
+    *,
+    current: PlayableTrack | None = None,
+) -> None:
+    """Lee etiquetas Mutagen en segundo plano tras restaurar una cola local."""
+    local_items = [it for it in items if not it.is_stream and it.path]
+    if not local_items:
+        return
+    if current is not None and current in local_items:
+        local_items = [current, *[it for it in local_items if it is not current]]
+
+    async def _hydrate() -> None:
+        chunk_size = 16
+        for start in range(0, len(local_items), chunk_size):
+            if bar._disposed:
+                return
+            chunk = local_items[start:start + chunk_size]
+
+            def _read_chunk(batch: list[PlayableTrack]) -> list[tuple[PlayableTrack, PlayableTrack | None]]:
+                out: list[tuple[PlayableTrack, PlayableTrack | None]] = []
+                for orig in batch:
+                    try:
+                        built = build_playable_track(orig.path, probe_file=True)
+                    except Exception:
+                        built = None
+                    out.append((orig, built))
+                return out
+
+            try:
+                results = await asyncio.to_thread(_read_chunk, chunk)
+            except asyncio.CancelledError:
+                return
+            if bar._disposed:
+                return
+            updated_cur = False
+            updated_any = False
+            for orig, fresh in results:
+                if fresh is None:
+                    continue
+                idx = bar.queue._find_track_index(orig)
+                if idx < 0 or bar.queue.tracks[idx] is not orig:
+                    continue
+                if getattr(orig.track, "is_explicit", False):
+                    fresh.track.is_explicit = True
+                if orig.queued_by_user:
+                    fresh = replace(fresh, queued_by_user=True)
+                was_cur = bar.queue.current is orig
+                bar.queue.tracks[idx] = fresh
+                updated_any = True
+                if was_cur:
+                    updated_cur = True
+                    if fresh.duration_ms > 0:
+                        bar._duration_ms = fresh.duration_ms
+            if updated_cur:
+                bar._sync_ui()
+            if updated_any:
+                bar._notify_listeners()
+
+    bar._spawn_ui_task(_hydrate())

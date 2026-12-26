@@ -705,15 +705,25 @@ def serialize_playback_item(item: PlayableTrack) -> dict | None:
         }
     if not item.path:
         return None
+    t = item.track
     return {
         "kind": "local",
         "path": os.path.abspath(item.path),
-        "is_explicit": bool(getattr(item.track, "is_explicit", False)),
+        "id": str(getattr(t, "id", "") or ""),
+        "name": str(getattr(t, "name", "") or ""),
+        "artist": str(getattr(t, "artist", "") or ""),
+        "album": str(getattr(t, "album", "") or ""),
+        "duration": str(getattr(t, "duration", "") or ""),
+        "img_url": str(getattr(t, "img_url", "") or ""),
+        "duration_ms": max(0, int(item.duration_ms or getattr(t, "duration_ms", 0) or 0)),
+        "container": str(getattr(item, "container", "") or ""),
+        "codec": str(getattr(item, "codec", "") or ""),
+        "is_explicit": bool(getattr(t, "is_explicit", False)),
     }
 
 
-def deserialize_playback_item(raw: dict) -> PlayableTrack | None:
-    """Restaura una pista guardada, con resolución diferida para el streaming."""
+def deserialize_playback_item(raw: dict, *, probe_file: bool = True) -> PlayableTrack | None:
+    """Restaura una pista guardada; con ``probe_file=False`` evita E/S Mutagen síncrona."""
     if not isinstance(raw, dict):
         return None
     kind = str(raw.get("kind") or "").lower()
@@ -742,6 +752,35 @@ def deserialize_playback_item(raw: dict) -> PlayableTrack | None:
     path_val = str(raw.get("path") or "")
     if not path_val or not os.path.isfile(path_val):
         return None
+    if not probe_file:
+        abs_path = os.path.abspath(path_val)
+        ext = os.path.splitext(abs_path)[1].lstrip(".").lower()
+        name = str(raw.get("name") or "").strip() or os.path.splitext(os.path.basename(abs_path))[0]
+        try:
+            dur_ms = max(0, int(raw.get("duration_ms") or 0))
+        except (TypeError, ValueError):
+            dur_ms = 0
+        tr = Track(
+            id=str(raw.get("id") or abs_path),
+            name=name,
+            artist=str(raw.get("artist") or ""),
+            album=str(raw.get("album") or ""),
+            duration=str(raw.get("duration") or ""),
+            img_url=str(raw.get("img_url") or ""),
+            platform="local",
+            duration_ms=dur_ms,
+            is_explicit=bool(raw.get("is_explicit", False)),
+            source_path=abs_path,
+        )
+        container = str(raw.get("container") or ext or "audio").lower()
+        codec = str(raw.get("codec") or container).lower()
+        return PlayableTrack(
+            track=tr,
+            path=abs_path,
+            container=container,
+            codec=codec,
+            duration_ms=dur_ms,
+        )
     playable = build_playable_track(path_val)
     if playable is not None and bool(raw.get("is_explicit", False)):
         playable.track.is_explicit = True
