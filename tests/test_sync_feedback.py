@@ -50,7 +50,7 @@ class Spanish(unittest.IsolatedAsyncioTestCase):
         previous = get_language()
         set_language("es")
         self.addCleanup(set_language, previous)
-        self.temp = tempfile.TemporaryDirectory()
+        self.temp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         settings_store._CACHE = None

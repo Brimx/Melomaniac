@@ -901,9 +901,7 @@ class TestBug46_55_56_57AppLifecycleAndShell(_IsolatedConfigTestCase):
         def _fake_status():
             call_tids.append(threading.get_ident())
             ui_loop.call_soon_threadsafe(done.set)
-            return desktop_integration.ShortcutStatus(
-                supported=True, installed=False, is_current=False
-            )
+            return SimpleNamespace(supported=True, installed=False, is_current=False)
 
         fake_env = SimpleNamespace(
             os_name="windows",
