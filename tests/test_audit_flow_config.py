@@ -366,5 +366,189 @@ class TestBatch2TemporaryFailuresAndExtensions(unittest.TestCase):
             self.assertEqual(list_installed_extensions(base_dir=ext_root), [])
 
 
+class TestBatch3SearchAndMobileManage(unittest.TestCase):
+    def test_artist_section_shows_loading_and_discards_stale_response(self) -> None:
+        from ui.views import search_detail
+
+        async def _scenario() -> tuple[list[str], list[dict], int]:
+            gate = asyncio.Event()
+            loading_msgs: list[str] = []
+            shown: list[dict] = []
+
+            async def _slow_search(_platform, _query, *, kind="albums", limit=40):
+                await gate.wait()
+                return [{"id": "a1", "name": "Late Album", "artist": "Daft Punk"}]
+
+            view = SimpleNamespace(
+                _detail_title_str="Daft Punk",
+                _detail_platform="Spotify",
+                _platform="Spotify",
+                _detail_albums=[],
+                _detail_tracks=[],
+                _detail_current={"mode": "artist", "title": "Daft Punk"},
+                _detail_stack=[],
+                _detail_req_seq=1,
+                _detail_loading=False,
+                _page_ref=SimpleNamespace(),
+                app_state=SimpleNamespace(service=SimpleNamespace(search_catalog=_slow_search)),
+                _resolve_catalog_platform=lambda p: p,
+                _set_status=lambda _m: None,
+                _show_detail_loading=lambda m: loading_msgs.append(m),
+                _restore_failed_detail=lambda: None,
+                _sort_releases_newest_first=lambda xs: xs,
+                _show_artist_section_view=lambda artist, plat, **kw: shown.append({"artist": artist, **kw}),
+            )
+
+            task = asyncio.create_task(search_detail._open_artist_section(view, "albums"))
+            await asyncio.sleep(0)
+            # Debe mostrar indicador de carga de inmediato
+            self.assertTrue(loading_msgs)
+            # Usuario navega a otro detalle antes de que llegue la respuesta tardía
+            view._detail_req_seq += 1
+            gate.set()
+            await task
+            return loading_msgs, shown, len(view._detail_stack)
+
+        loading_msgs, shown, stack_len = asyncio.run(_scenario())
+        self.assertTrue(loading_msgs)
+        self.assertEqual(shown, [], "La respuesta tardía no debe pisar la vista actual")
+        self.assertEqual(stack_len, 0, "No debe ensuciar el historial si se canceló")
+
+    def test_mobile_source_dest_sheet_syncs_playlists_and_explains_empty(self) -> None:
+        from ui.mobile.manage_mobile import MobileManageView
+
+        async def _scenario() -> tuple[list[str], list[str]]:
+            sync_calls: list[str] = []
+            playlists_by_plat: dict[str, list] = {}
+
+            class _FakeLib:
+                def get_playlists(self, plat: str):
+                    return list(playlists_by_plat.get(plat, []))
+
+            class _FakeState:
+                source = "Spotify"
+                destination = "YouTube Music"
+                tracks = []
+                selected = set()
+                playlist_name = ""
+                transfer_state = None
+
+                def set_source(self, val: str) -> None:
+                    self.source = val
+
+                def set_destination(self, val: str) -> None:
+                    self.destination = val
+
+            tasks: list[asyncio.Task] = []
+
+            class _FakePage:
+                def __init__(self) -> None:
+                    self.overlay = []
+                    self.width = 400
+                    self.opened = None
+
+                def open(self, ctrl) -> None:
+                    self.opened = ctrl
+
+                def close(self, _ctrl) -> None:
+                    self.opened = None
+
+                def show_dialog(self, dlg) -> None:
+                    self.opened = dlg
+
+                def pop_dialog(self) -> None:
+                    self.opened = None
+
+                def update(self) -> None:
+                    pass
+
+                def run_task(self, fn, *args) -> None:
+                    tasks.append(asyncio.create_task(fn(*args)))
+
+            page = _FakePage()
+            ui = SimpleNamespace(
+                page=page,
+                state=_FakeState(),
+                library_state=_FakeLib(),
+                _content=SimpleNamespace(),
+                _id_field=SimpleNamespace(value=""),
+                _dst_dd=SimpleNamespace(value="YouTube Music"),
+                _set_source_display=lambda _v: None,
+                _refresh_playlist_picker=lambda _p: None,
+            )
+            view = MobileManageView(ui)
+
+            async def _fake_ensure_sync(_lib, plat: str):
+                sync_calls.append(plat)
+
+            with (
+                mock.patch("ui.dialogs.transfer_helpers.ensure_lib_synced", side_effect=_fake_ensure_sync),
+                mock.patch("ui.mobile.manage_mobile.safe_update", lambda _c: None),
+            ):
+                view.open_source_dest_sheet()
+                sheet = page.opened
+                # Buscar PopupMenuButton de fuente y simular selección de YouTube Music
+                texts: list[str] = []
+
+                def _walk(ctrl) -> None:
+                    if ctrl is None:
+                        return
+                    val = getattr(ctrl, "value", None)
+                    if isinstance(val, str) and val:
+                        texts.append(val)
+                    items = getattr(ctrl, "items", None)
+                    if isinstance(items, list) and items:
+                        # Elegir YouTube Music si aparece
+                        for it in items:
+                            if getattr(it, "on_click", None) and "YouTube" in str(getattr(it, "content", "")):
+                                it.on_click(None)
+                                break
+                    for child in (getattr(ctrl, "controls", None) or []):
+                        _walk(child)
+                    _walk(getattr(ctrl, "content", None))
+
+                # Primero recolectar textos del estado vacío inicial
+                def _collect_texts(ctrl, out: list[str]) -> None:
+                    if ctrl is None:
+                        return
+                    val = getattr(ctrl, "value", None)
+                    if isinstance(val, str) and val:
+                        out.append(val)
+                    for child in (getattr(ctrl, "controls", None) or []):
+                        _collect_texts(child, out)
+                    _collect_texts(getattr(ctrl, "content", None), out)
+
+                initial_texts: list[str] = []
+                _collect_texts(sheet, initial_texts)
+
+                # Disparar click en el item de plataforma del primer PopupMenuButton (Fuente)
+                def _find_first_popup(ctrl):
+                    if ctrl is None:
+                        return None
+                    if hasattr(ctrl, "items") and isinstance(ctrl.items, list):
+                        return ctrl
+                    for child in (getattr(ctrl, "controls", None) or []):
+                        found = _find_first_popup(child)
+                        if found is not None:
+                            return found
+                    return _find_first_popup(getattr(ctrl, "content", None))
+
+                popup = _find_first_popup(sheet)
+                self.assertIsNotNone(popup)
+                # Seleccionar la segunda plataforma (YouTube Music)
+                popup.items[1].on_click(None)
+                if tasks:
+                    await asyncio.gather(*tasks)
+                after_texts: list[str] = []
+                _collect_texts(sheet, after_texts)
+                return sync_calls, after_texts
+
+        sync_calls, after_texts = asyncio.run(_scenario())
+        self.assertTrue(sync_calls, "Al elegir plataforma en Fuente debe sincronizar playlists")
+        from core.i18n import t
+        expected_empty = t("manage.sidebar.no_synced_playlists_platform")
+        self.assertIn(expected_empty, after_texts)
+
+
 if __name__ == "__main__":
     unittest.main()

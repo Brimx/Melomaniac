@@ -406,45 +406,61 @@ async def _open_artist_section(view, kind: str) -> None:
     if not artist_name:
         return
     base_albums = list(view._detail_albums)
-    if view._detail_current is not None:
-        view._detail_stack.append(dict(view._detail_current))
+    top_count = len(view._detail_tracks)
+    prev_snap = dict(view._detail_current) if view._detail_current is not None else None
+    view._detail_req_seq += 1
+    req_seq = view._detail_req_seq
+    status_msg = t("search.status.loading_artist", name=artist_name)
+    view._set_status(status_msg)
+    view._show_detail_loading(status_msg)
 
     service = getattr(view.app_state, "service", None)
     search_fn = getattr(service, "search_catalog", None) if service is not None else None
     norm_artist = artist_name.lower()
 
-    if kind == "songs":
-        top_count = len(view._detail_tracks)
-        merged = await view._collect_artist_songs()
-        view._show_artist_section_view(
-            artist_name, platform, kind="songs", tracks=merged, albums=[], top_count=top_count,
-        )
-        return
+    try:
+        if kind == "songs":
+            merged = await view._collect_artist_songs()
+            if req_seq != view._detail_req_seq:
+                return
+            if prev_snap is not None:
+                view._detail_stack.append(prev_snap)
+            view._show_artist_section_view(
+                artist_name, platform, kind="songs", tracks=merged, albums=[], top_count=top_count,
+            )
+            return
 
-    merged_albums: list[dict] = list(base_albums)
-    seen_alb = {
-        (str(a.get("id") or ""), str(a.get("name") or "").lower())
-        for a in merged_albums
-        if isinstance(a, dict)
-    }
-    if callable(search_fn):
-        try:
-            raw = await search_fn(platform, artist_name, kind="albums", limit=40)
-            for alb in raw or ():
-                if not isinstance(alb, dict):
-                    continue
-                sub = str(alb.get("artist") or alb.get("subtitle") or "").lower()
-                if norm_artist and sub and norm_artist not in sub and "single" not in sub and "ep" not in sub:
-                    continue
-                key = (str(alb.get("id") or ""), str(alb.get("name") or "").lower())
-                if key in seen_alb:
-                    continue
-                seen_alb.add(key)
-                merged_albums.append(alb)
-        except Exception:
-            pass
-    merged_albums = view._sort_releases_newest_first(merged_albums)
-    view._show_artist_section_view(artist_name, platform, kind="albums", tracks=[], albums=merged_albums)
+        merged_albums: list[dict] = list(base_albums)
+        seen_alb = {
+            (str(a.get("id") or ""), str(a.get("name") or "").lower())
+            for a in merged_albums
+            if isinstance(a, dict)
+        }
+        if callable(search_fn):
+            try:
+                raw = await search_fn(platform, artist_name, kind="albums", limit=40)
+                for alb in raw or ():
+                    if not isinstance(alb, dict):
+                        continue
+                    sub = str(alb.get("artist") or alb.get("subtitle") or "").lower()
+                    if norm_artist and sub and norm_artist not in sub and "single" not in sub and "ep" not in sub:
+                        continue
+                    key = (str(alb.get("id") or ""), str(alb.get("name") or "").lower())
+                    if key in seen_alb:
+                        continue
+                    seen_alb.add(key)
+                    merged_albums.append(alb)
+            except Exception:
+                pass
+        if req_seq != view._detail_req_seq:
+            return
+        if prev_snap is not None:
+            view._detail_stack.append(prev_snap)
+        merged_albums = view._sort_releases_newest_first(merged_albums)
+        view._show_artist_section_view(artist_name, platform, kind="albums", tracks=[], albums=merged_albums)
+    except Exception:
+        if req_seq == view._detail_req_seq:
+            view._restore_failed_detail()
 
 
 def _show_artist_section_view(

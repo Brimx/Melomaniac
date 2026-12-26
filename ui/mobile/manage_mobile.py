@@ -400,7 +400,9 @@ class MobileManageView(ft.Column):
 
         url_field.on_submit = _trigger_url_load
 
-        def _rebuild_quick_load(src_val: str) -> None:
+        sync_seq = [0]
+
+        def _rebuild_quick_load(src_val: str, *, syncing: bool = False) -> None:
             quick_load_box.controls.clear()
             if src_val == "Archivo Local":
                 btn = _primary_btn(
@@ -459,6 +461,32 @@ class MobileManageView(ft.Column):
                     )
                     quick_load_box.controls.append(_field_label(t("manage.sidebar.library_playlist_label")))
                     quick_load_box.controls.append(ft.Row([pl_dd]))
+                elif syncing:
+                    quick_load_box.controls.append(
+                        ft.Row(
+                            controls=[
+                                ft.ProgressRing(width=14, height=14, stroke_width=2, color=ACCENT),
+                                app_text(
+                                    t("manage.sidebar.syncing_playlists", platform=src_val),
+                                    size=FS_META,
+                                    color=TEXT_MUTED,
+                                    font_family=FONT_TEXT,
+                                    expand=True,
+                                ),
+                            ],
+                            spacing=SPACE_2,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        )
+                    )
+                else:
+                    quick_load_box.controls.append(
+                        app_text(
+                            t("manage.sidebar.no_synced_playlists_platform"),
+                            size=FS_META,
+                            color=TEXT_MUTED,
+                            font_family=FONT_TEXT,
+                        )
+                    )
                 load_btn = _primary_btn(
                     t("manage.sidebar.load_btn"),
                     PIcons.DOWNLOAD_SIMPLE,
@@ -470,6 +498,38 @@ class MobileManageView(ft.Column):
                 quick_load_box.controls.append(ft.Row([url_field]))
                 quick_load_box.controls.append(ft.Row([load_btn]))
             safe_update(quick_load_box)
+
+        def _trigger_platform_sync(val: str) -> None:
+            if val not in AppState.PLATFORMS:
+                return
+            lib = getattr(ui, "library_state", None)
+            if lib is None:
+                return
+            try:
+                if lib.get_playlists(val):
+                    return
+            except Exception:
+                return
+            sync_seq[0] += 1
+            req_seq = sync_seq[0]
+            _rebuild_quick_load(val, syncing=True)
+
+            async def _do_sync() -> None:
+                from ui.dialogs.transfer_helpers import ensure_lib_synced
+
+                try:
+                    await ensure_lib_synced(lib, val)
+                except Exception:
+                    pass
+                if hasattr(ui, "_refresh_playlist_picker"):
+                    try:
+                        ui._refresh_playlist_picker(val)
+                    except Exception:
+                        pass
+                if sync_seq[0] == req_seq and cur_src[0] == val:
+                    _rebuild_quick_load(val, syncing=False)
+
+            _spawn(_do_sync)
 
         def _build_route_picker(
             options: list[tuple[str, str, str]],
@@ -556,6 +616,11 @@ class MobileManageView(ft.Column):
             ]
             safe_update(src_holder)
             _rebuild_quick_load(val)
+            if val in AppState.PLATFORMS:
+                refresh_auth = getattr(ui, "_refresh_auth_live", None)
+                if callable(refresh_auth) and asyncio.iscoroutinefunction(refresh_auth):
+                    _spawn(lambda p=val: refresh_auth(p))
+                _trigger_platform_sync(val)
             self.sync_from_state()
 
         def _on_dst_change(val: str) -> None:
