@@ -251,7 +251,7 @@ def _on_more_options_click(scene, _e=None) -> None:
         )
 
     opts: list[ft.Control] = [
-        _opt(PIcons.HEART, "Añadir o quitar de Favoritos", scene._on_fav_click),
+        _opt(PIcons.HEART, t("player.scene.menu.toggle_favorite"), scene._on_fav_click),
         _opt(PIcons.EQUALIZER, t("player.audio.panel_label"), scene.player_bar.open_audio_effects_dialog),
         _opt(PIcons.BROADCAST, t("player.radio.start"), lambda: scene.player_bar.start_radio(tr)),
         _opt(PIcons.SPARKLE, t("player.radio.similar"), lambda: scene._show_similar_tracks(cur)),
@@ -311,7 +311,7 @@ def _on_more_options_click(scene, _e=None) -> None:
             lambda url=tr.source_url: open_external(scene._page_ref, url),
         ))
     if is_local:
-        opts.append(_opt(PIcons.PENCIL_SIMPLE, "Editar metadatos", scene._on_edit_meta_click))
+        opts.append(_opt(PIcons.PENCIL_SIMPLE, t("player.scene.tooltip.edit_metadata"), scene._on_edit_meta_click))
     def _cleanup_sheet() -> None:
         sh = sheet_ref["sheet"]
         if sh is None:

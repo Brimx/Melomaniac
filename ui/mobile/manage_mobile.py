@@ -200,7 +200,7 @@ class MobileManageView(ft.Column):
         self._sheet: ft.BottomSheet | None = None
 
         self._summary_title = app_text(
-            "Fuente y destino",
+            t("manage.mobile.source_dest_title"),
             size=FS_SM,
             color=TEXT_PRIMARY,
             font_family=FONT_HEADLINE_BOLD,
@@ -671,7 +671,7 @@ class MobileManageView(ft.Column):
                     ft.Row(
                         controls=[
                             app_text(
-                                "Fuente y destino",
+                                t("manage.mobile.source_dest_title"),
                                 size=FS_SM,
                                 color=TEXT_PRIMARY,
                                 font_family=FONT_HEADLINE_BOLD,
@@ -876,7 +876,7 @@ class MobileManageView(ft.Column):
         self._summary_title.value = pl_name or f"{src} → {dst}"
         self._summary_count.value = str(count) if count > 0 else ""
         self._summary_sub.value = f"{src} → {dst}" if pl_name else (
-            "Toca para cargar una playlist o elegir destino"
+            t("manage.mobile.tap_to_load_hint")
         )
 
         actions = compute_contextual_actions_state(s)

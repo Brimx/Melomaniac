@@ -896,8 +896,8 @@ def build_accesibilidad_section(view: Any) -> list[ft.Control]:
     if on_android:
         movimiento_rows.append(
             cfg_row(
-                "Respuesta háptica",
-                "Vibración sutil al pulsar controles, abrir menús o mantener pulsado.",
+                t("config.accessibility.motion.haptic_label"),
+                t("config.accessibility.motion.haptic_desc"),
                 app_switch(
                     value=settings_store.get_haptic_feedback(),
                     on_change=lambda e: view._persist_bool(settings_store.set_haptic_feedback, e.control.value),

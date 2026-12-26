@@ -407,7 +407,7 @@ class ConfigWizard:
 
                 code = export_session_code()
             except Exception as exc:
-                notify(self.page, f"No se pudo exportar el código: {exc}", kind="error")
+                notify(self.page, t("setup.wizard.session_code.export_failed", error=exc), kind="error")
                 return
             self._session_code_field.value = code
             copied = False
@@ -436,12 +436,12 @@ class ConfigWizard:
 
                 imported = import_session_code(raw_code)
             except Exception as exc:
-                notify(self.page, f"Código inválido: {exc}", kind="error")
+                notify(self.page, t("setup.wizard.session_code.invalid_code", error=exc), kind="error")
                 return
             ok_names = [k for k, v in (imported or {}).items() if v]
             if ok_names:
                 self._session_code_field.value = ""
-                notify(self.page, f"Sesiones importadas: {', '.join(ok_names)}")
+                notify(self.page, t("setup.wizard.session_code.imported", platforms=", ".join(ok_names)))
                 self._close_wizard()
                 if self.on_saved is not None:
                     try:
@@ -459,7 +459,7 @@ class ConfigWizard:
         if _compact_bar:
             _export_btn: ft.Control = app_icon_button(
                 PIcons.EXPORT, size=16, icon_color=TEXT_MUTED, hover_color_icon=TEXT_PRIMARY,
-                tooltip="Exportar", on_click=_on_export, width=36, height=36,
+                tooltip=t("setup.wizard.session_code.export"), on_click=_on_export, width=36, height=36,
                 bgcolor=BG_INSET, hover_bgcolor=BG_HOVER,
                 border=ft.Border.all(0.8, BORDER_MUTED),
                 hover_border=ft.Border.all(0.8, BORDER_CONTROL),
@@ -467,15 +467,15 @@ class ConfigWizard:
             )
             _import_btn: ft.Control = app_icon_button(
                 PIcons.DOWNLOAD_SIMPLE, size=16, icon_color=TEXT_MUTED, hover_color_icon=TEXT_PRIMARY,
-                tooltip="Importar", on_click=_on_import, width=36, height=36,
+                tooltip=t("setup.wizard.session_code.import"), on_click=_on_import, width=36, height=36,
                 bgcolor=BG_INSET, hover_bgcolor=BG_HOVER,
                 border=ft.Border.all(0.8, BORDER_MUTED),
                 hover_border=ft.Border.all(0.8, BORDER_CONTROL),
                 border_radius=RADIUS_SHARP,
             )
         else:
-            _export_btn = _ghost_btn("Exportar", PIcons.EXPORT, _on_export, height=36)
-            _import_btn = _ghost_btn("Importar", PIcons.DOWNLOAD_SIMPLE, _on_import, height=36)
+            _export_btn = _ghost_btn(t("setup.wizard.session_code.export"), PIcons.EXPORT, _on_export, height=36)
+            _import_btn = _ghost_btn(t("setup.wizard.session_code.import"), PIcons.DOWNLOAD_SIMPLE, _on_import, height=36)
         self._session_code_field.expand = True
 
         controls_list: list[ft.Control] = []
@@ -587,13 +587,13 @@ class ConfigWizard:
             status_col = SUCCESS if is_ok else WARNING
             err_hint = str(getattr(res, "error", "") or "").strip() if res is not None else ""
             if is_ok:
-                status_lbl = "Conectada"
+                status_lbl = t("setup.wizard.mobile.connected")
             elif res is None and _has_stored_file(platform):
-                status_lbl = "Guardada (sin verificar)"
+                status_lbl = t("setup.wizard.mobile.saved_unverified")
             elif err_hint and "[NO_CREDENTIALS]" not in err_hint:
                 status_lbl = err_hint[:70]
             else:
-                status_lbl = "Sin sesión"
+                status_lbl = t("setup.wizard.mobile.no_session")
             plat_rows.append(
                 ft.Container(
                     bgcolor=BG_SURFACE,
@@ -618,7 +618,7 @@ class ConfigWizard:
                                 expand=True,
                             ),
                             _primary_btn(
-                                "Conectar",
+                                t("setup.wizard.mobile.connect"),
                                 PIcons.GLOBE,
                                 lambda _e, p=platform: self._open_mobile_webview(p),
                                 height=36,
@@ -643,7 +643,7 @@ class ConfigWizard:
 
                 code = export_session_code()
             except Exception as exc:
-                notify(self.page, f"No se pudo exportar el código: {exc}", kind="error")
+                notify(self.page, t("setup.wizard.session_code.export_failed", error=exc), kind="error")
                 return
             self._session_code_field.value = code
             copied = False
@@ -672,12 +672,12 @@ class ConfigWizard:
 
                 imported = import_session_code(raw_code)
             except Exception as exc:
-                notify(self.page, f"Código inválido: {exc}", kind="error")
+                notify(self.page, t("setup.wizard.session_code.invalid_code", error=exc), kind="error")
                 return
             ok_names = [k for k, v in (imported or {}).items() if v]
             if ok_names:
                 self._session_code_field.value = ""
-                notify(self.page, f"Sesiones importadas: {', '.join(ok_names)}")
+                notify(self.page, t("setup.wizard.session_code.imported", platforms=", ".join(ok_names)))
                 self._close_wizard()
                 if self.on_saved is not None:
                     try:
@@ -711,11 +711,11 @@ class ConfigWizard:
                         controls=[
                             ft.Container(
                                 expand=True,
-                                content=_ghost_btn("Exportar", PIcons.EXPORT, _on_export_m, height=36),
+                                content=_ghost_btn(t("setup.wizard.session_code.export"), PIcons.EXPORT, _on_export_m, height=36),
                             ),
                             ft.Container(
                                 expand=True,
-                                content=_ghost_btn("Importar", PIcons.DOWNLOAD_SIMPLE, _on_import_m, height=36),
+                                content=_ghost_btn(t("setup.wizard.session_code.import"), PIcons.DOWNLOAD_SIMPLE, _on_import_m, height=36),
                             ),
                         ],
                         spacing=SPACE_2,

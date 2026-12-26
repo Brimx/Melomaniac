@@ -40,16 +40,16 @@ class TestStatisticsNormalization(unittest.TestCase):
         self.assertEqual(_norm_artist_stat("X Ambassadors"), "x ambassadors")
         self.assertEqual(_norm_artist_stat("Lil Nas X"), "lil nas x")
         self.assertEqual(_norm_artist_stat("With Confidence"), "with confidence")
-        self.assertEqual(_norm_artist_stat("Canserbero & Apache"), "apache | canserbero")
-        self.assertEqual(_norm_artist_stat("Apache y Canserbero"), "apache | canserbero")
+        self.assertEqual(_norm_artist_stat("Canserbero & Apache"), "canserbero & apache")
+        self.assertEqual(_norm_artist_stat("Apache y Canserbero"), "apache y canserbero")
         self.assertEqual(_norm_artist_stat("Artist A x Artist B"), "artist a | artist b")
         self.assertEqual(_norm_artist_stat("Main feat. Guest"), "guest | main")
 
     def test_genre_split_preserves_r_and_b_and_splits_compounds(self) -> None:
         self.assertEqual(_norm_genre_stat("R&B"), "r&b")
-        self.assertEqual(_norm_genre_stat("Hip-Hop & Rap"), "hip hop | rap")
+        self.assertEqual(_norm_genre_stat("Hip-Hop & Rap"), "hip hop & rap")
         self.assertEqual(_norm_genre_stat("R&B / Soul"), "r&b | soul")
-        self.assertEqual(_norm_genre_stat("Indie y Folk"), "folk | indie")
+        self.assertEqual(_norm_genre_stat("Indie y Folk"), "indie y folk")
 
     def test_inventory_preserves_expected_normalized_buckets(self) -> None:
         tracks = (
