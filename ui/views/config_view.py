@@ -155,6 +155,10 @@ class ConfigView(ft.Container):
         self._selected_theme_id: str = settings_store.get_theme()
         self._theme_apply_note: ft.Text | None = None
         self._language_seg: Any = None
+        self._radius_preset_seg: Any = None
+        self._surface_style_seg: Any = None
+        self._glass_effect_sw: Any = None
+        self._glass_grain_seg: Any = None
         self._texture_intensity_seg: Any = None
         self._search_cache_text: ft.Text | None = None
         self._releases_cache_text: ft.Text | None = None
@@ -748,6 +752,10 @@ class ConfigView(ft.Container):
     _on_language_change = config_preferences._on_language_change
     _on_theme_change = config_preferences._on_theme_change
     _on_apply_theme = config_preferences._on_apply_theme
+    _on_radius_preset_change = config_preferences._on_radius_preset_change
+    _on_surface_style_change = config_preferences._on_surface_style_change
+    _on_glass_effect_change = config_preferences._on_glass_effect_change
+    _on_glass_grain_change = config_preferences._on_glass_grain_change
     _on_enhanced_focus_change = config_preferences._on_enhanced_focus_change
     _on_ui_scale_change = config_preferences._on_ui_scale_change
     _on_font_scale_change = config_preferences._on_font_scale_change

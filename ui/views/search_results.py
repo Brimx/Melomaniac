@@ -43,10 +43,12 @@ _PLATFORM_ICONS = {
 
 
 def _search_thumb(img_url: str, *, box: int = 44, icon_size: int = 18) -> ft.Container:
+    from ui.theme import tokens as _tok
+
     return ft.Container(
         width=box,
         height=box,
-        border_radius=RADIUS_SM,
+        border_radius=_tok.RADIUS_ART,
         bgcolor=SKELETON_DARK,
         clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
         content=_thumb_content_for(img_url, box=box, icon_size=icon_size),

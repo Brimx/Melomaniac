@@ -63,6 +63,10 @@ _KEY_ENHANCED_FOCUS = "enhanced_focus"
 _KEY_UI_SCALE = "ui_scale"
 _KEY_FONT_SCALE = "font_scale"
 _KEY_THEME = "theme"
+_KEY_UI_RADIUS_PRESET = "ui_radius_preset"
+_KEY_UI_SURFACE_STYLE = "ui_surface_style"
+_KEY_UI_GLASS_EFFECT = "ui_glass_effect"
+_KEY_UI_GLASS_GRAIN = "ui_glass_grain"
 _KEY_LANGUAGE = "language"
 _KEY_BG_TEXTURE = "bg_texture"
 _KEY_BG_TEXTURE_INTENSITY = "bg_texture_intensity"
@@ -93,6 +97,9 @@ _VALID_QUEUE_TABS = ("cola", "letra")
 _VALID_LYRICS_PROVIDERS = ("lrclib", "lrclib_only", "local", "off")
 _VALID_LYRICS_MP4_MODES = ("lrc", "plain")
 VALID_THEMES = ("system", "sala", "bermellon", "matcha", "valvula", "glicina", "hielo", "washi")
+VALID_UI_RADIUS_PRESETS = ("neo_ukiyo", "soft", "round")
+VALID_UI_SURFACE_STYLES = ("docked", "floating")
+VALID_UI_GLASS_GRAINS = ("none", "subtle", "acrylic")
 _VALID_BG_TEXTURES = ("sei", "none")
 _VALID_BG_TEXTURE_INTENSITIES = ("subtle", "normal", "vivid")
 BG_TEXTURE_OPACITIES: dict[str, float] = {
@@ -1083,6 +1090,58 @@ def get_theme() -> str:
 def set_theme(theme_id: str) -> None:
     """Persiste el tema visual elegido."""
     _set_choice(_KEY_THEME, theme_id, "system", VALID_THEMES)
+
+
+def get_ui_radius_preset() -> str:
+    """Preset de redondeado de bordes ('neo_ukiyo', 'soft' o 'round')."""
+    return _get_choice(_KEY_UI_RADIUS_PRESET, "neo_ukiyo", VALID_UI_RADIUS_PRESETS)
+
+
+def set_ui_radius_preset(preset: str) -> None:
+    """Persiste el preset de redondeado de bordes."""
+    _set_choice(_KEY_UI_RADIUS_PRESET, preset, "neo_ukiyo", VALID_UI_RADIUS_PRESETS)
+
+
+def get_ui_surface_style() -> str:
+    """Disposición de barra y paneles ('docked' o 'floating')."""
+    raw = str(load_settings().get(_KEY_UI_SURFACE_STYLE) or "").strip().lower()
+    if raw == "glass":
+        return "floating"
+    return raw if raw in VALID_UI_SURFACE_STYLES else "docked"
+
+
+def set_ui_surface_style(style: str) -> None:
+    """Persiste la disposición de barra y paneles ('docked' o 'floating')."""
+    norm = str(style or "").strip().lower()
+    if norm == "glass":
+        norm = "floating"
+    _set_choice(_KEY_UI_SURFACE_STYLE, norm, "docked", VALID_UI_SURFACE_STYLES)
+
+
+def get_ui_glass_effect() -> bool:
+    """Activa el acabado de cristal translúcido sobre barras, menús y avisos."""
+    data = load_settings()
+    if _KEY_UI_GLASS_EFFECT in data:
+        return _coerce_bool(data.get(_KEY_UI_GLASS_EFFECT), False)
+    return str(data.get(_KEY_UI_SURFACE_STYLE) or "").strip().lower() == "glass"
+
+
+def set_ui_glass_effect(enabled: bool) -> None:
+    """Persiste el acabado de cristal translúcido."""
+    with _LOCK:
+        data = load_settings()
+        data[_KEY_UI_GLASS_EFFECT] = bool(enabled)
+        save_settings(data)
+
+
+def get_ui_glass_grain() -> str:
+    """Textura de grano del cristal ('none', 'subtle' o 'acrylic')."""
+    return _get_choice(_KEY_UI_GLASS_GRAIN, "none", VALID_UI_GLASS_GRAINS)
+
+
+def set_ui_glass_grain(grain: str) -> None:
+    """Persiste la textura de grano del cristal."""
+    _set_choice(_KEY_UI_GLASS_GRAIN, grain, "none", VALID_UI_GLASS_GRAINS)
 
 
 def get_language() -> str:

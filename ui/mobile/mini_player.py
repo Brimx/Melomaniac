@@ -59,12 +59,14 @@ class MobileMiniPlayer(ft.Container):
         from ui.player.bar_layout import VinylDisc
 
         self._disc = VinylDisc(size=36, compact=True, left=14, top=3)
+        from ui.theme import tokens as _tok
+
         self._thumb = ft.Container(
             width=MOBILE_MINI_THUMB_SZ,
             height=MOBILE_MINI_THUMB_SZ,
             left=0,
             top=0,
-            border_radius=RADIUS_SHARP,
+            border_radius=_tok.RADIUS_ART,
             bgcolor=SKELETON_DARK,
             clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
             content=_thumb_content_for("", box=MOBILE_MINI_THUMB_SZ, icon_size=18),
@@ -144,7 +146,7 @@ class MobileMiniPlayer(ft.Container):
         from ui.components.widgets import fade_hairline
         from ui.theme.tokens import ACCENT_HALO, BORDER_LIGHT
 
-        top_hairline = fade_hairline(center_color=BORDER_LIGHT, halo_color=ACCENT_HALO)
+        self._top_hairline = fade_hairline(center_color=BORDER_LIGHT, halo_color=ACCENT_HALO)
         super().__init__(
             height=MOBILE_MINI_PLAYER_H,
             bgcolor=BG_PANEL,
@@ -158,7 +160,7 @@ class MobileMiniPlayer(ft.Container):
             visible=False,
             content=ft.Column(
                 controls=[
-                    top_hairline,
+                    self._top_hairline,
                     self._progress_bar,
                     ft.Container(content=content_row, expand=True),
                 ],
@@ -166,6 +168,8 @@ class MobileMiniPlayer(ft.Container):
                 expand=True,
             ),
         )
+
+        self.refresh_surface_style(update=False)
 
         if player_bar is not None:
             if hasattr(player_bar, "subscribe"):
@@ -175,6 +179,17 @@ class MobileMiniPlayer(ft.Container):
             if hasattr(player_bar, "subscribe_disc"):
                 player_bar.subscribe_disc(self._on_disc_motion)
             self.sync_from_player()
+
+    def refresh_surface_style(self, *, update: bool = True) -> None:
+        from ui.components.surfaces import apply_surface_style
+        from ui.theme import tokens as _tok
+
+        self._top_hairline.visible = (
+            _tok.ACTIVE_SURFACE_STYLE == "docked" and not _tok.ACTIVE_GLASS_EFFECT
+        )
+        apply_surface_style(self, kind="mini_player", is_mobile=True)
+        if update:
+            safe_update(self)
 
     def _on_play_pause(self, _e=None) -> None:
         from ui.components.widgets import haptic

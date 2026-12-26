@@ -99,20 +99,23 @@ def app_text_field(
     clearable: bool = False,
     content_padding=None,
     text_style: ft.TextStyle | None = None,
-    border_radius: float = RADIUS_SHARP,
+    border_radius: float | None = None,
     **kwargs,
 ) -> ft.TextField:
-    """TextField canónico OLED. Base: playlist_meta (radius 3, dense).
+    """TextField canónico OLED. Base: playlist_meta (radius dinámico, dense).
 
     Unifica playlist_meta._field_style + wizard._field_style/_make_field
     + main_ui paste/id/name fields y se alinea con InputDecorationTheme.
     """
+    from ui.theme import tokens as _tok
+
+    eff_radius = _tok.RADIUS_SHARP if border_radius is None else border_radius
     # Traduce props deprecadas si algún caller aún las pasa
     _bc = kwargs.pop("border_color", BORDER_CONTROL)
     _fbc = kwargs.pop("focused_border_color", ACCENT)
     _br = kwargs.pop("border", None)
     _bg = kwargs.pop("bgcolor", BG_INSET)
-    border = _br if _br is not None else input_border(_bc, _fbc, border_radius)
+    border = _br if _br is not None else input_border(_bc, _fbc, eff_radius)
 
     # La altura del campo es la referencia para centrar sus iconos.
     _icon_h = kwargs.get("height")

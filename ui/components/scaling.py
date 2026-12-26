@@ -163,7 +163,7 @@ def app_text(
 def input_border(
     border_color: str = BORDER_LIGHT,
     focused_color: str = ACCENT,
-    radius: float = RADIUS_SHARP,
+    radius: float | None = None,
     width: float = 1.0,
     focused_width: float | None = None,
 ) -> dict:
@@ -171,23 +171,26 @@ def input_border(
 
     Reemplaza las props deprecadas border_color/focused_border_color/border_radius.
     """
+    from ui.theme import tokens as _tok
+
+    eff_r = _tok.RADIUS_SHARP if radius is None else radius
     f_width = width if focused_width is None else focused_width
     return {
         ft.ControlState.DEFAULT: ft.OutlineInputBorder(
             side=ft.BorderSide(color=border_color, width=width),
-            border_radius=radius,
+            border_radius=eff_r,
         ),
         ft.ControlState.FOCUSED: ft.OutlineInputBorder(
             side=ft.BorderSide(color=focused_color, width=f_width),
-            border_radius=radius,
+            border_radius=eff_r,
         ),
         ft.ControlState.DISABLED: ft.OutlineInputBorder(
             side=ft.BorderSide(color=BORDER_MUTED, width=width),
-            border_radius=radius,
+            border_radius=eff_r,
         ),
         ft.ControlState.ERROR: ft.OutlineInputBorder(
             side=ft.BorderSide(color=ERROR_COL, width=width),
-            border_radius=radius,
+            border_radius=eff_r,
         ),
     }
 

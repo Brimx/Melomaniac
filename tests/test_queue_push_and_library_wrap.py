@@ -188,7 +188,7 @@ class TestQueuePushAndLibraryWrap(unittest.TestCase):
         for node in ast.walk(tree):
             if isinstance(node, ast.Assign):
                 for target in node.targets:
-                    if isinstance(target, ast.Attribute) and target.attr == "root":
+                    if isinstance(target, ast.Attribute) and target.attr in ("root", "_desktop_main_row"):
                         for sub in ast.walk(node.value):
                             if isinstance(sub, ast.Call) and isinstance(sub.func, ast.Attribute) and sub.func.attr == "Row":
                                 for kw in sub.keywords:

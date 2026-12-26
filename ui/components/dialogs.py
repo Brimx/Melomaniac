@@ -210,12 +210,18 @@ def app_dialog(
     width: float = 400,
     icon: str | None = None,
     actions_alignment: ft.MainAxisAlignment = ft.MainAxisAlignment.END,
-    bgcolor: str = BG_PANEL,
-    radius: float = RADIUS_SM,
+    bgcolor: str | None = None,
+    radius: float | None = None,
     scrollable: bool = False,
     page: ft.Page | None = None,
 ) -> ft.AlertDialog:
-    """AlertDialog canónico OLED: modal + BG_PANEL + radius 6."""
+    """AlertDialog canónico OLED: modal + BG_PANEL + radio semántico."""
+    from ui.theme import tokens as _tok
+
+    eff_radius = _tok.RADIUS_SM if radius is None else radius
+    eff_bg = bgcolor
+    if eff_bg is None:
+        eff_bg = _tok.GLASS_SURFACE if _tok.ACTIVE_GLASS_EFFECT else _tok.BG_PANEL
     if isinstance(title, str):
         ic = icon or PIcons.INFO
         is_glyph = bool(ic and len(ic) == 1 and ord(ic) >= 0xE000)
@@ -235,8 +241,13 @@ def app_dialog(
         content=ft.Container(content=content, width=width, padding=ft.Padding.only(top=6)),
         actions=actions,
         actions_alignment=actions_alignment,
-        bgcolor=bgcolor,
-        shape=ft.RoundedRectangleBorder(radius=radius),
+        bgcolor=eff_bg,
+        barrier_color=(
+            ft.Colors.with_opacity(0.32, _tok.BG_DEEP)
+            if _tok.ACTIVE_GLASS_EFFECT
+            else None
+        ),
+        shape=ft.RoundedRectangleBorder(radius=eff_radius),
         scrollable=scrollable,
     )
     return adapt_dialog_for_compact(page, dlg)
@@ -275,28 +286,57 @@ def notify(
     duration: int | None = None,
 ) -> ft.SnackBar:
     """Toast flotante en esquina inferior derecha con duración máxima garantizada."""
-    from ui.theme.tokens import BG_PANEL as _BG_PANEL, ERROR_COL as _ERR
+    from ui.components.surfaces import apply_surface_style
+    from ui.mobile import is_compact
+    from ui.theme import tokens as _tok
 
-    bgcolor = _ERR if kind == "error" else _BG_PANEL
+    use_glass = bool(_tok.ACTIVE_GLASS_EFFECT) and kind != "error"
+    bgcolor = _tok.ERROR_COL if kind == "error" else _tok.BG_PANEL
     max_ms = int(duration) if duration else (4500 if action else 3000)
     raw_w = getattr(page, "width", None)
     page_w = int(raw_w) if isinstance(raw_w, (int, float)) and raw_w > 0 else 0
     toast_w = 400 if action else 340
     left_margin = max(24, page_w - toast_w - 20) if page_w > toast_w + 44 else 24
-    snack = ft.SnackBar(
-        content=ft.Text(msg, color=TEXT_PRIMARY, font_family=FONT_TEXT, size=12, opacity=1.0),
-        bgcolor=bgcolor,
-        duration=max_ms,
-        persist=False,
-        behavior=ft.SnackBarBehavior.FLOATING,
-        margin=ft.Margin.only(left=left_margin, right=20, bottom=92),
-        shape=ft.RoundedRectangleBorder(radius=RADIUS_SHARP),
-        dismiss_direction=ft.DismissDirection.HORIZONTAL,
-        action=action,
-        on_action=on_action,
-        show_close_icon=True,
-        close_icon_color=ACCENT,
-    )
+    msg_txt = ft.Text(msg, color=_tok.TEXT_PRIMARY, font_family=FONT_TEXT, size=12, opacity=1.0)
+    if use_glass:
+        toast_box = apply_surface_style(
+            ft.Container(
+                content=msg_txt,
+                padding=ft.Padding.symmetric(horizontal=14, vertical=10),
+            ),
+            kind="toast",
+            is_mobile=is_compact(page),
+        )
+        snack = ft.SnackBar(
+            content=toast_box,
+            bgcolor=ft.Colors.TRANSPARENT,
+            elevation=0,
+            padding=ft.Padding.all(0),
+            duration=max_ms,
+            persist=False,
+            behavior=ft.SnackBarBehavior.FLOATING,
+            margin=ft.Margin.only(left=left_margin, right=20, bottom=92),
+            shape=ft.RoundedRectangleBorder(radius=_tok.RADIUS_FLOAT if _tok.ACTIVE_SURFACE_STYLE == "floating" else _tok.RADIUS_SHARP),
+            dismiss_direction=ft.DismissDirection.HORIZONTAL,
+            action=action,
+            on_action=on_action,
+            show_close_icon=False,
+        )
+    else:
+        snack = ft.SnackBar(
+            content=msg_txt,
+            bgcolor=bgcolor,
+            duration=max_ms,
+            persist=False,
+            behavior=ft.SnackBarBehavior.FLOATING,
+            margin=ft.Margin.only(left=left_margin, right=20, bottom=92),
+            shape=ft.RoundedRectangleBorder(radius=_tok.RADIUS_SHARP),
+            dismiss_direction=ft.DismissDirection.HORIZONTAL,
+            action=action,
+            on_action=on_action,
+            show_close_icon=True,
+            close_icon_color=_tok.ACCENT,
+        )
     show_fn = getattr(page, "show_dialog", None)
     if callable(show_fn):
         try:

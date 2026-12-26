@@ -1409,6 +1409,13 @@ def _assemble_bar_row(
 
     from ui.components.widgets import fade_hairline
 
+    bar._top_hairline_wrap = ft.Container(
+        content=fade_hairline(center_color=BORDER_LIGHT, halo_color=ACCENT_HALO),
+        left=0,
+        right=0,
+        top=0,
+        ignore_interactions=True,
+    )
     bar.content = ft.Stack(
         controls=[
             bar._ambient_wash,
@@ -1420,13 +1427,7 @@ def _assemble_bar_row(
                 bottom=0,
                 padding=ft.Padding.symmetric(horizontal=SPACE_4, vertical=SPACE_2),
             ),
-            ft.Container(
-                content=fade_hairline(center_color=BORDER_LIGHT, halo_color=ACCENT_HALO),
-                left=0,
-                right=0,
-                top=0,
-                ignore_interactions=True,
-            ),
+            bar._top_hairline_wrap,
         ],
         expand=True,
     )

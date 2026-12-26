@@ -525,6 +525,7 @@ class SearchView(ft.Container):
         apply_paper_relief(header_panel, border_color=BORDER_MUTED)
         self._search_header_panel = header_panel
         self._search_header_div = fade_hairline(center_color=BORDER_CONTROL, halo_color=ACCENT_HALO)
+        self.refresh_surface_style(update=False)
         if self._on_close_overlay is not None:
             self._search_header_panel.visible = False
             self._search_header_div.visible = False
@@ -551,6 +552,21 @@ class SearchView(ft.Container):
                 expand=True,
             ),
         )
+
+    def refresh_surface_style(self, *, update: bool = True) -> None:
+        from ui.components.surfaces import apply_surface_style
+        from ui.mobile import is_compact
+        from ui.theme import tokens as _tok
+
+        panel = getattr(self, "_search_header_panel", None)
+        if panel is None:
+            return
+        if _tok.ACTIVE_GLASS_EFFECT:
+            apply_surface_style(panel, kind="header_bar", is_mobile=is_compact(self._page_ref))
+        else:
+            apply_surface_style(panel, kind="header_bar", is_mobile=is_compact(self._page_ref))
+        if update:
+            safe_update(panel)
 
     def focus_query(self) -> None:
         if hasattr(self._search_field, "focus"):

@@ -227,10 +227,12 @@ def build_detail_track_row(
 
     _compact_row = is_compact(getattr(view, "_page_ref", None))
 
+    from ui.theme import tokens as _tok
+
     thumb = ft.Container(
         width=48,
         height=48,
-        border_radius=RADIUS_SM,
+        border_radius=_tok.RADIUS_ART,
         bgcolor=SKELETON_DARK,
         clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
         content=_thumb_content_for(track.img_url, box=48, icon_size=16),

@@ -383,10 +383,12 @@ class AlternativeSearchPanel(ft.Column):
         título y el artista desaparecen y solo quedan número, portada y %.
         """
         track = cand.track
+        from ui.theme import tokens as _tok
+
         thumb = ft.Container(
             width=48,
             height=48,
-            border_radius=RADIUS_SM,
+            border_radius=_tok.RADIUS_ART,
             bgcolor=BG_INSET,
             clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
             content=_thumb_content_for(track.img_url, box=48),

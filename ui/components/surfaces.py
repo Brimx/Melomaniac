@@ -49,6 +49,28 @@ from ui.theme.tokens import (
 )
 
 _SEIGAIHA_BYTES: bytes | None = None
+_ACRYLIC_NOISE_BYTES: bytes | None = None
+
+
+def acrylic_noise_decoration(opacity: float = 0.045) -> ft.DecorationImage | None:
+    """Micro-grano fino tipo Acrylic (0 CPU/frame; tile 64×64 cacheado en RAM)."""
+    global _ACRYLIC_NOISE_BYTES
+    if _ACRYLIC_NOISE_BYTES is None:
+        from pathlib import Path
+
+        tile = Path(__file__).resolve().parents[2] / "resources" / "acrylic_noise.png"
+        if not tile.is_file():
+            return None
+        try:
+            _ACRYLIC_NOISE_BYTES = tile.read_bytes()
+        except OSError:
+            return None
+    return ft.DecorationImage(
+        src=_ACRYLIC_NOISE_BYTES,
+        fit=ft.BoxFit.NONE,
+        repeat=ft.ImageRepeat.REPEAT,
+        opacity=max(0.0, min(1.0, float(opacity))),
+    )
 
 
 def seigaiha_decoration(opacity: float = 0.08) -> ft.DecorationImage | None:
@@ -212,7 +234,15 @@ def paper_border(
     side_width: float = 0.8,
     canto_width: float = PAPER_CANTO_PX,
 ) -> ft.Border:
-    """Borde de hoja con filete inferior (canto de 2 px) para tarjetas y platters."""
+    """Borde de hoja con filete inferior (canto de 2 px) para tarjetas y platters.
+
+    En presets redondeados (``RADIUS_SHARP > 3``) usa borde uniforme porque
+    Flutter no aplica ``border_radius`` a ``Border`` con lados de distinto grosor.
+    """
+    from ui.theme import tokens as _tok
+
+    if _tok.RADIUS_SHARP > 3:
+        return ft.Border.all(1.0, color)
     return ft.Border(
         left=ft.BorderSide(side_width, color),
         top=ft.BorderSide(side_width, color),
@@ -233,7 +263,29 @@ def apply_paper_relief(
     pressed: bool = False,
 ) -> ft.Container:
     """Aplica sombra dura (+x, +y) y canto inferior de 2 px a un ``ft.Container``."""
-    control.shadow = paper_shadow(layers=layers, lift=lift, pressed=pressed)
+    from ui.theme import tokens as _tok
+
+    control._paper_relief_args = {  # type: ignore[attr-defined]
+        "layers": layers,
+        "lift": lift,
+        "border_color": border_color,
+        "canto_color": canto_color,
+        "side_width": side_width,
+        "canto": canto,
+        "pressed": pressed,
+    }
+    if _tok.RADIUS_SHARP > 3:
+        control.shadow = [
+            ft.BoxShadow(
+                blur_radius=12 if layers >= 2 else 8,
+                spread_radius=0,
+                offset=ft.Offset(0, 3 if not pressed else 1),
+                color=ft.Colors.with_opacity(0.28, _tok.BG_DEEP),
+            )
+        ]
+        control.clip_behavior = ft.ClipBehavior.ANTI_ALIAS
+    else:
+        control.shadow = paper_shadow(layers=layers, lift=lift, pressed=pressed)
     if canto:
         control.border = paper_border(
             border_color,
@@ -380,22 +432,26 @@ def focus_ring_container(
     content: ft.Control,
     *,
     focused: bool = False,
-    radius: float = RADIUS_SHARP,
+    radius: float | None = None,
     expand: bool = False,
     padding: float = FOCUS_RING_OFFSET,
     ring_width: float | None = None,
-    ring_color: str = ACCENT,
+    ring_color: str | None = None,
 ) -> ft.Container:
     """Envuelve un control con anillo de foco externo 2+2 px a 0 ms."""
+    from ui.theme import tokens as _tok
+
     eff_w = effective_focus_ring_width() if ring_width is None else ring_width
+    eff_r = _tok.RADIUS_SHARP if radius is None else radius
+    eff_c = _tok.ACCENT if ring_color is None else ring_color
     return ft.Container(
         content=content,
         padding=ft.Padding.all(padding),
         border=ft.Border.all(
             eff_w,
-            ring_color if focused else ft.Colors.TRANSPARENT,
+            eff_c if focused else ft.Colors.TRANSPARENT,
         ),
-        border_radius=radius,
+        border_radius=eff_r,
         expand=expand or None,
         animate=None,
     )
@@ -575,3 +631,340 @@ def fade_hairline(
             stops=[0.0, 0.2, 0.5, 0.8, 1.0],
         ),
     )
+
+
+def apply_surface_style(
+    container: ft.Container,
+    *,
+    kind: str = "player_bar",
+    is_mobile: bool = False,
+    surface_style: str | None = None,
+    glass_effect: bool | None = None,
+    reduce_motion: bool | None = None,
+) -> ft.Container:
+    """Aplica disposición (``docked`` / ``floating``) y efecto cristal independiente al cromo.
+
+    Nunca debe usarse sobre ``ListView``, filas ni tarjetas de catálogo.
+    - ``floating`` controla margen exterior y esquinas (respetando ``RADIUS_FLOAT`` del preset activo).
+    - ``glass`` controla translucidez + ``ft.Blur`` + contorno fino (sin franja fija artificial arriba),
+      compatible tanto con ``docked`` como con ``floating``.
+    - Si ``reduce_motion`` está activo, ``glass`` omite ``ft.Blur`` (0 coste GPU).
+    """
+    from services import settings_store
+    from ui.theme import tokens as _tok
+
+    raw_style = str(
+        surface_style if surface_style is not None else _tok.ACTIVE_SURFACE_STYLE
+    ).strip().lower()
+    if raw_style == "glass":
+        floating = True
+        glass = True if glass_effect is None else bool(glass_effect)
+    else:
+        floating = raw_style == "floating"
+        glass = bool(_tok.ACTIVE_GLASS_EFFECT if glass_effect is None else glass_effect)
+
+    rm = bool(
+        settings_store.get_reduce_motion() if reduce_motion is None else reduce_motion
+    )
+    sigma = _tok.GLASS_BLUR_SIGMA_MOBILE if is_mobile else _tok.GLASS_BLUR_SIGMA
+    glass_blur = (
+        None
+        if (not glass or rm)
+        else ft.Blur(sigma, sigma, ft.BlurTileMode.CLAMP)
+    )
+    grain_mode = str(getattr(_tok, "ACTIVE_GLASS_GRAIN", "none") or "none").lower()
+    if glass and grain_mode == "subtle":
+        glass_grain = acrylic_noise_decoration(opacity=0.011 if _tok.is_light_theme() else 0.014)
+    elif glass and grain_mode == "acrylic":
+        glass_grain = acrylic_noise_decoration(opacity=0.022 if _tok.is_light_theme() else 0.032)
+    else:
+        glass_grain = None
+    glass_shadow = [
+        ft.BoxShadow(
+            blur_radius=24,
+            spread_radius=0,
+            offset=ft.Offset(0, 8),
+            color=ft.Colors.with_opacity(0.18 if _tok.is_light_theme() else 0.42, _tok.BG_DEEP),
+        )
+    ]
+
+    if kind == "player_bar":
+        container.margin = (
+            ft.Margin.only(left=_tok.SPACE_3, right=_tok.SPACE_3, bottom=_tok.SPACE_3)
+            if floating
+            else ft.Margin.all(_tok.SPACE_0)
+        )
+        container.border_radius = _tok.RADIUS_FLOAT if floating else _tok.RADIUS_NONE
+        if glass:
+            container.bgcolor = _tok.GLASS_BG
+            container.gradient = None
+            container.image = glass_grain
+            container.border = (
+                ft.Border.all(1, _tok.GLASS_BORDER)
+                if floating
+                else ft.Border.only(top=ft.BorderSide(1, _tok.GLASS_BORDER))
+            )
+            container.shadow = glass_shadow if floating else None
+            container.blur = glass_blur
+            container.clip_behavior = ft.ClipBehavior.ANTI_ALIAS
+        else:
+            container.bgcolor = _tok.BG_PANEL
+            container.gradient = ft.LinearGradient(
+                begin=ft.Alignment.TOP_CENTER,
+                end=ft.Alignment.BOTTOM_CENTER,
+                colors=[_tok.BG_SURFACE, _tok.BG_PANEL],
+            )
+            container.image = None
+            container.border = ft.Border.all(1, _tok.BORDER_CONTROL) if floating else None
+            container.shadow = [popover_shadow()] if floating else None
+            container.blur = None
+            container.clip_behavior = ft.ClipBehavior.ANTI_ALIAS if floating else None
+    elif kind == "rail":
+        # En modos con barra del reproductor superpuesta (floating o glass), reservar espacio
+        # inferior dentro del rail para que Perfil y Configuración no queden detrás de PlayerBar.
+        overlay_bar = floating or glass
+        bottom_clearance = (_tok.PLAYER_BAR_H + (_tok.SPACE_3 if floating else _tok.SPACE_1)) if overlay_bar else 0
+        container.margin = (
+            ft.Margin.only(left=_tok.SPACE_2, top=_tok.SPACE_2, bottom=_tok.SPACE_2)
+            if floating
+            else ft.Margin.all(_tok.SPACE_0)
+        )
+        container.padding = ft.Padding.only(
+            left=_tok.RAIL_PAD_H,
+            right=_tok.RAIL_PAD_H,
+            top=_tok.RAIL_PAD_V,
+            bottom=_tok.RAIL_PAD_V + bottom_clearance,
+        )
+        container.border_radius = _tok.RADIUS_FLOAT if floating else _tok.RADIUS_NONE
+        container.gradient = None
+        if glass:
+            container.bgcolor = _tok.GLASS_SIDEBAR
+            container.image = glass_grain
+            container.border = (
+                ft.Border.all(1, _tok.GLASS_BORDER)
+                if floating
+                else ft.Border.only(right=ft.BorderSide(1, _tok.GLASS_BORDER))
+            )
+            container.shadow = glass_shadow if floating else None
+            container.blur = glass_blur
+            container.clip_behavior = ft.ClipBehavior.ANTI_ALIAS
+        else:
+            container.bgcolor = _tok.SIDEBAR_BG
+            container.image = None
+            container.border = (
+                ft.Border.all(1, _tok.BORDER_CONTROL)
+                if floating
+                else ft.Border.only(right=ft.BorderSide(1, _tok.BORDER_MUTED))
+            )
+            container.shadow = [popover_shadow()] if floating else None
+            container.blur = None
+            container.clip_behavior = (
+                ft.ClipBehavior.ANTI_ALIAS if floating else ft.ClipBehavior.HARD_EDGE
+            )
+    elif kind == "mini_player":
+        container.margin = (
+            ft.Margin.only(left=_tok.SPACE_3, right=_tok.SPACE_3, bottom=_tok.SPACE_2)
+            if floating
+            else ft.Margin.all(_tok.SPACE_0)
+        )
+        container.border_radius = _tok.RADIUS_FLOAT if floating else _tok.RADIUS_NONE
+        if glass:
+            container.bgcolor = _tok.GLASS_BG
+            container.gradient = None
+            container.image = glass_grain
+            container.border = (
+                ft.Border.all(1, _tok.GLASS_BORDER)
+                if floating
+                else ft.Border.only(top=ft.BorderSide(1, _tok.GLASS_BORDER))
+            )
+            container.shadow = glass_shadow if floating else None
+            container.blur = glass_blur
+            container.clip_behavior = ft.ClipBehavior.ANTI_ALIAS
+        else:
+            container.bgcolor = _tok.BG_PANEL
+            container.gradient = ft.LinearGradient(
+                begin=ft.Alignment.TOP_CENTER,
+                end=ft.Alignment.BOTTOM_CENTER,
+                colors=[_tok.BG_SURFACE, _tok.BG_PANEL],
+            )
+            container.image = None
+            container.border = ft.Border.all(1, _tok.BORDER_CONTROL) if floating else None
+            container.shadow = [popover_shadow()] if floating else None
+            container.blur = None
+            container.clip_behavior = ft.ClipBehavior.ANTI_ALIAS if floating else None
+    elif kind == "mobile_nav":
+        container.margin = (
+            ft.Margin.only(left=_tok.SPACE_3, right=_tok.SPACE_3, bottom=_tok.SPACE_2)
+            if floating
+            else ft.Margin.all(_tok.SPACE_0)
+        )
+        container.border_radius = _tok.RADIUS_FLOAT if floating else _tok.RADIUS_NONE
+        container.gradient = None
+        if glass:
+            container.bgcolor = _tok.GLASS_BG
+            container.image = glass_grain
+            container.border = (
+                ft.Border.all(1, _tok.GLASS_BORDER)
+                if floating
+                else ft.Border.only(top=ft.BorderSide(1, _tok.GLASS_BORDER))
+            )
+            container.shadow = glass_shadow if floating else None
+            container.blur = glass_blur
+            container.clip_behavior = ft.ClipBehavior.ANTI_ALIAS
+        else:
+            container.bgcolor = _tok.BG_PANEL
+            container.image = None
+            container.border = ft.Border.all(1, _tok.BORDER_CONTROL) if floating else None
+            container.shadow = [popover_shadow()] if floating else None
+            container.blur = None
+            container.clip_behavior = ft.ClipBehavior.ANTI_ALIAS if floating else None
+    elif kind == "mobile_header":
+        container.gradient = None
+        if glass:
+            container.bgcolor = _tok.GLASS_BG
+            container.image = glass_grain
+            container.border = ft.Border.only(bottom=ft.BorderSide(1, _tok.GLASS_BORDER))
+            container.blur = glass_blur
+            container.clip_behavior = ft.ClipBehavior.ANTI_ALIAS
+        else:
+            container.bgcolor = _tok.BG_PANEL
+            container.image = None
+            container.border = None
+            container.blur = None
+            container.clip_behavior = None
+    elif kind == "sheet":
+        container.gradient = None
+        if floating:
+            container.margin = ft.Margin.only(left=_tok.SPACE_3, right=_tok.SPACE_3, bottom=_tok.SPACE_3)
+            container.border_radius = _tok.RADIUS_FLOAT
+        else:
+            container.margin = ft.Margin.all(_tok.SPACE_0)
+            container.border_radius = ft.BorderRadius.only(
+                top_left=_tok.RADIUS_SM,
+                top_right=_tok.RADIUS_SM,
+                bottom_left=0,
+                bottom_right=0,
+            )
+        if glass:
+            container.bgcolor = _tok.GLASS_SURFACE
+            container.image = glass_grain
+            container.border = (
+                ft.Border.all(1, _tok.GLASS_BORDER)
+                if floating
+                else ft.Border.only(top=ft.BorderSide(1, _tok.GLASS_BORDER))
+            )
+            container.shadow = glass_shadow
+            container.blur = glass_blur
+            container.clip_behavior = ft.ClipBehavior.ANTI_ALIAS
+        else:
+            container.bgcolor = _tok.BG_SURFACE
+            container.image = None
+            container.border = (
+                ft.Border.all(1, _tok.BORDER_CONTROL)
+                if floating
+                else ft.Border.only(top=ft.BorderSide(1, _tok.BORDER_CONTROL))
+            )
+            container.shadow = [popover_shadow()]
+            container.blur = None
+            container.clip_behavior = ft.ClipBehavior.ANTI_ALIAS
+    elif kind == "popover":
+        container.gradient = None
+        if glass:
+            container.bgcolor = _tok.GLASS_SURFACE
+            container.image = glass_grain
+            container.border = ft.Border.all(1, _tok.GLASS_BORDER)
+            container.shadow = glass_shadow
+            container.blur = glass_blur
+            container.clip_behavior = ft.ClipBehavior.ANTI_ALIAS
+        else:
+            container.bgcolor = _tok.BG_SURFACE
+            container.image = None
+            container.border = paper_border(_tok.BORDER_CONTROL, canto_color=_tok.BORDER_LIGHT)
+            container.shadow = [popover_shadow(), *paper_shadow(layers=1, lift=_tok.PAPER_LIFT_SM)]
+            container.blur = None
+            container.clip_behavior = (
+                ft.ClipBehavior.ANTI_ALIAS if _tok.RADIUS_SHARP > 3 else None
+            )
+    elif kind == "toast":
+        container.gradient = None
+        container.border_radius = _tok.RADIUS_FLOAT if floating else _tok.RADIUS_SHARP
+        if glass:
+            container.bgcolor = _tok.GLASS_SURFACE
+            container.image = glass_grain
+            container.border = ft.Border.all(1, _tok.GLASS_BORDER)
+            container.shadow = glass_shadow
+            container.blur = glass_blur
+            container.clip_behavior = ft.ClipBehavior.ANTI_ALIAS
+        else:
+            container.bgcolor = _tok.BG_PANEL
+            container.image = None
+            container.border = ft.Border.all(1, _tok.BORDER_CONTROL)
+            container.shadow = [popover_shadow()]
+            container.blur = None
+            container.clip_behavior = ft.ClipBehavior.ANTI_ALIAS
+    elif kind == "queue_panel":
+        overlay_bar = floating or glass
+        bottom_clearance = (_tok.PLAYER_BAR_H + (_tok.SPACE_3 if floating else _tok.SPACE_1)) if overlay_bar else 0
+        container.margin = (
+            ft.Margin.only(right=_tok.SPACE_2, top=_tok.SPACE_2, bottom=_tok.SPACE_2)
+            if floating
+            else ft.Margin.all(_tok.SPACE_0)
+        )
+        container.padding = ft.Padding.only(bottom=bottom_clearance)
+        container.border_radius = _tok.RADIUS_FLOAT if floating else _tok.RADIUS_NONE
+        container.gradient = None
+        if glass:
+            container.bgcolor = _tok.GLASS_SIDEBAR
+            container.image = glass_grain
+            container.border = (
+                ft.Border.all(1, _tok.GLASS_BORDER)
+                if floating
+                else ft.Border.only(left=ft.BorderSide(1, _tok.GLASS_BORDER))
+            )
+            container.shadow = glass_shadow if floating else None
+            container.blur = glass_blur
+            container.clip_behavior = ft.ClipBehavior.ANTI_ALIAS
+        else:
+            container.bgcolor = _tok.BG_PANEL
+            container.image = None
+            container.border = (
+                ft.Border.all(1, _tok.BORDER_CONTROL)
+                if floating
+                else ft.Border.only(left=ft.BorderSide(0.8, _tok.BORDER_MUTED))
+            )
+            container.shadow = [popover_shadow()] if floating else None
+            container.blur = None
+            container.clip_behavior = (
+                ft.ClipBehavior.ANTI_ALIAS if floating else ft.ClipBehavior.HARD_EDGE
+            )
+    elif kind == "header_bar":
+        container.gradient = None
+        if glass:
+            container.bgcolor = _tok.GLASS_SURFACE
+            container.image = glass_grain
+            container.border_radius = _tok.RADIUS_FLOAT if floating else _tok.RADIUS_SHARP
+            container.border = ft.Border.all(1, _tok.GLASS_BORDER)
+            container.shadow = glass_shadow
+            container.blur = glass_blur
+            container.clip_behavior = ft.ClipBehavior.ANTI_ALIAS
+        else:
+            container.bgcolor = _tok.BG_PANEL
+            container.image = None
+            container.border_radius = _tok.RADIUS_SHARP
+            container.blur = None
+            apply_paper_relief(container, border_color=_tok.BORDER_MUTED)
+    elif kind == "glass_chip":
+        container.gradient = None
+        if glass:
+            container.bgcolor = _tok.GLASS_SURFACE
+            container.image = glass_grain
+            container.border = ft.Border.all(1, _tok.GLASS_BORDER)
+            container.blur = glass_blur
+            container.clip_behavior = ft.ClipBehavior.ANTI_ALIAS
+        else:
+            container.bgcolor = _tok.BG_SURFACE
+            container.image = None
+            container.border = ft.Border.all(0.8, _tok.BORDER_MUTED)
+            container.blur = None
+            container.clip_behavior = None
+    return container

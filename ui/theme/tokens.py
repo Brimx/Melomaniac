@@ -95,7 +95,26 @@ FS_DISPLAY = 40
 RADIUS_NONE   = 0
 RADIUS_SHARP  = 3
 RADIUS_SM     = 6
+RADIUS_ART    = 4    # Miniaturas/portadas pequeñas (acotado para no volverse círculo en 'round')
+RADIUS_FLOAT  = 5    # Barras, rail y cápsulas flotantes (respeta la forma elegida)
 RADIUS_PILL   = 999  # Solo círculos/discos/indicadores redondos
+
+# Presets de forma: (RADIUS_SHARP, RADIUS_SM, RADIUS_FLOAT, RADIUS_ART) — valores biyectivos por preset
+RADIUS_PRESETS: dict[str, tuple[int, int, int, int]] = {
+    "neo_ukiyo": (3, 6, 5, 4),
+    "soft":      (8, 12, 14, 6),
+    "round":     (12, 18, 22, 8),
+}
+
+# Superficies de cristal translúcido tipo Mica/Acrylic (derivados del tema activo)
+GLASS_BG                = "#700D111C"
+GLASS_SURFACE           = "#9E141724"
+GLASS_SIDEBAR           = "#80111420"
+GLASS_BORDER            = "#33FFFFFF"
+GLASS_BORDER_DARK       = "#33FFFFFF"
+GLASS_BORDER_LIGHT      = "#291B1814"
+GLASS_BLUR_SIGMA        = 22
+GLASS_BLUR_SIGMA_MOBILE = 18
 
 PAPER_LIFT        = 3  # Desplazamiento (+x, +y) de hoja flotante estándar
 PAPER_LIFT_SM     = 2  # Desplazamiento (+x, +y) de botón compacto o chip activo
@@ -391,8 +410,102 @@ _THEME_TOKEN_KEYS: tuple[str, ...] = (
     "SHADOW_INK", "SHADOW_INK_2",
     "OVERLAY_06", "OVERLAY_08", "OVERLAY_10", "OVERLAY_14", "OVERLAY_18",
     "WARN_BG", "WARN_BORDER", "SUCCESS", "WARNING", "ERROR_COL",
+    "GLASS_BG", "GLASS_SURFACE", "GLASS_SIDEBAR", "GLASS_BORDER",
 )
+_RADIUS_TOKEN_KEYS: tuple[str, ...] = ("RADIUS_SHARP", "RADIUS_SM", "RADIUS_FLOAT", "RADIUS_ART")
 _BASE_THEME_TOKENS: dict[str, str] = {k: globals()[k] for k in _THEME_TOKEN_KEYS}
+
+
+def _with_alpha_hex(color_hex: str, alpha: float) -> str:
+    """Devuelve ``#AARRGGBB`` aplicando ``alpha`` (0..1) a un color hex ``#FFRRGGBB`` o ``#RRGGBB``."""
+    raw = str(color_hex or "").strip().lstrip("#")
+    rgb = raw[-6:] if len(raw) >= 6 else "080808"
+    a = max(0, min(255, int(round(alpha * 255))))
+    return f"#{a:02X}{rgb.upper()}"
+
+
+def _blend_hex(hex_a: str, hex_b: str, weight_b: float) -> str:
+    """Mezcla dos colores hex (``weight_b`` en 0..1) para tinte cromático tipo Mica."""
+    ra = str(hex_a or "").strip().lstrip("#")[-6:] or "080808"
+    rb = str(hex_b or "").strip().lstrip("#")[-6:] or "080808"
+    w = max(0.0, min(1.0, float(weight_b)))
+    ar, ag, ab = int(ra[0:2], 16), int(ra[2:4], 16), int(ra[4:6], 16)
+    br, bg, bb = int(rb[0:2], 16), int(rb[2:4], 16), int(rb[4:6], 16)
+    r = int(round(ar * (1.0 - w) + br * w))
+    g = int(round(ag * (1.0 - w) + bg * w))
+    b = int(round(ab * (1.0 - w) + bb * w))
+    return f"#FF{r:02X}{g:02X}{b:02X}"
+
+
+def _sync_glass_tokens_for_active_theme(theme_id: str) -> None:
+    """Deriva los tokens Mica/Acrylic desde la paleta activa (tinte + transparencia viva)."""
+    light = is_light_theme(theme_id)
+    halo = globals()["ACCENT_HALO"]
+    bg_tint = _blend_hex(globals()["BG_PANEL"], halo, 0.14 if light else 0.18)
+    surf_tint = _blend_hex(globals()["BG_SURFACE"], halo, 0.10 if light else 0.14)
+    side_tint = _blend_hex(globals()["SIDEBAR_BG"], halo, 0.12 if light else 0.16)
+    globals()["GLASS_BG"] = _with_alpha_hex(bg_tint, 0.58 if light else 0.44)
+    globals()["GLASS_SURFACE"] = _with_alpha_hex(surf_tint, 0.74 if light else 0.62)
+    globals()["GLASS_SIDEBAR"] = _with_alpha_hex(side_tint, 0.64 if light else 0.50)
+    globals()["GLASS_BORDER"] = GLASS_BORDER_LIGHT if light else GLASS_BORDER_DARK
+
+
+def resolve_radius_values(preset_or_sharp: str | int | float | None = None) -> tuple[int, int, int, int]:
+    """Resuelve ``(RADIUS_SHARP, RADIUS_SM, RADIUS_FLOAT, RADIUS_ART)`` desde preset o número."""
+    if isinstance(preset_or_sharp, (int, float)) and not isinstance(preset_or_sharp, bool):
+        sharp = max(0, min(12, int(round(preset_or_sharp))))
+        sm = min(20, int(round(sharp * 1.5))) if sharp > 0 else 0
+        flt = min(24, int(round(sharp * 1.8))) if sharp > 0 else 0
+        art = min(8, max(0, int(round(sharp * 0.7)))) if sharp > 0 else 0
+        return (sharp, sm, flt, art)
+    key = str(preset_or_sharp or "neo_ukiyo").strip().lower()
+    return RADIUS_PRESETS.get(key, RADIUS_PRESETS["neo_ukiyo"])
+
+
+def apply_radius_tokens(preset: str = "neo_ukiyo") -> str:
+    """Actualiza ``RADIUS_SHARP``, ``RADIUS_SM``, ``RADIUS_FLOAT`` y ``RADIUS_ART`` según el preset."""
+    global ACTIVE_RADIUS_PRESET
+    key = str(preset or "neo_ukiyo").strip().lower()
+    if key not in RADIUS_PRESETS:
+        key = "neo_ukiyo"
+    sharp, sm, flt, art = resolve_radius_values(key)
+    globals()["RADIUS_SHARP"] = sharp
+    globals()["RADIUS_SM"] = sm
+    globals()["RADIUS_FLOAT"] = flt
+    globals()["RADIUS_ART"] = art
+    ACTIVE_RADIUS_PRESET = key
+    return key
+
+
+def apply_surface_tokens(style: str = "docked") -> str:
+    """Actualiza ``ACTIVE_SURFACE_STYLE`` ('docked' | 'floating')."""
+    global ACTIVE_SURFACE_STYLE, ACTIVE_GLASS_EFFECT
+    key = str(style or "docked").strip().lower()
+    if key == "glass":
+        ACTIVE_SURFACE_STYLE = "floating"
+        ACTIVE_GLASS_EFFECT = True
+        return "floating"
+    if key not in ("docked", "floating"):
+        key = "docked"
+    ACTIVE_SURFACE_STYLE = key
+    return key
+
+
+def apply_glass_tokens(enabled: bool = False) -> bool:
+    """Actualiza ``ACTIVE_GLASS_EFFECT`` independientemente de acoplado/flotante."""
+    global ACTIVE_GLASS_EFFECT
+    ACTIVE_GLASS_EFFECT = bool(enabled)
+    return ACTIVE_GLASS_EFFECT
+
+
+def apply_glass_grain_tokens(grain: str = "none") -> str:
+    """Actualiza ``ACTIVE_GLASS_GRAIN`` ('none' | 'subtle' | 'acrylic')."""
+    global ACTIVE_GLASS_GRAIN
+    key = str(grain or "none").strip().lower()
+    if key not in ("none", "subtle", "acrylic"):
+        key = "none"
+    ACTIVE_GLASS_GRAIN = key
+    return key
 
 
 def apply_theme_tokens(theme_id: str) -> str:
@@ -411,8 +524,10 @@ def apply_theme_tokens(theme_id: str) -> str:
             raise KeyError(f"Claves de tema desconocidas en {tid!r}: {', '.join(unknown)}")
         globals().update(overrides)
         ACTIVE_THEME = tid
+        _sync_glass_tokens_for_active_theme(tid)
         return tid
     ACTIVE_THEME = "sala"
+    _sync_glass_tokens_for_active_theme("sala")
     return "sala"
 
 
@@ -800,10 +915,251 @@ def reload_theme_live(page, theme_id: str, *, brightness: str | None = None) -> 
     return resolved
 
 
+def _remap_radius_value(val, radius_map: dict[int, int]):
+    """Remapea un entero/float o ``ft.BorderRadius`` sin tocar ``0`` ni ``RADIUS_PILL`` (999)."""
+    import flet as ft
+
+    if isinstance(val, bool) or val is None:
+        return val
+    if isinstance(val, (int, float)):
+        iv = int(val)
+        if iv in (0, RADIUS_PILL):
+            return val
+        if float(val) == float(iv) and iv in radius_map:
+            return radius_map[iv]
+        return val
+    if isinstance(val, ft.BorderRadius):
+        changed = False
+        corners = {}
+        for attr in ("top_left", "top_right", "bottom_left", "bottom_right"):
+            cur = getattr(val, attr, 0)
+            nxt = _remap_radius_value(cur, radius_map)
+            corners[attr] = nxt
+            if nxt != cur:
+                changed = True
+        if changed:
+            return ft.BorderRadius.only(**corners)
+    return val
+
+
+def _remap_control_radii(roots: list, radius_map: dict[int, int]) -> int:
+    """Actualiza solo propiedades explícitas de radio en controles montados."""
+    import flet as ft
+
+    if not radius_map:
+        return 0
+    updated = 0
+    seen: set[int] = set()
+    stack = list(roots)
+    while stack:
+        node = stack.pop()
+        if node is None:
+            continue
+        nid = id(node)
+        if nid in seen:
+            continue
+        seen.add(nid)
+        if getattr(node, "_skip_radius_remap", False):
+            continue
+        try:
+            br = getattr(node, "border_radius", None)
+            if br is not None:
+                nbr = _remap_radius_value(br, radius_map)
+                if nbr is not br and nbr != br:
+                    node.border_radius = nbr
+                    updated += 1
+        except Exception:
+            pass
+        # Si el control tiene relieve de papel (paper_border/paper_shadow), sincronizar borde uniforme
+        # en modos redondeados para que Flutter respete border_radius sin esquinas cuadradas.
+        relief_meta = getattr(node, "_paper_relief_args", None)
+        if isinstance(relief_meta, dict):
+            try:
+                from ui.components.surfaces import apply_paper_relief
+
+                apply_paper_relief(node, **relief_meta)
+                updated += 1
+            except Exception:
+                pass
+        try:
+            border = getattr(node, "border", None)
+            if isinstance(border, ft.OutlineInputBorder):
+                bbr = getattr(border, "border_radius", None)
+                nbbr = _remap_radius_value(bbr, radius_map)
+                if nbbr is not bbr and nbbr != bbr:
+                    border.border_radius = nbbr
+                    updated += 1
+            elif isinstance(border, dict):
+                for b_item in border.values():
+                    if isinstance(b_item, ft.OutlineInputBorder):
+                        bbr = getattr(b_item, "border_radius", None)
+                        nbbr = _remap_radius_value(bbr, radius_map)
+                        if nbbr is not bbr and nbbr != bbr:
+                            b_item.border_radius = nbbr
+                            updated += 1
+        except Exception:
+            pass
+        try:
+            shape = getattr(node, "shape", None)
+            if isinstance(shape, ft.RoundedRectangleBorder):
+                sr = getattr(shape, "radius", None)
+                nsr = _remap_radius_value(sr, radius_map)
+                if nsr is not sr and nsr != sr:
+                    shape.radius = nsr
+                    updated += 1
+        except Exception:
+            pass
+        try:
+            style = getattr(node, "style", None)
+            if isinstance(style, ft.ButtonStyle):
+                sh = getattr(style, "shape", None)
+                if isinstance(sh, ft.RoundedRectangleBorder):
+                    sr = getattr(sh, "radius", None)
+                    nsr = _remap_radius_value(sr, radius_map)
+                    if nsr is not sr and nsr != sr:
+                        sh.radius = nsr
+                        updated += 1
+                elif isinstance(sh, dict):
+                    for shp in sh.values():
+                        if isinstance(shp, ft.RoundedRectangleBorder):
+                            sr = getattr(shp, "radius", None)
+                            nsr = _remap_radius_value(sr, radius_map)
+                            if nsr is not sr and nsr != sr:
+                                shp.radius = nsr
+                                updated += 1
+        except Exception:
+            pass
+        for child_attr in ("content", "leading", "trailing", "title", "subtitle", "icon", "selected_icon"):
+            child = getattr(node, child_attr, None)
+            if child is not None:
+                stack.append(child)
+        for list_attr in ("controls", "destinations", "actions", "items"):
+            children = getattr(node, list_attr, None)
+            if isinstance(children, (list, tuple)):
+                stack.extend(children)
+    return updated
+
+
+def _collect_page_roots(page) -> list:
+    roots: list = []
+    if page is None:
+        return roots
+    if isinstance(getattr(page, "controls", None), list):
+        roots.extend(page.controls)
+    if isinstance(getattr(page, "overlay", None), list):
+        roots.extend(page.overlay)
+    views = getattr(page, "views", None)
+    if isinstance(views, list):
+        for view in views:
+            roots.append(view)
+            for attr in ("appbar", "navigation_bar", "bottom_appbar", "drawer", "end_drawer"):
+                child = getattr(view, attr, None)
+                if child is not None:
+                    roots.append(child)
+    get_extra = getattr(page, "_get_theme_roots", None)
+    if callable(get_extra):
+        try:
+            extra_roots = get_extra()
+            if isinstance(extra_roots, (list, tuple)):
+                roots.extend(extra_roots)
+        except Exception:
+            pass
+    return roots
+
+
+def reload_appearance_live(
+    page,
+    *,
+    radius_preset: str | None = None,
+    surface_style: str | None = None,
+    glass_effect: bool | None = None,
+    glass_grain: str | None = None,
+) -> tuple[str, str]:
+    """Aplica forma de bordes, disposición y efecto cristal en vivo sobre ``ui.*`` y la página."""
+    old_radii = {k: globals()[k] for k in _RADIUS_TOKEN_KEYS}
+    resolved_radius = (
+        apply_radius_tokens(radius_preset)
+        if radius_preset is not None
+        else ACTIVE_RADIUS_PRESET
+    )
+    resolved_surface = (
+        apply_surface_tokens(surface_style)
+        if surface_style is not None
+        else ACTIVE_SURFACE_STYLE
+    )
+    if glass_effect is not None:
+        apply_glass_tokens(glass_effect)
+    if glass_grain is not None:
+        apply_glass_grain_tokens(glass_grain)
+    new_radii = {k: globals()[k] for k in _RADIUS_TOKEN_KEYS}
+    radius_map = {
+        int(old_radii[k]): int(new_radii[k])
+        for k in _RADIUS_TOKEN_KEYS
+        if old_radii[k] != new_radii[k]
+    }
+
+    if radius_map:
+        known_by_key = {
+            "RADIUS_SHARP": {v[0] for v in RADIUS_PRESETS.values()},
+            "RADIUS_SM": {v[1] for v in RADIUS_PRESETS.values()},
+            "RADIUS_FLOAT": {v[2] for v in RADIUS_PRESETS.values()},
+            "RADIUS_ART": {v[3] for v in RADIUS_PRESETS.values()},
+        }
+        for mod_name, mod in list(sys.modules.items()):
+            if mod is None or mod_name == __name__:
+                continue
+            if mod_name != "ui" and not mod_name.startswith("ui."):
+                continue
+            mod_dict = getattr(mod, "__dict__", None)
+            if not isinstance(mod_dict, dict):
+                continue
+            for key in _RADIUS_TOKEN_KEYS:
+                if key in mod_dict and (
+                    mod_dict[key] == old_radii[key]
+                    or mod_dict[key] in known_by_key.get(key, ())
+                ):
+                    mod_dict[key] = new_radii[key]
+
+    if page is not None:
+        from ui.components.widgets import build_accessibility_theme, safe_update
+
+        if radius_map:
+            roots = _collect_page_roots(page)
+            if roots:
+                _remap_control_radii(roots, radius_map)
+        try:
+            theme = build_accessibility_theme()
+            page.theme = theme
+            page.dark_theme = theme
+        except Exception:
+            pass
+        safe_update(page)
+
+    return resolved_radius, resolved_surface
+
+
 ACTIVE_THEME = "sala"
+ACTIVE_RADIUS_PRESET = "neo_ukiyo"
+ACTIVE_SURFACE_STYLE = "docked"
+ACTIVE_GLASS_EFFECT = False
+ACTIVE_GLASS_GRAIN = "none"
 try:
-    from services.settings_store import get_theme as _get_saved_theme
+    from services.settings_store import (
+        get_theme as _get_saved_theme,
+        get_ui_glass_effect as _get_saved_glass_effect,
+        get_ui_glass_grain as _get_saved_glass_grain,
+        get_ui_radius_preset as _get_saved_radius_preset,
+        get_ui_surface_style as _get_saved_surface_style,
+    )
     ACTIVE_THEME = apply_theme_tokens(resolve_effective_theme(_get_saved_theme()))
+    ACTIVE_RADIUS_PRESET = apply_radius_tokens(_get_saved_radius_preset())
+    ACTIVE_SURFACE_STYLE = apply_surface_tokens(_get_saved_surface_style())
+    ACTIVE_GLASS_EFFECT = apply_glass_tokens(_get_saved_glass_effect())
+    ACTIVE_GLASS_GRAIN = apply_glass_grain_tokens(_get_saved_glass_grain())
 except Exception as _theme_exc:
-    _LOG.warning("No se pudo aplicar el tema guardado; usando 'sala': %s", _theme_exc)
+    _LOG.warning("No se pudo aplicar la apariencia guardada; usando valores base: %s", _theme_exc)
     ACTIVE_THEME = "sala"
+    ACTIVE_RADIUS_PRESET = "neo_ukiyo"
+    ACTIVE_SURFACE_STYLE = "docked"
+    ACTIVE_GLASS_EFFECT = False
+    ACTIVE_GLASS_GRAIN = "none"

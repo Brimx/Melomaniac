@@ -105,6 +105,7 @@ from ui.components.surfaces import (  # noqa: F401
     paper_shadow,
     paper_border,
     apply_paper_relief,
+    apply_surface_style,
     selection_border,
     EXPLICIT_GLYPH,
     EXPLICIT_LETTER,

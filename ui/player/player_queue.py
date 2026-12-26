@@ -137,10 +137,12 @@ def build_queue_row(
         ),
     )
 
+    from ui.theme import tokens as _tok
+
     thumb = ft.Container(
         width=36,
         height=36,
-        border_radius=RADIUS_SHARP,
+        border_radius=_tok.RADIUS_ART,
         bgcolor=BG_SURFACE,
         clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
         on_click=lambda _e, pos=queue_pos: player_bar.select_queue_index(pos),
@@ -332,6 +334,7 @@ class PlayerQueuePanel(ft.Container):
         self._compact_full: bool = False
         self._active_tab: str = init_tab
         self._open_gen: int = 0
+        self.refresh_surface_style(update=False)
 
         self._count_txt = app_text(
             tn("player.queue.track_count_one", "player.queue.track_count_other", 0),
@@ -549,6 +552,13 @@ class PlayerQueuePanel(ft.Container):
     @property
     def active_tab(self) -> str:
         return self._active_tab
+
+    def refresh_surface_style(self, *, update: bool = True) -> None:
+        from ui.components.surfaces import apply_surface_style
+
+        apply_surface_style(self, kind="queue_panel", is_mobile=False)
+        if update:
+            safe_update(self)
 
     def _apply_tab_styles(self) -> None:
         self._tab_control.set_active(self._active_tab, update=False)

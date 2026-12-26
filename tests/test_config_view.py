@@ -218,8 +218,10 @@ class ConfigViewTests(unittest.TestCase):
         view.select_section("apariencia", update=False)
         ap_controls = _walk_controls(view._body_col)
         switches = [c for c in ap_controls if isinstance(c, (ft.Switch, AppSwitch))]
-        self.assertEqual(len(switches), 1)
-        self.assertEqual(switches[0]._on_change, view._on_scene_blur_change)
+        self.assertEqual(
+            {s._on_change for s in switches},
+            {view._on_glass_effect_change, view._on_scene_blur_change},
+        )
         motion_card = view._body_col.controls[-1]
         self.assertEqual([c for c in _walk_controls(motion_card) if isinstance(c, (ft.Switch, AppSwitch))], [])
         texts = [getattr(c, "value", "") for c in ap_controls if isinstance(c, ft.Text)]
@@ -324,7 +326,12 @@ class ConfigViewTests(unittest.TestCase):
             self.assertEqual(ib[ft.ControlState.DEFAULT].side.color, DARK_THEME_OVERRIDES["matcha"]["BORDER_LIGHT"])
             self.assertEqual(ib[ft.ControlState.FOCUSED].side.color, matcha_accent)
             self.assertEqual(app_text("x").color, DARK_THEME_OVERRIDES["matcha"]["TEXT_PRIMARY"])
-            self.assertEqual(app_dialog("t", ft.Text("b"), []).bgcolor, DARK_THEME_OVERRIDES["matcha"]["BG_PANEL"])
+            expected_dlg_bg = (
+                tok_mod.GLASS_SURFACE
+                if tok_mod.ACTIVE_GLASS_EFFECT
+                else DARK_THEME_OVERRIDES["matcha"]["BG_PANEL"]
+            )
+            self.assertEqual(app_dialog("t", ft.Text("b"), []).bgcolor, expected_dlg_bg)
 
             # Matcha -> Washi: sin fugas de Sala ni Matcha
             page.controls.append(fresh_row)

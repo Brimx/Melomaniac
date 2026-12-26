@@ -930,6 +930,38 @@ class PlaylistManagerUI:
                 roots.append(scene)
         return roots
 
+    def refresh_surface_chrome(self) -> None:
+        """Reaplica el estilo de superficie (acoplado/flotante/cristal) al cromo montado."""
+        from ui.components.surfaces import apply_surface_style
+
+        rail = getattr(self, "_nav_rail", None)
+        if rail is not None:
+            apply_surface_style(rail, kind="rail", is_mobile=False)
+            safe_update(rail)
+        pq = getattr(self, "player_queue", None)
+        if pq is not None and hasattr(pq, "refresh_surface_style"):
+            pq.refresh_surface_style(update=True)
+        pb = getattr(self, "player_bar", None)
+        if pb is not None and hasattr(pb, "refresh_surface_style"):
+            pb.refresh_surface_style(update=True)
+        scene = getattr(pb, "_now_playing_scene", None) if pb is not None else None
+        if scene is not None and hasattr(scene, "refresh_surface_style"):
+            scene.refresh_surface_style(update=True)
+        for panel in getattr(self, "_module_panels", []) or []:
+            if hasattr(panel, "refresh_surface_style"):
+                try:
+                    panel.refresh_surface_style(update=True)
+                except Exception:
+                    pass
+        desktop_host = getattr(self, "_desktop_body_host", None)
+        compose_desktop = getattr(self, "_compose_desktop_body", None)
+        if desktop_host is not None and callable(compose_desktop):
+            desktop_host.content = compose_desktop()
+            safe_update(desktop_host)
+        ms = getattr(self, "_mobile_shell", None)
+        if ms is not None and hasattr(ms, "refresh_surface_chrome"):
+            ms.refresh_surface_chrome(update=True)
+
     def _on_config_changed(self) -> None:
         """Propaga un cambio de preferencias a las vistas que las leen.
 
@@ -942,6 +974,7 @@ class PlaylistManagerUI:
         apply_bg_texture(bg_layer)
         if bg_layer is not None:
             safe_update(bg_layer)
+        self.refresh_surface_chrome()
         refresh_rail_prof = getattr(self, "_refresh_rail_profile", None)
         if callable(refresh_rail_prof):
             try:

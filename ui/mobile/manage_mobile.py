@@ -85,10 +85,12 @@ class CompactTrackRow(ft.Container):
             if on_toggle is not None
             else None
         )
+        from ui.theme import tokens as _tok
+
         thumb = ft.Container(
             width=44,
             height=44,
-            border_radius=RADIUS_SHARP,
+            border_radius=_tok.RADIUS_ART,
             bgcolor=SKELETON_DARK,
             clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
             content=_thumb_content_for(getattr(track, "img_url", "") or "", box=44, icon_size=16),

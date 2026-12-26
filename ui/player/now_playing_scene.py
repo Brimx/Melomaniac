@@ -550,11 +550,13 @@ class NowPlayingScene(ft.Container):
         )
         self._left_col = left_col
 
+        from ui.theme import tokens as _tok
+
         # ── Mini-cabecera compacta (ventana estrecha / móvil con panel abierto) ──
         self._mini_cover = ft.Container(
             width=_MINI_COVER_SIZE,
             height=_MINI_COVER_SIZE,
-            border_radius=RADIUS_SHARP,
+            border_radius=_tok.RADIUS_ART,
             clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
             alignment=ft.Alignment.CENTER,
             content=_thumb_content_for("", box=_MINI_COVER_SIZE, icon_size=18),
@@ -861,7 +863,9 @@ class NowPlayingScene(ft.Container):
             border=ft.Border.all(1, BORDER_MUTED),
             border_radius=RADIUS_SHARP,
         )
+        self._close_btn = close_btn
         self._close_btn_wrap = ft.Container(left=24, top=20, content=close_btn)
+        self.refresh_surface_style(update=False)
         self._swipe_dy: float = 0.0
 
         def _is_compact_gesture() -> bool:
@@ -1062,6 +1066,21 @@ class NowPlayingScene(ft.Container):
     _sync_motion_state = scene_lifecycle._sync_motion_state
 
     # ── Dock estilo Apple Music (dos botones toggle: Letra / Cola) ─────
+
+    def refresh_surface_style(self, *, update: bool = True) -> None:
+        from ui.components.surfaces import apply_surface_style
+
+        targets = [
+            getattr(self, "_lyrics_mode_btn", None),
+            getattr(self, "_queue_mode_btn", None),
+            getattr(getattr(self, "_output_device_btn", None), "content", None),
+            getattr(self, "_close_btn", None),
+        ]
+        for ctrl in targets:
+            if isinstance(ctrl, ft.Container):
+                apply_surface_style(ctrl, kind="glass_chip", is_mobile=False)
+                if update:
+                    safe_update(ctrl)
 
     def _build_mode_toggle_btn(self, mode: str, glyph: str, label: str) -> ft.Container:
         icon_ctrl = app_icon(glyph, size=18, color=TEXT_MUTED)

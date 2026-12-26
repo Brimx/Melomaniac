@@ -491,10 +491,13 @@ def focus_button_style(
     base_side: ft.BorderSide | None = None,
     focused_color: str = FOCUS_RING_COLOR,
     focused_width: float = FOCUS_RING_WIDTH,
-    radius: float = RADIUS_SHARP,
+    radius: float | None = None,
     halo_color: str = FOCUS_HALO_COLOR,
 ) -> ft.ButtonStyle:
     """``ButtonStyle`` con anillo de foco visible en ``ControlState.FOCUSED``."""
+    from ui.theme import tokens as _tok
+
+    eff_r = _tok.RADIUS_SHARP if radius is None else radius
     default_side = base_side or ft.BorderSide(0.8, BORDER_MUTED)
     return ft.ButtonStyle(
         side={
@@ -504,7 +507,7 @@ def focus_button_style(
         overlay_color={
             ft.ControlState.FOCUSED: ft.Colors.with_opacity(0.18, halo_color),
         },
-        shape=ft.RoundedRectangleBorder(radius=radius),
+        shape=ft.RoundedRectangleBorder(radius=eff_r),
     )
 
 

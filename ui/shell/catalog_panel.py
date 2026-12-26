@@ -39,11 +39,14 @@ from ui.theme.tokens import (
 )
 
 
-def _catalog_thumb(img_url: str, *, box: int = 44, radius: int = RADIUS_SM, icon_size: int = 18) -> ft.Container:
+def _catalog_thumb(img_url: str, *, box: int = 44, radius: int | None = None, icon_size: int = 18) -> ft.Container:
+    from ui.theme import tokens as _tok
+
+    eff_r = _tok.RADIUS_ART if radius is None else radius
     return ft.Container(
         width=box,
         height=box,
-        border_radius=radius,
+        border_radius=eff_r,
         bgcolor=SKELETON_DARK,
         clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
         content=_thumb_content_for(img_url, box=box, icon_size=icon_size),

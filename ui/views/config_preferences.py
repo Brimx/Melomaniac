@@ -211,6 +211,56 @@ def _on_apply_theme(view, e=None) -> None:
     view._changed()
 
 
+def _on_radius_preset_change(view, e) -> None:
+    from ui.theme.tokens import reload_appearance_live
+
+    raw = getattr(e.control, "value", None)
+    if not raw and getattr(e.control, "selected", None):
+        raw = next(iter(e.control.selected), "neo_ukiyo")
+    val = str(raw or "neo_ukiyo").strip().lower()
+    settings_store.set_ui_radius_preset(val)
+    reload_appearance_live(view._page_ref, radius_preset=val)
+    view._changed()
+
+
+def _on_surface_style_change(view, e) -> None:
+    from ui.theme.tokens import reload_appearance_live
+
+    raw = getattr(e.control, "value", None)
+    if not raw and getattr(e.control, "selected", None):
+        raw = next(iter(e.control.selected), "docked")
+    val = str(raw or "docked").strip().lower()
+    settings_store.set_ui_surface_style(val)
+    reload_appearance_live(view._page_ref, surface_style=val)
+    view._changed()
+
+
+def _on_glass_effect_change(view, e=None) -> None:
+    from ui.theme.tokens import reload_appearance_live
+
+    val = bool(getattr(e.control, "value", False)) if e is not None else False
+    settings_store.set_ui_glass_effect(val)
+    reload_appearance_live(view._page_ref, glass_effect=val)
+    if getattr(view, "_glass_grain_seg", None) is not None:
+        view._glass_grain_seg.disabled = not val
+        safe_update(view._glass_grain_seg)
+    view._changed()
+
+
+def _on_glass_grain_change(view, e) -> None:
+    from ui.theme.tokens import reload_appearance_live
+
+    if getattr(e.control, "disabled", False) or not settings_store.get_ui_glass_effect():
+        return
+    raw = getattr(e.control, "value", None)
+    if not raw and getattr(e.control, "selected", None):
+        raw = next(iter(e.control.selected), "none")
+    val = str(raw or "none").strip().lower()
+    settings_store.set_ui_glass_grain(val)
+    reload_appearance_live(view._page_ref, glass_grain=val)
+    view._changed()
+
+
 def _on_enhanced_focus_change(view, e=None) -> None:
     from ui.components.widgets import apply_accessibility_theme
 

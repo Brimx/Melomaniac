@@ -673,6 +673,7 @@ class PlaylistDetailView(ft.Container):
         self._detail_header = header
         self._tracks_header = tracks_header
         self._reset_compact_header = lambda: None
+        self.refresh_surface_style(update=False)
         if self._native_list is not None:
             self._native_list.header = self._detail_header
             self._native_list.sub_header = ft.Column(
@@ -1240,6 +1241,24 @@ class PlaylistDetailView(ft.Container):
             pass
         if self.player_bar is not None:
             self.player_bar._source_playlist = self.summary
+
+    def refresh_surface_style(self, *, update: bool = True) -> None:
+        from ui.components.surfaces import apply_surface_style
+        from ui.mobile import is_compact
+        from ui.theme import tokens as _tok
+
+        header = getattr(self, "_detail_header", None)
+        if header is None:
+            return
+        if _tok.ACTIVE_GLASS_EFFECT:
+            apply_surface_style(header, kind="header_bar", is_mobile=is_compact(self._page_ref))
+        else:
+            header.bgcolor = _tok.BG_SURFACE
+            header.image = None
+            header.blur = None
+            apply_paper_relief(header, border_color=_tok.BORDER_MUTED)
+        if update:
+            safe_update(header)
 
     def _on_play_all(self, _e=None) -> None:
         """Reproduce la playlist: locales en disco y, con streaming activo, también las remotas."""

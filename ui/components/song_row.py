@@ -182,10 +182,12 @@ def build_preview_row(track: Track, index: int) -> ft.Container:
     Solo quita Estado (26) y Checkbox (32) — resto idéntico.
     """
     # thumbnail idéntico a SongRow (55) con fallback
+    from ui.theme import tokens as _tok
+
     thumb_content = _thumb_content_for(track.img_url, box=55)
     thumb = ft.Container(
         width=55, height=55,
-        border_radius=RADIUS_SM,
+        border_radius=_tok.RADIUS_ART,
         bgcolor=SKELETON_DARK,
         clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
         content=thumb_content,
@@ -347,11 +349,13 @@ class SongRow(ft.Container):
         # ──────────────────────────────────────────────────────────────
         # Intenta cargar imagen de álbum, fallback a icono si falla
 
+        from ui.theme import tokens as _tok
+
         _thumb_content = _thumb_content_for(track.img_url, box=55)
 
         self._thumb = ft.Container(
             width=55, height=55,
-            border_radius=RADIUS_SM,
+            border_radius=_tok.RADIUS_ART,
             bgcolor=SKELETON_DARK,
             clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
             content=_thumb_content,

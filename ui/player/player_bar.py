@@ -203,7 +203,21 @@ class PlayerBar(ft.Container):
         self.audio: fta.Audio | None = None
         self._ensure_audio()
         self._build_ui()
+        self.refresh_surface_style(update=False)
         self._sync_ui()
+
+    def refresh_surface_style(self, *, update: bool = True) -> None:
+        from ui.components.surfaces import apply_surface_style
+        from ui.theme import tokens as _tok
+
+        hairline = getattr(self, "_top_hairline_wrap", None)
+        if hairline is not None:
+            hairline.visible = (
+                _tok.ACTIVE_SURFACE_STYLE == "docked" and not _tok.ACTIVE_GLASS_EFFECT
+            )
+        apply_surface_style(self, kind="player_bar", is_mobile=False)
+        if update:
+            safe_update(self)
 
     def _register_audio_service(self, audio: fta.Audio) -> None:
         services = getattr(self._page_ref, "services", None)

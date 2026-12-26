@@ -431,6 +431,11 @@ def show_context_menu(
             on_click=lambda _e: None,
             content=list_col,
         )
+        from ui.components.surfaces import apply_surface_style
+        from ui.theme import tokens as _tok
+
+        apply_surface_style(menu_card, kind="sheet", is_mobile=True)
+        backdrop_alpha = 0.28 if _tok.ACTIVE_GLASS_EFFECT else 0.55
         backdrop = ft.Container(
             left=0,
             top=0,
@@ -440,7 +445,7 @@ def show_context_menu(
                 on_tap=lambda _e: _dismiss(_e, disable_auto=True),
                 on_tap_down=lambda _e: _dismiss(_e, disable_auto=True),
                 on_secondary_tap_down=lambda _e: _dismiss(_e, disable_auto=True),
-                content=ft.Container(expand=True, bgcolor=ft.Colors.with_opacity(0.55, ft.Colors.BLACK)),
+                content=ft.Container(expand=True, bgcolor=ft.Colors.with_opacity(backdrop_alpha, ft.Colors.BLACK)),
             ),
         )
         positioned = ft.Container(
@@ -460,6 +465,9 @@ def show_context_menu(
             on_click=lambda _e: None,
             content=ft.Column(controls=card_controls, spacing=SPACE_0, tight=True),
         )
+        from ui.components.surfaces import apply_surface_style
+
+        apply_surface_style(menu_card, kind="popover", is_mobile=False)
 
         backdrop = ft.Container(
             left=0,

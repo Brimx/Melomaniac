@@ -384,8 +384,11 @@ def build_nav_rail(ui) -> None:
         bottom = RAIL_ITEM_H  # Config, y el perfil si está.
         if ui._rail_profile_item.visible:
             bottom += ui._rail_profile_item.height + SPACE_1
+        from ui.theme import tokens as _tok
+
+        float_pad = (2 * SPACE_2 + SPACE_3) if _tok.ACTIVE_SURFACE_STYLE == "floating" else 0
         fixed = (TITLE_BAR_H + PLAYER_BAR_H + 2 * RAIL_PAD_V + RAIL_HEADER_H + RAIL_BRAND_SLOT_SZ
-                 + 2 + 4 * SPACE_3 + bottom)  # Dos separadores y los huecos de la columna.
+                 + 2 + 4 * SPACE_3 + bottom + float_pad)  # Dos separadores y los huecos de la columna.
         height = getattr(ui.page, "height", None)
         if not isinstance(height, (int, float)) or height <= 0:
             height = WINDOW_MIN_H
@@ -971,5 +974,8 @@ def build_nav_rail(ui) -> None:
             horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
         ),
     )
+    from ui.components.surfaces import apply_surface_style
+
+    apply_surface_style(ui._nav_rail, kind="rail", is_mobile=False)
     _refresh_rail_downloads_badge(update=False)
     _refresh_rail_sync_badge()

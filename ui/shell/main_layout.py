@@ -1352,7 +1352,69 @@ class LayoutController:
 
         ui._title_bar = CustomTitleBar(ui.page)
 
-        # Layout principal: textura sutil de fondo + barra de título + rail flotante + módulo + cola lateral por empuje, y reproductor abajo.
+        from ui.theme import tokens as _tok
+
+        ui._desktop_main_row = ft.Row(
+            controls=[
+                ui._nav_rail,
+                ui._module_stack,
+                ui.player_queue,
+            ],
+            spacing=SPACE_0,
+            expand=True,
+            vertical_alignment=ft.CrossAxisAlignment.STRETCH,
+        )
+
+        def _compose_desktop_body() -> ft.Control:
+            if _tok.ACTIVE_SURFACE_STYLE == "floating" or _tok.ACTIVE_GLASS_EFFECT:
+                # En cristal/flotante, la cola se superpone a la derecha para difuminar
+                # el contenido real detrás al abrirse; player_bar va superpuesta abajo.
+                overlay_layers: list[ft.Control] = [
+                    ui._desktop_main_row,
+                    ft.Container(
+                        left=0,
+                        right=0,
+                        bottom=0,
+                        content=ui.player_bar,
+                    ),
+                ]
+                if _tok.ACTIVE_GLASS_EFFECT:
+                    if ui.player_queue in ui._desktop_main_row.controls:
+                        ui._desktop_main_row.controls.remove(ui.player_queue)
+                    overlay_layers.insert(
+                        1,
+                        ft.Container(
+                            right=0,
+                            top=0,
+                            bottom=0,
+                            content=ui.player_queue,
+                        ),
+                    )
+                elif ui.player_queue not in ui._desktop_main_row.controls:
+                    ui._desktop_main_row.controls.append(ui.player_queue)
+                return ft.Stack(
+                    controls=overlay_layers,
+                    expand=True,
+                    fit=ft.StackFit.EXPAND,
+                )
+            if ui.player_queue not in ui._desktop_main_row.controls:
+                ui._desktop_main_row.controls.append(ui.player_queue)
+            return ft.Column(
+                controls=[
+                    ui._desktop_main_row,
+                    ui.player_bar,
+                ],
+                spacing=SPACE_0,
+                expand=True,
+            )
+
+        ui._compose_desktop_body = _compose_desktop_body
+        ui._desktop_body_host = ft.Container(
+            content=_compose_desktop_body(),
+            expand=True,
+        )
+
+        # Layout principal: textura sutil de fondo + barra de título + rail + módulo + cola lateral, y reproductor abajo (superpuesto en floating/glass).
         ui.root = ft.Container(
             content=ft.Stack(
                 controls=[
@@ -1360,17 +1422,7 @@ class LayoutController:
                     ft.Column(
                         controls=[
                             ui._title_bar,
-                            ft.Row(
-                                controls=[
-                                    ui._nav_rail,
-                                    ui._module_stack,
-                                    ui.player_queue,
-                                ],
-                                spacing=SPACE_0,
-                                expand=True,
-                                vertical_alignment=ft.CrossAxisAlignment.STRETCH,
-                            ),
-                            ui.player_bar,
+                            ui._desktop_body_host,
                         ],
                         spacing=SPACE_0,
                         expand=True,

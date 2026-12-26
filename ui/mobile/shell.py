@@ -233,10 +233,14 @@ class MobileNavBar(ft.Container):
 
         for idx, (_mod_idx, label_key, glyph) in enumerate(destinations):
             active = idx == 0
+            from ui.theme.tokens import RADIUS_PILL
+
             bar = ft.Container(
-                height=2,
+                width=24,
+                height=3,
                 bgcolor=ACCENT if active else None,
-                border_radius=RADIUS_SHARP,
+                border_radius=RADIUS_PILL,
+                margin=ft.Margin.only(top=2),
                 animate=ft.Animation(MOTION_HOVER_MS, ft.AnimationCurve.EASE_OUT),
             )
             ico = app_icon(glyph, size=22, color=ACCENT if active else TEXT_MUTED, fill=active)
@@ -252,20 +256,20 @@ class MobileNavBar(ft.Container):
                         ft.Container(expand=True, alignment=ft.Alignment.CENTER, content=ico),
                     ],
                     spacing=SPACE_0,
-                    horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+                    horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
             )
             self._bars.append(bar)
             self._icons.append(ico)
             self.destinations.append(item)
 
-        nav_hairline = fade_hairline(center_color=BORDER_CONTROL, halo_color=ACCENT_HALO)
+        self._nav_hairline = fade_hairline(center_color=BORDER_CONTROL, halo_color=ACCENT_HALO)
         super().__init__(
             height=MOBILE_NAV_BAR_H,
             bgcolor=BG_PANEL,
             content=ft.Column(
                 controls=[
-                    nav_hairline,
+                    self._nav_hairline,
                     ft.Row(
                         controls=self.destinations,
                         spacing=SPACE_0,
@@ -277,6 +281,19 @@ class MobileNavBar(ft.Container):
                 expand=True,
             ),
         )
+
+        self.refresh_surface_style(update=False)
+
+    def refresh_surface_style(self, *, update: bool = True) -> None:
+        from ui.components.surfaces import apply_surface_style
+        from ui.theme import tokens as _tok
+
+        self._nav_hairline.visible = (
+            _tok.ACTIVE_SURFACE_STYLE == "docked" and not _tok.ACTIVE_GLASS_EFFECT
+        )
+        apply_surface_style(self, kind="mobile_nav", is_mobile=True)
+        if update:
+            safe_update(self)
 
     @property
     def selected_index(self) -> int:
@@ -426,28 +443,66 @@ class MobileShell(ft.SafeArea):
             MOBILE_NAV_DESTS,
             on_select=self._on_nav_idx,
         )
-
-        body = ft.Container(
+        self._module_stack = module_stack
+        self._body = ft.Container(
             bgcolor=None,
             expand=True,
-            content=ft.Column(
-                controls=[
-                    self.header,
-                    module_stack,
-                    self.mini_player,
-                    self.nav_bar,
-                ],
-                spacing=SPACE_0,
-                expand=True,
-            ),
+            content=self._compose_body_layout(),
         )
 
         super().__init__(
-            content=body,
+            content=self._body,
             expand=True,
         )
 
         self.sync_module(self._route[0])
+
+    def _compose_body_layout(self) -> ft.Control:
+        """Con ``floating`` o cristal activo superpone mini reproductor y nav sobre el scroll."""
+        from ui.components.surfaces import apply_surface_style
+        from ui.theme import tokens as _tok
+
+        apply_surface_style(self.header, kind="mobile_header", is_mobile=True)
+        if _tok.ACTIVE_SURFACE_STYLE == "floating" or _tok.ACTIVE_GLASS_EFFECT:
+            bottom_overlay = ft.Container(
+                left=0,
+                right=0,
+                bottom=0,
+                content=ft.Column(
+                    controls=[self.mini_player, self.nav_bar],
+                    spacing=SPACE_0,
+                    tight=True,
+                ),
+            )
+            return ft.Stack(
+                controls=[
+                    ft.Column(
+                        controls=[self.header, self._module_stack],
+                        spacing=SPACE_0,
+                        expand=True,
+                    ),
+                    bottom_overlay,
+                ],
+                expand=True,
+                fit=ft.StackFit.EXPAND,
+            )
+        return ft.Column(
+            controls=[
+                self.header,
+                self._module_stack,
+                self.mini_player,
+                self.nav_bar,
+            ],
+            spacing=SPACE_0,
+            expand=True,
+        )
+
+    def refresh_surface_chrome(self, *, update: bool = True) -> None:
+        self.mini_player.refresh_surface_style(update=False)
+        self.nav_bar.refresh_surface_style(update=False)
+        self._body.content = self._compose_body_layout()
+        if update:
+            safe_update(self._body)
 
     def _secondary_actions(self):
         return [

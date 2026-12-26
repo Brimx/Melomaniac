@@ -1100,6 +1100,65 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
         [view._theme_grid, apply_row],
     )
 
+    view._radius_preset_seg = app_segmented_toggle(
+        [
+            ("neo_ukiyo", t("config.appearance.style.radius_neo_ukiyo")),
+            ("soft", t("config.appearance.style.radius_soft")),
+            ("round", t("config.appearance.style.radius_round")),
+        ],
+        settings_store.get_ui_radius_preset(),
+        on_change=getattr(view, "_on_radius_preset_change", None),
+    )
+    view._surface_style_seg = app_segmented_toggle(
+        [
+            ("docked", t("config.appearance.style.surface_docked")),
+            ("floating", t("config.appearance.style.surface_floating")),
+        ],
+        settings_store.get_ui_surface_style(),
+        on_change=getattr(view, "_on_surface_style_change", None),
+    )
+    glass_on = settings_store.get_ui_glass_effect()
+    view._glass_effect_sw = app_switch(
+        value=glass_on,
+        on_change=getattr(view, "_on_glass_effect_change", None),
+    )
+    view._glass_grain_seg = app_segmented_toggle(
+        [
+            ("none", t("config.appearance.style.grain_none")),
+            ("subtle", t("config.appearance.style.grain_subtle")),
+            ("acrylic", t("config.appearance.style.grain_acrylic")),
+        ],
+        settings_store.get_ui_glass_grain(),
+        on_change=getattr(view, "_on_glass_grain_change", None),
+    )
+    view._glass_grain_seg.disabled = not glass_on
+    estilo_card = cfg_card(
+        t("config.appearance.style.card_title"),
+        t("config.appearance.style.card_subtitle"),
+        [
+            cfg_row(
+                t("config.appearance.style.radius_label"),
+                t("config.appearance.style.radius_desc"),
+                view._radius_preset_seg,
+            ),
+            cfg_row(
+                t("config.appearance.style.surface_label"),
+                t("config.appearance.style.surface_desc"),
+                view._surface_style_seg,
+            ),
+            cfg_row(
+                t("config.appearance.style.glass_label"),
+                t("config.appearance.style.glass_desc"),
+                view._glass_effect_sw,
+            ),
+            cfg_row(
+                t("config.appearance.style.grain_label"),
+                t("config.appearance.style.grain_desc"),
+                view._glass_grain_seg,
+            ),
+        ],
+    )
+
     tex_val = settings_store.get_bg_texture()
     tex_seg = app_segmented_control(
         [("sei", "Seigaiha"), ("none", t("config.appearance.texture.none"))],
@@ -1199,7 +1258,7 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
         ],
     )
 
-    return [tema_card, fondo_card, explicit_card, idioma_card, movimiento_link_card]
+    return [tema_card, estilo_card, fondo_card, explicit_card, idioma_card, movimiento_link_card]
 
 
 # ── Sección 07: Datos ──────────────────────────────────────────────────
