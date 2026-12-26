@@ -375,13 +375,14 @@ class SyncViewPreReleaseTests(unittest.IsolatedAsyncioTestCase):
         link = SyncLink(
             link_id="lnk-1",
             source=PlaylistRef(platform="Spotify", playlist_id="sp-1", account_id="acc-1"),
-            target=DownloadTarget(manifest_id="man-1", directory="/tmp/dl"),
+            target=DownloadTarget(manifest_id="man-1", directory=str(Path("/tmp/dl").absolute())),
             mirror_deletions=False,
         )
         store = SimpleNamespace(
             links=MagicMock(return_value=[link]),
             get=MagicMock(return_value=link),
             items=MagicMock(return_value=[]),
+            names=MagicMock(return_value={}),
             runs=MagicMock(return_value=[]),
             set_mirror_deletions=MagicMock(),
         )
