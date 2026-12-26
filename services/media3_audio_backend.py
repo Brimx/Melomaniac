@@ -117,8 +117,8 @@ class Media3AudioBackend:
                 except Exception:
                     pass
 
-    def _spawn(self, coro) -> None:
-        if self._disposed:
+    def _spawn(self, coro, *, allow_disposed: bool = False) -> None:
+        if self._disposed and not allow_disposed:
             coro.close()
             return
         run_task = getattr(self._page, "run_task", None)
@@ -456,7 +456,7 @@ class Media3AudioBackend:
         self._disposed = True
         self._state = PlaybackState.DISPOSED
         try:
-            self._spawn(self._ctrl.release())
+            self._spawn(self._ctrl.release(), allow_disposed=True)
         except Exception:
             pass
         overlay = getattr(self._page, "overlay", None)
