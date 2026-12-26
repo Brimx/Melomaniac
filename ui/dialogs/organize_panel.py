@@ -348,12 +348,21 @@ def show_group_dialog(page: ft.Page, state) -> None:
     songs_all = src[:]  # para buscador canciones
 
     # Los índices identifican las divisiones mientras se edita el formulario.
+    # Conservamos selecciones y nombres por índice al cambiar la cantidad.
+    saved_divisions: dict[int, dict] = {}
+    saved_names: dict[int, str] = {}
     divisions_state: dict[int, dict] = {}
+
     def _init_divisions():
         n = int(max_divs["value"])
+        for idx, st in divisions_state.items():
+            saved_divisions[idx] = st
         divisions_state.clear()
         for index in range(1, n + 1):
-            divisions_state[index] = {"artists": set(), "albums": set(), "songs": set()}
+            divisions_state[index] = saved_divisions.setdefault(
+                index,
+                {"artists": set(), "albums": set(), "songs": set()},
+            )
     _init_divisions()
 
     # nombre fields por división
@@ -365,8 +374,9 @@ def show_group_dialog(page: ft.Page, state) -> None:
     def _build_division_panel(index: int):
         st = divisions_state[index]
         default_name = t("dialogs.organize.division_default_name", index=index)
+        initial_name = saved_names.get(index) or default_name
         # nombre editable
-        name_tf = track_input_focus(ft.TextField(value=default_name, label=t("dialogs.organize.division_name_label", division=default_name), height=36, bgcolor=BG_INPUT, border=input_border(), text_style=ft.TextStyle(size=11, color=TEXT_PRIMARY), label_style=ft.TextStyle(size=FS_META, color=TEXT_MUTED)))
+        name_tf = track_input_focus(ft.TextField(value=initial_name, label=t("dialogs.organize.division_name_label", division=default_name), height=36, bgcolor=BG_INPUT, border=input_border(), text_style=ft.TextStyle(size=11, color=TEXT_PRIMARY), label_style=ft.TextStyle(size=FS_META, color=TEXT_MUTED)))
         name_fields[index] = name_tf
 
         # buscadores + listas por tipo
@@ -483,6 +493,9 @@ def show_group_dialog(page: ft.Page, state) -> None:
         )
 
     def _rebuild_divisions():
+        for idx, tf in name_fields.items():
+            if tf.value is not None:
+                saved_names[idx] = tf.value
         _init_divisions()
         divisions_col.controls.clear()
         name_fields.clear()
