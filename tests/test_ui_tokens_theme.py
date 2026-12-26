@@ -27,7 +27,7 @@ def _run_in_subprocess(code: str) -> None:
 class TestTokensAndTheme(unittest.TestCase):
     def test_tokens_a1_values(self) -> None:
         self.assertEqual(tokens.MOTION_REVEAL_MS, 400)
-        self.assertEqual(tokens.TEXT_MUTED.upper(), "#FF848DA1")
+        self.assertEqual(tokens._BASE_THEME_TOKENS["TEXT_MUTED"].upper(), "#FF848DA1")
 
     def test_app_oled_theme_and_widgets(self) -> None:
         _run_in_subprocess(

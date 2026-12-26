@@ -390,8 +390,11 @@ class CoverCachePruneConcurrencyTests(unittest.TestCase):
 
 
 class TokensScalingAndFocusTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._orig_theme = tokens.ACTIVE_THEME
+
     def tearDown(self) -> None:
-        tokens.apply_theme_tokens("sala")
+        tokens.reload_theme_live(None, self._orig_theme)
 
     def test_theme_tokens_validates_keys_and_resets_to_sala(self) -> None:
         base_accent = tokens._BASE_THEME_TOKENS["ACCENT"]

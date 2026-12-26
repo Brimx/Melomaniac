@@ -14,7 +14,7 @@ import audit_ui  # noqa: E402
 
 class TokensTest(unittest.TestCase):
     def test_tokens(self):
-        self.assertEqual(t.TEXT_PRIMARY, "#FFF2EDE4")
+        self.assertEqual(t._BASE_THEME_TOKENS["TEXT_PRIMARY"], "#FFF2EDE4")
         self.assertEqual((t.RADIUS_NONE, t.RADIUS_SHARP, t.RADIUS_SM), (0, 3, 6))
         self.assertEqual(t.HANKO, "#FFD9443B")
         self.assertEqual(t.ONBOARDING_DISC_SEAL, t.SEAL_COLOR)

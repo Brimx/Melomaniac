@@ -619,11 +619,40 @@ def _recolor_control_tree(roots: list, color_map: dict[str, str]) -> int:
         try:
             shadow = getattr(node, "shadow", None)
             if isinstance(shadow, ft.BoxShadow):
+                old_c = getattr(shadow, "color", None)
                 _remap_state_or_value(shadow, color_map, ci_map)
+                if getattr(shadow, "color", None) != old_c:
+                    node.shadow = ft.BoxShadow(
+                        spread_radius=shadow.spread_radius,
+                        blur_radius=shadow.blur_radius,
+                        color=shadow.color,
+                        offset=shadow.offset,
+                        blur_style=shadow.blur_style,
+                    )
+                    updated += 1
             elif isinstance(shadow, list):
+                sh_changed = False
+                new_shadows = []
                 for sh in shadow:
                     if isinstance(sh, ft.BoxShadow):
+                        old_c = getattr(sh, "color", None)
                         _remap_state_or_value(sh, color_map, ci_map)
+                        if getattr(sh, "color", None) != old_c:
+                            sh_changed = True
+                            new_shadows.append(
+                                ft.BoxShadow(
+                                    spread_radius=sh.spread_radius,
+                                    blur_radius=sh.blur_radius,
+                                    color=sh.color,
+                                    offset=sh.offset,
+                                    blur_style=sh.blur_style,
+                                )
+                            )
+                            continue
+                    new_shadows.append(sh)
+                if sh_changed:
+                    node.shadow = new_shadows
+                    updated += 1
         except Exception:
             pass
         try:
@@ -721,7 +750,10 @@ def reload_theme_live(page, theme_id: str, *, brightness: str | None = None) -> 
         if not isinstance(mod_dict, dict):
             continue
         for key in _THEME_TOKEN_KEYS:
-            if key in mod_dict and mod_dict[key] == old_tokens[key]:
+            if key in mod_dict and (
+                mod_dict[key] == old_tokens[key]
+                or (isinstance(mod_dict[key], str) and mod_dict[key].startswith("#"))
+            ):
                 mod_dict[key] = new_tokens[key]
         _remap_module_function_defaults(mod_name, mod_dict, color_map)
 
@@ -753,6 +785,14 @@ def reload_theme_live(page, theme_id: str, *, brightness: str | None = None) -> 
                     child = getattr(view, attr, None)
                     if child is not None:
                         roots.append(child)
+        get_extra = getattr(page, "_get_theme_roots", None)
+        if callable(get_extra):
+            try:
+                extra_roots = get_extra()
+                if isinstance(extra_roots, (list, tuple)):
+                    roots.extend(extra_roots)
+            except Exception:
+                pass
         if roots and color_map:
             _recolor_control_tree(roots, color_map)
         safe_update(page)
@@ -763,7 +803,7 @@ def reload_theme_live(page, theme_id: str, *, brightness: str | None = None) -> 
 ACTIVE_THEME = "sala"
 try:
     from services.settings_store import get_theme as _get_saved_theme
-    ACTIVE_THEME = apply_theme_tokens(_get_saved_theme())
+    ACTIVE_THEME = apply_theme_tokens(resolve_effective_theme(_get_saved_theme()))
 except Exception as _theme_exc:
     _LOG.warning("No se pudo aplicar el tema guardado; usando 'sala': %s", _theme_exc)
     ACTIVE_THEME = "sala"

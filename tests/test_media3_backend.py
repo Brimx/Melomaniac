@@ -253,6 +253,10 @@ class TestMedia3AudioBackend(unittest.IsolatedAsyncioTestCase):
             root
             / "extensions/flet_media3_audio/flutter/flet_media3_audio/android/src/main/kotlin/com/brimx/media3/Media3AudioPlugin.kt"
         ).read_text(encoding="utf-8")
+        manifest_xml = (
+            root
+            / "extensions/flet_media3_audio/flutter/flet_media3_audio/android/src/main/AndroidManifest.xml"
+        ).read_text(encoding="utf-8")
         app_py = (root / "app.py").read_text(encoding="utf-8")
 
         self.assertLess(media_svc.index("exo.playWhenReady = true"), media_svc.index("exo.prepare()"))
@@ -261,15 +265,20 @@ class TestMedia3AudioBackend(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Process.killProcess", media_svc)
         self.assertIn("attachedActivity?.isFinishing", plugin_kt)
         self.assertIn("AppLifecycleState.DETACH", app_py)
+        # stopWithTask=false garantiza que Android invoque onTaskRemoved al deslizar desde Recientes,
+        # y onDetachedFromEngine siempre cierra el PID para evitar pantalla negra al reabrir Flet.
+        self.assertIn('android:stopWithTask="false"', manifest_xml)
+        detach_fn = plugin_kt.split("override fun onDetachedFromEngine", 1)[1].split("private fun ", 1)[0]
+        self.assertIn("Process.killProcess", detach_fn)
+        self.assertNotIn("if (!Media3AudioEngine.isPlaying())", detach_fn)
         # Blindajes preventivos Motorola G22/G32 (PCM 16-bit, sin offload, EQ en STATE_READY,
-        # WAKE_MODE_LOCAL, artwork base64 y preservación de música activa en onDetachedFromEngine).
+        # WAKE_MODE_LOCAL y artwork base64).
         self.assertIn("setEnableFloatOutput(false)", media_svc)
         self.assertIn("AudioOffloadPreferences.DEFAULT", media_svc)
         self.assertIn("WAKE_MODE_LOCAL", media_svc)
         self.assertNotIn("WAKE_MODE_NETWORK", media_svc)
         self.assertIn("player?.playbackState != Player.STATE_READY", media_svc)
         self.assertIn("PICTURE_TYPE_FRONT_COVER", media_svc)
-        self.assertIn("if (!Media3AudioEngine.isPlaying())", plugin_kt)
 
     def test_media3_rpc_position_and_duration_timeout_safely(self) -> None:
         import asyncio

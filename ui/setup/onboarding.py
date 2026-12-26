@@ -373,9 +373,8 @@ def _step_connect(view: "OnboardingView") -> list[ft.Control]:
 
 def _step_appearance(view: "OnboardingView") -> list[ft.Control]:
     """Paso de Apariencia (I2): «Seguir el sistema» + 7 temas con preview en vivo."""
+    from ui.theme import tokens as tok_mod
     from ui.theme.tokens import (
-        ACCENT_HALO,
-        BORDER_CONTROL,
         IMPLEMENTED_THEMES,
         get_theme_swatches,
         reload_theme_live,
@@ -392,8 +391,12 @@ def _step_appearance(view: "OnboardingView") -> list[ft.Control]:
         cur = selected_ref[0]
         for tid, (tile, check_icon) in rows_by_id.items():
             active = tid == cur
-            tile.bgcolor = ACCENT_HALO if active else BG_SURFACE
-            tile.border = ft.Border.all(1.5 if active else 0.8, ACCENT if active else BORDER_MUTED)
+            tile.bgcolor = tok_mod.ACCENT_HALO if active else tok_mod.BG_SURFACE
+            tile.border = ft.Border.all(
+                1.5 if active else 0.8,
+                tok_mod.ACCENT if active else tok_mod.BORDER_MUTED,
+            )
+            check_icon.color = tok_mod.ACCENT
             check_icon.visible = active
 
     def _pick(tid: str) -> None:
@@ -410,8 +413,8 @@ def _step_appearance(view: "OnboardingView") -> list[ft.Control]:
         eff = resolve_effective_theme(tid, page=page)
         bg_d, bg_s, acc = get_theme_swatches(eff)
         dots = [
-            ft.Container(width=12, height=12, bgcolor=bg_d, border=ft.Border.all(0.8, BORDER_CONTROL), border_radius=RADIUS_SM),
-            ft.Container(width=12, height=12, bgcolor=bg_s, border=ft.Border.all(0.8, BORDER_CONTROL), border_radius=RADIUS_SM),
+            ft.Container(width=12, height=12, bgcolor=bg_d, border=ft.Border.all(0.8, tok_mod.BORDER_CONTROL), border_radius=RADIUS_SM),
+            ft.Container(width=12, height=12, bgcolor=bg_s, border=ft.Border.all(0.8, tok_mod.BORDER_CONTROL), border_radius=RADIUS_SM),
             ft.Container(width=12, height=12, bgcolor=acc, border_radius=RADIUS_SM),
         ]
         for dot in dots:
@@ -424,11 +427,11 @@ def _step_appearance(view: "OnboardingView") -> list[ft.Control]:
 
     def _build_option(tid: str, label: str, desc: str) -> ft.Container:
         active = tid == selected_ref[0]
-        check = app_icon(PIcons.CHECK_CIRCLE, size=18, color=ACCENT)
+        check = app_icon(PIcons.CHECK_CIRCLE, size=18, color=tok_mod.ACCENT)
         check.visible = active
         tile = ft.Container(
-            bgcolor=ACCENT_HALO if active else BG_SURFACE,
-            border=ft.Border.all(1.5 if active else 0.8, ACCENT if active else BORDER_MUTED),
+            bgcolor=tok_mod.ACCENT_HALO if active else tok_mod.BG_SURFACE,
+            border=ft.Border.all(1.5 if active else 0.8, tok_mod.ACCENT if active else tok_mod.BORDER_MUTED),
             border_radius=RADIUS_SM,
             padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_2),
             ink=True,

@@ -83,7 +83,7 @@ class SettingsStoreConfigTests(unittest.TestCase):
         self.assertTrue(settings_store.get_scene_show_disc())
         self.assertTrue(settings_store.get_scene_ambient_bg())
         self.assertFalse(settings_store.get_reduce_motion())
-        self.assertEqual(settings_store.get_theme(), "sala")
+        self.assertEqual(settings_store.get_theme(), "system")
 
         settings_store.set_lyrics_enabled(False)
         settings_store.set_lyrics_provider("local")
@@ -113,13 +113,13 @@ class SettingsStoreConfigTests(unittest.TestCase):
 
     def test_theme_validation_and_reset(self) -> None:
         settings_store.set_theme("desconocido")
-        self.assertEqual(settings_store.get_theme(), "sala")
+        self.assertEqual(settings_store.get_theme(), "system")
 
         settings_store.set_onboarding_done(True)
         settings_store.set_theme("washi")
         settings_store.reset_settings(preserve_onboarding=True)
         self.assertTrue(settings_store.get_onboarding_done())
-        self.assertEqual(settings_store.get_theme(), "sala")
+        self.assertEqual(settings_store.get_theme(), "system")
 
 
 class ConfigViewTests(unittest.TestCase):
@@ -256,6 +256,7 @@ class ConfigViewTests(unittest.TestCase):
         self.assertIn("washi", view._theme_tiles)
         from ui.theme import tokens as tok_mod
         from ui.theme.tokens import is_light_theme, reload_theme_live
+        orig_theme = tok_mod.ACTIVE_THEME
         try:
             view._on_theme_change(SimpleNamespace(control=SimpleNamespace(value="bermellon")))
             view._on_apply_theme()
@@ -272,6 +273,8 @@ class ConfigViewTests(unittest.TestCase):
         finally:
             reload_theme_live(view._page_ref, "sala")
             self.assertEqual(view._page_ref.theme_mode, ft.ThemeMode.DARK)
+            if orig_theme != "sala":
+                reload_theme_live(view._page_ref, orig_theme)
 
     def test_selection_accent_updates_live_across_sala_matcha_washi_and_back(self) -> None:
         from ui.components.widgets import app_dialog, app_text, input_border, selection_border
@@ -281,8 +284,16 @@ class ConfigViewTests(unittest.TestCase):
 
         page = _mock_page(1280)
         page.controls = []
+        orig_theme = tok_mod.ACTIVE_THEME
         reload_theme_live(page, "sala")
         try:
+            # Panel no montado aún en page.controls (p. ej. HomeView/SearchView en _module_panels)
+            unmounted_card = ft.Container(
+                bgcolor=tok_mod.BG_PANEL,
+                shadow=[ft.BoxShadow(blur_radius=0, spread_radius=0, offset=ft.Offset(2, 2), color=tok_mod.SHADOW_INK)],
+                content=ft.Text("Unmounted", color=tok_mod.ACCENT),
+            )
+            page._get_theme_roots = lambda: [unmounted_card]
             # Controles montados en Sala de escucha
             mounted_row = ft.Container(
                 bgcolor=tok_mod.BG_HOVER,
@@ -302,6 +313,8 @@ class ConfigViewTests(unittest.TestCase):
             self.assertEqual(mounted_row.border.left.color, matcha_accent)
             self.assertEqual(mounted_row.bgcolor, matcha_hover)
             self.assertEqual(mounted_row.content.fill_color[ft.ControlState.SELECTED], matcha_accent)
+            self.assertEqual(unmounted_card.content.color, matcha_accent)
+            self.assertEqual(unmounted_card.shadow[0].color, DARK_THEME_OVERRIDES["matcha"]["SHADOW_INK"])
 
             fresh_row = ft.Container()
             apply_row_visual_state(fresh_row, selected=True)
@@ -337,6 +350,8 @@ class ConfigViewTests(unittest.TestCase):
         finally:
             reload_theme_live(page, "sala")
             self.assertEqual(selection_border(True).left.color, tok_mod._BASE_THEME_TOKENS["ACCENT"])
+            if orig_theme != "sala":
+                reload_theme_live(page, orig_theme)
 
     def test_descargas_mp4_lyrics_dropdown_persists_even_when_download_embed_off(self) -> None:
         on_change = MagicMock()

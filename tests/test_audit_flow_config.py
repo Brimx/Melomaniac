@@ -35,7 +35,7 @@ class TestBatch1SettingsDialogsNetwork(unittest.TestCase):
                 self.assertEqual(settings_store.get_download_dir(), str(Path(tmp) / "dl"))
                 self.assertEqual(settings_store.get_local_folders(), [str(Path(tmp) / "music")])
                 self.assertTrue(settings_store.get_onboarding_done())
-                self.assertEqual(settings_store.get_theme(), "sala")
+                self.assertEqual(settings_store.get_theme(), "system")
                 self.assertEqual(settings_store.get_volume(), 1.0)
 
     def test_unused_queue_mode_removed(self) -> None:

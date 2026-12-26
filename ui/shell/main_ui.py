@@ -240,6 +240,10 @@ class PlaylistManagerUI:
 
         self._build_nav_rail()
         self._build_modules_and_root()
+        try:
+            setattr(self.page, "_get_theme_roots", self._all_theme_roots)
+        except Exception:
+            pass
         if getattr(self, "player_bar", None) is not None:
             def _toggle_bar_panel(tab: str) -> None:
                 pq = getattr(self, "player_queue", None)
@@ -903,6 +907,28 @@ class PlaylistManagerUI:
     _ensure_skeletons_pulsing = ui_track_list._ensure_skeletons_pulsing
     _ensure_preview_skeletons_pulsing = ui_track_list._ensure_preview_skeletons_pulsing
     _stop_skeleton_pulse = ui_track_list._stop_skeleton_pulse
+
+    def _all_theme_roots(self) -> list:
+        """Devuelve todas las vistas/paneles instanciados (visitados o no) para recolor en vivo."""
+        roots: list = list(getattr(self, "_module_panels", None) or [])
+        for attr in (
+            "_entity_view",
+            "player_queue",
+            "player_bar",
+            "_mobile_shell",
+            "_nav_rail",
+            "_title_bar",
+            "_bg_texture_layer",
+        ):
+            obj = getattr(self, attr, None)
+            if obj is not None:
+                roots.append(obj)
+        pb = getattr(self, "player_bar", None)
+        if pb is not None:
+            scene = getattr(pb, "_now_playing_scene", None)
+            if scene is not None:
+                roots.append(scene)
+        return roots
 
     def _on_config_changed(self) -> None:
         """Propaga un cambio de preferencias a las vistas que las leen.

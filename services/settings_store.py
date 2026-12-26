@@ -1076,13 +1076,13 @@ def set_font_scale(scale: int) -> None:
 
 
 def get_theme() -> str:
-    """Identificador del tema visual elegido ('sala', 'bermellon', etc.)."""
-    return _get_choice(_KEY_THEME, "sala", VALID_THEMES)
+    """Identificador del tema visual elegido ('system', 'sala', 'bermellon', etc.)."""
+    return _get_choice(_KEY_THEME, "system", VALID_THEMES)
 
 
 def set_theme(theme_id: str) -> None:
     """Persiste el tema visual elegido."""
-    _set_choice(_KEY_THEME, theme_id, "sala", VALID_THEMES)
+    _set_choice(_KEY_THEME, theme_id, "system", VALID_THEMES)
 
 
 def get_language() -> str:
