@@ -214,16 +214,36 @@ def _mount_search_view(ui) -> None:
         stack.controls = [search]
 
 
+def _active_module_panel(ui) -> Any:
+    """Devuelve el panel del módulo activo según ``_current_module``."""
+    panels = getattr(ui, "_module_panels", None)
+    idx = getattr(ui, "_current_module", 0)
+    if isinstance(panels, (list, tuple)) and 0 <= idx < len(panels):
+        return panels[idx]
+    return None
+
+
 def _close_entity_overlay(ui) -> None:
     ev = getattr(ui, "_entity_view", None)
     stack = getattr(ui, "_module_stack", None)
     changed = False
+    was_open = False
     if ev is not None and ev.visible:
         ev.visible = False
         changed = True
+        was_open = True
     if stack is not None and ev is not None and ev in stack.controls:
-        stack.controls.remove(ev)
+        was_open = True
         changed = True
+    if was_open:
+        curr = _active_module_panel(ui)
+        if curr is not None:
+            curr.visible = True
+        if stack is not None:
+            if curr is not None:
+                stack.controls = [curr]
+            elif ev in stack.controls:
+                stack.controls.remove(ev)
     if changed:
         if not safe_update(stack):
             safe_update(ev)
@@ -237,12 +257,23 @@ def _open_entity_target(ui) -> Any:
     ev = getattr(ui, "_entity_view", None)
     if ev is not None:
         stack = getattr(ui, "_module_stack", None)
-        mounted_now = False
-        if stack is not None and ev not in stack.controls:
-            stack.controls.append(ev)
-            mounted_now = True
-        if not ev.visible or mounted_now:
+        changed = False
+        curr = _active_module_panel(ui)
+        if curr is not None and curr is not ev and getattr(curr, "visible", True):
+            curr.visible = False
+            changed = True
+        if stack is not None:
+            for ctrl in list(stack.controls):
+                if ctrl is not ev and getattr(ctrl, "visible", True):
+                    ctrl.visible = False
+                    changed = True
+            if stack.controls != [ev]:
+                stack.controls = [ev]
+                changed = True
+        if not ev.visible:
             ev.visible = True
+            changed = True
+        if changed:
             if not safe_update(stack):
                 safe_update(ev)
         return ev

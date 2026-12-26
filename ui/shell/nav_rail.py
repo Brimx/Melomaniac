@@ -216,6 +216,26 @@ def _persist_rail_collapsed(collapsed: bool) -> None:
     loop.create_task(asyncio.to_thread(_save_rail_collapsed_sync, collapsed))
 
 
+def _persist_last_module(idx: int) -> None:
+    """Persiste el último módulo activo fuera del hilo UI cuando hay loop activo."""
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        try:
+            settings_store.set_last_module(idx)
+        except Exception:
+            pass
+        return
+
+    async def _write() -> None:
+        try:
+            await asyncio.to_thread(settings_store.set_last_module, idx)
+        except Exception:
+            pass
+
+    loop.create_task(_write())
+
+
 def _active_downloads_count(state) -> int:
     """Cuenta descargas activas/en espera para el badge del rail."""
     if state is None:
@@ -250,11 +270,16 @@ def build_nav_rail(ui) -> None:
     ui._rail_viewport = 0.0  # Desconocido hasta el primer desplazamiento.
 
     def _select_module(idx: int, *, reveal: bool = True) -> None:
-        close_overlay = getattr(ui, "_close_entity_overlay", None)
-        if callable(close_overlay):
-            close_overlay()
-        if idx == ui._current_module or not 0 <= idx < len(ui._module_panels):
+        if idx == ui._current_module:
+            close_overlay = getattr(ui, "_close_entity_overlay", None)
+            if callable(close_overlay):
+                close_overlay()
             return
+        if not 0 <= idx < len(ui._module_panels):
+            return
+        ev = getattr(ui, "_entity_view", None)
+        if ev is not None and getattr(ev, "visible", False):
+            ev.visible = False
         prev_idx = ui._current_module
         ui._current_module = idx
         try:
@@ -274,33 +299,26 @@ def build_nav_rail(ui) -> None:
             stack = getattr(ui, "_module_stack", None)
             if stack is not None and curr_panel is not None:
                 stack.controls = [curr_panel]
+            if curr_panel is not None and hasattr(curr_panel, "refresh"):
+                try:
+                    curr_panel.refresh(update=False)
+                except TypeError:
+                    curr_panel.refresh()
+            if idx == 0:
+                ui._sync_skeleton_count()
+                if getattr(ui, "_gestion_dirty", False):
+                    ui._on_state_changed()
             ui._refresh_rail_selection()
             if reveal:
                 _reveal_rail_item(idx)
             mobile_shell = getattr(ui, "_mobile_shell", None)
             if mobile_shell is not None and hasattr(mobile_shell, "sync_module"):
                 mobile_shell.sync_module(idx)
-            # Publica el cambio visual de pestaña antes de refrescar contenido diferido.
-            safe_update(stack if stack is not None else prev_panel)
-            safe_update(ui._nav_rail)
-            if curr_panel is not None and hasattr(curr_panel, "refresh"):
-                try:
-                    curr_panel.refresh(update=False)
-                except TypeError:
-                    curr_panel.refresh()
-                    refreshed_self = True
-            if idx == 0:
-                ui._sync_skeleton_count()
-                if getattr(ui, "_gestion_dirty", False):
-                    ui._on_state_changed()
-                    refreshed_self = True
-            if not refreshed_self:
-                if not safe_update(curr_panel):
-                    safe_update(ui._module_stack)
-            try:
-                settings_store.set_last_module(idx)
-            except Exception:
-                pass
+            # Una sola publicación del stack ya refrescado evita serializar el panel dos veces.
+            safe_update(stack if stack is not None else curr_panel)
+            if mobile_shell is None:
+                safe_update(ui._nav_rail)
+            _persist_last_module(idx)
         except Exception:
             log.exception("No se pudo abrir el módulo %s", idx)
             ui._current_module = prev_idx

@@ -403,6 +403,13 @@ class PlaylistManagerUI:
                     self._select_module(target_mod)
             self._telemetry.sync_mode()
             self.page.update()
+            try:
+                from ui.player.bar_layout import prewarm_scene_vinyl_png
+                from ui.player.scene_metrics import _DISC_SIZE
+
+                await asyncio.to_thread(prewarm_scene_vinyl_png, _DISC_SIZE)
+            except Exception:
+                pass
 
         page.run_task(_initial_sync)
 

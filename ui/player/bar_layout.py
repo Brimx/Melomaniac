@@ -239,9 +239,34 @@ def _render_vinyl_pngs(
         dr.ellipse((mx - mark_r, my - mark_r, mx + mark_r, my + mark_r), fill=_hex_to_rgba(text_primary, 0.45))
 
     buf_s, buf_r = io.BytesIO(), io.BytesIO()
-    im_s.save(buf_s, format="PNG", optimize=True)
-    im_r.save(buf_r, format="PNG", optimize=True)
+    im_s.save(buf_s, format="PNG", compress_level=1)
+    im_r.save(buf_r, format="PNG", compress_level=1)
     return buf_s.getvalue(), buf_r.getvalue()
+
+
+def _vinyl_palette_for_current_theme() -> tuple[str, ...]:
+    from ui.theme.tokens import (
+        VINYL_LIGHT_BODY_COLORS,
+        VINYL_LIGHT_TEXT,
+        is_light_theme as _is_light_theme,
+    )
+
+    if _is_light_theme():
+        # El vinilo conserva tono grafito/negro auténtico sobre el papel claro Washi.
+        return (
+            *VINYL_LIGHT_BODY_COLORS,
+            ACCENT, ACCENT_DIM, ACCENT_HALO, ACCENT_HOVER, VINYL_LIGHT_TEXT,
+        )
+    return (
+        BG_DEEP, BG_PANEL, BG_INPUT, SIDEBAR_BG,
+        BORDER_LIGHT, BORDER_MUTED,
+        ACCENT, ACCENT_DIM, ACCENT_HALO, ACCENT_HOVER, TEXT_PRIMARY,
+    )
+
+
+def prewarm_scene_vinyl_png(size: int = 300) -> None:
+    """Precalienta fuera del hilo UI el PNG del vinilo grande de Reproduciendo."""
+    _render_vinyl_pngs(size, False, _vinyl_palette_for_current_theme())
 
 
 class VinylDisc(ft.Stack):
@@ -267,24 +292,7 @@ class VinylDisc(ft.Stack):
         self._size = size
         self._compact = compact
 
-        from ui.theme.tokens import (
-            VINYL_LIGHT_BODY_COLORS,
-            VINYL_LIGHT_TEXT,
-            is_light_theme as _is_light_theme,
-        )
-
-        if _is_light_theme():
-            # El vinilo conserva tono grafito/negro auténtico sobre el papel claro Washi.
-            palette = (
-                *VINYL_LIGHT_BODY_COLORS,
-                ACCENT, ACCENT_DIM, ACCENT_HALO, ACCENT_HOVER, VINYL_LIGHT_TEXT,
-            )
-        else:
-            palette = (
-                BG_DEEP, BG_PANEL, BG_INPUT, SIDEBAR_BG,
-                BORDER_LIGHT, BORDER_MUTED,
-                ACCENT, ACCENT_DIM, ACCENT_HALO, ACCENT_HOVER, TEXT_PRIMARY,
-            )
+        palette = _vinyl_palette_for_current_theme()
         pngs = _render_vinyl_pngs(size, compact, palette)
         if pngs is not None:
             static_bytes, rot_bytes = pngs

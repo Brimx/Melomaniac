@@ -108,7 +108,7 @@ def _on_scene_resize(scene, e: ft.LayoutSizeChangeEvent) -> None:
     scene._apply_right_panel()
 
 
-def _apply_right_panel(scene, *, animate: bool = True) -> None:
+def _apply_right_panel(scene, *, animate: bool = True, publish: bool = True) -> None:
     """Reparte el ancho entre reproductor y panel Letra/Cola.
 
     En escritorio conviven en dos columnas; por debajo de
@@ -125,7 +125,7 @@ def _apply_right_panel(scene, *, animate: bool = True) -> None:
     scene._right_gen += 1
     gen = scene._right_gen
 
-    scene._sync_mode_dock_styles()
+    scene._sync_mode_dock_styles(update=publish)
 
     # En pantallas estrechas escalamos funda + vinilo en eje vertical (disco asomando abajo)
     # para aprovechar el ancho y mantener simetría horizontal perfecta.
@@ -187,7 +187,8 @@ def _apply_right_panel(scene, *, animate: bool = True) -> None:
     scene._left_col.expand = True if compact else None
     scene._right_inner.width = None if compact else _RIGHT_COL_W
     scene._compact_header.visible = bool(compact and show)
-    safe_update(scene._compact_header)
+    if publish:
+        safe_update(scene._compact_header)
 
     if was_left_visible and not new_left_visible:
         # En compacto al abrir Letra/Cola Flutter desmonta _left_col:
@@ -238,8 +239,9 @@ def _apply_right_panel(scene, *, animate: bool = True) -> None:
         col.opacity = 0.0
         col.offset = ft.Offset(0, 0)
         col.visible = False
-        safe_update(col)
-        safe_update(scene._left_col)
+        if publish:
+            safe_update(col)
+            safe_update(scene._left_col)
         _schedule_disc_resume()
         return
 
@@ -253,8 +255,9 @@ def _apply_right_panel(scene, *, animate: bool = True) -> None:
             col.opacity = 1.0
             col.offset = ft.Offset(0, 0)
             col.visible = True
-            safe_update(col)
-            safe_update(scene._left_col)
+            if publish:
+                safe_update(col)
+                safe_update(scene._left_col)
             return
         anim_in = ft.Animation(MOTION_PANEL_MS, ft.AnimationCurve.EASE_OUT)
         col.animate_opacity = anim_in
@@ -283,8 +286,9 @@ def _apply_right_panel(scene, *, animate: bool = True) -> None:
     if col.visible and col.width == _RIGHT_COL_W:
         col.offset = ft.Offset(0, 0)
         col.opacity = 1.0
-        safe_update(col)
-        safe_update(scene._left_col)
+        if publish:
+            safe_update(col)
+            safe_update(scene._left_col)
         return
 
     anim_panel = None if reduce else ft.Animation(
@@ -297,8 +301,9 @@ def _apply_right_panel(scene, *, animate: bool = True) -> None:
     col.opacity = 1.0 if reduce else 0.0
     col.offset = ft.Offset(0, 0) if reduce else ft.Offset(0.03, 0)
     col.visible = True
-    safe_update(col)
-    safe_update(scene._left_col)
+    if publish:
+        safe_update(col)
+        safe_update(scene._left_col)
     if reduce:
         return
     run_task = getattr(scene._page_ref, "run_task", None)

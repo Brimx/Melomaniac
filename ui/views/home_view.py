@@ -887,6 +887,13 @@ class HomeView(ft.Container):
         s = self.app_state
         auth_ok = getattr(s, "auth_session_ok", {}) or {}
         auth_hint = getattr(s, "auth_session_hint", {}) or {}
+        conn_sig = (
+            compact,
+            tuple((plat, auth_ok.get(plat), str(auth_hint.get(plat) or "").strip()) for plat, _, _ in _PLATFORM_META),
+        )
+        if getattr(self, "_last_connections_sig", None) == conn_sig and self._conn_strip.controls:
+            return
+        self._last_connections_sig = conn_sig
         pills: list[ft.Control] = []
         for plat, icon_glyph, static_label in _PLATFORM_META:
             short_label = (

@@ -78,30 +78,9 @@ class SearchView(ft.Container):
         on_open_downloads: Optional[Callable[[], None]] = None,
         on_close_overlay: Optional[Callable[[], None]] = None,
     ) -> None:
-        from ui.components.widgets import seigaiha_decoration
-        from ui.theme.tokens import ACCENT_HALO, BG_DEEP, is_light_theme
-
-        overlay_bg = ft.Colors.with_opacity(0.94, BG_DEEP) if on_close_overlay is not None else ft.Colors.TRANSPARENT
-        overlay_img = seigaiha_decoration(opacity=0.22) if on_close_overlay is not None else None
-        overlay_grad = (
-            ft.RadialGradient(
-                center=ft.Alignment(0.75, -0.7),
-                radius=1.2,
-                colors=[
-                    ft.Colors.with_opacity(0.05 if is_light_theme() else 0.12, ACCENT),
-                    ft.Colors.with_opacity(0.02 if is_light_theme() else 0.04, ACCENT_HALO),
-                    ft.Colors.TRANSPARENT,
-                ],
-                stops=[0.0, 0.45, 1.0],
-            )
-            if on_close_overlay is not None
-            else None
-        )
         super().__init__(
             expand=True,
-            bgcolor=overlay_bg,
-            image=overlay_img,
-            gradient=overlay_grad,
+            bgcolor=ft.Colors.TRANSPARENT,
         )
         self._page_ref = page
         self.app_state = app_state

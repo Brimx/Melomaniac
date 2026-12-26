@@ -480,6 +480,11 @@ class MobileShell(ft.SafeArea):
             nick = _ss.get_profile_nick()
         except Exception:
             avatar, nick = "", ""
+        key = (avatar, nick)
+        if getattr(self, "_last_avatar_key", None) == key:
+            self._avatar_slot.visible = bool(avatar or nick)
+            return
+        self._last_avatar_key = key
         if avatar:
             self._avatar_slot.content = ft.Image(
                 src=avatar, width=28, height=28, cache_width=84, fit=ft.BoxFit.COVER,
@@ -570,11 +575,13 @@ class MobileShell(ft.SafeArea):
             self._avatar_slot.visible = False
         self._header_title.value = _module_title_for(module_idx)
         is_cfg = module_idx == CONFIG_MODULE_IDX
-        self._config_btn.content = app_icon(
-            PIcons.GEAR,
-            size=22,
-            color=ACCENT if is_cfg else TEXT_MUTED,
-        )
+        if getattr(self, "_last_cfg_active", None) != is_cfg:
+            self._last_cfg_active = is_cfg
+            self._config_btn.content = app_icon(
+                PIcons.GEAR,
+                size=22,
+                color=ACCENT if is_cfg else TEXT_MUTED,
+            )
         if module_idx in _SECONDARY:
             self.nav_bar.selected_index = -1
         else:

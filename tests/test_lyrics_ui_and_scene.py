@@ -806,6 +806,10 @@ class TestAmbientExtractionAndNowPlayingScene(unittest.TestCase):
                 scene._scene_swipe_detector.on_vertical_drag_end(SimpleNamespace(primary_velocity=0.0))
                 self.assertFalse(scene.is_open)
 
+                # La portada en Reproduciendo queda limpia sin badge de calidad superpuesto
+                self.assertIs(scene._cover_box.content, scene._cover_thumb)
+                self.assertFalse(hasattr(scene, "_format_badge"))
+
                 bar.release()
 
     def test_bar_mini_disc_and_scene_disc_spin_with_playback(self) -> None:

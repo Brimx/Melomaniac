@@ -117,35 +117,39 @@ def open(scene) -> None:
         overlay.append(scene)
 
     reduce = scene._reduce_motion_setting
-    scene.animate_opacity = ft.Animation(MOTION_PANEL_MS, ft.AnimationCurve.EASE_OUT) if scene._fade_scene and not reduce else None
-    scene._set_body_motion(None if reduce else MOTION_PANEL_MS, opening=True)
+    scene.animate_opacity = (
+        ft.Animation(MOTION_ENTER_MS, ft.AnimationCurve.EASE_OUT)
+        if scene._fade_scene and not reduce
+        else None
+    )
+    scene._set_body_motion(None if reduce else MOTION_ENTER_MS, opening=True)
     scene.visible = True
     scene.opacity = 0.0 if scene.animate_opacity else 1.0
     if reduce:
         scene._reset_body_motion()
     else:
-        scene._body.offset = ft.Offset(0, 0.05)
-        scene._body.scale = ft.Scale(scale_x=0.96, scale_y=0.96)
-    scene.refresh()
-    scene._apply_right_panel(animate=False)
+        scene._body.offset = ft.Offset(0, 0.04)
+        scene._body.scale = ft.Scale(scale_x=0.97, scale_y=0.97)
+    scene.refresh(publish=False)
+    scene._apply_right_panel(animate=False, publish=False)
     scene._apply_tab_styles()
     scene._letra_view.set_active_visibility(
         scene._show_right_setting and scene._active_tab == _TAB_LETRA, publish=False
     )
+    scene._sync_motion_state(reload_settings=False, publish=False, start_drivers=reduce)
     try:
-        from ui.components.widgets import _rescale_control_tree
+        cur_scales = (settings_store.get_font_scale(), settings_store.get_ui_scale())
+        if getattr(scene, "_applied_scales", None) != cur_scales:
+            from ui.components.widgets import _rescale_control_tree
 
-        _rescale_control_tree(
-            [scene],
-            settings_store.get_font_scale(),
-            settings_store.get_ui_scale(),
-        )
+            _rescale_control_tree([scene], cur_scales[0], cur_scales[1])
+            scene._applied_scales = cur_scales
     except Exception:
         pass
     scene._safe_page_update()
 
     if reduce:
-        scene._sync_motion_state(force_disc=True)
+        scene._sync_motion_state(reload_settings=False, force_disc=True, publish=True)
         scene._set_background_host_visible(False)
     else:
         run_task = getattr(scene._page_ref, "run_task", None)
@@ -156,21 +160,20 @@ def open(scene) -> None:
             except Exception:
                 pass
         scene.opacity = 1.0
-        scene._sync_motion_state(force_disc=True)
-        scene._safe_update()
+        scene._reset_body_motion()
+        scene._sync_motion_state(reload_settings=False, force_disc=True, publish=True)
         scene._set_background_host_visible(False)
 
 
 async def _reveal_open(scene, gen: int) -> None:
-    await asyncio.sleep(0.05)
+    await asyncio.sleep(0.016)
     if gen != scene._open_gen or not scene._is_open:
         return
     scene.opacity = 1.0
     scene._reset_body_motion()
-    scene._sync_motion_state()
-    scene._safe_update()
+    scene._sync_motion_state(reload_settings=False, publish=True)
     # El giro y la deriva no esperan aquí: MotionDriver confirma el montaje.
-    await asyncio.sleep(MOTION_PANEL_MS / 1000.0)
+    await asyncio.sleep(MOTION_ENTER_MS / 1000.0)
     if gen == scene._open_gen and scene._is_open:
         scene._set_background_host_visible(False)
 
@@ -200,7 +203,6 @@ def close(scene) -> None:
     gen = scene._open_gen
     scene._is_open = False
     scene._set_background_host_visible(True)
-    scene._last_cover_url = None
     scene._stop_title_marquee()
     scene._letra_view.set_active_visibility(False)
     scene._sync_motion_state()
@@ -289,20 +291,33 @@ def _ensure_disc_state(scene) -> None:
         scene._disc.set_spinning(want)
 
 
-def _sync_motion_state(scene, *, force_disc: bool = False) -> None:
-    scene._reload_motion_settings()
+def _sync_motion_state(
+    scene,
+    *,
+    force_disc: bool = False,
+    reload_settings: bool = True,
+    publish: bool = True,
+    start_drivers: bool = True,
+) -> None:
+    if reload_settings:
+        scene._reload_motion_settings()
     show_disc = scene._show_disc_setting
     scene._disc_holder.visible = show_disc
-    want_spin = scene._should_spin_disc()
-    scene._ensure_disc_state()
-    if force_disc and want_spin and hasattr(scene._disc, "refresh_spin"):
-        scene._disc.refresh_spin()
+    if start_drivers:
+        want_spin = scene._should_spin_disc()
+        scene._ensure_disc_state()
+        if force_disc and want_spin and hasattr(scene._disc, "refresh_spin"):
+            scene._disc.refresh_spin()
     if hasattr(scene, "_sleeve_scale_wrap"):
         playing_now = bool(getattr(scene.player_bar, "is_playing", False))
         target_scale = 1.0 if (playing_now or scene._reduce_motion_setting) else 0.92
-        scene._sleeve_scale_wrap.scale = ft.Scale(target_scale)
-        safe_update(scene._sleeve_scale_wrap)
-    scene._sync_scene_cava()
+        cur_s = getattr(scene._sleeve_scale_wrap.scale, "scale", None)
+        if cur_s != target_scale:
+            scene._sleeve_scale_wrap.scale = ft.Scale(target_scale)
+            if publish:
+                safe_update(scene._sleeve_scale_wrap)
+    if start_drivers:
+        scene._sync_scene_cava()
 
     show_amb = scene._show_amb_setting and not is_light_theme()
     reduce = scene._reduce_motion_setting
@@ -312,11 +327,13 @@ def _sync_motion_state(scene, *, force_disc: bool = False) -> None:
     has_glow = show_amb and scene._amb_active_pair is not None
     scene._amb_blobs.visible = has_glow
     scene._amb_host.visible = show_amb and bool(scene._amb_blur_img.visible)
-    scene._sync_ambient_motion(
-        has_glow
-        and scene._is_open
-        and scene._window_focused
-        and bool(getattr(scene.player_bar, "is_playing", False))
-        and not reduce
-    )
-    scene._safe_update()
+    if start_drivers:
+        scene._sync_ambient_motion(
+            has_glow
+            and scene._is_open
+            and scene._window_focused
+            and bool(getattr(scene.player_bar, "is_playing", False))
+            and not reduce
+        )
+    if publish:
+        scene._safe_update()

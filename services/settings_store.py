@@ -177,7 +177,7 @@ def load_settings() -> dict[str, Any]:
         return dict(data)
 
 
-def save_settings(data: dict[str, Any]) -> None:
+def save_settings(data: dict[str, Any], *, notify: bool = True) -> None:
     """Persiste los ajustes de forma atómica."""
     global _CACHE
     with _LOCK:
@@ -192,7 +192,7 @@ def save_settings(data: dict[str, Any]) -> None:
             _CACHE = (path, st.st_mtime_ns, st.st_size, payload)
         except OSError:
             _CACHE = None
-        listeners = list(_LISTENERS)
+        listeners = list(_LISTENERS) if notify else []
     for cb in listeners:
         try:
             cb()
@@ -795,7 +795,7 @@ def set_last_module(idx: int) -> None:
     if data.get(_KEY_LAST_MODULE) == val:
         return
     data[_KEY_LAST_MODULE] = val
-    save_settings(data)
+    save_settings(data, notify=False)
 
 
 def get_stream_quality_wifi() -> str:

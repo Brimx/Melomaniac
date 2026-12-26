@@ -63,7 +63,6 @@ from ui.theme.tokens import (
     BG_PANEL,
     BG_SURFACE,
     BORDER_MUTED,
-    CHIP_BG,
     FS_META,
     FS_SM,
     AMBIENT_ASCII_ALPHA,
@@ -152,6 +151,12 @@ class NowPlayingScene(ft.Container):
         self._reduce_motion_setting = False
         self._show_right_setting = True
         self._reload_motion_settings()
+        try:
+            from services import settings_store as _ss
+
+            self._applied_scales: tuple[int, int] = (_ss.get_font_scale(), _ss.get_ui_scale())
+        except Exception:
+            self._applied_scales = (100, 100)
         self._track_width = 360.0
         self._scene_w = float(
             getattr(page, "width", 0)
@@ -229,19 +234,6 @@ class NowPlayingScene(ft.Container):
             alignment=ft.Alignment.CENTER,
             content=self._cover_switcher,
         )
-        self._format_badge_txt = app_text(
-            "", size=FS_META, color=TEXT_MUTED, font_family=mono_family("medium")
-        )
-        self._format_badge = ft.Container(
-            bgcolor=CHIP_BG,
-            border=ft.Border.all(1, BORDER_MUTED),
-            border_radius=RADIUS_SHARP,
-            padding=ft.Padding.symmetric(horizontal=SPACE_2, vertical=SPACE_1),
-            right=SPACE_3,
-            bottom=SPACE_3,
-            visible=False,
-            content=self._format_badge_txt,
-        )
         self._cover_box = ft.Container(
             width=_COVER_SIZE,
             height=_COVER_SIZE,
@@ -251,13 +243,7 @@ class NowPlayingScene(ft.Container):
             padding=_COVER_FRAME_PAD,
             border_radius=RADIUS_SM,
             alignment=ft.Alignment.CENTER,
-            content=ft.Stack(
-                controls=[
-                    self._cover_thumb,
-                    self._format_badge,
-                ],
-                expand=True,
-            ),
+            content=self._cover_thumb,
         )
         apply_paper_relief(self._cover_box)
         self._sleeve_stack = ft.Stack(
@@ -1204,7 +1190,7 @@ class NowPlayingScene(ft.Container):
                 parts.append(mb_h)
         return " · ".join(parts)
 
-    def refresh(self) -> None:
+    def refresh(self, *, publish: bool = True) -> None:
         if not self._is_open:
             self._needs_refresh = True
             return
@@ -1272,11 +1258,6 @@ class NowPlayingScene(ft.Container):
                         self._schedule_hi_local_cover(
                             cur.path, tr.img_url, display_cover, self._cover_gen
                         )
-                if is_stream and getattr(cur, "is_pending", False):
-                    self._format_badge.visible = False
-                else:
-                    self._format_badge_txt.value = cur.badge_text
-                    self._format_badge.visible = True
                 tech_str = self._format_tech_line(cur)
                 self._tech_info_txt.value = tech_str
                 self._tech_info_txt.visible = bool(tech_str)
@@ -1298,18 +1279,18 @@ class NowPlayingScene(ft.Container):
                 if self._rendered_cover_url is not None:
                     self._rendered_cover_url = None
                     self._set_cover_art("")
-                self._format_badge.visible = False
                 self._tech_info_txt.value = ""
                 self._tech_info_txt.visible = False
                 self._refresh_ambient_for_cover("")
-            safe_update(self._title_txt)
-            safe_update(self._artist_txt)
-            safe_update(self._tech_info_txt)
-            safe_update(self._mini_title)
-            safe_update(self._mini_artist)
-            safe_update(self._format_badge)
+            if publish:
+                safe_update(self._title_txt)
+                safe_update(self._artist_txt)
+                safe_update(self._tech_info_txt)
+                safe_update(self._mini_title)
+                safe_update(self._mini_artist)
             self._sync_track_actions(cur)
-            self._disc.set_spinning(self._should_spin_disc())
+            if publish:
+                self._disc.set_spinning(self._should_spin_disc())
             self._letra_view.refresh_track()
 
         transport_sig = (playing, has_queue, q.shuffle, q.repeat)
@@ -1358,16 +1339,17 @@ class NowPlayingScene(ft.Container):
                 )
             self._repeat_dot.visible = q.repeat != RepeatMode.OFF
 
-            safe_update(self._play_btn)
-            safe_update(self._mini_play_btn)
-            safe_update(self._prev_btn)
-            safe_update(self._next_btn)
-            safe_update(self._shuffle_btn)
-            safe_update(self._repeat_btn)
-            safe_update(self._repeat_dot)
-            self._ensure_disc_state()
-            if playing and self._should_spin_disc() and hasattr(self._disc, "refresh_spin"):
-                self._disc.refresh_spin()
+            if publish:
+                safe_update(self._play_btn)
+                safe_update(self._mini_play_btn)
+                safe_update(self._prev_btn)
+                safe_update(self._next_btn)
+                safe_update(self._shuffle_btn)
+                safe_update(self._repeat_btn)
+                safe_update(self._repeat_dot)
+                self._ensure_disc_state()
+                if playing and self._should_spin_disc() and hasattr(self._disc, "refresh_spin"):
+                    self._disc.refresh_spin()
 
         muted = bool(getattr(self.player_bar, "_muted", False))
         vol = float(getattr(self.player_bar, "_volume", 1.0))
@@ -1384,24 +1366,27 @@ class NowPlayingScene(ft.Container):
             else:
                 self._mute_btn.icon_text.value = PIcons.SPEAKER_HIGH
                 self._mute_btn.icon_text.color = TEXT_MUTED
-            safe_update(self._vol_slider)
-            safe_update(self._mute_btn)
+            if publish:
+                safe_update(self._vol_slider)
+                safe_update(self._mute_btn)
 
         if self._show_right_setting and self._active_tab == _TAB_COLA:
-            self._refresh_queue_view(update=True)
+            self._refresh_queue_view(update=publish)
         else:
             self._queue_dirty = True
 
         self._disc_holder.visible = self._show_disc_setting
-        if self.visible and (self.opacity or 0.0) > 0.0:
+        if publish and self.visible and (self.opacity or 0.0) > 0.0:
             self._ensure_disc_state()
         if hasattr(self, "_sleeve_scale_wrap"):
             target_scale = 1.0 if (playing or self._reduce_motion_setting) else 0.92
             cur_s = getattr(self._sleeve_scale_wrap.scale, "scale", 1.0)
             if cur_s != target_scale:
                 self._sleeve_scale_wrap.scale = ft.Scale(target_scale)
-                safe_update(self._sleeve_scale_wrap)
-        self._sync_scene_cava()
+                if publish:
+                    safe_update(self._sleeve_scale_wrap)
+        if publish:
+            self._sync_scene_cava()
         if not self._scrubbing:
             pos = int(getattr(self.player_bar, "position_ms", 0) or 0)
             dur = int(getattr(self.player_bar, "duration_ms", 0) or 0)

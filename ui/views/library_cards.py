@@ -315,17 +315,21 @@ def _render_grid(view) -> None:
     if getattr(view, "_catalog_pane", None) is not None and plat not in CATALOG_TAB_KIND:
         view._catalog_pane.visible = False
     if plat == HOME_TAB_KEY:
+        view._last_remote_sig = None
         view._refresh_home()
         return
     view._last_home_sig = None
     if plat == ALL_PLAYLISTS_TAB_KEY:
+        view._last_remote_sig = None
         view._refresh_all_playlists()
         return
     if plat in CATALOG_TAB_KIND:
+        view._last_remote_sig = None
         view._refresh_catalog(plat)
         return
     view._lib_bar.visible = True
     if plat == LOCAL_LIBRARY_LABEL:
+        view._last_remote_sig = None
         view._refresh_local()
         return
     view._rebuild_platform_selector()
@@ -378,6 +382,30 @@ def _render_grid(view) -> None:
 
     fav_keys = favorites_store.favorite_playlist_keys()
     can_save = hasattr(view.library_state, "import_summary_as_manifest")
+    remote_sig = (
+        plat,
+        state,
+        snap.synced_at,
+        snap.error,
+        view._search_query,
+        tuple(sorted(view._active_filters)),
+        view._sort_mode,
+        tuple(view._recent_opened_ids),
+        tuple(sorted(fav_keys)),
+        tuple(
+            (s.platform, s.id, s.name, s.track_count, tuple(s.cover_urls or ()))
+            for s in filtered
+        ),
+    )
+    if getattr(view, "_last_remote_sig", None) == remote_sig and view._grid.controls:
+        has_source_items = bool(snap.items)
+        show_empty = not has_source_items and state != LibraryLoadState.LOADING
+        show_filter_empty = has_source_items and not filtered and state != LibraryLoadState.LOADING
+        view._grid.visible = not show_empty and not show_filter_empty
+        view._empty.visible = show_empty
+        view._filter_empty.visible = show_filter_empty
+        return
+    view._last_remote_sig = remote_sig
     view._grid_row.controls = [
         view._wrap_card(
             summ,
