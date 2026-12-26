@@ -34,9 +34,9 @@ def _sync_track_actions(scene, cur) -> None:
     is_fav = False
     if has_tr:
         try:
-            from services import settings_store as _ss
+            from services import favorites_store
 
-            is_fav = bool(_ss.is_favorite_track(tr))
+            is_fav = bool(favorites_store.is_favorite_track(cur))
         except Exception:
             is_fav = False
     set_icon_button_state(
@@ -61,12 +61,21 @@ def _on_fav_click(scene, _e=None) -> None:
     if tr is None:
         return
     try:
-        from services import settings_store as _ss
+        from services import favorites_store
 
-        _ss.toggle_favorite_track(tr)
+        favorites_store.toggle_favorite_track(
+            cur,
+            source_path="" if getattr(cur, "is_stream", False) else (getattr(cur, "path", "") or ""),
+        )
     except Exception:
         return
     scene._sync_track_actions(cur)
+    pb = getattr(scene, "player_bar", None)
+    if pb is not None:
+        if callable(getattr(pb, "_sync_ui", None)):
+            pb._sync_ui()
+        if callable(getattr(pb, "_notify_listeners", None)):
+            pb._notify_listeners()
 
 
 def _on_edit_meta_click(scene, _e=None) -> None:

@@ -413,16 +413,8 @@ class PlayerBar(ft.Container):
             return False
         try:
             from services import favorites_store
-            inner = getattr(cur, "track", None)
-            probe = {
-                "isrc": getattr(inner, "isrc", None) if inner else None,
-                "source_path": "" if getattr(cur, "is_stream", False) else (cur.path or ""),
-                "platform": getattr(inner, "platform", "") if inner else "",
-                "id": getattr(inner, "id", "") if inner else "",
-                "artist": cur.artist,
-                "name": cur.title,
-            }
-            return favorites_store.is_favorite_track(probe)
+
+            return bool(favorites_store.is_favorite_track(cur))
         except Exception:
             return False
 
@@ -450,7 +442,7 @@ class PlayerBar(ft.Container):
         from services import favorites_store
 
         try:
-            return bool(favorites_store.is_favorite(item.track))
+            return bool(favorites_store.is_favorite_track(item))
         except Exception:
             return False
 
