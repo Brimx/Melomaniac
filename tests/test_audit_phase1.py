@@ -659,5 +659,183 @@ class TestBug13AlbumsPerformance(_IsolatedConfigTestCase):
         self.assertEqual(refresh_calls, 1)
 
 
+class TestBug19_38_39_40_49_66SharedBackend(_IsolatedConfigTestCase):
+    def test_bug19_corrupt_jobs_sqlite_is_quarantined_and_recreated(self) -> None:
+        from core.jobs import JobJournal
+
+        db_path = self.cfg_dir / "jobs.sqlite3"
+        db_path.write_bytes(b"NOT A VALID SQLITE DATABASE!!!")
+        journal = JobJournal(db_path)
+
+        job_id = journal.create("download", {"track": "test"})
+        state, payload = journal.get(job_id)
+        self.assertEqual(state, "pending")
+        self.assertEqual(payload, {"track": "test"})
+        backups = list(self.cfg_dir.glob("jobs.sqlite3.corrupt.*"))
+        self.assertEqual(len(backups), 1)
+
+    def test_bug38_transient_youtube_error_does_not_set_auth_error(self) -> None:
+        from services.platforms.youtube import YouTubeClient
+
+        client = YouTubeClient()
+        client._ytm = MagicMock()
+        client._ytm.get_playlist.side_effect = TimeoutError("network hiccup")
+        client.auth_error = ""
+
+        with self.assertRaises(TimeoutError):
+            client._read_youtube_playlist("PL123")
+        self.assertEqual(client.auth_error, "")
+
+        with patch.object(client, "_search_anon_first", side_effect=ConnectionError("offline")):
+            with self.assertRaises(ConnectionError):
+                client._yt_search_candidates_sync("daft punk")
+        self.assertEqual(client.auth_error, "")
+
+        with patch.object(client, "_search_anon_first", side_effect=ConnectionError("offline")):
+            with self.assertRaises(ConnectionError):
+                client._yt_search_catalog_sync("daft punk", "songs")
+        self.assertEqual(client.auth_error, "")
+
+    def test_bug39_empty_apple_playlist_returns_empty_without_404(self) -> None:
+        from services.platforms.apple import AppleClient
+
+        http = MagicMock()
+        client = AppleClient(http)
+        client._am_headers = {"Authorization": "Bearer x", "media-user-token": "y"}
+
+        info_resp = MagicMock(is_success=True, status_code=200)
+        info_resp.json.return_value = {
+            "data": [{
+                "id": "p.empty",
+                "attributes": {"name": "Empty Apple", "canEdit": True},
+                "relationships": {"tracks": {"data": []}},
+            }]
+        }
+
+        def _fake_am_request(method, url, **kwargs):
+            if url.endswith("/tracks"):
+                raise AssertionError("No debe pedir /tracks (da 404) cuando la playlist ya viene vacía")
+            return info_resp
+
+        with patch.object(client, "_am_request", side_effect=_fake_am_request):
+            meta, tracks = client._sync_fetch_apple("p.empty", None)
+        self.assertEqual(meta.name, "Empty Apple")
+        self.assertEqual(tracks, [])
+        self.assertTrue(meta.read_complete)
+
+    def test_bug40_and_66_null_apple_artwork_null_spotify_item_and_primary_genre(self) -> None:
+        from services.platforms.apple import AppleClient
+        from services.platforms.spotify import SpotifyClient
+
+        # #40a: Apple artwork=None no rompe _apple_track_from_item
+        tr_am = AppleClient._apple_track_from_item({
+            "id": "am1",
+            "attributes": {
+                "name": "No Cover",
+                "artistName": "Artist",
+                "albumName": "Album",
+                "durationInMillis": None,
+                "artwork": None,
+            },
+        })
+        self.assertEqual(tr_am.id, "am1")
+        self.assertEqual(tr_am.img_url, "")
+
+        # #40b: Spotify item=None / data=None / profile=None no rompe _sp_pick_best_item
+        sp = SpotifyClient()
+        best, comb, tit, art = sp._sp_pick_best_item(
+            [
+                None,
+                {"item": None},
+                {"item": {"data": None}},
+                {
+                    "item": {
+                        "data": {
+                            "id": "sp_ok",
+                            "name": "One More Time",
+                            "artists": {"items": [{"profile": None}, {"profile": {"name": "Daft Punk"}}]},
+                            "duration": {"totalMilliseconds": 320000},
+                            "explicit": False,
+                        }
+                    }
+                },
+            ],
+            "One More Time",
+            "Daft Punk",
+            local_duration_ms=320000,
+        )
+        self.assertIsNotNone(best)
+        self.assertEqual(best["id"], "sp_ok")
+
+        # #66: Spotify conserva primaryGenre aunque no venga el campo "genres"
+        sp._sp_cfg = SimpleNamespace(client=MagicMock())
+        fake_pl = SimpleNamespace(
+            get_playlist_info=MagicMock(return_value={
+                "data": {
+                    "playlistV2": {
+                        "name": "Genre Mix",
+                        "description": "",
+                        "ownerV2": {"data": {"username": "u1"}},
+                        "content": {
+                            "totalCount": 1,
+                            "items": [{
+                                "uid": "u1",
+                                "itemV2": {
+                                    "data": {
+                                        "__typename": "Track",
+                                        "uri": "spotify:track:sp_g1",
+                                        "name": "Track G",
+                                        "primaryGenre": "Indie Rock",
+                                        "artists": {"items": [{"profile": {"name": "Band"}}]},
+                                        "albumOfTrack": {"name": "Alb", "coverArt": {"sources": []}},
+                                        "trackDuration": {"totalMilliseconds": 180000},
+                                    }
+                                },
+                            }],
+                        },
+                    }
+                }
+            })
+        )
+        with patch.object(sp, "_make_public_playlist", return_value=fake_pl):
+            _meta, tracks = sp._sync_fetch_spotify("pl_genre", None)
+        self.assertEqual(len(tracks), 1)
+        self.assertEqual(tracks[0].genre, "Indie Rock")
+
+    async def test_bug49_clear_search_cache_clears_memory_and_disk(self) -> None:
+        from unittest.mock import AsyncMock
+        from core.models import SearchResult
+        from services.api_service import MusicApiService
+        from services.circuit_breaker import CircuitBreaker
+        from ui.views import config_storage
+
+        cache_file = self.cfg_dir / "search_cache.json"
+        cbs = {p: CircuitBreaker(p) for p in ("YouTube Music", "Apple Music", "Spotify")}
+        with patch("services.api_service.SEARCH_CACHE_JSON", cache_file), \
+             patch("ui.views.config_storage.SEARCH_CACHE_JSON", cache_file):
+            svc = MusicApiService(cbs)
+            svc._search_cache["v3:Spotify|||song|||art"] = SearchResult("id1", False)
+            svc.save_search_cache()
+            self.assertTrue(cache_file.is_file())
+            self.assertEqual(len(svc._search_cache), 1)
+
+            view = SimpleNamespace(
+                _page_ref=MagicMock(),
+                _service=svc,
+                _auth_manager=None,
+                _ask_confirm=AsyncMock(return_value=True),
+                _schedule_probe=MagicMock(),
+                _resolve_service=lambda: svc,
+            )
+            with patch("ui.views.config_storage.notify"):
+                await config_storage._on_clear_search_cache(view)
+
+            self.assertFalse(cache_file.is_file())
+            self.assertEqual(svc._search_cache, {})
+            # Guardar de nuevo no debe resucitar la entrada borrada
+            svc.save_search_cache()
+            self.assertEqual(svc._load_search_cache(), {})
+
+
 if __name__ == "__main__":
     unittest.main()

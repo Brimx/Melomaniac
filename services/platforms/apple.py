@@ -334,7 +334,11 @@ class AppleClient:
 
         tracks_url = f"{info_url}/tracks"
         try:
-            if total and total == len(first_page) and not has_next_page:
+            if known_total == 0 and not first_page and not has_next_page:
+                tracks = []
+                if cb:
+                    cb(0, 0, name)
+            elif total and total == len(first_page) and not has_next_page:
                 tracks = [self._apple_track_from_item(item) for item in first_page]
                 if cb:
                     cb(total, total, name)
@@ -360,9 +364,12 @@ class AppleClient:
 
     @staticmethod
     def _apple_track_from_item(item: dict) -> Track:
-        attrs  = item.get("attributes", {})
-        ms     = attrs.get("durationInMillis", 0)
-        arturl = attrs.get("artwork", {}).get("url", "")
+        attrs = item.get("attributes")
+        if not isinstance(attrs, dict):
+            attrs = {}
+        ms = attrs.get("durationInMillis") or 0
+        artwork = attrs.get("artwork")
+        arturl = (artwork.get("url") or "") if isinstance(artwork, dict) else ""
         if arturl:
             arturl = arturl.replace("{w}", "400").replace("{h}", "400")
         # releaseDate puede venir como "2023-05-12" o ISO; se guarda como string para criterio release_date

@@ -35,24 +35,58 @@ class JobJournal:
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
 
+    def _quarantine_corrupt_db(self) -> None:
+        stamp = int(time.time())
+        backup = self.path.with_name(f"{self.path.name}.corrupt.{stamp}")
+        if backup.exists():
+            backup = self.path.with_name(f"{self.path.name}.corrupt.{time.time_ns()}")
+        try:
+            if self.path.exists():
+                os.replace(self.path, backup)
+        except OSError:
+            try:
+                self.path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        for suffix in ("-wal", "-shm", "-journal"):
+            sidecar = Path(f"{self.path}{suffix}")
+            try:
+                sidecar.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    def _open_initialized(self) -> sqlite3.Connection:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        for attempt in range(2):
+            db = sqlite3.connect(self.path)
+            try:
+                with db:
+                    db.execute("""
+                        CREATE TABLE IF NOT EXISTS jobs (
+                            id TEXT PRIMARY KEY,
+                            kind TEXT NOT NULL,
+                            state TEXT NOT NULL,
+                            payload TEXT NOT NULL
+                        )
+                    """)
+                    db.execute("""
+                        CREATE TABLE IF NOT EXISTS job_activity (
+                            job_id TEXT PRIMARY KEY, operation_id TEXT NOT NULL,
+                            started REAL NOT NULL, updated REAL NOT NULL
+                        )
+                    """)
+                return db
+            except sqlite3.DatabaseError:
+                db.close()
+                if attempt == 0:
+                    self._quarantine_corrupt_db()
+                    continue
+                raise
+        raise sqlite3.DatabaseError("No se pudo abrir jobs.sqlite3")
+
     @contextmanager
     def _connect(self):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with closing(sqlite3.connect(self.path)) as db, db:
-            db.execute("""
-                CREATE TABLE IF NOT EXISTS jobs (
-                    id TEXT PRIMARY KEY,
-                    kind TEXT NOT NULL,
-                    state TEXT NOT NULL,
-                    payload TEXT NOT NULL
-                )
-            """)
-            db.execute("""
-                CREATE TABLE IF NOT EXISTS job_activity (
-                    job_id TEXT PRIMARY KEY, operation_id TEXT NOT NULL,
-                    started REAL NOT NULL, updated REAL NOT NULL
-                )
-            """)
+        with closing(self._open_initialized()) as db, db:
             yield db
 
     def create(self, kind: str, payload: dict) -> str:

@@ -431,6 +431,20 @@ class MusicApiService:
         if self._search_cache_dirty >= SEARCH_CACHE_FLUSH_EVERY:
             self.save_search_cache()
 
+    def clear_search_cache(self) -> bool:
+        """Vacía la caché de búsquedas en memoria y borra el archivo en disco."""
+        had_entries = bool(self._search_cache)
+        self._search_cache.clear()
+        self._search_cache_dirty = 0
+        removed_file = False
+        try:
+            if SEARCH_CACHE_JSON.is_file():
+                SEARCH_CACHE_JSON.unlink()
+                removed_file = True
+        except OSError:
+            pass
+        return had_entries or removed_file
+
     def save_search_cache(self) -> None:
         """
         Persiste la caché de búsquedas a disco (config/search_cache.json).

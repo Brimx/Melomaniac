@@ -343,9 +343,9 @@ class YouTubeClient:
             try:
                 return ytm_client.get_playlist(pid, limit=None)
             except Exception as exc:  # pylint: disable=broad-exception-caught
-                self.auth_error = str(exc)
                 if not _is_ytm_unauthorized(exc):
                     raise
+                self.auth_error = str(exc)
                 if is_likes:
                     raise RuntimeError("Sesion YouTube Music expirada (401). Renueva config/browser.json.") from exc
 
@@ -537,8 +537,8 @@ class YouTubeClient:
                 time.sleep(1)
                 raw = self._search_anon_first(query, "songs", capped)
         except Exception as exc:  # pylint: disable=broad-exception-caught
-            self.auth_error = str(exc)
             if _is_ytm_unauthorized(exc):
+                self.auth_error = str(exc)
                 raise RuntimeError("Sesion YouTube Music expirada (401).") from exc
             raise
         out: list[Track] = []
@@ -589,8 +589,8 @@ class YouTubeClient:
                 else self._call_public_ytm(lambda cli: cli.search(query, filter=kind, limit=capped))
             )
         except Exception as exc:  # pylint: disable=broad-exception-caught
-            self.auth_error = str(exc)
             if _is_ytm_unauthorized(exc):
+                self.auth_error = str(exc)
                 raise RuntimeError("Sesion YouTube Music expirada (401).") from exc
             raise
         out: list[dict] = []
@@ -907,8 +907,8 @@ class YouTubeClient:
                 video_ids=(ids or None),
             )
         except Exception as exc:  # pylint: disable=broad-exception-caught
-            self.auth_error = str(exc)
             if _is_ytm_unauthorized(exc):
+                self.auth_error = str(exc)
                 raise RuntimeError("Sesion YouTube Music expirada (401).") from exc
             raise
         if not isinstance(pl_id, str) or not pl_id.strip():

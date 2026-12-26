@@ -463,22 +463,30 @@ class SpotifyClient:
             page_tracks: list[Track] = []
             page_eids: list[str] = []
             for it in items:
-                track_data = it.get("itemV2", {}).get("data", {})
-                if not track_data or track_data.get("__typename") != "Track":
+                if not isinstance(it, dict):
                     continue
-                uri = track_data.get("uri", "")
+                item_v2 = it.get("itemV2")
+                track_data = item_v2.get("data") if isinstance(item_v2, dict) else None
+                if not isinstance(track_data, dict) or track_data.get("__typename") != "Track":
+                    continue
+                uri = track_data.get("uri") or ""
                 tid = uri.split(":")[-1] if uri else ""
                 if not tid:
                     continue
-                ms = (track_data.get("trackDuration") or {}).get("totalMilliseconds", 0)
+                ms = (track_data.get("trackDuration") or {}).get("totalMilliseconds", 0) or 0
                 artists = ", ".join(
-                    a["profile"]["name"] for a in (track_data.get("artists") or {}).get("items", [])
-                    if a.get("profile", {}).get("name")
+                    a["profile"]["name"]
+                    for a in ((track_data.get("artists") or {}).get("items") or ())
+                    if isinstance(a, dict)
+                    and isinstance(a.get("profile"), dict)
+                    and a["profile"].get("name")
                 )
-                art_sources = ((track_data.get("albumOfTrack") or {}).get("coverArt") or {}).get("sources", [])
+                art_sources = ((track_data.get("albumOfTrack") or {}).get("coverArt") or {}).get("sources") or []
                 img_url = ""
                 if art_sources:
-                    img_url = max(art_sources, key=lambda s: s.get("width", 0)).get("url", "")
+                    valid_sources = [s for s in art_sources if isinstance(s, dict)]
+                    if valid_sources:
+                        img_url = max(valid_sources, key=lambda s: s.get("width", 0) or 0).get("url", "") or ""
                 alb = track_data.get("albumOfTrack") or {}
                 rel_sp = ""
                 try:
@@ -490,7 +498,10 @@ class SpotifyClient:
                     rel_sp = ""
                 genre_sp = ""
                 try:
-                    g = track_data.get("primaryGenre") or (track_data.get("genres") or [None])[0] if isinstance(track_data.get("genres"), list) else None
+                    genres_list = track_data.get("genres")
+                    g = track_data.get("primaryGenre") or (
+                        genres_list[0] if isinstance(genres_list, list) and genres_list else None
+                    )
                     if isinstance(g, str) and g.strip():
                         genre_sp = g.strip()
                 except Exception:
@@ -1175,13 +1186,19 @@ class SpotifyClient:
             return None, 0, 0, 0
         scored = []
         for it in items:
-            d = it.get("item", {}).get("data", {})
-            if not d or not d.get("id"):
+            if not isinstance(it, dict):
                 continue
-            found_title = d.get("name", "")
+            inner_item = it.get("item")
+            d = inner_item.get("data") if isinstance(inner_item, dict) else None
+            if not isinstance(d, dict) or not d.get("id"):
+                continue
+            found_title = d.get("name") or ""
             fa = ", ".join(
-                a["profile"]["name"] for a in (d.get("artists") or {}).get("items", [])
-                if a.get("profile", {}).get("name")
+                a["profile"]["name"]
+                for a in ((d.get("artists") or {}).get("items") or ())
+                if isinstance(a, dict)
+                and isinstance(a.get("profile"), dict)
+                and a["profile"].get("name")
             )
             sp_dur_ms   = (d.get("duration") or {}).get("totalMilliseconds", 0) or 0
             sp_explicit = bool(d.get("explicit")) if d.get("explicit") is not None else False
