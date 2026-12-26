@@ -42,7 +42,8 @@ class FlowService:
         except OSError as exc:
             _LOGGER.warning("flow_feedback.json corrupto (%s) y no se pudo respaldar: %s", reason, exc)
 
-    def feedback(self) -> FlowFeedback:
+    def feedback(self, *, strict: bool = False) -> FlowFeedback:
+        """Con ``strict`` propaga un fallo de lectura para no guardar encima de las preferencias."""
         with _FEEDBACK_LOCK:
             try:
                 data = json.loads(self.feedback_path.read_text(encoding="utf-8"))
@@ -53,6 +54,8 @@ class FlowService:
                 return FlowFeedback()
             except OSError as exc:
                 _LOGGER.warning("No se pudo leer flow_feedback.json: %s", exc)
+                if strict:
+                    raise
                 return FlowFeedback()
             if not isinstance(data, dict) or data.get("version") != 1:
                 self._backup_corrupt_feedback("versión desconocida")
@@ -78,7 +81,7 @@ class FlowService:
         if not ref:
             return False
         with _FEEDBACK_LOCK:
-            feedback = self.feedback()
+            feedback = self.feedback(strict=True)
             previous = getattr(feedback, kind)
             updated = previous | {ref} if active else previous - {ref}
             if updated == previous:
@@ -94,7 +97,7 @@ class FlowService:
         if not key:
             return False
         with _FEEDBACK_LOCK:
-            feedback = self.feedback()
+            feedback = self.feedback(strict=True)
             previous = feedback.artist_seeds
             updated = frozenset(name for name in previous if artist_key(name) != key)
             if active:
@@ -111,7 +114,7 @@ class FlowService:
         if not key:
             return False
         with _FEEDBACK_LOCK:
-            feedback = self.feedback()
+            feedback = self.feedback(strict=True)
             previous = feedback.excluded_artists
             exists = any(artist_key(name) == key for name in previous)
             if active:
@@ -128,7 +131,7 @@ class FlowService:
     def clear_track_feedback(self) -> int:
         """Restaura todas las pistas ocultas o rechazadas. Devuelve cuántas se limpiaron."""
         with _FEEDBACK_LOCK:
-            feedback = self.feedback()
+            feedback = self.feedback(strict=True)
             count = len(feedback.hidden | feedback.rejected)
             if not count:
                 return 0

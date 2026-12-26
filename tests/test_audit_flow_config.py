@@ -569,6 +569,26 @@ class TestBatch4FlowAndPerformance(unittest.TestCase):
             fb2 = svc.feedback()
             self.assertEqual(fb2, FlowFeedback())
 
+    def test_flow_feedback_read_error_does_not_overwrite_preferences(self) -> None:
+        from core.models import Track
+        from services.flow import FlowService
+
+        def song(n):
+            return Track(str(n), f"Song {n}", "Artist", "Album", "3:00", "", "Spotify")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "flow_feedback.json"
+            svc = FlowService(path)
+            for n in range(3):
+                svc.set_feedback("hidden", song(n))
+            before = path.read_bytes()
+            with mock.patch.object(Path, "read_text", side_effect=PermissionError("bloqueado")):
+                self.assertEqual(len(svc.feedback().hidden), 0)
+                with self.assertRaises(OSError):
+                    svc.set_feedback("hidden", song(9))
+            self.assertEqual(path.read_bytes(), before)
+            self.assertEqual(len(svc.feedback().hidden), 3)
+
     def test_flow_mix_changed_in_config_applies_on_refresh(self) -> None:
         from core.models import Track
         from services.flow import FlowService
