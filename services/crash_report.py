@@ -20,7 +20,7 @@ import threading
 import traceback
 from typing import Any, Sequence
 
-from core.config import APP_VERSION
+from core.config import APP_VERSION, BUILD_VERSION
 from services.authentication import CONFIG_DIR, ensure_config_dir
 from services.tombstone import summarize_tombstone
 
@@ -244,6 +244,10 @@ def format_android_diagnostics(diag: dict[str, Any] | None) -> list[str]:
         low_tag = " [LOW MEMORY]" if diag.get("low_memory") else ""
         lines.append(f"Android RAM: {avail} MB avail / {total} MB total{low_tag}")
 
+    haptics = diag.get("haptics")
+    if isinstance(haptics, dict) and haptics:
+        lines.append("Android haptics: " + ", ".join(f"{k}={v}" for k, v in haptics.items()))
+
     exit_reasons = diag.get("exit_reasons")
     if isinstance(exit_reasons, (list, tuple)) and exit_reasons:
         lines.append("")
@@ -333,7 +337,7 @@ def build_diagnostics_text(
     ffmpeg_ok = bool(shutil.which("ffmpeg") or resolve_ffmpeg_path())
 
     lines = [
-        f"Melomaniac: v{APP_VERSION}",
+        f"Melomaniac: v{BUILD_VERSION}",
         f"Channel: {detect_channel().value}",
         f"OS: {platform.system()} {platform.release()} ({platform.machine()})",
         f"Python: {sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}",

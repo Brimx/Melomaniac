@@ -59,6 +59,26 @@ class StartupUpdateCheckSignatureTest(unittest.TestCase):
                 res = asyncio.run(app.run_startup_update_check(page))
                 return res, mock_notify
 
+    def test_release_candidate_is_offered_the_final_version(self) -> None:
+        from core import config
+        from services.update_checker import parse_semver
+
+        marker = Path(config.__file__).resolve().parents[1] / "resources" / "BUILD_VERSION"
+        real = Path.read_text
+
+        def build(text: str) -> str:
+            def fake(path, *args, **kwargs):
+                return text if path == marker else real(path, *args, **kwargs)
+            with mock.patch.object(Path, "read_text", fake):
+                return config._build_version()
+
+        candidate = build(f"{config.APP_VERSION}-rc4\n")
+        self.assertEqual(candidate, f"{config.APP_VERSION}-rc4")
+        self.assertGreater(parse_semver(config.APP_VERSION), parse_semver(candidate))
+        # Un archivo de otra versión no debe engañar al paquete.
+        self.assertEqual(build("4.0.0-rc1"), config.APP_VERSION)
+        self.assertEqual(build(config.APP_VERSION), config.APP_VERSION)
+
     def test_unsigned_auto_update_channel_does_not_notify(self) -> None:
         for ch in (Channel.TARBALL, Channel.APPIMAGE, Channel.INNO, Channel.PORTABLE):
             plan = SimpleNamespace(

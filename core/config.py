@@ -1,5 +1,5 @@
 """
-core/config.py — Melomaniac v5.11.0 — Configuración Centralizada
+core/config.py — Melomaniac v5.12.0 — Configuración Centralizada
 ══════════════════════════════════════════════════════════════════
 Fuente única para constantes compartidas (regla 1).
 Centraliza el orden de plataformas, concurrencia y parámetros de servicios
@@ -8,8 +8,25 @@ sin depender de la capa de autenticación ni de la UI.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 # ── Identidad de versión y repositorio (single source) ───────────────
-APP_VERSION: str = "5.11.0"
+APP_VERSION: str = "5.12.0"
+
+
+def _build_version() -> str:
+    """Versión exacta del paquete (``5.12.0-rc4``), que CI anota en ``resources/BUILD_VERSION``.
+
+    Sin ella un candidato se creería ya la versión final y nunca la ofrecería.
+    """
+    try:
+        text = (Path(__file__).resolve().parents[1] / "resources" / "BUILD_VERSION").read_text(encoding="utf-8").strip()
+    except OSError:
+        return APP_VERSION
+    return text if text.startswith(f"{APP_VERSION}-") else APP_VERSION
+
+
+BUILD_VERSION: str = _build_version()
 REPO_URL: str = "https://github.com/Brimx/Melomaniac"
 RELEASES_API_URL: str = "https://api.github.com/repos/Brimx/Melomaniac/releases/latest"
 REPO_ISSUES_NEW_URL: str = f"{REPO_URL}/issues/new"
@@ -151,6 +168,8 @@ COVER_HTTP_TIMEOUT: int = 8
 # peticiones en lugar de confiar en el paralelismo del semáforo global.
 COVER_ITUNES_INTERVAL: float = 1.0
 COVER_DEEZER_INTERVAL: float = 0.5
+# Búsquedas en masa (playlists de texto): iTunes, a unas 20/min.
+COVER_ITUNES_BULK_INTERVAL: float = 3.0
 # MusicBrainz exige 1 req/s y un User-Agent propio identificable.
 COVER_MUSICBRAINZ_INTERVAL: float = 1.1
 COVER_USER_AGENT: str = f"Melomaniac/{APP_VERSION} ( {REPO_URL} )"

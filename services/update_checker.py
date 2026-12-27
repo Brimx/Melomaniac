@@ -17,7 +17,7 @@ from typing import Any, Tuple
 import httpx
 
 from core.i18n import t
-from core.config import APP_VERSION, REPO_URL, RELEASES_API_URL
+from core.config import APP_VERSION, BUILD_VERSION, REPO_URL, RELEASES_API_URL
 from services.desktop_integration import get_runtime_environment
 from services.updater import SYSTEM_CHANNELS, Channel, detect_channel
 
@@ -112,7 +112,7 @@ def _build_instructions(has_update: bool, latest_ver: str) -> str:
 
 async def check_for_updates(timeout_sec: float = 6.0) -> UpdateInfo:
     """Consulta asíncronamente GitHub Releases para comparar versiones."""
-    current_semver = parse_semver(APP_VERSION)
+    current_semver = parse_semver(BUILD_VERSION)
     headers = {
         "Accept": "application/vnd.github.v3+json",
         "User-Agent": f"Melomaniac/{APP_VERSION} ({REPO_URL})",

@@ -35,6 +35,7 @@ from core.platform import is_android
 from engine.download_paths import resolve_zstd_path
 from core.config import (
     APP_VERSION,
+    BUILD_VERSION,
     REPO_URL,
     UPDATE_DOWNLOAD_TIMEOUT,
     UPDATE_HTTP_TIMEOUT,
@@ -274,7 +275,7 @@ async def check_update(
     detected_channel = channel if channel is not None else detect_channel(root=root)
     base_policy = policy_for(detected_channel)
     has_versioned_layout = (root / MANIFEST_FILE).is_file() and (root / "versions").is_dir()
-    active_ver = current_ver or (current_version(root) if has_versioned_layout else None) or APP_VERSION
+    active_ver = current_ver or (current_version(root) if has_versioned_layout else None) or BUILD_VERSION
     pub = pubkey_path if pubkey_path is not None else resolve_pubkey_path()
 
     try:
