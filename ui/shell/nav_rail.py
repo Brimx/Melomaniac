@@ -158,6 +158,9 @@ def activate_stack_panel(stack: ft.Control | None, target: ft.Control | None) ->
         if getattr(stack, "index", None) != new_idx:
             stack.index = new_idx
             changed = True
+    on_active = getattr(stack, "_on_active_panel", None)
+    if callable(on_active):
+        on_active(target)
     return changed
 
 

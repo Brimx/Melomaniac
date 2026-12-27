@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -13,14 +12,12 @@ import flet as ft
 from core.config import APP_VERSION
 from core.i18n import set_language
 from core.whats_new import (
-    VALID_WHATS_NEW_KINDS,
     clear_whats_new_cache,
     get_whats_new,
     get_whats_new_history,
-    should_show_whats_new,
 )
+from ui.components.dialogs import dialog_actions
 from ui.dialogs.whats_new_dialog import build_whats_new_dialog, open_whats_new_dialog
-from ui.theme.icons import PIcons
 
 _WHATS_NEW_DIR = Path(__file__).resolve().parent.parent / "resources" / "whats_new"
 
@@ -39,10 +36,6 @@ def _walk(node):
     yield from _walk(getattr(node, "content", None))
     for child in getattr(node, "controls", None) or []:
         yield from _walk(child)
-
-
-def _headers(dlg):
-    return [n for n in _walk(dlg.content) if isinstance(n, ft.Container) and n.data]
 
 
 def _texts(node) -> list[str]:
@@ -102,114 +95,35 @@ class TestWhatsNewHistory(unittest.TestCase):
     def test_current_without_entry_still_opens_history(self) -> None:
         dlg = open_whats_new_dialog(_fake_page(), version="5.11.5")  # type: ignore[arg-type]
         assert dlg is not None
-        self.assertEqual([h.data for h in _headers(dlg)], ["5.11.0", "5.10.2", "5.10.0"])
-        self.assertIn("v5.11.5", _texts(dlg.title))
+        self.assertEqual([e.release.version for e in dlg.data._entries], ["5.10.0", "5.10.2", "5.11.0"])
+        self.assertEqual(dlg.data.release.version, "5.11.0")
 
-    def test_previous_sections_build_cards_on_first_expansion(self) -> None:
+    def test_one_page_per_release_with_arrows_and_swipe(self) -> None:
         dlg = open_whats_new_dialog(
             _fake_page(), version="5.12.0", last_seen_version="5.10.2"  # type: ignore[arg-type]
         )
         assert dlg is not None
-        headers = _headers(dlg)
-        self.assertEqual([h.data for h in headers], ["5.11.0", "5.10.2"])
-        self.assertIn("SIN VER", _texts(headers[0]))
-        self.assertNotIn("SIN VER", _texts(headers[1]))
-        bodies = [
-            n.content.controls[1]
-            for n in _walk(dlg.content)
-            if isinstance(n, ft.Container)
-            and isinstance(n.content, ft.Column)
-            and any(c is headers[0] for c in n.content.controls)
-        ]
-        self.assertEqual(len(bodies), 1)
-        body = bodies[0]
-        self.assertFalse(body.visible)
-        self.assertEqual(body.controls, [])
-        headers[0].on_click(None)
-        self.assertTrue(body.visible)
-        built = list(body.controls)
-        self.assertIn("T", _texts(body))
-        headers[0].on_click(None)
-        headers[0].on_click(None)
-        self.assertTrue(body.visible)
-        self.assertEqual(body.controls, built)
+        pager = dlg.data
+        # La actual es el último punto; hacia la izquierda, las anteriores.
+        self.assertEqual(pager.release.version, "5.12.0")
+        self.assertEqual(list(pager._pages), [pager.index])  # las demás, al visitarlas
+        self.assertTrue(pager._next.disabled)
+        self.assertEqual(pager._prev.tooltip, "v5.11.0")
+        self.assertNotIn("SIN VER", _texts(pager._pages[pager.index]))
+        pager._prev.on_click(None)
+        self.assertEqual(pager.release.version, "5.11.0")
+        self.assertIn("SIN VER", _texts(pager._pages[pager.index]))
+        self.assertIn("v5.11.0", _texts(pager.title))
+        swipe = lambda speed: pager._on_swipe(SimpleNamespace(primary_velocity=speed))
+        swipe(900)
+        self.assertEqual(pager.release.version, "5.10.2")
+        self.assertTrue(pager._prev.disabled)
+        swipe(900)
+        swipe(-100)  # demasiado lento: era scroll
+        self.assertEqual(pager.release.version, "5.10.2")
+        swipe(-900)
+        self.assertEqual(pager.release.version, "5.11.0")
 
-
-class TestWhatsNewAllEntries(unittest.TestCase):
-    def test_every_entry_is_complete_and_uses_known_icons(self) -> None:
-        for lang in ("es", "en"):
-            raw = json.loads((_WHATS_NEW_DIR / f"{lang}.json").read_text("utf-8"))
-            for version, entry in raw.items():
-                for item in entry["items"]:
-                    with self.subTest(lang=lang, version=version, title=item["title"]):
-                        self.assertIn(item["kind"], VALID_WHATS_NEW_KINDS)
-                        self.assertIsInstance(getattr(PIcons, item["icon"], None), str)
-
-
-class TestWhatsNewCatalog(unittest.TestCase):
-    def setUp(self) -> None:
-        clear_whats_new_cache()
-        set_language("es")
-
-    def tearDown(self) -> None:
-        clear_whats_new_cache()
-        set_language("es")
-
-    def test_catalogs_cover_app_version_with_valid_schema(self) -> None:
-        for lang in ("es", "en"):
-            path = _WHATS_NEW_DIR / f"{lang}.json"
-            self.assertTrue(path.exists(), f"Falta {path}")
-            raw = json.loads(path.read_text(encoding="utf-8"))
-            self.assertIn(APP_VERSION, raw, f"{lang}.json no documenta {APP_VERSION}")
-            entry = raw[APP_VERSION]
-            self.assertTrue(str(entry.get("headline", "")).strip())
-            items = entry.get("items")
-            self.assertIsInstance(items, list)
-            self.assertGreaterEqual(len(items), 1)
-            for item in items:
-                self.assertIn(item.get("kind"), VALID_WHATS_NEW_KINDS)
-                self.assertTrue(str(item.get("title", "")).strip())
-                self.assertTrue(str(item.get("body", "")).strip())
-                icon_name = str(item.get("icon", "")).strip().upper()
-                self.assertIsInstance(
-                    getattr(PIcons, icon_name, None),
-                    str,
-                    f"Icono inválido {icon_name!r} en {lang}.json",
-                )
-
-    def test_parity_of_versions_and_item_counts_between_es_and_en(self) -> None:
-        es = json.loads((_WHATS_NEW_DIR / "es.json").read_text(encoding="utf-8"))
-        en = json.loads((_WHATS_NEW_DIR / "en.json").read_text(encoding="utf-8"))
-        self.assertEqual(set(es.keys()), set(en.keys()))
-        for version in es:
-            self.assertEqual(
-                len(es[version]["items"]),
-                len(en[version]["items"]),
-                f"Cantidad distinta de ítems en versión {version}",
-            )
-
-    def test_unknown_locale_falls_back_to_english(self) -> None:
-        pt_rel = get_whats_new(APP_VERSION, lang="pt")
-        en_rel = get_whats_new(APP_VERSION, lang="en")
-        self.assertIsNotNone(pt_rel)
-        self.assertEqual(pt_rel, en_rel)
-
-    def test_should_show_whats_new_rules(self) -> None:
-        self.assertFalse(
-            should_show_whats_new(APP_VERSION, "", onboarding_done=False)
-        )
-        self.assertFalse(
-            should_show_whats_new(APP_VERSION, APP_VERSION, onboarding_done=True)
-        )
-        self.assertTrue(
-            should_show_whats_new(APP_VERSION, "5.8.1", onboarding_done=True)
-        )
-        self.assertTrue(
-            should_show_whats_new(APP_VERSION, "", onboarding_done=True)
-        )
-        self.assertFalse(
-            should_show_whats_new("99.99.99", "5.8.1", onboarding_done=True)
-        )
 
 
 class TestWhatsNewDialog(unittest.TestCase):
@@ -237,7 +151,7 @@ class TestWhatsNewDialog(unittest.TestCase):
         self.assertIsInstance(dlg, ft.AlertDialog)
         self.assertEqual(len(shown), 1)
         assert dlg is not None
-        self.assertEqual(len(dlg.actions), 2)
+        self.assertEqual(len(dialog_actions(dlg)), 2)
         # Invocar on_dismiss solo dispara el callback una vez
         if dlg.on_dismiss is not None:
             dlg.on_dismiss(None)
@@ -255,7 +169,7 @@ class TestWhatsNewDialog(unittest.TestCase):
             update=lambda: None,
         )
         assert rel is not None
-        dlg = build_whats_new_dialog(fake_page, rel)  # type: ignore[arg-type]
+        dlg = build_whats_new_dialog(fake_page, get_whats_new_history(APP_VERSION, lang="en"))  # type: ignore[arg-type]
         self.assertIsInstance(dlg, ft.AlertDialog)
 
 

@@ -906,6 +906,16 @@ def build_accesibilidad_section(view: Any) -> list[ft.Control]:
                 ),
             )
         )
+        movimiento_rows.append(
+            cfg_row(
+                t("config.accessibility.motion.swipe_label"),
+                t("config.accessibility.motion.swipe_desc"),
+                app_switch(
+                    value=settings_store.get_swipe_actions(),
+                    on_change=lambda e: view._persist_bool(settings_store.set_swipe_actions, e.control.value),
+                ),
+            )
+        )
     movimiento_card = cfg_card(
         t("config.accessibility.motion.card_title"),
         t("config.accessibility.motion.card_subtitle"),
@@ -1118,7 +1128,7 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
             _ghost_btn(
                 t("config.theme.custom.new"),
                 PIcons.PLUS,
-                lambda _e: open_theme_editor(view, getattr(view, "_selected_theme_id", None)),
+                lambda _e: open_theme_editor(view, getattr(view, "_selected_theme_id", None), create=True),
                 height=36,
             ),
             view._theme_apply_note,
@@ -1176,6 +1186,12 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
         settings_store.get_ui_queue_overlay(),
         getattr(view, "_on_queue_overlay_change", None),
     )
+    view._mobile_dock_sel = OptionPreviews(
+        "dock",
+        [(False, t("config.appearance.style.dock_split")), (True, t("config.appearance.style.dock_joined"))],
+        settings_store.get_mobile_dock_joined(),
+        getattr(view, "_on_mobile_dock_change", None),
+    )
     estilo_card = cfg_card(
         t("config.appearance.style.card_title"),
         t("config.appearance.style.card_subtitle"),
@@ -1204,7 +1220,14 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
                 view._glass_grain_seg,
             ),
             *(
-                []
+                [
+                    cfg_row(
+                        t("config.appearance.style.dock_label"),
+                        t("config.appearance.style.dock_desc"),
+                        view._mobile_dock_sel,
+                        stacked=True,
+                    )
+                ]
                 if getattr(view, "_is_compact", False)
                 else [
                     cfg_row(

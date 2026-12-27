@@ -26,6 +26,7 @@ from core.audio_effects import (
 )
 from core.i18n import t
 from services import settings_store
+from ui.components.surfaces import apply_surface_style
 from ui.components.widgets import (
     popover_shadow,
     app_switch,
@@ -33,6 +34,7 @@ from ui.components.widgets import (
     organize_dropdown,
     safe_update,
 )
+from ui.theme import tokens
 from ui.theme.fonts import FONT_HEADLINE, FONT_HEADLINE_BOLD, FONT_TEXT, mono_family
 from ui.theme.icons import PIcons, app_icon, app_icon_button
 from ui.theme.tokens import (
@@ -1004,6 +1006,8 @@ def open_audio_effects_dialog(page: ft.Page, player_bar: Any) -> ft.Control | No
         animate_offset=ft.Animation(MOTION_ENTER_MS, ft.AnimationCurve.EASE_OUT),
         **card_pos,
     )
+    if tokens.ACTIVE_GLASS_EFFECT:
+        apply_surface_style(card, kind="popover")
 
     backdrop = ft.GestureDetector(
         on_tap=_close,

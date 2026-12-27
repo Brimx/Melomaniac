@@ -14,6 +14,7 @@ from core.config import AUDIO_FORMATS, DEFAULT_AUDIO_FORMAT
 from core.i18n import t
 from core.models import Track
 from ui.components.widgets import (
+    show_dialog,
     _ghost_btn,
     app_dialog,
     app_text,
@@ -574,7 +575,7 @@ async def open_youtube_recovery_dialog(
     panel_ref[0] = panel
     sized_body.content = panel
     dlg.actions = [dialog_action(t("downloads.recovery.close"), _close, kind="muted")]
-    page.show_dialog(dlg)
+    show_dialog(page, dlg)
     await panel.run_search()
     return dlg, panel
 

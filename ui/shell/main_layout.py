@@ -9,7 +9,7 @@ import flet as ft
 from core.config import EXPORT_DEST_LABEL
 from core.i18n import t
 from core.models import LoadState, TransferState
-from ui.components.surfaces import reserve_overlay
+from ui.components.surfaces import outer_margin, reserve_overlay
 from ui.components.skeletons import PreviewSkeletonRow, SkeletonRow
 from ui.components.song_row import ITEM_H
 from ui.components.widgets import (
@@ -1168,10 +1168,15 @@ class LayoutController:
                 vertical_alignment=ft.CrossAxisAlignment.STRETCH,
             )
         try:
+            from services.import_covers import ImportCoverJobs
             from services.library_state import LibraryState
             from ui.views.library_view import LibraryView
 
-            lib_state = LibraryState(service=getattr(ui.state, "service", None))
+            if getattr(ui, "import_covers", None) is None:
+                ui.import_covers = ImportCoverJobs()  # type: ignore[attr-defined]
+            lib_state = LibraryState(
+                service=getattr(ui.state, "service", None), cover_jobs=ui.import_covers
+            )
             ui.library_state = lib_state  # type: ignore[attr-defined]
             ui._panel_biblioteca = LibraryView(
                 ui.page,
@@ -1293,6 +1298,7 @@ class LayoutController:
                 on_change=ui._on_config_changed,
                 on_welcome=lambda: ui.on_show_welcome and ui.on_show_welcome(),
                 on_feedback=ui.open_feedback,
+                player_bar=getattr(ui, "player_bar", None),
             )
         except Exception as exc:
             try:
@@ -1335,7 +1341,7 @@ class LayoutController:
             mobile_body = ft.Stack(
                 controls=[
                     ui._bg_texture_layer,
-                    ui._module_stack,
+                    ft.Container(content=ui._module_stack, expand=True, data="module_host"),
                 ],
                 expand=True,
                 fit=ft.StackFit.EXPAND,
@@ -1383,11 +1389,17 @@ class LayoutController:
             layers: list[ft.Control] = [row]
             if overlay_queue:
                 layers.append(
-                    ft.Container(right=0, top=0, bottom=0, content=ui.player_queue)
+                    ft.Container(
+                        right=0, top=0, bottom=0,
+                        padding=outer_margin(ui.player_queue), content=ui.player_queue,
+                    )
                 )
             if bar_overlaid:
                 layers.append(
-                    ft.Container(left=0, right=0, bottom=0, content=ui.player_bar)
+                    ft.Container(
+                        left=0, right=0, bottom=0,
+                        padding=outer_margin(ui.player_bar), content=ui.player_bar,
+                    )
                 )
             body = ft.Stack(controls=layers, expand=True, fit=ft.StackFit.EXPAND)
             if bar_overlaid:

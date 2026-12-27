@@ -69,6 +69,7 @@ _KEY_UI_GLASS_EFFECT = "ui_glass_effect"
 _KEY_UI_GLASS_GRAIN = "ui_glass_grain"
 _KEY_UI_QUEUE_OVERLAY = "ui_queue_overlay"
 _KEY_CUSTOM_THEMES = "custom_themes"
+_KEY_MOBILE_DOCK_JOINED = "ui_mobile_dock_joined"
 _KEY_LANGUAGE = "language"
 _KEY_BG_TEXTURE = "bg_texture"
 _KEY_BG_TEXTURE_INTENSITY = "bg_texture_intensity"
@@ -328,6 +329,9 @@ def reset_settings(*, preserve_onboarding: bool = True) -> None:
             folders = [str(p) for p in raw_folders if p]
             if folders:
                 data[_KEY_LOCAL_FOLDERS] = folders
+        # Los temas propios son contenido del usuario, no una preferencia.
+        if current.get(_KEY_CUSTOM_THEMES):
+            data[_KEY_CUSTOM_THEMES] = current[_KEY_CUSTOM_THEMES]
         save_settings(data)
 
 
@@ -1201,6 +1205,18 @@ def set_ui_queue_overlay(enabled: bool) -> None:
         save_settings(data)
 
 
+def get_mobile_dock_joined() -> bool:
+    """En móvil, une reproductor y navegación en una sola cápsula."""
+    return _coerce_bool(load_settings().get(_KEY_MOBILE_DOCK_JOINED), False)
+
+
+def set_mobile_dock_joined(enabled: bool) -> None:
+    with _LOCK:
+        data = load_settings()
+        data[_KEY_MOBILE_DOCK_JOINED] = bool(enabled)
+        save_settings(data)
+
+
 def get_language() -> str:
     """Idioma preferido de la interfaz ('auto', 'es' o 'en')."""
     return normalize_language(str(load_settings().get(_KEY_LANGUAGE) or ""))
@@ -1348,6 +1364,7 @@ def set_check_updates_on_start(enabled: bool) -> None:
 _KEY_PROFILE_NICK = "profile_nick"
 _KEY_PROFILE_AVATAR = "profile_avatar"
 _KEY_HAPTIC_FEEDBACK = "haptic_feedback"
+_KEY_SWIPE_ACTIONS = "swipe_actions"
 
 
 def get_haptic_feedback() -> bool:
@@ -1358,6 +1375,16 @@ def get_haptic_feedback() -> bool:
 def set_haptic_feedback(enabled: bool) -> None:
     """Persiste la preferencia de respuesta háptica en móvil."""
     _set_bool(_KEY_HAPTIC_FEEDBACK, enabled)
+
+
+def get_swipe_actions() -> bool:
+    """Si deslizar una canción añade a la cola o marca favorito (por defecto True)."""
+    return _get_bool(_KEY_SWIPE_ACTIONS, True)
+
+
+def set_swipe_actions(enabled: bool) -> None:
+    """Persiste la preferencia de acciones al deslizar."""
+    _set_bool(_KEY_SWIPE_ACTIONS, enabled)
 
 
 def get_profile_nick() -> str:

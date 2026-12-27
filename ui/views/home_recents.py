@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 from typing import Any
 
@@ -13,7 +14,7 @@ from core.library_models import PlaylistSummary
 from core.models import Track
 from services import settings_store
 from ui.components.song_row import _thumb_content_for, update_thumb_content
-from ui.components.widgets import apply_paper_relief, safe_update
+from ui.components.widgets import apply_paper_relief, safe_update, spawn_task
 from ui.theme.fonts import font_family_for, mono_family
 from ui.theme.icons import PIcons
 from ui.theme.tokens import (
@@ -104,6 +105,50 @@ def _set_cont_cover(view, img_url: str, art_sz: int, ico_sz: int) -> None:
         return
     view._last_cont_cover_key = key
     update_thumb_content(view._cont_cover_wrap, key[0], box=art_sz, icon_size=ico_sz)
+    _refresh_cont_backdrop(view)
+
+
+def _refresh_cont_backdrop(view, *, update: bool = True) -> None:
+    """Con cristal, la portada difuminada llena la tarjeta «Continuar».
+
+    Se difumina una sola vez en un hilo: en pantalla es una imagen normal.
+    """
+    from ui.theme import tokens as tk
+
+    key = view._last_cont_cover_key
+    url = key[0] if key and tk.ACTIVE_GLASS_EFFECT else ""
+    wanted = (url, tk.is_light_theme())
+    if wanted == getattr(view, "_cont_backdrop_key", ("", False)):
+        return
+    view._cont_backdrop_key = wanted
+    if not url:
+        view._platter_card.image = None
+        if update:
+            safe_update(view._platter_card)
+        return
+    coro = _load_cont_backdrop(view, wanted)
+    if spawn_task(coro) is None:
+        coro.close()
+        view._cont_backdrop_key = ("", False)
+
+
+async def _load_cont_backdrop(view, wanted: tuple[str, bool]) -> None:
+    from ui.player.cover_art import extract_blurred_backdrop, resolve_local_cover
+
+    url, light = wanted
+
+    def _blur() -> bytes | None:
+        cover = resolve_local_cover(url)
+        # Tonos topados para que el texto se lea incluso sobre una portada blanca.
+        return extract_blurred_backdrop(cover, darken=1.0 if light else 0.32) if cover else None
+
+    data = await asyncio.to_thread(_blur)
+    if view._disposed or view._cont_backdrop_key != wanted:
+        return
+    view._platter_card.image = (
+        ft.DecorationImage(src=data, fit=ft.BoxFit.COVER, opacity=0.28 if light else 0.75) if data else None
+    )
+    safe_update(view._platter_card)
 
 
 def _sync_continuar(view, *, update: bool = True) -> None:

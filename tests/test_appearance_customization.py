@@ -228,9 +228,9 @@ class TestSurfaceStyleHelper(unittest.TestCase):
         )
 
     def test_apply_surface_style_four_combinations_and_reduce_motion(self) -> None:
-        for kind in ("player_bar", "mini_player", "mobile_nav"):
+        for kind in ("player_bar", "mobile_dock"):
             c = ft.Container()
-            is_mob = kind in ("mini_player", "mobile_nav")
+            is_mob = kind == "mobile_dock"
             expected_sigma = tokens.GLASS_BLUR_SIGMA_MOBILE if is_mob else tokens.GLASS_BLUR_SIGMA
 
             # 1) Acoplado + sólido
@@ -329,6 +329,143 @@ class TestSurfaceStyleHelper(unittest.TestCase):
         tokens.reload_appearance_live(None, surface_style="docked", glass_effect=False)
         dlg_solid = app_dialog("T", ft.Text("c"), [])
         self.assertIsNone(dlg_solid.barrier_color)
+
+
+class TestMobileDock(unittest.TestCase):
+    def _overlay(self, joined: bool):
+        from ui.mobile.shell import MobileShell
+
+        self.addCleanup(
+            tokens.reload_appearance_live,
+            None,
+            surface_style=tokens.ACTIVE_SURFACE_STYLE,
+            glass_effect=tokens.ACTIVE_GLASS_EFFECT,
+        )
+        tokens.reload_appearance_live(None, surface_style="floating", glass_effect=True)
+        shell = SimpleNamespace(
+            header=ft.Container(), _module_stack=ft.Container(), mini_player=ft.Container(), nav_bar=ft.Container(),
+        )
+        shell._sync_header_space = lambda **_kw: None
+        shell._compose_dock = lambda: MobileShell._compose_dock(shell)
+        with (
+            patch("services.settings_store.get_reduce_motion", return_value=False),
+            patch("services.settings_store.get_mobile_dock_joined", return_value=joined),
+        ):
+            apply_surface_style(shell.mini_player, kind="mini_player", is_mobile=True)
+            apply_surface_style(shell.nav_bar, kind="mobile_nav", is_mobile=True)
+            return shell, MobileShell._compose_body_layout(shell).controls[-1].content
+
+    def test_separate_capsules_keep_the_blur_inside(self) -> None:
+        shell, dock = self._overlay(joined=False)
+        self.assertEqual([w.content for w in dock.controls], [shell.mini_player, shell.nav_bar])
+        for wrapper in dock.controls:
+            self.assertIsInstance(wrapper.content.blur, ft.Blur)
+            # Un margen en la propia cápsula también se difuminaría.
+            self.assertIsNone(wrapper.content.margin)
+            self.assertGreater(wrapper.padding.left, 0)
+
+    def test_joined_capsule_blurs_once(self) -> None:
+        shell, wrapper = self._overlay(joined=True)
+        self.assertIsInstance(wrapper.content.blur, ft.Blur)
+        self.assertIsNone(wrapper.content.margin)
+        self.assertIsNone(shell.mini_player.blur)
+        self.assertIsNone(shell.nav_bar.blur)
+
+
+class TestGlassSurfaces(unittest.TestCase):
+    def setUp(self) -> None:
+        self.addCleanup(
+            tokens.reload_appearance_live,
+            None,
+            surface_style=tokens.ACTIVE_SURFACE_STYLE,
+            glass_effect=tokens.ACTIVE_GLASS_EFFECT,
+        )
+        tokens.reload_appearance_live(None, surface_style="docked", glass_effect=True)
+
+    def test_only_home_scrolls_under_the_mobile_header(self) -> None:
+        from ui.mobile.shell import MobileShell
+        from ui.views.home_view import HomeView
+
+        self.assertTrue(HomeView.scrolls_under_header)
+        home, other = ft.Container(), ft.Container()
+        home.scrolls_under_header = True
+        shell = SimpleNamespace(_page_ref=_FakePage(), _views=ft.Stack([home, other]))
+        with patch("ui.mobile.is_compact", return_value=True):
+            MobileShell._sync_header_space(shell)
+            self.assertEqual((home.margin.top, other.margin.top), (0, tokens.MOBILE_HEADER_H))
+            late = ft.Column()
+            MobileShell._sync_header_space(shell, late)
+            self.assertEqual(late.margin.top, tokens.MOBILE_HEADER_H)
+            tokens.reload_appearance_live(None, surface_style="docked", glass_effect=False)
+            MobileShell._sync_header_space(shell)
+            self.assertEqual(other.margin.top, 0)
+
+    def test_cover_backdrop_loads_once_and_goes_away_without_glass(self) -> None:
+        import asyncio
+        from ui.views import home_recents
+
+        calls = []
+        view = SimpleNamespace(_last_cont_cover_key=("u", 1, 1), _platter_card=ft.Container(), _disposed=False)
+
+        async def run() -> None:
+            home_recents._refresh_cont_backdrop(view)
+            home_recents._refresh_cont_backdrop(view)
+            await asyncio.sleep(0.1)
+
+        with (
+            patch("ui.player.cover_art.resolve_local_cover", return_value=b"x"),
+            patch("ui.player.cover_art.extract_blurred_backdrop", side_effect=lambda *a, **k: calls.append(1) or b"png"),
+        ):
+            asyncio.run(run())
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(view._platter_card.image.src, b"png")
+        tokens.reload_appearance_live(None, surface_style="docked", glass_effect=False)
+        home_recents._refresh_cont_backdrop(view)
+        self.assertIsNone(view._platter_card.image)
+
+
+class TestGlassDialog(unittest.TestCase):
+    def _open(self, *, glass: bool, reduce: bool = False) -> ft.AlertDialog:
+        from ui.components.dialogs import dialog_action, show_dialog
+
+        self.addCleanup(tokens.reload_appearance_live, None, glass_effect=tokens.ACTIVE_GLASS_EFFECT)
+        tokens.reload_appearance_live(None, glass_effect=glass)
+        dlg = app_dialog("Título", ft.Text("c"), [dialog_action("OK", lambda _e: None)], width=300)
+        page = SimpleNamespace(show_dialog=lambda _d: None, width=1200)
+        with (
+            patch("services.settings_store.get_reduce_motion", return_value=reduce),
+            patch("ui.mobile.is_compact", return_value=False),
+        ):
+            show_dialog(page, dlg)
+            show_dialog(page, dlg)  # reabrir no vuelve a envolver
+        return dlg
+
+    def test_glass_dialog_blurs_once_and_keeps_its_actions(self) -> None:
+        from ui.components.dialogs import dialog_actions, set_dialog_actions
+
+        dlg = self._open(glass=True)
+        self.assertIsInstance(dlg.content.blur, ft.Blur)
+        self.assertEqual(dlg.bgcolor, ft.Colors.TRANSPARENT)
+        self.assertEqual((dlg.title, dlg.actions), (None, []))
+        self.assertEqual(len(dialog_actions(dlg)), 1)
+        set_dialog_actions(dlg, [ft.Text("a"), ft.Text("b")])
+        self.assertEqual(len(dialog_actions(dlg)), 2)
+
+    def test_scroll_is_limited_to_the_real_content_height(self) -> None:
+        from ui.components.dialogs import fit_scroll
+
+        box = fit_scroll(ft.Text("x"))
+        inner = box.content.controls[0]
+        inner.on_size_change(SimpleNamespace(height=320.0))
+        self.assertEqual(box.max_height, 320.0)
+        inner.on_size_change(SimpleNamespace(height=80.0))
+        self.assertEqual(box.max_height, 80.0)
+
+    def test_solid_without_glass_or_with_reduced_motion(self) -> None:
+        for kwargs in ({"glass": False}, {"glass": True, "reduce": True}):
+            dlg = self._open(**kwargs)
+            self.assertEqual(dlg.bgcolor, tokens.BG_PANEL)
+            self.assertEqual(len(dlg.actions), 1)
 
 
 class TestOverlayClearance(unittest.TestCase):

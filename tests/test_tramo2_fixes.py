@@ -523,6 +523,27 @@ class TestOnboardingAndSpotifyDetection(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(mock_from.call_args.args[0]["cookies"], {"sp_dc": "tok_dc_only"})
 
+    def test_onboarding_prefs_can_enable_update_notices(self) -> None:
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from core.i18n import t
+        from ui.components.buttons import AppSwitch
+        from ui.setup import onboarding
+
+        view = SimpleNamespace(download_dir=lambda: "/music", pick_avatar=None, pick_dir=None)
+        with patch.object(onboarding.settings_store, "get_check_updates_on_start", return_value=False), patch.object(
+            onboarding.settings_store, "set_check_updates_on_start"
+        ) as save:
+            switch = next(
+                c for c in onboarding._step_prefs(view)
+                if isinstance(c, AppSwitch)
+                and c.controls[1].content.value == t("setup.onboarding.prefs.updates_on_start")
+            )
+            self.assertFalse(switch.value)
+            switch._toggle()
+        save.assert_called_once_with(True)
+
     def test_onboarding_shows_spotify_status_and_restores_key_handler(self) -> None:
         from ui.setup.onboarding import ONBOARDING_STEPS, OnboardingView
 

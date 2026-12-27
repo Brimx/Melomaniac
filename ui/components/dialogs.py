@@ -131,6 +131,7 @@ def adapt_dialog_for_compact(
 
     if not is_compact(page):
         return dlg
+    own_scroll = getattr(dlg, "_own_scroll", False)
 
     raw_w = 0.0
     if page is not None:
@@ -165,10 +166,8 @@ def adapt_dialog_for_compact(
                 node.width = max_w
             except Exception:
                 pass
-    try:
-        dlg.scrollable = True
-    except Exception:
-        pass
+    # Con scroll propio, otro por fuera se quedaría con el gesto.
+    dlg.scrollable = not own_scroll
     _sanitize_scrollable_tree(content, bounded_h=False)
 
     field_max_w = max(200.0, max_w - 8.0)
@@ -251,7 +250,104 @@ def app_dialog(
 def show_dialog(page: ft.Page, dlg: ft.AlertDialog) -> None:
     """Abre ``dlg`` usando el canal estándar de ``page.show_dialog`` (adaptado a compacto)."""
     adapt_dialog_for_compact(page, dlg)
+    apply_glass_dialog(page, dlg)
     page.show_dialog(dlg)
+
+
+def fit_scroll(content: ft.Control, **column) -> ft.Container:
+    """Scroll que mide lo que mide ``content`` y solo actúa si no cabe.
+
+    En Flet una columna con scroll ocupa siempre todo el alto disponible: aquí
+    se limita al alto real del contenido, que avisa cuando cambia. No usa
+    ``page.height``, que puede quedarse con el valor del arranque.
+    """
+    # El margen evita recortar la etiqueta flotante de un campo en el borde.
+    inner = ft.Container(content=content, padding=ft.Padding.only(top=6))
+    box = ft.Container(content=ft.Column([inner], scroll=ft.ScrollMode.AUTO, tight=True, **column))
+
+    def _fit(e) -> None:
+        height = float(e.height or 0)
+        if height > 0 and abs(height - float(box.max_height or 0)) >= 1:
+            box.max_height = height
+            safe_update(box)
+
+    inner.on_size_change = _fit
+    return box
+
+
+def dialog_actions(dlg: ft.AlertDialog) -> list[ft.Control]:
+    """Botones de ``dlg``, estén en el propio diálogo o en su cápsula de cristal."""
+    row = getattr(dlg, "_glass_actions", None)
+    return row.controls if row is not None else dlg.actions
+
+
+def set_dialog_actions(dlg: ft.AlertDialog, actions: list[ft.Control]) -> None:
+    """Cambia los botones de un diálogo ya abierto."""
+    row = getattr(dlg, "_glass_actions", None)
+    if row is not None:
+        row.controls = list(actions)
+        row.visible = bool(actions)
+    else:
+        dlg.actions = actions
+
+
+def apply_glass_dialog(page: ft.Page, dlg: ft.AlertDialog) -> None:
+    """Con cristal, mueve título, contenido y botones a una cápsula difuminada.
+
+    ``AlertDialog`` no sabe difuminar: translúcido a secas se veía lavado. Un
+    único desenfoque, más opaco que el de las barras para que el texto mande.
+    """
+    from services import settings_store
+    from ui.theme import tokens as _tok
+
+    if (
+        not _tok.ACTIVE_GLASS_EFFECT
+        or settings_store.get_reduce_motion()
+        or not isinstance(dlg, ft.AlertDialog)
+        or getattr(dlg, "_glass_actions", None) is not None
+    ):
+        return
+    title, content, actions = dlg.title, dlg.content, list(dlg.actions or [])
+    inset = dlg.content_padding if isinstance(dlg.content_padding, ft.Padding) else ft.Padding.all(_tok.SPACE_5)
+    aligned = dlg.actions_alignment or ft.MainAxisAlignment.END
+    spot = {
+        ft.MainAxisAlignment.END: ft.Alignment.CENTER_RIGHT,
+        ft.MainAxisAlignment.CENTER: ft.Alignment.CENTER,
+        ft.MainAxisAlignment.START: ft.Alignment.CENTER_LEFT,
+    }.get(aligned)
+    row = ft.Row(
+        controls=actions,
+        alignment=aligned,
+        spacing=_tok.SPACE_2,
+        run_spacing=_tok.SPACE_2,
+        # Los repartidos (SPACE_BETWEEN) necesitan el ancho completo de la fila.
+        wrap=spot is not None,
+        visible=bool(actions),
+    )
+    parts = [title] if isinstance(title, ft.Control) else []
+    if content is not None:
+        body = fit_scroll(content) if dlg.scrollable else content
+        # Cede alto cuando no cabe: los botones quedan siempre a la vista.
+        slot = ft.Container(content=body, expand=True, expand_loose=True)
+        parts.append(slot)
+    parts.append(ft.Container(content=row, alignment=spot) if spot is not None else row)
+    radius = getattr(dlg.shape, "radius", None)
+    dlg._glass_actions = row
+    dlg.title, dlg.actions = None, []
+    dlg.scrollable = False
+    dlg.bgcolor = ft.Colors.TRANSPARENT
+    dlg.elevation = 0
+    dlg.content_padding = ft.Padding.all(0)
+    dlg.content = ft.Container(
+        width=(getattr(content, "width", None) or 400) + inset.left + inset.right,
+        bgcolor=_tok._with_alpha_hex(_tok.GLASS_SURFACE, 0.88 if _tok.is_light_theme() else 0.80),
+        blur=ft.Blur(_tok.GLASS_BLUR_SIGMA, _tok.GLASS_BLUR_SIGMA, ft.BlurTileMode.CLAMP),
+        border=ft.Border.all(1, _tok.GLASS_BORDER),
+        border_radius=radius if radius is not None else _tok.RADIUS_SM,
+        clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+        padding=inset,
+        content=ft.Column(parts, spacing=_tok.SPACE_3, tight=True),
+    )
 
 
 def close_dialog(page: ft.Page, dlg: ft.AlertDialog | None) -> None:

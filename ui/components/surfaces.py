@@ -642,6 +642,19 @@ def fade_hairline(
     )
 
 
+def outer_margin(container: ft.Container) -> ft.Padding | None:
+    """Pasa el margen de ``container`` al contenedor que lo envuelve.
+
+    Flet difumina también el margen del propio control: el cristal se saldría
+    de la cápsula. Llamar después de ``apply_surface_style``.
+    """
+    margin = container.margin
+    container.margin = None
+    if margin is None:
+        return None
+    return ft.Padding(margin.left, margin.top, margin.right, margin.bottom)
+
+
 def _player_bar_zone(floating: bool, glass: bool) -> float:
     """Alto que ocupa abajo la barra del reproductor cuando va superpuesta."""
     from ui.theme import tokens as _tok
@@ -766,38 +779,46 @@ def apply_surface_style(
         container.clip_behavior = (
             ft.ClipBehavior.ANTI_ALIAS if floating else ft.ClipBehavior.HARD_EDGE
         )
-    elif kind == "mini_player":
-        container.margin = (
-            ft.Margin.only(left=_tok.SPACE_3, right=_tok.SPACE_3, bottom=_tok.SPACE_2)
-            if floating
-            else ft.Margin.all(_tok.SPACE_0)
+    elif (
+        kind in ("mini_player", "mobile_nav")
+        and (floating or glass)
+        and settings_store.get_mobile_dock_joined()
+    ):
+        # Van dentro de «mobile_dock», que pinta fondo, borde y un único desenfoque.
+        container.margin = ft.Margin.all(_tok.SPACE_0)
+        container.border_radius = _tok.RADIUS_NONE
+        container.bgcolor = None
+        container.gradient = None
+        container.image = None
+        container.border = None
+        container.shadow = None
+        container.blur = None
+        container.clip_behavior = None
+    elif kind == "mini_player" and not (floating or glass):
+        container.margin = ft.Margin.all(_tok.SPACE_0)
+        container.border_radius = _tok.RADIUS_NONE
+        container.bgcolor = _tok.BG_PANEL
+        container.gradient = ft.LinearGradient(
+            begin=ft.Alignment.TOP_CENTER,
+            end=ft.Alignment.BOTTOM_CENTER,
+            colors=[_tok.BG_SURFACE, _tok.BG_PANEL],
         )
-        container.border_radius = _tok.RADIUS_FLOAT if floating else _tok.RADIUS_NONE
-        if glass:
-            container.bgcolor = _tok.GLASS_BG
-            container.gradient = None
-            container.image = glass_grain
-            container.border = (
-                ft.Border.all(1, _tok.GLASS_BORDER)
-                if floating
-                else ft.Border.only(top=ft.BorderSide(1, _tok.GLASS_BORDER))
-            )
-            container.shadow = glass_shadow if floating else None
-            container.blur = glass_blur
-            container.clip_behavior = ft.ClipBehavior.ANTI_ALIAS
-        else:
-            container.bgcolor = _tok.BG_PANEL
-            container.gradient = ft.LinearGradient(
-                begin=ft.Alignment.TOP_CENTER,
-                end=ft.Alignment.BOTTOM_CENTER,
-                colors=[_tok.BG_SURFACE, _tok.BG_PANEL],
-            )
-            container.image = None
-            container.border = ft.Border.all(1, _tok.BORDER_CONTROL) if floating else None
-            container.shadow = [popover_shadow()] if floating else None
-            container.blur = None
-            container.clip_behavior = ft.ClipBehavior.ANTI_ALIAS if floating else None
-    elif kind == "mobile_nav":
+        container.image = None
+        container.border = None
+        container.shadow = None
+        container.blur = None
+        container.clip_behavior = None
+    elif kind == "mobile_nav" and not (floating or glass):
+        container.margin = ft.Margin.all(_tok.SPACE_0)
+        container.border_radius = _tok.RADIUS_NONE
+        container.gradient = None
+        container.bgcolor = _tok.BG_PANEL
+        container.image = None
+        container.border = None
+        container.shadow = None
+        container.blur = None
+        container.clip_behavior = None
+    elif kind in ("mobile_dock", "mini_player", "mobile_nav"):
         container.margin = (
             ft.Margin.only(left=_tok.SPACE_3, right=_tok.SPACE_3, bottom=_tok.SPACE_2)
             if floating
@@ -823,6 +844,12 @@ def apply_surface_style(
             container.shadow = [popover_shadow()] if floating else None
             container.blur = None
             container.clip_behavior = ft.ClipBehavior.ANTI_ALIAS if floating else None
+    elif kind == "mobile_header":
+        container.gradient = None
+        container.bgcolor = _tok.GLASS_BG if glass else _tok.BG_PANEL
+        container.image = glass_grain
+        container.blur = glass_blur
+        container.clip_behavior = ft.ClipBehavior.HARD_EDGE if glass else None
     elif kind == "sheet":
         container.gradient = None
         if floating:
@@ -960,12 +987,21 @@ def overlay_clearance(page) -> float:
     if _tok.ACTIVE_SURFACE_STYLE != "floating" and not _tok.ACTIVE_GLASS_EFFECT:
         return 0
     if is_compact(page):
-        return _tok.MOBILE_MINI_PLAYER_H + _tok.MOBILE_NAV_BAR_H + 2 * _tok.SPACE_2
+        return _tok.MOBILE_MINI_PLAYER_H + _tok.MOBILE_NAV_BAR_H + 2 * _tok.SPACE_2 + 1
     return _tok.PLAYER_BAR_H + _tok.SPACE_3
 
 
-def _apply_clearance(control, base, page) -> None:
-    extra = overlay_clearance(page)
+def header_clearance(page) -> float:
+    """Alto que ocupa arriba la cabecera móvil cuando el cristal la superpone."""
+    from ui.mobile import is_compact
+    from ui.theme import tokens as _tok
+
+    return _tok.MOBILE_HEADER_H if _tok.ACTIVE_GLASS_EFFECT and is_compact(page) else 0
+
+
+def _apply_clearance(control, base, page, header: bool = False) -> None:
+    extra = 0 if header else overlay_clearance(page)
+    top = header_clearance(page) if header else 0
     if isinstance(control, ft.Column):
         control.controls = [c for c in control.controls if c.data != "overlay_spacer"]
         if extra:
@@ -975,7 +1011,7 @@ def _apply_clearance(control, base, page) -> None:
     else:
         pad = base or ft.Padding.all(0)
         control.padding = (
-            ft.Padding(pad.left, pad.top, pad.right, pad.bottom + extra) if extra else base
+            ft.Padding(pad.left, pad.top + top, pad.right, pad.bottom + extra) if extra or top else base
         )
 
 
@@ -983,18 +1019,24 @@ def reserve_overlay(control, page) -> None:
     """Deja al final de ``control`` el hueco que tapan las barras superpuestas."""
     attr = "bottom_padding" if hasattr(control, "bottom_padding") else "padding"
     base = None if isinstance(control, ft.Column) else getattr(control, attr, None)
-    _OVERLAY_TARGETS.append((weakref.ref(control), base, page))
+    _OVERLAY_TARGETS.append((weakref.ref(control), base, page, False))
     _apply_clearance(control, base, page)
+
+
+def reserve_header(container: ft.Container, page) -> None:
+    """Baja el contenido de ``container`` bajo la cabecera móvil, sin mover su fondo."""
+    _OVERLAY_TARGETS.append((weakref.ref(container), container.padding, page, True))
+    _apply_clearance(container, container.padding, page, header=True)
 
 
 def refresh_overlay_clearance() -> None:
     """Reaplica los márgenes tras cambiar la disposición."""
     alive = []
-    for ref, base, page in _OVERLAY_TARGETS:
+    for ref, base, page, header in _OVERLAY_TARGETS:
         control = ref()
         if control is None:
             continue
-        alive.append((ref, base, page))
-        _apply_clearance(control, base, page)
+        alive.append((ref, base, page, header))
+        _apply_clearance(control, base, page, header)
         safe_update(control)
     _OVERLAY_TARGETS[:] = alive

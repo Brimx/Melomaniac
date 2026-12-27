@@ -18,7 +18,7 @@ import flet as ft
 
 from core.i18n import t
 from core.models import LoadState, Track
-from ui.components.song_row import _thumb_content_for
+from ui.components.song_row import _thumb_content_for, update_thumb_content
 from ui.components.widgets import (
     _primary_btn,
     app_text,
@@ -87,7 +87,8 @@ class CompactTrackRow(ft.Container):
         )
         from ui.theme import tokens as _tok
 
-        thumb = ft.Container(
+        self._img_url = getattr(track, "img_url", "") or ""
+        self._thumb = thumb = ft.Container(
             width=44,
             height=44,
             border_radius=_tok.RADIUS_ART,
@@ -183,14 +184,22 @@ class CompactTrackRow(ft.Container):
         """Actualiza selección de la fila compacta cuando cambia el estado."""
         self._track = track
         self.track = track
+        dirty = False
         if self._cb is not None:
             sel = bool(getattr(track, "selected", True))
             if self._cb.value != sel:
                 self._cb.value = sel
+                dirty = True
                 if notify:
                     safe_update(self._cb)
-                return True
-        return False
+        img_url = getattr(track, "img_url", "") or ""
+        if img_url != self._img_url:
+            self._img_url = img_url
+            update_thumb_content(self._thumb, img_url, box=44, icon_size=16)
+            dirty = True
+            if notify:
+                safe_update(self._thumb)
+        return dirty
 
 
 class MobileManageView(ft.Column):

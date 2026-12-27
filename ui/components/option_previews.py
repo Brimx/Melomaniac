@@ -77,6 +77,16 @@ def _sketch(kind: str, value) -> list[ft.Control]:
             left=0, top=0, width=_W, height=_H, bgcolor=tk.BG_DEEP,
             image=None if value == "none" else texture_decoration(str(value), 0.9),
         )]
+    if kind == "dock":
+        joined = bool(value)
+        base = [_box(tk.BG_DEEP, 0, left=0, top=0, width=_W, height=_H)]
+        base += [_box(tk.BORDER_LIGHT, 1, left=10, top=8 + i * 9, width=84, height=4) for i in range(6)]
+        if joined:
+            base.append(_box(tk.ACCENT_DIM, 4, left=6, bottom=5, width=_W - 12, height=30))
+            base.append(_box(tk.ACCENT, 0, left=6, bottom=19, width=_W - 12, height=1))
+        else:
+            base += [_box(tk.ACCENT_DIM, 4, left=6, bottom=b, width=_W - 12, height=13) for b in (5, 22)]
+        return base
     if kind == "badge":
         return _track_sketch(str(value))
     return _app_sketch(overlay=bool(value))

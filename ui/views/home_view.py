@@ -14,7 +14,7 @@ from core.i18n import t, tn
 from core.library_models import PlaylistSummary
 from core.models import Track
 from services import settings_store
-from ui.components.surfaces import reserve_overlay
+from ui.components.surfaces import reserve_header, reserve_overlay
 from ui.components.song_row import _thumb_content_for
 from ui.components.widgets import (
     _ghost_btn,
@@ -126,6 +126,9 @@ def _section_header(num: str, title: str, trailing: ft.Control | None = None) ->
 
 class HomeView(ft.Container):
     """Vista Inicio (3.1): hero compacto, Continuar, Conexiones y Recientes con obi."""
+
+    # Su lista empieza bajo la cabecera móvil de cristal (ver MobileShell).
+    scrolls_under_header = True
 
     def __init__(
         self,
@@ -650,6 +653,7 @@ class HomeView(ft.Container):
             expand=True,
         )
         reserve_overlay(self._body, self._page_ref)
+        reserve_header(self._hero, self._page_ref)
         self.content = self._body
 
     def _build_hero(self) -> ft.Container:
@@ -722,10 +726,9 @@ class HomeView(ft.Container):
             wrap=compact,
             vertical_alignment=ft.CrossAxisAlignment.END,
         )
-        from ui.components.widgets import seigaiha_decoration
         from ui.theme.tokens import ACCENT_HALO, is_light_theme
 
-        hero_tex = seigaiha_decoration(opacity=0.22)
+        # Sin textura propia: el degradado deja ver la general y se verían dos.
         hero_glow = ft.RadialGradient(
             center=ft.Alignment(0.75, -0.65),
             radius=1.35,
@@ -746,7 +749,6 @@ class HomeView(ft.Container):
             return ft.Container(
                 bgcolor=BG_PANEL,
                 gradient=hero_glow,
-                image=hero_tex,
                 padding=ft.Padding.symmetric(horizontal=SPACE_4, vertical=SPACE_3),
                 border=ft.Border.only(bottom=ft.BorderSide(1.0, BORDER_LIGHT)),
                 content=left,
@@ -755,7 +757,6 @@ class HomeView(ft.Container):
             height=HOME_HERO_H,
             bgcolor=BG_PANEL,
             gradient=hero_glow,
-            image=hero_tex,
             padding=ft.Padding.symmetric(horizontal=SPACE_5, vertical=SPACE_4),
             border=ft.Border.only(bottom=ft.BorderSide(1.0, BORDER_LIGHT)),
             content=ft.Row(
@@ -874,6 +875,7 @@ class HomeView(ft.Container):
     _capture_last_playback = home_recents._capture_last_playback
     _persist_last_playback = home_recents._persist_last_playback
     _set_cont_cover = home_recents._set_cont_cover
+    refresh_surface_style = home_recents._refresh_cont_backdrop
     _sync_continuar = home_recents._sync_continuar
 
     def _set_primary_btn_label(self, label: str, icon: str) -> None:

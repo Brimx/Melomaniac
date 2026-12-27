@@ -4,8 +4,8 @@ ui/dialogs/whats_new_dialog.py — Diálogo «Novedades» tras actualizar
 Presenta las novedades de la versión en tarjetas enmarcadas con relieve de papel
 Neo-Ukiyo (similar a los marcos de portada), clasificadas por categoría
 (``feat`` / ``fix`` / ``improvement``) y cargadas desde
-``resources/whats_new/<lang>.json``. Las versiones anteriores van debajo en
-secciones plegadas cuyas tarjetas se construyen al desplegarlas.
+``resources/whats_new/<lang>.json``. Cada versión anterior tiene su
+propia página, que se construye al visitarla.
 """
 
 from __future__ import annotations
@@ -23,7 +23,9 @@ from core.whats_new import (
     WhatsNewRelease,
     get_whats_new_history,
 )
+from ui.components.dialogs import fit_scroll
 from ui.components.widgets import (
+    show_dialog,
     _ghost_btn,
     _primary_btn,
     app_dialog,
@@ -34,7 +36,7 @@ from ui.components.widgets import (
     status_chip,
 )
 from ui.theme.fonts import FONT_HEADLINE_BOLD, mono_family
-from ui.theme.icons import PIcons, app_icon
+from ui.theme.icons import PIcons, app_icon, app_icon_button
 from ui.theme.tokens import (
     ACCENT,
     BG_INSET,
@@ -42,11 +44,15 @@ from ui.theme.tokens import (
     BORDER_CONTROL,
     BORDER_LIGHT,
     BORDER_MUTED,
+    DISABLED_OPACITY,
     FS_BODY,
     FS_META,
     FS_SM,
     MOBILE_TOUCH_TARGET,
+    MOTION_ENTER_MS,
+    MOTION_EXIT_MS,
     PAPER_LIFT_SM,
+    RADIUS_PILL,
     RADIUS_SHARP,
     RADIUS_SM,
     SPACE_1,
@@ -59,6 +65,8 @@ from ui.theme.tokens import (
 )
 
 _LOG = logging.getLogger(__name__)
+# px/s: un desplazamiento vertical algo torcido no cambia de versión.
+_SWIPE_MIN_SPEED = 250.0
 
 _KIND_STYLE: dict[str, tuple[str, str]] = {
     "feat": ("whats_new.kind.feat", ACCENT),
@@ -173,122 +181,102 @@ def _release_body(release: WhatsNewRelease) -> list[ft.Control]:
     return controls
 
 
-def _previous_section(page: ft.Page, entry: WhatsNewHistoryEntry) -> ft.Container:
-    """Sección plegada de una versión anterior; las tarjetas se crean al abrirla."""
-    release = entry.release
-    caret = ft.Container(content=app_icon(PIcons.CARET_DOWN, color=TEXT_MUTED, size=16))
-    body = ft.Column(controls=[], spacing=SPACE_2, tight=True, visible=False)
+class ReleasePager:
+    """Una versión por página, en orden: a la izquierda lo anterior, al final la actual."""
 
-    def _toggle(_e=None) -> None:
-        if not body.controls:
-            body.controls = [
-                *_release_body(release),
-                _ghost_btn(
-                    t("whats_new.btn_github"),
-                    PIcons.ARROW_SQUARE_OUT,
-                    lambda _ev: _open_release_url(page, release.version),
-                    height=MOBILE_TOUCH_TARGET,
-                ),
-            ]
-        body.visible = not body.visible
-        caret.content = app_icon(
-            PIcons.CARET_UP if body.visible else PIcons.CARET_DOWN,
-            color=TEXT_MUTED,
-            size=16,
-        )
-        safe_update(section)
-
-    badges: list[ft.Control] = [_version_pill(release.version)]
-    if entry.unseen:
-        badges.append(status_chip(t("whats_new.unseen"), kind="accent"))
-    header = ft.Container(
-        data=release.version,
-        ink=True,
-        on_click=_toggle,
-        border_radius=RADIUS_SM,
-        padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_2),
-        content=ft.Row(
+    def __init__(self, entries: Sequence[WhatsNewHistoryEntry]) -> None:
+        self._entries = list(reversed(entries))
+        self._pages: dict[int, ft.Container] = {}
+        self.index = len(self._entries) - 1
+        self._pill = ft.Container()
+        self._prev = self._arrow(PIcons.CARET_LEFT, -1)
+        self._next = self._arrow(PIcons.CARET_RIGHT, 1)
+        self._dots = ft.Row(spacing=SPACE_1, tight=True)
+        self.title = ft.Row(
             controls=[
-                # Garantiza el área táctil mínima sin recortar titulares largos.
-                ft.Container(width=0, height=MOBILE_TOUCH_TARGET),
-                ft.Column(
-                    controls=[
-                        ft.Row(controls=badges, spacing=SPACE_2, wrap=True),
-                        app_text(
-                            release.headline,
-                            size=FS_BODY - 1,
-                            color=TEXT_PRIMARY,
-                            font_family=FONT_HEADLINE_BOLD,
-                        ),
-                    ],
-                    spacing=SPACE_1,
-                    tight=True,
-                    expand=True,
-                ),
-                caret,
+                app_icon(PIcons.SPARKLE, color=ACCENT, size=18),
+                ft.Text(t("whats_new.title"), size=14, color=TEXT_PRIMARY, font_family=FONT_HEADLINE_BOLD),
+                self._pill,
+                ft.Container(expand=True),
+                self._prev,
+                self._dots,
+                self._next,
             ],
             spacing=SPACE_2,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
-        ),
-    )
-    section = ft.Container(
-        border=ft.Border.all(0.8, BORDER_MUTED),
-        border_radius=RADIUS_SM,
-        content=ft.Column(
-            controls=[header, body],
-            spacing=SPACE_2,
-            tight=True,
-        ),
-    )
-    return section
+        )
+        self._switcher = ft.AnimatedSwitcher(
+            ft.Container(), duration=MOTION_ENTER_MS, reverse_duration=MOTION_EXIT_MS,
+            transition=ft.AnimatedSwitcherTransition.FADE,
+        )
+        self.body = ft.Container(
+            content=ft.GestureDetector(on_horizontal_drag_end=self._on_swipe, content=self._switcher),
+        )
+        self._show()
+
+    @property
+    def release(self) -> WhatsNewRelease:
+        return self._entries[self.index].release
+
+    def _arrow(self, glyph: str, step: int) -> ft.Container:
+        return app_icon_button(
+            glyph, lambda _e: self.go(self.index + step), size=18, icon_color=TEXT_PRIMARY,
+            width=MOBILE_TOUCH_TARGET, height=MOBILE_TOUCH_TARGET,
+        )
+
+    def _on_swipe(self, e) -> None:
+        speed = float(getattr(e, "primary_velocity", 0) or 0)
+        if abs(speed) >= _SWIPE_MIN_SPEED:
+            self.go(self.index + (1 if speed < 0 else -1))
+
+    def go(self, index: int) -> None:
+        if index == self.index or not 0 <= index < len(self._entries):
+            return
+        self.index = index
+        self._show()
+        safe_update(self.title)
+        safe_update(self.body)
+
+    def _show(self) -> None:
+        self._pill.content = _version_pill(self.release.version)
+        for arrow, target in ((self._prev, self.index - 1), (self._next, self.index + 1)):
+            exists = 0 <= target < len(self._entries)
+            arrow.disabled = not exists
+            arrow.opacity = 1.0 if exists else DISABLED_OPACITY
+            arrow.tooltip = f"v{self._entries[target].release.version}" if exists else None
+            arrow.visible = len(self._entries) > 1
+        self._dots.controls = [
+            ft.Container(
+                width=14 if n == self.index else 6, height=6, border_radius=RADIUS_PILL,
+                bgcolor=ACCENT if n == self.index else BORDER_CONTROL,
+            )
+            for n in range(len(self._entries))
+        ] if len(self._entries) > 1 else []
+        self._switcher.content = self._page(self.index)
+
+    def _page(self, index: int) -> ft.Container:
+        """Las tarjetas de cada versión se crean al visitarla por primera vez."""
+        if index not in self._pages:
+            entry = self._entries[index]
+            heading: list[ft.Control] = [
+                app_text(entry.release.headline, size=15, color=TEXT_PRIMARY, font_family=FONT_HEADLINE_BOLD),
+            ]
+            if entry.unseen and not entry.is_current:
+                heading.insert(0, ft.Row([status_chip(t("whats_new.unseen"), kind="accent")], tight=True))
+            page = fit_scroll(ft.Column([*heading, *_release_body(entry.release)], spacing=SPACE_2, tight=True))
+            page.key = f"release-{entry.release.version}"
+            self._pages[index] = page
+        return self._pages[index]
 
 
 def build_whats_new_dialog(
     page: ft.Page,
-    release: WhatsNewRelease | None,
+    entries: Sequence[WhatsNewHistoryEntry],
     *,
-    previous: Sequence[WhatsNewHistoryEntry] = (),
-    current_version: str = APP_VERSION,
     on_dismiss: Callable[[], None] | None = None,
 ) -> ft.AlertDialog:
-    """Construye el diálogo: ``release`` desplegada y ``previous`` plegadas.
-
-    Sin ``release`` (versión instalada sin catálogo) muestra solo el historial.
-    """
-    version = release.version if release is not None else current_version
-    title_ctrl = ft.Row(
-        controls=[
-            app_icon(PIcons.SPARKLE, color=ACCENT, size=18),
-            ft.Text(
-                t("whats_new.title"),
-                size=14,
-                color=TEXT_PRIMARY,
-                font_family=FONT_HEADLINE_BOLD,
-            ),
-            _version_pill(version),
-        ],
-        spacing=SPACE_2,
-        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-    )
-
-    content_controls: list[ft.Control] = []
-    if release is not None:
-        content_controls.append(
-            app_text(
-                release.headline,
-                size=15,
-                color=TEXT_PRIMARY,
-                font_family=FONT_HEADLINE_BOLD,
-            )
-        )
-        content_controls.extend(_release_body(release))
-    content_controls.extend(_previous_section(page, entry) for entry in previous)
-
-    body = ft.Column(
-        controls=content_controls,
-        spacing=SPACE_2,
-        tight=True,
-    )
+    """Construye el diálogo con una página por versión, de la más nueva a la más antigua."""
+    pager = ReleasePager(entries)
 
     dismissed = [False]
 
@@ -314,16 +302,13 @@ def build_whats_new_dialog(
                 pass
 
     dlg = app_dialog(
-        title=title_ctrl,
-        content=ft.Container(
-            content=body,
-            padding=ft.Padding.only(right=SPACE_1, bottom=SPACE_2),
-        ),
+        title=pager.title,
+        content=pager.body,
         actions=[
             _ghost_btn(
                 t("whats_new.btn_github"),
                 PIcons.ARROW_SQUARE_OUT,
-                lambda _e: _open_release_url(page, version),
+                lambda _e: _open_release_url(page, pager.release.version),
                 height=34,
             ),
             _primary_btn(
@@ -335,10 +320,11 @@ def build_whats_new_dialog(
         ],
         width=520,
         actions_alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-        scrollable=True,
         page=page,
     )
     dlg.on_dismiss = lambda _e: _finish()
+    dlg.data = pager
+    dlg._own_scroll = True
     return dlg
 
 
@@ -353,13 +339,6 @@ def open_whats_new_dialog(
     history = get_whats_new_history(version or APP_VERSION, last_seen_version)
     if not history:
         return None
-    current = next((e.release for e in history if e.is_current), None)
-    dlg = build_whats_new_dialog(
-        page,
-        current,
-        previous=[e for e in history if not e.is_current],
-        current_version=version or APP_VERSION,
-        on_dismiss=on_dismiss,
-    )
-    page.show_dialog(dlg)
+    dlg = build_whats_new_dialog(page, history, on_dismiss=on_dismiss)
+    show_dialog(page, dlg)
     return dlg

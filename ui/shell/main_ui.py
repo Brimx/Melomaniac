@@ -954,6 +954,9 @@ class PlaylistManagerUI:
                     panel.refresh_surface_style(update=True)
                 except Exception:
                     pass
+            detail = getattr(panel, "_detail", None)
+            if getattr(detail, "_sticky_bar", None) is not None:
+                detail.refresh_surface_style(update=True)
         desktop_host = getattr(self, "_desktop_body_host", None)
         compose_desktop = getattr(self, "_compose_desktop_body", None)
         if desktop_host is not None and callable(compose_desktop):

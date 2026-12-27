@@ -23,6 +23,7 @@ from services.update_flow import (
     format_bytes,
     relaunch_app,
 )
+from ui.components.dialogs import set_dialog_actions
 from ui.components.widgets import (
     _ghost_btn,
     _primary_btn,
@@ -259,7 +260,7 @@ def open_update_dialog(
         dlg = dlg_ref[0]
         if dlg is None:
             return
-        dlg.actions = actions
+        set_dialog_actions(dlg, actions)
         safe_update(dlg)
 
     def _show_result(ok: bool, message: str) -> None:

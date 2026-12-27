@@ -1,6 +1,6 @@
 """
 ╔══════════════════════════════════════════════════════════════════════╗
-║                         Melomaniac v5.11.0                           ║
+║                         Melomaniac v5.12.0                           ║
 ║                 Transferencia Universal de Playlists                 ║
 ╚══════════════════════════════════════════════════════════════════════╝
 
@@ -153,6 +153,13 @@ async def run_hard_cleanup(
         if hasattr(getattr(app_inst, "library_state", None), "cancel_pending"):
             try:
                 await app_inst.library_state.cancel_pending()
+            except Exception:  # pylint: disable=broad-exception-caught
+                pass
+
+        import_covers = getattr(app_inst, "import_covers", None)
+        if import_covers is not None:
+            try:
+                await import_covers.close()
             except Exception:  # pylint: disable=broad-exception-caught
                 pass
 
@@ -563,7 +570,7 @@ async def main(page: ft.Page) -> None:
                 if hasattr(ui, "_panel_biblioteca") and ui._panel_biblioteca.__class__.__name__ != "LibraryView":
                     from services.library_state import LibraryState as _LS
                     from ui.views.library_view import LibraryView as _LV
-                    ui.library_state = _LS(service)
+                    ui.library_state = _LS(service, cover_jobs=getattr(ui, "import_covers", None))
                     ui._panel_biblioteca = _LV(page, ui.library_state, service)
                     # reemplaza en stack
                     ui._module_panels[1] = ui._panel_biblioteca

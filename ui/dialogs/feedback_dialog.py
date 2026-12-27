@@ -29,6 +29,7 @@ from services.feedback_client import (
     format_fallback_report,
     submit_feedback,
 )
+from ui.components.dialogs import apply_glass_dialog
 from ui.components.widgets import (
     _ghost_btn,
     _primary_btn,
@@ -663,6 +664,8 @@ def open_feedback_dialog(
     dlg_ref[0] = dlg
 
     _set_page_attr(page, "_feedback_dialog_active", dlg)
+    # Sin show_dialog(): volvería a encoger los botones ya escalados arriba.
+    apply_glass_dialog(page, dlg)
     page.show_dialog(dlg)
 
     if callable(android_diag_loader):

@@ -109,6 +109,22 @@ class EditorTests(unittest.TestCase):
         self.assertEqual(saved[0]["accent"], "#A78BFA")
         self.assertEqual(view._selected_theme_id, saved[0]["id"])
 
+    def test_creating_a_theme_never_overwrites_the_selected_one(self):
+        from ui.views import theme_editor
+
+        mine = {"id": "custom:mio", "name": "Mío", "bg": "#101010", "surface": "#202020",
+                "accent": "#30A0F0", "text": "#F0F0F0"}
+        saved = []
+        page = SimpleNamespace(show_dialog=lambda _d: None, width=1200, platform=None)
+        view = SimpleNamespace(_page_ref=page, _on_apply_theme=lambda: None, _selected_theme_id=mine["id"])
+        with patch.object(settings_store, "save_custom_theme", saved.append), \
+             patch.object(settings_store, "get_custom_themes", return_value=[mine]), \
+             patch.object(theme_editor, "close_dialog"):
+            for create in (True, False):
+                theme_editor.open_theme_editor(view, mine["id"], create=create).actions[-1].on_click(None)
+        self.assertNotEqual(saved[0]["id"], mine["id"])
+        self.assertEqual(saved[1]["id"], mine["id"])
+
 
 if __name__ == "__main__":
     unittest.main()

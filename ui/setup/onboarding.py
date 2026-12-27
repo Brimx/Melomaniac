@@ -176,6 +176,11 @@ def _step_prefs(view: "OnboardingView") -> list[ft.Control]:
         value=settings_store.get_covers_online(),
         on_change=lambda e: settings_store.set_covers_online(bool(e.control.value)),
     )
+    updates = app_switch(
+        label=t("setup.onboarding.prefs.updates_on_start"),
+        value=settings_store.get_check_updates_on_start(),
+        on_change=lambda e: settings_store.set_check_updates_on_start(bool(e.control.value)),
+    )
     view.dir_text = app_text(
         view.download_dir(), size=FS_META, color=TEXT_PRIMARY, font_family=mono_family("light"),
         max_lines=1, overflow=ft.TextOverflow.ELLIPSIS, expand=True,
@@ -195,6 +200,7 @@ def _step_prefs(view: "OnboardingView") -> list[ft.Control]:
         ft.Container(height=SPACE_1),
         fmt,
         covers,
+        updates,
         _feature(
             PIcons.DOWNLOAD_SIMPLE,
             t("setup.onboarding.prefs.ffmpeg_title"),

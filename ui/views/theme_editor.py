@@ -107,10 +107,11 @@ def _preview(palette: dict[str, str]) -> ft.Control:
     )
 
 
-def open_theme_editor(view, theme_id: str | None = None) -> ft.AlertDialog:
-    """Abre el editor; con ``theme_id`` personalizado edita, si no crea desde él."""
+def open_theme_editor(view, theme_id: str | None = None, *, create: bool = False) -> ft.AlertDialog:
+    """Edita el tema personalizado ``theme_id``; con ``create`` parte de él y guarda uno nuevo."""
     page = view._page_ref
-    existing = next((th for th in settings_store.get_custom_themes() if th["id"] == theme_id), None)
+    existing = None if create else next(
+        (th for th in settings_store.get_custom_themes() if th["id"] == theme_id), None)
     source = theme_id or settings_store.get_theme()
     colors = core_colors(source)
     name = app_text_field(

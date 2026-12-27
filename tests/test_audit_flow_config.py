@@ -29,8 +29,14 @@ class TestBatch1SettingsDialogsNetwork(unittest.TestCase):
                 settings_store.set_theme("bermellon")
                 settings_store.set_volume(0.42)
                 settings_store.set_onboarding_done(True)
+                settings_store.save_custom_theme({
+                    "id": "custom:mio", "name": "Mío", "bg": "#101010", "surface": "#202020",
+                    "accent": "#30A0F0", "text": "#F0F0F0",
+                })
 
                 settings_store.reset_settings()
+
+                self.assertEqual([th["id"] for th in settings_store.get_custom_themes()], ["custom:mio"])
 
                 self.assertEqual(settings_store.get_download_dir(), str(Path(tmp) / "dl"))
                 self.assertEqual(settings_store.get_local_folders(), [str(Path(tmp) / "music")])

@@ -266,6 +266,11 @@ def _on_queue_overlay_change(view, e=None) -> None:
     view._changed()
 
 
+def _on_mobile_dock_change(view, e=None) -> None:
+    settings_store.set_mobile_dock_joined(bool(getattr(e.control, "value", False)))
+    view._changed()
+
+
 def _on_enhanced_focus_change(view, e=None) -> None:
     from ui.components.widgets import apply_accessibility_theme
 

@@ -48,6 +48,8 @@ class MobileMiniPlayer(ft.Container):
     def __init__(self, page: ft.Page, player_bar: Any) -> None:
         self._page_ref = page
         self._player_bar = player_bar
+        # Aviso al dock: hay o no pista que mostrar.
+        self.on_visibility = None
         self._last_thumb_url: str | None = None
         self._progress_bar = ft.ProgressBar(
             value=0.0,
@@ -231,6 +233,8 @@ class MobileMiniPlayer(ft.Container):
             if self.visible:
                 self.visible = False
                 safe_update(self)
+                if self.on_visibility is not None:
+                    self.on_visibility(False)
             return
 
         tr = getattr(item, "track", None)
@@ -261,6 +265,8 @@ class MobileMiniPlayer(ft.Container):
         should_spin = getattr(pb, "disc_should_spin", None)
         self._disc.set_spinning(should_spin() if callable(should_spin) else playing)
         safe_update(self)
+        if self.on_visibility is not None:
+            self.on_visibility(True)
 
     def dispose(self) -> None:
         """Desuscribe listeners del reproductor al desmontar."""

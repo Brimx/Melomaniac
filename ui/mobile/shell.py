@@ -444,6 +444,14 @@ class MobileShell(ft.SafeArea):
             on_select=self._on_nav_idx,
         )
         self._module_stack = module_stack
+        # ``module_stack`` trae la textura de fondo y, encima, las vistas: solo
+        # estas bajan bajo la cabecera; la textura sigue detrás del cristal.
+        host = next((c for c in module_stack.controls if c.data == "module_host"), None)
+        self._views = host.content if host is not None else module_stack
+        self._views._on_active_panel = self._sync_header_space
+        # Lo que acompaña al mini reproductor (línea o margen) y se oculta con él.
+        self._mini_companion: ft.Container | None = None
+        self.mini_player.on_visibility = self._sync_mini_companion
         self._body = ft.Container(
             bgcolor=None,
             expand=True,
@@ -459,31 +467,25 @@ class MobileShell(ft.SafeArea):
 
     def _compose_body_layout(self) -> ft.Control:
         """Con ``floating`` o cristal activo superpone mini reproductor y nav sobre el scroll."""
+        from ui.components.surfaces import apply_surface_style
         from ui.theme import tokens as _tok
 
+        apply_surface_style(self.header, kind="mobile_header", is_mobile=True)
+        self._sync_header_space()
+
         if _tok.ACTIVE_SURFACE_STYLE == "floating" or _tok.ACTIVE_GLASS_EFFECT:
-            bottom_overlay = ft.Container(
-                left=0,
-                right=0,
-                bottom=0,
-                content=ft.Column(
-                    controls=[self.mini_player, self.nav_bar],
-                    spacing=SPACE_0,
-                    tight=True,
-                ),
-            )
-            return ft.Stack(
-                controls=[
-                    ft.Column(
-                        controls=[self.header, self._module_stack],
-                        spacing=SPACE_0,
-                        expand=True,
-                    ),
-                    bottom_overlay,
-                ],
-                expand=True,
-                fit=ft.StackFit.EXPAND,
-            )
+            bottom_overlay = ft.Container(left=0, right=0, bottom=0, content=self._compose_dock())
+            if _tok.ACTIVE_GLASS_EFFECT:
+                # La cabecera también se superpone: el contenido pasa por debajo.
+                layers = [
+                    self._module_stack,
+                    ft.Container(left=0, right=0, top=0, content=self.header),
+                ]
+            else:
+                layers = [
+                    ft.Column([self.header, self._module_stack], spacing=SPACE_0, expand=True)
+                ]
+            return ft.Stack([*layers, bottom_overlay], expand=True, fit=ft.StackFit.EXPAND)
         return ft.Column(
             controls=[
                 self.header,
@@ -495,9 +497,58 @@ class MobileShell(ft.SafeArea):
             expand=True,
         )
 
+    def _sync_header_space(self, panel: ft.Control | None = None) -> None:
+        """Baja las vistas con cabecera fija propia; las demás pasan bajo el cristal.
+
+        El margen va en cada vista y lo publica quien cambia de sección: ponerlo en
+        el contenedor común obligaba a comparar toda la app una segunda vez.
+        """
+        from ui.components.surfaces import header_clearance
+
+        top = header_clearance(self._page_ref)
+        panels = self._views.controls if panel is None else [panel]
+        for view in panels:
+            margin = ft.Margin.only(top=0 if getattr(view, "scrolls_under_header", False) else top)
+            if view.margin != margin:
+                view.margin = margin
+
+    def _compose_dock(self) -> ft.Control:
+        """Barras inferiores superpuestas: dos cápsulas o, si se elige, una sola."""
+        from services import settings_store
+        from ui.components.surfaces import apply_surface_style, outer_margin
+        from ui.theme import tokens as _tok
+
+        visible = bool(self.mini_player.visible)
+        if not settings_store.get_mobile_dock_joined():
+            self._mini_companion = ft.Container(
+                content=self.mini_player, padding=outer_margin(self.mini_player), visible=visible,
+            )
+            nav = ft.Container(content=self.nav_bar, padding=outer_margin(self.nav_bar))
+            return ft.Column([self._mini_companion, nav], spacing=SPACE_0, tight=True)
+        self._mini_companion = ft.Container(
+            height=1,
+            visible=visible,
+            bgcolor=_tok.GLASS_BORDER if _tok.ACTIVE_GLASS_EFFECT else _tok.BORDER_MUTED,
+        )
+        dock = apply_surface_style(
+            ft.Container(content=ft.Column(
+                [self.mini_player, self._mini_companion, self.nav_bar], spacing=SPACE_0, tight=True,
+            )),
+            kind="mobile_dock",
+            is_mobile=True,
+        )
+        return ft.Container(content=dock, padding=outer_margin(dock))
+
+    def _sync_mini_companion(self, visible: bool) -> None:
+        companion = self._mini_companion
+        if companion is not None and companion.visible != visible:
+            companion.visible = visible
+            safe_update(companion)
+
     def refresh_surface_chrome(self, *, update: bool = True) -> None:
         self.mini_player.refresh_surface_style(update=False)
         self.nav_bar.refresh_surface_style(update=False)
+        self._mini_companion = None
         self._body.content = self._compose_body_layout()
         if update:
             safe_update(self._body)
