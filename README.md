@@ -48,9 +48,9 @@ Desktop and Android application to **transfer playlists between YouTube Music, A
 > - **Android:** tapping, holding or opening ⋮ on songs inside playlists, albums and folders does nothing.
 > - **Linux:** the AppImage plays no sound on Arch-based systems, even with `mpv` installed. The `.tar.gz` and the native packages share the same cause and may be affected, depending on the distribution.
 >
-> Both are fixed in 5.12.0. Until it is out, install the test version [5.12.0-rc4](https://github.com/Brimx/Melomaniac/releases/tag/v5.12.0-rc4). On Android, install it over 5.11.0: do not uninstall, or you will lose your data. Windows and macOS are not affected by these bugs.
+> Both are fixed in [5.12.0](https://github.com/Brimx/Melomaniac/releases/tag/v5.12.0). On Android, install it over 5.11.0: do not uninstall, or you will lose your data. Windows and macOS are not affected by these bugs.
 
-**5.11.0** cuts memory use on Windows by up to 60%, avoids wrong songs when transferring, supports optional lossless extensions and adds grouped Library catalog views (Artists, Albums, Genres, Years), local tag repair with ID3v2.3/iOS compatibility, Wi-Fi/mobile-data audio quality with live streaming format/bitrate badges and `≈MB/h` estimates, duplicate-free incremental playlist sync and local file import in Library, background tray sync, faster parallel Spotify loading, system theme detection (Sala/Washi), and Android Media3 1.11.2 stability and crash diagnostics. See the [changelog](CHANGELOG.md).
+**5.12.0** makes song lists on Android respond again and brings sound back to the Linux packages. It adds your own themes, new corner, bar and glass styles, swipe gestures on Android, a player layout for landscape and a much faster Library on phones. Songs are matched more carefully (no karaoke or covers instead of the original), and playlist files from Exportify, Soundiiz and iTunes keep artist, title and covers. See the [changelog](CHANGELOG.md).
 
 ## Why Melomaniac exists
 

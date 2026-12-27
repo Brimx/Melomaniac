@@ -4,40 +4,34 @@
     "summary": "Melomaniac 5.12.0 te deja crear tus temas, ajustar el aspecto de la app y encontrar mejor tus canciones.",
     "items": [
       {
+        "kind": "fix",
+        "icon": "WRENCH",
+        "title": "Arreglos en Android y Linux",
+        "body": "En Android, las canciones de las listas vuelven a responder al tocarlas, Biblioteca cambia de plataforma mucho más rápido y el reproductor se ve bien al girar el teléfono. En Linux suena sin instalar nada más."
+      },
+      {
         "kind": "feat",
         "icon": "SPARKLE",
-        "title": "Crea tus propios temas",
-        "body": "Elige cuatro colores y mira el resultado al instante. El contraste se ajusta solo para que todo se lea bien."
+        "title": "Tu app, a tu gusto",
+        "body": "Crea temas con cuatro colores y elige con miniaturas las esquinas, las barras, el efecto cristal y cuatro fondos japoneses nuevos."
       },
       {
         "kind": "feat",
-        "icon": "SLIDERS_HORIZONTAL",
-        "title": "Aspecto a tu gusto, con miniaturas",
-        "body": "Cambia la forma de las esquinas, usa barras ancladas o flotantes, activa el efecto cristal y coloca el panel derecho al lado o encima."
-      },
-      {
-        "kind": "feat",
-        "icon": "IMAGE",
-        "title": "Cuatro fondos japoneses nuevos",
-        "body": "Asanoha, Kikkō, Uroko y Tatewaku se suman a los fondos disponibles."
+        "icon": "QUEUE",
+        "title": "Desliza canciones en Android",
+        "body": "A la derecha va a la cola; a la izquierda, a favoritos. La vibración usa ahora el vibrador del teléfono y se puede apagar en Config."
       },
       {
         "kind": "improvement",
         "icon": "MAGNIFYING_GLASS",
         "title": "Canciones mejor encontradas",
-        "body": "La reproducción y las transferencias reconocen mejor versiones como Edit o Remaster, nombres japoneses y latinos y temas de más de 20 minutos."
+        "body": "Ya no se cuelan karaokes ni covers, y se reconocen mejor las remasterizaciones y los nombres japoneses. Al importar archivos se conservan artista y título, y llegan las portadas."
       },
       {
-        "kind": "fix",
-        "icon": "WRENCH",
-        "title": "Barras flotantes y Android",
-        "body": "Las barras flotantes ya no tapan los controles. En Android la app se cierra por completo y el cambio de tema se aplica en todas partes."
-      },
-      {
-        "kind": "fix",
-        "icon": "KEY",
-        "title": "Sesiones del navegador",
-        "body": "Ahora se detectan las sesiones de Brave y otros navegadores Flatpak en Linux, y se recuperan si el llavero estaba bloqueado."
+        "kind": "improvement",
+        "icon": "PLAYLIST",
+        "title": "Todo más a mano",
+        "body": "El título y el botón de reproducir siguen visibles al bajar por una playlist, y aquí puedes pasar página para ver versiones anteriores."
       }
     ]
   },

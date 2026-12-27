@@ -2,9 +2,22 @@
 
 [English](RELEASE_NOTES.md) · **Español**
 
-La versión estable documentada es `5.11.0`. El detalle técnico está en [`CHANGELOG.es.md`](CHANGELOG.es.md). Los paquetes se publican en GitHub Releases.
+La versión estable documentada es `5.12.0`. El detalle técnico está en [`CHANGELOG.es.md`](CHANGELOG.es.md). Los paquetes se publican en GitHub Releases.
 
 ---
+
+## v5.12.0 — Arreglos en Android y Linux, temas propios y mejores coincidencias (2026-12-26)
+
+[Descargar Melomaniac 5.12.0](https://github.com/Brimx/Melomaniac/releases/tag/v5.12.0)
+
+- **Las listas de canciones de Android vuelven a funcionar.** Tocar, mantener y el menú ⋮ responden en playlists, álbumes y carpetas, y tocar una canción sin archivo local la reproduce en streaming. Las listas tienen barra de desplazamiento arrastrable, y al deslizar una canción va a la cola o a favoritos.
+- **Sonido en Linux.** El AppImage, el `.tar.gz` y los paquetes nativos usan su propia biblioteca de audio en vez de la del sistema, que no podía cargar.
+- **Biblioteca más rápida en el móvil.** Cambiar entre Apple Music, Spotify y YouTube Music monta solo las tarjetas a la vista.
+- **Temas propios.** Elige cuatro colores con vista previa; el resto de la paleta se calcula y se mantiene legible. Nuevos estilos de esquinas, barras y cristal, y cuatro fondos japoneses.
+- **Reproductor en horizontal.** Portada a la izquierda; datos y controles a la derecha.
+- **La canción correcta.** Karaokes, covers, tributos y versiones en otro idioma ya no sustituyen al original; se reconocen mejor las etiquetas, los nombres japoneses y los temas de más de 20 minutos.
+- **Importar archivos de playlist.** Los archivos de Exportify, Soundiiz, iTunes y Windows conservan artista y título, y las importaciones de texto buscan sus portadas.
+- **Sesiones del navegador en Linux.** Se leen navegadores Flatpak como Brave y la sesión se recupera tras un llavero bloqueado.
 
 ## v5.11.0 — Optimización nativa en Android, menor memoria en escritorio, sincronización y catálogo agrupado (2026-12-26)
 
@@ -16,7 +29,7 @@ La versión estable documentada es `5.11.0`. El detalle técnico está en [`CHAN
 > - **Android:** tocar, mantener o abrir ⋮ en las canciones de playlists, álbumes y carpetas no hace nada.
 > - **Linux:** el AppImage no reproduce sonido en sistemas basados en Arch, ni con `mpv` instalado. El `.tar.gz` y los paquetes nativos comparten la causa y pueden fallar, según la distribución.
 >
-> Los dos están corregidos en la 5.12.0. Hasta que salga, instala la versión de prueba [5.12.0-rc4](https://github.com/Brimx/Melomaniac/releases/tag/v5.12.0-rc4). En Android, instálala encima de la 5.11.0: no desinstales, o perderás tus datos. Estos fallos no afectan a Windows ni a macOS.
+> Los dos están corregidos en la [5.12.0](https://github.com/Brimx/Melomaniac/releases/tag/v5.12.0). En Android, instálala encima de la 5.11.0: no desinstales, o perderás tus datos. Estos fallos no afectan a Windows ni a macOS.
 
 - **Navegación y listas nativas en Android + Media3 1.11.2.** Nuevas extensiones nativas Flutter en Android (`flet-indexed-stack` para cambiar de vista al instante sin reconstruir pantallas y `flet-track-list` con `SliverFixedExtentList` y caché de miniaturas en disco), `PcmSpectrumSink` inactivo cuando el visualizador está cerrado y Media3 1.11.2 blindado para dispositivos Motorola (sink PCM de 16 bits, `Equalizer` bajo demanda en `STATE_READY`, continuidad en segundo plano, carátulas `data:` y diagnóstico persistente de cierres en F2).
 - **Menos memoria y arranque más rápido.** Windows dibuja con Skia y comparte contextos TLS (reducción de más del 60 % en RAM, hasta ~412–473 MB en prueba) y Linux libera memoria temporal de portadas. En escritorio y móvil, el arranque difiere librerías pesadas, esqueletos ocultos e inicialización de `libmpv` para abrir antes.

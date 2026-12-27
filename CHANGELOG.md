@@ -2,6 +2,27 @@
 
 **English** · [Español](CHANGELOG.es.md)
 
+## 5.12.0 — 2026-12-26
+
+- **Song list on Android.** Tapping, holding and the ⋮ menu work again in playlists, albums and folders: the list sent its events without saying which song they were for (also in 5.11.0). It now has a draggable scrollbar.
+- **Sound in the Linux packages.** The AppImage, `.tar.gz`, `.deb`, `.rpm` and Arch packages use their own `libmpv`; before, they picked the system one, which could not load, and stayed silent.
+- **Custom themes.** Create your own themes from four colours (background, surface, accent, text) with a live preview. The rest of the palette is derived and unreadable combinations are corrected automatically.
+- **Appearance options with thumbnails.** Corner shape, docked or floating bars, glass effect, right panel beside or on top, separate or joined mobile bars, and four new Japanese patterns (Asanoha, Kikkō, Uroko, Tatewaku).
+- **Glass where there is content behind it.** Real blur on bars, menus, dialogs, the mobile header in Home and the new compact playlist header; the cover fills the **Continue** card. Reduce motion turns the blur off.
+- **Compact playlist header.** Scrolling a playlist, album or folder keeps its title and a play button in view.
+- **Better song matching.** Streaming accepts the same recordings as transfers: `Edit`/`Remaster` labels, names in two scripts, catalogue typos and songs over 20 minutes. `Taylor's Version` is no longer confused with the original. Songs picked by hand keep a cover.
+- **Android gestures and haptics.** Swipe a song right to queue it or left to favourite it. Vibration uses the device vibrator, with the previous system feedback as fallback, and the song list respects the haptics setting.
+- **Browser sessions on Linux.** Brave, Chrome, Chromium, Edge, Vivaldi and Opera installed as Flatpak are read, KWallet is tried, and the session recovers after a locked keyring or rotated cookies.
+- **What's New history.** Swipe or use the arrows to read previous releases; the ones you have not seen are marked.
+- **Importing playlist files.** Files from Exportify, Soundiiz, iTunes and Windows now keep the right artist and title, artists that start with a number (50 Cent, 3 Doors Down) are no longer cut, `(Live)` or `(Taylor's Version)` is kept, and broken files are reported instead of imported as songs.
+- **Right version of each song.** Streaming and downloads no longer take karaoke, covers, tributes or versions in another language for the original, and transfers send them to review.
+- **Faster Library on Android.** Switching between Apple Music, Spotify and YouTube Music builds only the cards in view instead of the whole list three times, and changing sections with glass on no longer compares the entire app twice.
+- **Your own themes are safe.** Creating a theme no longer overwrites the selected one, and resetting preferences keeps them.
+- **Player in landscape.** Turning the phone puts the cover on the left and the details and controls on the right; before, the controls were drawn over the cover.
+- **Update notices.** The welcome screens now let you turn on notices about new versions when the app opens.
+- **Covers for text imports.** Playlists imported from TXT, CSV and other files without audio find their covers in the background, in Manage and in Library. Only confirmed matches are shown, and the online covers setting is respected.
+- **Fixes.** Floating bars no longer cover controls or list ends, Android closes its process with the app, and theme changes repaint every view.
+
 ## 5.11.0 — 2026-12-26
 
 > [!IMPORTANT]
@@ -10,7 +31,7 @@
 > - **Android:** tapping, holding or opening ⋮ on songs inside playlists, albums and folders does nothing.
 > - **Linux:** the AppImage plays no sound on Arch-based systems, even with `mpv` installed. The `.tar.gz` and the native packages share the same cause and may be affected, depending on the distribution.
 >
-> Both are fixed in 5.12.0. Until it is out, install the test version [5.12.0-rc4](https://github.com/Brimx/Melomaniac/releases/tag/v5.12.0-rc4). On Android, install it over 5.11.0: do not uninstall, or you will lose your data. Windows and macOS are not affected by these bugs.
+> Both are fixed in [5.12.0](https://github.com/Brimx/Melomaniac/releases/tag/v5.12.0). On Android, install it over 5.11.0: do not uninstall, or you will lose your data. Windows and macOS are not affected by these bugs.
 
 - **Playlist sync fixes & background resident.** Syncing a playlist link now fills songs that were already missing from the destination by comparing both lists without duplicating tracks under alternate titles or editions (existing links get **Add missing songs**; doubtful matches go to review), reports each run with unobtrusive notices (short summary when changes occur, silent when nothing changed) and review indicators in the sidebar and Home, adds an opt-in headless `--background` tray resident that waits for network and tolerates delayed tray startup, and verifies Apple Music links against the current session library across rotating tokens while keeping other accounts blocked. Re-importing a playlist or tapping **Check for new tracks** in Library also adds only new tracks with ISRC-, album-, and version-aware deduplication (`Demo`, `Live`, `Remix`, `Radio Edit`, `Clean`, `Explicit`).
 - **Native Android optimization, Media3 1.11.2 & crash diagnostics.** New native Flutter Android extensions: `flet-indexed-stack` (instant module switching without rebuilding views) and `flet-track-list` (virtualized `SliverFixedExtentList` with `Image.file` over private disk thumbnail cache `cover_cache/thumbs/`, cutting 500 local tracks from 10,502 controls / 3.53 MB down to 5 controls / 56 KB). `PcmSpectrumSink` stays disabled until the visualizer is visible (zero idle DSP load) and the native boot splash shows ahead of heavy imports. Upgraded Media3 from 1.5.1 to 1.11.2 with Motorola (G22/G32) hardening: 16-bit PCM sink without float/offload, decoder fallback, `Equalizer` attached only in `STATE_READY` with active gain, `WAKE_MODE_LOCAL`, active playback preserved when Android destroys the background Activity, direct `data:` cover decoding in notifications, runtime `POST_NOTIFICATIONS` / audio storage permissions, hardware volume sync without slider flicker, and persistent Python + Android JVM/ANR/tombstone crash diagnostics (with stack trace on Android 12+ and redacted F2 feedback enabled by default).

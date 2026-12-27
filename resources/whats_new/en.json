@@ -4,40 +4,34 @@
     "summary": "Melomaniac 5.12.0 lets you build your own themes, adjust how the app looks and find your songs more reliably.",
     "items": [
       {
+        "kind": "fix",
+        "icon": "WRENCH",
+        "title": "Android and Linux fixes",
+        "body": "On Android, songs in lists respond to taps again, Library switches platforms much faster and the player looks right when you turn the phone. On Linux, sound works with nothing else to install."
+      },
+      {
         "kind": "feat",
         "icon": "SPARKLE",
-        "title": "Make your own themes",
-        "body": "Pick four colours and see the result right away. Contrast adjusts itself so everything stays readable."
+        "title": "Your app, your way",
+        "body": "Create themes from four colours and use thumbnails to pick corners, bars, the glass effect and four new Japanese backgrounds."
       },
       {
         "kind": "feat",
-        "icon": "SLIDERS_HORIZONTAL",
-        "title": "Your look, with thumbnails",
-        "body": "Change the corner shape, use docked or floating bars, turn on glass and place the right panel beside or on top."
-      },
-      {
-        "kind": "feat",
-        "icon": "IMAGE",
-        "title": "Four new Japanese backgrounds",
-        "body": "Asanoha, Kikkō, Uroko and Tatewaku join the available backgrounds."
+        "icon": "QUEUE",
+        "title": "Swipe songs on Android",
+        "body": "Right adds to the queue, left marks a favourite. Vibration now uses the phone's vibrator and can be turned off in Settings."
       },
       {
         "kind": "improvement",
         "icon": "MAGNIFYING_GLASS",
-        "title": "Better song matching",
-        "body": "Playback and transfers now handle versions such as Edit or Remaster, Japanese and Latin names, and songs over 20 minutes."
+        "title": "Songs are found better",
+        "body": "Karaoke and covers no longer slip in, and remasters and Japanese names are recognised better. Imported files keep artist and title, and covers arrive on their own."
       },
       {
-        "kind": "fix",
-        "icon": "WRENCH",
-        "title": "Floating bars and Android",
-        "body": "Floating bars no longer cover controls. On Android the app now closes fully and theme changes apply everywhere."
-      },
-      {
-        "kind": "fix",
-        "icon": "KEY",
-        "title": "Browser sessions",
-        "body": "Sessions from Brave and other Flatpak browsers on Linux are now found, and they recover if the keyring was locked."
+        "kind": "improvement",
+        "icon": "PLAYLIST",
+        "title": "Everything closer",
+        "body": "The title and play button stay visible as you scroll a playlist, and you can page through earlier releases right here."
       }
     ]
   },

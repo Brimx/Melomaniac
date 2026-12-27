@@ -48,9 +48,9 @@ Aplicación de escritorio y Android para **transferir playlists entre YouTube Mu
 > - **Android:** tocar, mantener o abrir ⋮ en las canciones de playlists, álbumes y carpetas no hace nada.
 > - **Linux:** el AppImage no reproduce sonido en sistemas basados en Arch, ni con `mpv` instalado. El `.tar.gz` y los paquetes nativos comparten la causa y pueden fallar, según la distribución.
 >
-> Los dos están corregidos en la 5.12.0. Hasta que salga, instala la versión de prueba [5.12.0-rc4](https://github.com/Brimx/Melomaniac/releases/tag/v5.12.0-rc4). En Android, instálala encima de la 5.11.0: no desinstales, o perderás tus datos. Estos fallos no afectan a Windows ni a macOS.
+> Los dos están corregidos en la [5.12.0](https://github.com/Brimx/Melomaniac/releases/tag/v5.12.0). En Android, instálala encima de la 5.11.0: no desinstales, o perderás tus datos. Estos fallos no afectan a Windows ni a macOS.
 
-**5.11.0** reduce hasta un 60 % la memoria en Windows, evita canciones equivocadas al transferir, admite extensiones lossless opcionales e incorpora vistas de catálogo agrupado en Biblioteca (Artistas, Álbumes, Géneros y Años), reparador de tags locales compatible con ID3v2.3/iOS, calidad de audio por red Wi-Fi/datos con insignia dinámica de formato/bitrate y consumo `≈MB/h`, sincronización incremental sin duplicados e importación de archivos en Biblioteca, sincronización en segundo plano, carga paralela rápida en Spotify, tema del sistema (Sala/Washi) y mejoras de estabilidad y diagnóstico en Android Media3 1.11.2. Consulta el [historial de cambios](CHANGELOG.es.md).
+**5.12.0** hace que las listas de canciones vuelvan a responder en Android y devuelve el sonido a los paquetes de Linux. Añade temas propios, nuevos estilos de esquinas, barras y cristal, gestos para deslizar canciones en Android, un reproductor adaptado al teléfono en horizontal y una Biblioteca mucho más rápida en el móvil. Las canciones se emparejan con más cuidado (sin karaokes ni covers en lugar del original) y los archivos de Exportify, Soundiiz e iTunes conservan artista, título y portadas. Consulta el [historial de cambios](CHANGELOG.es.md).
 
 ## Por qué existe Melomaniac
 

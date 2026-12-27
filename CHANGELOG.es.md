@@ -2,6 +2,27 @@
 
 [English](CHANGELOG.md) · **Español**
 
+## 5.12.0 — 2026-12-26
+
+- **Lista de canciones en Android.** Tocar, mantener y el menú ⋮ vuelven a funcionar en playlists, álbumes y carpetas: la lista enviaba sus eventos sin decir de qué canción eran (también en la 5.11.0). Ahora tiene barra de desplazamiento arrastrable.
+- **Sonido en los paquetes de Linux.** El AppImage, `.tar.gz`, `.deb`, `.rpm` y el paquete de Arch usan su propia `libmpv`; antes tomaban la del sistema, que no podía cargar, y se quedaban mudos.
+- **Temas personalizados.** Crea tus temas con cuatro colores (fondo, superficie, acento y texto) y vista previa en vivo. El resto de la paleta se deriva y las combinaciones ilegibles se corrigen solas.
+- **Opciones de apariencia con miniaturas.** Forma de esquinas, barras acopladas o flotantes, efecto cristal, panel derecho al lado o encima, barras móviles separadas o unidas y cuatro patrones japoneses nuevos (Asanoha, Kikkō, Uroko y Tatewaku).
+- **Cristal donde hay contenido detrás.** Desenfoque real en barras, menús, diálogos, la cabecera móvil de Inicio y la nueva cabecera compacta de playlist; la portada llena la tarjeta **Continuar**. «Reducir movimiento» quita el desenfoque.
+- **Cabecera compacta de playlist.** Al bajar por una playlist, álbum o carpeta, el título y el botón de reproducir siguen a la vista.
+- **Mejor coincidencia de canciones.** El streaming acepta las mismas grabaciones que las transferencias: etiquetas `Edit`/`Remaster`, nombres en dos alfabetos, erratas de catálogo y canciones de más de 20 minutos. `Taylor's Version` ya no se confunde con el original. Las canciones elegidas a mano conservan carátula.
+- **Gestos y vibración en Android.** Desliza una canción a la derecha para ponerla en cola o a la izquierda para marcarla como favorita. La vibración usa el vibrador del teléfono, con la respuesta anterior del sistema como respaldo, y la lista de canciones respeta el ajuste de vibración.
+- **Sesiones del navegador en Linux.** Se leen Brave, Chrome, Chromium, Edge, Vivaldi y Opera instalados como Flatpak, se prueba KWallet y la sesión se recupera tras un llavero bloqueado o cookies renovadas.
+- **Historial en Novedades.** Desliza o usa las flechas para ver versiones anteriores; las que no has visto van marcadas.
+- **Importar archivos de playlist.** Los archivos de Exportify, Soundiiz, iTunes y Windows conservan artista y título, ya no se cortan los artistas que empiezan por número (50 Cent, 3 Doors Down), se mantiene `(Live)` o `(Taylor's Version)` y los archivos dañados se avisan en vez de importarse como canciones.
+- **La versión correcta de cada canción.** El streaming y las descargas ya no toman por original un karaoke, un cover, un tributo o una versión en otro idioma, y al transferir van a revisión.
+- **Biblioteca más rápida en Android.** Cambiar entre Apple Music, Spotify y YouTube Music monta solo las tarjetas a la vista, en vez de la lista completa tres veces, y pasar de sección con cristal ya no compara la app entera dos veces.
+- **Tus temas, a salvo.** Crear un tema ya no sobrescribe el seleccionado y restablecer las preferencias los conserva.
+- **Reproductor en horizontal.** Al girar el teléfono, la portada queda a la izquierda y los datos y controles a la derecha; antes los controles se dibujaban sobre la portada.
+- **Avisos de actualización.** La bienvenida permite ahora activar el aviso de versiones nuevas al abrir la app.
+- **Portadas al importar texto.** Las playlists importadas desde TXT, CSV y otros archivos sin audio buscan sus portadas en segundo plano, en Gestión y en Biblioteca. Solo se muestran coincidencias confirmadas y se respeta el ajuste de portadas en línea.
+- **Correcciones.** Las barras flotantes ya no tapan controles ni el final de las listas, Android cierra su proceso con la app y los cambios de tema repintan todas las vistas.
+
 ## 5.11.0 — 2026-12-26
 
 > [!IMPORTANT]
@@ -10,7 +31,7 @@
 > - **Android:** tocar, mantener o abrir ⋮ en las canciones de playlists, álbumes y carpetas no hace nada.
 > - **Linux:** el AppImage no reproduce sonido en sistemas basados en Arch, ni con `mpv` instalado. El `.tar.gz` y los paquetes nativos comparten la causa y pueden fallar, según la distribución.
 >
-> Los dos están corregidos en la 5.12.0. Hasta que salga, instala la versión de prueba [5.12.0-rc4](https://github.com/Brimx/Melomaniac/releases/tag/v5.12.0-rc4). En Android, instálala encima de la 5.11.0: no desinstales, o perderás tus datos. Estos fallos no afectan a Windows ni a macOS.
+> Los dos están corregidos en la [5.12.0](https://github.com/Brimx/Melomaniac/releases/tag/v5.12.0). En Android, instálala encima de la 5.11.0: no desinstales, o perderás tus datos. Estos fallos no afectan a Windows ni a macOS.
 
 - **Correcciones de sincronización y residente en segundo plano.** Los vínculos entre playlists ahora completan las canciones que ya faltaban en el destino comparando ambas listas sin duplicar pistas bajo otro título o edición (los vínculos previos disponen de **Añadir las que faltan** y lo dudoso queda por revisar), resumen cada ejecución con avisos discretos (aviso breve solo si hubo novedades, silencio si no) y marcas de revisión en el menú lateral e Inicio, incorporan un residente opcional `--background` que espera a tener red y tolera el arranque tardío de la bandeja del sistema, y verifican vínculos de Apple Music frente a la biblioteca de la sesión vigente ante rotación de tokens manteniendo bloqueadas otras cuentas. Volver a importar una playlist o pulsar **Buscar canciones nuevas** en Biblioteca añade además únicamente las pistas nuevas respetando ISRC, álbum y versiones (`Demo`, `Live`, `Remix`, `Radio Edit`, `Clean`, `Explicit`).
 - **Optimización nativa en Android, Media3 1.11.2 y diagnóstico de cierres.** Nuevas extensiones nativas Flutter para Android: `flet-indexed-stack` (cambio instantáneo entre módulos sin reconstruir vistas) y `flet-track-list` (`SliverFixedExtentList` virtualizado con `Image.file` sobre caché de miniaturas en disco `cover_cache/thumbs/`, reduciendo 500 pistas locales de 10.502 controles / 3,53 MB a 5 controles / 56 KB). `PcmSpectrumSink` permanece inactivo hasta abrir el visualizador (cero carga DSP en reposo) y la pantalla de carga nativa aparece antes de los imports pesados. Actualización a Media3 1.11.2 con blindaje para dispositivos Motorola (G22/G32): sink PCM de 16 bits sin float/offload, fallback de decodificadores, `Equalizer` adjunto solo en `STATE_READY` con ganancia activa, `WAKE_MODE_LOCAL`, conservación de reproducción activa ante destrucción de Activity en segundo plano, carátulas `data:` decodificadas en la notificación, permisos runtime (`POST_NOTIFICATIONS` y audio), sincronización con volumen del sistema sin parpadeo y diagnóstico persistente Python/JVM/ANR/tombstone (con pila en Android 12+ y envío redactado activo por defecto en F2).

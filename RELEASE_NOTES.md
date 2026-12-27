@@ -2,9 +2,22 @@
 
 **English** · [Español](RELEASE_NOTES.es.md)
 
-The current documented stable version is `5.11.0`. See the [changelog](CHANGELOG.md) for technical details. Packages are available on GitHub Releases.
+The current documented stable version is `5.12.0`. See the [changelog](CHANGELOG.md) for technical details. Packages are available on GitHub Releases.
 
 ---
+
+## v5.12.0 — Android and Linux fixes, custom themes and better matching (2026-12-26)
+
+[Download Melomaniac 5.12.0](https://github.com/Brimx/Melomaniac/releases/tag/v5.12.0)
+
+- **Song lists on Android work again.** Tapping, holding and the ⋮ menu respond in playlists, albums and folders, and tapping a song without a local file streams it. Lists have a draggable scrollbar, and swiping a song queues it or marks it as a favourite.
+- **Sound on Linux.** The AppImage, `.tar.gz` and native packages use their own audio library instead of a system one that could not load.
+- **Faster Library on phones.** Switching between Apple Music, Spotify and YouTube Music builds only the cards in view.
+- **Your own themes.** Pick four colours with a live preview; the rest of the palette is derived and kept readable. New corner, bar and glass styles and four Japanese backgrounds.
+- **Player in landscape.** Cover on the left, details and controls on the right.
+- **The right song.** Karaoke, covers, tributes and versions in another language no longer replace the original; labels, Japanese names and tracks over 20 minutes are recognised better.
+- **Importing playlist files.** Exportify, Soundiiz, iTunes and Windows files keep artist and title, and text imports find their covers.
+- **Browser sessions on Linux.** Flatpak browsers such as Brave are read, and sessions recover after a locked keyring.
 
 ## v5.11.0 — Native Android performance, lower desktop memory, sync & grouped catalog (2026-12-26)
 
@@ -16,7 +29,7 @@ The current documented stable version is `5.11.0`. See the [changelog](CHANGELOG
 > - **Android:** tapping, holding or opening ⋮ on songs inside playlists, albums and folders does nothing.
 > - **Linux:** the AppImage plays no sound on Arch-based systems, even with `mpv` installed. The `.tar.gz` and the native packages share the same cause and may be affected, depending on the distribution.
 >
-> Both are fixed in 5.12.0. Until it is out, install the test version [5.12.0-rc4](https://github.com/Brimx/Melomaniac/releases/tag/v5.12.0-rc4). On Android, install it over 5.11.0: do not uninstall, or you will lose your data. Windows and macOS are not affected by these bugs.
+> Both are fixed in [5.12.0](https://github.com/Brimx/Melomaniac/releases/tag/v5.12.0). On Android, install it over 5.11.0: do not uninstall, or you will lose your data. Windows and macOS are not affected by these bugs.
 
 - **Native Android navigation & track lists + Media3 1.11.2.** New native Flutter Android extensions (`flet-indexed-stack` for instant view switching without rebuilding screens and `flet-track-list` with `SliverFixedExtentList` and private disk thumbnail caching), idle-free `PcmSpectrumSink` when the visualizer is closed, and Media3 1.11.2 hardened for Motorola devices (16-bit PCM sink, lazy `Equalizer` in `STATE_READY`, background playback continuity, `data:` notification artwork, and persistent F2 crash diagnostics).
 - **Lower memory use & faster startup.** Windows renders with Skia and shares TLS contexts (over 60% less RAM, down to ~412–473 MB in benchmark) and Linux trims temporary artwork memory. Across desktop and mobile, startup defers heavy libraries, hidden skeletons, and `libmpv` initialization so the window opens sooner.
