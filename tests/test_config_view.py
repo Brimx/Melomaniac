@@ -220,7 +220,7 @@ class ConfigViewTests(unittest.TestCase):
         switches = [c for c in ap_controls if isinstance(c, (ft.Switch, AppSwitch))]
         self.assertEqual(
             {s._on_change for s in switches},
-            {view._on_glass_effect_change, view._on_queue_overlay_change, view._on_scene_blur_change},
+            {view._on_scene_blur_change},
         )
         motion_card = view._body_col.controls[-1]
         self.assertEqual([c for c in _walk_controls(motion_card) if isinstance(c, (ft.Switch, AppSwitch))], [])

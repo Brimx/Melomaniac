@@ -68,6 +68,7 @@ _KEY_UI_SURFACE_STYLE = "ui_surface_style"
 _KEY_UI_GLASS_EFFECT = "ui_glass_effect"
 _KEY_UI_GLASS_GRAIN = "ui_glass_grain"
 _KEY_UI_QUEUE_OVERLAY = "ui_queue_overlay"
+_KEY_CUSTOM_THEMES = "custom_themes"
 _KEY_LANGUAGE = "language"
 _KEY_BG_TEXTURE = "bg_texture"
 _KEY_BG_TEXTURE_INTENSITY = "bg_texture_intensity"
@@ -101,7 +102,8 @@ VALID_THEMES = ("system", "sala", "bermellon", "matcha", "valvula", "glicina", "
 VALID_UI_RADIUS_PRESETS = ("neo_ukiyo", "soft", "round")
 VALID_UI_SURFACE_STYLES = ("docked", "floating")
 VALID_UI_GLASS_GRAINS = ("none", "subtle", "acrylic")
-_VALID_BG_TEXTURES = ("sei", "none")
+VALID_BG_TEXTURES = ("sei", "asanoha", "kikko", "uroko", "tatewaku", "none")
+_VALID_BG_TEXTURES = VALID_BG_TEXTURES
 _VALID_BG_TEXTURE_INTENSITIES = ("subtle", "normal", "vivid")
 BG_TEXTURE_OPACITIES: dict[str, float] = {
     "subtle": 0.18,
@@ -1083,14 +1085,55 @@ def set_font_scale(scale: int) -> None:
         save_settings(data)
 
 
+def get_custom_themes() -> list[dict[str, str]]:
+    """Temas creados por el usuario (cuatro colores base cada uno)."""
+    from ui.theme.custom import clean_theme
+
+    raw = load_settings().get(_KEY_CUSTOM_THEMES)
+    return [th for th in map(clean_theme, raw if isinstance(raw, list) else []) if th]
+
+
+def save_custom_theme(theme: dict[str, str]) -> None:
+    """Crea o reemplaza (por ``id``) un tema personalizado."""
+    from ui.theme.custom import clean_theme
+
+    cleaned = clean_theme(theme)
+    if cleaned is None:
+        raise ValueError("Tema personalizado incompleto")
+    with _LOCK:
+        themes = get_custom_themes()
+        ids = [th["id"] for th in themes]
+        if cleaned["id"] in ids:
+            themes[ids.index(cleaned["id"])] = cleaned
+        else:
+            themes.append(cleaned)
+        data = load_settings()
+        data[_KEY_CUSTOM_THEMES] = themes
+        save_settings(data)
+
+
+def delete_custom_theme(theme_id: str) -> None:
+    with _LOCK:
+        themes = [th for th in get_custom_themes() if th["id"] != theme_id]
+        data = load_settings()
+        data[_KEY_CUSTOM_THEMES] = themes
+        if data.get(_KEY_THEME) == theme_id:
+            data[_KEY_THEME] = "sala"
+        save_settings(data)
+
+
+def _valid_themes() -> tuple[str, ...]:
+    return (*VALID_THEMES, *(th["id"] for th in get_custom_themes()))
+
+
 def get_theme() -> str:
-    """Identificador del tema visual elegido ('system', 'sala', 'bermellon', etc.)."""
-    return _get_choice(_KEY_THEME, "system", VALID_THEMES)
+    """Identificador del tema visual elegido ('system', 'sala', 'custom:…', etc.)."""
+    return _get_choice(_KEY_THEME, "system", _valid_themes())
 
 
 def set_theme(theme_id: str) -> None:
     """Persiste el tema visual elegido."""
-    _set_choice(_KEY_THEME, theme_id, "system", VALID_THEMES)
+    _set_choice(_KEY_THEME, theme_id, "system", _valid_themes())
 
 
 def get_ui_radius_preset() -> str:
@@ -1169,7 +1212,7 @@ def set_language(lang: str) -> None:
 
 
 def get_bg_texture() -> str:
-    """Textura de fondo elegida ('sei' o 'none'). Activa ('sei') por defecto."""
+    """Patrón de fondo (ver ``VALID_BG_TEXTURES``). Seigaiha ('sei') por defecto."""
     return _get_choice(_KEY_BG_TEXTURE, "sei", _VALID_BG_TEXTURES)
 
 

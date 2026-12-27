@@ -38,6 +38,8 @@ from ui.components.widgets import (
 from ui.shell.keymap import SHORTCUTS
 from ui.theme.fonts import FONT_HEADLINE, FONT_HEADLINE_BOLD, FONT_TEXT, mono_family
 from ui.theme.icons import PIcons, app_icon
+from ui.components.option_previews import OptionPreviews
+from ui.views.theme_editor import open_theme_editor
 from ui.theme.tokens import (
     _BASE_THEME_TOKENS,
     ACCENT,
@@ -975,6 +977,13 @@ def build_accesibilidad_section(view: Any) -> list[ft.Control]:
     return [movimiento_card, foco_card, escala_card]
 
 
+def theme_label(theme_id: str) -> str:
+    for th in settings_store.get_custom_themes():
+        if th["id"] == theme_id:
+            return th["name"]
+    return next((t(th["name"]) for th in THEMES if th["id"] == theme_id), theme_id)
+
+
 # ── Sección 06: Apariencia ─────────────────────────────────────────────
 
 
@@ -987,7 +996,17 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
     theme_tiles: list[ft.Control] = []
     view._theme_tiles = {}
     view._theme_indicators = {}
-    for th in THEMES:
+    custom_themes = settings_store.get_custom_themes()
+    all_themes = [*THEMES] + [
+        {
+            "id": th["id"],
+            "label": th["name"],
+            "note": "config.theme.custom.note",
+            "sw": tuple(th[k] for k in ("bg", "surface", "accent", "text")),
+        }
+        for th in custom_themes
+    ]
+    for th in all_themes:
         tid = th["id"]
         is_selected = tid == selected_theme
         is_active = tid == active_theme
@@ -1022,12 +1041,21 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
         if is_active:
             meta_row_controls.append(status_chip(t("config.appearance.theme.active_chip"), kind="accent"))
 
+        if "label" in th:
+            meta_row_controls.append(
+                app_icon_button(
+                    PIcons.SLIDERS_HORIZONTAL,
+                    lambda _e, t=tid: open_theme_editor(view, t),
+                    tooltip=t("config.theme.custom.edit"),
+                )
+            )
+
         tile_controls: list[ft.Control] = [
             ft.Row(
                 controls=[
                     ind_box,
                     app_text(
-                        t(th["name"]),
+                        th.get("label") or t(th["name"]),
                         size=13,
                         color=TEXT_PRIMARY,
                         font_family=FONT_HEADLINE_BOLD,
@@ -1077,7 +1105,7 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
             run_spacing=SPACE_3,
         )
 
-    active_name = next((t(th["name"]) for th in THEMES if th["id"] == active_theme), active_theme)
+    active_name = theme_label(active_theme)
     view._theme_apply_note = app_text(
         t("config.appearance.theme.active_note", name=active_name),
         size=FS_META,
@@ -1087,6 +1115,12 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
     apply_row = ft.Row(
         controls=[
             _primary_btn(t("config.appearance.theme.btn_apply"), PIcons.CHECK, view._on_apply_theme, width=165, height=36),
+            _ghost_btn(
+                t("config.theme.custom.new"),
+                PIcons.PLUS,
+                lambda _e: open_theme_editor(view, getattr(view, "_selected_theme_id", None)),
+                height=36,
+            ),
             view._theme_apply_note,
         ],
         spacing=SPACE_3,
@@ -1100,27 +1134,31 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
         [view._theme_grid, apply_row],
     )
 
-    view._radius_preset_seg = app_segmented_toggle(
+    view._radius_preset_seg = OptionPreviews(
+        "radius",
         [
             ("neo_ukiyo", t("config.appearance.style.radius_neo_ukiyo")),
             ("soft", t("config.appearance.style.radius_soft")),
             ("round", t("config.appearance.style.radius_round")),
         ],
         settings_store.get_ui_radius_preset(),
-        on_change=getattr(view, "_on_radius_preset_change", None),
+        getattr(view, "_on_radius_preset_change", None),
     )
-    view._surface_style_seg = app_segmented_toggle(
+    view._surface_style_seg = OptionPreviews(
+        "surface",
         [
             ("docked", t("config.appearance.style.surface_docked")),
             ("floating", t("config.appearance.style.surface_floating")),
         ],
         settings_store.get_ui_surface_style(),
-        on_change=getattr(view, "_on_surface_style_change", None),
+        getattr(view, "_on_surface_style_change", None),
     )
     glass_on = settings_store.get_ui_glass_effect()
-    view._glass_effect_sw = app_switch(
-        value=glass_on,
-        on_change=getattr(view, "_on_glass_effect_change", None),
+    view._glass_effect_sw = OptionPreviews(
+        "glass",
+        [(False, t("config.appearance.style.option_off")), (True, t("config.appearance.style.option_on"))],
+        glass_on,
+        getattr(view, "_on_glass_effect_change", None),
     )
     view._glass_grain_seg = app_segmented_toggle(
         [
@@ -1132,9 +1170,11 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
         on_change=getattr(view, "_on_glass_grain_change", None),
     )
     view._glass_grain_seg.disabled = not glass_on
-    view._queue_overlay_sw = app_switch(
-        value=settings_store.get_ui_queue_overlay(),
-        on_change=getattr(view, "_on_queue_overlay_change", None),
+    view._queue_overlay_sw = OptionPreviews(
+        "overlay",
+        [(False, t("config.appearance.style.option_push")), (True, t("config.appearance.style.option_over"))],
+        settings_store.get_ui_queue_overlay(),
+        getattr(view, "_on_queue_overlay_change", None),
     )
     estilo_card = cfg_card(
         t("config.appearance.style.card_title"),
@@ -1144,16 +1184,19 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
                 t("config.appearance.style.radius_label"),
                 t("config.appearance.style.radius_desc"),
                 view._radius_preset_seg,
+                stacked=True,
             ),
             cfg_row(
                 t("config.appearance.style.surface_label"),
                 t("config.appearance.style.surface_desc"),
                 view._surface_style_seg,
+                stacked=True,
             ),
             cfg_row(
                 t("config.appearance.style.glass_label"),
                 t("config.appearance.style.glass_desc"),
                 view._glass_effect_sw,
+                stacked=True,
             ),
             cfg_row(
                 t("config.appearance.style.grain_label"),
@@ -1168,6 +1211,7 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
                         t("config.appearance.style.queue_overlay_label"),
                         t("config.appearance.style.queue_overlay_desc"),
                         view._queue_overlay_sw,
+                        stacked=True,
                     )
                 ]
             ),
@@ -1175,10 +1219,18 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
     )
 
     tex_val = settings_store.get_bg_texture()
-    tex_seg = app_segmented_control(
-        [("sei", "Seigaiha"), ("none", t("config.appearance.texture.none"))],
+    tex_seg = OptionPreviews(
+        "texture",
+        [
+            ("sei", "Seigaiha"),
+            ("asanoha", "Asanoha"),
+            ("kikko", "Kikkō"),
+            ("uroko", "Uroko"),
+            ("tatewaku", "Tatewaku"),
+            ("none", t("config.appearance.texture.none")),
+        ],
         tex_val,
-        on_change=view._on_texture_change,
+        view._on_texture_change,
     )
     view._texture_intensity_seg = app_segmented_control(
         [
@@ -1189,7 +1241,7 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
         settings_store.get_bg_texture_intensity(),
         on_change=getattr(view, "_on_texture_intensity_change", None),
     )
-    view._texture_intensity_seg.disabled = tex_val != "sei"
+    view._texture_intensity_seg.disabled = tex_val == "none"
     scene_blur_sw = app_switch(
         value=settings_store.get_scene_blur_bg(),
         on_change=getattr(view, "_on_scene_blur_change", None),
@@ -1202,6 +1254,7 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
                 t("config.appearance.background.texture_label"),
                 "",
                 tex_seg,
+                stacked=True,
             ),
             cfg_row(
                 t("config.appearance.background.intensity_label"),
@@ -1216,13 +1269,14 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
         ],
     )
 
-    view._explicit_badge_seg = app_segmented_toggle(
+    view._explicit_badge_seg = OptionPreviews(
+        "badge",
         [
             ("hanko", t("config.appearance.explicit.hanko")),
             ("letter", t("config.appearance.explicit.letter")),
         ],
         settings_store.get_explicit_badge_style(),
-        on_change=view._on_explicit_badge_change,
+        view._on_explicit_badge_change,
     )
     explicit_card = cfg_card(
         t("config.appearance.explicit.card_title"),
@@ -1232,6 +1286,7 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
                 t("config.appearance.explicit.label"),
                 t("config.appearance.explicit.desc"),
                 view._explicit_badge_seg,
+                stacked=True,
             ),
         ],
     )

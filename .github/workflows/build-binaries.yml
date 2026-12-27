@@ -576,7 +576,7 @@ jobs:
 
       - name: Install Flet CLI
         run: |
-          uv pip install --system flet==1.1.4 flet-cli==1.1.4 flet-audio==1.1.4
+          uv pip install --system flet==1.1.4 flet-cli==1.1.4 flet-audio==1.1.4 flet-color-pickers==1.1.4
 
       - name: Test patched SpotAPI without curl
         run: |

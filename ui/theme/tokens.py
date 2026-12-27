@@ -6,6 +6,7 @@ Los controles importan estos roles; las variantes de tema cambian sus valores.
 
 import logging
 import sys
+from ui.theme import custom
 
 _LOG = logging.getLogger(__name__)
 
@@ -315,7 +316,22 @@ DARK_THEME_OVERRIDES: dict[str, dict[str, str]] = {
 
 LIGHT_THEMES: frozenset[str] = frozenset({"washi"})
 IMPLEMENTED_THEMES: tuple[str, ...] = ("sala", "bermellon", "matcha", "valvula", "glicina", "hielo", "washi")
+_BUILTIN_LIGHT_THEMES = LIGHT_THEMES
 _PLATFORM_BRIGHTNESS_OVERRIDE: str | None = None
+
+
+def register_custom_themes(themes: list[dict[str, str]]) -> None:
+    """Publica los temas del usuario como cualquier otra paleta."""
+    global LIGHT_THEMES
+    for key in [k for k in DARK_THEME_OVERRIDES if k.startswith(custom.CUSTOM_PREFIX)]:
+        del DARK_THEME_OVERRIDES[key]
+    light = set()
+    for theme in themes:
+        colors = [theme[k] for k in custom.CORE_KEYS]
+        DARK_THEME_OVERRIDES[theme["id"]] = custom.derive_palette(*colors)
+        if custom.is_light(colors[0]):
+            light.add(theme["id"])
+    LIGHT_THEMES = _BUILTIN_LIGHT_THEMES | light
 
 
 def set_platform_brightness_override(brightness: str | None) -> None:
@@ -384,7 +400,7 @@ def resolve_effective_theme(theme_id: str | None, page=None, *, brightness: str 
         if linux_b == "light":
             return "washi"
         return "sala"
-    if tid in IMPLEMENTED_THEMES:
+    if tid in IMPLEMENTED_THEMES or tid in DARK_THEME_OVERRIDES:
         return tid
     return "sala"
 
@@ -1145,12 +1161,14 @@ ACTIVE_GLASS_EFFECT = False
 ACTIVE_GLASS_GRAIN = "none"
 try:
     from services.settings_store import (
+        get_custom_themes as _get_saved_custom_themes,
         get_theme as _get_saved_theme,
         get_ui_glass_effect as _get_saved_glass_effect,
         get_ui_glass_grain as _get_saved_glass_grain,
         get_ui_radius_preset as _get_saved_radius_preset,
         get_ui_surface_style as _get_saved_surface_style,
     )
+    register_custom_themes(_get_saved_custom_themes())
     ACTIVE_THEME = apply_theme_tokens(resolve_effective_theme(_get_saved_theme()))
     ACTIVE_RADIUS_PRESET = apply_radius_tokens(_get_saved_radius_preset())
     ACTIVE_SURFACE_STYLE = apply_surface_tokens(_get_saved_surface_style())

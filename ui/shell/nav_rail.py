@@ -165,7 +165,7 @@ def apply_bg_texture(layer: ft.Container | None) -> None:
     """Aplica atmósfera difusa amplia (Tier A) y textura Seigaiha global."""
     if layer is None:
         return
-    enabled = settings_store.get_bg_texture() == "sei"
+    enabled = settings_store.get_bg_texture() != "none"
     light = is_light_theme()
     # Base atmosférica amplia y suave (sin foco puntual, 0 saveLayer, 0 CPU/frame).
     base_wash = ft.Container(

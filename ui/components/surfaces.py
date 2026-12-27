@@ -50,7 +50,7 @@ from ui.theme.tokens import (
     WARNING,
 )
 
-_SEIGAIHA_BYTES: bytes | None = None
+_TEXTURE_BYTES: dict[str, bytes] = {}
 _ACRYLIC_NOISE_BYTES: bytes | None = None
 
 
@@ -75,25 +75,32 @@ def acrylic_noise_decoration(opacity: float = 0.045) -> ft.DecorationImage | Non
     )
 
 
-def seigaiha_decoration(opacity: float = 0.08) -> ft.DecorationImage | None:
-    """Devuelve ``DecorationImage`` con el patrón Seigaiha tiled (0 CPU/frame)."""
-    global _SEIGAIHA_BYTES
-    if _SEIGAIHA_BYTES is None:
+def texture_decoration(pattern: str, opacity: float) -> ft.DecorationImage | None:
+    """``DecorationImage`` con el patrón repetido (0 CPU/frame)."""
+    data = _TEXTURE_BYTES.get(pattern)
+    if data is None:
         from pathlib import Path
 
-        tile = Path(__file__).resolve().parents[2] / "resources" / "seigaiha.png"
-        if not tile.is_file():
-            return None
+        name = "seigaiha" if pattern == "sei" else pattern
+        tile = Path(__file__).resolve().parents[2] / "resources" / f"{name}.png"
         try:
-            _SEIGAIHA_BYTES = tile.read_bytes()
+            data = _TEXTURE_BYTES[pattern] = tile.read_bytes()
         except OSError:
             return None
     return ft.DecorationImage(
-        src=_SEIGAIHA_BYTES,
+        src=data,
         fit=ft.BoxFit.NONE,
         repeat=ft.ImageRepeat.REPEAT,
         opacity=max(0.0, min(1.0, float(opacity))),
     )
+
+
+def seigaiha_decoration(opacity: float = 0.08) -> ft.DecorationImage | None:
+    """Patrón de las cabeceras: el elegido en Apariencia, o Seigaiha sin textura."""
+    from services import settings_store
+
+    pattern = settings_store.get_bg_texture()
+    return texture_decoration("sei" if pattern == "none" else pattern, opacity)
 
 
 def _section_label(text: str) -> ft.Text:

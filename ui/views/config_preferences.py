@@ -116,17 +116,16 @@ def _on_library_sort_change(view, e=None) -> None:
 
 
 def _on_texture_change(view, e) -> None:
-    if e.control.selected:
-        val = next(iter(e.control.selected))
-        settings_store.set_bg_texture(val)
-        if view._texture_intensity_seg is not None:
-            view._texture_intensity_seg.disabled = val != "sei"
-            safe_update(view._texture_intensity_seg)
-        view._changed()
+    val = str(e.control.value or "sei")
+    settings_store.set_bg_texture(val)
+    if view._texture_intensity_seg is not None:
+        view._texture_intensity_seg.disabled = val == "none"
+        safe_update(view._texture_intensity_seg)
+    view._changed()
 
 
 def _on_texture_intensity_change(view, e) -> None:
-    if getattr(e.control, "disabled", False) or settings_store.get_bg_texture() != "sei":
+    if getattr(e.control, "disabled", False) or settings_store.get_bg_texture() == "none":
         return
     if e.control.selected:
         settings_store.set_bg_texture_intensity(next(iter(e.control.selected)))
@@ -196,7 +195,7 @@ def _on_theme_change(view, e=None, *, theme_id: str | None = None) -> None:
 
 def _on_apply_theme(view, e=None) -> None:
     from ui.theme.tokens import reload_theme_live
-    from ui.views.config_sections import THEMES
+    from ui.views.config_sections import theme_label
 
     val = (view._selected_theme_id or settings_store.get_theme() or "sala").strip().lower()
     settings_store.set_theme(val)
@@ -206,7 +205,7 @@ def _on_apply_theme(view, e=None) -> None:
     view._rebuild_active_section()
     safe_update(view)
     safe_update(view._page_ref)
-    name = next((t(th["name"]) for th in THEMES if th["id"] == val), resolved)
+    name = theme_label(resolved)
     notify(view._page_ref, t("config.appearance.theme.notify_applied", name=name))
     view._changed()
 

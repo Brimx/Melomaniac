@@ -96,7 +96,7 @@ from ui.components.scaling import (  # noqa: F401
     apply_accessibility_theme,
 )
 from ui.components.surfaces import (  # noqa: F401
-    _SEIGAIHA_BYTES,
+    _TEXTURE_BYTES,
     seigaiha_decoration,
     _section_label,
     section_label,
