@@ -482,6 +482,16 @@ def _search_query(track: Any) -> str:
     return _ytmusic_search_queries(track)[0]
 
 
+def _entry_cover(entry: dict[str, Any]) -> str:
+    """URL de la mejor miniatura: carátula cuadrada del catálogo o fotograma del vídeo."""
+    thumbs = [th for th in (entry.get("thumbnails") or []) if isinstance(th, dict) and th.get("url")]
+    if not thumbs:
+        return ""
+    url = str(max(thumbs, key=lambda th: int(th.get("width") or 0))["url"])
+    # Las carátulas de YouTube Music llegan a 120 px; el tamaño va en la propia URL.
+    return re.sub(r"=w\d+-h\d+", "=w544-h544", url)
+
+
 def _search_ytmusic_songs(query: str, timeout_s: int) -> list[dict[str, Any]]:
     """Busca pistas de audio de estudio en YouTube Music (``filter='songs'``).
 
@@ -531,6 +541,7 @@ def _search_ytmusic_songs(query: str, timeout_s: int) -> list[dict[str, Any]]:
                 "is_live": False,
                 "isExplicit": item.get("isExplicit"),
                 "is_ytmusic_song": True,
+                "thumbnails": item.get("thumbnails"),
                 "rank": len(entries),
             }
         )
@@ -763,6 +774,7 @@ def search_playback_candidates(
             "duration_s": duration_s,
             "url": f"https://www.youtube.com/watch?v={video_id}",
             "is_ytmusic_song": bool(entry.get("is_ytmusic_song")),
+            "img_url": _entry_cover(entry),
         })
         if len(out) >= limit:
             break

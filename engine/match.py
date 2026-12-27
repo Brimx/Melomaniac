@@ -260,7 +260,7 @@ _LATIN_RE = re.compile(r"[a-z]", re.I)
 _CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
 # Trozos que describen la toma, no el título: no sirven como nombre alternativo.
 _NOT_A_TITLE_RE = re.compile(
-    r"\b(?:ver(?:sion|\.)?|size|mix|vocal|instrumental|karaoke|live|edit|remaster(?:ed)?|op|ed|ost)\b",
+    r"\b(?:ver(?:sion|\.)?|size|(?:re)?mix|vocal|instrumental|karaoke|live|edit|remaster(?:ed)?|op|ed|ost)\b",
     re.I,
 )
 _BRACKET_ALT_RE = re.compile(r"^(.*?)\s*[(\[]([^()\[\]]+)[)\]]\s*$")
@@ -283,6 +283,20 @@ def _other_script_names(raw: str) -> list[str]:
     return names
 # «(Taylor's Version)» es una regrabación, no una etiqueta de catálogo.
 _OWNED_VERSION_RE = re.compile(r"\w['’]s\s+version\b", re.I)
+
+
+# Otra toma u otro intérprete aunque coincidan título, artista y duración.
+_OTHER_TAKE_RE = re.compile(
+    r"\b(?:karaoke|cover(?:ed)?|tribute|tributo|homenaje|originally\s+performed|made\s+famous|"
+    r"in\s+the\s+style\s+of|al\s+estilo\s+de|loop(?:ed)?|rehearsal|ensayo|reprise|alternat(?:e|ive)\s+(?:take|version)|"
+    r"(?:spanish|english|french|german|italian|portuguese|japanese|korean|chinese|mandarin)\s+ver(?:sion)?|"
+    r"versi[oó]n\s+en\s+\w+)\b",
+    re.I,
+)
+
+
+def _other_takes(title: str) -> set[str]:
+    return {" ".join(m.group(0).lower().split()).removesuffix("sion") for m in _OTHER_TAKE_RE.finditer(str(title or ""))}
 
 
 def _loose(text: str) -> str:
@@ -381,7 +395,7 @@ def same_recording(
         return verdict
     if guests_conflict(orig_title, orig_artist, found_title, found_artist):
         return False
-    if _variants(orig_title) != _variants(found_title):
+    if _variants(orig_title) != _variants(found_title) or _other_takes(orig_title) != _other_takes(found_title):
         return False
     if bool(_OWNED_VERSION_RE.search(str(orig_title))) != bool(
         _OWNED_VERSION_RE.search(str(found_title))

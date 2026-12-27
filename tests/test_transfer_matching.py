@@ -21,6 +21,31 @@ def _pack(want, found, want_s=None, found_s=None):
 
 
 class SameRecordingTest(unittest.TestCase):
+    def test_other_takes_never_replace_the_song_when_streaming_or_transferring(self) -> None:
+        """Mismo artista, título y duración: un karaoke o un cover no son la canción."""
+        from types import SimpleNamespace
+
+        from engine.download_matching import _entry_matches_track, _entry_playback_matches
+
+        track = SimpleNamespace(name="Hello", artist="Adele", duration_ms=295_000, is_explicit=False, album="25")
+
+        def verdicts(title: str, channel: str = "Adele") -> list[bool]:
+            entry = {"id": "x", "title": title, "duration": 295, "artist": channel, "artists": [channel],
+                     "is_ytmusic_song": True, "rank": 0}
+            return [_entry_matches_track(track, entry), _entry_playback_matches(track, entry),
+                    same_recording("Hello", "Adele", title, channel, 295, 295)]
+
+        for version in ("Karaoke Version", "Cover", "Tribute", "Originally Performed by Adele", "Loop", "Rehearsal",
+                        "Spanish Version", "Versión en Español", "Reprise", "Alternate Take", "Live", "Instrumental"):
+            with self.subTest(version):
+                self.assertEqual(verdicts(f"Hello ({version})"), [False] * 3)
+        self.assertFalse(verdicts("Adele - Hello (Karaoke Version)", "Sing King")[1])
+        for same in ("Hello", "Hello (Remastered)", "Hello (Official Video)"):
+            with self.subTest(same):
+                self.assertEqual(verdicts(same), [True] * 3)
+        self.assertTrue(same_recording("Cover Me", "Bruce Springsteen", "Cover Me", "Bruce Springsteen", 206, 206))
+        self.assertTrue(same_recording("Dynamite (Japanese ver.)", "BTS", "Dynamite (Japanese Version)", "BTS"))
+
     def test_wrong_song_needs_review(self) -> None:
         cases = [
             (("Save Your Tears", "The Weeknd"), ("Take My Breath", "The Weeknd"), 215, 340),

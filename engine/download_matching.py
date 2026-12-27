@@ -8,7 +8,7 @@ from typing import Any
 
 from core.config import ARTIST_EXACT_MIN
 from engine.classical import classical_match
-from engine.match import _fuzzy_scores_triple, same_recording
+from engine.match import _fuzzy_scores_triple, _other_takes, same_recording
 from engine.match import _same_artist as _shares_artist
 from engine.normalizer import core_title as _core_title, guests_conflict
 
@@ -378,7 +378,7 @@ def _same_song_loosely(
     if not _shares_artist(original_artist, ", ".join(artists)):
         return False
     ours, theirs = _fold_match_text(original), _fold_match_text(title)
-    if _recording_qualifiers(ours) != _recording_qualifiers(theirs):
+    if _recording_qualifiers(ours) != _recording_qualifiers(theirs) or _other_takes(original) != _other_takes(title):
         return False
     if _CJK_ONLY_RE.match(original) and not _CJK_ONLY_RE.match(title):
         return entry.get("rank") == 0 and bool(entry.get("is_ytmusic_song")) and gap_s <= 1

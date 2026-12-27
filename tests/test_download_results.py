@@ -1741,5 +1741,53 @@ class StreamStrategyOrderTest(unittest.TestCase):
         self.assertEqual([i for i, _, _ in ordered_cookies], [3, 0, 1, 2])
 
 
+class ReviewCandidateCoverTest(unittest.TestCase):
+    def test_manual_pick_carries_a_cover(self) -> None:
+        import asyncio
+        from types import SimpleNamespace
+        from ui.player import bar_playback
+        from ui.player.player_bar import PlayerBar
+
+        song = {"id": "a", "title": "X", "duration": 200, "is_ytmusic_song": True,
+                "thumbnails": [{"url": "https://yt3.googleusercontent.com/z=w60-h60-l90-rj", "width": 60},
+                               {"url": "https://yt3.googleusercontent.com/z=w120-h120-l90-rj", "width": 120}]}
+        with (
+            mock.patch.object(download_search, "_search_ytmusic_songs", return_value=[song]),
+            mock.patch.object(download_search, "_search_ytdlp_query", return_value=([], "")),
+        ):
+            entry = download_search.search_playback_candidates("x")[0]
+        picked = PlayerBar._track_from_review_candidate(entry)
+        self.assertEqual(picked.img_url, "https://yt3.googleusercontent.com/z=w544-h544-l90-rj")
+
+        def review(original_cover: str) -> str:
+            original = Track(id="o", name="X", artist="Y", album="Z", duration="",
+                             img_url=original_cover, platform="Spotify")
+            page = SimpleNamespace(run_task=None)
+            bar = SimpleNamespace(_page_ref=page, _track_from_review_candidate=None,
+                                  _spawn_ui_task=lambda coro: coro.close())
+
+            class _Panel:
+                def __init__(self, *_a, on_select, **_k):
+                    asyncio.get_running_loop().call_soon(on_select, SimpleNamespace(track=picked))
+
+                async def run_search(self):
+                    pass
+
+                def close(self):
+                    pass
+
+            with (
+                mock.patch("ui.dialogs.recovery_panel.AlternativeSearchPanel", _Panel),
+                mock.patch("ui.components.widgets.app_dialog", return_value=SimpleNamespace()),
+                mock.patch("ui.components.widgets.show_dialog"),
+                mock.patch("ui.components.widgets.close_dialog"),
+            ):
+                return asyncio.run(bar_playback._open_playback_review(bar, original)).img_url
+
+        self.assertEqual(review("https://album/cover.jpg"), "https://album/cover.jpg")
+        self.assertEqual(review(""), picked.img_url)
+
+
+
 if __name__ == "__main__":
     unittest.main()
