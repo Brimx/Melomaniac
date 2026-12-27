@@ -86,8 +86,10 @@ def _is_incomplete(meta, tracks) -> bool:
 class LibraryState:
     """Coordina sync_source / get_playlists / refresh. Persistencia atómica."""
 
-    def __init__(self, service=None):
+    def __init__(self, service=None, cover_jobs=None):
         self.service = service
+        self._cover_jobs = cover_jobs
+        self._cover_listeners: list[Callable[[str, str, dict], None]] = []
         self._snapshots: Dict[str, LibrarySnapshot] = load_library()
         self._listeners: list[Callable[[], None]] = []
         self._selected_platform: Optional[str] = None
@@ -112,6 +114,51 @@ class LibraryState:
                 cb()
             except Exception:
                 pass
+
+    def subscribe_covers(self, cb: Callable[[str, str, dict], None]) -> None:
+        """``cb(path, manifest_id, {track_id: url})`` al encontrar portadas importadas."""
+        self._cover_listeners.append(cb)
+
+    def unsubscribe_covers(self, cb: Callable[[str, str, dict], None]) -> None:
+        if cb in self._cover_listeners:
+            self._cover_listeners.remove(cb)
+
+    def resume_import_covers(self, manifest) -> None:
+        """Al abrir una importación de archivo sin portadas, reintenta una vez por sesión."""
+        if not manifest.platform and not manifest.linked_account:
+            self._find_import_covers(manifest, once=True)
+
+    def _find_import_covers(self, manifest, *, once: bool = False) -> None:
+        """Busca en segundo plano las portadas que faltan y las guarda por lotes."""
+        if getattr(self, "_cover_jobs", None) is None or not manifest.path:
+            return
+        from engine.local_manifests import fill_manifest_covers
+
+        path, manifest_id = manifest.path, manifest.manifest_id
+        covers: dict[str, str] = {}
+
+        async def _apply(found) -> bool:
+            entries = {tr.id: (tr.name, tr.artist, url) for tr, url in found if tr.id}
+            for tr, url in found:
+                if not tr.img_url:
+                    tr.img_url = url
+            try:
+                card_changed = await asyncio.to_thread(fill_manifest_covers, path, entries)
+            except OSError:
+                return False
+            if card_changed is None:
+                return False
+            covers.update((tid, entry[2]) for tid, entry in entries.items())
+            for cb in list(self._cover_listeners):
+                try:
+                    cb(path, manifest_id, dict(covers))
+                except Exception:
+                    pass
+            if card_changed:
+                self.notify()
+            return True
+
+        self._cover_jobs.start(f"library:{path}", manifest.tracks, _apply, once=once)
 
     # Accessors
     @property
@@ -670,7 +717,7 @@ class LibraryState:
             save_local_manifest,
         )
         from engine.parsers import (build_local_tracks, parse_local_playlist_with_paths,
-                                    unreadable_playlist_entries)
+                                    read_playlist_text, unreadable_playlist_entries)
 
         path_str = str(file_path or "").strip()
         if not path_str:
@@ -680,7 +727,7 @@ class LibraryState:
             raise FileNotFoundError(path_str)
 
         def _parse_file() -> tuple[str, list, list]:
-            text = src.read_text(encoding="utf-8-sig", errors="replace")
+            text = read_playlist_text(src)
             pairs = parse_local_playlist_with_paths(
                 text,
                 filename=str(src),
@@ -714,6 +761,7 @@ class LibraryState:
                 if added > 0:
                     self.notify()
                 final = updated or existing
+                self._find_import_covers(final)
                 final.import_stats = ImportStats(
                     read=len(tracks), added=added, already=len(tracks) - added, skipped=unreadable,
                 )
@@ -749,6 +797,7 @@ class LibraryState:
             read=len(tracks), added=len(manifest.tracks), skipped=unreadable,
         )
         self.notify()
+        self._find_import_covers(manifest)
         if conflict_mode in ("merge", "create_new"):
             return manifest, len(manifest.tracks), 0, False
         return manifest

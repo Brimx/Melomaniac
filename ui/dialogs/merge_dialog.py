@@ -10,7 +10,7 @@ import flet as ft
 from core.i18n import t, tn
 from core.models import Track
 from core.state import AppState
-from engine.parsers import build_local_tracks, parse_local_playlist_with_paths
+from engine.parsers import build_local_tracks, parse_local_playlist_with_paths, read_playlist_text
 from services.local_index import scan_folder_async
 from ui.components.widgets import (
     show_dialog,
@@ -190,8 +190,7 @@ def open_merge_dialog(host) -> None:
         order = host.state.local_parse_order
 
         def _read_local_file() -> list[Track]:
-            with open(f.path, encoding="utf-8-sig", errors="replace") as fh:
-                text = fh.read()
+            text = read_playlist_text(f.path)
             pairs = parse_local_playlist_with_paths(
                 text, filename=f.path, order=order
             )
@@ -244,6 +243,9 @@ def open_merge_dialog(host) -> None:
                 name=(name_field.value or "").strip() or default_merged_name,
                 deduplicate=bool(dedup_chk.value),
             )
+            covers = getattr(host, "import_covers", None)
+            if covers is not None and merged:
+                covers.start_for_loaded(host.state, merged)  # solo pistas de texto
             if not merged:
                 host._snack(t("dialogs.transfer_helpers.transfer_busy"), error=True)
                 return

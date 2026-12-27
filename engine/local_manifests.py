@@ -676,6 +676,56 @@ def update_manifest_track_paths(
     return changed
 
 
+def fill_manifest_covers(
+    identifier: str | Path,
+    found: dict[str, tuple[str, str, str]],
+    *,
+    manifests_dir: Path | str | None = None,
+) -> Optional[bool]:
+    """Rellena las portadas que faltan con ``{track_id: (título, artista, url)}``.
+
+    Relee bajo bloqueo y toca solo ``img_url`` de entradas que siguen sin
+    portada y sin cambios de título/artista. Devuelve ``None`` si el manifiesto
+    ya no existe (nunca se recrea) y ``True`` si cambió la portada de la tarjeta.
+    """
+    target = _resolve_target_path(identifier, manifests_dir=manifests_dir)
+    if target is None or not target.is_file():
+        return None
+    with _manifest_write_lock(target):
+        manifest, data = _read_manifest(target)
+        if manifest is None:
+            return None
+        entries = [entry for entry in data["tracks"] if isinstance(entry, dict)]
+        changed = False
+        for entry in entries:
+            match = found.get(str(entry.get("id") or ""))
+            if not match or entry.get("img_url"):
+                continue
+            title, artist, url = match
+            if (str(entry.get("title") or entry.get("name") or "") != title
+                    or str(entry.get("artist") or "") != artist):
+                continue
+            entry["img_url"] = url
+            changed = True
+        if not changed:
+            return False
+        card_changed = False
+        if not data.get("cover_files"):
+            available = list(dict.fromkeys(
+                str(entry["img_url"]) for entry in entries if entry.get("img_url")
+            ))
+            current = [str(u) for u in data.get("cover_urls") or [] if u]
+            primary = str(data.get("img_url") or "")
+            # Solo se amplía un mosaico derivado de las pistas; una portada propia se respeta.
+            if all(url in available for url in (*current, primary) if url):
+                covers = list(dict.fromkeys([*current, *available]))[:4]
+                card_changed = covers != current
+                data["cover_urls"] = covers
+                data["img_url"] = primary or covers[0]
+        _write_manifest_json(target, data)
+    return card_changed
+
+
 _SYNC_REMASTER_SEG_RE = re.compile(
     r"^(?:(?:\d{4}\s+)?remaster(?:ed|izad[oa])?(?:\s+\d{4})?|"
     r"(?:feat\.?|ft\.?|featuring|with)\b.*)$",

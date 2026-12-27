@@ -417,7 +417,7 @@ class LibraryImport(unittest.TestCase):
 
     def test_unreadable_lines_are_listed(self):
         source = self.folder / "lista.txt"
-        source.write_bytes("Queen - Bohemian Rhapsody\n[Official]\nBj\xf6rk - Joga\n".encode("latin-1"))
+        source.write_bytes("Beyoncé - Halo\n[Official]\n".encode() + b"Bj\xf6rk - Joga\n")
         state = self._state([])
         manifest = asyncio.run(state.import_playlist_from_file(str(source)))
         self.assertEqual([n for n, _ in manifest.import_stats.skipped], [2, 3])

@@ -37,7 +37,7 @@ Formatos Soportados:
     - M3U/M3U8: Playlists con directivas #EXTINF
     - XSPF: XML Shareable Playlist Format
     - WPL: Windows Media Player Playlist
-    - XML: XML compatible con XSPF (no es un parser plist de iTunes)
+    - XML: XML compatible con XSPF o exportado por iTunes/Música
     - Texto plano: Listas simples línea por línea
 
 Autor: Melomaniac Team
@@ -49,6 +49,7 @@ from __future__ import annotations
 import csv
 import io
 import os
+import plistlib
 import re
 import uuid
 import unicodedata
@@ -72,14 +73,24 @@ _NATIVE_AUDIO_EXTENSIONS = frozenset({".mp3", ".flac", ".m4a", ".opus", ".ogg"})
 # Precompiladas para máximo rendimiento. BRACKETS centralizado en
 # engine/normalizer.py (fuente única, regla 1); aquí se reutiliza.
 
-# Detecta y remueve números de track al inicio (01., 02-, 03_, etc)
-_LOCAL_TRACK_NUM_RE = re.compile(r'^\d{1,3}[\s.\-_]+')
+# Números de pista al inicio: «01. », «3 - », «07 », «1) ». Un número suelto
+# puede ser del artista («50 Cent», «3 Doors Down»); ver ``_numbered_list``.
+_LOCAL_TRACK_NUM_RE = re.compile(r'^(?:\d{1,3}(?:\s*[.)_]\s*(?!\d)|\s*-\s+(?=.*\s[-–—_]\s))|0\d{1,2}[\s.\-_]+)')
+_LOCAL_BARE_NUM_RE = re.compile(r'^(\d{1,3})\s+(?=\S)')
 
 # Detecta y remueve extensiones de archivo de audio
 _LOCAL_FILE_EXT_RE  = re.compile(r'\.(mp3|flac|aac|ogg|wav|m4a|wma|opus|aiff?)$', re.IGNORECASE)
 
-# Re-uso de normalizer para brackets (60 chars limitado para parsers locales)
+# Solo se quitan los paréntesis de relleno: «(Live)», «(Taylor's Version)» o
+# «(feat. …)» distinguen la grabación que hay que buscar.
 _LOCAL_BRACKETS_RE  = _NORMALIZER_BRACKETS_RE
+_LOCAL_NOISE_RE     = re.compile(
+    r'\b(?:official|oficial|video|v[ií]deo|videoclip|audio|lyrics?|letra|visuali[sz]er|remaster(?:ed|izad[oa])?'
+    r'|hd|hq|4k|mv|m/v|explicit|clean|prod)\b', re.IGNORECASE)
+
+
+def _drop_noise_brackets(text: str) -> str:
+    return _LOCAL_BRACKETS_RE.sub(lambda m: '' if _LOCAL_NOISE_RE.search(m.group(0)) else m.group(0), text)
 
 # Detecta directivas #EXTINF de playlists M3U
 _LOCAL_EXTINF_RE    = re.compile(r'^#EXTINF\s*:\s*-?\d+\s*,\s*', re.IGNORECASE)
@@ -128,7 +139,7 @@ def _parse_local_line(raw: str, order: str = "artist-title") -> Optional[tuple[s
     s = _LOCAL_EXTINF_RE.sub('', s)
     s = _LOCAL_FILE_EXT_RE.sub('', s)
     s = _LOCAL_TRACK_NUM_RE.sub('', s)
-    s = _LOCAL_BRACKETS_RE.sub('', s)
+    s = _drop_noise_brackets(s)
     s = ' '.join(s.split()).strip()
     if not s:
         return None
@@ -143,6 +154,59 @@ def _parse_local_line(raw: str, order: str = "artist-title") -> Optional[tuple[s
             if title:
                 return (artist, title)
     return ("", s)
+
+
+def _numbered_list(lines: list[str]) -> list[str]:
+    """Quita la numeración «1 Queen - …», «2 ABBA - …» solo si va seguida en toda la lista."""
+    numbers = [_LOCAL_BARE_NUM_RE.match(line) for line in lines]
+    if len(lines) < 3 or not all(numbers):
+        return lines
+    values = [int(m.group(1)) for m in numbers if m]
+    if values != list(range(values[0], values[0] + len(values))):
+        return lines
+    return [_LOCAL_BARE_NUM_RE.sub('', line) for line in lines]
+
+
+_CP1252_FOREIGN_RE = re.compile(r'[\u0080-\uffff]{3,}')
+
+
+def decode_playlist_bytes(raw: bytes) -> str:
+    """Texto de un archivo de playlist: UTF-8, UTF-16 (iTunes) o el ANSI de Windows."""
+    if raw.startswith((b'\xff\xfe', b'\xfe\xff')):
+        return raw.decode('utf-16', errors='replace')
+    try:
+        return raw.decode('utf-8-sig')
+    except UnicodeDecodeError:
+        lossy = raw.decode('utf-8-sig', errors='replace')
+    if any(ord(ch) > 127 and ch != '\ufffd' for ch in lossy):
+        return lossy  # UTF-8 con bytes dañados: se avisa de esas líneas.
+    ansi = raw.decode('cp1252', errors='replace')
+    # Rachas de no ASCII delatan otro alfabeto (cirílico, japonés…): mejor avisar que inventar.
+    return lossy if _CP1252_FOREIGN_RE.search(ansi) else ansi
+
+
+def read_playlist_text(path: str | os.PathLike) -> str:
+    """Lee un archivo de playlist sin asumir su codificación."""
+    with open(path, 'rb') as fh:
+        return decode_playlist_bytes(fh.read()).replace('\r\n', '\n').replace('\r', '\n')
+
+
+def _parse_itunes(text: str) -> list[tuple[str, str]]:
+    """Playlist exportada por iTunes/Música en XML (plist), en el orden de la lista."""
+    try:
+        data = plistlib.loads(text.lstrip('\ufeff').encode('utf-8'))
+    except Exception:
+        return []
+    tracks = data.get('Tracks') if isinstance(data, dict) else None
+    if not isinstance(tracks, dict):
+        return []
+    playlists = data.get('Playlists') or []
+    order: list[str] = []
+    if len(playlists) == 1 and isinstance(playlists[0], dict):
+        order = [str(item.get('Track ID')) for item in playlists[0].get('Playlist Items') or []]
+    entries = [tracks[key] for key in order if key in tracks] or list(tracks.values())
+    return [(str(e.get('Artist') or '').strip(), str(e['Name']).strip())
+            for e in entries if isinstance(e, dict) and str(e.get('Name') or '').strip()]
 
 
 def _parse_xspf(text: str) -> list[tuple[str, str]]:
@@ -225,6 +289,10 @@ def _parse_wpl(text: str, order: str = "artist-title") -> list[tuple[str, str]]:
         root  = ET.fromstring(text.lstrip("\ufeff"))
         pairs: list[tuple[str, str]] = []
         for media in root.findall('.//media'):
+            tagged = (media.get('trackTitle') or '').strip()
+            if tagged:
+                pairs.append(((media.get('trackArtist') or media.get('albumArtist') or '').strip(), tagged))
+                continue
             src  = media.get('src', '')
             base = os.path.basename(src.replace('\\', '/'))
             pair = _parse_local_line(base, order=order)
@@ -233,6 +301,37 @@ def _parse_wpl(text: str, order: str = "artist-title") -> list[tuple[str, str]]:
         return pairs
     except ET.ParseError:
         return []
+
+
+_CSV_TITLE_RE = re.compile(
+    r"(?:track|song)?[\s_]*(?:name|title)|track|song|t[ií]tulo|nombre|canci[oó]n|"
+    r"(?:nombre|t[ií]tulo) de la (?:canci[oó]n|pista)", re.IGNORECASE)
+_CSV_ARTIST_RE = re.compile(
+    r"(?:track|song)?[\s_]*artist(?:s|\(s\))?(?:[\s_]*names?(?:\(s\))?)?|artistas?|author|creator|"
+    r"nombre del artista", re.IGNORECASE)
+
+
+def _csv_rows(text: str) -> list[list[str]]:
+    """Filas con el separador de la cabecera: coma, punto y coma (Soundiiz/Excel) o tabulador."""
+    text = text.lstrip('\ufeff')
+    head = re.sub(r'"[^"]*"', '', text.split('\n', 1)[0])
+    delimiter = max(',;\t', key=head.count)
+    return list(csv.reader(io.StringIO(text), delimiter=delimiter))
+
+
+def _csv_header(rows: list[list[str]]) -> tuple[int | None, int | None]:
+    """Columnas de título y artista por nombre exacto; «Track URI» o «Artist IDs» no valen."""
+    cells = [cell.strip().strip('"') for cell in rows[0]] if rows else []
+    return (
+        next((i for i, c in enumerate(cells) if _CSV_TITLE_RE.fullmatch(c)), None),
+        next((i for i, c in enumerate(cells) if _CSV_ARTIST_RE.fullmatch(c)), None),
+    )
+
+
+def _csv_cell(value: str) -> str:
+    """Quita comillas sobrantes sin tocar las que son parte del título."""
+    value = value.strip()
+    return value[1:-1].strip() if len(value) > 1 and value[0] == value[-1] == '"' else value
 
 
 def _parse_csv(text: str, order: str = "artist-title") -> list[tuple[str, str]]:
@@ -270,36 +369,33 @@ def _parse_csv(text: str, order: str = "artist-title") -> list[tuple[str, str]]:
          - CSV de una columna: Parsea cada línea con _parse_local_line(order)
      """
     pairs: list[tuple[str, str]] = []
-    reader = csv.reader(io.StringIO(text.lstrip("\ufeff")))
-    rows   = list(reader)
+    rows = _csv_rows(text)
     if not rows:
         return pairs
-    
-    # Detectar si la primera fila es header
-    start = 1 if rows and any(
-        kw in (rows[0][0].lower() if rows[0] else '')
-        for kw in ('title', 'name', 'track', 'song', 'artis')
-    ) else 0
-    
-    # Identificar columnas de título y artista
-    cols = [c.strip().lower() for c in rows[0]] if rows else []
-    ti   = next((i for i, c in enumerate(cols) if 'title' in c or 'name' in c or 'track' in c or 'song' in c), None)
-    ai   = next((i for i, c in enumerate(cols) if 'artist' in c or 'author' in c), None)
-    
+
+    ti, ai = _csv_header(rows)
+    start = 1
+    if ti is None or ai is None:
+        # Cabeceras poco comunes: búsqueda aproximada por palabra.
+        cols = [c.strip().lower() for c in rows[0]]
+        start = 1 if cols and any(kw in cols[0] for kw in ('title', 'name', 'track', 'song', 'artis')) else 0
+        ti = next((i for i, c in enumerate(cols) if 'title' in c or 'name' in c or 'track' in c or 'song' in c), None)
+        ai = next((i for i, c in enumerate(cols) if 'artist' in c or 'author' in c), None)
+
     for row in rows[start:]:
         if not row:
             continue
         if ti is not None and ai is not None and len(row) > max(ti, ai):
-            title  = row[ti].strip().strip('"')
-            artist = row[ai].strip().strip('"')
+            title  = _csv_cell(row[ti])
+            artist = _csv_cell(row[ai])
         elif len(row) >= 2:
             # Fallback posicional: respeta `order`
             if order == "artist-title":
-                artist = row[0].strip().strip('"')
-                title  = row[1].strip().strip('"')
+                artist = _csv_cell(row[0])
+                title  = _csv_cell(row[1])
             else:
-                title  = row[0].strip().strip('"')
-                artist = row[1].strip().strip('"')
+                title  = _csv_cell(row[0])
+                artist = _csv_cell(row[1])
         elif len(row) == 1:
             p = _parse_local_line(row[0], order=order)
             if p:
@@ -323,14 +419,11 @@ def parse_local_playlist(text: str, filename: str = "", order: str = "artist-tit
     ext = os.path.splitext(filename)[1].lower() if filename else ""
 
     if ext in ('.xspf', '.xml'):
-        pairs = _parse_xspf(text)
-        if pairs:
-            return pairs
+        # Un XML ilegible no debe acabar importado como una línea de texto.
+        return _parse_xspf(text) or _parse_itunes(text)
 
     if ext == '.wpl':
-        pairs = _parse_wpl(text, order=order)
-        if pairs:
-            return pairs
+        return _parse_wpl(text, order=order)
 
     lines = text.splitlines()
 
@@ -345,13 +438,16 @@ def parse_local_playlist(text: str, filename: str = "", order: str = "artist-tit
         if pairs:
             return pairs
 
-    if ext == '.csv':
+    # iTunes exporta un .txt con columnas separadas por tabuladores.
+    if ext == '.csv' or (lines and '\t' in lines[0] and None not in _csv_header(_csv_rows(text))):
         pairs = _parse_csv(text, order=order)
         if pairs:
             return pairs
 
     pairs = []
     pending = ""
+    if not any(l.lstrip().startswith('#') for l in lines):
+        lines = _numbered_list([l.strip() for l in lines if l.strip()])
     for line in lines:
         line = line.strip()
         if not line:
@@ -402,20 +498,26 @@ def unreadable_playlist_entries(
             if entries:
                 return [(n, entry.strip()) for n, (entry, skip) in enumerate(zip(entries, bad), 1)
                         if skip or '\ufffd' in entry]
+        return []
 
     lines = text.splitlines()
     is_pls = ext == '.pls' or any(l.strip().lower() == '[playlist]' for l in lines[:5])
     result: list[tuple[int, str]] = []
-    if ext == '.csv' and not is_pls:
-        reader = csv.reader(io.StringIO(text))
-        rows = list(reader)
+    is_tabbed = bool(lines) and '\t' in lines[0] and None not in _csv_header(_csv_rows(text))
+    if (ext == '.csv' or is_tabbed) and not is_pls:
+        rows = _csv_rows(text)
+        has_header = None not in _csv_header(rows)
         for number, row in enumerate(rows, 1):
             if not any(cell.strip() for cell in row):
                 continue
             joined = ",".join(row)
             # La primera fila puede ser la cabecera: si no produce pista, no cuenta.
-            single = ",".join(rows[0]) + "\n" + joined if number > 1 else joined
-            if number == 1 and any(k in row[0].lower() for k in ('title', 'name', 'track', 'song', 'artis')):
+            buffer = io.StringIO()
+            csv.writer(buffer).writerows([rows[0], row] if number > 1 else [row])
+            single = buffer.getvalue()
+            if number == 1 and (has_header or any(
+                k in row[0].lower() for k in ('title', 'name', 'track', 'song', 'artis')
+            )):
                 continue
             if not _parse_csv(single, order=order) or '\ufffd' in joined:
                 result.append((number, joined))

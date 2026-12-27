@@ -11,8 +11,9 @@ import flet as ft
 from core.i18n import t, tn
 from core.models import Track, TransferState
 from core.state import AppState
-from engine.parsers import build_local_tracks, parse_local_playlist_with_paths
+from engine.parsers import build_local_tracks, parse_local_playlist_with_paths, read_playlist_text
 from ui.components.widgets import (
+    show_dialog,
     app_dialog,
     app_text_field,
     dialog_action,
@@ -231,7 +232,7 @@ class ActionsController:
             ],
             width=520,
         )
-        ui.page.show_dialog(paste_dlg)
+        show_dialog(ui.page, paste_dlg)
 
     def _ask_playlist_name_then_ingest(self, text: str, filename: str, suggested_name: str) -> None:
         ui = self._ui
@@ -306,7 +307,6 @@ class ActionsController:
             width=460,
             icon=PIcons.PENCIL_SIMPLE,
         )
-        from ui.components.widgets import show_dialog
 
         show_dialog(ui.page, name_dlg)
 
@@ -333,12 +333,8 @@ class ActionsController:
             )
             return
 
-        def _read_text(path: str) -> str:
-            with open(path, encoding="utf-8-sig", errors="replace") as fh:
-                return fh.read()
-
         try:
-            text = await asyncio.to_thread(_read_text, f.path)
+            text = await asyncio.to_thread(read_playlist_text, f.path)
         except OSError as exc:
             ui.state.log(t("manage.actions.log_read_error", name=f.name, error=exc))
             ui._snack(t("manage.actions.read_file_error", error=exc), error=True)
@@ -353,6 +349,9 @@ class ActionsController:
         ui._pm_cleared_for_load = True
         ui._telemetry.clear_postmortem()
         ui.state.load_local_tracks(tracks, playlist_name=name)
+        covers = getattr(ui, "import_covers", None)
+        if covers is not None and tracks and ui.state.tracks[:1] == tracks[:1]:
+            covers.start_for_loaded(ui.state, tracks)
         ui._snack(tn("manage.actions.imported_one", "manage.actions.imported_other", len(tracks), name=name))
         ui.state.log(t("manage.actions.log_ingest_complete", count=len(tracks), label=label))
 
