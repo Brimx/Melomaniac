@@ -101,6 +101,10 @@ I later added a local library and a built-in player. I use Linux and wanted to l
 |---|---|---|
 | ![Melomaniac Home on Android](assets/screenshots/android-inicio.png) | ![Melomaniac Library on Android](assets/screenshots/android-biblioteca.png) | ![Melomaniac Manage view on Android](assets/screenshots/android-gestion.png) |
 
+| Appearance options | Glass & backgrounds | Theme editor |
+|---|---|---|
+| ![Corner shape, bar layout and glass options](assets/screenshots/android-apariencia.png) | ![Glass texture and Japanese backgrounds](assets/screenshots/android-fondos.png) | ![Custom theme editor with colour picker](assets/screenshots/android-tema.png) |
+
 | Now Playing | Lyrics | Downloads |
 |---|---|---|
 | ![Now Playing on Android](assets/screenshots/android-reproduciendo.png) | ![Synced lyrics on Android](assets/screenshots/android-letras.png) | ![Downloads on Android](assets/screenshots/android-descargas.png) |

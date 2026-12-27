@@ -101,6 +101,10 @@ Después le añadí una biblioteca local y un reproductor integrado. Uso Linux y
 |---|---|---|
 | ![Inicio de Melomaniac en Android](assets/screenshots/android-inicio.png) | ![Biblioteca de Melomaniac en Android](assets/screenshots/android-biblioteca.png) | ![Vista Gestión de Melomaniac en Android](assets/screenshots/android-gestion.png) |
 
+| Opciones de apariencia | Cristal y fondos | Editor de temas |
+|---|---|---|
+| ![Forma de esquinas, barras y cristal](assets/screenshots/android-apariencia.png) | ![Textura del cristal y fondos japoneses](assets/screenshots/android-fondos.png) | ![Editor de temas con selector de color](assets/screenshots/android-tema.png) |
+
 | Reproduciendo | Letras | Descargas |
 |---|---|---|
 | ![Reproduciendo en Android](assets/screenshots/android-reproduciendo.png) | ![Letras sincronizadas en Android](assets/screenshots/android-letras.png) | ![Descargas en Android](assets/screenshots/android-descargas.png) |
