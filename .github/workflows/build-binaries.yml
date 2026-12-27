@@ -74,6 +74,10 @@ jobs:
             echo "VERSION=$TAG" >> $GITHUB_ENV
           fi
 
+      - name: Record the exact build version
+        shell: bash
+        run: printf '%s\n' "$VERSION" > resources/BUILD_VERSION
+
       - name: Set up Python 3.14
         uses: actions/setup-python@v5
         with:
@@ -116,6 +120,8 @@ jobs:
           docker run --rm -i --network none --mount "type=bind,src=$PWD/dist-release,dst=/packages,readonly" \
             melomaniac-appimage-smoke dbus-run-session -- xvfb-run -a -s "-screen 0 1280x800x24" \
             bash -se -- "/packages/Melomaniac-v${VERSION}-x86_64.AppImage" <<'SMOKE'
+          # Sin mpv en la imagen: solo suena con la libmpv incluida.
+          timeout 90 "$1" --appimage-extract-and-run --audio-selftest </dev/null
           "$1" --appimage-extract-and-run >/tmp/appimage-startup.log 2>&1 &
           app_pid=$!
           trap 'kill "$app_pid" 2>/dev/null || true' EXIT
@@ -144,6 +150,8 @@ jobs:
           docker run --rm -i --network none --mount "type=bind,src=$PWD/dist-release,dst=/packages,readonly" \
             melomaniac-appimage-arch-smoke dbus-run-session -- xvfb-run -a -s "-screen 0 1280x800x24" \
             bash -se -- "/packages/Melomaniac-v${VERSION}-x86_64.AppImage" <<'SMOKE'
+          # Sin mpv en la imagen: solo suena con la libmpv incluida.
+          timeout 90 "$1" --appimage-extract-and-run --audio-selftest </dev/null
           "$1" --appimage-extract-and-run >/tmp/appimage-startup.log 2>&1 &
           app_pid=$!
           trap 'kill "$app_pid" 2>/dev/null || true' EXIT
@@ -279,6 +287,10 @@ jobs:
             echo "VERSION=$TAG" >> $GITHUB_ENV
           fi
 
+      - name: Record the exact build version
+        shell: bash
+        run: printf '%s\n' "$VERSION" > resources/BUILD_VERSION
+
       - name: Set up Python 3.14
         uses: actions/setup-python@v5
         with:
@@ -396,6 +408,10 @@ jobs:
             TAG="${GITHUB_REF_NAME#v}"
             echo "VERSION=$TAG" >> $GITHUB_ENV
           fi
+
+      - name: Record the exact build version
+        shell: bash
+        run: printf '%s\n' "$VERSION" > resources/BUILD_VERSION
 
       - name: Set up Python 3.14
         uses: actions/setup-python@v5
@@ -544,6 +560,10 @@ jobs:
           fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
 
+      - name: Record the exact build version
+        shell: bash
+        run: printf '%s\n' "$VERSION" > resources/BUILD_VERSION
+
       - name: Set up Python 3.14
         uses: actions/setup-python@v5
         with:
@@ -607,7 +627,11 @@ jobs:
 
       - name: Verify NativeTrackList event handlers
         run: |
-          python -c "import sys; sys.path.insert(0, 'extensions/flet_track_list'); from flet_track_list import NativeTrackList; from flet.controls.control_event import get_event_field_type; w = NativeTrackList(); [get_event_field_type(w, f) for f in ('on_row_tap', 'on_row_long_press', 'on_row_action', 'on_row_menu')]"
+          python -c "import sys; sys.path.insert(0, 'extensions/flet_track_list'); from flet_track_list import NativeTrackList; from flet.controls.control_event import get_event_field_type; w = NativeTrackList(); [get_event_field_type(w, f) for f in ('on_row_tap', 'on_row_long_press', 'on_row_action', 'on_row_menu', 'on_row_swipe', 'on_scroll_past')]"
+
+      - name: Test NativeTrackList gestures
+        working-directory: extensions/flet_track_list/flutter/flet_track_list
+        run: flutter test
 
       - name: Build Android APK (arm64-v8a)
         id: apk

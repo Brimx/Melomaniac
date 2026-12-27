@@ -246,5 +246,25 @@ class TestMpvAudioBackendIntegration(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(backend._state, PlaybackState.DISPOSED)
 
 
+class PackagedLibmpvTests(unittest.TestCase):
+    def test_bundled_library_wins_over_the_system_one(self) -> None:
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+
+        from services import mpv_audio_backend as backend
+
+        with tempfile.TemporaryDirectory() as folder:
+            with patch.object(backend.sys, "platform", "linux"):
+                with patch.object(backend.sys, "_MEIPASS", folder, create=True):
+                    self.assertIsNone(backend._packaged_libmpv())
+                    library = Path(folder) / "libmpv.so.1"
+                    library.touch()
+                    self.assertEqual(backend._packaged_libmpv(), str(library))
+                # Desde el código fuente manda la del sistema.
+                with patch.object(backend.sys, "_MEIPASS", None, create=True):
+                    self.assertIsNone(backend._packaged_libmpv())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -63,19 +63,25 @@ def _register_mpv_dll_dirs() -> None:
         _DLL_DIR_REGISTERED = True
 
 
-def _macos_libmpv() -> str | None:
-    """Ruta absoluta de ``libmpv`` en macOS: primero la del .app, luego Homebrew.
+def _packaged_libmpv() -> str | None:
+    """Ruta absoluta de la ``libmpv`` que debe usarse, o ``None`` para buscar en el sistema.
 
-    ``ctypes.util.find_library("mpv")`` solo prueba ``libmpv.dylib`` y no mira
-    dentro del bundle ni en ``/opt/homebrew/lib``, así que no ve la
-    ``libmpv.2.dylib`` empaquetada.
+    La incluida en el paquete va primero. En Linux ``find_library`` elige la del
+    sistema, que no carga junto a las bibliotecas del paquete (``GLIBCXX_… not
+    found``), o ninguna si no hay ``mpv`` instalado: la app se quedaba muda. En
+    macOS tampoco mira dentro del .app ni en Homebrew.
     """
-    directories = [Path("/opt/homebrew/lib"), Path("/usr/local/lib")]
+    directories = []
     bundled = getattr(sys, "_MEIPASS", None)
     if bundled:
-        directories.insert(0, Path(bundled))
+        directories.append(Path(bundled))
+    if sys.platform == "darwin":
+        directories += [Path("/opt/homebrew/lib"), Path("/usr/local/lib")]
+        names = ("libmpv.2.dylib", "libmpv.dylib")
+    else:
+        names = ("libmpv.so.2", "libmpv.so.1")
     for directory in directories:
-        for name in ("libmpv.2.dylib", "libmpv.dylib"):
+        for name in names:
             if (directory / name).is_file():
                 return str(directory / name)
     return None
@@ -84,9 +90,9 @@ def _macos_libmpv() -> str | None:
 def _import_mpv() -> Any:
     """Importa ``python-mpv`` resolviendo antes dónde está ``libmpv``."""
     _register_mpv_dll_dirs()
-    if sys.platform != "darwin" or "mpv" in sys.modules:
+    if sys.platform == "win32" or "mpv" in sys.modules:
         return importlib.import_module("mpv")
-    library = _macos_libmpv()
+    library = _packaged_libmpv()
     if library is None:
         return importlib.import_module("mpv")
     with _DLL_LOCK:
@@ -163,7 +169,8 @@ def mpv_available() -> bool:
     try:
         _import_mpv()
         return True
-    except Exception:
+    except Exception as exc:
+        _LOG.warning("libmpv no disponible: %s", exc)
         return False
 
 
