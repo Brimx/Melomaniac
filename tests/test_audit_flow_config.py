@@ -781,5 +781,84 @@ class TestBatch4FlowAndPerformance(unittest.TestCase):
         self.assertEqual(catalog_calls, 2)
 
 
+
+class CoverIndexNeverWaitsTests(unittest.TestCase):
+    def test_drawing_a_cover_does_not_wait_for_who_writes_or_connects(self) -> None:
+        """La interfaz quedaba parada hasta que un hilo guardaba, podaba o cargaba la red."""
+        import json
+        import threading
+
+        from services import cover_cache as cc
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            image = folder / "a.jpg"
+            image.write_bytes(b"x")
+            url = "https://example.test/a.jpg"
+            (folder / "index.json").write_text(json.dumps({cc._hash_url(url): {"local_path": str(image)}}))
+            busy, release, found = threading.Event(), threading.Event(), []
+
+            def writer():
+                with cc._LOCK, cc._SESSION_LOCK:
+                    busy.set()
+                    release.wait(5)
+
+            with (
+                mock.patch.object(cc, "CACHE_DIR", folder), mock.patch.object(cc, "INDEX_JSON", folder / "index.json"),
+                mock.patch.object(cc, "_INDEX_MEMO", None),
+            ):
+                holder = threading.Thread(target=writer)
+                holder.start()
+                busy.wait(5)
+                reader = threading.Thread(target=lambda: found.append(cc.cached_path_for_url(url)))
+                reader.start()
+                reader.join(2)
+                finished = not reader.is_alive()
+                release.set()
+                holder.join()
+                reader.join()
+                self.assertTrue(finished, "la lectura esperó al candado de escritura")
+                self.assertEqual(found, [image])
+                # Y ve lo que se guarde después.
+                cc._index_save({})
+                self.assertIsNone(cc.cached_path_for_url(url))
+
+
+class StartupLaneTests(unittest.TestCase):
+    def _order(self, android: bool) -> list[tuple[str, str]]:
+        import asyncio
+
+        from ui.setup import auth_manager as module
+
+        events: list[tuple[str, str]] = []
+
+        def check(platform: str):
+            async def run():
+                events.append(("inicio", platform))
+                await asyncio.sleep(0)
+                events.append(("fin", platform))
+                return SimpleNamespace(platform=platform, ok=True, source="", expired=False, error="")
+            return run
+
+        manager = module.AuthManager.__new__(module.AuthManager)
+        manager.state_log_fn = lambda _m: None
+        manager._check_youtube_session = check("YouTube Music")
+        manager._check_apple_session = check("Apple Music")
+        manager._check_spotify_session = check("Spotify")
+        ingested: list[int] = []
+        manager.ingest_preflight_results = lambda results: ingested.append(len(results))
+        with mock.patch.object(module, "is_android", return_value=android):
+            asyncio.run(manager.run_startup_check())
+        self.assertEqual(ingested, [3])
+        return events
+
+    def test_phone_checks_sessions_one_by_one(self) -> None:
+        events = self._order(android=True)
+        self.assertEqual([kind for kind, _p in events], ["inicio", "fin"] * 3)
+
+    def test_desktop_checks_them_together(self) -> None:
+        self.assertEqual([kind for kind, _p in self._order(android=False)][:3], ["inicio"] * 3)
+
+
 if __name__ == "__main__":
     unittest.main()

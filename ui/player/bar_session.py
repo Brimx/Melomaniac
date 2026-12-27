@@ -9,6 +9,7 @@ from dataclasses import replace
 
 import flet_audio as fta
 
+from core.platform import is_android
 from core.playback import PlayableTrack, build_playable_track, deserialize_playback_item
 from services import settings_store
 
@@ -221,7 +222,11 @@ def restore_last_playback(bar) -> bool:
     # Precargar en segundo plano la pista restaurada (si es remota/stream) y las
     # próximas en cola para que al pulsar Reproducir arranque de inmediato.
     if cur.is_stream and cur.is_stream_expired():
-        bar._schedule_stream_prefetch(delay_s=0.35, include_current=True)
+        # En el móvil espera a que termine el arranque; Reproducir la resuelve igual al momento.
+        delay_s = 10.0 if is_android(bar._page_ref) else 0.35
+        bar._schedule_stream_prefetch(delay_s=delay_s, include_current=True)
+    elif is_android(bar._page_ref):
+        bar._schedule_stream_prefetch(delay_s=10.0)
     else:
         bar._schedule_stream_prefetch()
     _schedule_local_tag_hydration(bar, playables, current=cur)

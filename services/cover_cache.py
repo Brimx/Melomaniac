@@ -37,6 +37,8 @@ THUMB_CACHE_DIR = CACHE_DIR / "thumbs"
 INDEX_JSON = CACHE_DIR / "index.json"
 
 _LOCK = threading.RLock()
+# Aparte: crear la sesión importa ``requests`` y carga certificados (segundos en un móvil).
+_SESSION_LOCK = threading.Lock()
 
 # El índice se lee una vez por mtime/tamaño: `cached_path_for_url` se llama por
 # cada miniatura y releer el JSON completo en cada fila es O(n) por fila.
@@ -63,6 +65,31 @@ MIME_EXT = {
     "image/webp": ".webp",
     "image/gif": ".gif",
 }
+
+
+def _index_read() -> dict:
+    """Índice para consultar, sin candado y sin copiar: no modificar el resultado.
+
+    La interfaz lo pide por cada portada que dibuja, y quien escribe retiene
+    ``_LOCK`` mientras guarda o poda. El archivo se sustituye de una vez, así que
+    leerlo a la vez es seguro.
+    """
+    global _INDEX_MEMO
+    path = Path(INDEX_JSON)
+    try:
+        st = path.stat()
+    except OSError:
+        return {}
+    memo = _INDEX_MEMO
+    if memo is not None and memo[:3] == (path, st.st_mtime_ns, st.st_size):
+        return memo[3]
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        raw = {}
+    idx = raw if isinstance(raw, dict) else {}
+    _INDEX_MEMO = (path, st.st_mtime_ns, st.st_size, idx)
+    return idx
 
 
 def _index_load() -> dict:
@@ -183,7 +210,7 @@ def cached_path_for_url(url: str) -> Optional[Path]:
     if not url:
         return None
     h = _hash_url(url)
-    idx = _index_load()
+    idx = _index_read()
     entry = idx.get(h) or idx.get(url)
     if not isinstance(entry, dict):
         return None
@@ -218,7 +245,7 @@ def get_artist_cover(artist_key: str) -> Optional[Path]:
     """Foto cacheada para ``artist_key``, o ``None`` si no existe."""
     if not artist_key:
         return None
-    entry = _index_load().get(_artist_index_key(artist_key))
+    entry = _index_read().get(_artist_index_key(artist_key))
     if not isinstance(entry, dict):
         return None
     p = entry.get("local_path") or ""
@@ -249,7 +276,7 @@ def get_album_cover(album_key: str) -> Optional[Path]:
     """Portada cacheada para ``album_key``, o ``None`` si no hay o el archivo faltó."""
     if not album_key:
         return None
-    entry = _index_load().get(_album_index_key(album_key))
+    entry = _index_read().get(_album_index_key(album_key))
     if not isinstance(entry, dict):
         return None
     p = entry.get("local_path") or ""
@@ -281,7 +308,7 @@ def set_album_cover(album_key: str, local_path: Path | str, *, source: str = "")
 
 def _shared_session() -> requests.Session:
     global _SESSION
-    with _LOCK:
+    with _SESSION_LOCK:
         if _SESSION is None:
             _SESSION = share_requests_tls(__getattr__("requests").Session())
         return _SESSION

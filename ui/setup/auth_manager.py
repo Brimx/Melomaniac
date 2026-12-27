@@ -13,6 +13,7 @@ import flet as ft
 
 from core.config import PLATFORM_ORDER
 from core.i18n import t
+from core.platform import is_android
 from services import browser_session
 from services.authentication import (
     PreFlightResult,
@@ -163,7 +164,14 @@ class AuthManager:
         self.state_log_fn(t("setup.auth.preflight_checking"))
         self.startup_checking = True
         try:
-            results = await self.check_all_sessions()
+            if is_android():
+                # De una en una: cargar los tres motores a la vez deja sin CPU a la
+                # interfaz justo cuando se empieza a usar. Biblioteca ya sale del disco.
+                results = []
+                for platform in PLATFORM_ORDER:
+                    results += await self.check_sessions([platform])
+            else:
+                results = await self.check_all_sessions()
             self.ingest_preflight_results(results)
         finally:
             self.startup_checking = False

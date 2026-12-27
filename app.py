@@ -537,6 +537,9 @@ async def main(page: ft.Page) -> None:
                 snapshot = await library_state.sync_source(platform)
                 if snapshot.state == LibraryLoadState.READY:
                     ready.append(platform)
+            if on_android and ready:
+                # El contenido de cada playlist puede esperar a que la app esté asentada.
+                await asyncio.sleep(20)
             for platform in ready:
                 if state.auth_session_ok.get(platform) is True:
                     try:
