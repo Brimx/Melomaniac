@@ -260,7 +260,9 @@ class YouTubeClient:
             self._sync_http_session_tls()
             return self._sync_init_youtube_locked(creds)
 
-    def _sync_init_youtube_locked(self, creds: Optional[dict] = None) -> bool:
+    def _sync_init_youtube_locked(
+        self, creds: Optional[dict] = None, *, retry_rejected: bool = True,
+    ) -> bool:
         if not HAS_YTMUSIC:
             self.auth_error = t("services.auth.ytmusicapi_missing")
             return False
@@ -279,6 +281,7 @@ class YouTubeClient:
             return False
 
         last_err = ""
+        browser_rejected = False
         for source, headers in candidates:
             try:
                 self._ytm = YTMusic(auth=headers, requests_session=self._yt_http_session)
@@ -295,15 +298,39 @@ class YouTubeClient:
                     or (isinstance(exc, YTMusicServerError) and message.startswith("Server returned HTTP 401:"))
                 )
                 last_err = RejectedCredentialsMessage(message) if rejected else message
+                if rejected and creds is None and source not in browser_session._MANUAL_SOURCES:
+                    browser_rejected = True
                 if _is_ytm_unauthorized(exc):
                     print(_YTM_401_MSG)
                 else:
                     print(f"[YouTube Music] init failed ({source}): {exc}")
                 self._ytm = None
                 self.library_session = object()
+        if browser_rejected and retry_rejected:
+            # Google rota las cookies: releer el navegador y probar una sola vez más.
+            browser_session.invalidate_cookies()
+            return self._sync_init_youtube_locked(retry_rejected=False)
         self.auth_error = last_err or t("services.auth.check_failed", platform="YouTube Music")
         self.session_source = ""
         return False
+
+    def _has_browser_session(self) -> bool:
+        source = self.session_source
+        return bool(source) and source != "manual" and source not in browser_session._MANUAL_SOURCES
+
+    def _refresh_rejected_session(self, failed_client) -> bool:
+        """Relee las cookies del navegador y reconstruye la sesión rechazada.
+
+        ``True`` si queda una sesión nueva lista. No repite la operación: eso lo
+        decide quien llama (solo las lecturas).
+        """
+        with self._ytm_lock:
+            if self._ytm is not None and self._ytm is not failed_client:
+                return True  # otro hilo ya la reconstruyó
+            if not self._has_browser_session():
+                return False
+            browser_session.invalidate_cookies()
+            return self._sync_init_youtube_locked(retry_rejected=False)
 
     async def current_account_id(self) -> str | None:
         """Obtiene el ID de canal de la sesión activa sin iniciar otro login."""
@@ -345,6 +372,13 @@ class YouTubeClient:
             except Exception as exc:  # pylint: disable=broad-exception-caught
                 if not _is_ytm_unauthorized(exc):
                     raise
+                if self._refresh_rejected_session(ytm_client):
+                    try:
+                        return self._ytm.get_playlist(pid, limit=None)
+                    except Exception as retry_exc:  # pylint: disable=broad-exception-caught
+                        if not _is_ytm_unauthorized(retry_exc):
+                            raise
+                        exc = retry_exc
                 self.auth_error = str(exc)
                 if is_likes:
                     raise RuntimeError("Sesion YouTube Music expirada (401). Renueva config/browser.json.") from exc
@@ -415,7 +449,13 @@ class YouTubeClient:
                     raise RuntimeError(
                         "YouTube Music no disponible. Comprueba config/browser.json."
                     )
-                raw = self._ytm_library_playlists(limit=None)
+                client = self._ytm
+                try:
+                    raw = self._ytm_library_playlists(limit=None)
+                except Exception as exc:  # pylint: disable=broad-exception-caught
+                    if not _is_ytm_unauthorized(exc) or not self._refresh_rejected_session(client):
+                        raise
+                    raw = self._ytm_library_playlists(limit=None)
         except Exception as exc:
             if _is_ytm_unauthorized(exc):
                 raise RuntimeError("Sesion YouTube Music expirada (401). Renueva config/browser.json.") from exc
@@ -845,6 +885,7 @@ class YouTubeClient:
             self._sync_init_youtube()
         if not self._ytm:
             return False, "YouTube Music no disponible"
+        client = self._ytm
         try:
             # duplicates=True: un id ya presente se omite (SKIP) en vez de
             # rechazar toda la operación con el dict de error completo.
@@ -856,13 +897,19 @@ class YouTubeClient:
         except Exception as exc:  # pylint: disable=broad-exception-caught
             if _is_ytm_unauthorized(exc):
                 self.auth_error = str(exc)
+                self._refresh_rejected_session(client)
                 raise RuntimeError("Sesion YouTube Music expirada (401).") from exc
             raise
 
     def add_verified_tracks(self, playlist_id, ids, session):
         if session is None or session is not self._ytm:
             raise PermissionError("Cambió la sesión de YouTube Music")
-        status = session.add_playlist_items(playlist_id, ids, duplicates=True)
+        try:
+            status = session.add_playlist_items(playlist_id, ids, duplicates=True)
+        except Exception as exc:  # pylint: disable=broad-exception-caught
+            if _is_ytm_unauthorized(exc):
+                self._refresh_rejected_session(session)
+            raise
         return len(ids) if self._yt_add_succeeded(status) else 0
 
     def _yt_add_tracks(self, playlist_id: str, track_ids: list[str]) -> int:
@@ -876,6 +923,7 @@ class YouTubeClient:
         chunk_size = 50
         for start in range(0, len(track_ids), chunk_size):
             chunk = track_ids[start:start + chunk_size]
+            client = self._ytm
             try:
                 # duplicates=True: un duplicado en el lote no debe perder
                 # toda la tanda (la API no añade nada si rechaza duplicados).
@@ -883,6 +931,7 @@ class YouTubeClient:
             except Exception as exc:  # pylint: disable=broad-exception-caught
                 if _is_ytm_unauthorized(exc):
                     self.auth_error = str(exc)
+                    self._refresh_rejected_session(client)
                     raise RuntimeError("Sesion YouTube Music expirada (401).") from exc
                 raise
             if self._yt_add_succeeded(status):
@@ -899,6 +948,7 @@ class YouTubeClient:
         priv = str(privacy_status or "PRIVATE").strip().upper()
         if priv not in ("PRIVATE", "UNLISTED", "PUBLIC"):
             priv = "PRIVATE"
+        client = self._ytm
         try:
             pl_id = self._ytm.create_playlist(
                 title,
@@ -909,6 +959,7 @@ class YouTubeClient:
         except Exception as exc:  # pylint: disable=broad-exception-caught
             if _is_ytm_unauthorized(exc):
                 self.auth_error = str(exc)
+                self._refresh_rejected_session(client)
                 raise RuntimeError("Sesion YouTube Music expirada (401).") from exc
             raise
         if not isinstance(pl_id, str) or not pl_id.strip():
@@ -947,6 +998,8 @@ class YouTubeClient:
                 last_exc = exc
                 msg = str(exc)
                 if attempt == 0 and ("403" in msg or "401" in msg or _is_ytm_unauthorized(exc)):
+                    if self._has_browser_session():
+                        browser_session.invalidate_cookies()
                     self._ytm = None
                     self._sync_init_youtube()
                     if self._ytm is not None:

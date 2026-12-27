@@ -20,8 +20,9 @@ import shutil
 import sqlite3
 import sys
 import tempfile
+import threading
 import time
-from typing import Iterator
+from typing import Callable, Iterator
 
 from core.i18n import t
 
@@ -105,14 +106,18 @@ _CHROMIUM_DISPLAY_NAMES: dict[str, str] = {
     "whale": "Whale",
 }
 
-# Rutas Flatpak/Snap de Chromium-family que yt-dlp no soporta (solo reportar).
+# Flatpak de Chromium-family: el perfil vive en ~/.var/app/<id>/config/<ruta nativa>.
+_FLATPAK_CHROMIUM_SPECS: tuple[tuple[str, str, str], ...] = (
+    ("brave", "com.brave.Browser", "BraveSoftware/Brave-Browser"),
+    ("chrome", "com.google.Chrome", "google-chrome"),
+    ("chromium", "org.chromium.Chromium", "chromium"),
+    ("edge", "com.microsoft.Edge", "microsoft-edge"),
+    ("vivaldi", "com.vivaldi.Vivaldi", "vivaldi"),
+    ("opera", "com.opera.Opera", "opera"),
+)
+
+# Rutas Snap de Chromium-family no soportadas (solo reportar).
 _UNSUPPORTED_CHROMIUM_SPECS: tuple[tuple[str, str], ...] = (
-    ("Brave (Flatpak)", "~/.var/app/com.brave.Browser"),
-    ("Chrome (Flatpak)", "~/.var/app/com.google.Chrome"),
-    ("Chromium (Flatpak)", "~/.var/app/org.chromium.Chromium"),
-    ("Edge (Flatpak)", "~/.var/app/com.microsoft.Edge"),
-    ("Vivaldi (Flatpak)", "~/.var/app/com.vivaldi.Vivaldi"),
-    ("Opera (Flatpak)", "~/.var/app/com.opera.Opera"),
     ("Chromium (Snap)", "~/snap/chromium"),
     ("Brave (Snap)", "~/snap/brave"),
     ("Opera (Snap)", "~/snap/opera"),
@@ -126,6 +131,11 @@ _DETECTED_PROFILES: list["BrowserProfile"] | None = None
 _UNSUPPORTED_NOTES: list[str] = []
 _PROFILE_COOKIE_CACHE: dict[tuple[str, str], list[tuple[str, str, str]]] = {}
 _PROFILE_READ_ERRORS: dict[str, str] = {}
+# Lecturas fallidas: (instante monotónico para reintentar, filas parciales).
+_PROFILE_RETRY: dict[tuple[str, str], tuple[float, list[tuple[str, str, str]]]] = {}
+_FAILED_READ_COOLDOWN_S = 20.0
+_COOKIE_LOCK = threading.Lock()
+_CACHE_GENERATION = 0
 _APPLE_BUNDLE_BEARER: str | None = None
 
 
@@ -136,6 +146,16 @@ class BrowserProfile:
     label: str         # "Firefox · default-release"
     root: Path
     profile: str | None
+    flatpak: str = ""  # app id si el navegador es un Flatpak Chromium
+
+
+def invalidate_cookies() -> None:
+    """Descarta solo las cookies leídas; conserva perfiles y bearer de Apple."""
+    global _CACHE_GENERATION
+    _CACHE_GENERATION += 1
+    _PROFILE_COOKIE_CACHE.clear()
+    _PROFILE_RETRY.clear()
+    _PROFILE_READ_ERRORS.clear()
 
 
 def clear_cache() -> None:
@@ -143,13 +163,12 @@ def clear_cache() -> None:
     global _DETECTED_PROFILES, _APPLE_BUNDLE_BEARER
     _DETECTED_PROFILES = None
     _UNSUPPORTED_NOTES.clear()
-    _PROFILE_COOKIE_CACHE.clear()
-    _PROFILE_READ_ERRORS.clear()
+    invalidate_cookies()
     _APPLE_BUNDLE_BEARER = None
 
 
 def unsupported_browsers() -> list[str]:
-    """Devuelve la lista de navegadores Chromium en Flatpak/Snap detectados y omitidos."""
+    """Devuelve la lista de navegadores Chromium en Snap detectados y omitidos."""
     if _DETECTED_PROFILES is None:
         detect()
     return list(_UNSUPPORTED_NOTES)
@@ -334,60 +353,58 @@ def _chromium_standard_roots() -> dict[str, Path]:
 def _discover_chromium_profiles() -> list[tuple[float, BrowserProfile]]:
     found: list[tuple[float, BrowserProfile]] = []
     roots = _chromium_standard_roots()
-    for browser_key, display in _CHROMIUM_DISPLAY_NAMES.items():
-        root = roots.get(browser_key)
+    targets = [
+        (key, display, roots.get(key), "")
+        for key, display in _CHROMIUM_DISPLAY_NAMES.items()
+    ]
+    if sys.platform.startswith("linux"):
+        targets.extend(
+            (
+                key,
+                f"{_CHROMIUM_DISPLAY_NAMES[key]} (Flatpak)",
+                Path(f"~/.var/app/{app_id}/config/{rel}").expanduser(),
+                app_id,
+            )
+            for key, app_id, rel in _FLATPAK_CHROMIUM_SPECS
+        )
+    for browser_key, display, root, app_id in targets:
         if root is None or not root.is_dir():
             continue
         if browser_key == "opera":
-            for rel in (Path("Cookies"), Path("Network") / "Cookies"):
-                db = root / rel
-                if db.is_file():
-                    try:
-                        mtime = db.stat().st_mtime
-                    except OSError:
-                        continue
-                    found.append(
-                        (
-                            mtime,
-                            BrowserProfile(
-                                engine="chromium",
-                                browser=browser_key,
-                                label=display,
-                                root=root,
-                                profile=None,
-                            ),
-                        )
-                    )
-                    break
-            continue
-
-        try:
-            children = [c for c in root.iterdir() if c.is_dir()]
-        except OSError:
-            continue
-        for child in children:
-            if child.name != "Default" and not child.name.startswith("Profile "):
+            profile_dirs = [(root, None)]
+        else:
+            try:
+                profile_dirs = [
+                    (child, child.name)
+                    for child in root.iterdir()
+                    if child.is_dir()
+                    and (child.name == "Default" or child.name.startswith("Profile "))
+                ]
+            except OSError:
                 continue
+        for directory, name in profile_dirs:
             for rel in (Path("Cookies"), Path("Network") / "Cookies"):
-                db = child / rel
-                if db.is_file():
-                    try:
-                        mtime = db.stat().st_mtime
-                    except OSError:
+                db = directory / rel
+                try:
+                    if not db.is_file():
                         continue
-                    found.append(
-                        (
-                            mtime,
-                            BrowserProfile(
-                                engine="chromium",
-                                browser=browser_key,
-                                label=f"{display} · {child.name}",
-                                root=root,
-                                profile=child.name,
-                            ),
-                        )
+                    mtime = db.stat().st_mtime
+                except OSError:
+                    continue
+                found.append(
+                    (
+                        mtime,
+                        BrowserProfile(
+                            engine="chromium",
+                            browser=browser_key,
+                            label=f"{display} · {name}" if name else display,
+                            root=root,
+                            profile=name,
+                            flatpak=app_id,
+                        ),
                     )
-                    break
+                )
+                break
     found.sort(key=lambda item: item[0], reverse=True)
     return found
 
@@ -414,6 +431,7 @@ def detect() -> list[BrowserProfile]:
 def read_firefox_cookies(
     db_dir_or_file: Path,
     allowed_names: tuple[str, ...] = ALL_ALLOWED_COOKIES,
+    on_error: Callable[[], None] | None = None,
 ) -> list[tuple[str, str, str]]:
     """Copia ``cookies.sqlite`` (+ ``-wal`` y ``-shm``) a RAM, lee y borra siempre.
 
@@ -455,6 +473,8 @@ def read_firefox_cookies(
         ]
         return rows
     except Exception:
+        if on_error is not None:
+            on_error()
         return []
     finally:
         if conn is not None:
@@ -472,8 +492,9 @@ class _ChromiumCookieLogger:
     """Conserva el tipo de fallo del llavero sin guardar mensajes del lector."""
 
     def __init__(self) -> None:
-        self.missing_key = False
         self.keyring_failed = False
+        self.kwallet_query_missing = False
+        self.v12 = False
 
     def debug(self, msg: str) -> None:
         pass
@@ -482,13 +503,25 @@ class _ChromiumCookieLogger:
         pass
 
     def warning(self, msg: str, *args, **kwargs) -> None:
-        if msg == "cannot decrypt v11 cookies: no key found":
-            self.missing_key = True
+        if msg == "cannot decrypt v11 cookies: no key found" or "Possibly the key is wrong" in msg:
             self.keyring_failed = True
+        elif msg.startswith("unknown cookie version") and "v12" in msg:
+            self.v12 = True
 
     def error(self, msg: str) -> None:
+        if msg.startswith("kwallet-query command not found"):
+            self.kwallet_query_missing = True
         if msg.startswith(("secretstorage not available", "failed to read from keyring", "kwallet-query")):
             self.keyring_failed = True
+
+
+def _is_keyring_exception(exc: BaseException) -> bool:
+    """Fallo del Secret Service (llavero bloqueado o sin DBus), no de la base."""
+    module = type(exc).__module__ or ""
+    low = str(exc).lower()
+    return module.startswith(("secretstorage", "jeepney")) or any(
+        marker in low for marker in ("item is locked", "collection is locked", "secret service")
+    )
 
 
 def _classify_chromium_read_error(exc: BaseException) -> str:
@@ -534,10 +567,48 @@ def _limit_ytdlp_profile_scan(cookies_module) -> None:
     cookies_module._find_files = _find_files
 
 
+def _is_kde_session() -> bool:
+    desktop = os.environ.get("XDG_CURRENT_DESKTOP", "").lower()
+    return "kde" in desktop or bool(os.environ.get("KDE_FULL_SESSION"))
+
+
+def _has_kwallet_file() -> bool:
+    data = os.environ.get("XDG_DATA_HOME") or "~/.local/share"
+    try:
+        return any((Path(data).expanduser() / "kwalletd").glob("*.kwl"))
+    except OSError:
+        return False
+
+
+def _keyring_retry_order(ytdlp_cookies) -> list[str]:
+    """Backends alternativos, sin repetir el que yt-dlp ya eligió solo."""
+    kwallet = ["KWALLET6", "KWALLET5"]
+    if _is_kde_session():
+        order = [*kwallet, "GNOMEKEYRING"]
+    else:
+        # Sin cartera creada, consultar KWallet abriría su asistente fuera de KDE.
+        order = ["GNOMEKEYRING", *(kwallet if _has_kwallet_file() else [])]
+    try:
+        chosen = ytdlp_cookies._choose_linux_keyring(_ChromiumCookieLogger()).name
+    except Exception:
+        chosen = ""
+    return [name for name in order if name != chosen]
+
+
+def _has_every_session_cookie(rows: list[tuple[str, str, str]]) -> bool:
+    names = {name for _, name, _ in rows}
+    return (
+        bool(names & {"SAPISID", "__Secure-3PAPISID"})
+        and "sp_dc" in names
+        and "media-user-token" in names
+    )
+
+
 def _read_chromium_cookies(
     profile: BrowserProfile,
     allowed_names: tuple[str, ...] = ALL_ALLOWED_COOKIES,
 ) -> list[tuple[str, str, str]]:
+    """Lee las cookies permitidas; un fallo queda en ``_PROFILE_READ_ERRORS``."""
     if is_android():
         return []
     try:
@@ -550,54 +621,98 @@ def _read_chromium_cookies(
         return []
 
     profile_dir = str(profile.root / (profile.profile or ""))
-    logger = _ChromiumCookieLogger()
-    try:
-        jar = extract_cookies_from_browser(profile.browser, profile_dir, logger)
-    except Exception as exc:
-        _PROFILE_READ_ERRORS[profile.label] = _classify_chromium_read_error(exc)
-        return []
+    allowed = set(allowed_names)
 
-    if sys.platform.startswith("linux") and logger.missing_key:
-        # La detección por entorno puede elegir un backend sin llavero (p. ej. en un compositor).
-        retry_logger = _ChromiumCookieLogger()
+    def _attempt(**kwargs):
+        logger = _ChromiumCookieLogger()
         try:
-            recovered = extract_cookies_from_browser(
-                profile.browser, profile_dir, retry_logger, keyring="GNOMEKEYRING",
-            )
-        except Exception:
-            pass  # Conserva las cookies que la primera lectura sí pudo recuperar.
-        else:
-            if len(recovered) > len(jar):
-                jar, logger = recovered, retry_logger
+            jar = extract_cookies_from_browser(profile.browser, profile_dir, logger, **kwargs)
+        except Exception as exc:
+            return [], logger, exc
+        rows: list[tuple[str, str, str]] = []
+        for cookie in jar:
+            name = str(getattr(cookie, "name", "") or "")
+            val = str(getattr(cookie, "value", "") or "")
+            domain = str(getattr(cookie, "domain", "") or "")
+            if name in allowed and val:
+                rows.append((domain, name, val))
+        return rows, logger, None
 
-    if logger.keyring_failed:
-        _PROFILE_READ_ERRORS[profile.label] = t("services.auth.cookie_keyring_failed")
+    def _keyring_problem(logger, exc) -> bool:
+        return logger.keyring_failed or (exc is not None and _is_keyring_exception(exc))
+
+    rows, logger, error = _attempt()
+    keyring_problem = _keyring_problem(logger, error)
+    kwallet_missing = logger.kwallet_query_missing
+
+    if (
+        keyring_problem
+        and sys.platform.startswith("linux")
+        and not _has_every_session_cookie(rows)
+    ):
+        # El backend automático puede no ser el que usa el navegador (p. ej. en un compositor).
+        for keyring in _keyring_retry_order(ytdlp_cookies):
+            found, retry_logger, retry_error = _attempt(keyring=keyring)
+            kwallet_missing = kwallet_missing or retry_logger.kwallet_query_missing
+            clean = retry_error is None and not retry_logger.keyring_failed
+            if len(found) > len(rows) or (found and clean and len(found) == len(rows)):
+                rows, logger, error = found, retry_logger, retry_error
+            if found and clean:
+                break
+        keyring_problem = not rows or _keyring_problem(logger, error)
+
+    reason = ""
+    if logger.v12:
+        reason = t("services.auth.cookie_v12")
+    elif keyring_problem:
+        if kwallet_missing and _is_kde_session():
+            reason = t("services.auth.cookie_kwallet_query_missing")
+        elif any(name in ("SAPISID", "__Secure-3PAPISID", "sp_dc", "media-user-token") for _, name, _ in rows):
+            reason = t("services.auth.cookie_keyring_failed")
+        else:
+            reason = t("services.auth.cookie_keyring_locked")
+    elif error is not None:
+        reason = _classify_chromium_read_error(error)
+
+    if reason:
+        _PROFILE_READ_ERRORS[profile.label] = reason
     else:
         _PROFILE_READ_ERRORS.pop(profile.label, None)
-
-    allowed = set(allowed_names)
-    rows: list[tuple[str, str, str]] = []
-    for cookie in jar:
-        name = str(getattr(cookie, "name", "") or "")
-        val = str(getattr(cookie, "value", "") or "")
-        domain = str(getattr(cookie, "domain", "") or "")
-        if name in allowed and val:
-            rows.append((domain, name, val))
     return rows
 
 
 def _profile_cookies(profile: BrowserProfile) -> list[tuple[str, str, str]]:
+    """Cookies del perfil; solo las lecturas correctas quedan en caché.
+
+    Una lectura fallida (llavero bloqueado, base ilegible) se reintenta pasado
+    ``_FAILED_READ_COOLDOWN_S``.
+    """
     cache_key = (profile.engine, f"{profile.root}::{profile.profile or ''}")
-    if cache_key in _PROFILE_COOKIE_CACHE:
-        return _PROFILE_COOKIE_CACHE[cache_key]
-    if profile.engine == "firefox":
-        rows = read_firefox_cookies(profile.root, ALL_ALLOWED_COOKIES)
-    elif profile.engine == "chromium":
-        rows = _read_chromium_cookies(profile, ALL_ALLOWED_COOKIES)
-    else:
-        rows = []
-    _PROFILE_COOKIE_CACHE[cache_key] = rows
-    return rows
+    with _COOKIE_LOCK:
+        if cache_key in _PROFILE_COOKIE_CACHE:
+            return _PROFILE_COOKIE_CACHE[cache_key]
+        pending = _PROFILE_RETRY.get(cache_key)
+        if pending is not None and time.monotonic() < pending[0]:
+            return pending[1]
+        generation = _CACHE_GENERATION
+        _PROFILE_READ_ERRORS.pop(profile.label, None)
+        if profile.engine == "firefox":
+            def _failed() -> None:
+                _PROFILE_READ_ERRORS[profile.label] = t("services.auth.cookie_read_failed")
+
+            rows = read_firefox_cookies(profile.root, ALL_ALLOWED_COOKIES, on_error=_failed)
+        elif profile.engine == "chromium":
+            rows = _read_chromium_cookies(profile, ALL_ALLOWED_COOKIES)
+        else:
+            rows = []
+        # Si la caché se invalidó durante la lectura, este resultado ya es viejo.
+        if generation == _CACHE_GENERATION:
+            if profile.label in _PROFILE_READ_ERRORS:
+                _PROFILE_RETRY[cache_key] = (time.monotonic() + _FAILED_READ_COOLDOWN_S, rows)
+            else:
+                _PROFILE_RETRY.pop(cache_key, None)
+                _PROFILE_COOKIE_CACHE[cache_key] = rows
+        return rows
 
 
 def compute_sapisidhash(
@@ -953,13 +1068,15 @@ def _resolve_preferred_source(
 
 
 def _source_matches(source_label: str, pref_raw: str) -> bool:
-    pref_l = pref_raw.lower()
-    return source_label == pref_raw or source_label.lower().startswith(f"{pref_l} ")
+    if source_label == pref_raw:
+        return True
+    label_l, pref_l = source_label.lower(), pref_raw.lower()
+    # «Opera» (nativo) no debe arrastrar a «Opera (Flatpak)».
+    return label_l.startswith(f"{pref_l} ") and not label_l.startswith(f"{pref_l} (flatpak)")
 
 
 def _profile_matches(prof: BrowserProfile, pref_raw: str) -> bool:
-    pref_l = pref_raw.lower()
-    return _source_matches(prof.label, pref_raw) or prof.browser.lower() == pref_l
+    return _source_matches(prof.label, pref_raw) or prof.browser == pref_raw
 
 
 def _order_candidates(
@@ -1043,6 +1160,16 @@ def resolve_browser_launch_command(
     if matched is None:
         return (None, pref_raw)
 
+    if matched.flatpak:
+        flatpak = shutil.which("flatpak")
+        if not flatpak:
+            return (None, matched.label)
+        cmd = [flatpak, "run", matched.flatpak]
+        if matched.profile:
+            cmd.append(f"--profile-directory={matched.profile}")
+        cmd.append(url)
+        return (cmd, matched.label)
+
     exe = _find_browser_executable(matched.browser)
     if not exe:
         return (None, matched.label)
@@ -1092,6 +1219,7 @@ __all__ = [
     "derive_apple_public_bearer",
     "detect",
     "effective_preferred_source",
+    "invalidate_cookies",
     "parse_cookie_header",
     "read_firefox_cookies",
     "resolve_browser_launch_command",

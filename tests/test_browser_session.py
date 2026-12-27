@@ -252,6 +252,7 @@ class TestPreferredBrowserAndLaunch(unittest.TestCase):
 
     def test_config_wizard_apply_save_persists_per_platform_sources(self) -> None:
         from types import SimpleNamespace
+        from unittest.mock import patch
         from unittest import mock
         from ui.setup.config_wizard import ConfigWizard
 
@@ -350,6 +351,7 @@ class TestWindowsDiscoveryAndPublicPlaylists(unittest.TestCase):
 
     def test_chromium_retries_linux_keyring_for_youtube_session(self) -> None:
         from types import SimpleNamespace
+        from unittest.mock import patch
         from unittest import mock
 
         for browser_id, label, root in (
@@ -386,7 +388,7 @@ class TestWindowsDiscoveryAndPublicPlaylists(unittest.TestCase):
         self.addCleanup(browser_session.clear_cache)
         browser_session.clear_cache()
 
-        def extract(browser, profile, logger):
+        def extract(browser, profile, logger, *, keyring=None):
             logger.error("secretstorage not available (private path)")
             return []
 
@@ -394,7 +396,8 @@ class TestWindowsDiscoveryAndPublicPlaylists(unittest.TestCase):
              mock.patch("yt_dlp.cookies.extract_cookies_from_browser", side_effect=extract) as reader:
             self.assertEqual(browser_session._read_chromium_cookies(brave), [])
 
-        reader.assert_called_once()
+        tried = [call.kwargs.get("keyring") for call in reader.call_args_list]
+        self.assertEqual(len(tried), len(set(tried)))
         note = browser_session.browser_diagnostic_note(brave.label)
         self.assertIn("llavero", note)
         self.assertNotIn("private path", note)
@@ -626,6 +629,229 @@ class TestWindowsDiscoveryAndPublicPlaylists(unittest.TestCase):
             with self.assertRaises(am_mod.AppleAuthError):
                 client._sync_fetch_apple("p.private1", None)
             init.assert_called_once_with()
+
+
+def _sapisid_cookie():
+    from types import SimpleNamespace
+
+    return SimpleNamespace(domain=".youtube.com", name="SAPISID", value="synthetic")
+
+
+class TestFlatpakAndKeyringRecovery(unittest.TestCase):
+    def setUp(self) -> None:
+        from unittest import mock
+
+        browser_session.clear_cache()
+        self.addCleanup(browser_session.clear_cache)
+        for patcher in (
+            mock.patch.object(browser_session.sys, "platform", "linux"),
+            mock.patch.object(browser_session, "is_android", return_value=False),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.brave = BrowserProfile(
+            "chromium", "brave", "Brave · Default", Path("/tmp/melo-test-brave"), "Default"
+        )
+
+    def test_discovers_flatpak_profiles_and_launches_them_with_flatpak(self) -> None:
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as home:
+            app = Path(home) / ".var/app/com.brave.Browser/config/BraveSoftware/Brave-Browser"
+            (app / "Default" / "Network").mkdir(parents=True)
+            (app / "Default" / "Network" / "Cookies").write_bytes(b"sqlite")
+            (Path(home) / ".var/app/com.google.Chrome").mkdir(parents=True)
+            with mock.patch.dict(browser_session.os.environ, {"HOME": home}, clear=False):
+                browser_session.os.environ.pop("XDG_CONFIG_HOME", None)
+                profiles = browser_session.detect()
+                unsupported = browser_session.unsupported_browsers()
+
+            self.assertEqual([p.label for p in profiles], ["Brave (Flatpak) · Default"])
+            self.assertEqual(profiles[0].root, app)
+            self.assertEqual(unsupported, [])
+
+            with mock.patch.object(browser_session, "detect", return_value=profiles), \
+                 mock.patch.object(browser_session.shutil, "which", return_value="/usr/bin/flatpak"):
+                cmd, label = resolve_browser_launch_command(
+                    "https://music.youtube.com", "Brave (Flatpak) · Default"
+                )
+        self.assertEqual(label, "Brave (Flatpak) · Default")
+        self.assertEqual(
+            cmd,
+            ["/usr/bin/flatpak", "run", "com.brave.Browser",
+             "--profile-directory=Default", "https://music.youtube.com"],
+        )
+        self.assertFalse(browser_session._source_matches("Opera (Flatpak)", "Opera"))
+
+    def test_locked_keyring_is_read_again_after_cooldown_without_clear_cache(self) -> None:
+        from unittest import mock
+
+        state = {"locked": True, "now": 100.0}
+        calls: list = []
+
+        def extract(browser, profile, logger, *, keyring=None):
+            calls.append(keyring)
+            if state["locked"]:
+                raise RuntimeError("Item is locked!")
+            return [_sapisid_cookie()]
+
+        with mock.patch("yt_dlp.cookies.extract_cookies_from_browser", side_effect=extract), \
+             mock.patch.object(browser_session.time, "monotonic", side_effect=lambda: state["now"]):
+            self.assertEqual(browser_session._profile_cookies(self.brave), [])
+            self.assertIn("bloqueado", browser_session.browser_diagnostic_note(self.brave.label))
+            attempts = len(calls)
+            self.assertEqual(len(calls), len(set(calls)), "ningún backend se repite")
+
+            state["locked"] = False
+            self.assertEqual(browser_session._profile_cookies(self.brave), [])
+            self.assertEqual(len(calls), attempts, "dentro del cooldown no se relee")
+
+            state["now"] += 21.0
+            self.assertEqual(len(browser_session._profile_cookies(self.brave)), 1)
+            self.assertEqual(browser_session.browser_diagnostic_note(self.brave.label), "")
+            browser_session._profile_cookies(self.brave)
+        self.assertEqual(len(calls), attempts + 1)
+
+    def test_kde_retries_kwallet_first(self) -> None:
+        from unittest import mock
+
+        calls: list = []
+
+        def extract(browser, profile, logger, *, keyring=None):
+            calls.append(keyring)
+            if keyring is None:
+                logger.warning("cannot decrypt v11 cookies: no key found", only_once=True)
+                return []
+            return [_sapisid_cookie()] if keyring == "KWALLET5" else []
+
+        env = {"XDG_CURRENT_DESKTOP": "KDE", "KDE_SESSION_VERSION": "4"}
+        with mock.patch.dict(browser_session.os.environ, env), \
+             mock.patch("yt_dlp.cookies._choose_linux_keyring") as chosen, \
+             mock.patch("yt_dlp.cookies.extract_cookies_from_browser", side_effect=extract):
+            chosen.return_value.name = "BASICTEXT"
+            rows = browser_session._read_chromium_cookies(self.brave)
+
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(calls, [None, "KWALLET6", "KWALLET5"])
+        self.assertEqual(browser_session.browser_read_errors(), {})
+
+    def test_v12_and_missing_kwallet_query_diagnostics(self) -> None:
+        from unittest import mock
+
+        def v12(browser, profile, logger):
+            logger.warning('unknown cookie version: "b\'v12\'"', only_once=True)
+            return []
+
+        with mock.patch("yt_dlp.cookies.extract_cookies_from_browser", side_effect=v12) as reader:
+            self.assertEqual(browser_session._read_chromium_cookies(self.brave), [])
+        reader.assert_called_once()
+        self.assertIn("Firefox", browser_session.browser_diagnostic_note(self.brave.label))
+
+        def no_tool(browser, profile, logger, *, keyring=None):
+            logger.error("kwallet-query command not found. KWallet ...")
+            logger.warning("failed to decrypt cookie (AES-CBC). Possibly the key is wrong?")
+            return []
+
+        with mock.patch.dict(browser_session.os.environ, {"XDG_CURRENT_DESKTOP": "KDE"}), \
+             mock.patch("yt_dlp.cookies.extract_cookies_from_browser", side_effect=no_tool):
+            browser_session._read_chromium_cookies(self.brave)
+        self.assertIn("kwallet-query", browser_session.browser_diagnostic_note(self.brave.label))
+
+
+class TestRejectedYouTubeSession(unittest.TestCase):
+    def setUp(self) -> None:
+        from unittest import mock
+        from services.authentication import SessionRejectedError
+        from services.platforms import youtube as yt_mod
+
+        self.client = yt_mod.YouTubeClient()
+        self.addCleanup(self.client.cleanup)
+        self.rejected = SessionRejectedError("Sign in required")
+        patches = {
+            "candidates": mock.patch.object(
+                browser_session, "youtube_candidates",
+                side_effect=lambda _pref: iter([("Brave · Default", {"Cookie": "x"})]),
+            ),
+            "invalidate": mock.patch.object(browser_session, "invalidate_cookies"),
+            "ytmusic": mock.patch.object(yt_mod, "YTMusic"),
+            "has": mock.patch.object(yt_mod, "HAS_YTMUSIC", True),
+        }
+        self.mocks = {}
+        for name, patcher in patches.items():
+            self.mocks[name] = patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_init_rereads_cookies_and_retries_once(self) -> None:
+        with mock_library(self.client, [self.rejected, []]) as library:
+            self.assertTrue(self.client._sync_init_youtube())
+        self.assertEqual(library.call_count, 2)
+        self.mocks["invalidate"].assert_called_once()
+
+        self.mocks["invalidate"].reset_mock()
+        with mock_library(self.client, [self.rejected] * 5) as library:
+            self.assertFalse(self.client._sync_init_youtube())
+        self.assertEqual(library.call_count, 2)
+        self.mocks["invalidate"].assert_called_once()
+
+    def test_explicit_credentials_are_not_retried(self) -> None:
+        with mock_library(self.client, [self.rejected] * 2) as library:
+            self.assertFalse(self.client._sync_init_youtube({"Cookie": "x"}))
+        self.assertEqual(library.call_count, 1)
+        self.mocks["invalidate"].assert_not_called()
+
+    def test_library_read_is_repeated_with_a_new_session(self) -> None:
+        from unittest import mock
+
+        self.client._ytm = mock.Mock()
+        self.client.session_source = "Brave · Default"
+        before = self.client.library_session
+        # lectura rechazada, comprobación del nuevo init, lectura repetida
+        with mock_library(self.client, [self.rejected, [], []]) as library:
+            self.assertEqual(self.client._sync_list_ytm(), [])
+        self.assertEqual(library.call_count, 3)
+        self.assertIsNot(self.client.library_session, before)
+
+    def test_writes_rebuild_the_session_without_repeating(self) -> None:
+        from unittest import mock
+
+        old = mock.Mock()
+        old.add_playlist_items.side_effect = self.rejected
+        old.create_playlist.side_effect = self.rejected
+        for write in (
+            lambda: self.client._yt_add_track("PL", "v"),
+            lambda: self.client._yt_add_tracks("PL", ["v"]),
+            lambda: self.client._yt_create("t", ["v"]),
+        ):
+            old.reset_mock()
+            self.client._ytm = old
+            self.client.session_source = "Brave · Default"
+            new = self.mocks["ytmusic"].return_value
+            new.reset_mock()
+            with mock_library(self.client, [[]]), self.assertRaisesRegex(RuntimeError, "401"):
+                write()
+            self.assertIs(self.client._ytm, new)
+            self.assertEqual(old.add_playlist_items.call_count + old.create_playlist.call_count, 1)
+            new.add_playlist_items.assert_not_called()
+            new.create_playlist.assert_not_called()
+
+
+def mock_library(client, results):
+    from unittest import mock
+
+    return mock.patch.object(client, "_ytm_library_playlists", side_effect=results)
+
+
+class KeyringRetryOrderTests(unittest.TestCase):
+    def test_kwallet_is_only_tried_outside_kde_when_a_wallet_exists(self) -> None:
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        chosen = SimpleNamespace(_choose_linux_keyring=lambda _l: SimpleNamespace(name="BASICTEXT"))
+        with patch.object(browser_session, "_is_kde_session", return_value=False):
+            with patch.object(browser_session, "_has_kwallet_file", return_value=False):
+                self.assertEqual(browser_session._keyring_retry_order(chosen), ["GNOMEKEYRING"])
+            with patch.object(browser_session, "_has_kwallet_file", return_value=True):
+                self.assertIn("KWALLET6", browser_session._keyring_retry_order(chosen))
 
 
 if __name__ == "__main__":
