@@ -76,6 +76,24 @@ class TextureTests(unittest.TestCase):
                 self.assertIsNotNone(texture_decoration(pattern, 0.3), pattern)
 
 
+class ColorFieldTests(unittest.TestCase):
+    def test_dragging_and_hex_round_trip(self):
+        from ui.components.color_field import ColorField
+
+        seen = []
+        field = ColorField("#A78BFA", seen.append)
+        self.assertEqual(field.color, "#A78BFA")
+        at = lambda x, y: SimpleNamespace(local_position=SimpleNamespace(x=x, y=y))
+        field._pick_area(at(9999, -50))
+        r, g, b = (int(seen[-1][i:i + 2], 16) for i in (1, 3, 5))
+        self.assertEqual((max(r, g, b), min(r, g, b)), (255, 0))
+        field._pick_hue(at(0, 5))
+        self.assertEqual(seen[-1], "#FF0000")
+        hue = field._hue_thumb.left
+        field.set_color("#808080")
+        self.assertEqual(field._hue_thumb.left, hue)
+
+
 class EditorTests(unittest.TestCase):
     def test_editor_saves_the_chosen_colors(self):
         from ui.views import theme_editor

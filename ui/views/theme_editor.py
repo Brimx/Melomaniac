@@ -19,10 +19,14 @@ from ui.components.widgets import (
     safe_update,
     show_dialog,
 )
+from ui.components.color_field import ColorField
+from ui.mobile import is_compact
 from ui.theme import custom
 from ui.theme import tokens as tk
-from ui.theme.fonts import FONT_HEADLINE, FONT_TEXT
+from ui.theme.fonts import FONT_HEADLINE, FONT_TEXT, mono_family
 from ui.theme.icons import PIcons
+
+_PICKER_W = 288
 
 
 def core_colors(theme_id: str) -> dict[str, str]:
@@ -39,48 +43,67 @@ def core_colors(theme_id: str) -> dict[str, str]:
     }
 
 
-def _picker(color: str, on_color) -> ft.Control | None:
-    try:
-        import flet_color_pickers as cp
-    except ImportError:  # sin la extensión queda el campo hexadecimal
-        return None
-    return cp.ColorPicker(
-        color=color,
-        enable_alpha=False,
-        hex_input_bar=False,
-        label_types=[],
-        color_picker_width=280,
-        picker_area_height_percent=0.55,
-        on_color_change=lambda e: on_color(e.data),
-    )
+def _samples(key: str) -> list[str]:
+    """El mismo papel en los temas incluidos, como sugerencias."""
+    return [core_colors(theme_id)[key] for theme_id in tk.IMPLEMENTED_THEMES]
 
 
 def _preview(palette: dict[str, str]) -> ft.Control:
+    """Mini ventana: rail, tarjeta, fila seleccionada y barra del reproductor."""
     def c(key: str) -> str:
         return palette[key]
 
     def label(text: str, color: str, size: int = tk.FS_SM) -> ft.Text:
-        return ft.Text(text, color=color, size=size, font_family=FONT_TEXT)
+        return ft.Text(text, color=color, size=size, font_family=FONT_TEXT, no_wrap=True)
 
+    def bar(color: str, **kw) -> ft.Container:
+        return ft.Container(bgcolor=color, border_radius=tk.RADIUS_SHARP, **kw)
+
+    rail = ft.Container(
+        bgcolor=c("SIDEBAR_BG"), width=40, padding=tk.SPACE_2,
+        content=ft.Column([
+            bar(c("ACCENT") if i == 0 else c("BORDER_LIGHT"), width=24, height=10) for i in range(4)
+        ], spacing=tk.SPACE_2, tight=True),
+    )
     card = ft.Container(
+        expand=True,
         bgcolor=c("BG_SURFACE"),
         border=ft.Border.all(1, c("BORDER_CONTROL")),
         border_radius=tk.RADIUS_SM,
         padding=tk.SPACE_3,
-        content=ft.Column([
-            label(t("config.theme.custom.preview_title"), c("TEXT_PRIMARY"), tk.FS_BODY),
-            label(t("config.theme.custom.preview_note"), c("TEXT_MUTED")),
+        content=ft.Row([
+            ft.Column([
+                label(t("config.theme.custom.preview_title"), c("TEXT_PRIMARY"), tk.FS_BODY),
+                label(t("config.theme.custom.preview_note"), c("TEXT_MUTED")),
+            ], spacing=tk.SPACE_1, tight=True, expand=True),
             ft.Container(
                 content=label(t("config.theme.custom.preview_button"), c("ON_ACCENT")),
                 bgcolor=c("ACCENT"),
                 border_radius=tk.RADIUS_SHARP,
                 padding=ft.Padding.symmetric(horizontal=tk.SPACE_3, vertical=tk.SPACE_1),
             ),
-        ], spacing=tk.SPACE_2, tight=True),
+        ], vertical_alignment=ft.CrossAxisAlignment.CENTER),
+    )
+    player = ft.Container(
+        bgcolor=c("BG_PANEL"),
+        border=ft.Border.only(top=ft.BorderSide(1, c("BORDER_MUTED"))),
+        padding=ft.Padding.symmetric(horizontal=tk.SPACE_3, vertical=tk.SPACE_2),
+        content=ft.Row([
+            bar(c("ACCENT_HALO"), width=22, height=22),
+            bar(c("ACCENT"), height=4, expand=2),
+            bar(c("BORDER_LIGHT"), height=4, expand=3),
+        ], spacing=tk.SPACE_2, vertical_alignment=ft.CrossAxisAlignment.CENTER),
     )
     return ft.Container(
-        bgcolor=c("BG_DEEP"), border_radius=tk.RADIUS_SM, padding=tk.SPACE_3, content=card,
-        alignment=ft.Alignment.CENTER_LEFT,
+        bgcolor=c("BG_DEEP"),
+        border=ft.Border.all(1, tk.BORDER_MUTED),
+        border_radius=tk.RADIUS_SM,
+        clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+        content=ft.Column([
+            ft.Row([rail, ft.Container(card, expand=True, padding=tk.SPACE_3)], spacing=0,
+                   vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            player,
+        ], spacing=0, tight=True),
     )
 
 
@@ -94,57 +117,96 @@ def open_theme_editor(view, theme_id: str | None = None) -> ft.AlertDialog:
         label=t("config.theme.custom.name"),
         value=existing["name"] if existing else t("config.theme.custom.default_name"),
     )
+    compact = is_compact(page)
     preview_host = ft.Container()
-    picker_host = ft.Container()
-    swatches: dict[str, ft.Container] = {}
-    fields: dict[str, ft.TextField] = {}
     active = {"key": "accent"}
+    rows: dict[str, ft.Container] = {}
+    swatches: dict[str, ft.Container] = {}
+    codes: dict[str, ft.Text] = {}
 
     def refresh(*, update: bool = True) -> None:
-        for key, swatch in swatches.items():
-            swatch.bgcolor = colors[key]
+        for key, row in rows.items():
             selected = key == active["key"]
-            swatch.border = ft.Border.all(2 if selected else 1, tk.ACCENT if selected else tk.BORDER_CONTROL)
+            swatches[key].bgcolor = codes[key].value = colors[key]
+            row.bgcolor = tk.ACCENT_HALO if selected else None
+            row.border = ft.Border.all(1, tk.ACCENT if selected else tk.BORDER_MUTED)
+        role.value = t(f"config.theme.custom.{active['key']}")
         preview_host.content = _preview(custom.derive_palette(*(colors[k] for k in custom.CORE_KEYS)))
         if update:
-            for control in (*swatches.values(), preview_host):
+            for control in (*rows.values(), role, preview_host):
                 safe_update(control)
 
-    def set_color(key: str, value: object, *, from_field: bool = False) -> None:
+    def set_color(value: object, *, from_field: bool = False) -> None:
         color = custom.normalize_hex(value)
         if color is None:
             return
-        colors[key] = color
-        if not from_field:
-            fields[key].value = color
-            safe_update(fields[key])
+        colors[active["key"]] = color
+        if from_field:
+            picker.set_color(color)
+        else:
+            code_field.value = color
+            safe_update(code_field)
         refresh()
 
     def select(key: str) -> None:
         active["key"] = key
-        picker_host.content = _picker(colors[key], lambda value: set_color(active["key"], value))
-        safe_update(picker_host)
+        picker.set_samples(_samples(key))
+        picker.set_color(colors[key])
+        code_field.value = colors[key]
+        safe_update(code_field)
         refresh()
 
-    rows: list[ft.Control] = []
+    picker = ColorField(colors["accent"], set_color, width=_PICKER_W)
+    picker.set_samples(_samples("accent"))
+    role = app_text("", size=tk.FS_BODY, color=tk.TEXT_PRIMARY, font_family=FONT_HEADLINE)
+    code_field = app_text_field(
+        value=colors["accent"], width=112,
+        on_change=lambda e: set_color(e.control.value, from_field=True),
+    )
     for key in custom.CORE_KEYS:
         swatches[key] = ft.Container(
-            width=40, height=40, border_radius=tk.RADIUS_SHARP, ink=True,
+            width=32, height=32, border_radius=tk.RADIUS_SHARP, border=ft.Border.all(1, tk.BORDER_CONTROL),
+        )
+        codes[key] = app_text("", size=tk.FS_META, color=tk.TEXT_MUTED, font_family=mono_family("regular"))
+        rows[key] = ft.Container(
+            ink=True,
             tooltip=t("config.theme.custom.pick"),
+            border_radius=tk.RADIUS_SHARP,
+            padding=tk.SPACE_2,
             on_click=lambda _e, k=key: select(k),
+            content=ft.Row([
+                swatches[key],
+                ft.Column([
+                    ft.Row([
+                        app_text(t(f"config.theme.custom.{key}"), size=tk.FS_SM, color=tk.TEXT_PRIMARY,
+                                 font_family=FONT_HEADLINE, expand=True),
+                        codes[key],
+                    ]),
+                    app_text(t(f"config.theme.custom.{key}_desc"), size=tk.FS_META, color=tk.TEXT_MUTED,
+                             font_family=FONT_TEXT),
+                ], spacing=0, tight=True, expand=True),
+            ], spacing=tk.SPACE_2, vertical_alignment=ft.CrossAxisAlignment.CENTER),
         )
-        fields[key] = app_text_field(
-            value=colors[key], width=108,
-            on_change=lambda e, k=key: set_color(k, e.control.value, from_field=True),
-        )
-        rows.append(ft.Row([
-            swatches[key],
-            ft.Column([
-                app_text(t(f"config.theme.custom.{key}"), size=tk.FS_SM, color=tk.TEXT_PRIMARY, font_family=FONT_HEADLINE),
-                app_text(t(f"config.theme.custom.{key}_desc"), size=tk.FS_META, color=tk.TEXT_MUTED, font_family=FONT_TEXT),
-            ], spacing=0, tight=True, expand=True),
-            fields[key],
-        ], spacing=tk.SPACE_2, vertical_alignment=ft.CrossAxisAlignment.CENTER))
+    roles_col = ft.Column(list(rows.values()), spacing=tk.SPACE_2, tight=True)
+    picker_panel = ft.Container(
+        bgcolor=tk.BG_INSET,
+        border=ft.Border.all(1, tk.BORDER_MUTED),
+        border_radius=tk.RADIUS_SM,
+        padding=tk.SPACE_3,
+        width=_PICKER_W + 2 * tk.SPACE_3 + 2,
+        content=ft.Column([
+            ft.Row([role, code_field], alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                   vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            picker,
+        ], spacing=tk.SPACE_3, tight=True),
+    )
+    editor: ft.Control
+    if compact:
+        editor = ft.Column([roles_col, picker_panel], spacing=tk.SPACE_3, tight=True)
+    else:
+        roles_col.expand = True
+        editor = ft.Row([roles_col, picker_panel], spacing=tk.SPACE_3,
+                        vertical_alignment=ft.CrossAxisAlignment.START)
 
     dlg: ft.AlertDialog | None = None
 
@@ -171,21 +233,21 @@ def open_theme_editor(view, theme_id: str | None = None) -> ft.AlertDialog:
         finish("sala" if was_active else settings_store.get_theme())
 
     refresh(update=False)
-    picker_host.content = _picker(colors[active["key"]], lambda value: set_color(active["key"], value))
     body: list[ft.Control] = [
-        name, *rows, picker_host, preview_host,
+        name, editor, preview_host,
         app_text(t("config.theme.custom.contrast_note"), size=tk.FS_META, color=tk.TEXT_MUTED, font_family=FONT_TEXT),
     ]
     if existing:
         body.append(_ghost_btn(t("config.theme.custom.delete"), PIcons.TRASH, delete, height=36))
     dlg = app_dialog(
         t("config.theme.custom.title"),
-        ft.Column(body, spacing=tk.SPACE_2, tight=True, scroll=ft.ScrollMode.AUTO),
+        ft.Column(body, spacing=tk.SPACE_3, tight=True),
         [
             dialog_action(t("dialogs.common.close"), lambda _e: close_dialog(page, dlg), kind="muted"),
             dialog_action(t("config.theme.custom.save"), save),
         ],
-        width=640,
+        width=680,
+        scrollable=True,
         icon=PIcons.SLIDERS_HORIZONTAL,
         page=page,
     )

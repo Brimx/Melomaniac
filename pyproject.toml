@@ -6,7 +6,6 @@ requires-python = ">=3.10"
 dependencies = [
     "flet==1.1.4",
     "flet-audio==1.1.4",
-    "flet-color-pickers==1.1.4",
     "flet-auth-webview",
     "flet-media-session",
     "flet-media3-audio",
