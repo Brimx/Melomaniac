@@ -10,6 +10,14 @@ The current documented stable version is `5.11.0`. See the [changelog](CHANGELOG
 
 [Download Melomaniac 5.11.0](https://github.com/Brimx/Melomaniac/releases/tag/v5.11.0)
 
+> [!IMPORTANT]
+> **If you use 5.11.0 on Android or Linux, you need to update.** Two serious bugs affect it:
+>
+> - **Android:** tapping, holding or opening ⋮ on songs inside playlists, albums and folders does nothing.
+> - **Linux:** the AppImage plays no sound on Arch-based systems, even with `mpv` installed. The `.tar.gz` and the native packages share the same cause and may be affected, depending on the distribution.
+>
+> Both are fixed in 5.12.0. Until it is out, install the test version [5.12.0-rc2](https://github.com/Brimx/Melomaniac/releases/tag/v5.12.0-rc2). On Android, install it over 5.11.0: do not uninstall, or you will lose your data. Windows and macOS are not affected by these bugs.
+
 - **Native Android navigation & track lists + Media3 1.11.2.** New native Flutter Android extensions (`flet-indexed-stack` for instant view switching without rebuilding screens and `flet-track-list` with `SliverFixedExtentList` and private disk thumbnail caching), idle-free `PcmSpectrumSink` when the visualizer is closed, and Media3 1.11.2 hardened for Motorola devices (16-bit PCM sink, lazy `Equalizer` in `STATE_READY`, background playback continuity, `data:` notification artwork, and persistent F2 crash diagnostics).
 - **Lower memory use & faster startup.** Windows renders with Skia and shares TLS contexts (over 60% less RAM, down to ~412–473 MB in benchmark) and Linux trims temporary artwork memory. Across desktop and mobile, startup defers heavy libraries, hidden skeletons, and `libmpv` initialization so the window opens sooner.
 - **Playlist sync fixes & background resident.** Syncing now fills songs already missing from the destination without duplicating existing tracks under alternate titles or editions (with **Add missing songs** for existing links and review indicators in the sidebar and Home), sends unobtrusive per-run notices only when something changed, adds an opt-in `--background` tray resident that waits for network and delayed tray startup, and keeps Apple Music links working across rotating tokens. Re-importing a playlist or tapping **Check for new tracks** in Library also adds only new tracks with ISRC-, album-, and version-aware deduplication (`Demo`, `Live`, `Remix`, `Radio Edit`, `Clean`, `Explicit`).

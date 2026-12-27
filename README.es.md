@@ -42,6 +42,14 @@ Aplicación de escritorio y Android para **transferir playlists entre YouTube Mu
 
 ---
 
+> [!IMPORTANT]
+> **Si usas la 5.11.0 en Android o Linux, necesitas actualizar.** Tiene dos fallos graves:
+>
+> - **Android:** tocar, mantener o abrir ⋮ en las canciones de playlists, álbumes y carpetas no hace nada.
+> - **Linux:** el AppImage no reproduce sonido en sistemas basados en Arch, ni con `mpv` instalado. El `.tar.gz` y los paquetes nativos comparten la causa y pueden fallar, según la distribución.
+>
+> Los dos están corregidos en la 5.12.0. Hasta que salga, instala la versión de prueba [5.12.0-rc2](https://github.com/Brimx/Melomaniac/releases/tag/v5.12.0-rc2). En Android, instálala encima de la 5.11.0: no desinstales, o perderás tus datos. Estos fallos no afectan a Windows ni a macOS.
+
 **5.11.0** reduce hasta un 60 % la memoria en Windows, evita canciones equivocadas al transferir, admite extensiones lossless opcionales e incorpora vistas de catálogo agrupado en Biblioteca (Artistas, Álbumes, Géneros y Años), reparador de tags locales compatible con ID3v2.3/iOS, calidad de audio por red Wi-Fi/datos con insignia dinámica de formato/bitrate y consumo `≈MB/h`, sincronización incremental sin duplicados e importación de archivos en Biblioteca, sincronización en segundo plano, carga paralela rápida en Spotify, tema del sistema (Sala/Washi) y mejoras de estabilidad y diagnóstico en Android Media3 1.11.2. Consulta el [historial de cambios](CHANGELOG.es.md).
 
 ## Por qué existe Melomaniac
