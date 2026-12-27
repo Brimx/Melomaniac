@@ -31,6 +31,7 @@ from ui.components.widgets import (
     close_dialog,
     control_page,
     dialog_action,
+    haptic,
     safe_update,
     show_dialog,
     spawn_task,
@@ -565,25 +566,6 @@ def build_catalog_sectioned_rows(
     return controls, letters, section_offsets
 
 
-def _ensure_haptic_feedback(page: ft.Page | None) -> Any:
-    """Devuelve la instancia única de ``ft.HapticFeedback`` registrada en ``page.services``."""
-    if page is None or not hasattr(ft, "HapticFeedback"):
-        return None
-    services = getattr(page, "services", None)
-    if isinstance(services, list):
-        for svc in services:
-            if isinstance(svc, ft.HapticFeedback):
-                return svc
-        hf = ft.HapticFeedback()
-        services.append(hf)
-        try:
-            page.update()
-        except Exception:
-            pass
-        return hf
-    return None
-
-
 def build_alphabet_scrubber(
     page: ft.Page | None,
     list_view: ft.ListView,
@@ -597,7 +579,6 @@ def build_alphabet_scrubber(
     strip_w = 24 if not haptic_enabled else 28
     total_h = max(letter_h, len(letters) * letter_h + 4)
     active_state: dict[str, str] = {"letter": ""}
-    hf = _ensure_haptic_feedback(page) if haptic_enabled else None
 
     bubble_txt = app_text(
         "",
@@ -632,14 +613,8 @@ def build_alphabet_scrubber(
             return
         target_y = float(section_offsets[letter])
         spawn_task(list_view.scroll_to(offset=target_y, duration=0))
-        if hf is not None:
-            async def _tick() -> None:
-                try:
-                    await hf.selection_click()
-                except Exception:
-                    pass
-
-            spawn_task(_tick())
+        if haptic_enabled:
+            haptic(page, "selection")
 
     def _extract_local_y(e: Any) -> float | None:
         pos = getattr(e, "local_position", None)

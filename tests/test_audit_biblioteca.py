@@ -545,5 +545,68 @@ class TestLibraryViewsAndCatalogAudit(unittest.TestCase):
         self.assertFalse(called)
 
 
+class LibraryGridBatchTests(unittest.TestCase):
+    """En móvil la rejilla se monta por tandas y sincronizar no la rehace."""
+
+    def _view(self, compact: bool, total: int = 60):
+        from types import SimpleNamespace
+
+        import flet as ft
+
+        from ui.views import library_cards
+
+        made: list[int] = []
+        view = SimpleNamespace(
+            _page_ref=SimpleNamespace(width=384, height=800), _card_width=lambda: 113, _grid=ft.ListView(),
+        )
+        row = ft.Row(wrap=True)
+        view._grid.controls = [row]
+
+        def make(i):
+            made.append(i)
+            return ft.Container(data=i)
+
+        def fill(key=("Apple Music",)):
+            with patch("ui.mobile.is_compact", return_value=compact):
+                library_cards._fill_grid(view, row, list(range(total)), make, key)
+
+        def scroll(pixels, extent=1000):
+            with patch("ui.mobile.is_compact", return_value=compact):
+                library_cards._on_grid_scroll(
+                    view, SimpleNamespace(pixels=pixels, max_scroll_extent=extent, viewport_dimension=600))
+
+        return view, row, made, fill, scroll
+
+    def test_phone_builds_what_is_visible_and_the_rest_on_scroll(self) -> None:
+        view, row, made, fill, scroll = self._view(compact=True)
+        fill()
+        first = len(row.controls)
+        self.assertLess(first, 30)
+        scroll(0)
+        self.assertEqual(len(row.controls), first)
+        for _ in range(10):
+            scroll(900)
+        self.assertEqual([c.data for c in row.controls], list(range(60)))
+        self.assertEqual(made, list(range(60)))
+        self.assertIsNone(view._grid_pending)
+
+    def test_same_list_keeps_what_was_loaded_and_another_starts_over(self) -> None:
+        _view, row, _made, fill, scroll = self._view(compact=True)
+        fill()
+        first = len(row.controls)
+        scroll(900)
+        loaded = len(row.controls)
+        self.assertGreater(loaded, first)
+        fill()
+        self.assertEqual(len(row.controls), loaded)
+        fill(("Spotify",))
+        self.assertEqual(len(row.controls), first)
+
+    def test_desktop_builds_everything(self) -> None:
+        _view, row, _made, fill, _scroll = self._view(compact=False)
+        fill()
+        self.assertEqual(len(row.controls), 60)
+
+
 if __name__ == "__main__":
     unittest.main()

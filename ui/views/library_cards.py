@@ -17,7 +17,7 @@ from services.playlist_profile import (
 )
 from ui.components.context_menu import ContextMenuAction
 from ui.components.playlist_card import PlaylistCard
-from ui.components.widgets import notify, section_label, spawn_task
+from ui.components.widgets import notify, safe_update, section_label, spawn_task
 from ui.theme.fonts import FONT_HEADLINE_BOLD
 from ui.theme.icons import PIcons, app_icon_button
 from ui.theme.tokens import (
@@ -120,6 +120,59 @@ def _card_width(view) -> int:
     return max(120, (avail - SPACE_3 * (cols - 1)) // cols)
 
 
+def _grid_page(view) -> int | None:
+    """Tarjetas por tanda en móvil: lo visible y dos filas más. ``None`` en escritorio (todas)."""
+    from ui.mobile import is_compact
+
+    if not is_compact(view._page_ref):
+        return None
+    card_w = view._card_width()
+    try:
+        width = float(getattr(view._page_ref, "width", 0) or 390)
+        height = float(getattr(view._page_ref, "height", 0) or 800)
+    except (TypeError, ValueError):
+        width, height = 390.0, 800.0
+    cols = max(3, int(width // (card_w + SPACE_3)))
+    return cols * (int(max(width, height) // (card_w + 40)) + 2)
+
+
+def _fill_grid(view, row: ft.Row, items: list, make, key: tuple = ()) -> None:
+    """Monta la primera tanda de ``items``; el resto llega al desplazarse.
+
+    Construir decenas de tarjetas de golpe congela la interfaz en un móvil.
+    Con la misma ``key`` (misma lista) conserva las que ya estaban a la vista.
+    """
+    page = _grid_page(view)
+    count = len(items) if page is None else page
+    if page is not None and key and getattr(view, "_grid_key", None) == key:
+        count = max(count, len(row.controls))
+    view._grid_key = key
+    row.controls = [make(item) for item in items[:count]]
+    view._grid_pending = (row, list(items[count:]), make) if len(items) > count else None
+
+
+def _on_grid_scroll(view, e) -> None:
+    """Añade la siguiente tanda al acercarse al final de la rejilla."""
+    try:
+        ft.context.disable_auto_update()
+    except Exception:
+        pass
+    pending = getattr(view, "_grid_pending", None)
+    if pending is None:
+        return
+    row, rest, make = pending
+    if row not in view._grid.controls:
+        view._grid_pending = None
+        return
+    viewport = float(getattr(e, "viewport_dimension", 0) or 800)
+    if float(getattr(e, "max_scroll_extent", 0) or 0) - float(getattr(e, "pixels", 0) or 0) > viewport:
+        return
+    page = _grid_page(view) or len(rest)
+    row.controls.extend(make(item) for item in rest[:page])
+    view._grid_pending = (row, rest[page:], make) if len(rest) > page else None
+    safe_update(row)
+
+
 def _wrap_card(
     view,
     summary,
@@ -156,12 +209,16 @@ def _wrap_card(
     is_pinned = settings_store.is_library_item_pinned(summary.platform, summary.id)
     compact_footer = _is_compact_card(view._page_ref)
     custom_cover = settings_store.get_playlist_custom_cover(summary.platform, summary.id)
+    if state == LibraryLoadState.LOADING:
+        # Sincronizar no cambia la tarjeta: rehacerlas todas congelaba el móvil.
+        state = LibraryLoadState.READY
     cache_key = (cache_scope, str(summary.platform), str(summary.id))
     card_sig = (
         state,
         summary.name,
         tuple(summary.cover_urls or ()),
         summary.track_count,
+        str(getattr(summary, "account_ref", "") or ""),
         str(getattr(summary, "synced_at", "") or "")[:10],
         str(getattr(summary, "external_url", "") or ""),
         custom_cover,
@@ -384,18 +441,18 @@ def _render_grid(view) -> None:
 
     fav_keys = favorites_store.favorite_playlist_keys()
     can_save = hasattr(view.library_state, "import_summary_as_manifest")
+    list_key = (plat, view._search_query, tuple(sorted(view._active_filters)), view._sort_mode)
     remote_sig = (
         plat,
-        state,
-        snap.synced_at,
-        snap.error,
+        # Solo estos dos estados se ven en la tarjeta.
+        state if state in (LibraryLoadState.STALE, LibraryLoadState.ERROR) else None,
         view._search_query,
         tuple(sorted(view._active_filters)),
         view._sort_mode,
         tuple(view._recent_opened_ids),
         tuple(sorted(fav_keys)),
         tuple(
-            (s.platform, s.id, s.name, s.track_count, tuple(s.cover_urls or ()))
+            (s.platform, s.id, s.name, s.track_count, tuple(s.cover_urls or ()), s.account_ref, str(s.synced_at or "")[:10])
             for s in filtered
         ),
     )
@@ -408,16 +465,19 @@ def _render_grid(view) -> None:
         view._filter_empty.visible = show_filter_empty
         return
     view._last_remote_sig = remote_sig
-    view._grid_row.controls = [
-        view._wrap_card(
+    _fill_grid(
+        view,
+        view._grid_row,
+        filtered,
+        lambda summ: view._wrap_card(
             summ,
             state,
             subtitle_line2="",
             on_save_manifest=(lambda _e, s=summ: view._save_remote_as_manifest(s)) if can_save else None,
             fav_keys=fav_keys,
-        )
-        for summ in filtered
-    ]
+        ),
+        list_key,
+    )
 
     sections: list[ft.Control] = []
     if (

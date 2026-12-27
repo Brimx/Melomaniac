@@ -96,6 +96,9 @@ class LibraryView(ft.Container):
         self._last_home_sig: tuple | None = None
         self._build()
         self.library_state.subscribe(self._invalidate_local)
+        subscribe_covers = getattr(self.library_state, "subscribe_covers", None)
+        if callable(subscribe_covers):
+            subscribe_covers(self._on_import_covers)
         if self.app_state is not None and hasattr(self.app_state, "subscribe"):
             self.app_state.subscribe(self._on_app_state_changed)
         self._on_fav_changed = self._refresh
@@ -113,6 +116,9 @@ class LibraryView(ft.Container):
             favorites_store.unsubscribe(self._on_fav_changed)
         except Exception:
             pass
+        unsub_covers = getattr(self.library_state, "unsubscribe_covers", None)
+        if callable(unsub_covers):
+            unsub_covers(self._on_import_covers)
         unsub_lib = getattr(self.library_state, "unsubscribe", None)
         if callable(unsub_lib):
             try:
@@ -124,6 +130,11 @@ class LibraryView(ft.Container):
                 self.app_state.unsubscribe(self._on_app_state_changed)
             except Exception:
                 pass
+
+    def _on_import_covers(self, path: str, manifest_id: str, covers: dict) -> None:
+        detail = self._detail
+        if detail is not None and getattr(detail.summary, "id", "") in (path, manifest_id):
+            detail.apply_import_covers(covers)
 
     def _build(self) -> None:
         from ui.mobile import is_compact
@@ -319,6 +330,8 @@ class LibraryView(ft.Container):
             expand=True,
             spacing=SPACE_3,
             visible=True,
+            on_scroll=lambda e: library_cards._on_grid_scroll(self, e),
+            scroll_interval=120,
         )
         reserve_overlay(self._grid, self._page_ref)
         # Lista virtualizada por filas para Artistas, Álbumes, Géneros y Años:
@@ -519,6 +532,9 @@ class LibraryView(ft.Container):
             manifest = await asyncio.to_thread(self.library_state.load_local_manifest, summary.id)
             if manifest is None:
                 raise FileNotFoundError(t("library.error.manifest_missing"))
+            resume = getattr(self.library_state, "resume_import_covers", None)
+            if callable(resume):
+                resume(manifest)
             meta = PlaylistMeta(name=manifest.name, description=manifest.description)
             return meta, list(manifest.tracks)
 
@@ -623,6 +639,10 @@ class LibraryView(ft.Container):
         return self._local_kinds.get(summary.id, "")
 
     def _refresh(self, *, update: bool = True) -> None:
+        if getattr(self, "_detail", None) is not None:
+            from ui.views import playlist_detail_native
+
+            playlist_detail_native.sync_native_prefs(self._detail)
         if self.visible is False:
             self._lib_dirty = True
             return

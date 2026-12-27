@@ -49,6 +49,7 @@ from ui.views.library_catalog_view import (
     materialize_catalog_rows,
     plan_catalog_sectioned_rows,
 )
+from ui.views.library_cards import _fill_grid
 from ui.views.library_filters import ALL_PLAYLISTS_TAB_KEY, HOME_TAB_KEY, _short_label
 from ui.views.playlist_detail_view import PlaylistDetailView
 
@@ -599,8 +600,11 @@ def _refresh_all_playlists(view) -> None:
         spacing=SPACE_2,
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
     )
-    view._grid_row.controls = [
-        view._wrap_card(
+    _fill_grid(
+        view,
+        view._grid_row,
+        filtered,
+        lambda summ: view._wrap_card(
             summ,
             LibraryLoadState.READY,
             subtitle_line2=_short_label(summ.platform),
@@ -611,9 +615,9 @@ def _refresh_all_playlists(view) -> None:
             ),
             fav_keys=fav_keys,
             cache_scope="all_playlists",
-        )
-        for summ in filtered
-    ]
+        ),
+        (ALL_PLAYLISTS_TAB_KEY, view._search_query, tuple(sorted(view._active_filters)), view._sort_mode),
+    )
     view._grid.controls = [back_header, view._grid_row]
     has_any = bool(all_items)
     show_empty = not has_any
@@ -1062,17 +1066,18 @@ def _refresh_local(view) -> None:
     from services import favorites_store
 
     fav_keys = favorites_store.favorite_playlist_keys()
-    playlist_cards: list[ft.Control] = [
-        view._wrap_card(
+
+    def _imported_card(summ):
+        return view._wrap_card(
             summ,
             LibraryLoadState.READY,
             subtitle_line2=t("library.local_card.imported"),
             on_remove_manifest=lambda _e, s=summ: view._remove_manifest(s),
             fav_keys=fav_keys,
         )
-        for summ in f_imp
-    ] + [
-        view._wrap_card(
+
+    def _downloaded_card(summ):
+        return view._wrap_card(
             summ,
             LibraryLoadState.READY,
             subtitle_line2=t("library.local_card.downloaded"),
@@ -1083,9 +1088,15 @@ def _refresh_local(view) -> None:
             ),
             fav_keys=fav_keys,
         )
-        for summ in f_dl
-    ]
-    view._playlists_row.controls = playlist_cards
+
+    local_cards = [(_imported_card, s) for s in f_imp] + [(_downloaded_card, s) for s in f_dl]
+    _fill_grid(
+        view,
+        view._playlists_row,
+        local_cards,
+        lambda entry: entry[0](entry[1]),
+        (LOCAL_LIBRARY_LABEL, view._search_query, tuple(sorted(view._active_filters)), view._sort_mode),
+    )
     view._grid_row.controls = [
         view._wrap_card(
             summ,
@@ -1101,7 +1112,7 @@ def _refresh_local(view) -> None:
         total_shown = len(f_imp) + len(f_dl)
         view._grid.controls = (
             [section_label(t("library.section.local_playlists")), view._playlists_row]
-            if playlist_cards
+            if local_cards
             else [view._playlists_row]
         )
     else:
