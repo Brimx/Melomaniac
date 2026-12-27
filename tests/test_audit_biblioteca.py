@@ -602,6 +602,39 @@ class LibraryGridBatchTests(unittest.TestCase):
         fill(("Spotify",))
         self.assertEqual(len(row.controls), first)
 
+    def test_first_rows_show_at_once_and_the_screen_completes_by_itself(self) -> None:
+        import asyncio
+
+        view, row, made, fill, _scroll = self._view(compact=True)
+
+        async def main():
+            view._page_ref.run_task = lambda fn: asyncio.ensure_future(fn())
+            fill()
+            first = len(row.controls)
+            await asyncio.sleep(0.4)
+            screen = len(row.controls)
+            fill(("Spotify",))
+            fill(("Apple Music",))  # la primera carga queda cancelada, sin mezclarse
+            await asyncio.sleep(0.4)
+            return first, screen, len(row.controls)
+
+        first, screen, again = asyncio.run(main())
+        self.assertLessEqual(first, 6)
+        self.assertGreater(screen, first)
+        self.assertEqual(again, screen)
+        self.assertEqual([c.data for c in row.controls], list(range(screen)))
+        self.assertLess(len(made), 60)
+
+    def test_turning_the_phone_resizes_every_card_or_none(self) -> None:
+        view, row, _made, fill, scroll = self._view(compact=True)
+        fill()
+        first = len(row.controls)
+        refreshed: list[bool] = []
+        view._refresh = lambda: refreshed.append(True)
+        view._card_width = lambda: 180
+        scroll(900)
+        self.assertEqual((len(row.controls), refreshed), (first, [True]))
+
     def test_desktop_builds_everything(self) -> None:
         _view, row, _made, fill, _scroll = self._view(compact=False)
         fill()

@@ -17,6 +17,7 @@
 - **Importing playlist files.** Files from Exportify, Soundiiz, iTunes and Windows now keep the right artist and title, artists that start with a number (50 Cent, 3 Doors Down) are no longer cut, `(Live)` or `(Taylor's Version)` is kept, and broken files are reported instead of imported as songs.
 - **Right version of each song.** Streaming and downloads no longer take karaoke, covers, tributes or versions in another language for the original, and transfers send them to review.
 - **Faster Library on Android.** Switching between Apple Music, Spotify and YouTube Music builds only the cards in view instead of the whole list three times, and changing sections with glass on no longer compares the entire app twice.
+- **Smoother start on Android.** Drawing covers no longer waits while the app connects, cleans up or saves other covers, accounts are checked one at a time, and Library shows its first rows right away with every card the same size.
 - **Your own themes are safe.** Creating a theme no longer overwrites the selected one, and resetting preferences keeps them.
 - **Player in landscape.** Turning the phone puts the cover on the left and the details and controls on the right; before, the controls were drawn over the cover.
 - **Update notices.** The welcome screens now let you turn on notices about new versions when the app opens.

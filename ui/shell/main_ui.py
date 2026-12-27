@@ -356,6 +356,9 @@ class PlaylistManagerUI:
                 _sync_queue_compact_layout(eff_w)
                 if self._current_module == FLOW_MODULE_IDX:
                     self._panel_flow.sync_layout()
+                library = getattr(self, "_panel_biblioteca", None)
+                if callable(getattr(library, "on_page_resize", None)):
+                    library.on_page_resize()
                 self._sync_skeleton_count()
                 self._sync_dual_view(self.state)
             except Exception:

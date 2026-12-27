@@ -120,8 +120,8 @@ def _card_width(view) -> int:
     return max(120, (avail - SPACE_3 * (cols - 1)) // cols)
 
 
-def _grid_page(view) -> int | None:
-    """Tarjetas por tanda en móvil: lo visible y dos filas más. ``None`` en escritorio (todas)."""
+def _grid_page(view) -> tuple[int, int] | None:
+    """Tarjetas en móvil: ``(primer pintado, pantalla)``. ``None`` en escritorio (todas)."""
     from ui.mobile import is_compact
 
     if not is_compact(view._page_ref):
@@ -133,22 +133,54 @@ def _grid_page(view) -> int | None:
     except (TypeError, ValueError):
         width, height = 390.0, 800.0
     cols = max(3, int(width // (card_w + SPACE_3)))
-    return cols * (int(max(width, height) // (card_w + 40)) + 2)
+    return cols * 2, cols * (int(max(width, height) // (card_w + 40)) + 1)
 
 
 def _fill_grid(view, row: ft.Row, items: list, make, key: tuple = ()) -> None:
-    """Monta la primera tanda de ``items``; el resto llega al desplazarse.
+    """Monta dos filas al momento, completa la pantalla enseguida y el resto al desplazarse.
 
     Construir decenas de tarjetas de golpe congela la interfaz en un móvil.
     Con la misma ``key`` (misma lista) conserva las que ya estaban a la vista.
     """
     page = _grid_page(view)
-    count = len(items) if page is None else page
-    if page is not None and key and getattr(view, "_grid_key", None) == key:
-        count = max(count, len(row.controls))
+    # El ancho forma parte de la lista: al girar el teléfono cambian todas o ninguna.
+    view._grid_card_w = view._card_width()
+    count = target = len(items) if page is None else page[1]
+    if page is not None:
+        if key and getattr(view, "_grid_key", None) == key:
+            count = target = max(target, len(row.controls))
+        elif callable(getattr(view._page_ref, "run_task", None)):
+            count = page[0]
     view._grid_key = key
     row.controls = [make(item) for item in items[:count]]
     view._grid_pending = (row, list(items[count:]), make) if len(items) > count else None
+    if view._grid_pending is not None and count < target:
+        coro = _complete_screen(view, view._grid_pending, target)
+        try:
+            view._page_ref.run_task(lambda: coro)
+        except Exception:
+            coro.close()
+            _append_cards(view, target - count)
+
+
+def _append_cards(view, amount: int) -> None:
+    row, rest, make = view._grid_pending
+    row.controls.extend(make(item) for item in rest[:amount])
+    view._grid_pending = (row, rest[amount:], make) if len(rest) > amount else None
+
+
+async def _complete_screen(view, pending: tuple, target: int) -> None:
+    """Añade fila a fila lo que falta de pantalla, cediendo el paso a los toques."""
+    row = pending[0]
+    while view._grid_pending is pending and len(row.controls) < target:
+        await asyncio.sleep(0.02)
+        if view._grid_pending is not pending or row not in view._grid.controls:
+            return
+        _append_cards(view, max(1, min(3, target - len(row.controls))))
+        pending = view._grid_pending
+        safe_update(row)
+        if pending is None:
+            return
 
 
 def _on_grid_scroll(view, e) -> None:
@@ -160,17 +192,18 @@ def _on_grid_scroll(view, e) -> None:
     pending = getattr(view, "_grid_pending", None)
     if pending is None:
         return
-    row, rest, make = pending
-    if row not in view._grid.controls:
+    if pending[0] not in view._grid.controls:
         view._grid_pending = None
+        return
+    if view._card_width() != view._grid_card_w:
+        view._refresh()
         return
     viewport = float(getattr(e, "viewport_dimension", 0) or 800)
     if float(getattr(e, "max_scroll_extent", 0) or 0) - float(getattr(e, "pixels", 0) or 0) > viewport:
         return
-    page = _grid_page(view) or len(rest)
-    row.controls.extend(make(item) for item in rest[:page])
-    view._grid_pending = (row, rest[page:], make) if len(rest) > page else None
-    safe_update(row)
+    page = _grid_page(view)
+    _append_cards(view, page[1] if page else len(pending[1]))
+    safe_update(pending[0])
 
 
 def _wrap_card(
@@ -365,6 +398,7 @@ def _render_grid(view) -> None:
     if stored_sort != view._sort_mode:
         view._sort_mode = stored_sort
         view._sync_filter_btn_label()
+    view._grid_card_w = view._card_width()
     # rebuild grid for selected platform
     plat = view._platform or HOME_TAB_KEY
     if getattr(view, "_edit_home_menu_btn", None) is not None:
@@ -444,6 +478,7 @@ def _render_grid(view) -> None:
     list_key = (plat, view._search_query, tuple(sorted(view._active_filters)), view._sort_mode)
     remote_sig = (
         plat,
+        view._card_width(),
         # Solo estos dos estados se ven en la tarjeta.
         state if state in (LibraryLoadState.STALE, LibraryLoadState.ERROR) else None,
         view._search_query,
@@ -499,7 +534,6 @@ def _render_grid(view) -> None:
                             subtitle_line2="",
                             on_save_manifest=(lambda _e, s=summ: view._save_remote_as_manifest(s)) if can_save else None,
                             fav_keys=fav_keys,
-                            card_width=160,
                             cache_scope="remote_recent",
                         )
                         for summ in recents

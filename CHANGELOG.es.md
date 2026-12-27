@@ -17,6 +17,7 @@
 - **Importar archivos de playlist.** Los archivos de Exportify, Soundiiz, iTunes y Windows conservan artista y título, ya no se cortan los artistas que empiezan por número (50 Cent, 3 Doors Down), se mantiene `(Live)` o `(Taylor's Version)` y los archivos dañados se avisan en vez de importarse como canciones.
 - **La versión correcta de cada canción.** El streaming y las descargas ya no toman por original un karaoke, un cover, un tributo o una versión en otro idioma, y al transferir van a revisión.
 - **Biblioteca más rápida en Android.** Cambiar entre Apple Music, Spotify y YouTube Music monta solo las tarjetas a la vista, en vez de la lista completa tres veces, y pasar de sección con cristal ya no compara la app entera dos veces.
+- **Arranque más fluido en Android.** Dibujar portadas ya no espera mientras la app se conecta, limpia o guarda otras, las cuentas se comprueban de una en una y Biblioteca muestra sus primeras filas al momento, con todas las tarjetas del mismo tamaño.
 - **Tus temas, a salvo.** Crear un tema ya no sobrescribe el seleccionado y restablecer las preferencias los conserva.
 - **Reproductor en horizontal.** Al girar el teléfono, la portada queda a la izquierda y los datos y controles a la derecha; antes los controles se dibujaban sobre la portada.
 - **Avisos de actualización.** La bienvenida permite ahora activar el aviso de versiones nuevas al abrir la app.

@@ -630,6 +630,11 @@ class LibraryView(ft.Container):
             self._local_dirty = True
         self._refresh(update=update)
 
+    def on_page_resize(self) -> None:
+        """Rehace la rejilla solo si el nuevo ancho cambia el tamaño de las tarjetas."""
+        if self._detail is None and self._card_width() != getattr(self, "_grid_card_w", None):
+            self._refresh()
+
     _invalidate_local = library_sections._invalidate_local
     _request_local_sections = library_sections._request_local_sections
 
