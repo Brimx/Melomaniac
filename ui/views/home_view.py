@@ -14,6 +14,7 @@ from core.i18n import t, tn
 from core.library_models import PlaylistSummary
 from core.models import Track
 from services import settings_store
+from ui.components.surfaces import reserve_overlay
 from ui.components.song_row import _thumb_content_for
 from ui.components.widgets import (
     _ghost_btn,
@@ -648,6 +649,7 @@ class HomeView(ft.Container):
             padding=ft.Padding.only(bottom=SPACE_5),
             expand=True,
         )
+        reserve_overlay(self._body, self._page_ref)
         self.content = self._body
 
     def _build_hero(self) -> ft.Container:

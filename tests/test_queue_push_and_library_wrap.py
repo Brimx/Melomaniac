@@ -146,8 +146,7 @@ with tempfile.TemporaryDirectory() as tmp:
         view = LibraryView(_DummyPage(), _DummyLibraryState(items), service=None)
         view._platform = "Spotify"
         view._refresh()
-        tc.assertIsInstance(view._grid, ft.Column)
-        tc.assertEqual(view._grid.scroll, ft.ScrollMode.AUTO)
+        tc.assertIsInstance(view._grid, ft.ListView)
         tc.assertTrue(view._grid.expand)
         tc.assertIsInstance(view._grid_row, ft.Row)
         tc.assertTrue(view._grid_row.wrap)

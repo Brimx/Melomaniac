@@ -221,7 +221,7 @@ def app_dialog(
     eff_radius = _tok.RADIUS_SM if radius is None else radius
     eff_bg = bgcolor
     if eff_bg is None:
-        eff_bg = _tok.GLASS_SURFACE if _tok.ACTIVE_GLASS_EFFECT else _tok.BG_PANEL
+        eff_bg = _tok.BG_PANEL
     if isinstance(title, str):
         ic = icon or PIcons.INFO
         is_glyph = bool(ic and len(ic) == 1 and ord(ic) >= 0xE000)
@@ -242,11 +242,6 @@ def app_dialog(
         actions=actions,
         actions_alignment=actions_alignment,
         bgcolor=eff_bg,
-        barrier_color=(
-            ft.Colors.with_opacity(0.32, _tok.BG_DEEP)
-            if _tok.ACTIVE_GLASS_EFFECT
-            else None
-        ),
         shape=ft.RoundedRectangleBorder(radius=eff_radius),
         scrollable=scrollable,
     )

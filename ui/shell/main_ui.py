@@ -932,8 +932,9 @@ class PlaylistManagerUI:
 
     def refresh_surface_chrome(self) -> None:
         """Reaplica el estilo de superficie (acoplado/flotante/cristal) al cromo montado."""
-        from ui.components.surfaces import apply_surface_style
+        from ui.components.surfaces import apply_surface_style, refresh_overlay_clearance
 
+        refresh_overlay_clearance()
         rail = getattr(self, "_nav_rail", None)
         if rail is not None:
             apply_surface_style(rail, kind="rail", is_mobile=False)

@@ -12,6 +12,7 @@ from core.i18n import t, tn
 from core.listening import ExternalListen
 from services import settings_store
 from services.listening_import import personal_export_ref
+from ui.components.surfaces import reserve_overlay
 from ui.components.widgets import (
     _ghost_btn, _primary_btn, app_dialog, app_segmented_control, app_text, apply_paper_relief, close_dialog,
     dialog_action, empty_state, fmt_ms, notify, organize_dropdown, safe_update, show_dialog,
@@ -106,7 +107,8 @@ class InsightsView(ft.Container):
             self._source_control = organize_dropdown([], "local", t("insights.source.label"), visible=False,
                                                      on_select=self._change_source)
             links.append(self._source_control)
-        self._body = ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, spacing=tk.SPACE_4)
+        self._body = ft.ListView(expand=True, spacing=tk.SPACE_4)
+        reserve_overlay(self._body, self._page_ref)
         self.content = ft.Column([
             ft.Row([_text(t(f"insights.title.{mode}"), size=tk.FS_PAGE, bold=True, expand=True),
                     refresh_btn], spacing=tk.SPACE_2),

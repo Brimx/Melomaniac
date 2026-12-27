@@ -228,7 +228,7 @@ class TestSurfaceStyleHelper(unittest.TestCase):
         )
 
     def test_apply_surface_style_four_combinations_and_reduce_motion(self) -> None:
-        for kind in ("player_bar", "rail", "mini_player", "mobile_nav"):
+        for kind in ("player_bar", "mini_player", "mobile_nav"):
             c = ft.Container()
             is_mob = kind in ("mini_player", "mobile_nav")
             expected_sigma = tokens.GLASS_BLUR_SIGMA_MOBILE if is_mob else tokens.GLASS_BLUR_SIGMA
@@ -266,13 +266,18 @@ class TestSurfaceStyleHelper(unittest.TestCase):
         # Rail en modo superpuesto añade padding inferior para no ocultar Perfil y Configuración detrás de PlayerBar
         rail = ft.Container()
         apply_surface_style(rail, kind="rail", surface_style="docked", glass_effect=False, reduce_motion=False)
+        self.assertEqual(rail.margin.bottom, 0)
+        apply_surface_style(rail, kind="rail", surface_style="docked", glass_effect=True, reduce_motion=False)
+        self.assertGreaterEqual(rail.margin.bottom, tokens.PLAYER_BAR_H)
         self.assertEqual(rail.padding.bottom, tokens.RAIL_PAD_V)
-        apply_surface_style(rail, kind="rail", surface_style="docked", glass_effect=True, reduce_motion=False)
-        self.assertGreater(rail.padding.bottom, tokens.PLAYER_BAR_H)
-        self.assertIsNone(rail.image)  # default grain = 'none' (limpio)
+        # El rail no tiene contenido detrás: se queda sólido aunque el cristal esté activo
+        self.assertEqual(rail.bgcolor, tokens.SIDEBAR_BG)
+        self.assertIsNone(rail.blur)
+
+        bar = ft.Container()
         tokens.apply_glass_grain_tokens("subtle")
-        apply_surface_style(rail, kind="rail", surface_style="docked", glass_effect=True, reduce_motion=False)
-        self.assertIsNotNone(rail.image)
+        apply_surface_style(bar, kind="player_bar", surface_style="docked", glass_effect=True, reduce_motion=False)
+        self.assertIsNotNone(bar.image)
         tokens.apply_glass_grain_tokens("none")
 
     def test_apply_surface_style_popover_sheet_and_toast(self) -> None:
@@ -297,21 +302,15 @@ class TestSurfaceStyleHelper(unittest.TestCase):
         self.assertIsInstance(snack.content, ft.Container)
         self.assertEqual(snack.content.bgcolor, tokens.GLASS_SURFACE)
 
-    def test_apply_surface_style_queue_header_chip_and_dialog_barrier(self) -> None:
+    def test_apply_surface_style_queue_chip_and_solid_dialog(self) -> None:
         q = ft.Container()
         apply_surface_style(q, kind="queue_panel", surface_style="docked", glass_effect=True, reduce_motion=False)
         self.assertEqual(q.bgcolor, tokens.GLASS_SIDEBAR)
         self.assertIsInstance(q.blur, ft.Blur)
-        self.assertGreater(q.padding.bottom, tokens.PLAYER_BAR_H)
+        self.assertGreaterEqual(q.margin.bottom, tokens.PLAYER_BAR_H)
         apply_surface_style(q, kind="queue_panel", surface_style="docked", glass_effect=False, reduce_motion=False)
         self.assertEqual(q.bgcolor, tokens.BG_PANEL)
         self.assertIsNone(q.blur)
-
-        hdr = ft.Container()
-        apply_surface_style(hdr, kind="header_bar", surface_style="floating", glass_effect=True, reduce_motion=False)
-        self.assertEqual(hdr.bgcolor, tokens.GLASS_SURFACE)
-        self.assertIsInstance(hdr.blur, ft.Blur)
-        self.assertEqual(hdr.border_radius, tokens.RADIUS_FLOAT)
 
         chip = ft.Container()
         apply_surface_style(chip, kind="glass_chip", surface_style="docked", glass_effect=True, reduce_motion=False)
@@ -320,10 +319,36 @@ class TestSurfaceStyleHelper(unittest.TestCase):
 
         tokens.reload_appearance_live(None, surface_style="docked", glass_effect=True)
         dlg_glass = app_dialog("T", ft.Text("c"), [])
-        self.assertIsNotNone(dlg_glass.barrier_color)
+        self.assertEqual(dlg_glass.bgcolor, tokens.BG_PANEL)
+        self.assertIsNone(dlg_glass.barrier_color)
         tokens.reload_appearance_live(None, surface_style="docked", glass_effect=False)
         dlg_solid = app_dialog("T", ft.Text("c"), [])
         self.assertIsNone(dlg_solid.barrier_color)
+
+
+class TestOverlayClearance(unittest.TestCase):
+    def test_scroll_areas_keep_room_under_overlaid_bars(self) -> None:
+        from ui.components.surfaces import refresh_overlay_clearance, reserve_overlay
+
+        self.addCleanup(
+            tokens.reload_appearance_live,
+            None,
+            surface_style=tokens.ACTIVE_SURFACE_STYLE,
+            glass_effect=tokens.ACTIVE_GLASS_EFFECT,
+        )
+        tokens.reload_appearance_live(None, surface_style="floating", glass_effect=False)
+        page = _FakePage()
+        lv = ft.ListView(padding=ft.Padding.only(bottom=20))
+        col = ft.Column([ft.Text("a")], scroll=ft.ScrollMode.AUTO)
+        reserve_overlay(lv, page)
+        reserve_overlay(col, page)
+        self.assertGreater(lv.padding.bottom, 20 + tokens.MOBILE_NAV_BAR_H)
+        self.assertEqual(len(col.controls), 2)
+
+        tokens.reload_appearance_live(None, surface_style="docked", glass_effect=False)
+        refresh_overlay_clearance()
+        self.assertEqual(lv.padding.bottom, 20)
+        self.assertEqual(len(col.controls), 1)
 
 
 class TestConfigAppearanceControls(unittest.TestCase):

@@ -7,6 +7,7 @@ import flet as ft
 from core.i18n import t, tn
 from core.models import LoadState, Track, TransferState
 from core.state import AppState
+from ui.components.surfaces import reserve_overlay
 from ui.components.song_row import _thumb_content_for
 from ui.components.widgets import (
     _ghost_btn,
@@ -162,6 +163,7 @@ class CatalogController:
             scroll=ft.ScrollMode.ALWAYS,
             padding=ft.Padding.only(bottom=12),
         )
+        reserve_overlay(ui._catalog_results_lv, ui.page)
         return ft.Container(
             visible=False,
             expand=True,

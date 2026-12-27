@@ -10,6 +10,7 @@ from core.config import EXPORT_DEST_LABEL
 from core.i18n import t
 from core.models import LoadState, TransferState
 from core.state import AppState
+from ui.components.surfaces import reserve_overlay
 from ui.components.widgets import (
     _ghost_btn,
     _primary_btn,
@@ -491,3 +492,4 @@ def build_sidebar(ui) -> None:
         border=ft.Border.only(right=ft.BorderSide(1, BORDER_ROW)),
         content=sidebar_col,
     )
+    reserve_overlay(ui._sidebar, ui.page)

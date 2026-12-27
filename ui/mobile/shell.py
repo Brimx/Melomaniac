@@ -459,10 +459,8 @@ class MobileShell(ft.SafeArea):
 
     def _compose_body_layout(self) -> ft.Control:
         """Con ``floating`` o cristal activo superpone mini reproductor y nav sobre el scroll."""
-        from ui.components.surfaces import apply_surface_style
         from ui.theme import tokens as _tok
 
-        apply_surface_style(self.header, kind="mobile_header", is_mobile=True)
         if _tok.ACTIVE_SURFACE_STYLE == "floating" or _tok.ACTIVE_GLASS_EFFECT:
             bottom_overlay = ft.Container(
                 left=0,

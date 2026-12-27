@@ -12,6 +12,7 @@ import flet as ft
 from core.models import Track
 from core.platform import is_android
 from services import cover_cache, settings_store
+from ui.components.surfaces import reserve_overlay
 from ui.components.context_menu import show_context_menu
 from ui.components.song_row import ITEM_H
 from ui.components.surfaces import EXPLICIT_GLYPH, EXPLICIT_LETTER
@@ -202,7 +203,7 @@ def create_native_track_list(view) -> ft.Control | None:
             y=data.get("y"),
         )
 
-    return NativeTrackList(
+    native = NativeTrackList(
         header=None,
         sub_header=None,
         items=[],
@@ -216,6 +217,8 @@ def create_native_track_list(view) -> ft.Control | None:
         on_row_action=_on_action,
         on_row_menu=_on_menu,
     )
+    reserve_overlay(native, view._page_ref)
+    return native
 
 
 def sync_native_state(view, *, update_ui: bool = True) -> bool:

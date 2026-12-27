@@ -69,6 +69,7 @@ from ui.views.config_sections import (
     build_reproduccion_section,
 )
 from ui.views import config_connections, config_preferences, config_storage, config_system
+from ui.components.surfaces import reserve_overlay
 
 _COMPACT_PAGE_BP = 1100.0
 _COMPACT_VIEW_BP = 1010.0
@@ -540,6 +541,7 @@ class ConfigView(ft.Container):
             horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
         )
         self._layout_host = ft.Container(expand=True)
+        reserve_overlay(self._body_scroll, self._page_ref)
         self._rebuild_shell_layout()
 
         body_controls: list[ft.Control] = []

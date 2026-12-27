@@ -12,6 +12,7 @@ from core.music_identity import recording_ref
 from engine.flow import artist_key
 from services import settings_store
 from ui.mobile import is_compact
+from ui.components.surfaces import reserve_overlay
 from ui.components.context_menu import ContextMenuAction, build_context_menu_button
 from ui.components.skeletons import (
     FlowSkeletonCard,
@@ -186,6 +187,7 @@ class FlowView(ft.Container):
             scroll=ft.ScrollMode.AUTO,
             horizontal_alignment=ft.CrossAxisAlignment.STRETCH if compact_shell else ft.CrossAxisAlignment.CENTER,
         )
+        reserve_overlay(self.content, page)
         self.padding = T.SPACE_4
         self.on_size_change = self._on_flow_resize
 

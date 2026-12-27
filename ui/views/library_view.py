@@ -22,6 +22,7 @@ from ui.theme.tokens import (
     SPACE_2, SPACE_3, SPACE_5, TEXT_MUTED, TEXT_PRIMARY,
 )
 from ui.theme.icons import PIcons, app_icon_button
+from ui.components.surfaces import reserve_overlay
 from ui.components.widgets import (
     _ghost_btn,
     app_text,
@@ -313,14 +314,13 @@ class LibraryView(ft.Container):
 
         self._playlists_row = ft.Row(wrap=True, spacing=SPACE_3, run_spacing=SPACE_3)
         self._grid_row = ft.Row(wrap=True, spacing=SPACE_3, run_spacing=SPACE_3)
-        self._grid = ft.Column(
+        self._grid = ft.ListView(
             controls=[self._grid_row],
-            scroll=ft.ScrollMode.AUTO,
             expand=True,
             spacing=SPACE_3,
-            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
             visible=True,
         )
+        reserve_overlay(self._grid, self._page_ref)
         # Lista virtualizada por filas para Artistas, Álbumes, Géneros y Años:
         # soporta separadores por letra (A-Z #) y salto rápido con barra lateral.
         self._catalog_list = ft.ListView(
@@ -329,6 +329,7 @@ class LibraryView(ft.Container):
             cache_extent=360,
             scroll=ft.ScrollMode.ALWAYS,
         )
+        reserve_overlay(self._catalog_list, self._page_ref)
         self._catalog_stack = ft.Stack(
             controls=[self._catalog_list],
             expand=True,
@@ -380,18 +381,10 @@ class LibraryView(ft.Container):
         self._reset_compact_header = lambda: None
         self._grid_row.spacing = SPACE_3
         self._grid_row.run_spacing = SPACE_3
-        self._lib_header_panel = ft.Container(
-            padding=ft.Padding.symmetric(horizontal=SPACE_2, vertical=SPACE_2),
-            content=ft.Column(
-                controls=[self._top_tabs_bar, self._lib_bar],
-                spacing=SPACE_2,
-                tight=True,
-            ),
-        )
-        self.refresh_surface_style(update=False)
         body = ft.Column(
             controls=[
-                self._lib_header_panel,
+                self._top_tabs_bar,
+                self._lib_bar,
                 self._local_legend,
                 self._loading_bar,
                 ft.Container(expand=True, content=self._list_stack),
@@ -402,26 +395,6 @@ class LibraryView(ft.Container):
 
         self._root_body = ft.Container(content=body, padding=ft.Padding.all(14 if compact else 16), expand=True)
         self.content = self._root_body
-
-    def refresh_surface_style(self, *, update: bool = True) -> None:
-        from ui.components.surfaces import apply_surface_style
-        from ui.mobile import is_compact
-        from ui.theme import tokens as _tok
-
-        panel = getattr(self, "_lib_header_panel", None)
-        if panel is None:
-            return
-        if _tok.ACTIVE_GLASS_EFFECT:
-            apply_surface_style(panel, kind="header_bar", is_mobile=is_compact(self._page_ref))
-        else:
-            panel.bgcolor = None
-            panel.image = None
-            panel.border = None
-            panel.shadow = None
-            panel.blur = None
-            panel.padding = ft.Padding.all(0)
-        if update:
-            safe_update(panel)
 
     _platform_count = library_filters._platform_count
 

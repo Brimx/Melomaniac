@@ -28,6 +28,7 @@ from ui.views.playlist_detail_rows import (
 )
 from ui.theme.fonts import FONT_HEADLINE, FONT_HEADLINE_BOLD, FONT_TEXT, mono_family
 from ui.theme.icons import PIcons, app_icon, app_icon_button
+from ui.components.surfaces import reserve_overlay
 from ui.components.song_row import (
     ITEM_H,
     _thumb_content_for,
@@ -570,6 +571,7 @@ class PlaylistDetailView(ft.Container):
             scroll_interval=120,
             visible=True,
         )
+        reserve_overlay(self._list_view, self._page_ref)
         self._error_box = ft.Container(visible=False, bgcolor=BG_SURFACE, border=ft.Border.all(0.8, BORDER_MUTED), border_radius=RADIUS_SM, padding=ft.Padding.all(12), content=ft.Column(controls=[
             app_text(t("playlist_detail.error.load_failed"), size=13, color=TEXT_PRIMARY, font_family=FONT_HEADLINE_BOLD),
             app_text("", size=11, color=TEXT_MUTED, font_family=FONT_TEXT),
@@ -673,7 +675,6 @@ class PlaylistDetailView(ft.Container):
         self._detail_header = header
         self._tracks_header = tracks_header
         self._reset_compact_header = lambda: None
-        self.refresh_surface_style(update=False)
         if self._native_list is not None:
             self._native_list.header = self._detail_header
             self._native_list.sub_header = ft.Column(
@@ -1241,24 +1242,6 @@ class PlaylistDetailView(ft.Container):
             pass
         if self.player_bar is not None:
             self.player_bar._source_playlist = self.summary
-
-    def refresh_surface_style(self, *, update: bool = True) -> None:
-        from ui.components.surfaces import apply_surface_style
-        from ui.mobile import is_compact
-        from ui.theme import tokens as _tok
-
-        header = getattr(self, "_detail_header", None)
-        if header is None:
-            return
-        if _tok.ACTIVE_GLASS_EFFECT:
-            apply_surface_style(header, kind="header_bar", is_mobile=is_compact(self._page_ref))
-        else:
-            header.bgcolor = _tok.BG_SURFACE
-            header.image = None
-            header.blur = None
-            apply_paper_relief(header, border_color=_tok.BORDER_MUTED)
-        if update:
-            safe_update(header)
 
     def _on_play_all(self, _e=None) -> None:
         """Reproduce la playlist: locales en disco y, con streaming activo, también las remotas."""

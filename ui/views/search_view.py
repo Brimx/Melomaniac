@@ -18,6 +18,7 @@ from core.config import LOCAL_LIBRARY_LABEL, PLATFORM_ORDER
 from core.i18n import t, tn
 from core.models import Track, TransferState
 from engine.local_manifests import save_local_manifest
+from ui.components.surfaces import reserve_overlay
 from ui.components.context_menu import (
     ContextMenuAction,
     build_context_menu_button,
@@ -146,6 +147,7 @@ class SearchView(ft.Container):
         )
 
         self._results_lv = ft.ListView(expand=True, spacing=0, cache_extent=384, scroll=ft.ScrollMode.ALWAYS)
+        reserve_overlay(self._results_lv, page)
         self._empty_box = ft.Container(
             expand=True,
             alignment=ft.Alignment.CENTER_LEFT,
@@ -209,6 +211,7 @@ class SearchView(ft.Container):
             font_family=mono_family("light"),
         )
         self._detail_lv = ft.ListView(cache_extent=ITEM_H * 8, expand=True, spacing=0, scroll=ft.ScrollMode.ALWAYS)
+        reserve_overlay(self._detail_lv, page)
 
         detail_btn_h = int(scaled_height(40) or 40)
 
@@ -525,7 +528,6 @@ class SearchView(ft.Container):
         apply_paper_relief(header_panel, border_color=BORDER_MUTED)
         self._search_header_panel = header_panel
         self._search_header_div = fade_hairline(center_color=BORDER_CONTROL, halo_color=ACCENT_HALO)
-        self.refresh_surface_style(update=False)
         if self._on_close_overlay is not None:
             self._search_header_panel.visible = False
             self._search_header_div.visible = False
@@ -552,21 +554,6 @@ class SearchView(ft.Container):
                 expand=True,
             ),
         )
-
-    def refresh_surface_style(self, *, update: bool = True) -> None:
-        from ui.components.surfaces import apply_surface_style
-        from ui.mobile import is_compact
-        from ui.theme import tokens as _tok
-
-        panel = getattr(self, "_search_header_panel", None)
-        if panel is None:
-            return
-        if _tok.ACTIVE_GLASS_EFFECT:
-            apply_surface_style(panel, kind="header_bar", is_mobile=is_compact(self._page_ref))
-        else:
-            apply_surface_style(panel, kind="header_bar", is_mobile=is_compact(self._page_ref))
-        if update:
-            safe_update(panel)
 
     def focus_query(self) -> None:
         if hasattr(self._search_field, "focus"):

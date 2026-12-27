@@ -53,6 +53,7 @@ from ui.views.download_recovery import (
     results_signature as _results_signature,
     search_youtube_alternatives,
 )
+from ui.components.surfaces import reserve_overlay
 from ui.components.widgets import (
     _ghost_btn,
     app_text,
@@ -399,6 +400,7 @@ class DownloadsView(ft.Container):
             ],
             spacing=SPACE_2, expand=True, visible=False,
         )
+        reserve_overlay(self._queue_section, self._page_ref)
 
         # estado B: historial de la carpeta
         self._play_all_btn = _ghost_btn(
@@ -413,6 +415,7 @@ class DownloadsView(ft.Container):
         )
         self._index_btn.visible = self.library_state is not None
         self._history_list = ft.ListView(expand=True, spacing=SPACE_0, padding=SPACE_0, cache_extent=384, scroll=ft.ScrollMode.ALWAYS)
+        reserve_overlay(self._history_list, self._page_ref)
         self._history_empty = ft.Container(
             expand=True,
             alignment=ft.Alignment.TOP_LEFT,
@@ -431,6 +434,7 @@ class DownloadsView(ft.Container):
             self._failed_col,
             self._missing_col,
         ], spacing=SPACE_3, expand=True, scroll=ft.ScrollMode.AUTO, visible=False)
+        reserve_overlay(self._results_panel, self._page_ref)
         self._history_stack = ft.Column(
             controls=[self._history_list, self._history_empty],
             expand=True,

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import weakref
+
 from typing import Sequence
 
 import flet as ft
@@ -633,6 +635,16 @@ def fade_hairline(
     )
 
 
+def _player_bar_zone(floating: bool, glass: bool) -> float:
+    """Alto que ocupa abajo la barra del reproductor cuando va superpuesta."""
+    from ui.theme import tokens as _tok
+
+    if floating:
+        # Barra, su margen inferior y el aire que separa las dos cápsulas.
+        return _tok.PLAYER_BAR_H + _tok.SPACE_3 + _tok.SPACE_2
+    return _tok.PLAYER_BAR_H if glass else 0
+
+
 def apply_surface_style(
     container: ft.Container,
     *,
@@ -720,47 +732,33 @@ def apply_surface_style(
             container.blur = None
             container.clip_behavior = ft.ClipBehavior.ANTI_ALIAS if floating else None
     elif kind == "rail":
-        # En modos con barra del reproductor superpuesta (floating o glass), reservar espacio
-        # inferior dentro del rail para que Perfil y Configuración no queden detrás de PlayerBar.
-        overlay_bar = floating or glass
-        bottom_clearance = (_tok.PLAYER_BAR_H + (_tok.SPACE_3 if floating else _tok.SPACE_1)) if overlay_bar else 0
+        # La barra del reproductor va superpuesta: el rail termina encima de ella.
+        bar_zone = _player_bar_zone(floating, glass)
         container.margin = (
-            ft.Margin.only(left=_tok.SPACE_2, top=_tok.SPACE_2, bottom=_tok.SPACE_2)
+            ft.Margin.only(left=_tok.SPACE_2, top=_tok.SPACE_2, bottom=bar_zone or _tok.SPACE_2)
             if floating
-            else ft.Margin.all(_tok.SPACE_0)
+            else ft.Margin.only(bottom=bar_zone)
         )
         container.padding = ft.Padding.only(
             left=_tok.RAIL_PAD_H,
             right=_tok.RAIL_PAD_H,
             top=_tok.RAIL_PAD_V,
-            bottom=_tok.RAIL_PAD_V + bottom_clearance,
+            bottom=_tok.RAIL_PAD_V,
         )
         container.border_radius = _tok.RADIUS_FLOAT if floating else _tok.RADIUS_NONE
         container.gradient = None
-        if glass:
-            container.bgcolor = _tok.GLASS_SIDEBAR
-            container.image = glass_grain
-            container.border = (
-                ft.Border.all(1, _tok.GLASS_BORDER)
-                if floating
-                else ft.Border.only(right=ft.BorderSide(1, _tok.GLASS_BORDER))
-            )
-            container.shadow = glass_shadow if floating else None
-            container.blur = glass_blur
-            container.clip_behavior = ft.ClipBehavior.ANTI_ALIAS
-        else:
-            container.bgcolor = _tok.SIDEBAR_BG
-            container.image = None
-            container.border = (
-                ft.Border.all(1, _tok.BORDER_CONTROL)
-                if floating
-                else ft.Border.only(right=ft.BorderSide(1, _tok.BORDER_MUTED))
-            )
-            container.shadow = [popover_shadow()] if floating else None
-            container.blur = None
-            container.clip_behavior = (
-                ft.ClipBehavior.ANTI_ALIAS if floating else ft.ClipBehavior.HARD_EDGE
-            )
+        container.bgcolor = _tok.SIDEBAR_BG
+        container.image = None
+        container.border = (
+            ft.Border.all(1, _tok.BORDER_CONTROL)
+            if floating
+            else ft.Border.only(right=ft.BorderSide(1, _tok.BORDER_MUTED))
+        )
+        container.shadow = [popover_shadow()] if floating else None
+        container.blur = None
+        container.clip_behavior = (
+            ft.ClipBehavior.ANTI_ALIAS if floating else ft.ClipBehavior.HARD_EDGE
+        )
     elif kind == "mini_player":
         container.margin = (
             ft.Margin.only(left=_tok.SPACE_3, right=_tok.SPACE_3, bottom=_tok.SPACE_2)
@@ -818,20 +816,6 @@ def apply_surface_style(
             container.shadow = [popover_shadow()] if floating else None
             container.blur = None
             container.clip_behavior = ft.ClipBehavior.ANTI_ALIAS if floating else None
-    elif kind == "mobile_header":
-        container.gradient = None
-        if glass:
-            container.bgcolor = _tok.GLASS_BG
-            container.image = glass_grain
-            container.border = ft.Border.only(bottom=ft.BorderSide(1, _tok.GLASS_BORDER))
-            container.blur = glass_blur
-            container.clip_behavior = ft.ClipBehavior.ANTI_ALIAS
-        else:
-            container.bgcolor = _tok.BG_PANEL
-            container.image = None
-            container.border = None
-            container.blur = None
-            container.clip_behavior = None
     elif kind == "sheet":
         container.gradient = None
         if floating:
@@ -903,14 +887,13 @@ def apply_surface_style(
             container.blur = None
             container.clip_behavior = ft.ClipBehavior.ANTI_ALIAS
     elif kind == "queue_panel":
-        overlay_bar = floating or glass
-        bottom_clearance = (_tok.PLAYER_BAR_H + (_tok.SPACE_3 if floating else _tok.SPACE_1)) if overlay_bar else 0
+        bar_zone = _player_bar_zone(floating, glass)
         container.margin = (
-            ft.Margin.only(right=_tok.SPACE_2, top=_tok.SPACE_2, bottom=_tok.SPACE_2)
+            ft.Margin.only(right=_tok.SPACE_2, top=_tok.SPACE_2, bottom=bar_zone or _tok.SPACE_2)
             if floating
-            else ft.Margin.all(_tok.SPACE_0)
+            else ft.Margin.only(bottom=bar_zone)
         )
-        container.padding = ft.Padding.only(bottom=bottom_clearance)
+        container.padding = ft.Padding.all(0)
         container.border_radius = _tok.RADIUS_FLOAT if floating else _tok.RADIUS_NONE
         container.gradient = None
         if glass:
@@ -937,22 +920,6 @@ def apply_surface_style(
             container.clip_behavior = (
                 ft.ClipBehavior.ANTI_ALIAS if floating else ft.ClipBehavior.HARD_EDGE
             )
-    elif kind == "header_bar":
-        container.gradient = None
-        if glass:
-            container.bgcolor = _tok.GLASS_SURFACE
-            container.image = glass_grain
-            container.border_radius = _tok.RADIUS_FLOAT if floating else _tok.RADIUS_SHARP
-            container.border = ft.Border.all(1, _tok.GLASS_BORDER)
-            container.shadow = glass_shadow
-            container.blur = glass_blur
-            container.clip_behavior = ft.ClipBehavior.ANTI_ALIAS
-        else:
-            container.bgcolor = _tok.BG_PANEL
-            container.image = None
-            container.border_radius = _tok.RADIUS_SHARP
-            container.blur = None
-            apply_paper_relief(container, border_color=_tok.BORDER_MUTED)
     elif kind == "glass_chip":
         container.gradient = None
         if glass:
@@ -968,3 +935,56 @@ def apply_surface_style(
             container.blur = None
             container.clip_behavior = None
     return container
+
+
+# ── Margen bajo las barras superpuestas ─────────────────────────────────
+# En flotante o cristal el reproductor y la navegación van encima del
+# contenido: cada zona con scroll (o pie fijo) reserva su alto al final.
+_OVERLAY_TARGETS: list[tuple] = []
+
+
+def overlay_clearance(page) -> float:
+    from ui.mobile import is_compact
+    from ui.theme import tokens as _tok
+
+    if _tok.ACTIVE_SURFACE_STYLE != "floating" and not _tok.ACTIVE_GLASS_EFFECT:
+        return 0
+    if is_compact(page):
+        return _tok.MOBILE_MINI_PLAYER_H + _tok.MOBILE_NAV_BAR_H + 2 * _tok.SPACE_2
+    return _tok.PLAYER_BAR_H + _tok.SPACE_3
+
+
+def _apply_clearance(control, base, page) -> None:
+    extra = overlay_clearance(page)
+    if isinstance(control, ft.Column):
+        control.controls = [c for c in control.controls if c.data != "overlay_spacer"]
+        if extra:
+            control.controls.append(ft.Container(height=extra, data="overlay_spacer"))
+    elif hasattr(control, "bottom_padding"):
+        control.bottom_padding = base + extra
+    else:
+        pad = base or ft.Padding.all(0)
+        control.padding = (
+            ft.Padding(pad.left, pad.top, pad.right, pad.bottom + extra) if extra else base
+        )
+
+
+def reserve_overlay(control, page) -> None:
+    """Deja al final de ``control`` el hueco que tapan las barras superpuestas."""
+    attr = "bottom_padding" if hasattr(control, "bottom_padding") else "padding"
+    base = None if isinstance(control, ft.Column) else getattr(control, attr, None)
+    _OVERLAY_TARGETS.append((weakref.ref(control), base, page))
+    _apply_clearance(control, base, page)
+
+
+def refresh_overlay_clearance() -> None:
+    """Reaplica los márgenes tras cambiar la disposición."""
+    alive = []
+    for ref, base, page in _OVERLAY_TARGETS:
+        control = ref()
+        if control is None:
+            continue
+        alive.append((ref, base, page))
+        _apply_clearance(control, base, page)
+        safe_update(control)
+    _OVERLAY_TARGETS[:] = alive

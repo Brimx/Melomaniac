@@ -9,6 +9,7 @@ import flet as ft
 from core.config import EXPORT_DEST_LABEL
 from core.i18n import t
 from core.models import LoadState, TransferState
+from ui.components.surfaces import reserve_overlay
 from ui.components.skeletons import PreviewSkeletonRow, SkeletonRow
 from ui.components.song_row import ITEM_H
 from ui.components.widgets import (
@@ -676,6 +677,7 @@ class LayoutController:
             on_scroll=getattr(ui, "_on_gestion_list_scroll", None),
             scroll_interval=120,
         )
+        reserve_overlay(ui._list_view, ui.page)
         _sf = dict(left=0, top=0, right=0, bottom=0)
         ui._list_view_wrap = ft.Container(
             content=ui._list_view, bgcolor=ft.Colors.TRANSPARENT, visible=False, **_sf
@@ -762,6 +764,7 @@ class LayoutController:
             scroll=ft.ScrollMode.ALWAYS,
             padding=ft.Padding.only(bottom=20),
         )
+        reserve_overlay(ui._preview_list_view, ui.page)
         ui._preview_count = ft.Text(
             "", size=FS_META, color=TEXT_MUTED, font_family=mono_family("light"), opacity=1.0
         )
