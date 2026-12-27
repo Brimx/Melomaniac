@@ -513,6 +513,18 @@ class NowPlayingScene(ft.Container):
             spacing=SPACE_3,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         )
+        transport_row = ft.Row(
+            controls=[
+                self._shuffle_btn,
+                self._prev_btn,
+                self._play_btn,
+                self._next_btn,
+                repeat_slot,
+            ],
+            spacing=SPACE_4 if _scene_compact else SPACE_5,
+            alignment=ft.MainAxisAlignment.CENTER,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        )
         left_controls: list[ft.Control] = [
             cover_slot,
             ft.Container(height=SPACE_3 if _scene_compact else SPACE_4),
@@ -520,18 +532,7 @@ class NowPlayingScene(ft.Container):
             ft.Container(height=SPACE_3),
             self._progress_row,
             ft.Container(height=SPACE_3),
-            ft.Row(
-                controls=[
-                    self._shuffle_btn,
-                    self._prev_btn,
-                    self._play_btn,
-                    self._next_btn,
-                    repeat_slot,
-                ],
-                spacing=SPACE_4 if _scene_compact else SPACE_5,
-                alignment=ft.MainAxisAlignment.CENTER,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            ),
+            transport_row,
             ft.Container(height=SPACE_3),
             volume_row,
         ]
@@ -549,6 +550,13 @@ class NowPlayingScene(ft.Container):
             ),
         )
         self._left_col = left_col
+        # Piezas que ``scene_panel`` recoloca al girar el móvil.
+        self._landscape = False
+        self._scene_h: float = 0.0
+        self._cover_slot = cover_slot
+        self._portrait_controls = left_controls
+        self._info_controls: list[ft.Control] = [meta_and_actions, self._progress_row, transport_row]
+        self._volume_row = volume_row
 
         from ui.theme import tokens as _tok
 
@@ -819,17 +827,18 @@ class NowPlayingScene(ft.Container):
             ),
         )
         if _scene_compact:
+            self._dock_center = ft.Container(
+                expand=True,
+                alignment=ft.Alignment.CENTER,
+                content=self._output_device_btn,
+            )
             self._mode_dock = ft.Container(
                 alignment=ft.Alignment.CENTER,
                 padding=ft.Padding.only(top=SPACE_3, left=SPACE_1, right=SPACE_1, bottom=SPACE_2),
                 content=ft.Row(
                     controls=[
                         self._lyrics_mode_btn,
-                        ft.Container(
-                            expand=True,
-                            alignment=ft.Alignment.CENTER,
-                            content=self._output_device_btn,
-                        ),
+                        self._dock_center,
                         self._queue_mode_btn,
                     ],
                     spacing=SPACE_2,

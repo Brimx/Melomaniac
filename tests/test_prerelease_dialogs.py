@@ -141,6 +141,39 @@ class TestSkeletonWaveM3(unittest.IsolatedAsyncioTestCase):
 
 
 class TestNowPlayingSceneM3(unittest.IsolatedAsyncioTestCase):
+    def test_mobile_scene_rotates_without_stacking_cover_and_controls(self) -> None:
+        from core.platform import is_mobile_preview, set_mobile_preview
+        from ui.player.now_playing_scene import NowPlayingScene
+        from ui.player.player_bar import PlayerBar
+
+        def contains(root, target) -> bool:
+            if root is target:
+                return True
+            children = [getattr(root, "content", None), *(getattr(root, "controls", None) or [])]
+            return any(contains(c, target) for c in children if c is not None)
+
+        previous = is_mobile_preview()
+        set_mobile_preview(True)
+        try:
+            page = SimpleNamespace(services=[], overlay=[], width=384, height=800, update=lambda *_a, **_k: None)
+            scene = NowPlayingScene(page, PlayerBar(page))
+            scene._show_right_setting = False
+            size = lambda w, h: scene._on_scene_resize(SimpleNamespace(width=w, height=h))
+            for w, h, landscape in ((384, 760, False), (752, 336, True), (752, 300, True), (384, 760, False)):
+                size(w, h)
+                layout = scene._scene_swipe_detector.content
+                self.assertIsInstance(layout, ft.Row if landscape else ft.Column)
+                # Cada pieza está una sola vez: volumen en la columna o en el dock.
+                self.assertTrue(contains(layout, scene._play_btn))
+                self.assertTrue(contains(layout, scene._cover_box))
+                self.assertEqual(contains(layout, scene._vol_slider), not landscape)
+                self.assertEqual(contains(scene._mode_dock, scene._vol_slider), landscape)
+                self.assertTrue(contains(scene._mode_dock, scene._output_device_btn))
+                if landscape:
+                    self.assertLess(scene._sleeve_stack.height, h - 60)
+        finally:
+            set_mobile_preview(previous)
+
     def test_focus_not_forced_on_refresh_and_ambient_stops(self) -> None:
         from ui.player.player_bar import PlayerBar
 

@@ -167,7 +167,11 @@ async def _open_playback_review(bar, track: Track, reason: str = "") -> Track | 
     else:
         bar._spawn_ui_task(panel.run_search())
     try:
-        return await fut
+        selected = await fut
+        if selected is not None and track.img_url:
+            # Es la misma canción de la cola: conserva su carátula de álbum.
+            selected = replace(selected, img_url=track.img_url, album=selected.album or track.album)
+        return selected
     finally:
         panel.close()
         close_dialog(bar._page_ref, dlg)

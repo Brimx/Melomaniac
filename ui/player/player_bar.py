@@ -693,7 +693,7 @@ class PlayerBar(ft.Container):
             artist=str(entry.get("channel") or ""),
             album="",
             duration=f"{duration_s // 60}:{duration_s % 60:02d}" if duration_s else "",
-            img_url="",
+            img_url=str(entry.get("img_url") or ""),
             platform="YouTube",
             duration_ms=duration_s * 1000,
             source_url=str(entry.get("url") or ""),

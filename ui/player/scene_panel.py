@@ -26,6 +26,9 @@ from ui.player.scene_metrics import (
     _COVER_SIZE,
     _DISC_PEEK,
     _DISC_SIZE,
+    _LANDSCAPE_CHROME_H,
+    _LANDSCAPE_MAX_H,
+    _LANDSCAPE_TOP,
     _LEFT_COL_W,
     _RIGHT_COL_W,
 )
@@ -37,6 +40,9 @@ from ui.theme.tokens import (
     MOTION_EXIT_MS,
     MOTION_PANEL_MS,
     SCENE_COMPACT_MAX_W,
+    SPACE_1,
+    SPACE_2,
+    SPACE_3,
     SPACE_4,
     SPACE_5,
     SPACE_7,
@@ -101,11 +107,80 @@ def _toggle_right_panel(scene) -> None:
 def _on_scene_resize(scene, e: ft.LayoutSizeChangeEvent) -> None:
     """Reacomoda las columnas cuando cambia el ancho de la escena."""
     width = float(getattr(e, "width", 0) or 0)
-    scene._layout_ambient(width, float(getattr(e, "height", 0) or 0))
-    if width <= 0 or abs(width - scene._scene_w) < 4:
+    height = float(getattr(e, "height", 0) or 0)
+    scene._layout_ambient(width, height)
+    if width <= 0:
+        return
+    same_width = abs(width - scene._scene_w) < 4
+    same_height = abs(height - scene._scene_h) < 4
+    scene._scene_h = height
+    # En horizontal la portada depende del alto; en vertical basta el ancho.
+    if same_width and (same_height or not (scene._landscape or _wants_landscape(scene))):
         return
     scene._scene_w = width
     scene._apply_right_panel()
+
+
+def _wants_landscape(scene) -> bool:
+    """Móvil girado: no cabe la portada encima de los controles."""
+    return (
+        hasattr(scene, "_dock_center")
+        and 0 < scene._scene_h < _LANDSCAPE_MAX_H
+        and scene._scene_w > scene._scene_h
+    )
+
+
+def _sync_orientation(scene) -> bool:
+    """Portada a la izquierda y controles a la derecha al girar; devuelve si cambió."""
+    landscape = _wants_landscape(scene)
+    if landscape == scene._landscape:
+        return False
+    scene._landscape = landscape
+    slot = scene._cover_slot
+    if landscape:
+        slot.expand = None
+        slot.padding = None
+        slot.alignment = ft.Alignment.CENTER
+        # El volumen baja al dock: apilado con el resto no cabe en el alto del móvil.
+        scene._dock_center.content = ft.Row(
+            controls=[ft.Container(content=scene._volume_row, expand=True), scene._output_device_btn],
+            spacing=SPACE_2,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        )
+        content: ft.Control = ft.Row(
+            controls=[
+                slot,
+                ft.Column(
+                    controls=scene._info_controls,
+                    expand=True,
+                    spacing=SPACE_3,
+                    alignment=ft.MainAxisAlignment.CENTER,
+                    horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+                ),
+            ],
+            spacing=SPACE_5,
+            expand=True,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        )
+    else:
+        slot.expand = True
+        slot.padding = ft.Padding.only(top=14)
+        slot.alignment = ft.Alignment.TOP_CENTER
+        scene._dock_center.content = scene._output_device_btn
+        content = ft.Column(
+            controls=scene._portrait_controls,
+            spacing=SPACE_1,
+            expand=True,
+            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+        )
+    scene._mode_dock.padding = ft.Padding.only(
+        top=SPACE_1 if landscape else SPACE_3, left=SPACE_1, right=SPACE_1,
+        bottom=0 if landscape else SPACE_2,
+    )
+    scene._left_col.max_width = None if landscape else _LEFT_COL_W
+    scene._left_col.alignment = ft.Alignment.CENTER if landscape else ft.Alignment.BOTTOM_CENTER
+    scene._scene_swipe_detector.content = content
+    return True
 
 
 def _apply_right_panel(scene, *, animate: bool = True, publish: bool = True) -> None:
@@ -125,15 +200,21 @@ def _apply_right_panel(scene, *, animate: bool = True, publish: bool = True) -> 
     scene._right_gen += 1
     gen = scene._right_gen
 
-    scene._sync_mode_dock_styles(update=publish)
+    rotated = _sync_orientation(scene)
+    scene._sync_mode_dock_styles(update=publish and not rotated)
 
     # En pantallas estrechas escalamos funda + vinilo en eje vertical (disco asomando abajo)
     # para aprovechar el ancho y mantener simetría horizontal perfecta.
     if mobile_compact or (0 < scene._scene_w < 520):
         avail_w = scene._scene_w if scene._scene_w > 0 else float(getattr(scene._page_ref, "width", 390) or 390)
         show_disc = bool(scene._show_disc_setting)
-        cov_sz = max(196, min(300, int(avail_w - 72)))
-        art_sz = max(156, cov_sz - 2 * _COVER_FRAME_PAD)
+        if scene._landscape:
+            # Alto libre entre el tirador y el dock; el disco asoma por debajo.
+            free_h = scene._scene_h - _LANDSCAPE_CHROME_H
+            cov_sz = int(max(120, min(300, free_h / (1.24 if show_disc else 1.0))))
+        else:
+            cov_sz = max(196, min(300, int(avail_w - 72)))
+        art_sz = cov_sz - 2 * _COVER_FRAME_PAD
         peek = int(round(cov_sz * 0.24)) if show_disc else 0
         disc_sz = int(round(cov_sz * 0.90))
         disc_scale = disc_sz / float(_DISC_SIZE)
@@ -179,6 +260,13 @@ def _apply_right_panel(scene, *, animate: bool = True, publish: bool = True) -> 
         if compact
         else ft.Padding.symmetric(horizontal=_BODY_PAD_X, vertical=SPACE_5)
     )
+    if scene._landscape:
+        scene._body.padding = ft.Padding.only(
+            left=SPACE_4, right=SPACE_4, top=_LANDSCAPE_TOP, bottom=SPACE_2,
+        )
+    if rotated and publish:
+        # Un solo parche: las piezas cambian de contenedor entre columna y dock.
+        safe_update(scene._body)
     was_left_visible = bool(scene._left_col.visible)
     new_left_visible = not (compact and show)
     scene._columns_row.spacing = 0 if compact else SPACE_7
