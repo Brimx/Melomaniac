@@ -9,6 +9,7 @@ from typing import Any
 
 import flet as ft
 
+from core.i18n import t
 from core.models import Track
 from core.platform import is_android
 from services import cover_cache, settings_store
@@ -16,10 +17,12 @@ from ui.components.surfaces import reserve_overlay
 from ui.components.context_menu import show_context_menu
 from ui.components.song_row import ITEM_H
 from ui.components.surfaces import EXPLICIT_GLYPH, EXPLICIT_LETTER
-from ui.components.widgets import safe_update
+from ui.components.widgets import notify, safe_update
 from ui.theme import tokens
 from ui.theme.fonts import FONT_CJK, FONT_IBM, FONT_TEXT, FONT_TEXT_SEMI, mono_family
 from ui.theme.icons import FONT_PHOSPHOR, FONT_PHOSPHOR_FILL, PIcons
+from ui.views.playlist_detail_rows import _can_stream_track, activate_track
+from ui.views.playlist_sticky_bar import STICKY_THRESHOLD
 
 log = logging.getLogger(__name__)
 
@@ -52,6 +55,7 @@ def build_native_theme_tokens() -> dict[str, Any]:
         "overlay_14": tokens.OVERLAY_14,
         "seal_color": tokens.SEAL_COLOR,
         "paper_bg": tokens.PAPER_BG,
+        "on_accent": tokens.ON_ACCENT,
         "radius_sm": float(tokens.RADIUS_SM),
         "radius_sharp": float(tokens.RADIUS_SHARP),
         "font_title": FONT_TEXT_SEMI,
@@ -66,6 +70,8 @@ def build_native_theme_tokens() -> dict[str, Any]:
         "icon_check": PIcons.CHECK_CIRCLE,
         "icon_dots": PIcons.DOTS_THREE_VERTICAL,
         "icon_note": PIcons.MUSIC_NOTES,
+        "icon_queue": PIcons.QUEUE,
+        "icon_heart": PIcons.HEART,
         "explicit_style": settings_store.get_explicit_badge_style(),
         "explicit_glyph": EXPLICIT_GLYPH,
         "explicit_letter": EXPLICIT_LETTER,
@@ -153,6 +159,26 @@ def _resolve_event_track(view, e: Any) -> tuple[Track | None, int, dict[str, Any
     return None, 0, data
 
 
+def _track_by_id(view, data: dict[str, Any]) -> Track | None:
+    """Resuelve solo por ``id``: el índice puede quedar obsoleto si la lista se refiltra."""
+    target = str(data.get("id", "") or "")
+    for tr in getattr(view, "_native_tracks", None) or []:
+        if str(id(tr)) == target:
+            return tr
+    return None
+
+
+def _swipe_enqueue(view, track: Track) -> None:
+    """Mismo criterio que el menú contextual para ofrecer «Añadir a la cola»."""
+    has_disk = view._has_file_by_id.get(id(track))
+    if has_disk is None:
+        has_disk = bool(track.source_path and os.path.isfile(track.source_path))
+    if has_disk or _can_stream_track(view, track):
+        view._enqueue_single_track(track)
+    else:
+        notify(view._page_ref, t("player.bar.track_unavailable"), kind="error")
+
+
 def create_native_track_list(view) -> ft.Control | None:
     """Instancia ``NativeTrackList`` conectado a los handlers de ``PlaylistDetailView``."""
     if not can_use_native_track_list(getattr(view, "_page_ref", None)):
@@ -166,7 +192,7 @@ def create_native_track_list(view) -> ft.Control | None:
         if view._selection_mode:
             view.toggle_track_selection(tr)
             return
-        view._play_single_track(tr, pos)
+        activate_track(view, tr, pos)
 
     def _on_long_press(e) -> None:
         tr, pos, data = _resolve_event_track(view, e)
@@ -203,11 +229,33 @@ def create_native_track_list(view) -> ft.Control | None:
             y=data.get("y"),
         )
 
+    def _on_swipe(e) -> None:
+        if view._selection_mode or not settings_store.get_swipe_actions():
+            return
+        data = _parse_event_data(getattr(e, "data", None))
+        tr = _track_by_id(view, data)
+        if tr is None:
+            return
+        action = data.get("action")
+        if action == "queue":
+            _swipe_enqueue(view, tr)
+        elif action == "favorite":
+            view._toggle_favorite_track(tr)
+
+    def _on_scroll_past(e) -> None:
+        sticky = getattr(view, "_sticky_bar", None)
+        if sticky is not None:
+            sticky.show(bool(_parse_event_data(getattr(e, "data", None)).get("past")))
+
     native = NativeTrackList(
         header=None,
         sub_header=None,
         items=[],
         theme=build_native_theme_tokens(),
+        haptics_enabled=settings_store.get_haptic_feedback(),
+        swipe_enabled=settings_store.get_swipe_actions(),
+        swipe_queue_label=t("playlist_detail.swipe.queue"),
+        swipe_favorite_label=t("playlist_detail.swipe.favorite"),
         item_extent=float(ITEM_H),
         cache_extent=float(ITEM_H * 8),
         bottom_padding=16.0,
@@ -216,9 +264,27 @@ def create_native_track_list(view) -> ft.Control | None:
         on_row_long_press=_on_long_press,
         on_row_action=_on_action,
         on_row_menu=_on_menu,
+        on_row_swipe=_on_swipe,
+        sticky_threshold=STICKY_THRESHOLD,
+        on_scroll_past=_on_scroll_past,
     )
     reserve_overlay(native, view._page_ref)
     return native
+
+
+def sync_native_prefs(view, *, update_ui: bool = True) -> None:
+    """Propaga a ``NativeTrackList`` las preferencias que Dart aplica por su cuenta."""
+    nl = getattr(view, "_native_list", None)
+    if nl is None:
+        return
+    haptics = settings_store.get_haptic_feedback()
+    swipe = settings_store.get_swipe_actions()
+    if nl.haptics_enabled == haptics and nl.swipe_enabled == swipe:
+        return
+    nl.haptics_enabled = haptics
+    nl.swipe_enabled = swipe
+    if update_ui:
+        safe_update(nl)
 
 
 def sync_native_state(view, *, update_ui: bool = True) -> bool:
@@ -233,6 +299,7 @@ def sync_native_state(view, *, update_ui: bool = True) -> bool:
         str(tid) for tid, ok in getattr(view, "_has_file_by_id", {}).items() if ok
     ]
     nl.theme = build_native_theme_tokens()
+    sync_native_prefs(view, update_ui=False)
     if update_ui:
         safe_update(nl)
     return True

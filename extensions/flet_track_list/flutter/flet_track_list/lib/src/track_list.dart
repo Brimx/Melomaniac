@@ -1,4 +1,6 @@
+import 'dart:convert' show jsonEncode;
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flet/flet.dart';
 import 'package:flutter/material.dart'
@@ -10,7 +12,7 @@ import 'package:flutter/material.dart'
         InkWell,
         Material,
         MaterialType;
-import 'package:flutter/services.dart' show HapticFeedback;
+import 'package:flutter/services.dart' show HapticFeedback, MethodChannel;
 import 'package:flutter/widgets.dart';
 
 Color _parseHexColor(dynamic raw, Color fallback) {
@@ -40,6 +42,21 @@ String _parseString(dynamic raw, String fallback) {
   return fallback;
 }
 
+// Canal del plugin Kotlin de flet_media3_audio (NativeHaptics), siempre en el APK.
+const MethodChannel _hapticsChannel = MethodChannel('com.brimx.media3/audio');
+
+Future<void> _vibrate(String kind) async {
+  try {
+    final ok = await _hapticsChannel.invokeMethod<bool>("vibrate", {"kind": kind});
+    if (ok == true) return;
+  } catch (_) {}
+  if (kind == "medium") {
+    await HapticFeedback.mediumImpact();
+  } else {
+    await HapticFeedback.selectionClick();
+  }
+}
+
 class _TrackListTheme {
   final Color textPrimary;
   final Color textMuted;
@@ -53,6 +70,7 @@ class _TrackListTheme {
   final Color overlay14;
   final Color sealColor;
   final Color paperBg;
+  final Color onAccent;
   final double radiusSm;
   final double radiusSharp;
   final String? fontTitle;
@@ -66,6 +84,8 @@ class _TrackListTheme {
   final String iconCheck;
   final String iconDots;
   final String iconNote;
+  final String iconQueue;
+  final String iconHeart;
   final String explicitStyle;
   final String explicitGlyph;
   final String explicitLetter;
@@ -83,6 +103,7 @@ class _TrackListTheme {
     required this.overlay14,
     required this.sealColor,
     required this.paperBg,
+    required this.onAccent,
     required this.radiusSm,
     required this.radiusSharp,
     required this.fontTitle,
@@ -96,6 +117,8 @@ class _TrackListTheme {
     required this.iconCheck,
     required this.iconDots,
     required this.iconNote,
+    required this.iconQueue,
+    required this.iconHeart,
     required this.explicitStyle,
     required this.explicitGlyph,
     required this.explicitLetter,
@@ -121,6 +144,7 @@ class _TrackListTheme {
       overlay14: _parseHexColor(map["overlay_14"], const Color(0x14FFFFFF)),
       sealColor: _parseHexColor(map["seal_color"], const Color(0xFFD9443B)),
       paperBg: _parseHexColor(map["paper_bg"], const Color(0xFFE9E2D0)),
+      onAccent: _parseHexColor(map["on_accent"], const Color(0xFF06101F)),
       radiusSm: _parseDouble(map["radius_sm"], 6.0),
       radiusSharp: _parseDouble(map["radius_sharp"], 3.0),
       fontTitle: optStr("font_title"),
@@ -137,6 +161,8 @@ class _TrackListTheme {
       iconCheck: _parseString(map["icon_check"], "\uE184"),
       iconDots: _parseString(map["icon_dots"], "\uE20A"),
       iconNote: _parseString(map["icon_note"], "\uE348"),
+      iconQueue: _parseString(map["icon_queue"], "\uE6AC"),
+      iconHeart: _parseString(map["icon_heart"], "\uE2A8"),
       explicitStyle: _parseString(map["explicit_style"], "hanko"),
       explicitGlyph: _parseString(map["explicit_glyph"], "禁"),
       explicitLetter: _parseString(map["explicit_letter"], "E"),
@@ -158,11 +184,29 @@ class NativeTrackListControl extends StatefulWidget {
 
 class _NativeTrackListControlState extends State<NativeTrackListControl> {
   final ScrollController _scrollController = ScrollController();
+  bool _scrolledPast = false;
 
   @override
   void initState() {
     super.initState();
     widget.control.addInvokeMethodListener(_invokeMethod);
+    _scrollController.addListener(_onScroll);
+  }
+
+  // Flet convierte un mapa en los campos del evento tipado y pierde el resto
+  // (``e.data`` llegaba vacío y no se sabía qué fila era): va como texto JSON.
+  void _emit(String name, Map<String, dynamic> data) {
+    widget.control.triggerEvent(name, jsonEncode(data));
+  }
+
+  // Un solo evento por cruce: Python no recibe cada píxel.
+  void _onScroll() {
+    final threshold = widget.control.getDouble("sticky_threshold", 0.0) ?? 0.0;
+    if (threshold <= 0 || !_scrollController.hasClients) return;
+    final past = _scrollController.offset > threshold;
+    if (past == _scrolledPast) return;
+    _scrolledPast = past;
+    _emit("scroll_past", {"past": past});
   }
 
   @override
@@ -217,6 +261,11 @@ class _NativeTrackListControlState extends State<NativeTrackListControl> {
     final downloadingIds = _stringSet("downloading_ids");
     final downloadedIds = _stringSet("downloaded_ids");
     final playingId = ctrl.getString("playing_id", "") ?? "";
+    final hapticsEnabled = ctrl.getBool("haptics_enabled", true) ?? true;
+    final swipeEnabled =
+        (ctrl.getBool("swipe_enabled", false) ?? false) && !selectionMode;
+    final queueLabel = ctrl.getString("swipe_queue_label", "") ?? "";
+    final favoriteLabel = ctrl.getString("swipe_favorite_label", "") ?? "";
 
     final headerWidget = ctrl.buildWidget("header");
     final subHeaderWidget = ctrl.buildWidget("sub_header");
@@ -248,8 +297,7 @@ class _NativeTrackListControlState extends State<NativeTrackListControl> {
               final isDownloading = downloadingIds.contains(id);
               final isPlaying = playingId.isNotEmpty && playingId == id;
 
-              return _NativeTrackRow(
-                key: ValueKey<String>(id),
+              final row = _NativeTrackRow(
                 index: index,
                 id: id,
                 title: title,
@@ -265,11 +313,11 @@ class _NativeTrackListControlState extends State<NativeTrackListControl> {
                 selectionMode: selectionMode,
                 theme: theme,
                 onTap: () {
-                  ctrl.triggerEvent("row_tap", {"index": index, "id": id});
+                  _emit("row_tap", {"index": index, "id": id});
                 },
                 onLongPress: (Offset globalPos) {
-                  HapticFeedback.mediumImpact();
-                  ctrl.triggerEvent("row_long_press", {
+                  if (hapticsEnabled) _vibrate("medium");
+                  _emit("row_long_press", {
                     "index": index,
                     "id": id,
                     "x": globalPos.dx,
@@ -277,16 +325,32 @@ class _NativeTrackListControlState extends State<NativeTrackListControl> {
                   });
                 },
                 onAction: () {
-                  ctrl.triggerEvent("row_action", {"index": index, "id": id});
+                  _emit("row_action", {"index": index, "id": id});
                 },
                 onMenu: (Offset globalPos) {
-                  ctrl.triggerEvent("row_menu", {
+                  _emit("row_menu", {
                     "index": index,
                     "id": id,
                     "x": globalPos.dx,
                     "y": globalPos.dy,
                   });
                 },
+              );
+              if (!swipeEnabled) {
+                return KeyedSubtree(key: ValueKey<String>(id), child: row);
+              }
+              return _SwipeRow(
+                key: ValueKey<String>(id),
+                theme: theme,
+                queueLabel: queueLabel,
+                favoriteLabel: favoriteLabel,
+                onThreshold: () {
+                  if (hapticsEnabled) _vibrate("selection");
+                },
+                onSwipe: (String action) {
+                  _emit("row_swipe", {"index": index, "id": id, "action": action});
+                },
+                child: row,
               );
             },
             childCount: items.length,
@@ -308,7 +372,19 @@ class _NativeTrackListControlState extends State<NativeTrackListControl> {
       slivers: slivers,
     );
 
-    return LayoutControl(control: ctrl, child: scrollView);
+    // Siempre visible y arrastrable: es la forma rápida de recorrer una lista larga.
+    final scrollbar = RawScrollbar(
+      controller: _scrollController,
+      thumbVisibility: true,
+      interactive: true,
+      thickness: 5.0,
+      minThumbLength: 48.0,
+      radius: const Radius.circular(3.0),
+      thumbColor: theme.textMuted.withValues(alpha: 0.55),
+      child: scrollView,
+    );
+
+    return LayoutControl(control: ctrl, child: scrollbar);
   }
 }
 
@@ -333,7 +409,6 @@ class _NativeTrackRow extends StatelessWidget {
   final void Function(Offset globalPos) onMenu;
 
   const _NativeTrackRow({
-    super.key,
     required this.index,
     required this.id,
     required this.title,
@@ -551,6 +626,210 @@ class _NativeTrackRow extends StatelessWidget {
                 ],
               ),
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Deslizar una fila: derecha = cola, izquierda = favorito. La fila sigue al
+/// dedo y siempre vuelve a su sitio; nunca se elimina.
+class _SwipeRow extends StatefulWidget {
+  final Widget child;
+  final _TrackListTheme theme;
+  final String queueLabel;
+  final String favoriteLabel;
+  final VoidCallback onThreshold;
+  final void Function(String action) onSwipe;
+
+  const _SwipeRow({
+    super.key,
+    required this.child,
+    required this.theme,
+    required this.queueLabel,
+    required this.favoriteLabel,
+    required this.onThreshold,
+    required this.onSwipe,
+  });
+
+  @override
+  State<_SwipeRow> createState() => _SwipeRowState();
+}
+
+class _SwipeRowState extends State<_SwipeRow>
+    with SingleTickerProviderStateMixin {
+  static const double _threshold = 80.0;
+  static const double _maxOffset = 120.0;
+  // Franja mínima reservada al gesto «atrás» de Android.
+  static const double _edgeGuard = 24.0;
+
+  double _dx = 0.0;
+  double _springFrom = 0.0;
+  bool _ignored = false;
+  bool _ticked = false;
+  // Solo se crea en la primera fila que se desliza.
+  AnimationController? _spring;
+
+  @override
+  void dispose() {
+    _spring?.dispose();
+    super.dispose();
+  }
+
+  void _onDown(DragDownDetails details) {
+    final media = MediaQuery.of(context);
+    final x = details.globalPosition.dx;
+    _ignored = x < math.max(_edgeGuard, media.systemGestureInsets.left) ||
+        x >
+            media.size.width -
+                math.max(_edgeGuard, media.systemGestureInsets.right);
+  }
+
+  void _onStart(DragStartDetails details) {
+    if (_ignored) return;
+    _spring?.stop();
+    _ticked = false;
+  }
+
+  void _onUpdate(DragUpdateDetails details) {
+    if (_ignored) return;
+    final next = (_dx + details.delta.dx).clamp(-_maxOffset, _maxOffset);
+    if (!_ticked && next.abs() >= _threshold) {
+      _ticked = true;
+      widget.onThreshold();
+    }
+    setState(() => _dx = next);
+  }
+
+  void _onEnd(DragEndDetails details) {
+    if (_ignored) return;
+    if (_dx >= _threshold) {
+      widget.onSwipe("queue");
+    } else if (_dx <= -_threshold) {
+      widget.onSwipe("favorite");
+    }
+    _settle();
+  }
+
+  void _settle() {
+    if (_dx == 0.0) return;
+    _springFrom = _dx;
+    var spring = _spring;
+    if (spring == null) {
+      final created = AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 200),
+      );
+      created.addListener(() {
+        setState(() => _dx =
+            _springFrom * (1.0 - Curves.easeOutCubic.transform(created.value)));
+      });
+      spring = _spring = created;
+    }
+    spring.forward(from: 0.0);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dx = _dx;
+    final toRight = dx > 0;
+    final theme = widget.theme;
+    return GestureDetector(
+      excludeFromSemantics: true,
+      onHorizontalDragDown: _onDown,
+      onHorizontalDragStart: _onStart,
+      onHorizontalDragUpdate: _onUpdate,
+      onHorizontalDragEnd: _onEnd,
+      onHorizontalDragCancel: _settle,
+      child: Stack(
+        fit: StackFit.passthrough,
+        children: [
+          // Solo ocupa la franja destapada: no exige fondo opaco en la fila.
+          if (dx != 0.0)
+            Positioned(
+              key: const ValueKey<String>("swipe_bg"),
+              left: toRight ? 0.0 : null,
+              right: toRight ? null : 0.0,
+              top: 0.0,
+              bottom: 0.0,
+              width: dx.abs(),
+              child: _SwipeBackground(
+                color: toRight ? theme.accent : theme.sealColor,
+                foreground: toRight ? theme.onAccent : theme.paperBg,
+                icon: toRight ? theme.iconQueue : theme.iconHeart,
+                label: toRight ? widget.queueLabel : widget.favoriteLabel,
+                width: _threshold,
+                alignment:
+                    toRight ? Alignment.centerLeft : Alignment.centerRight,
+                theme: theme,
+              ),
+            ),
+          Transform.translate(
+            key: const ValueKey<String>("swipe_row"),
+            offset: Offset(dx, 0.0),
+            child: widget.child,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SwipeBackground extends StatelessWidget {
+  final Color color;
+  final Color foreground;
+  final String icon;
+  final String label;
+  final double width;
+  final Alignment alignment;
+  final _TrackListTheme theme;
+
+  const _SwipeBackground({
+    required this.color,
+    required this.foreground,
+    required this.icon,
+    required this.label,
+    required this.width,
+    required this.alignment,
+    required this.theme,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return ColoredBox(
+      color: color,
+      child: ClipRect(
+        child: OverflowBox(
+          alignment: alignment,
+          minWidth: width,
+          maxWidth: width,
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text(
+                icon,
+                style: TextStyle(
+                  fontFamily: theme.iconFontFill ?? theme.iconFont,
+                  fontSize: 18.0,
+                  color: foreground,
+                  height: 1.0,
+                ),
+              ),
+              const SizedBox(height: 4.0),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontFamily: theme.fontBody,
+                  fontFamilyFallback: theme.fontFallback,
+                  fontSize: 11.0,
+                  color: foreground,
+                  height: 1.2,
+                ),
+              ),
+            ],
           ),
         ),
       ),

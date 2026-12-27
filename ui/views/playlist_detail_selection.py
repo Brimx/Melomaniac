@@ -211,6 +211,9 @@ def _on_list_scroll(view, e) -> None:
         ft.context.disable_auto_update()
     except Exception:
         pass
+    sticky = getattr(view, "_sticky_bar", None)
+    if sticky is not None:
+        sticky.follow(e)
     if getattr(view, "_loading_more_rows", False) or getattr(view, "_loading", False):
         return
     tracks = getattr(view, "_paged_tracks", None) or []

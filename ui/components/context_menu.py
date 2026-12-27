@@ -431,7 +431,7 @@ def show_context_menu(
             on_click=lambda _e: None,
             content=list_col,
         )
-        from ui.components.surfaces import apply_surface_style
+        from ui.components.surfaces import apply_surface_style, outer_margin
         from ui.theme import tokens as _tok
 
         apply_surface_style(menu_card, kind="sheet", is_mobile=True)
@@ -450,6 +450,7 @@ def show_context_menu(
         )
         positioned = ft.Container(
             content=ft.SafeArea(avoid_intrusions_top=False, content=menu_card),
+            padding=outer_margin(menu_card),
             left=0,
             right=0,
             bottom=0,

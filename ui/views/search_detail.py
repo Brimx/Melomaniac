@@ -50,6 +50,7 @@ def _restore_failed_detail(view) -> None:
 def _show_detail_loading(view, status_msg: str) -> None:
     """Limpia contenido previo del detalle y muestra carga inmediata mientras se consulta."""
     view._detail_loading = True
+    view._detail_sticky.visible = False
     view._detail_lv.controls = [
         ft.Container(
             padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_4),

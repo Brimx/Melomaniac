@@ -1,3 +1,4 @@
+from .haptics import NativeHaptics
 from .media3_audio import (
     Media3ActionEvent,
     Media3Audio,
@@ -18,4 +19,5 @@ __all__ = [
     "Media3PositionEvent",
     "Media3StateEvent",
     "Media3VolumeEvent",
+    "NativeHaptics",
 ]

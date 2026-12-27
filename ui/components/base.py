@@ -18,8 +18,9 @@ def haptic(page: ft.Page | None, kind: str = "light") -> None:
     """Dispara respuesta háptica nativa en Android (no-op seguro en escritorio).
 
     Intensidades soportadas: ``"selection"``, ``"light"``, ``"medium"``, ``"heavy"``.
-    Registra una única instancia de ``ft.HapticFeedback`` en ``page.services`` y
-    respeta la preferencia ``settings_store.get_haptic_feedback()``.
+    Vibra con ``NativeHaptics`` (vibrador del sistema) y recurre a
+    ``ft.HapticFeedback`` solo si no está disponible o devuelve ``False``.
+    Respeta la preferencia ``settings_store.get_haptic_feedback()``.
     """
     if page is None:
         return
@@ -45,6 +46,7 @@ def haptic(page: ft.Page | None, kind: str = "light") -> None:
             safe_update(page)
         except Exception:
             return
+    native = _native_haptics(page)
     method_name = {
         "selection": "selection_click",
         "light": "light_impact",
@@ -52,21 +54,51 @@ def haptic(page: ft.Page | None, kind: str = "light") -> None:
         "heavy": "heavy_impact",
     }.get(kind, "light_impact")
     fn = getattr(hf, method_name, None)
-    if not callable(fn):
-        return
-    try:
-        if asyncio.iscoroutinefunction(fn):
-            run_task = getattr(page, "run_task", None)
-            if callable(run_task):
-                run_task(fn)
-            else:
-                spawn_task(fn())
-        else:
+
+    async def _fire() -> None:
+        if native is not None:
+            try:
+                if await native.vibrate(kind):
+                    return
+            except Exception:
+                pass
+        if not callable(fn):
+            return
+        try:
             res = fn()
             if asyncio.iscoroutine(res):
-                spawn_task(res)
+                await res
+        except Exception:
+            pass
+
+    try:
+        run_task = getattr(page, "run_task", None)
+        if callable(run_task):
+            run_task(_fire)
+        else:
+            coro = _fire()
+            if spawn_task(coro) is None:
+                coro.close()
     except Exception:
         pass
+
+
+def _native_haptics(page: ft.Page) -> Any:
+    """Instancia única de ``NativeHaptics`` por página; ``None`` si la extensión no está."""
+    svc = getattr(page, "_native_haptics", None)
+    if svc is None:
+        try:
+            from flet_media3_audio import NativeHaptics
+
+            svc = NativeHaptics()
+            services = getattr(page, "services", None)
+            if isinstance(services, list):
+                services.append(svc)
+            setattr(page, "_native_haptics", svc)
+            safe_update(page)
+        except Exception:
+            return None
+    return svc
 
 
 def spawn_task(coro: Any) -> asyncio.Task | None:

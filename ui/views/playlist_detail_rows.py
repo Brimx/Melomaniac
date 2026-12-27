@@ -58,6 +58,21 @@ def _can_stream_track(view, track: Track) -> bool:
     )
 
 
+def activate_track(view, track: Track, index: int, action_icon: ft.Control | None = None) -> None:
+    """Toque en una fila: archivo local, streaming o descarga, según lo que haya disponible."""
+    has_file = view._has_file_by_id.get(id(track))
+    if has_file is None:
+        has_file = bool(track.source_path and os.path.isfile(track.source_path))
+    if has_file:
+        view._play_single_track(track, index)
+    elif _can_stream_track(view, track):
+        view._stream_single_track(track)
+    elif bool(getattr(view, "_is_local", False)) and not bool(getattr(view, "_is_manifest", False)):
+        view._play_single_track(track, index)
+    else:
+        view._download_single_track(track, action_icon)
+
+
 def apply_row_visual_state(
     row: ft.Container, *, selected: bool, hovering: bool = False
 ) -> None:
@@ -237,6 +252,9 @@ def build_detail_track_row(
         clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
         content=_thumb_content_for(track.img_url, box=48, icon_size=16),
     )
+    row_thumbs = getattr(view, "_row_thumbs", None)
+    if row_thumbs is not None:
+        row_thumbs[id(track)] = thumb
     title = ft.Text(
         track.name,
         size=13,
@@ -437,14 +455,7 @@ def build_detail_track_row(
     row._isolated = True
 
     def _trigger_row_click() -> None:
-        if _has_local_file():
-            view._play_single_track(track, index)
-        elif _can_stream_track(view, track):
-            view._stream_single_track(track)
-        elif bool(getattr(view, "_is_local", False)) and not bool(getattr(view, "_is_manifest", False)):
-            view._play_single_track(track, index)
-        else:
-            view._download_single_track(track, action_icon)
+        activate_track(view, track, index, action_icon)
 
     def _on_click(_e) -> None:
         if view._selection_mode:

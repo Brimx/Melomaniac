@@ -19,6 +19,7 @@ from core.i18n import t, tn
 from core.models import Track, TransferState
 from engine.local_manifests import save_local_manifest
 from ui.components.surfaces import reserve_overlay
+from ui.views.playlist_sticky_bar import PlaylistStickyBar
 from ui.components.context_menu import (
     ContextMenuAction,
     build_context_menu_button,
@@ -41,6 +42,7 @@ from ui.dialogs.add_to_playlist_dialog import show_add_to_playlist_dialog
 from ui.theme.fonts import FONT_HEADLINE, FONT_HEADLINE_BOLD, FONT_TEXT, mono_family
 from ui.theme.icons import PIcons, app_icon, app_icon_button
 from ui.theme.tokens import (
+    MOTION_PANEL_MS,
     ACCENT,
     BG_INSET,
     BG_PANEL,
@@ -212,6 +214,11 @@ class SearchView(ft.Container):
         )
         self._detail_lv = ft.ListView(cache_extent=ITEM_H * 8, expand=True, spacing=0, scroll=ft.ScrollMode.ALWAYS)
         reserve_overlay(self._detail_lv, page)
+        self._detail_sticky = PlaylistStickyBar(
+            "", lambda _e: self._play_detail_all(), lambda _e: self._scroll_detail_top(),
+        )
+        self._detail_lv.on_scroll = self._on_detail_scroll
+        self._detail_lv.scroll_interval = 120
 
         detail_btn_h = int(scaled_height(40) or 40)
 
@@ -350,7 +357,7 @@ class SearchView(ft.Container):
                         spacing=SPACE_2,
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
                     ),
-                    self._detail_lv,
+                    ft.Stack([self._detail_lv, self._detail_sticky], expand=True, fit=ft.StackFit.EXPAND),
                 ],
                 spacing=SPACE_2,
                 expand=True,
@@ -815,6 +822,22 @@ class SearchView(ft.Container):
     _open_album = search_detail._open_album
     _open_artist = search_detail._open_artist
     _detail_more_actions = search_detail._detail_more_actions
+
+    def _on_detail_scroll(self, e) -> None:
+        self._detail_sticky.set_title(str(self._detail_title.value or ""))
+        self._detail_sticky.set_playable(bool(self._detail_tracks))
+        self._detail_sticky.follow(e)
+
+    def _scroll_detail_top(self) -> None:
+        async def _go() -> None:
+            try:
+                await self._detail_lv.scroll_to(offset=0, duration=MOTION_PANEL_MS)
+            except Exception:
+                pass
+
+        coro = _go()
+        if spawn_task(coro) is None:
+            coro.close()
 
     def _play_detail_shuffle(self) -> None:
         pb = self.player_bar

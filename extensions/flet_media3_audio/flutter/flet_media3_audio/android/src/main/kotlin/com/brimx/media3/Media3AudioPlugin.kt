@@ -301,6 +301,11 @@ class Media3AudioPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCall
                 "get_diagnostics" -> {
                     result.success(Media3AudioEngine.getDiagnostics(appContext))
                 }
+                "vibrate" -> {
+                    result.success(
+                        NativeHaptics.vibrate(appContext, call.argument<String>("kind") ?: "light")
+                    )
+                }
                 "release" -> {
                     Media3AudioEngine.release()
                     result.success(true)

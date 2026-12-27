@@ -283,6 +283,7 @@ object Media3AudioEngine {
             "device" to "${Build.MANUFACTURER} ${Build.MODEL}".trim(),
             "android" to "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
             "abi" to (Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"),
+            "haptics" to NativeHaptics.diagnostics(ctx),
         )
         try {
             val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager

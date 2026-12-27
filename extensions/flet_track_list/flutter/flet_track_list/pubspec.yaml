@@ -11,3 +11,7 @@ dependencies:
   flutter:
     sdk: flutter
   flet: ^1.1.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter

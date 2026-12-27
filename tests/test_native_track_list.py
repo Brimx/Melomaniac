@@ -176,7 +176,7 @@ class TestNativeTrackListControlAndPlaylistDetail(unittest.TestCase):
             from flet_track_list import NativeTrackList
 
             nl = NativeTrackList()
-            for field in ("on_row_tap", "on_row_long_press", "on_row_action", "on_row_menu"):
+            for field in ("on_row_tap", "on_row_long_press", "on_row_action", "on_row_menu", "on_row_swipe"):
                 get_event_field_type(nl, field)
 
             with tempfile.TemporaryDirectory() as tmp:
@@ -291,7 +291,8 @@ class TestNativeTrackListControlAndPlaylistDetail(unittest.TestCase):
                         self.assertIs(view._native_list.sub_header, view._tracks_header)
                         self.assertTrue(view._native_list.items[0]["f"].endswith(".jpg"))
 
-                        # Tap en fila reproduce la pista.
+                        # Tap en fila con archivo reproduce la pista.
+                        view._has_file_by_id[id(tracks[3])] = True
                         view._play_single_track = lambda tr, idx: played.append((tr, idx))
                         view._download_single_track = lambda tr, _ic: downloaded.append(tr)
                         view._native_list.on_row_tap(SimpleNamespace(data={"index": 3, "id": str(id(tracks[3]))}))
@@ -347,6 +348,170 @@ class TestNativeTrackListControlAndPlaylistDetail(unittest.TestCase):
                         self.assertIs(view._native_list.sub_header, view._filter_empty_box)
 
                     asyncio.run(_run())
+
+    def test_haptics_preference_reaches_dart(self) -> None:
+        from ui.views import playlist_detail_native
+
+        with _with_extension_on_path(), patch("core.platform._android_runtime", False):
+            page = _fake_page()
+            view = SimpleNamespace(_page_ref=page)
+            with patch("services.settings_store.get_haptic_feedback", return_value=False):
+                view._native_list = playlist_detail_native.create_native_track_list(view)
+                self.assertFalse(view._native_list.haptics_enabled)
+            with patch("services.settings_store.get_haptic_feedback", return_value=True):
+                playlist_detail_native.sync_native_prefs(view, update_ui=False)
+            self.assertTrue(view._native_list.haptics_enabled)
+
+    def _swipe_view(self, **overrides):
+        from ui.views import playlist_detail_native
+
+        tracks = _make_tracks(4)
+        for tr in tracks:
+            tr.source_path = None
+        view = SimpleNamespace(
+            _page_ref=_fake_page(),
+            _selection_mode=False,
+            _native_tracks=tracks,
+            _has_file_by_id={},
+            player_bar=SimpleNamespace(),
+            _enqueue_single_track=MagicMock(),
+            _toggle_favorite_track=MagicMock(),
+            _stream_single_track=MagicMock(),
+        )
+        view.__dict__.update(overrides)
+        view._native_list = playlist_detail_native.create_native_track_list(view)
+        return view, tracks
+
+    def _swipe(self, view, **data) -> None:
+        view._native_list.on_row_swipe(SimpleNamespace(data=data))
+
+    def test_row_swipe_routes_by_id_not_by_stale_index(self) -> None:
+        with _with_extension_on_path(), patch("core.platform._android_runtime", False), patch(
+            "services.settings_store.get_swipe_actions", return_value=True
+        ), patch("services.settings_store.get_stream_without_download", return_value=True):
+            view, tracks = self._swipe_view()
+            self.assertTrue(view._native_list.swipe_enabled)
+            self.assertTrue(view._native_list.swipe_queue_label)
+            self.assertTrue(view._native_list.swipe_favorite_label)
+            # El índice apunta a otra pista: manda el id.
+            self._swipe(view, index=0, id=str(id(tracks[2])), action="queue")
+            view._enqueue_single_track.assert_called_once_with(tracks[2])
+            view._toggle_favorite_track.assert_not_called()
+            self._swipe(view, index=3, id=str(id(tracks[1])), action="favorite")
+            view._toggle_favorite_track.assert_called_once_with(tracks[1])
+            # Id desconocido: no cae en la pista del índice.
+            self._swipe(view, index=0, id="999", action="queue")
+            view._enqueue_single_track.assert_called_once()
+
+    def test_events_reach_python_through_the_real_flet_dispatch(self) -> None:
+        """Lo que envía Dart, con el despacho de Flet: un mapa perdía los datos de la fila."""
+        import asyncio
+        import json
+
+        dart = (Path(_EXT_DIR) / "flutter/flet_track_list/lib/src/track_list.dart").read_text(encoding="utf-8")
+        self.assertEqual(dart.count("triggerEvent("), 1)
+        self.assertIn("triggerEvent(name, jsonEncode(data))", dart)
+
+        with _with_extension_on_path(), patch("core.platform._android_runtime", False), patch(
+            "services.settings_store.get_swipe_actions", return_value=True
+        ), patch("services.settings_store.get_stream_without_download", return_value=True), patch(
+            "ui.views.playlist_detail_native.show_context_menu"
+        ) as menu:
+            view, tracks = self._swipe_view()
+            native = view._native_list
+            page = SimpleNamespace(session=SimpleNamespace(index={}, after_event=lambda *_a: asyncio.sleep(0)))
+            with patch.object(type(native), "page", new=property(lambda _self: page)):
+                def send(name: str, **data) -> None:
+                    asyncio.run(native._trigger_event(name, json.dumps(data)))
+
+                send("row_swipe", index=0, id=str(id(tracks[2])), action="queue")
+                view._enqueue_single_track.assert_called_once_with(tracks[2])
+                send("row_swipe", index=0, id=str(id(tracks[1])), action="favorite")
+                view._toggle_favorite_track.assert_called_once_with(tracks[1])
+                send("row_menu", index=1, id=str(id(tracks[1])), x=378.0, y=50.0)
+                self.assertEqual(menu.call_args.kwargs["title"], tracks[1].name)
+                menu.reset_mock()
+                send("row_long_press", index=2, id=str(id(tracks[2])), x=200.0, y=160.0)
+                self.assertEqual(menu.call_args.kwargs["title"], tracks[2].name)
+
+    def test_tap_streams_remote_tracks_and_plays_local_ones(self) -> None:
+        """Tocar siempre buscaba el archivo: en playlists remotas salía «no encontrado en disco»."""
+        import json
+        import tempfile
+
+        with _with_extension_on_path(), patch("core.platform._android_runtime", False), patch(
+            "services.settings_store.get_stream_without_download", return_value=True
+        ) as stream, tempfile.NamedTemporaryFile(suffix=".mp3") as audio:
+            view, tracks = self._swipe_view(
+                _play_single_track=MagicMock(), _download_single_track=MagicMock(),
+                player_bar=SimpleNamespace(play_remote_track=MagicMock(), play_tracks=MagicMock()),
+            )
+
+            def tap(i: int) -> None:
+                view._native_list.on_row_tap(
+                    SimpleNamespace(data=json.dumps({"index": i, "id": str(id(tracks[i]))}))
+                )
+
+            tap(1)
+            view._stream_single_track.assert_called_once_with(tracks[1])
+            view._play_single_track.assert_not_called()
+
+            tracks[2].source_path = audio.name
+            tap(2)
+            view._play_single_track.assert_called_once_with(tracks[2], 3)
+
+            # Sin streaming ni archivo se descarga, igual que en escritorio.
+            stream.return_value = False
+            tap(3)
+            view._download_single_track.assert_called_once_with(tracks[3], None)
+
+    def test_compact_header_follows_native_scroll(self) -> None:
+        import json
+
+        with _with_extension_on_path(), patch("core.platform._android_runtime", False):
+            view, _tracks = self._swipe_view()
+            native = view._native_list
+            from ui.views.playlist_sticky_bar import PlaylistStickyBar
+
+            view._sticky_bar = PlaylistStickyBar("Mix", lambda _e: None, lambda _e: None)
+            self.assertGreater(native.sticky_threshold, 0)
+            self.assertFalse(view._sticky_bar.visible)
+            for past in (True, False):
+                native.on_scroll_past(SimpleNamespace(data=json.dumps({"past": past})))
+                self.assertEqual(view._sticky_bar.visible, past)
+
+    def test_row_swipe_unavailable_track_setting_off_and_selection_mode(self) -> None:
+        with _with_extension_on_path(), patch("core.platform._android_runtime", False), patch(
+            "ui.views.playlist_detail_native.notify"
+        ) as notify_mock:
+            with patch("services.settings_store.get_swipe_actions", return_value=True), patch(
+                "services.settings_store.get_stream_without_download", return_value=False
+            ):
+                view, tracks = self._swipe_view()
+                self._swipe(view, id=str(id(tracks[0])), action="queue")
+                view._enqueue_single_track.assert_not_called()
+                self.assertEqual(notify_mock.call_args.kwargs, {"kind": "error"})
+                view._selection_mode = True
+                self._swipe(view, id=str(id(tracks[0])), action="favorite")
+                view._toggle_favorite_track.assert_not_called()
+            with patch("services.settings_store.get_swipe_actions", return_value=False):
+                view, tracks = self._swipe_view()
+                self.assertFalse(view._native_list.swipe_enabled)
+                self._swipe(view, id=str(id(tracks[0])), action="favorite")
+                view._toggle_favorite_track.assert_not_called()
+
+    def test_swipe_favorite_uses_store_and_notifies(self) -> None:
+        from ui.views.playlist_detail_view import PlaylistDetailView
+
+        track = _make_tracks(1)[0]
+        view = SimpleNamespace(_page_ref=None, player_bar=SimpleNamespace(_sync_ui=MagicMock()))
+        with patch("services.favorites_store.toggle_favorite_track", return_value=True) as toggle, patch(
+            "ui.views.playlist_detail_view.notify"
+        ) as notify_mock:
+            PlaylistDetailView._toggle_favorite_track(view, track)
+        toggle.assert_called_once_with(track)
+        view.player_bar._sync_ui.assert_called_once()
+        self.assertIn(track.name, notify_mock.call_args.args[1])
 
     def test_theme_tokens_track_runtime_theme_changes(self) -> None:
         from ui.theme import tokens

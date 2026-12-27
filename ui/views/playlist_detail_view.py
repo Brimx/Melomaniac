@@ -29,9 +29,11 @@ from ui.views.playlist_detail_rows import (
 from ui.theme.fonts import FONT_HEADLINE, FONT_HEADLINE_BOLD, FONT_TEXT, mono_family
 from ui.theme.icons import PIcons, app_icon, app_icon_button
 from ui.components.surfaces import reserve_overlay
+from ui.views.playlist_sticky_bar import attach_sticky_bar
 from ui.components.song_row import (
     ITEM_H,
     _thumb_content_for,
+    update_thumb_content,
 )
 from ui.components.skeletons import LibrarySkeletonRow
 from ui.theme.tokens import (
@@ -130,6 +132,8 @@ class PlaylistDetailView(ft.Container):
         self._row_checkboxes: dict[int, ft.Checkbox] = {}
         self._row_containers: dict[int, ft.Container] = {}
         self._action_containers: dict[int, ft.Control] = {}
+        self._row_thumbs: dict[int, ft.Container] = {}
+        self._import_covers_shown: set[str] = set()
         self._downloading_track_ids: set[int] = set()
         self._manifest_base_name: str = ""
         self._search_query: str = ""
@@ -695,7 +699,7 @@ class PlaylistDetailView(ft.Container):
         body = ft.Column(controls=[
             top_row,
             self._batch_bar,
-            list_host,
+            attach_sticky_bar(self, list_host),
         ], spacing=SPACE_2, expand=True)
 
         self.content = ft.Container(content=body, padding=ft.Padding.all(12), expand=True)
@@ -1085,6 +1089,32 @@ class PlaylistDetailView(ft.Container):
     _on_list_scroll = playlist_detail_selection._on_list_scroll
     _append_next_page = playlist_detail_selection._append_next_page
 
+    def apply_import_covers(self, covers: dict) -> None:
+        """Pinta portadas halladas en segundo plano sin reconstruir la lista."""
+        if self._unmounted or self._loading:
+            return
+        todo = [tr for tr in self._tracks if tr.id in covers and tr.id not in self._import_covers_shown]
+        for tr in todo:
+            self._import_covers_shown.add(tr.id)
+            tr.img_url = tr.img_url or covers[tr.id]
+        if not todo:
+            return
+        if self._native_list is not None:
+            for tr in todo:
+                self._native_thumb_map.pop(id(tr), None)
+            if self._native_tracks:
+                self._native_list.items = playlist_detail_native.build_native_items(
+                    self._native_tracks, getattr(self, "_paged_has_file", self._has_file_by_id),
+                    self._native_thumb_map,
+                )
+                safe_update(self._native_list)
+            return
+        for tr in todo:
+            thumb = self._row_thumbs.get(id(tr))
+            if thumb is not None:
+                update_thumb_content(thumb, tr.img_url, box=48, icon_size=16)
+                safe_update(thumb)
+
     def _apply_manifest_order(self, tracks: list[Track]) -> list[Track]:
         """Ordena una carpeta descargada según el ``playlist.json``.
 
@@ -1193,6 +1223,8 @@ class PlaylistDetailView(ft.Container):
             if self._stream_enabled() else 0
         )
         playable = downloaded + streamable
+        if (sticky := getattr(self, "_sticky_bar", None)) is not None:
+            sticky.set_playable(playable > 0)
         if playable > 0:
             self._play_all_btn.visible = True
             self._play_all_btn.disabled = False
@@ -1242,6 +1274,9 @@ class PlaylistDetailView(ft.Container):
             pass
         if self.player_bar is not None:
             self.player_bar._source_playlist = self.summary
+
+    def refresh_surface_style(self, *, update: bool = True) -> None:
+        self._sticky_bar.refresh_surface_style(update=update)
 
     def _on_play_all(self, _e=None) -> None:
         """Reproduce la playlist: locales en disco y, con streaming activo, también las remotas."""
@@ -1329,6 +1364,23 @@ class PlaylistDetailView(ft.Container):
                 notify(self._page_ref, t("playlist_detail.notify.enqueued_single", name=track.name))
             return
         notify(self._page_ref, t("playlist_detail.notify.file_not_found"), kind="error")
+
+    def _toggle_favorite_track(self, track: Track) -> None:
+        from services import favorites_store
+
+        try:
+            marked = favorites_store.toggle_favorite_track(track)
+        except Exception as exc:
+            notify(self._page_ref, t("player.bar.favorite_error", error=exc), kind="error")
+            return
+        pb = self.player_bar
+        if pb is not None:
+            # El corazón de la barra puede estar mostrando esta misma pista.
+            for name in ("_sync_ui", "_notify_listeners"):
+                if callable(getattr(pb, name, None)):
+                    getattr(pb, name)()
+        key = "player.bar.favorite_added" if marked else "player.bar.favorite_removed"
+        notify(self._page_ref, t(key, title=track.name))
 
     def _play_next_track(self, track: Track) -> None:
         pb = self.player_bar
