@@ -67,6 +67,7 @@ _KEY_UI_RADIUS_PRESET = "ui_radius_preset"
 _KEY_UI_SURFACE_STYLE = "ui_surface_style"
 _KEY_UI_GLASS_EFFECT = "ui_glass_effect"
 _KEY_UI_GLASS_GRAIN = "ui_glass_grain"
+_KEY_UI_QUEUE_OVERLAY = "ui_queue_overlay"
 _KEY_LANGUAGE = "language"
 _KEY_BG_TEXTURE = "bg_texture"
 _KEY_BG_TEXTURE_INTENSITY = "bg_texture_intensity"
@@ -1142,6 +1143,19 @@ def get_ui_glass_grain() -> str:
 def set_ui_glass_grain(grain: str) -> None:
     """Persiste la textura de grano del cristal."""
     _set_choice(_KEY_UI_GLASS_GRAIN, grain, "none", VALID_UI_GLASS_GRAINS)
+
+
+def get_ui_queue_overlay() -> bool:
+    """En escritorio, el panel Cola/Letra tapa el contenido en vez de empujarlo."""
+    return _coerce_bool(load_settings().get(_KEY_UI_QUEUE_OVERLAY), False)
+
+
+def set_ui_queue_overlay(enabled: bool) -> None:
+    """Persiste la disposición del panel Cola/Letra."""
+    with _LOCK:
+        data = load_settings()
+        data[_KEY_UI_QUEUE_OVERLAY] = bool(enabled)
+        save_settings(data)
 
 
 def get_language() -> str:

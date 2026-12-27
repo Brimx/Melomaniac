@@ -305,6 +305,11 @@ class TestSurfaceStyleHelper(unittest.TestCase):
     def test_apply_surface_style_queue_chip_and_solid_dialog(self) -> None:
         q = ft.Container()
         apply_surface_style(q, kind="queue_panel", surface_style="docked", glass_effect=True, reduce_motion=False)
+        self.assertIsNone(q.blur)  # en la fila no hay contenido detrás
+        patcher = patch("services.settings_store.get_ui_queue_overlay", return_value=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        apply_surface_style(q, kind="queue_panel", surface_style="docked", glass_effect=True, reduce_motion=False)
         self.assertEqual(q.bgcolor, tokens.GLASS_SIDEBAR)
         self.assertIsInstance(q.blur, ft.Blur)
         self.assertGreaterEqual(q.margin.bottom, tokens.PLAYER_BAR_H)

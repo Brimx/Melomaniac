@@ -261,6 +261,12 @@ def _on_glass_grain_change(view, e) -> None:
     view._changed()
 
 
+def _on_queue_overlay_change(view, e=None) -> None:
+    val = bool(getattr(e.control, "value", False)) if e is not None else False
+    settings_store.set_ui_queue_overlay(val)
+    view._changed()
+
+
 def _on_enhanced_focus_change(view, e=None) -> None:
     from ui.components.widgets import apply_accessibility_theme
 

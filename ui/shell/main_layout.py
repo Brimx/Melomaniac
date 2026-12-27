@@ -1369,44 +1369,31 @@ class LayoutController:
         )
 
         def _compose_desktop_body() -> ft.Control:
-            if _tok.ACTIVE_SURFACE_STYLE == "floating" or _tok.ACTIVE_GLASS_EFFECT:
-                # En cristal/flotante, la cola se superpone a la derecha para difuminar
-                # el contenido real detrás al abrirse; player_bar va superpuesta abajo.
-                overlay_layers: list[ft.Control] = [
-                    ui._desktop_main_row,
-                    ft.Container(
-                        left=0,
-                        right=0,
-                        bottom=0,
-                        content=ui.player_bar,
-                    ),
-                ]
-                if _tok.ACTIVE_GLASS_EFFECT:
-                    if ui.player_queue in ui._desktop_main_row.controls:
-                        ui._desktop_main_row.controls.remove(ui.player_queue)
-                    overlay_layers.insert(
-                        1,
-                        ft.Container(
-                            right=0,
-                            top=0,
-                            bottom=0,
-                            content=ui.player_queue,
-                        ),
-                    )
-                elif ui.player_queue not in ui._desktop_main_row.controls:
-                    ui._desktop_main_row.controls.append(ui.player_queue)
-                return ft.Stack(
-                    controls=overlay_layers,
-                    expand=True,
-                    fit=ft.StackFit.EXPAND,
+            # Superpuesta, la cola tapa el contenido (y el cristal tiene qué difuminar);
+            # si no, va en la fila y lo empuja.
+            overlay_queue = settings_store.get_ui_queue_overlay()
+            bar_overlaid = (
+                _tok.ACTIVE_SURFACE_STYLE == "floating" or _tok.ACTIVE_GLASS_EFFECT
+            )
+            row = ui._desktop_main_row
+            if overlay_queue and ui.player_queue in row.controls:
+                row.controls.remove(ui.player_queue)
+            elif not overlay_queue and ui.player_queue not in row.controls:
+                row.controls.append(ui.player_queue)
+            layers: list[ft.Control] = [row]
+            if overlay_queue:
+                layers.append(
+                    ft.Container(right=0, top=0, bottom=0, content=ui.player_queue)
                 )
-            if ui.player_queue not in ui._desktop_main_row.controls:
-                ui._desktop_main_row.controls.append(ui.player_queue)
+            if bar_overlaid:
+                layers.append(
+                    ft.Container(left=0, right=0, bottom=0, content=ui.player_bar)
+                )
+            body = ft.Stack(controls=layers, expand=True, fit=ft.StackFit.EXPAND)
+            if bar_overlaid:
+                return body
             return ft.Column(
-                controls=[
-                    ui._desktop_main_row,
-                    ui.player_bar,
-                ],
+                controls=[body if overlay_queue else row, ui.player_bar],
                 spacing=SPACE_0,
                 expand=True,
             )

@@ -888,6 +888,9 @@ def apply_surface_style(
             container.clip_behavior = ft.ClipBehavior.ANTI_ALIAS
     elif kind == "queue_panel":
         bar_zone = _player_bar_zone(floating, glass)
+        # Cristal solo si tapa contenido; en la fila no hay nada detrás.
+        glass = glass and settings_store.get_ui_queue_overlay()
+        glass_blur = glass_blur if glass else None
         container.margin = (
             ft.Margin.only(right=_tok.SPACE_2, top=_tok.SPACE_2, bottom=bar_zone or _tok.SPACE_2)
             if floating

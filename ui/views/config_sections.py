@@ -1132,6 +1132,10 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
         on_change=getattr(view, "_on_glass_grain_change", None),
     )
     view._glass_grain_seg.disabled = not glass_on
+    view._queue_overlay_sw = app_switch(
+        value=settings_store.get_ui_queue_overlay(),
+        on_change=getattr(view, "_on_queue_overlay_change", None),
+    )
     estilo_card = cfg_card(
         t("config.appearance.style.card_title"),
         t("config.appearance.style.card_subtitle"),
@@ -1155,6 +1159,17 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
                 t("config.appearance.style.grain_label"),
                 t("config.appearance.style.grain_desc"),
                 view._glass_grain_seg,
+            ),
+            *(
+                []
+                if getattr(view, "_is_compact", False)
+                else [
+                    cfg_row(
+                        t("config.appearance.style.queue_overlay_label"),
+                        t("config.appearance.style.queue_overlay_desc"),
+                        view._queue_overlay_sw,
+                    )
+                ]
             ),
         ],
     )

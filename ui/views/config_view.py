@@ -160,6 +160,7 @@ class ConfigView(ft.Container):
         self._surface_style_seg: Any = None
         self._glass_effect_sw: Any = None
         self._glass_grain_seg: Any = None
+        self._queue_overlay_sw: Any = None
         self._texture_intensity_seg: Any = None
         self._search_cache_text: ft.Text | None = None
         self._releases_cache_text: ft.Text | None = None
@@ -758,6 +759,7 @@ class ConfigView(ft.Container):
     _on_surface_style_change = config_preferences._on_surface_style_change
     _on_glass_effect_change = config_preferences._on_glass_effect_change
     _on_glass_grain_change = config_preferences._on_glass_grain_change
+    _on_queue_overlay_change = config_preferences._on_queue_overlay_change
     _on_enhanced_focus_change = config_preferences._on_enhanced_focus_change
     _on_ui_scale_change = config_preferences._on_ui_scale_change
     _on_font_scale_change = config_preferences._on_font_scale_change
