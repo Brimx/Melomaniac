@@ -257,6 +257,32 @@ _EDITION_SEGMENT_RE = re.compile(
     re.I,
 )
 _LATIN_RE = re.compile(r"[a-z]", re.I)
+_CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
+# Trozos que describen la toma, no el título: no sirven como nombre alternativo.
+_NOT_A_TITLE_RE = re.compile(
+    r"\b(?:ver(?:sion|\.)?|size|mix|vocal|instrumental|karaoke|live|edit|remaster(?:ed)?|op|ed|ost)\b",
+    re.I,
+)
+_BRACKET_ALT_RE = re.compile(r"^(.*?)\s*[(\[]([^()\[\]]+)[)\]]\s*$")
+
+
+def _other_script_names(raw: str) -> list[str]:
+    """«彼女に言って (Diz A Ela)» y «真夜中のドア - Mayonaka no Door» traen su nombre latino."""
+    found = _BRACKET_ALT_RE.match(raw)
+    pairs = [found.groups()] if found else []
+    parts = _DASH_RE.split(raw)
+    if len(parts) == 2:
+        pairs.append((parts[0], parts[1]))
+    names: list[str] = []
+    for a, b in pairs:
+        if bool(_CJK_RE.search(a)) == bool(_CJK_RE.search(b)):
+            continue
+        latin = b if _CJK_RE.search(a) else a
+        if _LATIN_RE.search(latin) and not _NOT_A_TITLE_RE.search(latin) and not _is_weak_qualifier(latin):
+            names.append(latin.strip())
+    return names
+# «(Taylor's Version)» es una regrabación, no una etiqueta de catálogo.
+_OWNED_VERSION_RE = re.compile(r"\w['’]s\s+version\b", re.I)
 
 
 def _loose(text: str) -> str:
@@ -267,7 +293,12 @@ def _loose(text: str) -> str:
 
 def _artist_parts(artist: str) -> list[str]:
     text = re.sub(r"\s+-\s+topic\b|vevo\b", "", str(artist or ""), flags=re.I)
-    return [text, *_ARTIST_SPLIT_RE.split(text)]
+    parts = [text, *_ARTIST_SPLIT_RE.split(text)]
+    # «Default缺省»: el mismo artista escrito en dos alfabetos.
+    if _CJK_RE.search(text) and _LATIN_RE.search(text):
+        parts += re.findall(r"[A-Za-z][A-Za-z .'-]+", text)
+        parts += ["".join(_CJK_RE.findall(text))]
+    return parts
 
 
 def _artist_names(artist: str) -> set[str]:
@@ -326,6 +357,7 @@ def _title_forms(title: str, artists: set[str]) -> set[str]:
     # «original - Romanizado»: un lado sin letras latinas y el otro con ellas.
     if len(parts) == 2 and bool(_LATIN_RE.search(parts[0])) != bool(_LATIN_RE.search(parts[1])):
         texts += parts
+    texts += _other_script_names(raw)
     texts = [re.sub(r"(?i)(?<=in)(?:g\b|['’])", "", t) for t in texts]  # Rockin' = Rocking
     forms = {_loose(core_title(t)) for t in texts}
     forms |= {_loose(core_title(clean_metadata(t, "")[0])) for t in texts}
@@ -350,6 +382,10 @@ def same_recording(
     if guests_conflict(orig_title, orig_artist, found_title, found_artist):
         return False
     if _variants(orig_title) != _variants(found_title):
+        return False
+    if bool(_OWNED_VERSION_RE.search(str(orig_title))) != bool(
+        _OWNED_VERSION_RE.search(str(found_title))
+    ):
         return False
     if (
         orig_duration_s and found_duration_s

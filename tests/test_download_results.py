@@ -166,9 +166,11 @@ class SearchCandidatesTest(unittest.TestCase):
                       album="", duration="", img_url="", platform="Spotify", duration_ms=267000)
         self.assertTrue(download_search._accept_result(
             plain, "Hotline Bling (Official Video)", 269, ["Drake"]))
-        # Un calificador real (radio edit) sigue distinguiendo la grabación.
-        self.assertFalse(download_search._accept_result(
+        # Como en transferencia: «Radio Edit» vale solo si la duración acompaña.
+        self.assertTrue(download_search._accept_result(
             plain, "Hotline Bling (Radio Edit)", 267, ["Drake"]))
+        self.assertFalse(download_search._accept_result(
+            plain, "Hotline Bling (Radio Edit)", 230, ["Drake"]))
 
     def test_loose_best_entry_picks_official_video_over_reaction(self) -> None:
         # Reproducir ≠ transferir: sin «Canción» estricta vale el vídeo oficial

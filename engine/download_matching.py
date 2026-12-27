@@ -8,7 +8,8 @@ from typing import Any
 
 from core.config import ARTIST_EXACT_MIN
 from engine.classical import classical_match
-from engine.match import _fuzzy_scores_triple
+from engine.match import _fuzzy_scores_triple, same_recording
+from engine.match import _same_artist as _shares_artist
 from engine.normalizer import core_title as _core_title, guests_conflict
 
 # Margen de duración aceptable frente a la pista original. Un video con
@@ -59,6 +60,13 @@ def _accept_result(
             return verdict
         if guests_conflict(original_title, original_artist, title, found_artist):
             return False
+        # Lo que transferencia y sincronización aceptan sin revisión también vale
+        # aquí: sufijos y guiones de catálogo no hacen otra canción.
+        if same_recording(
+            original_title, original_artist, title, found_artist,
+            original_s or None, duration_s or None,
+        ):
+            return True
     credits = [original_artist, *(artists or [])]
     original_title = _strip_composer(original_title, credits)
     title = _strip_composer(title, credits)
@@ -338,12 +346,46 @@ def _entry_matches_track(track: Any, entry: dict[str, Any]) -> bool:
             return False
     artist = str(entry.get("artist") or entry.get("channel") or entry.get("uploader") or "")
     artists = entry.get("artists") or ([artist] if artist else None)
-    return not _reject_live(entry) and _accept_result(
+    return not _reject_live(entry, _track_seconds(track)) and _accept_result(
         track,
         title,
         int(entry.get("duration") or 0),
         artists,
         is_ytmusic_song=bool(entry.get("is_ytmusic_song")),
+    )
+
+
+_CJK_ONLY_RE = re.compile(r"^[^A-Za-z]*[\u3040-\u30ff\u3400-\u9fff][^A-Za-z]*$")
+_TYPO_TITLE_MIN = 88
+
+
+def _same_song_loosely(
+    track: Any, entry: dict[str, Any], title: str, artists: list[str] | None, duration_s: int,
+) -> bool:
+    """Excepciones solo para escuchar: mismo artista y duración casi idéntica.
+
+    Cubre una errata de catálogo («La del Estribo»/«…Estribillo») y un título
+    que la plataforma traduce («ライフ・ゴーズ・オン» → «Life Goes On»), esto
+    último únicamente si es la primera «Canción» que devolvió la búsqueda.
+    """
+    original = str(getattr(track, "name", "") or "")
+    original_artist = str(getattr(track, "artist", "") or "")
+    original_s = _track_seconds(track)
+    if not (original_s and duration_s and artists and original_artist):
+        return False
+    gap_s = abs(original_s - duration_s)
+    # Basta un artista en común: el catálogo puede escribir mal el otro.
+    if not _shares_artist(original_artist, ", ".join(artists)):
+        return False
+    ours, theirs = _fold_match_text(original), _fold_match_text(title)
+    if _recording_qualifiers(ours) != _recording_qualifiers(theirs):
+        return False
+    if _CJK_ONLY_RE.match(original) and not _CJK_ONLY_RE.match(title):
+        return entry.get("rank") == 0 and bool(entry.get("is_ytmusic_song")) and gap_s <= 1
+    return (
+        gap_s <= 2
+        and re.findall(r"\d+", ours) == re.findall(r"\d+", theirs)
+        and _fuzzy_scores_triple(ours, "", theirs, "")[1] >= _TYPO_TITLE_MIN
     )
 
 
@@ -358,12 +400,26 @@ def _entry_playback_matches(track: Any, entry: dict[str, Any]) -> bool:
     title = str(entry.get("title") or "")
     artist = str(entry.get("artist") or entry.get("channel") or entry.get("uploader") or "")
     artists = entry.get("artists") or ([artist] if artist else None)
-    return not _reject_live(entry) and _accept_result(
-        track,
-        title,
-        int(entry.get("duration") or 0),
-        artists,
+    if _reject_live(entry, _track_seconds(track)):
+        return False
+    duration_s = int(entry.get("duration") or 0)
+    if _accept_result(
+        track, title, duration_s, artists,
         is_ytmusic_song=bool(entry.get("is_ytmusic_song")),
+    ):
+        return True
+    if _same_song_loosely(track, entry, title, artists, duration_s):
+        return True
+    # Resubida «Artista - Título» en un canal ajeno: el artista está en el título.
+    # Solo para escuchar, y con la duración casi exacta.
+    prefix, sep, song = title.partition(" - ")
+    original_artist = str(getattr(track, "artist", "") or "")
+    original_s = int(getattr(track, "duration_ms", 0) or 0) // 1000
+    return bool(
+        sep and original_s and duration_s
+        and abs(original_s - duration_s) <= _TYPO_DURATION_MARGIN_S
+        and _same_artist(original_artist, prefix)
+        and _accept_result(track, song, duration_s, [prefix])
     )
 
 
@@ -375,14 +431,24 @@ def _has_unwanted_version_marker(candidate_title: str, original_title: str) -> b
     return False
 
 
-def _reject_live(entry: dict[str, Any]) -> bool:
-    """``True`` si el resultado es un directo o un video demasiado largo."""
+def _reject_live(entry: dict[str, Any], original_s: int = 0) -> bool:
+    """``True`` si el resultado es un directo o un video demasiado largo.
+
+    Una pista que de verdad dura más del tope («Echoes», 23 min) pasa si el
+    vídeo mide lo mismo.
+    """
     if entry.get("is_live") or entry.get("was_live"):
         return True
     if str(entry.get("live_status") or "").lower() in ("is_live", "is_upcoming"):
         return True
     duration = int(entry.get("duration") or 0)
-    return bool(duration and duration > MAX_VIDEO_DURATION_S)
+    if not duration or duration <= MAX_VIDEO_DURATION_S:
+        return False
+    return not (original_s and abs(original_s - duration) <= DURATION_MARGIN_S)
+
+
+def _track_seconds(track: Any) -> int:
+    return int(getattr(track, "duration_ms", 0) or 0) // 1000
 
 
 def _score_entry(track: Any, entry: dict[str, Any]) -> float:
@@ -434,7 +500,7 @@ def rank_candidates(
         video_id = str(entry.get("id") or "")
         if not video_id:
             continue
-        if _reject_live(entry):
+        if _reject_live(entry, _track_seconds(track)):
             rejected += 1
             continue
         title = str(entry.get("title") or "")

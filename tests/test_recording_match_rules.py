@@ -3,7 +3,7 @@
 import unittest
 from types import SimpleNamespace
 
-from engine.download_matching import _accept_result, _recording_qualifiers
+from engine.download_matching import _accept_result, _entry_playback_matches, _recording_qualifiers
 
 
 def _ok(name, artist, seconds, title, artists, found_s):
@@ -39,6 +39,34 @@ class RecordingMatchRulesTest(unittest.TestCase):
         self.assertTrue(_ok("Christmas Time Is Here (Vocal Version)", "Vince Guaraldi Trio", 166, "Christmas Time Is Here (Vocal)", ["Vince Guaraldi Trio"], 167))
         self.assertFalse(_ok("Christmas Time Is Here (Vocal Version)", "Vince Guaraldi Trio", 166, "Christmas Time Is Here (Instrumental)", ["Vince Guaraldi Trio"], 167))
         self.assertTrue(_ok("All The Stars (with SZA) - From \"Black Panther: The Album\"", "Kendrick Lamar, SZA", 232, "All The Stars", ["Kendrick Lamar", "SZA"], 232))
+
+    def test_edit_label_passes_when_length_matches(self):
+        args = ("Just the Two of Us", "Grover Washington, Jr. with Bill Withers")
+        title, artists = "Just the Two of Us (Edit) (feat. Bill Withers)", ["Grover Washington, Jr."]
+        self.assertTrue(_ok(*args, 239, title, artists, 238))
+        self.assertFalse(_ok(*args, 444, title, artists, 238))
+
+    def test_artist_in_title_of_a_reupload_plays_only_with_same_length(self):
+        track = SimpleNamespace(name="This Is How It Feels (with Laufey)", artist="d4vd, Laufey", duration_ms=284000)
+        entry = {"title": "d4vd - This Is How It Feels (with Laufey) [Official Lyric Video]", "channel": "Emerald", "duration": 283}
+        self.assertTrue(_entry_playback_matches(track, entry))
+        self.assertFalse(_entry_playback_matches(track, {**entry, "duration": 240}))
+        self.assertFalse(_entry_playback_matches(track, {**entry, "title": "Otro - This Is How It Feels"}))
+
+    def test_names_in_two_scripts_long_songs_and_typos(self):
+        self.assertTrue(_ok("Mayonaka no Door / Stay With Me", "Miki Matsubara", 312,
+                            "真夜中のドア〜stay with me - Mayonaka no Door~stay with me", ["Miki Matsubara"], 312))
+        self.assertTrue(_ok("彼女に言って (Diz A Ela)", "Lisa Ono", 228, "Diz A Ela", ["Lisa Ono"], 228))
+        self.assertTrue(_ok("鴿哨", "缺省", 346, "鴿哨", ["Default缺省"], 347))
+        self.assertFalse(_ok("怪獣 (Off Vocal)", "A", 200, "海 (Off Vocal)", ["A"], 200))
+        long = {"title": "Echoes", "artists": ["Pink Floyd"], "duration": 1413, "is_ytmusic_song": True}
+        track = SimpleNamespace(name="Echoes", artist="Pink Floyd", duration_ms=1413000)
+        self.assertTrue(_entry_playback_matches(track, long))
+        self.assertFalse(_entry_playback_matches(SimpleNamespace(name="Echoes", artist="Pink Floyd", duration_ms=240000), long))
+        typo = SimpleNamespace(name="La del Estribo", artist="Cancerbero, Apache", duration_ms=330971)
+        hit = {"title": "La del Estribillo", "artists": ["Canserbero", "Apache", "Afromak"], "duration": 332, "is_ytmusic_song": True}
+        self.assertTrue(_entry_playback_matches(typo, hit))
+        self.assertFalse(_entry_playback_matches(typo, {**hit, "duration": 311}))
 
     def test_composer_prefix_and_performer_only_credit(self):
         self.assertTrue(_ok(

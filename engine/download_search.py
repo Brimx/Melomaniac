@@ -531,6 +531,7 @@ def _search_ytmusic_songs(query: str, timeout_s: int) -> list[dict[str, Any]]:
                 "is_live": False,
                 "isExplicit": item.get("isExplicit"),
                 "is_ytmusic_song": True,
+                "rank": len(entries),
             }
         )
     return entries
@@ -1165,7 +1166,10 @@ def _resolve_watch_url(
                     direct["duration_s"],
                     [direct["author"]] if direct["author"] else None,
                     is_ytmusic_song=False,
-                ) and not _reject_live({"duration": direct["duration_s"]})
+                ) and not _reject_live(
+                    {"duration": direct["duration_s"]},
+                    int(getattr(track, "duration_ms", 0) or 0) // 1000,
+                )
             if direct_ok:
                 direct_url = str(direct["url"])
                 direct_ext = str(direct["ext"] or "m4a").lower()
@@ -1244,7 +1248,7 @@ def _resolve_watch_url(
         if not isinstance(info, dict):
             last_error = "Respuesta inválida de yt-dlp"
             continue
-        if _reject_live(info):
+        if _reject_live(info, int(getattr(track, "duration_ms", 0) or 0) // 1000):
             return None, "Directo o vídeo demasiado largo descartado", True
         if not is_direct:
             cand_title = str(info.get("title") or getattr(track, "name", "") or "")
