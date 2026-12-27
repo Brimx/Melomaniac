@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
+from unittest import mock
 
 import flet as ft
 
@@ -15,12 +16,134 @@ from core.whats_new import (
     VALID_WHATS_NEW_KINDS,
     clear_whats_new_cache,
     get_whats_new,
+    get_whats_new_history,
     should_show_whats_new,
 )
 from ui.dialogs.whats_new_dialog import build_whats_new_dialog, open_whats_new_dialog
 from ui.theme.icons import PIcons
 
 _WHATS_NEW_DIR = Path(__file__).resolve().parent.parent / "resources" / "whats_new"
+
+
+def _release(headline: str) -> dict:
+    return {
+        "headline": headline,
+        "items": [{"kind": "fix", "title": "T", "body": "B"}],
+    }
+
+
+def _walk(node):
+    if node is None or isinstance(node, str):
+        return
+    yield node
+    yield from _walk(getattr(node, "content", None))
+    for child in getattr(node, "controls", None) or []:
+        yield from _walk(child)
+
+
+def _headers(dlg):
+    return [n for n in _walk(dlg.content) if isinstance(n, ft.Container) and n.data]
+
+
+def _texts(node) -> list[str]:
+    return [n.value for n in _walk(node) if isinstance(n, ft.Text)]
+
+
+def _fake_page(width: int = 390):
+    return SimpleNamespace(
+        width=width,
+        height=844,
+        platform=ft.PagePlatform.ANDROID,
+        show_dialog=lambda dlg: None,
+        update=lambda: None,
+    )
+
+
+class TestWhatsNewHistory(unittest.TestCase):
+    def setUp(self) -> None:
+        set_language("es")
+        es = {v: _release(f"es {v}") for v in ("5.9.0", "5.10.2", "5.11.0", "5.12.0")}
+        en = {v: _release(f"en {v}") for v in (*es, "5.10.0")}
+        patcher = mock.patch(
+            "core.whats_new._load_catalog",
+            lambda lang: {"es": es, "en": en}.get(lang, {}),
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _versions(self, *args, **kwargs) -> list[str]:
+        return [e.release.version for e in get_whats_new_history(*args, **kwargs)]
+
+    def test_numeric_order_limit_and_no_future_versions(self) -> None:
+        self.assertEqual(self._versions("5.11.0"), ["5.11.0", "5.10.2", "5.10.0"])
+        self.assertEqual(self._versions("5.11.0", limit=2), ["5.11.0", "5.10.2"])
+
+    def test_unseen_flags(self) -> None:
+        def flags(seen: str) -> list[bool]:
+            return [e.unseen for e in get_whats_new_history("5.12.0", seen)]
+
+        self.assertEqual(flags("5.10.2"), [True, True, False])
+        self.assertEqual(flags(""), [True, False, False])
+        self.assertEqual(flags("5.12.0"), [False, False, False])
+
+    def test_rc_suffix(self) -> None:
+        history = get_whats_new_history("5.11.0-rc7", "5.10.2-rc1")
+        self.assertEqual(history[0].release.version, "5.11.0")
+        self.assertTrue(history[0].is_current)
+        self.assertEqual([e.unseen for e in history], [True, False, False])
+
+    def test_language_fallback_per_release(self) -> None:
+        history = get_whats_new_history("5.11.0", lang="es")
+        self.assertEqual(
+            [e.release.headline for e in history],
+            ["es 5.11.0", "es 5.10.2", "en 5.10.0"],
+        )
+
+    def test_current_without_entry_still_opens_history(self) -> None:
+        dlg = open_whats_new_dialog(_fake_page(), version="5.11.5")  # type: ignore[arg-type]
+        assert dlg is not None
+        self.assertEqual([h.data for h in _headers(dlg)], ["5.11.0", "5.10.2", "5.10.0"])
+        self.assertIn("v5.11.5", _texts(dlg.title))
+
+    def test_previous_sections_build_cards_on_first_expansion(self) -> None:
+        dlg = open_whats_new_dialog(
+            _fake_page(), version="5.12.0", last_seen_version="5.10.2"  # type: ignore[arg-type]
+        )
+        assert dlg is not None
+        headers = _headers(dlg)
+        self.assertEqual([h.data for h in headers], ["5.11.0", "5.10.2"])
+        self.assertIn("SIN VER", _texts(headers[0]))
+        self.assertNotIn("SIN VER", _texts(headers[1]))
+        bodies = [
+            n.content.controls[1]
+            for n in _walk(dlg.content)
+            if isinstance(n, ft.Container)
+            and isinstance(n.content, ft.Column)
+            and any(c is headers[0] for c in n.content.controls)
+        ]
+        self.assertEqual(len(bodies), 1)
+        body = bodies[0]
+        self.assertFalse(body.visible)
+        self.assertEqual(body.controls, [])
+        headers[0].on_click(None)
+        self.assertTrue(body.visible)
+        built = list(body.controls)
+        self.assertIn("T", _texts(body))
+        headers[0].on_click(None)
+        headers[0].on_click(None)
+        self.assertTrue(body.visible)
+        self.assertEqual(body.controls, built)
+
+
+class TestWhatsNewAllEntries(unittest.TestCase):
+    def test_every_entry_is_complete_and_uses_known_icons(self) -> None:
+        for lang in ("es", "en"):
+            raw = json.loads((_WHATS_NEW_DIR / f"{lang}.json").read_text("utf-8"))
+            for version, entry in raw.items():
+                for item in entry["items"]:
+                    with self.subTest(lang=lang, version=version, title=item["title"]):
+                        self.assertIn(item["kind"], VALID_WHATS_NEW_KINDS)
+                        self.assertIsInstance(getattr(PIcons, item["icon"], None), str)
 
 
 class TestWhatsNewCatalog(unittest.TestCase):

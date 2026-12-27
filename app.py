@@ -643,15 +643,18 @@ async def main(page: ft.Page) -> None:
         else:
             from core.whats_new import should_show_whats_new
 
+            last_seen = settings_store.get_last_seen_whats_new_version()
             if should_show_whats_new(
                 APP_VERSION,
-                settings_store.get_last_seen_whats_new_version(),
+                last_seen,
                 onboarding_done=True,
             ):
                 from ui.dialogs.whats_new_dialog import open_whats_new_dialog
 
                 settings_store.set_last_seen_whats_new_version(APP_VERSION)
-                open_whats_new_dialog(page, version=APP_VERSION)
+                open_whats_new_dialog(
+                    page, version=APP_VERSION, last_seen_version=last_seen
+                )
 
         if os.environ.get("MELOMANIAC_STARTUP_LOG") == "1":
             print(

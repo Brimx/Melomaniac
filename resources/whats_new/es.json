@@ -1,4 +1,46 @@
 {
+  "5.12.0": {
+    "headline": "Temas propios, nuevo aspecto y mejores coincidencias",
+    "summary": "Melomaniac 5.12.0 te deja crear tus temas, ajustar el aspecto de la app y encontrar mejor tus canciones.",
+    "items": [
+      {
+        "kind": "feat",
+        "icon": "SPARKLE",
+        "title": "Crea tus propios temas",
+        "body": "Elige cuatro colores y mira el resultado al instante. El contraste se ajusta solo para que todo se lea bien."
+      },
+      {
+        "kind": "feat",
+        "icon": "SLIDERS_HORIZONTAL",
+        "title": "Aspecto a tu gusto, con miniaturas",
+        "body": "Cambia la forma de las esquinas, usa barras ancladas o flotantes, activa el efecto cristal y coloca el panel derecho al lado o encima."
+      },
+      {
+        "kind": "feat",
+        "icon": "IMAGE",
+        "title": "Cuatro fondos japoneses nuevos",
+        "body": "Asanoha, Kikkō, Uroko y Tatewaku se suman a los fondos disponibles."
+      },
+      {
+        "kind": "improvement",
+        "icon": "MAGNIFYING_GLASS",
+        "title": "Canciones mejor encontradas",
+        "body": "La reproducción y las transferencias reconocen mejor versiones como Edit o Remaster, nombres japoneses y latinos y temas de más de 20 minutos."
+      },
+      {
+        "kind": "fix",
+        "icon": "WRENCH",
+        "title": "Barras flotantes y Android",
+        "body": "Las barras flotantes ya no tapan los controles. En Android la app se cierra por completo y el cambio de tema se aplica en todas partes."
+      },
+      {
+        "kind": "fix",
+        "icon": "KEY",
+        "title": "Sesiones del navegador",
+        "body": "Ahora se detectan las sesiones de Brave y otros navegadores Flatpak en Linux, y se recuperan si el llavero estaba bloqueado."
+      }
+    ]
+  },
   "5.11.0": {
     "headline": "Más rápida, menos RAM y más de 70 correcciones",
     "summary": "Melomaniac 5.11.0 reduce la memoria en PC, hace fluida la navegación en móvil, acelera cargas y transferencias y suma catálogo agrupado, reparador de tags y portadas, calidad por red y lossless opcional.",

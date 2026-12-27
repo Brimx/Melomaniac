@@ -13,6 +13,7 @@ from dataclasses import dataclass
 import json
 import logging
 from pathlib import Path
+import re
 import sys
 import threading
 from typing import Any
@@ -46,6 +47,24 @@ class WhatsNewRelease:
     headline: str
     summary: str
     items: tuple[WhatsNewItem, ...]
+
+
+@dataclass(frozen=True)
+class WhatsNewHistoryEntry:
+    """Una versión del historial de novedades y su estado para el usuario."""
+
+    release: WhatsNewRelease
+    is_current: bool
+    unseen: bool
+
+
+def _version_key(version: str) -> tuple[int, ...] | None:
+    """Parte numérica comparable de ``version``; ignora sufijos como ``-rc7``."""
+    match = re.match(r"\s*[vV]?(\d+(?:\.\d+)*)", str(version or ""))
+    if match is None:
+        return None
+    parts = tuple(int(part) for part in match.group(1).split("."))
+    return parts + (0,) * (3 - len(parts))
 
 
 def _candidate_catalog_paths(lang: str) -> list[Path]:
@@ -148,6 +167,41 @@ def get_whats_new(
         if parsed is not None:
             return parsed
     return None
+
+
+def get_whats_new_history(
+    current_version: str,
+    last_seen_version: str = "",
+    lang: str | None = None,
+    limit: int = 3,
+) -> tuple[WhatsNewHistoryEntry, ...]:
+    """Versión instalada y anteriores catalogadas, de la más nueva a la más antigua.
+
+    ``limit`` es el total de entradas. Sin ``last_seen_version`` solo la
+    instalada cuenta como no vista.
+    """
+    current = _version_key(current_version)
+    if current is None:
+        return ()
+    seen = _version_key(last_seen_version)
+    active_lang = str(lang or get_language()).strip().lower()
+    candidates: dict[tuple[int, ...], str] = {}
+    for code in (active_lang, *_FALLBACK_LANGUAGES):
+        for version in _load_catalog(code):
+            key = _version_key(version)
+            if key is not None and key <= current:
+                candidates.setdefault(key, version)
+    entries: list[WhatsNewHistoryEntry] = []
+    for key in sorted(candidates, reverse=True):
+        if len(entries) >= limit:
+            break
+        release = get_whats_new(candidates[key], lang=active_lang)
+        if release is None:
+            continue
+        is_current = key == current
+        unseen = is_current if seen is None else key > seen
+        entries.append(WhatsNewHistoryEntry(release, is_current, unseen))
+    return tuple(entries)
 
 
 def should_show_whats_new(

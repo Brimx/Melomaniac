@@ -1,4 +1,46 @@
 {
+  "5.12.0": {
+    "headline": "Custom themes, a new look and better matches",
+    "summary": "Melomaniac 5.12.0 lets you build your own themes, adjust how the app looks and find your songs more reliably.",
+    "items": [
+      {
+        "kind": "feat",
+        "icon": "SPARKLE",
+        "title": "Make your own themes",
+        "body": "Pick four colours and see the result right away. Contrast adjusts itself so everything stays readable."
+      },
+      {
+        "kind": "feat",
+        "icon": "SLIDERS_HORIZONTAL",
+        "title": "Your look, with thumbnails",
+        "body": "Change the corner shape, use docked or floating bars, turn on glass and place the right panel beside or on top."
+      },
+      {
+        "kind": "feat",
+        "icon": "IMAGE",
+        "title": "Four new Japanese backgrounds",
+        "body": "Asanoha, Kikkō, Uroko and Tatewaku join the available backgrounds."
+      },
+      {
+        "kind": "improvement",
+        "icon": "MAGNIFYING_GLASS",
+        "title": "Better song matching",
+        "body": "Playback and transfers now handle versions such as Edit or Remaster, Japanese and Latin names, and songs over 20 minutes."
+      },
+      {
+        "kind": "fix",
+        "icon": "WRENCH",
+        "title": "Floating bars and Android",
+        "body": "Floating bars no longer cover controls. On Android the app now closes fully and theme changes apply everywhere."
+      },
+      {
+        "kind": "fix",
+        "icon": "KEY",
+        "title": "Browser sessions",
+        "body": "Sessions from Brave and other Flatpak browsers on Linux are now found, and they recover if the keyring was locked."
+      }
+    ]
+  },
   "5.11.0": {
     "headline": "Faster, lower RAM, and 70+ fixes",
     "summary": "Melomaniac 5.11.0 cuts desktop RAM use, makes mobile navigation smooth, speeds up loading and transfers, and adds grouped Library views, tag & cover repair, per-network quality, and optional lossless.",

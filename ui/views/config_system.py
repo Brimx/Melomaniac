@@ -65,7 +65,11 @@ def _on_show_welcome(view, e=None) -> None:
 def _on_show_whats_new(view, e=None) -> None:
     from ui.dialogs.whats_new_dialog import open_whats_new_dialog
 
-    open_whats_new_dialog(view._page_ref, version=APP_VERSION)
+    open_whats_new_dialog(
+        view._page_ref,
+        version=APP_VERSION,
+        last_seen_version=settings_store.get_last_seen_whats_new_version(),
+    )
 
 
 def _on_show_legal_notice(view, e=None) -> None:
