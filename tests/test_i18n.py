@@ -71,6 +71,9 @@ class I18nCoreTests(unittest.TestCase):
         env = patch.dict("core.i18n.os.environ", {}, clear=True)
         env.start()
         self.addCleanup(env.stop)
+        platform = patch("core.i18n._platform_language", return_value="")
+        platform.start()
+        self.addCleanup(platform.stop)
         with patch("core.i18n.locale.getlocale", return_value=("en_US", "UTF-8")):
             self.assertEqual(i18n.set_language("auto"), "en")
             self.assertEqual(i18n.get_language(), "en")
@@ -84,6 +87,28 @@ class I18nCoreTests(unittest.TestCase):
 
         with patch("core.i18n.locale.getlocale", side_effect=ValueError("bad locale")):
             self.assertEqual(i18n.set_language("auto"), "es")
+
+    @unittest.skipUnless(sys.platform == "win32", "API de Windows")
+    def test_windows_auto_uses_interface_language_not_region(self) -> None:
+        import ctypes
+
+        with (
+            patch.dict("core.i18n.os.environ", {}, clear=True),
+            patch("core.i18n.locale.getlocale", return_value=("English_United States", "1252")),
+        ):
+            for lang_id, expected in ((0x080A, "es"), (0x0409, "en"), (0x0809, "en")):
+                with patch.object(ctypes.windll.kernel32, "GetUserDefaultUILanguage", return_value=lang_id):
+                    self.assertEqual(i18n.set_language("auto"), expected)
+
+    def test_android_auto_reads_the_system_property(self) -> None:
+        with (
+            patch.dict("core.i18n.os.environ", {}, clear=True),
+            patch("core.i18n.sys.platform", "android"),
+            patch.object(sys, "getandroidapilevel", lambda: 34, create=True),
+            patch("core.i18n._command_output", side_effect=lambda _cmd, prop: {
+                "persist.sys.locale": "", "ro.product.locale": "en-US"}[prop]),
+        ):
+            self.assertEqual(i18n.set_language("auto"), "en")
 
     def test_explicit_and_invalid_language(self) -> None:
         for value in ("en", "en-US", "en_US.UTF-8"):
@@ -241,7 +266,7 @@ class I18nSettingsAndConfigTests(unittest.TestCase):
 
         i18n.set_language("es")
         view = ConfigView(page)
-        view.select_section("apariencia", update=False)
+        view.select_section("general", update=False)
         self.assertIsNotNone(view._language_seg)
 
         with patch("ui.views.config_preferences.notify") as mock_notify:
@@ -252,6 +277,52 @@ class I18nSettingsAndConfigTests(unittest.TestCase):
                 page, i18n.t("config.appearance.language.restart_notice", language="English")
             )
         self.assertEqual(i18n.set_language(settings_store.get_language()), "en")
+
+
+class OnboardingLanguageTests(I18nSettingsAndConfigTests):
+    """El idioma se elige primero, antes de construir la app."""
+
+    test_settings_store_language_roundtrip = None
+    test_config_view_language_selector_persists_and_notifies = None
+
+    def _view(self, phase: str):
+        from ui.setup.onboarding import OnboardingView
+
+        page = MagicMock(width=1280.0, height=800.0, overlay=[], services=[])
+        page.window.width, page.window.height = 1280.0, 800.0
+        closed = []
+        view = OnboardingView(page, on_close=lambda: closed.append(True), bg_mode="none", phase=phase)
+        view.update = lambda: None
+        return view, closed
+
+    def test_language_phase_switches_texts_live_and_keeps_onboarding_pending(self) -> None:
+        import asyncio
+
+        i18n.set_language("es")
+        view, closed = self._view("language")
+        self.assertEqual(view._title.value, "Elige tu idioma")
+        self.assertEqual(view._counter.value.split("/")[0], "1")
+        self.assertGreater(int(view._counter.value.split("/")[1]), 1)
+
+        view._items.controls[1].on_click(None)
+        self.assertEqual(view._title.value, "Choose your language")
+        self.assertEqual((settings_store.get_language(), i18n.get_language()), ("en", "en"))
+        self.assertTrue(all(c.opacity == 1 for c in view._items.controls))
+
+        asyncio.run(view._close())
+        self.assertEqual(closed, [True])
+        self.assertFalse(settings_store.get_onboarding_done())
+
+    def test_tour_continues_after_language_and_full_guide_includes_it(self) -> None:
+        import asyncio
+
+        tour, _closed = self._view("tour")
+        full, _closed = self._view("full")
+        self.assertEqual(tour._steps[0].key, "welcome")
+        self.assertTrue(tour._counter.value.startswith("2/"))
+        self.assertEqual(full._steps[0].key, "language")
+        asyncio.run(tour._close())
+        self.assertTrue(settings_store.get_onboarding_done())
 
 
 class I18nIntegrationTests(unittest.IsolatedAsyncioTestCase):

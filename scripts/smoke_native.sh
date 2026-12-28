@@ -6,6 +6,9 @@ if [[ ${1:-} != --inside-session ]]; then
     exec dbus-run-session -- xvfb-run -a bash "$0" --inside-session
 fi
 
+# Sin esto, la primera ejecución espera a que se elija idioma y no construye la app.
+mkdir -p "$HOME/.config/melomaniac"
+echo '{"onboarding_done": true}' >"$HOME/.config/melomaniac/settings.json"
 log=$(mktemp)
 /usr/bin/melomaniac >"$log" 2>&1 &
 pid=$!

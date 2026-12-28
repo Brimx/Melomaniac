@@ -509,11 +509,10 @@ class TestConfigAppearanceControls(unittest.TestCase):
             _on_texture_intensity_change=noop,
             _on_scene_blur_change=noop,
             _on_explicit_badge_change=noop,
-            _on_language_change=noop,
             select_section=noop,
         )
         cards = build_apariencia_section(dummy_view)
-        self.assertGreaterEqual(len(cards), 6)
+        self.assertGreaterEqual(len(cards), 5)
         self.assertIsNotNone(getattr(dummy_view, "_radius_preset_seg", None))
         self.assertIsNotNone(getattr(dummy_view, "_surface_style_seg", None))
         self.assertIsNotNone(getattr(dummy_view, "_glass_effect_sw", None))

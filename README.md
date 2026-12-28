@@ -74,7 +74,7 @@ I later added a local library and a built-in player. I use Linux and wanted to l
 - **Results panel** — When a batch finishes you see what was downloaded, what already existed, what failed, and what was missing; you can re-search the track on YouTube, pick another candidate, or retry in another format.
 - **Browser session** — In most cases there is nothing to configure: it detects your active Firefox/Chromium session in memory. Manual credentials are available through the built-in wizard.
 - **Appearance and accessibility** — Six dark themes and the light Washi theme, with live switching, independent UI and text scaling, enhanced focus, and reduced motion.
-- **Spanish and English** — Choose your interface language in **Settings → Appearance** and restart to apply it.
+- **Spanish and English** — Choose your interface language in **Settings → General** and restart to apply it.
 - **Updates and feedback** — Verified updates for compatible packages. Send feedback with `F2` or from **Settings → About**; diagnostics are optional and reports become public GitHub issues.
 
 ## Screenshots

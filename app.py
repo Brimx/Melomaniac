@@ -110,6 +110,37 @@ def _default_arm_force_exit(delay_s: float = 4.0) -> None:
     _threading.Thread(target=_force_exit, daemon=True, name="force-exit").start()
 
 
+def _mount_scaled(page: ft.Page, content: ft.Control) -> None:
+    """Deja ``content`` como única raíz de la página, con la escala de interfaz aplicada."""
+    from ui.components.widgets import sync_ui_scale_viewport
+
+    scale_host = ft.Container(content=content, left=0, right=0, top=0, bottom=0)
+    page._ui_scale_host = scale_host  # type: ignore[attr-defined]
+    sync_ui_scale_viewport(page)
+    page.controls.clear()
+    page.add(ft.Stack([scale_host], expand=True, clip_behavior=ft.ClipBehavior.HARD_EDGE))
+
+
+async def _choose_language(page: ft.Page) -> None:
+    """Primera ejecución: el idioma se elige antes de construir la app, sin reiniciar."""
+    from ui.components.widgets import sync_ui_scale_viewport
+    from ui.setup.onboarding import OnboardingView
+
+    def _on_resize(_e=None) -> None:
+        # El tamaño real llega después del primer dibujo; la app aún no lo atiende.
+        sync_ui_scale_viewport(page)
+        page.update()
+
+    chosen = asyncio.Event()
+    page.on_resize = _on_resize
+    _mount_scaled(page, OnboardingView(page, on_close=chosen.set, phase="language"))
+    try:
+        await chosen.wait()
+    finally:
+        page.on_resize = None
+    page.controls.clear()
+
+
 async def run_hard_cleanup(
     app_inst,
     state_inst,
@@ -455,6 +486,10 @@ async def main(page: ft.Page) -> None:
         page.theme = oled_theme
         page.dark_theme = oled_theme
 
+        first_run = not settings_store.get_onboarding_done()
+        if first_run:
+            await _choose_language(page)
+
         # Pantalla de carga inmediata mientras se inicializan estado, SQLite y vistas.
         from ui.theme.tokens import ACCENT, TEXT_MUTED
 
@@ -596,32 +631,15 @@ async def main(page: ft.Page) -> None:
 
         # Pila raíz: la app y, encima, la bienvenida (primera ejecución o
         # reabierta desde Config). Al cerrar se retira el overlay.
-        from ui.components.widgets import sync_ui_scale_viewport
-
         root_stack = ft.Stack([ui.root], expand=True, fit=ft.StackFit.EXPAND)
-        scale_host = ft.Container(
-            content=root_stack,
-            left=0,
-            right=0,
-            top=0,
-            bottom=0,
-        )
-        page._ui_scale_host = scale_host  # type: ignore[attr-defined]
-        sync_ui_scale_viewport(page)
-        viewport_host = ft.Stack(
-            [scale_host],
-            expand=True,
-            clip_behavior=ft.ClipBehavior.HARD_EDGE,
-        )
-        page.controls.clear()
-        page.add(viewport_host)
+        _mount_scaled(page, root_stack)
         background_jobs = None
         if on_android and getattr(ui, "player_bar", None) is not None:
             from ui.mobile.background_jobs import BackgroundJobs
 
             background_jobs = BackgroundJobs(state, page, ui.player_bar.background_jobs)
 
-        def show_onboarding() -> None:
+        def show_onboarding(phase: str = "full") -> None:
             from ui.setup.onboarding import OnboardingView
 
             def _close() -> None:
@@ -638,7 +656,7 @@ async def main(page: ft.Page) -> None:
                     bg_mode = "disco"
             overlay = OnboardingView(
                 page, on_connect=auth_manager.open_wizard, on_close=_close,
-                bg_mode=bg_mode, state=state,
+                bg_mode=bg_mode, state=state, phase=phase,
             )
             root_stack.controls.append(overlay)
             ui._dismiss_onboarding = _close
@@ -647,9 +665,9 @@ async def main(page: ft.Page) -> None:
         ui.on_show_welcome = show_onboarding
         from core.config import APP_VERSION
 
-        if not settings_store.get_onboarding_done():
+        if first_run:
             settings_store.set_last_seen_whats_new_version(APP_VERSION)
-            show_onboarding()
+            show_onboarding("tour")
         else:
             from core.whats_new import should_show_whats_new
 

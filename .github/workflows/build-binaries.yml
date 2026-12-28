@@ -122,6 +122,9 @@ jobs:
             bash -se -- "/packages/Melomaniac-v${VERSION}-x86_64.AppImage" <<'SMOKE'
           # Sin mpv en la imagen: solo suena con la libmpv incluida.
           timeout 90 "$1" --appimage-extract-and-run --audio-selftest </dev/null
+          # Sin esto, la primera ejecución espera a que se elija idioma y no construye la app.
+          mkdir -p "$HOME/.config/melomaniac"
+          echo '{"onboarding_done": true}' >"$HOME/.config/melomaniac/settings.json"
           "$1" --appimage-extract-and-run >/tmp/appimage-startup.log 2>&1 &
           app_pid=$!
           trap 'kill "$app_pid" 2>/dev/null || true' EXIT
@@ -152,6 +155,9 @@ jobs:
             bash -se -- "/packages/Melomaniac-v${VERSION}-x86_64.AppImage" <<'SMOKE'
           # Sin mpv en la imagen: solo suena con la libmpv incluida.
           timeout 90 "$1" --appimage-extract-and-run --audio-selftest </dev/null
+          # Sin esto, la primera ejecución espera a que se elija idioma y no construye la app.
+          mkdir -p "$HOME/.config/melomaniac"
+          echo '{"onboarding_done": true}' >"$HOME/.config/melomaniac/settings.json"
           "$1" --appimage-extract-and-run >/tmp/appimage-startup.log 2>&1 &
           app_pid=$!
           trap 'kill "$app_pid" 2>/dev/null || true' EXIT

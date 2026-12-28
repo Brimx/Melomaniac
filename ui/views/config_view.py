@@ -66,6 +66,7 @@ from ui.views.config_sections import (
     build_conexiones_section,
     build_datos_section,
     build_descargas_section,
+    build_general_section,
     build_reproduccion_section,
 )
 from ui.views import config_connections, config_preferences, config_storage, config_system
@@ -110,7 +111,7 @@ class ConfigView(ft.Container):
         if hasattr(page, "services") and isinstance(page.services, list):
             page.services.append(self._picker)
 
-        self._active_section: str = CONFIG_SECTIONS[0][0]
+        self._active_section: str = "conexiones"
         self._refresh_gen: int = 0
         self._view_width: float = 0.0
         self._is_compact, self._is_wide = self._compute_breakpoints()
@@ -466,6 +467,8 @@ class ConfigView(ft.Container):
         return _BODY_MAX_W
 
     def _build_section_controls(self, section_id: str) -> list[ft.Control]:
+        if section_id == "general":
+            return build_general_section(self)
         if section_id == "conexiones":
             return build_conexiones_section(self)
         if section_id == "reproduccion":

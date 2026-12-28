@@ -74,7 +74,7 @@ Después le añadí una biblioteca local y un reproductor integrado. Uso Linux y
 - **Panel de resultados** — Al terminar una descarga ves qué se descargó, qué ya existía, qué falló y qué faltó; puedes rebuscar la pista en YouTube, elegir otro candidato o reintentar en otro formato.
 - **Sesión desde el navegador** — En la mayoría de los casos no hay nada que configurar: detecta tu sesión activa de Firefox/Chromium en memoria. Credenciales manuales disponibles vía asistente integrado.
 - **Apariencia y accesibilidad** — Seis temas oscuros y Washi claro, con aplicación en vivo, escala de interfaz y texto por separado, foco reforzado y movimiento reducido.
-- **Español e inglés** — Elige el idioma de la interfaz en **Config → Apariencia** y reinicia para aplicarlo.
+- **Español e inglés** — Elige el idioma de la interfaz en **Config → General** y reinicia para aplicarlo.
 - **Actualizaciones y feedback** — Actualizaciones verificadas en los binarios compatibles. Envía comentarios con `F2` o desde **Config → Acerca de**; el diagnóstico es opcional y el reporte se publica en GitHub.
 
 ## Capturas

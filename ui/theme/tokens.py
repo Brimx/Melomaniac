@@ -384,9 +384,10 @@ def resolve_effective_theme(theme_id: str | None, page=None, *, brightness: str 
     if tid == "system":
         candidates = (
             brightness,
+            # El último evento del SO manda; ``page`` puede conservar el del arranque.
+            _PLATFORM_BRIGHTNESS_OVERRIDE,
             getattr(page, "platform_brightness", None) if page is not None else None,
             getattr(getattr(page, "media", None), "platform_brightness", None) if page is not None else None,
-            _PLATFORM_BRIGHTNESS_OVERRIDE,
         )
         for cand in candidates:
             if cand is None:

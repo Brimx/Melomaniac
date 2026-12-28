@@ -21,6 +21,7 @@ from typing import Callable
 import flet as ft
 
 from core.config import AUDIO_FORMATS, PLATFORM_ORDER
+from core import i18n
 from core.i18n import t
 from services import settings_store
 from ui.components.skeletons import is_reduced_motion
@@ -28,7 +29,7 @@ from ui.theme.fonts import FONT_HEADLINE, FONT_TEXT, mono_family
 from ui.theme.icons import PIcons, app_icon
 from ui.setup.onboarding_bg import OnboardingBackground, OnboardingDiscoBackground
 from ui.theme.tokens import (
-    ACCENT, BG_DEEP, BG_PANEL, BG_SURFACE, BORDER_CONTROL, BORDER_MUTED, FS_META, FS_ROW,
+    ACCENT, BG_DEEP, BG_PANEL, BG_SURFACE, BORDER_CONTROL, BORDER_MUTED, FS_META, FS_ROW, MOBILE_TOUCH_TARGET,
     FS_SEC, FS_SM, MOTION_ENTER_MS, MOTION_PANEL_MS,
     ONBOARDING_CARD_ALPHA, ONBOARDING_CARD_H, ONBOARDING_CARD_W,
     ONBOARDING_SLIDE, ONBOARDING_STAGGER_MS, PLAYER_PROGRESS_ANIM_MS, PLAYER_PROGRESS_H,
@@ -82,6 +83,55 @@ def _feature(icon: str, title: str, text: str) -> ft.Control:
 
 
 # ── pasos ──────────────────────────────────────────────────────────────
+
+def _choice_tile(label: str, desc: str, *, active: bool, on_click, leading=None) -> tuple[ft.Container, ft.Control]:
+    """Opción elegible de un paso (idioma, tema). Devuelve ``(tarjeta, marca)``."""
+    from ui.theme import tokens as tok_mod
+
+    check = app_icon(PIcons.CHECK_CIRCLE, size=18, color=tok_mod.ACCENT)
+    check.visible = active
+    texts = [app_text(label, size=FS_SM, color=TEXT_PRIMARY, font_family=FONT_HEADLINE)]
+    note = None
+    if desc:
+        note = app_text(desc, size=FS_META, color=TEXT_PRIMARY if active else TEXT_MUTED, font_family=FONT_TEXT)
+        texts.append(note)
+    tile = ft.Container(
+        bgcolor=tok_mod.ACCENT_HALO if active else tok_mod.BG_SURFACE,
+        border=ft.Border.all(1.5 if active else 0.8, tok_mod.ACCENT if active else tok_mod.BORDER_MUTED),
+        border_radius=RADIUS_SM,
+        padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_2),
+        ink=True,
+        on_click=on_click,
+        content=ft.Row(
+            controls=[
+                *([leading] if leading is not None else []),
+                ft.Column(controls=texts, spacing=0, expand=True, tight=True),
+                check,
+            ],
+            spacing=SPACE_2,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+    )
+    tile.data = note
+    return tile, check
+
+
+def _step_language(view: "OnboardingView") -> list[ft.Control]:
+    """Cada idioma se nombra a sí mismo: se entiende aunque el actual no."""
+    items: list[ft.Control] = []
+    for code in ("es", "en"):
+        tile, _check = _choice_tile(
+            t(f"config.appearance.language.{code}"), "",
+            active=code == i18n.get_language(),
+            on_click=lambda _e, c=code: view.set_language(c),
+        )
+        tile.height = MOBILE_TOUCH_TARGET
+        items.append(tile)
+    if not view.choosing_language:
+        items.append(app_text(t("setup.onboarding.language.restart_hint"), size=FS_META, color=TEXT_MUTED,
+                              font_family=FONT_TEXT))
+    return items
+
 
 def _step_welcome(view: "OnboardingView") -> list[ft.Control]:
     return [
@@ -433,32 +483,9 @@ def _step_appearance(view: "OnboardingView") -> list[ft.Control]:
 
     def _build_option(tid: str, label: str, desc: str) -> ft.Container:
         active = tid == selected_ref[0]
-        check = app_icon(PIcons.CHECK_CIRCLE, size=18, color=tok_mod.ACCENT)
-        check.visible = active
-        tile = ft.Container(
-            bgcolor=tok_mod.ACCENT_HALO if active else tok_mod.BG_SURFACE,
-            border=ft.Border.all(1.5 if active else 0.8, tok_mod.ACCENT if active else tok_mod.BORDER_MUTED),
-            border_radius=RADIUS_SM,
-            padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_2),
-            ink=True,
+        tile, check = _choice_tile(
+            label, desc, active=active, leading=_swatch_dots(tid),
             on_click=lambda _e, target=tid: _pick(target),
-            content=ft.Row(
-                controls=[
-                    _swatch_dots(tid),
-                    ft.Column(
-                        controls=[
-                            app_text(label, size=FS_SM, color=TEXT_PRIMARY, font_family=FONT_HEADLINE),
-                            app_text(desc, size=FS_META, color=TEXT_MUTED, font_family=FONT_TEXT),
-                        ],
-                        spacing=0,
-                        expand=True,
-                        tight=True,
-                    ),
-                    check,
-                ],
-                spacing=SPACE_2,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            ),
         )
         rows_by_id[tid] = (tile, check)
         return tile
@@ -508,7 +535,10 @@ class Step:
 
 
 # Única lista de pasos. Añadir aquí al integrar funciones nuevas.
+# «language» va primero: en la primera ejecución se muestra antes de construir la app.
 ONBOARDING_STEPS: tuple[Step, ...] = (
+    Step("language", PIcons.GLOBE, "setup.onboarding.step.language.title",
+         "setup.onboarding.step.language.subtitle", _step_language),
     Step("welcome", PIcons.HAND_WAVING, "setup.onboarding.step.welcome.title",
          "setup.onboarding.step.welcome.subtitle",
          _step_welcome),
@@ -542,6 +572,8 @@ class OnboardingView(ft.Container):
         on_close: Se invoca tras el fundido de salida (quitar el overlay).
         bg_mode: Fondo animado (``"disco"`` por defecto o lectura de ``settings_store.get_bg_mode()``,
             ``"constellation"``, ``"vinyl"`` o ``"none"``).
+        phase: ``"language"`` solo elige el idioma (antes de construir la app),
+            ``"tour"`` sigue desde el paso siguiente y ``"full"`` recorre todo.
     """
 
     @staticmethod
@@ -559,7 +591,7 @@ class OnboardingView(ft.Container):
     def __init__(self, page: ft.Page, on_connect: Callable[[], None] | None = None,
                  on_close: Callable[[], None] | None = None,
                  bg_mode: str | None = None,
-                 state=None) -> None:
+                 state=None, phase: str = "full") -> None:
         super().__init__(
             expand=True, bgcolor=BG_DEEP, opacity=1,
             animate_opacity=ft.Animation(MOTION_PANEL_MS, ft.AnimationCurve.EASE_IN_OUT),
@@ -568,6 +600,7 @@ class OnboardingView(ft.Container):
         self._on_connect = on_connect
         self._on_close = on_close
         self._state = state
+        self.choosing_language = phase == "language"
         self._index = 0
         self._busy = False
         self._mounted = False
@@ -605,6 +638,13 @@ class OnboardingView(ft.Container):
             if self._mobile_only
             else ONBOARDING_STEPS
         )
+        self._total = len(self._steps)
+        self._offset = 0
+        if self.choosing_language:
+            self._steps = self._steps[:1]
+        elif phase == "tour":
+            self._steps = self._steps[1:]
+            self._offset = 1
         _compact = is_compact(page)
         self._compact = _compact
         if _compact:
@@ -647,14 +687,10 @@ class OnboardingView(ft.Container):
             ], spacing=SPACE_1, scroll=ft.ScrollMode.AUTO),
         )
         btn_h = 38 if _compact else 40
-        self._skip_btn = _ghost_btn(t("setup.onboarding.nav.skip"), PIcons.SKIP_FORWARD, self._on_skip, width=None if _compact else 120, height=btn_h)
-        self._back_btn = _ghost_btn(t("setup.onboarding.nav.back"), PIcons.ARROW_LEFT, self._on_back, width=None if _compact else 130, height=btn_h)
+        self._btn_h = btn_h
         self._next_slot = ft.Container()
 
-        nav_row = ft.Row(
-            controls=[
-                self._skip_btn, ft.Container(expand=True), self._back_btn, self._next_slot,
-            ],
+        self._nav_row = ft.Row(
             spacing=SPACE_2,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         )
@@ -676,7 +712,7 @@ class OnboardingView(ft.Container):
                 ], spacing=SPACE_3, vertical_alignment=ft.CrossAxisAlignment.CENTER),
                 ft.Container(height=SPACE_2 if _compact else SPACE_3),
                 self._body,
-                nav_row,
+                self._nav_row,
             ], spacing=SPACE_2),
         )
         self._stack = ft.Stack(
@@ -684,7 +720,22 @@ class OnboardingView(ft.Container):
             controls=[self._bg, ft.Container(expand=True, alignment=ft.Alignment.CENTER, content=card)],
         )
         self.content = self._stack
+        self._build_nav()
         self._render(initial=True)
+
+    def _build_nav(self) -> None:
+        self._skip_btn = _ghost_btn(t("setup.onboarding.nav.skip"), PIcons.SKIP_FORWARD, self._on_skip,
+                                    width=None if self._compact else 120, height=self._btn_h)
+        self._back_btn = _ghost_btn(t("setup.onboarding.nav.back"), PIcons.ARROW_LEFT, self._on_back,
+                                    width=None if self._compact else 130, height=self._btn_h)
+        self._nav_row.controls = [self._skip_btn, ft.Container(expand=True), self._back_btn, self._next_slot]
+
+    def set_language(self, code: str) -> None:
+        """Guarda el idioma y repinta la guía al momento."""
+        settings_store.set_language(code)
+        i18n.set_language(code)
+        self._build_nav()
+        self._render(entering=False)
 
     # ── fondo variable ─────────────────────────────────────────────────
 
@@ -852,8 +903,7 @@ class OnboardingView(ft.Container):
     # ── utilidades de pasos ────────────────────────────────────────────
 
     def _fill_width(self, index: int) -> float:
-        total = max(1, len(self._steps))
-        return self._track_w * (index + 1) / total
+        return self._track_w * (index + self._offset + 1) / self._total
 
     @staticmethod
     def download_dir() -> str:
@@ -899,25 +949,27 @@ class OnboardingView(ft.Container):
 
     # ── render ─────────────────────────────────────────────────────────
 
-    def _render(self, initial: bool = False) -> None:
+    def _render(self, initial: bool = False, *, entering: bool = True) -> None:
         step = self._steps[self._index]
         last = self._index == len(self._steps) - 1
         self._icon.value = step.icon
         self._title.value = step.title
         self._subtitle.value = step.subtitle
-        self._counter.value = f"{self._index + 1}/{len(self._steps)}"
+        self._counter.value = f"{self._index + self._offset + 1}/{self._total}"
         self._fill.width = self._fill_width(self._index)
         self._items.controls = step.build(self)
         for c in self._items.controls:
-            c.opacity = 0
+            c.opacity = 0 if entering else 1
             c.animate_opacity = ft.Animation(MOTION_ENTER_MS, ft.AnimationCurve.EASE_IN_OUT)
         self._back_btn.visible = self._index > 0
         self._skip_btn.visible = not last
         next_w = None if self._compact else 150
         next_h = 38 if self._compact else 40
         self._next_slot.content = (
-            _primary_btn(t("setup.onboarding.nav.start"), PIcons.CHECK, self._on_finish, width=next_w, height=next_h) if last
-            else _primary_btn(t("setup.onboarding.nav.next"), PIcons.ARROW_RIGHT, self._on_next, width=next_w, height=next_h)
+            _primary_btn(t("setup.onboarding.nav.start"), PIcons.CHECK, self._on_finish, width=next_w, height=next_h)
+            if last and not self.choosing_language
+            else _primary_btn(t("setup.onboarding.nav.next"), PIcons.ARROW_RIGHT,
+                              self._on_finish if last else self._on_next, width=next_w, height=next_h)
         )
         if not initial:
             self.update()
@@ -981,7 +1033,8 @@ class OnboardingView(ft.Container):
         if self._busy:
             return
         self._busy = True
-        settings_store.set_onboarding_done(True)
+        if not self.choosing_language:
+            settings_store.set_onboarding_done(True)
         self._restore_key_handler()
         self.opacity = 0
         try:

@@ -42,6 +42,11 @@ class TestStreamBadgeThemeAndFileImport(unittest.TestCase):
                 tokens.resolve_effective_theme("system", page=SimpleNamespace(), brightness="light"),
                 "washi",
             )
+            # El evento más reciente gana al valor con el que arrancó la página.
+            tokens.set_platform_brightness_override("light")
+            self.assertEqual(
+                tokens.resolve_effective_theme("system", page=SimpleNamespace(platform_brightness="dark")), "washi",
+            )
         finally:
             tokens.set_platform_brightness_override(None)
 

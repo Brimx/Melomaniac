@@ -367,13 +367,16 @@ class PlaylistManagerUI:
         page.on_resize = _on_resize
 
         def _on_platform_brightness_change(e=None):
+            from ui.shell.nav_rail import apply_bg_texture
+            from ui.theme.tokens import reload_theme_live, set_platform_brightness_override
+
+            # Se guarda aunque haya un tema fijo: al volver a «Sistema» debe valer.
+            raw_b = getattr(e, "data", None) if e is not None else None
+            if raw_b:
+                set_platform_brightness_override(str(raw_b))
             if settings_store.get_theme() != "system":
                 return
-            from ui.shell.nav_rail import apply_bg_texture
-            from ui.theme.tokens import reload_theme_live
-
-            raw_b = getattr(e, "data", None) if e is not None else None
-            reload_theme_live(self.page, "system", brightness=str(raw_b) if raw_b else None)
+            reload_theme_live(self.page, "system")
             apply_bg_texture(getattr(self, "_bg_texture_layer", None))
             safe_update(self.page)
 

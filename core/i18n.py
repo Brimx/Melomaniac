@@ -14,6 +14,7 @@ import locale
 import logging
 import os
 import re
+import subprocess
 import sys
 import threading
 from pathlib import Path
@@ -49,6 +50,36 @@ def normalize_language(value: str | None) -> str:
     return base if base in _CATALOG_LANGUAGES else "auto"
 
 
+def _command_output(*args: str) -> str:
+    try:
+        return subprocess.run(args, capture_output=True, text=True, timeout=2, check=False).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def _platform_language() -> str:
+    """Idioma de la interfaz del SO donde ``locale`` no lo da en formato ISO.
+
+    ``locale.getlocale()`` devuelve ``English_United States`` en Windows (y la
+    región, no el idioma de la interfaz) y nada en Android ni en apps de macOS.
+    """
+    if sys.platform == "win32":
+        import ctypes
+
+        try:
+            return _locale_base(locale.windows_locale.get(ctypes.windll.kernel32.GetUserDefaultUILanguage()))
+        except (AttributeError, OSError):
+            return ""
+    if hasattr(sys, "getandroidapilevel"):
+        for prop in ("persist.sys.locale", "ro.product.locale"):
+            if base := _locale_base(_command_output("/system/bin/getprop", prop)):
+                return base
+    elif sys.platform == "darwin":
+        languages = re.findall(r"[A-Za-z][\w-]*", _command_output("defaults", "read", "-g", "AppleLanguages"))
+        return _locale_base(languages[0]) if languages else ""
+    return ""
+
+
 def _resolve_system_language() -> str:
     for candidate in os.environ.get("LANGUAGE", "").split(":"):
         base = _locale_base(candidate)
@@ -58,6 +89,8 @@ def _resolve_system_language() -> str:
         base = _locale_base(os.environ.get(key))
         if base and base not in ("c", "posix"):
             return base if base in _CATALOG_LANGUAGES else _DEFAULT_LANGUAGE
+    if base := _platform_language():
+        return base if base in _CATALOG_LANGUAGES else _DEFAULT_LANGUAGE
     try:
         lang_code = locale.getlocale()[0]
     except ValueError:

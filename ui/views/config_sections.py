@@ -68,16 +68,17 @@ from ui.theme.tokens import (
     WARNING,
 )
 
-# Orden canónico de las 8 secciones de Config.
+# Orden canónico de las 9 secciones de Config.
 CONFIG_SECTIONS: tuple[tuple[str, str, str, str], ...] = (
-    ("conexiones", "01", "config.section.connections", PIcons.LINK),
-    ("reproduccion", "02", "config.section.playback", PIcons.PLAY),
-    ("descargas", "03", "config.section.downloads", PIcons.DOWNLOAD_SIMPLE),
-    ("biblioteca", "04", "config.section.library", PIcons.BOOKS),
-    ("accesibilidad", "05", "config.section.accessibility", PIcons.EYE),
-    ("apariencia", "06", "config.section.appearance", PIcons.SPARKLE),
-    ("datos", "07", "config.section.data", PIcons.FLOPPY_DISK),
-    ("acerca", "08", "config.section.about", PIcons.INFO),
+    ("general", "01", "config.section.general", PIcons.GEAR),
+    ("conexiones", "02", "config.section.connections", PIcons.LINK),
+    ("reproduccion", "03", "config.section.playback", PIcons.PLAY),
+    ("descargas", "04", "config.section.downloads", PIcons.DOWNLOAD_SIMPLE),
+    ("biblioteca", "05", "config.section.library", PIcons.BOOKS),
+    ("accesibilidad", "06", "config.section.accessibility", PIcons.EYE),
+    ("apariencia", "07", "config.section.appearance", PIcons.SPARKLE),
+    ("datos", "08", "config.section.data", PIcons.FLOPPY_DISK),
+    ("acerca", "09", "config.section.about", PIcons.INFO),
 )
 
 def _swatch(*codes: str) -> tuple[str, ...]:
@@ -263,7 +264,34 @@ def cfg_badge(label: str, kind: str = "muted") -> ft.Container:
     )
 
 
-# ── Sección 01: Conexiones ─────────────────────────────────────────────
+# ── Sección 01: General ────────────────────────────────────────────────
+
+
+def build_general_section(view: Any) -> list[ft.Control]:
+    """Idioma de la interfaz."""
+    view._language_seg = app_segmented_toggle(
+        [
+            ("auto", t("config.appearance.language.auto")),
+            ("es", t("config.appearance.language.es")),
+            ("en", t("config.appearance.language.en")),
+        ],
+        settings_store.get_language(),
+        on_change=view._on_language_change,
+    )
+    return [cfg_card(
+        t("config.appearance.language.card_title"),
+        t("config.appearance.language.card_subtitle"),
+        [
+            cfg_row(
+                t("config.appearance.language.label"),
+                t("config.appearance.language.desc"),
+                view._language_seg,
+            ),
+        ],
+    )]
+
+
+# ── Sección 02: Conexiones ─────────────────────────────────────────────
 
 
 def build_conexiones_section(view: Any) -> list[ft.Control]:
@@ -378,7 +406,7 @@ def build_conexiones_section(view: Any) -> list[ft.Control]:
     return [*provider_cards, browser_card]
 
 
-# ── Sección 02: Reproducción ───────────────────────────────────────────
+# ── Sección 03: Reproducción ───────────────────────────────────────────
 
 
 def build_reproduccion_section(view: Any) -> list[ft.Control]:
@@ -610,7 +638,7 @@ def _download_quality_options(view: Any, current_value: str) -> list[tuple[str, 
     return opts
 
 
-# ── Sección 03: Descargas ──────────────────────────────────────────────
+# ── Sección 04: Descargas ──────────────────────────────────────────────
 
 
 def build_descargas_section(view: Any) -> list[ft.Control]:
@@ -756,7 +784,7 @@ def build_descargas_section(view: Any) -> list[ft.Control]:
     return [archivo_card, destino_card, cola_card]
 
 
-# ── Sección 04: Biblioteca ─────────────────────────────────────────────
+# ── Sección 05: Biblioteca ─────────────────────────────────────────────
 
 
 def build_biblioteca_section(view: Any) -> list[ft.Control]:
@@ -875,7 +903,7 @@ def build_biblioteca_section(view: Any) -> list[ft.Control]:
     return [carpetas_card, portadas_card, inicio_flow_card, vista_card]
 
 
-# ── Sección 05: Accesibilidad ──────────────────────────────────────────
+# ── Sección 06: Accesibilidad ──────────────────────────────────────────
 
 
 def build_accesibilidad_section(view: Any) -> list[ft.Control]:
@@ -994,7 +1022,7 @@ def theme_label(theme_id: str) -> str:
     return next((t(th["name"]) for th in THEMES if th["id"] == theme_id), theme_id)
 
 
-# ── Sección 06: Apariencia ─────────────────────────────────────────────
+# ── Sección 07: Apariencia ─────────────────────────────────────────────
 
 
 def build_apariencia_section(view: Any) -> list[ft.Control]:
@@ -1314,27 +1342,6 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
         ],
     )
 
-    view._language_seg = app_segmented_toggle(
-        [
-            ("auto", t("config.appearance.language.auto")),
-            ("es", t("config.appearance.language.es")),
-            ("en", t("config.appearance.language.en")),
-        ],
-        settings_store.get_language(),
-        on_change=view._on_language_change,
-    )
-    idioma_card = cfg_card(
-        t("config.appearance.language.card_title"),
-        t("config.appearance.language.card_subtitle"),
-        [
-            cfg_row(
-                t("config.appearance.language.label"),
-                t("config.appearance.language.desc"),
-                view._language_seg,
-            ),
-        ],
-    )
-
     movimiento_link_card = cfg_card(
         t("config.accessibility.motion.card_title"),
         "",
@@ -1351,10 +1358,10 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
         ],
     )
 
-    return [tema_card, estilo_card, fondo_card, explicit_card, idioma_card, movimiento_link_card]
+    return [tema_card, estilo_card, fondo_card, explicit_card, movimiento_link_card]
 
 
-# ── Sección 07: Datos ──────────────────────────────────────────────────
+# ── Sección 08: Datos ──────────────────────────────────────────────────
 
 
 def build_datos_section(view: Any) -> list[ft.Control]:
@@ -1466,7 +1473,7 @@ def build_datos_section(view: Any) -> list[ft.Control]:
     return [cache_card, historial_card, delicate_card]
 
 
-# ── Sección 08: Acerca de ──────────────────────────────────────────────
+# ── Sección 09: Acerca de ──────────────────────────────────────────────
 
 
 def _shortcut_rows() -> list[ft.Control]:
@@ -1744,6 +1751,7 @@ __all__ = [
     "build_conexiones_section",
     "build_datos_section",
     "build_descargas_section",
+    "build_general_section",
     "build_reproduccion_section",
     "cfg_badge",
     "cfg_card",
