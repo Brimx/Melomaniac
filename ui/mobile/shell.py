@@ -232,7 +232,7 @@ def handle_mobile_back(ui: Any) -> str:
 
 
 class MobileNavBar(ft.Container):
-    """Barra inferior plana Neo-Ukiyo sin píldora Material; solo la pestaña activa se nombra."""
+    """Barra inferior plana Neo-Ukiyo solo-iconos (sin labels ni píldora Material)."""
 
     def __init__(
         self,
@@ -247,7 +247,6 @@ class MobileNavBar(ft.Container):
         self.destinations: list[ft.Control] = []
         self._bars: list[ft.Container] = []
         self._icons: list[ft.Control] = []
-        self._labels: list[ft.Text] = []
 
         for idx, (_mod_idx, label_key, glyph) in enumerate(destinations):
             active = idx == 0
@@ -261,16 +260,6 @@ class MobileNavBar(ft.Container):
                 animate=ft.Animation(MOTION_HOVER_MS, ft.AnimationCurve.EASE_OUT),
             )
             ico = app_icon(glyph, size=22, color=ACCENT if active else TEXT_MUTED, fill=active)
-            # Todas reservan la línea en vertical: al cambiar de pestaña nada se desplaza.
-            name = app_text(
-                t(label_key),
-                size=FS_META,
-                color=TEXT_PRIMARY,
-                font_family=FONT_HEADLINE_BOLD,
-                max_lines=1,
-                overflow=ft.TextOverflow.ELLIPSIS,
-                opacity=1.0 if active else 0.0,
-            )
             item = ft.Container(
                 expand=True,
                 ink=True,
@@ -291,21 +280,13 @@ class MobileNavBar(ft.Container):
                             top=0,
                             bottom=0,
                             alignment=ft.Alignment.CENTER,
-                            padding=ft.Padding.only(top=SPACE_1) if not self._compact_height else None,
-                            content=ft.Column(
-                                controls=[ico, name],
-                                spacing=2,
-                                tight=True,
-                                alignment=ft.MainAxisAlignment.CENTER,
-                                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-                            ),
+                            content=ico,
                         ),
                     ],
                 ),
             )
             self._bars.append(bar)
             self._icons.append(ico)
-            self._labels.append(name)
             self.destinations.append(item)
 
         self._nav_hairline = fade_hairline(center_color=BORDER_CONTROL, halo_color=ACCENT_HALO)
@@ -330,23 +311,12 @@ class MobileNavBar(ft.Container):
         self.refresh_surface_style(update=False)
 
     def set_compact_height(self, compact: bool, *, update: bool = True) -> bool:
-        """Compacta la barra inferior a 44 px y centra los iconos sin labels en horizontal."""
+        """Compacta la barra inferior a 44 px en horizontal manteniendo iconos centrados."""
         want = bool(compact)
         target_h = 44 if want else MOBILE_NAV_BAR_H
         changed = self._compact_height != want or self.height != target_h
         self._compact_height = want
         self.height = target_h
-        target_pad = None if want else ft.Padding.only(top=SPACE_1)
-        for item in self.destinations:
-            stack = getattr(item, "content", None)
-            ctrls = getattr(stack, "controls", None) or []
-            if len(ctrls) >= 2 and ctrls[1].padding != target_pad:
-                ctrls[1].padding = target_pad
-                changed = True
-        for lbl in self._labels:
-            if lbl.visible != (not want):
-                lbl.visible = not want
-                changed = True
         if update and changed:
             safe_update(self)
         return changed
@@ -375,7 +345,6 @@ class MobileNavBar(ft.Container):
         for i, (_mod_idx, _key, _glyph) in enumerate(self._dests):
             active = i == self._selected_index
             self._bars[i].bgcolor = ACCENT if active else None
-            self._labels[i].opacity = 1.0 if active else 0.0
             ico = self._icons[i]
             ico.color = ACCENT if active else TEXT_MUTED
             ico.font_family = FONT_PHOSPHOR_FILL if active else FONT_PHOSPHOR

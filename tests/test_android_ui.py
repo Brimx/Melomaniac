@@ -1050,12 +1050,15 @@ class TestBlock4PolishB10B3C5I2(unittest.TestCase):
 
 
 class TestMobileTabNames(unittest.TestCase):
-    def test_only_the_active_tab_is_named_and_the_line_is_always_reserved(self):
+    def test_nav_bar_keeps_icon_only_centered_without_labels(self):
+        from ui.theme.tokens import ACCENT, TEXT_MUTED
+
         bar = MobileNavBar(MOBILE_NAV_DESTS, on_select=lambda _i: None)
-        self.assertEqual([label.opacity for label in bar._labels], [1.0, 0.0, 0.0, 0.0, 0.0])
+        self.assertFalse(hasattr(bar, "_labels"))
+        self.assertEqual(bar._icons[0].color, ACCENT)
         bar.selected_index = 3
-        self.assertEqual([label.opacity for label in bar._labels], [0.0, 0.0, 0.0, 1.0, 0.0])
-        self.assertTrue(all(label.value for label in bar._labels))
+        self.assertEqual(bar._icons[3].color, ACCENT)
+        self.assertEqual(bar._icons[0].color, TEXT_MUTED)
 
     def test_library_summary_tab_is_named_on_compact(self):
         from ui.views import library_filters as filters
@@ -1092,7 +1095,6 @@ class TestMobileLandscapeLayout(unittest.TestCase):
         shell = MobileShell(ui, stack, pb, on_select_module=lambda _i: None)
         self.assertEqual(shell.header.height, MOBILE_HEADER_H)
         self.assertEqual(shell.nav_bar.height, MOBILE_NAV_BAR_H)
-        self.assertTrue(all(lbl.visible for lbl in shell.nav_bar._labels))
 
         # Landscape móvil (844x390)
         page.width = 844
@@ -1103,7 +1105,6 @@ class TestMobileLandscapeLayout(unittest.TestCase):
         self.assertIs(shell._module_stack, stack)
         self.assertEqual(shell.header.height, 42)
         self.assertEqual(shell.nav_bar.height, 44)
-        self.assertTrue(all(not lbl.visible for lbl in shell.nav_bar._labels))
 
         # Volver a vertical (390x844)
         page.width = 390
@@ -1114,7 +1115,6 @@ class TestMobileLandscapeLayout(unittest.TestCase):
         self.assertIs(shell._module_stack, stack)
         self.assertEqual(shell.header.height, MOBILE_HEADER_H)
         self.assertEqual(shell.nav_bar.height, MOBILE_NAV_BAR_H)
-        self.assertTrue(all(lbl.visible for lbl in shell.nav_bar._labels))
 
     def test_search_view_on_page_resize_toggles_single_and_two_rows(self) -> None:
         from ui.views.search_view import SearchView
