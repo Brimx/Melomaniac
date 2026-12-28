@@ -84,6 +84,49 @@ class HelpersTest(unittest.TestCase):
         self.assertEqual(events, [True])
 
 
+class TouchTargetTest(unittest.TestCase):
+    """En compacto crece la zona táctil, no lo que se ve."""
+
+    def setUp(self):
+        from core.platform import set_mobile_preview
+
+        set_mobile_preview(True)
+        self.addCleanup(set_mobile_preview, False)
+
+    def test_segmented_toggle_keeps_its_drawn_frame(self):
+        from ui.components.scaling import _rescale_control_tree
+
+        seg = w.app_segmented_toggle([("a", "A"), ("b", "B")], "a")
+        frame = seg.content.controls[0].content
+        hit, _txt = seg._item_controls["b"]
+        self.assertEqual((seg.height, hit.height), (48, 48))
+        self.assertLess(frame.height, 48)
+        hit.on_click(None)
+        self.assertEqual(seg.value, "b")
+        self.assertEqual(seg._faces["b"].bgcolor, t.ACCENT_HALO)
+        self.assertIsNone(hit.bgcolor)
+        # El cambio de escala en vivo no encoge la zona.
+        _rescale_control_tree([seg], 100, 100)
+        self.assertEqual((seg.height, hit.height), (48, 48))
+
+    def test_switch_is_wrapped_without_resizing(self):
+        sw = w.app_switch(value=False)
+        hit = sw.controls[0]
+        self.assertEqual((hit.width, hit.height), (48, 48))
+        self.assertEqual((sw._box.width, sw._box.height), (36, 18))
+        hit.on_click(None)
+        self.assertTrue(sw.value)
+
+
+class SelectedChoiceContrastTest(unittest.TestCase):
+    def test_description_is_not_muted_on_the_selection_halo(self):
+        from ui.setup.onboarding import _choice_tile
+
+        for active, color in ((True, t.TEXT_PRIMARY), (False, t.TEXT_MUTED)):
+            tile, _check = _choice_tile("Tema", "Detalle", active=active, on_click=None)
+            self.assertEqual(tile.data.color, color)
+
+
 class AuditTest(unittest.TestCase):
     def test_scan_and_strict(self):
         res = audit_ui.scan()

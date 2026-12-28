@@ -109,6 +109,31 @@ class EditorTests(unittest.TestCase):
         self.assertEqual(saved[0]["accent"], "#A78BFA")
         self.assertEqual(view._selected_theme_id, saved[0]["id"])
 
+    def test_preview_stays_put_and_adjusted_colors_are_flagged(self):
+        from ui.theme import tokens as tk
+        from ui.views import theme_editor
+
+        # Texto casi igual al fondo: ``derive_palette`` lo corrige; el acento ya se lee.
+        dim = {"id": "custom:dim", "name": "Dim", "bg": "#101010", "surface": "#202020",
+               "accent": "#30A0F0", "text": "#222222"}
+        page = SimpleNamespace(show_dialog=lambda _d: None, width=390.0, platform=None)
+        view = SimpleNamespace(_page_ref=page, _on_apply_theme=lambda: None, _selected_theme_id=dim["id"])
+        with patch.object(settings_store, "get_custom_themes", return_value=[dim]):
+            dlg = theme_editor.open_theme_editor(view, dim["id"])
+        preview, scroll = dlg.content.content.controls
+        self.assertIsNotNone(preview.content)
+        self.assertTrue(scroll.expand and scroll.expand_loose)
+        self.assertFalse(dlg.scrollable)
+
+        roles = scroll.content.controls[0].content.controls[1].controls[0].controls
+        rows = {}
+        for key, row in zip(custom.CORE_KEYS, [r for r in roles]):
+            head, desc, notice = row.content.controls[1].controls
+            rows[key] = (head.controls[1], desc, notice)
+        self.assertEqual([k for k, v in rows.items() if v[2].visible], ["text"])
+        self.assertEqual(rows["accent"][1].color, tk.TEXT_PRIMARY)  # fila seleccionada
+        self.assertEqual(rows["bg"][1].color, tk.TEXT_MUTED)
+
     def test_creating_a_theme_never_overwrites_the_selected_one(self):
         from ui.views import theme_editor
 

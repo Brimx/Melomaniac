@@ -335,7 +335,7 @@ def build_sidebar(ui) -> None:
                     "",
                     size=FS_META,
                     color=WARNING,
-                    font_family=mono_family("light"),
+                    font_family=mono_family("regular"),
                     opacity=1.0,
                 ),
             ],
@@ -361,7 +361,7 @@ def build_sidebar(ui) -> None:
                             "",
                             size=FS_META,
                             color=TEXT_MUTED,
-                            font_family=mono_family("light"),
+                            font_family=mono_family("regular"),
                             opacity=1.0,
                         )
                     ],

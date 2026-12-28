@@ -291,7 +291,7 @@ class TransferReportDialog:
                 description_line,
                 app_text(
                     self.report.destination,
-                    size=FS_META, color=TEXT_MUTED, font_family=mono_family("light"),
+                    size=FS_META, color=TEXT_MUTED, font_family=mono_family("regular"),
                 ),
             ], spacing=SPACE_1, tight=True),
             padding=ft.Padding.all(10),

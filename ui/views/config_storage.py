@@ -50,10 +50,10 @@ def _render_local_folders_list(view) -> None:
                 controls=[
                     app_icon(PIcons.FOLDER, size=16, color=TEXT_MUTED),
                     app_text(
-                        folder, size=11, color=TEXT_PRIMARY, font_family=mono_family("light"),
+                        folder, size=11, color=TEXT_PRIMARY, font_family=mono_family("regular"),
                         max_lines=1, overflow=ft.TextOverflow.ELLIPSIS, expand=True,
                     ),
-                    app_text(count_str, size=FS_META, color=TEXT_MUTED, font_family=mono_family("light")),
+                    app_text(count_str, size=FS_META, color=TEXT_MUTED, font_family=mono_family("regular")),
                     app_icon_button(
                         PIcons.X,
                         size=14,

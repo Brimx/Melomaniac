@@ -194,7 +194,7 @@ def build_preview_row(track: Track, index: int) -> ft.Container:
     )
     num_label = ft.Text(
         str(index), size=11, color=TEXT_MUTED,
-        font_family=mono_family("light"),
+        font_family=mono_family("regular"),
         text_align=ft.TextAlign.CENTER,
         opacity=1.0,
         no_wrap=True,
@@ -215,7 +215,7 @@ def build_preview_row(track: Track, index: int) -> ft.Container:
     )
     dur_text = ft.Text(
         track.duration, size=11, color=TEXT_MUTED,
-        font_family=mono_family("light"),
+        font_family=mono_family("regular"),
         opacity=1.0,
     )
     album_text = ft.Text(
@@ -400,7 +400,7 @@ class SongRow(ft.Container):
         # hacer clic (evita instanciar cientos de TextField al cargar una playlist).
         num_label = ft.Text(
             str(index), size=11, color=TEXT_MUTED,
-            font_family=mono_family("light"),
+            font_family=mono_family("regular"),
             text_align=ft.TextAlign.CENTER,
             opacity=1.0,
             no_wrap=True,
@@ -431,7 +431,7 @@ class SongRow(ft.Container):
         )
         dur_text = ft.Text(
             track.duration, size=11, color=TEXT_MUTED,
-            font_family=mono_family("light"),
+            font_family=mono_family("regular"),
             opacity=1.0,
         )
         album_text = ft.Text(
@@ -571,7 +571,7 @@ class SongRow(ft.Container):
             height=28,
             autofocus=True,
             text_align=ft.TextAlign.CENTER,
-            text_style=ft.TextStyle(size=11, color=TEXT_PRIMARY, font_family=mono_family("light")),
+            text_style=ft.TextStyle(size=11, color=TEXT_PRIMARY, font_family=mono_family("regular")),
             bgcolor=BG_INPUT,
             border=input_border(ft.Colors.TRANSPARENT, ACCENT, 6),
             content_padding=ft.Padding.symmetric(horizontal=2, vertical=4),

@@ -8,7 +8,7 @@ from typing import Callable, Sequence
 
 import flet as ft
 
-from ui.components.base import control_page, safe_update
+from ui.components.base import compact_ui, control_page, safe_update
 from ui.components.scaling import FONT_MEDIUM, FONT_SEMI, app_text, scaled_height
 from ui.theme.fonts import FONT_HEADLINE, FONT_HEADLINE_BOLD
 from ui.theme.icons import app_icon
@@ -23,6 +23,7 @@ from ui.theme.tokens import (
     BORDER_CONTROL,
     BORDER_LIGHT,
     BORDER_MUTED,
+    MOBILE_TOUCH_TARGET,
     MOTION_HOVER_MS,
     MOTION_PRESS_MS,
     ON_ACCENT,
@@ -346,6 +347,9 @@ class SegmentedToggle(ft.Container):
         self._expand_items = bool(expand)
         self._disabled_val = bool(disabled)
         eff_height = int(scaled_height(height) or height)
+        # En compacto cada segmento es una zona de 48 px y dibuja dentro su cara.
+        touch = compact_ui() and eff_height < MOBILE_TOUCH_TARGET
+        self._faces: dict[str, ft.Container] = {}
 
         row_controls: list[ft.Control] = []
         for idx, (key, label) in enumerate(self._options):
@@ -371,28 +375,72 @@ class SegmentedToggle(ft.Container):
                 on_click=lambda _e, k=key: self._select(k, emit=True),
             )
             seg._base_height = max(24, height - 2)
+            face = seg
+            if touch:
+                face = ft.Container(
+                    content=txt,
+                    height=seg.height,
+                    padding=seg.padding,
+                    alignment=ft.Alignment.CENTER,
+                    animate=seg.animate,
+                )
+                face._base_height = seg._base_height
+                first, last = idx == 0, idx == len(self._options) - 1
+                seg.content = ft.Container(
+                    content=face,
+                    border_radius=ft.BorderRadius.only(
+                        top_left=RADIUS_SHARP if first else RADIUS_NONE,
+                        bottom_left=RADIUS_SHARP if first else RADIUS_NONE,
+                        top_right=RADIUS_SHARP if last else RADIUS_NONE,
+                        bottom_right=RADIUS_SHARP if last else RADIUS_NONE,
+                    ),
+                    clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+                )
+                seg.height, seg.padding, seg.animate = MOBILE_TOUCH_TARGET, None, None
+                seg._base_height = None
+            self._faces[key] = face
             self._item_controls[key] = (seg, txt)
             if idx > 0:
                 row_controls.append(ft.Container(width=1, height=max(16, eff_height - 8), bgcolor=BORDER_MUTED))
             row_controls.append(seg)
 
-        super().__init__(
-            content=ft.Row(
-                controls=row_controls,
-                spacing=SPACE_0,
-                tight=not self._expand_items,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            ),
+        row = ft.Row(
+            controls=row_controls,
+            spacing=SPACE_0,
+            tight=not self._expand_items,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        )
+        frame = dict(
             height=eff_height,
             bgcolor=BG_INSET,
             border=ft.Border.all(0.8, BORDER_CONTROL),
             border_radius=RADIUS_SHARP,
-            clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+        )
+        if touch:
+            drawn = ft.Container(**frame)
+            drawn._base_height = height
+            body = dict(
+                content=ft.Stack(
+                    controls=[
+                        ft.Container(
+                            content=drawn, alignment=ft.Alignment.CENTER,
+                            left=0, top=0, right=0, bottom=0,
+                        ),
+                        row,
+                    ],
+                ),
+                height=MOBILE_TOUCH_TARGET,
+            )
+        else:
+            body = dict(content=row, clip_behavior=ft.ClipBehavior.ANTI_ALIAS, **frame)
+        super().__init__(
+            **body,
             expand=True if expand else None,
             disabled=self._disabled_val,
             opacity=0.45 if self._disabled_val else 1.0,
         )
-        self._base_height = height
+        if not touch:
+            self._base_height = height
         self._apply_styles()
 
     @property
@@ -429,8 +477,9 @@ class SegmentedToggle(ft.Container):
         is_disabled = self.disabled
         for key, (seg, txt) in self._item_controls.items():
             active = key == self._value
-            seg.bgcolor = ACCENT_HALO if active else ft.Colors.TRANSPARENT
-            seg.border = ft.Border.only(
+            face = self._faces[key]
+            face.bgcolor = ACCENT_HALO if active else ft.Colors.TRANSPARENT
+            face.border = ft.Border.only(
                 bottom=ft.BorderSide(2, ACCENT if active else ft.Colors.TRANSPARENT),
             )
             seg.ink = not is_disabled
@@ -549,7 +598,17 @@ class AppSwitch(ft.Row):
             animate=ft.Animation(MOTION_HOVER_MS, ft.AnimationCurve.EASE_OUT),
             on_click=self._toggle,
         )
-        controls: list[ft.Control] = [self._box]
+        box: ft.Control = self._box
+        if compact_ui():
+            # Zona táctil de 48 px alrededor; el interruptor se ve igual.
+            box = ft.Container(
+                content=self._box,
+                width=MOBILE_TOUCH_TARGET,
+                height=MOBILE_TOUCH_TARGET,
+                alignment=ft.Alignment.CENTER_LEFT if label else ft.Alignment.CENTER_RIGHT,
+                on_click=self._toggle,
+            )
+        controls: list[ft.Control] = [box]
         if label:
             controls.append(
                 ft.Container(

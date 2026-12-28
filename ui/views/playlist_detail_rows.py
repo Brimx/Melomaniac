@@ -271,7 +271,7 @@ def build_detail_track_row(
         max_lines=1,
         overflow=ft.TextOverflow.ELLIPSIS,
     )
-    dur = ft.Text(track.duration, size=11, color=TEXT_MUTED, font_family=mono_family("light"))
+    dur = ft.Text(track.duration, size=11, color=TEXT_MUTED, font_family=mono_family("regular"))
 
     chk: ft.Checkbox | None = None
     if not _compact_row or view._selection_mode:
@@ -387,7 +387,7 @@ def build_detail_track_row(
             chk,
             ft.Container(
                 content=ft.Text(
-                    str(index), size=11, color=TEXT_MUTED, font_family=mono_family("light"), no_wrap=True
+                    str(index), size=11, color=TEXT_MUTED, font_family=mono_family("regular"), no_wrap=True
                 ),
                 width=TRACK_POSITION_W,
                 alignment=ft.Alignment.CENTER_LEFT,

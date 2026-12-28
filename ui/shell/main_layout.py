@@ -350,7 +350,7 @@ class LayoutController:
                 num,
                 size=FS_META,
                 color=TEXT_MUTED,
-                font_family=mono_family("light"),
+                font_family=mono_family("regular"),
                 opacity=1.0,
             )
             lbl_txt = ft.Text(
@@ -396,7 +396,7 @@ class LayoutController:
             opacity=1.0,
         )
         ui._track_count = ft.Text(
-            "", size=FS_SM, color=TEXT_MUTED, font_family=mono_family("light"), opacity=1.0
+            "", size=FS_SM, color=TEXT_MUTED, font_family=mono_family("regular"), opacity=1.0
         )
         from ui.theme.tokens import ACTION_BTN_H
 
@@ -481,10 +481,10 @@ class LayoutController:
             value=0, bgcolor=BG_SURFACE, color=ACCENT, border_radius=RADIUS_SHARP
         )
         ui._content_prog_label = ft.Text(
-            "", size=FS_META, color=TEXT_MUTED, font_family=mono_family("light"), opacity=0.8
+            "", size=FS_META, color=TEXT_MUTED, font_family=mono_family("regular"), opacity=0.8
         )
         ui._content_eta_label = ft.Text(
-            "", size=FS_META, color=TEXT_MUTED, font_family=mono_family("light"), opacity=0.65
+            "", size=FS_META, color=TEXT_MUTED, font_family=mono_family("regular"), opacity=0.65
         )
         ui._content_progress = ft.Container(
             content=ft.Column(
@@ -766,7 +766,7 @@ class LayoutController:
         )
         reserve_overlay(ui._preview_list_view, ui.page)
         ui._preview_count = ft.Text(
-            "", size=FS_META, color=TEXT_MUTED, font_family=mono_family("light"), opacity=1.0
+            "", size=FS_META, color=TEXT_MUTED, font_family=mono_family("regular"), opacity=1.0
         )
         ui._preview_empty = self._make_cono_empty(
             t("manage.preview.empty_title"),

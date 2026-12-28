@@ -1049,5 +1049,31 @@ class TestBlock4PolishB10B3C5I2(unittest.TestCase):
         asyncio.run(_run())
 
 
+class TestMobileTabNames(unittest.TestCase):
+    def test_only_the_active_tab_is_named_and_the_line_is_always_reserved(self):
+        bar = MobileNavBar(MOBILE_NAV_DESTS, on_select=lambda _i: None)
+        self.assertEqual([label.opacity for label in bar._labels], [1.0, 0.0, 0.0, 0.0, 0.0])
+        bar.selected_index = 3
+        self.assertEqual([label.opacity for label in bar._labels], [0.0, 0.0, 0.0, 1.0, 0.0])
+        self.assertTrue(all(label.value for label in bar._labels))
+
+    def test_library_summary_tab_is_named_on_compact(self):
+        from ui.views import library_filters as filters
+
+        for width, expected in ((390.0, True), (1280.0, False)):
+            view = SimpleNamespace(
+                _page_ref=SimpleNamespace(width=width, platform=None),
+                _visible_sources=lambda: [],
+                _platform=filters.HOME_TAB_KEY,
+                _platform_count=lambda _p: 0,
+                _on_open_wizard=None,
+                _platform_row=ft.Row(),
+            )
+            filters._rebuild_platform_selector(view)
+            row = view._platform_btns[filters.HOME_TAB_KEY].content.controls
+            texts = [c.value for c in row if c.value in (t("library.home.tab_all"),)]
+            self.assertEqual(bool(texts), expected)
+
+
 if __name__ == "__main__":
     unittest.main()

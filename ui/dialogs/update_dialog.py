@@ -71,7 +71,7 @@ def _badge(label: str, color: str) -> ft.Container:
         border=ft.Border.all(1, color),
         border_radius=RADIUS_SHARP,
         padding=ft.Padding.symmetric(horizontal=SPACE_2, vertical=SPACE_1),
-        content=app_text(label, size=FS_META, color=color, font_family=mono_family("light")),
+        content=app_text(label, size=FS_META, color=color, font_family=mono_family("regular")),
     )
 
 
@@ -135,14 +135,14 @@ def open_update_dialog(
                             f"v{plan.current_version}",
                             size=FS_SM,
                             color=TEXT_MUTED,
-                            font_family=mono_family("light"),
+                            font_family=mono_family("regular"),
                         ),
                         app_icon(PIcons.ARROW_RIGHT, size=14, color=ACCENT),
                         app_text(
                             f"v{plan.latest_version}",
                             size=FS_SM,
                             color=TEXT_PRIMARY,
-                            font_family=mono_family("light"),
+                            font_family=mono_family("regular"),
                         ),
                     ],
                     spacing=SPACE_2,
@@ -186,7 +186,7 @@ def open_update_dialog(
         bar_height=4,
     )
     progress_msg = app_text(t("dialogs.update.preparing"), size=FS_META, color=TEXT_PRIMARY, expand=True)
-    progress_bytes = app_text("", size=FS_META, color=TEXT_MUTED, font_family=mono_family("light"))
+    progress_bytes = app_text("", size=FS_META, color=TEXT_MUTED, font_family=mono_family("regular"))
 
     progress_box = ft.Container(
         visible=False,

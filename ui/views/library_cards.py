@@ -313,6 +313,7 @@ def _wrap_card(
         extra_actions=card_actions,
         card_width=resolved_w,
         compact_footer=compact_footer,
+        touch_menu=compact_footer,
     )
     overlays: list[ft.Control] = []
 

@@ -112,6 +112,7 @@ def _build_album_card(
         extra_actions=extra,
         card_width=card_width,
         compact_footer=compact_footer,
+        touch_menu=compact_footer,
     )
 
 

@@ -116,7 +116,7 @@ class CompactTrackRow(ft.Container):
             getattr(track, "duration", "") or "",
             size=FS_META,
             color=TEXT_MUTED,
-            font_family=mono_family("light"),
+            font_family=mono_family("regular"),
         )
         menu_btn = app_icon_button(
             PIcons.DOTS_THREE_VERTICAL,

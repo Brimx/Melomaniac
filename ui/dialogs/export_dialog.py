@@ -343,7 +343,7 @@ async def open_export_dialog(
         ),
         size=FS_META,
         color=TEXT_MUTED,
-        font_family=mono_family("light"),
+        font_family=mono_family("regular"),
     )
     dlg_ref: dict = {}
 

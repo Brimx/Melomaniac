@@ -270,7 +270,7 @@ class ConfigView(ft.Container):
             active = sec_id == self._active_section
             num_txt = app_text(
                 num, size=FS_META, color=ACCENT if active else TEXT_MUTED,
-                font_family=mono_family("light"), visible=not horizontal,
+                font_family=mono_family("regular"), visible=not horizontal,
             )
             ico_ctrl = app_icon(
                 icon_glyph, size=15, color=ACCENT if active else TEXT_MUTED, fill=active,
@@ -399,7 +399,7 @@ class ConfigView(ft.Container):
                     on_click=lambda _ev, sid=sec_id: _pick(sid),
                     content=ft.Row(
                         controls=[
-                            app_text(num, size=FS_META, color=ACCENT if active else TEXT_MUTED, font_family=mono_family("light")),
+                            app_text(num, size=FS_META, color=ACCENT if active else TEXT_MUTED, font_family=mono_family("regular")),
                             app_icon(glyph, size=18, color=ACCENT if active else TEXT_MUTED, fill=active),
                             app_text(
                                 t(label_key),

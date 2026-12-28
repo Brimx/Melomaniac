@@ -298,6 +298,21 @@ class HomeAndCardTest(Spanish):
         new_sync.assert_called_once()
         home.dispose()
 
+    def test_compact_home_shortcuts_use_one_line_subtitles(self):
+        state = AppState(service=None)
+        home = HomeView(MagicMock(width=390.0), state)
+        self.assertEqual(home._new_sync_sub.value, "Vincula playlists")
+        state.sync_reviews = 2
+        home.sync_new_sync_card(update=False)
+        self.assertEqual(home._new_sync_sub.value, "2 por revisar")
+        subtitles = [
+            card.content.controls[1].controls[1].value
+            for row in home._quick_actions_grid.controls
+            for card in row.controls
+        ]
+        self.assertTrue(all(len(text) <= 18 for text in subtitles), subtitles)
+        home.dispose()
+
     def test_card_keeps_one_primary_button_and_uses_saved_names(self):
         link = SyncLink(PlaylistRef("Spotify", "source", "a"), PlaylistRef("YouTube Music", "dest", "b"))
         store = MagicMock()

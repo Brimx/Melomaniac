@@ -33,6 +33,7 @@ from ui.components.widgets import (
     apply_paper_relief,
     kicker,
     organize_dropdown,
+    safe_update,
     status_chip,
 )
 from ui.shell.keymap import SHORTCUTS
@@ -172,6 +173,7 @@ def cfg_card(
     for idx, ctrl in enumerate(controls):
         if idx > 0:
             body.append(ft.Divider(height=1, thickness=1, color=BORDER_ROW))
+            ctrl._separator = body[-1]
         body.append(ctrl)
     card = ft.Container(
         bgcolor=BG_SURFACE,
@@ -187,6 +189,27 @@ def cfg_card(
         border_color=BORDER_MUTED if muted_card else BORDER_CONTROL,
         canto_color=BORDER_LIGHT,
     )
+
+
+def set_row_shown(row: ft.Control | None, shown: bool) -> None:
+    """Muestra u oculta una fila de ``cfg_card`` junto con su separador."""
+    if row is None:
+        return
+    for control in (row, getattr(row, "_separator", None)):
+        if control is not None:
+            control.visible = bool(shown)
+            safe_update(control)
+
+
+def sync_dependent_rows(view: Any) -> None:
+    """En compacto no se enseña lo que depende de una opción apagada."""
+    if not getattr(view, "_is_compact", False):
+        return
+    glass = settings_store.get_ui_glass_effect()
+    floating = settings_store.get_ui_surface_style() == "floating"
+    set_row_shown(getattr(view, "_glass_grain_row", None), glass)
+    set_row_shown(getattr(view, "_texture_intensity_row", None), settings_store.get_bg_texture() != "none")
+    set_row_shown(getattr(view, "_mobile_dock_row", None), glass or floating)
 
 
 def _is_segmented(control) -> bool:
@@ -260,7 +283,7 @@ def cfg_badge(label: str, kind: str = "muted") -> ft.Container:
         border=ft.Border.all(0.8, color),
         border_radius=RADIUS_SHARP,
         padding=ft.Padding.symmetric(horizontal=7, vertical=2),
-        content=app_text(label.upper(), size=FS_META, color=color, font_family=mono_family("light")),
+        content=app_text(label.upper(), size=FS_META, color=color, font_family=mono_family("regular")),
     )
 
 
@@ -301,7 +324,7 @@ def build_conexiones_section(view: Any) -> list[ft.Control]:
 
     for plat in PLATFORM_ORDER:
         badge_host = ft.Container()
-        meta_text = app_text(t("config.connections.checking"), size=11, color=TEXT_MUTED, font_family=mono_family("light"))
+        meta_text = app_text(t("config.connections.checking"), size=11, color=TEXT_MUTED, font_family=mono_family("regular"))
         spinner = ft.ProgressRing(width=14, height=14, stroke_width=2, color=ACCENT, visible=False)
         verify_btn = _ghost_btn(
             t("config.connections.btn.verify"), PIcons.ARROWS_CLOCKWISE,
@@ -436,7 +459,7 @@ def build_reproduccion_section(view: Any) -> list[ft.Control]:
 
     vol_pct = int(round(settings_store.get_volume() * 100))
     view._vol_label = app_text(
-        f"{vol_pct} %", size=12, color=TEXT_PRIMARY, font_family=mono_family("light"), width=48,
+        f"{vol_pct} %", size=12, color=TEXT_PRIMARY, font_family=mono_family("regular"), width=48,
         text_align=ft.TextAlign.RIGHT,
     )
     # Fader Neo-Ukiyo compartido con la barra y la escena; Slider Material quedaba fuera de tokens.
@@ -726,7 +749,7 @@ def build_descargas_section(view: Any) -> list[ft.Control]:
     )
 
     view._dir_text = app_text(
-        view._download_dir, size=11, color=TEXT_PRIMARY, font_family=mono_family("light"),
+        view._download_dir, size=11, color=TEXT_PRIMARY, font_family=mono_family("regular"),
         max_lines=1, overflow=ft.TextOverflow.ELLIPSIS, expand=True,
     )
     view._dir_reset_btn = _ghost_btn(
@@ -823,7 +846,7 @@ def build_biblioteca_section(view: Any) -> list[ft.Control]:
         t("config.library.covers.btn_recalculate"), PIcons.IMAGE, view._on_cover_preview, width=185, height=34,
     )
     view._cache_text = app_text(
-        view._last_cache_text or t("config.common.calculating"), size=11, color=TEXT_MUTED, font_family=mono_family("light"),
+        view._last_cache_text or t("config.common.calculating"), size=11, color=TEXT_MUTED, font_family=mono_family("regular"),
     )
     view._cache_btn = _ghost_btn(t("config.library.cache.btn_clear"), PIcons.TRASH, view._on_clear_cache, width=115, height=34)
 
@@ -1088,6 +1111,10 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
                 )
             )
 
+        note = app_text(
+            t(th["note"]), size=FS_META, color=TEXT_PRIMARY if is_selected else TEXT_MUTED,
+            font_family=FONT_TEXT, max_lines=2,
+        )
         tile_controls: list[ft.Control] = [
             ft.Row(
                 controls=[
@@ -1110,7 +1137,7 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
-            app_text(t(th["note"]), size=FS_META, color=TEXT_MUTED, font_family=FONT_TEXT, max_lines=2),
+            note,
         ]
         tile = ft.Container(
             width=None if compact_cfg else 226,
@@ -1126,6 +1153,7 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
             on_click=lambda _e, t=tid: view._on_theme_change(theme_id=t),
             content=ft.Column(controls=tile_controls, spacing=SPACE_2),
         )
+        tile.data = note
         theme_tiles.append(tile)
         view._theme_tiles[tid] = tile
 
@@ -1148,7 +1176,7 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
         t("config.appearance.theme.active_note", name=active_name),
         size=FS_META,
         color=TEXT_MUTED,
-        font_family=mono_family("light"),
+        font_family=mono_family("regular"),
     )
     apply_row = ft.Row(
         controls=[
@@ -1220,6 +1248,21 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
         settings_store.get_mobile_dock_joined(),
         getattr(view, "_on_mobile_dock_change", None),
     )
+    view._glass_grain_row = cfg_row(
+        t("config.appearance.style.grain_label"),
+        t("config.appearance.style.grain_desc"),
+        view._glass_grain_seg,
+    )
+    view._mobile_dock_row = (
+        cfg_row(
+            t("config.appearance.style.dock_label"),
+            t("config.appearance.style.dock_desc"),
+            view._mobile_dock_sel,
+            stacked=True,
+        )
+        if getattr(view, "_is_compact", False)
+        else None
+    )
     estilo_card = cfg_card(
         t("config.appearance.style.card_title"),
         t("config.appearance.style.card_subtitle"),
@@ -1242,20 +1285,9 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
                 view._glass_effect_sw,
                 stacked=True,
             ),
-            cfg_row(
-                t("config.appearance.style.grain_label"),
-                t("config.appearance.style.grain_desc"),
-                view._glass_grain_seg,
-            ),
+            view._glass_grain_row,
             *(
-                [
-                    cfg_row(
-                        t("config.appearance.style.dock_label"),
-                        t("config.appearance.style.dock_desc"),
-                        view._mobile_dock_sel,
-                        stacked=True,
-                    )
-                ]
+                [view._mobile_dock_row]
                 if getattr(view, "_is_compact", False)
                 else [
                     cfg_row(
@@ -1297,6 +1329,11 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
         value=settings_store.get_scene_blur_bg(),
         on_change=getattr(view, "_on_scene_blur_change", None),
     )
+    view._texture_intensity_row = cfg_row(
+        t("config.appearance.background.intensity_label"),
+        t("config.appearance.background.intensity_desc"),
+        view._texture_intensity_seg,
+    )
     fondo_card = cfg_card(
         t("config.appearance.background.card_title"),
         t("config.appearance.background.card_subtitle"),
@@ -1307,11 +1344,7 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
                 tex_seg,
                 stacked=True,
             ),
-            cfg_row(
-                t("config.appearance.background.intensity_label"),
-                t("config.appearance.background.intensity_desc"),
-                view._texture_intensity_seg,
-            ),
+            view._texture_intensity_row,
             cfg_row(
                 t("config.appearance.background.scene_blur_label"),
                 t("config.appearance.background.scene_blur_desc"),
@@ -1358,6 +1391,7 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
         ],
     )
 
+    sync_dependent_rows(view)
     return [tema_card, estilo_card, fondo_card, explicit_card, movimiento_link_card]
 
 
@@ -1368,19 +1402,19 @@ def build_datos_section(view: Any) -> list[ft.Control]:
     """Cachés en disco, historial y restablecimiento de ajustes."""
     view._search_cache_text = app_text(
         view._data_stats.get("search_cache", t("config.common.calculating")),
-        size=11, color=TEXT_MUTED, font_family=mono_family("light"),
+        size=11, color=TEXT_MUTED, font_family=mono_family("regular"),
     )
     view._releases_cache_text = app_text(
         view._data_stats.get("releases_cache", t("config.common.calculating")),
-        size=11, color=TEXT_MUTED, font_family=mono_family("light"),
+        size=11, color=TEXT_MUTED, font_family=mono_family("regular"),
     )
     view._local_index_text = app_text(
         view._data_stats.get("local_index", t("config.common.calculating")),
-        size=11, color=TEXT_MUTED, font_family=mono_family("light"),
+        size=11, color=TEXT_MUTED, font_family=mono_family("regular"),
     )
     view._history_text = app_text(
         view._data_stats.get("history", t("config.common.calculating")),
-        size=11, color=TEXT_MUTED, font_family=mono_family("light"),
+        size=11, color=TEXT_MUTED, font_family=mono_family("regular"),
     )
     view._rebuild_index_btn = _ghost_btn(
         t("config.data.index.btn_rebuild"), PIcons.ARROWS_CLOCKWISE, view._on_rebuild_local_index, width=130, height=34,
@@ -1484,7 +1518,7 @@ def _shortcut_rows() -> list[ft.Control]:
             border=ft.Border.all(0.8, BORDER_LIGHT),
             border_radius=RADIUS_SM,
             padding=ft.Padding.symmetric(horizontal=8, vertical=3),
-            content=app_text(sc.hint(), size=11, color=TEXT_PRIMARY, font_family=mono_family("light")),
+            content=app_text(sc.hint(), size=11, color=TEXT_PRIMARY, font_family=mono_family("regular")),
         )
         rows.append(cfg_row(sc.description, "", kbd))
     return rows
@@ -1499,7 +1533,7 @@ def build_acerca_section(view: Any, *, wide: bool = False) -> list[ft.Control]:
 
     on_android = is_android(getattr(view, "_page_ref", None)) or is_mobile_preview()
     view._version_text = app_text(
-        f"v{APP_VERSION}", size=12, color=TEXT_PRIMARY, font_family=mono_family("light"),
+        f"v{APP_VERSION}", size=12, color=TEXT_PRIMARY, font_family=mono_family("regular"),
     )
     view._update_check_btn = _ghost_btn(
         t("config.about.updates.btn_check"), PIcons.ARROWS_CLOCKWISE, view._on_check_updates, width=130, height=34,
@@ -1514,7 +1548,7 @@ def build_acerca_section(view: Any, *, wide: bool = False) -> list[ft.Control]:
         t("config.about.deps_checking"),
         size=11,
         color=TEXT_MUTED,
-        font_family=mono_family("light"),
+        font_family=mono_family("regular"),
     )
     view._deps_install_btn = _ghost_btn(
         t("config.about.deps_install_ffmpeg_btn"),
@@ -1557,7 +1591,7 @@ def build_acerca_section(view: Any, *, wide: bool = False) -> list[ft.Control]:
             cfg_row(
                 t("config.about.author_label"),
                 "",
-                app_text("Brimx · © 2026", size=12, color=TEXT_PRIMARY, font_family=mono_family("light")),
+                app_text("Brimx · © 2026", size=12, color=TEXT_PRIMARY, font_family=mono_family("regular")),
             ),
             cfg_row(t("config.about.version_label"), "", view._version_text),
             cfg_row(
@@ -1597,7 +1631,7 @@ def build_acerca_section(view: Any, *, wide: bool = False) -> list[ft.Control]:
                 t("config.about.feedback.desc"),
                 _ghost_btn(t("config.about.feedback.btn"), PIcons.QUESTION, view._on_open_feedback, width=165, height=34),
             ),
-            cfg_row(t("config.about.environment_label"), "", app_text(env_str, size=11, color=TEXT_MUTED, font_family=mono_family("light"))),
+            cfg_row(t("config.about.environment_label"), "", app_text(env_str, size=11, color=TEXT_MUTED, font_family=mono_family("regular"))),
             *(
                 []
                 if on_android
@@ -1675,7 +1709,7 @@ def build_acerca_section(view: Any, *, wide: bool = False) -> list[ft.Control]:
         t("config.about.shortcut.checking"), size=11, color=TEXT_PRIMARY, font_family=FONT_TEXT,
     )
     view._shortcut_location_text = app_text(
-        "", size=FS_META, color=TEXT_MUTED, font_family=mono_family("light"),
+        "", size=FS_META, color=TEXT_MUTED, font_family=mono_family("regular"),
         max_lines=1, overflow=ft.TextOverflow.ELLIPSIS, visible=False,
     )
     view._shortcut_warning_text = app_text(

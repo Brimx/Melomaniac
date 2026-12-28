@@ -71,7 +71,7 @@ class _AsciiCell:
     ) -> None:
         self.base = base
         self.offset = offset
-        font = mono_family("light")
+        font = mono_family("regular")
         self.span_left = ft.TextSpan(
             base,
             style=ft.TextStyle(color=base_color, font_family=font, size=size),

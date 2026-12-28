@@ -9,10 +9,11 @@ from typing import Any
 import flet as ft
 
 from core.config import LOCAL_LIBRARY_LABEL, PLATFORM_ORDER
-from core.i18n import t, tn
+from core.i18n import t
 from core.library_models import PlaylistSummary
 from core.models import Track
 from services import settings_store
+from ui.components.playlist_card import PlaylistCard
 from ui.components.song_row import _thumb_content_for, update_thumb_content
 from ui.components.widgets import apply_paper_relief, safe_update, spawn_task
 from ui.theme.fonts import font_family_for, mono_family
@@ -269,7 +270,10 @@ def _sync_favorites(view, *, update: bool = True) -> None:
     fav_tracks = favorites_store.list_favorite_tracks()[: max(0, _RECENT_LIMIT - len(fav_playlists))]
     sig = (
         tuple(
-            ("pl", s.platform, s.id, s.name, tuple(s.cover_urls or ()), s.track_count)
+            (
+                "pl", s.platform, s.id, s.name, tuple(s.cover_urls or ()), s.track_count,
+                settings_store.get_playlist_custom_cover(s.platform, s.id),
+            )
             for s in fav_playlists
         ),
         tuple(
@@ -382,7 +386,7 @@ def _build_favorite_track_card(view, entry: dict[str, Any]) -> ft.Container:
                     artist,
                     size=FS_META,
                     color=TEXT_MUTED,
-                    font_family=mono_family("light"),
+                    font_family=mono_family("regular"),
                     max_lines=1,
                     overflow=ft.TextOverflow.ELLIPSIS,
                 ),
@@ -467,7 +471,10 @@ def _sync_recents(view, *, update: bool = True) -> None:
             )
         else:
             sig_parts.append(
-                ("pl", obj.platform, obj.id, obj.name, tuple(obj.cover_urls or ()), obj.track_count)
+                (
+                    "pl", obj.platform, obj.id, obj.name, tuple(obj.cover_urls or ()), obj.track_count,
+                    settings_store.get_playlist_custom_cover(obj.platform, obj.id),
+                )
             )
     sig = tuple(sig_parts)
     if sig == view._last_recents_sig:
@@ -531,7 +538,7 @@ def _build_recent_album_card(view, entry: dict[str, Any]) -> ft.Container:
                     meta_txt,
                     size=FS_META,
                     color=TEXT_MUTED,
-                    font_family=mono_family("light"),
+                    font_family=mono_family("regular"),
                     max_lines=1,
                     overflow=ft.TextOverflow.ELLIPSIS,
                 ),
@@ -542,56 +549,13 @@ def _build_recent_album_card(view, entry: dict[str, Any]) -> ft.Container:
     )
 
 
-def _build_recent_card(view, summary: PlaylistSummary) -> ft.Container:
-    cover_url = summary.cover_urls[0] if summary.cover_urls else ""
-    cover_box = ft.Container(
-        width=_RECENT_CARD_W,
-        height=_RECENT_CARD_W,
-        bgcolor=BG_SURFACE,
-        border=ft.Border.all(0.8, BORDER_MUTED),
-        border_radius=RADIUS_SHARP,
-        clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
-        content=_thumb_content_for(cover_url, box=_RECENT_CARD_W, icon_size=28),
-    )
-    apply_paper_relief(
-        cover_box,
-        layers=1,
-        lift=PAPER_LIFT_SM,
-        border_color=BORDER_MUTED,
-        canto_color=BORDER_LIGHT,
-    )
+def _build_recent_card(view, summary: PlaylistSummary) -> PlaylistCard:
+    from ui.mobile import is_compact
 
-    count_txt = (
-        tn("home.recents.track_count.one", "home.recents.track_count.other", summary.track_count)
-        if summary.track_count is not None
-        else t("home.recents.open_to_view")
+    return PlaylistCard(
+        summary,
+        on_tap=view._open_recent,
+        card_width=_RECENT_CARD_W,
+        compact_footer=True,
+        touch_menu=is_compact(view._page_ref),
     )
-    card = ft.Container(
-        width=_RECENT_CARD_W,
-        ink=True,
-        on_click=lambda _, s=summary: view._open_recent(s),
-        content=ft.Column(
-            controls=[
-                cover_box,
-                ft.Text(
-                    summary.name,
-                    size=FS_SM,
-                    color=TEXT_PRIMARY,
-                    font_family=font_family_for(summary.name, "semibold"),
-                    max_lines=1,
-                    overflow=ft.TextOverflow.ELLIPSIS,
-                ),
-                ft.Text(
-                    f"{summary.platform} · {count_txt}",
-                    size=FS_META,
-                    color=TEXT_MUTED,
-                    font_family=mono_family("light"),
-                    max_lines=1,
-                    overflow=ft.TextOverflow.ELLIPSIS,
-                ),
-            ],
-            spacing=SPACE_1,
-            tight=True,
-        ),
-    )
-    return card

@@ -908,5 +908,52 @@ class TestContextMenus(unittest.TestCase):
             self.assertIsNone(anim_pat.search(text), f"Hardcoded ft.Animation literal in {path}")
 
 
+class PlaylistCardFooterTest(unittest.TestCase):
+    """La tarjeta única de Inicio y Biblioteca."""
+
+    def setUp(self):
+        from core.i18n import get_language, set_language
+
+        previous = get_language()
+        set_language("es")
+        self.addCleanup(set_language, previous)
+
+    @staticmethod
+    def _texts(node):
+        import flet as ft
+
+        if isinstance(node, ft.Text):
+            yield node.value
+        for child in (getattr(node, "content", None), *(getattr(node, "controls", None) or ())):
+            if isinstance(child, ft.Control):
+                yield from PlaylistCardFooterTest._texts(child)
+
+    def _card(self, **kwargs):
+        from core.library_models import PlaylistSummary
+        from ui.components.playlist_card import PlaylistCard
+
+        summary = PlaylistSummary(id="p1", name="Ruta", platform="Apple Music", track_count=kwargs.pop("count", 7))
+        return PlaylistCard(summary, on_tap=lambda _s: None, compact_footer=True, **kwargs)
+
+    def test_footer_counts_songs_and_falls_back_to_the_service(self):
+        self.assertIn("7 canciones", list(self._texts(self._card())))
+        unknown = list(self._texts(self._card(count=None)))
+        self.assertIn("Apple", unknown)
+        self.assertNotIn("Apple Music", unknown)
+
+    def test_touch_menu_floats_without_making_the_card_taller(self):
+        import flet as ft
+
+        desktop, touch = self._card(), self._card(touch_menu=True)
+        overlay = touch.content.content
+        self.assertIsInstance(overlay, ft.Stack)
+        self.assertGreaterEqual((touch._menu_btn.content.width, touch._menu_btn.content.height), (40, 44))
+        # Mismas tres filas que en escritorio: el ⋮ va encima y en su sitio queda un hueco.
+        before = desktop.content.content.controls
+        after = overlay.controls[0].content.controls
+        self.assertEqual([c.height for c in before], [c.height for c in after])
+        self.assertEqual(desktop._menu_btn.content.height, 24)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -223,7 +223,7 @@ def open_feedback_dialog(
         t("dialogs.feedback.counter", current=0, max=FEEDBACK_MAX_MESSAGE_CHARS, min=FEEDBACK_MIN_MESSAGE_CHARS),
         size=FS_META,
         color=TEXT_MUTED,
-        font_family=mono_family("light"),
+        font_family=mono_family("regular"),
         text_align=ft.TextAlign.RIGHT,
     )
 
@@ -244,14 +244,14 @@ def open_feedback_dialog(
         ctx.format_summary(),
         size=FS_META,
         color=TEXT_MUTED,
-        font_family=mono_family("light"),
+        font_family=mono_family("regular"),
     )
 
     last_action_field = form_field(
         label=t("dialogs.feedback.last_action_label"),
         value=ctx.ultima_accion,
         size=FS_META,
-        font_family=mono_family("light"),
+        font_family=mono_family("regular"),
     )
 
     log_preview_field = form_field(
@@ -262,7 +262,7 @@ def open_feedback_dialog(
         min_lines=3,
         max_lines=5,
         size=FS_META,
-        font_family=mono_family("light"),
+        font_family=mono_family("regular"),
     )
 
     preview_panel = ft.Container(

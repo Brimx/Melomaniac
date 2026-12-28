@@ -10,6 +10,7 @@ from core.config import LOCAL_LIBRARY_LABEL, PLATFORM_ORDER
 from core.i18n import t
 from services import settings_store
 from ui.components.context_menu import ContextMenuAction, show_context_menu
+from ui.components.playlist_card import PLATFORM_ICONS, short_platform_name
 from ui.components.widgets import app_text, spawn_task
 from ui.theme.fonts import FONT_HEADLINE, FONT_TEXT, mono_family
 from ui.theme.icons import PIcons, app_icon
@@ -30,29 +31,14 @@ from ui.views.library_catalog_view import CATALOG_TAB_KIND
 
 HOME_TAB_KEY = "__home__"
 ALL_PLAYLISTS_TAB_KEY = "__all_playlists__"
-PLATFORM_ICONS = {
-    HOME_TAB_KEY: PIcons.HOUSE,
-    "YouTube Music": PIcons.YOUTUBE_LOGO,
-    "Apple Music": PIcons.APPLE_LOGO,
-    "Spotify": PIcons.SPOTIFY_LOGO,
-    LOCAL_LIBRARY_LABEL: PIcons.FOLDER,
-}
-# Etiquetas cortas para el control segmentado (una sola fila).
-_SHORT_LABELS = {
-    HOME_TAB_KEY: "library.home.tab",
-    "YouTube Music": "YouTube",
-    "Apple Music": "Apple",
-    "Spotify": "Spotify",
-    LOCAL_LIBRARY_LABEL: "library.source.local",
-}
+PLATFORM_TAB_ICONS = {HOME_TAB_KEY: PIcons.HOUSE, **PLATFORM_ICONS}
 
 
 def _short_label(plat: str) -> str:
     if plat == HOME_TAB_KEY:
         return t("library.home.tab")
-    if plat == LOCAL_LIBRARY_LABEL:
-        return t("library.source.local")
-    return _SHORT_LABELS.get(plat, plat)
+    return short_platform_name(plat)
+
 
 _FILTER_DEFS = (
     ("fav", "library.filter.fav"),
@@ -190,15 +176,17 @@ def _rebuild_platform_selector(view) -> None:
     controls: list[ft.Control] = []
     for plat in all_tabs:
         active = plat == active_key
-        glyph = PLATFORM_ICONS.get(plat, PIcons.FOLDER)
+        glyph = PLATFORM_TAB_ICONS.get(plat, PIcons.FOLDER)
         count = view._platform_count(plat)
-        row_items: list[ft.Control] = [
+        # En compacto el resumen se nombra: una casita sola no se entendía.
+        all_tab = compact and plat == HOME_TAB_KEY
+        row_items: list[ft.Control] = [] if all_tab else [
             app_icon(glyph, size=16, color=ACCENT if active else TEXT_MUTED),
         ]
-        if not compact:
+        if all_tab or not compact:
             row_items.append(
                 ft.Text(
-                    _short_label(plat),
+                    t("library.home.tab_all") if all_tab else _short_label(plat),
                     size=12,
                     color=TEXT_PRIMARY if active else TEXT_MUTED,
                     font_family=FONT_HEADLINE if active else FONT_TEXT,
@@ -214,7 +202,7 @@ def _rebuild_platform_selector(view) -> None:
                 )
             )
         tab_btn = ft.Container(
-            tooltip=_short_label(plat) if plat == HOME_TAB_KEY else plat,
+            tooltip=t("library.home.tab_all") if all_tab else _short_label(plat) if plat == HOME_TAB_KEY else plat,
             padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_2),
             border=ft.Border.only(
                 bottom=ft.BorderSide(2.0 if active else 0.0, ACCENT if active else ft.Colors.TRANSPARENT)

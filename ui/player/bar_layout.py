@@ -965,13 +965,13 @@ def _build_transport_and_progress_section(bar, *, default_track_width: float = 2
         "0:00",
         size=FS_META,
         color=TEXT_MUTED,
-        font_family=mono_family("light"),
+        font_family=mono_family("regular"),
     )
     bar._time_dur_txt = app_text(
         "0:00",
         size=FS_META,
         color=TEXT_MUTED,
-        font_family=mono_family("light"),
+        font_family=mono_family("regular"),
     )
 
     # [barra]

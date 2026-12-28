@@ -62,7 +62,7 @@ def build_native_theme_tokens() -> dict[str, Any]:
         "font_body": FONT_TEXT,
         "font_cyrillic": FONT_IBM,
         "font_cjk": FONT_CJK,
-        "font_mono": mono_family("light"),
+        "font_mono": mono_family("regular"),
         "font_mono_bold": mono_family("bold"),
         "icon_font": FONT_PHOSPHOR,
         "icon_font_fill": FONT_PHOSPHOR_FILL,

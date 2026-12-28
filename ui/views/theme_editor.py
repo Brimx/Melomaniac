@@ -20,6 +20,7 @@ from ui.components.widgets import (
     show_dialog,
 )
 from ui.components.color_field import ColorField
+from ui.components.dialogs import fit_scroll
 from ui.mobile import is_compact
 from ui.theme import custom
 from ui.theme import tokens as tk
@@ -48,7 +49,7 @@ def _samples(key: str) -> list[str]:
     return [core_colors(theme_id)[key] for theme_id in tk.IMPLEMENTED_THEMES]
 
 
-def _preview(palette: dict[str, str]) -> ft.Control:
+def _preview(palette: dict[str, str], *, compact: bool = False) -> ft.Control:
     """Mini ventana: rail, tarjeta, fila seleccionada y barra del reproductor."""
     def c(key: str) -> str:
         return palette[key]
@@ -59,6 +60,7 @@ def _preview(palette: dict[str, str]) -> ft.Control:
     def bar(color: str, **kw) -> ft.Container:
         return ft.Container(bgcolor=color, border_radius=tk.RADIUS_SHARP, **kw)
 
+    pad = tk.SPACE_2 if compact else tk.SPACE_3
     rail = ft.Container(
         bgcolor=c("SIDEBAR_BG"), width=40, padding=tk.SPACE_2,
         content=ft.Column([
@@ -70,7 +72,7 @@ def _preview(palette: dict[str, str]) -> ft.Control:
         bgcolor=c("BG_SURFACE"),
         border=ft.Border.all(1, c("BORDER_CONTROL")),
         border_radius=tk.RADIUS_SM,
-        padding=tk.SPACE_3,
+        padding=pad,
         content=ft.Row([
             ft.Column([
                 label(t("config.theme.custom.preview_title"), c("TEXT_PRIMARY"), tk.FS_BODY),
@@ -87,7 +89,7 @@ def _preview(palette: dict[str, str]) -> ft.Control:
     player = ft.Container(
         bgcolor=c("BG_PANEL"),
         border=ft.Border.only(top=ft.BorderSide(1, c("BORDER_MUTED"))),
-        padding=ft.Padding.symmetric(horizontal=tk.SPACE_3, vertical=tk.SPACE_2),
+        padding=ft.Padding.symmetric(horizontal=tk.SPACE_3, vertical=tk.SPACE_1 if compact else tk.SPACE_2),
         content=ft.Row([
             bar(c("ACCENT_HALO"), width=22, height=22),
             bar(c("ACCENT"), height=4, expand=2),
@@ -100,7 +102,7 @@ def _preview(palette: dict[str, str]) -> ft.Control:
         border_radius=tk.RADIUS_SM,
         clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
         content=ft.Column([
-            ft.Row([rail, ft.Container(card, expand=True, padding=tk.SPACE_3)], spacing=0,
+            ft.Row([rail, ft.Container(card, expand=True, padding=pad)], spacing=0,
                    vertical_alignment=ft.CrossAxisAlignment.CENTER),
             player,
         ], spacing=0, tight=True),
@@ -124,15 +126,23 @@ def open_theme_editor(view, theme_id: str | None = None, *, create: bool = False
     rows: dict[str, ft.Container] = {}
     swatches: dict[str, ft.Container] = {}
     codes: dict[str, ft.Text] = {}
+    descs: dict[str, ft.Text] = {}
+    notes: dict[str, ft.Text] = {}
 
     def refresh(*, update: bool = True) -> None:
+        palette = custom.derive_palette(*(colors[k] for k in custom.CORE_KEYS))
         for key, row in rows.items():
             selected = key == active["key"]
             swatches[key].bgcolor = codes[key].value = colors[key]
             row.bgcolor = tk.ACCENT_HALO if selected else None
             row.border = ft.Border.all(1, tk.ACCENT if selected else tk.BORDER_MUTED)
+            # Sobre el halo de selección el gris no llega a 4,5:1.
+            codes[key].color = descs[key].color = tk.TEXT_PRIMARY if selected else tk.TEXT_MUTED
+            notes[key].color = tk.TEXT_PRIMARY if selected else tk.WARNING
+        for key, token in (("accent", "ACCENT"), ("text", "TEXT_PRIMARY")):
+            notes[key].visible = palette[token][-6:] != colors[key][-6:]
         role.value = t(f"config.theme.custom.{active['key']}")
-        preview_host.content = _preview(custom.derive_palette(*(colors[k] for k in custom.CORE_KEYS)))
+        preview_host.content = _preview(palette, compact=compact)
         if update:
             for control in (*rows.values(), role, preview_host):
                 safe_update(control)
@@ -169,6 +179,14 @@ def open_theme_editor(view, theme_id: str | None = None, *, create: bool = False
             width=32, height=32, border_radius=tk.RADIUS_SHARP, border=ft.Border.all(1, tk.BORDER_CONTROL),
         )
         codes[key] = app_text("", size=tk.FS_META, color=tk.TEXT_MUTED, font_family=mono_family("regular"))
+        descs[key] = app_text(
+            t(f"config.theme.custom.{key}_desc"), size=tk.FS_META, color=tk.TEXT_MUTED, font_family=FONT_TEXT,
+            max_lines=1 if compact else None, overflow=ft.TextOverflow.ELLIPSIS if compact else None,
+        )
+        notes[key] = app_text(
+            t("config.theme.custom.adjusted"), size=tk.FS_META, color=tk.WARNING,
+            font_family=FONT_TEXT, visible=False,
+        )
         rows[key] = ft.Container(
             ink=True,
             tooltip=t("config.theme.custom.pick"),
@@ -183,8 +201,8 @@ def open_theme_editor(view, theme_id: str | None = None, *, create: bool = False
                                  font_family=FONT_HEADLINE, expand=True),
                         codes[key],
                     ]),
-                    app_text(t(f"config.theme.custom.{key}_desc"), size=tk.FS_META, color=tk.TEXT_MUTED,
-                             font_family=FONT_TEXT),
+                    descs[key],
+                    notes[key],
                 ], spacing=0, tight=True, expand=True),
             ], spacing=tk.SPACE_2, vertical_alignment=ft.CrossAxisAlignment.CENTER),
         )
@@ -234,23 +252,25 @@ def open_theme_editor(view, theme_id: str | None = None, *, create: bool = False
         finish("sala" if was_active else settings_store.get_theme())
 
     refresh(update=False)
-    body: list[ft.Control] = [
-        name, editor, preview_host,
-        app_text(t("config.theme.custom.contrast_note"), size=tk.FS_META, color=tk.TEXT_MUTED, font_family=FONT_TEXT),
-    ]
+    body: list[ft.Control] = [name, editor]
     if existing:
         body.append(_ghost_btn(t("config.theme.custom.delete"), PIcons.TRASH, delete, height=36))
+    # La vista previa queda fija: el selector de color se desplaza por debajo.
+    scroll = fit_scroll(ft.Column(body, spacing=tk.SPACE_3, tight=True))
     dlg = app_dialog(
         t("config.theme.custom.title"),
-        ft.Column(body, spacing=tk.SPACE_3, tight=True),
+        ft.Column([preview_host, scroll], spacing=tk.SPACE_3, tight=True),
         [
             dialog_action(t("dialogs.common.close"), lambda _e: close_dialog(page, dlg), kind="muted"),
             dialog_action(t("config.theme.custom.save"), save),
         ],
         width=680,
-        scrollable=True,
         icon=PIcons.SLIDERS_HORIZONTAL,
         page=page,
     )
+    # Tras ``app_dialog``: en compacto su saneado habría quitado el ``expand``.
+    scroll.expand = scroll.expand_loose = True
+    dlg._own_scroll = dlg._bounded_content = True
+    dlg.scrollable = False
     show_dialog(page, dlg)
     return dlg

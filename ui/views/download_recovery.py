@@ -296,7 +296,7 @@ def build_history_row(
                         f"{ext} · {fmt_size(size)} · {date_txt}",
                         size=FS_META,
                         color=TEXT_MUTED,
-                        font_family=mono_family("light"),
+                        font_family=mono_family("regular"),
                         max_lines=1,
                         overflow=ft.TextOverflow.ELLIPSIS,
                     ),
@@ -321,7 +321,7 @@ def build_history_row(
             ft.Container(
                 width=56,
                 content=app_text(
-                    ext, size=FS_META, color=TEXT_MUTED, font_family=mono_family("light")
+                    ext, size=FS_META, color=TEXT_MUTED, font_family=mono_family("regular")
                 ),
             ),
             ft.Container(
@@ -330,7 +330,7 @@ def build_history_row(
                     fmt_size(size),
                     size=FS_META,
                     color=TEXT_MUTED,
-                    font_family=mono_family("light"),
+                    font_family=mono_family("regular"),
                 ),
             ),
             ft.Container(
@@ -339,7 +339,7 @@ def build_history_row(
                     date_txt,
                     size=FS_META,
                     color=TEXT_MUTED,
-                    font_family=mono_family("light"),
+                    font_family=mono_family("regular"),
                 ),
             ),
         ]
@@ -480,7 +480,7 @@ def build_result_row(
                         meta,
                         size=FS_META,
                         color=TEXT_MUTED,
-                        font_family=mono_family("light"),
+                        font_family=mono_family("regular"),
                         max_lines=1,
                         overflow=ft.TextOverflow.ELLIPSIS,
                     ),

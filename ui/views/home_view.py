@@ -44,6 +44,7 @@ from ui.theme.tokens import (
     FS_SM,
     HOME_CONTINUAR_ART,
     HOME_HERO_H,
+    MOBILE_TOUCH_TARGET,
     PAPER_BG,
     PAPER_LIFT,
     PAPER_LIFT_SM,
@@ -343,10 +344,10 @@ class HomeView(ft.Container):
             bgcolor=BORDER_MUTED,
         )
         self._cont_pos_txt = ft.Text(
-            "0:00", size=FS_META, color=TEXT_MUTED, font_family=mono_family("light")
+            "0:00", size=FS_META, color=TEXT_MUTED, font_family=mono_family("regular")
         )
         self._cont_dur_txt = ft.Text(
-            "0:00", size=FS_META, color=TEXT_MUTED, font_family=mono_family("light")
+            "0:00", size=FS_META, color=TEXT_MUTED, font_family=mono_family("regular")
         )
         self._cont_primary_btn = _primary_btn(
             t("home.continue.btn.resume"),
@@ -579,7 +580,7 @@ class HomeView(ft.Container):
 
         new_sync_card = self._quick_action_card(
             t("home.action.new_sync.title"),
-            t("home.action.new_sync.sub"),
+            t("home.action.new_sync.sub_short" if compact_home else "home.action.new_sync.sub"),
             PIcons.LINK,
             self._on_new_sync_click,
         )
@@ -592,7 +593,7 @@ class HomeView(ft.Container):
                     controls=[
                         self._quick_action_card(
                             t("home.action.station.title"),
-                            t("home.action.station.sub"),
+                            t("home.action.station.sub_short" if compact_home else "home.action.station.sub"),
                             PIcons.BROADCAST,
                             self._on_start_station,
                         ),
@@ -605,13 +606,13 @@ class HomeView(ft.Container):
                     controls=[
                         self._quick_action_card(
                             t("home.action.import_favorites.title"),
-                            t("home.action.import_favorites.sub"),
+                            t("home.action.import_favorites.sub_short" if compact_home else "home.action.import_favorites.sub"),
                             PIcons.HEART,
                             self._on_import_favorites_click,
                         ),
                         self._quick_action_card(
                             t("home.action.create_playlist.title"),
-                            t("home.action.create_playlist.sub"),
+                            t("home.action.create_playlist.sub_short" if compact_home else "home.action.create_playlist.sub"),
                             PIcons.LIST_PLUS,
                             self._on_create_playlist_click,
                         ),
@@ -841,10 +842,16 @@ class HomeView(ft.Container):
 
     def sync_new_sync_card(self, *, update: bool = True) -> None:
         """Con canciones por revisar, el acceso rápido lo dice y lleva a Sincronizaciones."""
+        from ui.mobile import is_compact
+
         count = self._pending_reviews()
-        self._new_sync_sub.value = tn(
-            "home.action.new_sync.review_one", "home.action.new_sync.review_other", count,
-        ) if count else t("home.action.new_sync.sub")
+        if is_compact(self._page_ref):
+            keys = ("home.action.new_sync.review_short_one", "home.action.new_sync.review_short_other")
+            idle = "home.action.new_sync.sub_short"
+        else:
+            keys = ("home.action.new_sync.review_one", "home.action.new_sync.review_other")
+            idle = "home.action.new_sync.sub"
+        self._new_sync_sub.value = tn(*keys, count) if count else t(idle)
         if update:
             safe_update(self._new_sync_sub)
 
@@ -952,24 +959,35 @@ class HomeView(ft.Container):
                         no_wrap=True,
                     )
                 )
-            pills.append(
-                ft.Container(
-                    height=26,
-                    padding=ft.Padding.symmetric(horizontal=SPACE_2),
-                    bgcolor=BG_SURFACE,
-                    border=ft.Border.all(0.8, BORDER_MUTED),
-                    border_radius=RADIUS_SHARP,
-                    tooltip=f"{plat}: {status_label} — {sub}",
-                    ink=True,
-                    on_click=lambda _, p=plat, is_bad=(ok is False): self._on_connection_click(p, is_bad),
-                    content=ft.Row(
-                        controls=pill_controls,
-                        spacing=SPACE_1,
-                        tight=True,
-                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                    ),
-                )
+            pill = ft.Container(
+                height=26,
+                padding=ft.Padding.symmetric(horizontal=SPACE_2),
+                bgcolor=BG_SURFACE,
+                border=ft.Border.all(0.8, BORDER_MUTED),
+                border_radius=RADIUS_SHARP,
+                content=ft.Row(
+                    controls=pill_controls,
+                    spacing=SPACE_1,
+                    tight=True,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
             )
+            # En compacto la zona táctil crece alrededor; la píldora se ve igual.
+            target = (
+                ft.Container(
+                    content=pill,
+                    width=MOBILE_TOUCH_TARGET,
+                    height=MOBILE_TOUCH_TARGET,
+                    alignment=ft.Alignment.CENTER,
+                )
+                if compact
+                else pill
+            )
+            target.tooltip = f"{plat}: {status_label} — {sub}"
+            target.ink = True
+            target.on_click = lambda _, p=plat, is_bad=(ok is False): self._on_connection_click(p, is_bad)
+            pills.append(target)
+        self._conn_strip.spacing = SPACE_0 if compact else SPACE_2
         self._conn_strip.controls = pills
         if update:
             safe_update(self._conn_strip)

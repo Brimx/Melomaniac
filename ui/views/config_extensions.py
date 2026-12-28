@@ -130,7 +130,7 @@ def _build_extension_row(view: Any, ext: Any) -> ft.Container:
 
     info_controls: list[ft.Control] = [
         app_text(ext.name, size=FS_ROW, color=TEXT_PRIMARY, font_family=FONT_HEADLINE),
-        app_text(" · ".join(meta_parts), size=FS_META, color=TEXT_MUTED, font_family=mono_family("light")),
+        app_text(" · ".join(meta_parts), size=FS_META, color=TEXT_MUTED, font_family=mono_family("regular")),
     ]
     if ext.description:
         info_controls.append(app_text(ext.description, size=FS_SM, color=TEXT_MUTED, font_family=FONT_TEXT))
@@ -270,7 +270,7 @@ def _build_where_to_get_callout(view: Any) -> ft.Container:
                             str(extensions_dir()),
                             size=FS_META,
                             color=TEXT_MUTED,
-                            font_family=mono_family("light"),
+                            font_family=mono_family("regular"),
                             max_lines=1,
                             overflow=ft.TextOverflow.ELLIPSIS,
                             expand=True,
@@ -440,7 +440,7 @@ def open_repositories_dialog(view: Any, _e=None) -> None:
                             ft.Column(
                                 controls=[
                                     app_text(entry.name, size=FS_ROW, color=TEXT_PRIMARY, font_family=FONT_HEADLINE),
-                                    app_text(meta, size=FS_META, color=TEXT_MUTED, font_family=mono_family("light")),
+                                    app_text(meta, size=FS_META, color=TEXT_MUTED, font_family=mono_family("regular")),
                                 ],
                                 spacing=SPACE_1,
                                 expand=True,

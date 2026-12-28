@@ -643,7 +643,7 @@ class CatalogController:
             padding=ft.Padding.symmetric(horizontal=10, vertical=6),
             content=ft.Row(
                 [
-                    ft.Text(str(idx), size=11, color=TEXT_MUTED, font_family=mono_family("light"), width=24),
+                    ft.Text(str(idx), size=11, color=TEXT_MUTED, font_family=mono_family("regular"), width=24),
                     _catalog_thumb(tr.img_url, box=38, radius=6, icon_size=16),
                     ft.Column(
                         [
@@ -667,7 +667,7 @@ class CatalogController:
                         spacing=SPACE_0,
                         expand=True,
                     ),
-                    ft.Text(tr.duration or "", size=FS_META, color=TEXT_MUTED, font_family=mono_family("light")),
+                    ft.Text(tr.duration or "", size=FS_META, color=TEXT_MUTED, font_family=mono_family("regular")),
                 ],
                 spacing=SPACE_2,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,

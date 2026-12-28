@@ -95,7 +95,7 @@ def open_merge_dialog(host) -> None:
         height=36,
         expand=True,
     )
-    limit_txt = ft.Text("", size=FS_META, color=TEXT_MUTED, font_family=mono_family("light"))
+    limit_txt = ft.Text("", size=FS_META, color=TEXT_MUTED, font_family=mono_family("regular"))
     lv = ft.ListView(spacing=SPACE_1, height=230)
     status = app_text("", size=FS_META, color=TEXT_MUTED, visible=False)
     dedup_chk = ft.Checkbox(

@@ -117,7 +117,7 @@ def build_queue_row(
     sub_ctrl = app_text(
         sub_text,
         size=FS_META,
-        color=TEXT_MUTED,
+        color=TEXT_PRIMARY if is_current else TEXT_MUTED,
         font_family=font_family_for(artist),
         max_lines=1,
         overflow=ft.TextOverflow.ELLIPSIS,

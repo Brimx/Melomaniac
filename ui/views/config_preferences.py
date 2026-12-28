@@ -10,7 +10,13 @@ import flet as ft
 from core.i18n import t
 from services import settings_store
 from ui.components.widgets import notify, safe_update
-from ui.theme.tokens import ACCENT, ACCENT_HALO, BG_INSET, BORDER_CONTROL
+from ui.theme.tokens import ACCENT, ACCENT_HALO, BG_INSET, BORDER_CONTROL, TEXT_MUTED, TEXT_PRIMARY
+
+
+def _sync_rows(view) -> None:
+    from ui.views.config_sections import sync_dependent_rows
+
+    sync_dependent_rows(view)
 
 
 def _persist_bool(view, setter: Callable[[bool], None], value: Any) -> None:
@@ -121,6 +127,7 @@ def _on_texture_change(view, e) -> None:
     if view._texture_intensity_seg is not None:
         view._texture_intensity_seg.disabled = val == "none"
         safe_update(view._texture_intensity_seg)
+    _sync_rows(view)
     view._changed()
 
 
@@ -181,6 +188,8 @@ def _on_theme_change(view, e=None, *, theme_id: str | None = None) -> None:
     for tid, tile in view._theme_tiles.items():
         sel = tid == val
         tile.bgcolor = ACCENT_HALO if sel else BG_INSET
+        if tile.data is not None:
+            tile.data.color = TEXT_PRIMARY if sel else TEXT_MUTED
         tile.border = ft.Border.all(
             1.5 if sel else 0.8,
             ACCENT if sel else BORDER_CONTROL,
@@ -231,6 +240,7 @@ def _on_surface_style_change(view, e) -> None:
     val = str(raw or "docked").strip().lower()
     settings_store.set_ui_surface_style(val)
     reload_appearance_live(view._page_ref, surface_style=val)
+    _sync_rows(view)
     view._changed()
 
 
@@ -243,6 +253,7 @@ def _on_glass_effect_change(view, e=None) -> None:
     if getattr(view, "_glass_grain_seg", None) is not None:
         view._glass_grain_seg.disabled = not val
         safe_update(view._glass_grain_seg)
+    _sync_rows(view)
     view._changed()
 
 

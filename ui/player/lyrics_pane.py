@@ -135,7 +135,7 @@ class LyricsPane(ft.Container):
             t("player.lyrics.source_prefix", source="—"),
             size=FS_META,
             color=TEXT_MUTED,
-            font_family=mono_family("light"),
+            font_family=mono_family("regular"),
         )
         self._translate_txt = app_text(
             t("player.lyrics.translate_btn"),

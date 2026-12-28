@@ -144,7 +144,7 @@ class SearchView(ft.Container):
             "",
             size=FS_META,
             color=TEXT_MUTED,
-            font_family=mono_family("light"),
+            font_family=mono_family("regular"),
             visible=False,
         )
 
@@ -210,7 +210,7 @@ class SearchView(ft.Container):
             "",
             size=FS_META,
             color=TEXT_MUTED,
-            font_family=mono_family("light"),
+            font_family=mono_family("regular"),
         )
         self._detail_lv = ft.ListView(cache_extent=ITEM_H * 8, expand=True, spacing=0, scroll=ft.ScrollMode.ALWAYS)
         reserve_overlay(self._detail_lv, page)

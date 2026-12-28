@@ -196,7 +196,7 @@ class DownloadsView(ft.Container):
         )
         self._settings_btn.visible = callable(self._on_open_settings)
 
-        self._dir_text = app_text("", size=11, color=TEXT_PRIMARY, font_family=mono_family("light"),
+        self._dir_text = app_text("", size=11, color=TEXT_PRIMARY, font_family=mono_family("regular"),
                                   max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
 
         self._pause_btn = _ghost_btn(
@@ -884,7 +884,7 @@ class DownloadsView(ft.Container):
                         bgcolor=BORDER_MUTED,
                         border_radius=RADIUS_SHARP,
                     ),
-                    app_text(" · ".join(parts), size=FS_META, color=TEXT_MUTED, font_family=mono_family("light")),
+                    app_text(" · ".join(parts), size=FS_META, color=TEXT_MUTED, font_family=mono_family("regular")),
                 ],
                 spacing=SPACE_1,
                 tight=True,
@@ -928,7 +928,7 @@ class DownloadsView(ft.Container):
                         overflow=ft.TextOverflow.ELLIPSIS,
                         expand=True,
                     ),
-                    app_text(meta, size=FS_META, color=TEXT_MUTED, font_family=mono_family("light")),
+                    app_text(meta, size=FS_META, color=TEXT_MUTED, font_family=mono_family("regular")),
                     play_btn,
                 ],
                 spacing=SPACE_2,

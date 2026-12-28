@@ -13,12 +13,12 @@ from core.config import LOCAL_LIBRARY_LABEL
 from core.i18n import t, tn
 from core.library_models import LibraryLoadState, PlaylistSummary
 from ui.theme.fonts import FONT_HEADLINE_BOLD, font_family_for, mono_family
-from ui.theme.icons import PIcons
+from ui.theme.icons import PIcons, app_icon
 from ui.components.song_row import _thumb_content_for
 from ui.theme.tokens import (
-    ACCENT, BG_HOVER, BG_SURFACE, BORDER_CONTROL, BORDER_LIGHT, BORDER_MUTED,
+    ACCENT, CARD_MENU_HIT_H, CARD_MENU_HIT_W, BG_HOVER, BG_SURFACE, BORDER_CONTROL, BORDER_LIGHT, BORDER_MUTED,
     ERROR_COL, FS_META, MOTION_HOVER_MS, RADIUS_SHARP, RADIUS_SM,
-    SKELETON_DARK, SPACE_0, SPACE_1, SPACE_2, TEXT_MUTED, TEXT_PRIMARY, WARNING,
+    SKELETON_DARK, SPACE_0, SPACE_1, SPACE_2, SPACE_4, SPACE_5, TEXT_MUTED, TEXT_PRIMARY, WARNING,
 )
 from ui.components.widgets import (
     apply_paper_relief,
@@ -31,6 +31,21 @@ from ui.components.context_menu import (
     build_context_menu_button,
     wrap_with_context_menu,
 )
+
+
+PLATFORM_ICONS = {
+    "YouTube Music": PIcons.YOUTUBE_LOGO,
+    "Apple Music": PIcons.APPLE_LOGO,
+    "Spotify": PIcons.SPOTIFY_LOGO,
+    LOCAL_LIBRARY_LABEL: PIcons.FOLDER,
+}
+
+
+def short_platform_name(platform: str) -> str:
+    """Nombre que cabe en una pestaña o en el pie de una tarjeta."""
+    if platform == LOCAL_LIBRARY_LABEL:
+        return t("library.source.local")
+    return {"YouTube Music": "YouTube", "Apple Music": "Apple"}.get(platform, platform)
 
 
 def _fmt_duration_short(total_ms: int) -> str:
@@ -106,6 +121,7 @@ class PlaylistCard(ft.Container):
         show_count: bool = True,
         card_width: int = 160,
         compact_footer: bool = False,
+        touch_menu: bool = False,
     ):
         self.summary = summary
         self._on_tap = on_tap
@@ -179,7 +195,7 @@ class PlaylistCard(ft.Container):
         else:
             line1_text = dur_label or t("components.playlist_card.count_on_open")
         line2_default = (
-            t("components.playlist_card.synced_at", date=summary.synced_at[:10])
+            t("components.playlist_card.synced_at", date=str(summary.synced_at)[:10])
             if getattr(summary, "synced_at", "")
             else summary.platform
         )
@@ -218,30 +234,54 @@ class PlaylistCard(ft.Container):
             visible=bool(actions),
             compact_target=False,
         )
+        overlay_menu = compact_footer and touch_menu and bool(actions)
+        if overlay_menu:
+            self._menu_btn = build_context_menu_button(
+                self.context_actions,
+                tooltip=t("components.playlist_card.options_tooltip"),
+                width=CARD_MENU_HIT_W,
+                height=CARD_MENU_HIT_H,
+                icon_size=15,
+                compact_target=False,
+            )
+        pad = 10
         if compact_footer:
             name.expand = True
-            compact_controls: list[ft.Control] = [
-                cover_stack,
-                ft.Row(
-                    controls=[name, self._menu_btn],
+            count_text = str(compact_subtitle or "").strip()
+            if not count_text and show_count and summary.track_count is not None:
+                count_text = tracks_lbl
+            # El nombre del servicio se corta a 3 columnas: va el ícono y el tooltip.
+            service_line = ft.Container(
+                height=SPACE_4,
+                tooltip=summary.platform,
+                content=ft.Row(
+                    controls=[
+                        app_icon(PLATFORM_ICONS.get(summary.platform, PIcons.FOLDER), size=14, color=TEXT_MUTED),
+                        ft.Text(
+                            count_text or short_platform_name(summary.platform),
+                            size=FS_META,
+                            color=TEXT_MUTED,
+                            font_family=mono_family("regular"),
+                            max_lines=1,
+                            overflow=ft.TextOverflow.ELLIPSIS,
+                            expand=True,
+                        ),
+                    ],
                     spacing=SPACE_1,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
-            ]
-            sub_compact = str(compact_subtitle or "").strip()
-            if sub_compact:
-                compact_controls.append(
-                    ft.Text(
-                        sub_compact,
-                        size=FS_META,
-                        color=TEXT_MUTED,
-                        font_family=mono_family("regular"),
-                        max_lines=1,
-                        overflow=ft.TextOverflow.ELLIPSIS,
-                    )
-                )
+            )
             col = ft.Column(
-                controls=compact_controls,
+                controls=[
+                    cover_stack,
+                    ft.Row(
+                        controls=[name, ft.Container(width=SPACE_5) if overlay_menu else self._menu_btn],
+                        height=SPACE_5,
+                        spacing=SPACE_1,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                    service_line,
+                ],
                 spacing=SPACE_1,
                 tight=True,
             )
@@ -255,6 +295,18 @@ class PlaylistCard(ft.Container):
                 vertical_alignment=ft.CrossAxisAlignment.END,
             )
             col = ft.Column(controls=[cover_stack, name, footer], spacing=SPACE_2, tight=True)
+        if overlay_menu:
+            # El ⋮ flota sobre la tarjeta, centrado donde se veía: no le suma alto.
+            col = ft.Stack(
+                controls=[
+                    ft.Container(content=col, padding=pad),
+                    ft.Container(
+                        content=self._menu_btn,
+                        right=pad + SPACE_5 / 2 - CARD_MENU_HIT_W / 2,
+                        bottom=pad + SPACE_4 + SPACE_1 + SPACE_5 / 2 - CARD_MENU_HIT_H / 2,
+                    ),
+                ],
+            )
         content = wrap_with_context_menu(
             col,
             self.context_actions,
@@ -266,7 +318,7 @@ class PlaylistCard(ft.Container):
             width=resolved_w,
             bgcolor=BG_SURFACE,
             border_radius=RADIUS_SM,
-            padding=ft.Padding.all(10),
+            padding=ft.Padding.all(0 if overlay_menu else pad),
             ink=True,
             on_click=lambda e: on_tap(summary) if on_tap else None,
             animate=ft.Animation(MOTION_HOVER_MS, ft.AnimationCurve.EASE_OUT),

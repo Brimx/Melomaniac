@@ -188,7 +188,7 @@ class PlaylistDetailView(ft.Container):
             f"{count_label}{sync_suffix}",
             size=11,
             color=TEXT_MUTED,
-            font_family=mono_family("light"),
+            font_family=mono_family("regular"),
         )
 
         btn_h = int(scaled_height(40) or 40)
@@ -594,7 +594,7 @@ class PlaylistDetailView(ft.Container):
                 on_action=lambda _e: self._clear_search(),
             ),
         )
-        self._search_count = app_text("", size=11, color=TEXT_MUTED, font_family=mono_family("light"))
+        self._search_count = app_text("", size=11, color=TEXT_MUTED, font_family=mono_family("regular"))
         self._search_field = app_text_field(
             value="",
             hint_text=t("playlist_detail.search.hint"),

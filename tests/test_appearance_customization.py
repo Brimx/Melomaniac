@@ -517,6 +517,31 @@ class TestConfigAppearanceControls(unittest.TestCase):
         self.assertIsNotNone(getattr(dummy_view, "_surface_style_seg", None))
         self.assertIsNotNone(getattr(dummy_view, "_glass_effect_sw", None))
 
+    def test_compact_hides_rows_that_depend_on_a_disabled_option(self) -> None:
+        from ui.views.config_sections import build_apariencia_section, sync_dependent_rows
+
+        values = {"get_ui_glass_effect": False, "get_ui_surface_style": "docked", "get_bg_texture": "none"}
+        patches = [patch.object(settings_store, name, lambda name=name: values[name]) for name in values]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        noop = lambda *a, **kw: None
+        view = SimpleNamespace(
+            _is_compact=True, _selected_theme_id="sala", _on_theme_change=noop, _on_apply_theme=noop,
+            _on_texture_change=noop, _on_explicit_badge_change=noop, select_section=noop,
+        )
+        build_apariencia_section(view)
+        rows = (view._glass_grain_row, view._texture_intensity_row, view._mobile_dock_row)
+        self.assertEqual([(r.visible, r._separator.visible) for r in rows], [(False, False)] * 3)
+
+        values.update(get_ui_glass_effect=True, get_bg_texture="sei")
+        sync_dependent_rows(view)
+        self.assertEqual([(r.visible, r._separator.visible) for r in rows], [(True, True)] * 3)
+
+        values.update(get_ui_glass_effect=False, get_ui_surface_style="floating")
+        sync_dependent_rows(view)
+        self.assertEqual([r.visible for r in rows], [False, True, True])
+
 
 if __name__ == "__main__":
     unittest.main()

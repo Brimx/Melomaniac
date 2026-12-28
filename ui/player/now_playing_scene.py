@@ -292,14 +292,14 @@ class NowPlayingScene(ft.Container):
             "",
             size=10,
             color=TEXT_MUTED,
-            font_family=mono_family("light"),
+            font_family=mono_family("regular"),
             max_lines=1,
             overflow=ft.TextOverflow.ELLIPSIS,
             visible=False,
         )
 
-        self._pos_txt = app_text("0:00", size=11, color=TEXT_MUTED, font_family=mono_family("light"))
-        self._rem_txt = app_text("-0:00", size=11, color=TEXT_MUTED, font_family=mono_family("light"))
+        self._pos_txt = app_text("0:00", size=11, color=TEXT_MUTED, font_family=mono_family("regular"))
+        self._rem_txt = app_text("-0:00", size=11, color=TEXT_MUTED, font_family=mono_family("regular"))
         from ui.theme.tokens import ACCENT_DIM, ACCENT_HOVER
 
         self._progress_fill = ft.Container(

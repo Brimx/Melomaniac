@@ -232,7 +232,7 @@ def _step_prefs(view: "OnboardingView") -> list[ft.Control]:
         on_change=lambda e: settings_store.set_check_updates_on_start(bool(e.control.value)),
     )
     view.dir_text = app_text(
-        view.download_dir(), size=FS_META, color=TEXT_PRIMARY, font_family=mono_family("light"),
+        view.download_dir(), size=FS_META, color=TEXT_PRIMARY, font_family=mono_family("regular"),
         max_lines=1, overflow=ft.TextOverflow.ELLIPSIS, expand=True,
     )
     folder = ft.Row(controls=[
@@ -448,6 +448,8 @@ def _step_appearance(view: "OnboardingView") -> list[ft.Control]:
         for tid, (tile, check_icon) in rows_by_id.items():
             active = tid == cur
             tile.bgcolor = tok_mod.ACCENT_HALO if active else tok_mod.BG_SURFACE
+            if tile.data is not None:
+                tile.data.color = tok_mod.TEXT_PRIMARY if active else tok_mod.TEXT_MUTED
             tile.border = ft.Border.all(
                 1.5 if active else 0.8,
                 tok_mod.ACCENT if active else tok_mod.BORDER_MUTED,
@@ -669,7 +671,7 @@ class OnboardingView(ft.Container):
             width=self._fill_width(0),
             animate=ft.Animation(PLAYER_PROGRESS_ANIM_MS, ft.AnimationCurve.EASE_IN_OUT),
         )
-        self._counter = app_text("", size=FS_META, color=TEXT_MUTED, font_family=mono_family("light"))
+        self._counter = app_text("", size=FS_META, color=TEXT_MUTED, font_family=mono_family("regular"))
         self._title = app_text("", size=FS_SEC, color=TEXT_PRIMARY, font_family=FONT_HEADLINE)
         self._subtitle = app_text("", size=FS_SM, color=TEXT_MUTED, font_family=FONT_TEXT)
         self._icon = app_icon(PIcons.CIRCLE, size=24 if _compact else 26, color=ACCENT)

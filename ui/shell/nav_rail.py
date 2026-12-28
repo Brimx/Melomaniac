@@ -683,7 +683,7 @@ def build_nav_rail(ui) -> None:
         f"v{APP_VERSION}",
         size=FS_META,
         color=TEXT_MUTED,
-        font_family=mono_family("light"),
+        font_family=mono_family("regular"),
         visible=True,
         height=RAIL_VERSION_H,
         no_wrap=True,

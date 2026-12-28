@@ -23,13 +23,13 @@ class _RegistroDrawer:
             t("manage.log_drawer.no_active_ops"),
             size=FS_META,
             color=TEXT_MUTED,
-            font_family=mono_family("light"),
+            font_family=mono_family("regular"),
         )
         self._pm_text = ft.Text(
             t("manage.log_drawer.no_issues"),
             size=FS_META,
             color=TEXT_MUTED,
-            font_family=mono_family("light"),
+            font_family=mono_family("regular"),
         )
         self._log_list = ft.ListView(
             spacing=SPACE_1,
@@ -205,7 +205,7 @@ class _RegistroDrawer:
                 line,
                 size=FS_META,
                 color=TEXT_MUTED,
-                font_family=mono_family("light"),
+                font_family=mono_family("regular"),
                 selectable=True,
             )
             for line in lines[-80:]

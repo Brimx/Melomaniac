@@ -240,7 +240,7 @@ def open_metadata_editor_dialog(
         t("dialogs.metadata.reading_file_info"),
         size=FS_META,
         color=TEXT_MUTED,
-        font_family=mono_family("light"),
+        font_family=mono_family("regular"),
         max_lines=1,
         overflow=ft.TextOverflow.ELLIPSIS,
     )
@@ -337,7 +337,7 @@ def open_metadata_editor_dialog(
         value=str(getattr(track, "isrc", "") or ""),
         expand=2,
         text_style=ft.TextStyle(
-            font_family=mono_family("light"),
+            font_family=mono_family("regular"),
             color=TEXT_PRIMARY,
             size=FS_SM,
         ),
@@ -401,7 +401,7 @@ def open_metadata_editor_dialog(
         t("dialogs.metadata.source_none"),
         size=FS_META,
         color=TEXT_MUTED,
-        font_family=mono_family("light"),
+        font_family=mono_family("regular"),
     )
     lyrics_source_badge = ft.Container(
         bgcolor=BG_INSET,

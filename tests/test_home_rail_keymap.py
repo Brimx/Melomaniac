@@ -445,7 +445,10 @@ class TestHomeViewAndMainUIIntegration(unittest.TestCase):
         )
         # Compact/mobile platform pills show icon + dot only (no label text)
         self.assertEqual(len(home_mobile._conn_strip.controls), 3)
-        self.assertEqual(len(home_mobile._conn_strip.controls[0].content.controls), 2)
+        target = home_mobile._conn_strip.controls[0]
+        self.assertEqual(len(target.content.content.controls), 2)
+        # La zona táctil mide 48 px y la píldora dibujada sigue en 26.
+        self.assertEqual((target.width, target.height, target.content.height), (48, 48, 26))
         # Recents merges albums and playlists ordered by ts desc
         self.assertEqual(len(home_mobile._recents_row.controls), 3)
         home_mobile._recents_row.controls[0].on_click(None)

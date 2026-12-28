@@ -168,7 +168,8 @@ def adapt_dialog_for_compact(
                 pass
     # Con scroll propio, otro por fuera se quedaría con el gesto.
     dlg.scrollable = not own_scroll
-    _sanitize_scrollable_tree(content, bounded_h=False)
+    # ``_bounded_content``: el contenido ya reparte el alto y conserva sus ``expand``.
+    _sanitize_scrollable_tree(content, bounded_h=getattr(dlg, "_bounded_content", False))
 
     field_max_w = max(200.0, max_w - 8.0)
     stack = [content]
@@ -472,7 +473,7 @@ def status_banner(
             message,
             size=FS_META,
             color=accent,
-            font_family=mono_family("light"),
+            font_family=mono_family("regular"),
             opacity=1.0,
             expand=True,
         ),

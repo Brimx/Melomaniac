@@ -188,3 +188,14 @@ def limit_label(shown: int, total: int) -> str:
         t("components.widgets.limit_label", shown=shown, total=total)
         if shown < total else ""
     )
+
+
+def compact_ui() -> bool:
+    """¿La sesión actual es compacta? Para controles que se crean sin ``page``."""
+    from ui.mobile import is_compact
+
+    try:
+        page = ft.context.page
+    except Exception:
+        page = None
+    return is_compact(page)

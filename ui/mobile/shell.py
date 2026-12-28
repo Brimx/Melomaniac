@@ -41,6 +41,7 @@ from ui.theme.tokens import (
     MOTION_HOVER_MS,
     RADIUS_SHARP,
     SPACE_0,
+    SPACE_1,
     SPACE_2,
     SPACE_3,
     TEXT_MUTED,
@@ -216,7 +217,7 @@ def handle_mobile_back(ui: Any) -> str:
 
 
 class MobileNavBar(ft.Container):
-    """Barra inferior plana Neo-Ukiyo solo-iconos (sin labels ni píldora Material)."""
+    """Barra inferior plana Neo-Ukiyo sin píldora Material; solo la pestaña activa se nombra."""
 
     def __init__(
         self,
@@ -230,6 +231,7 @@ class MobileNavBar(ft.Container):
         self.destinations: list[ft.Control] = []
         self._bars: list[ft.Container] = []
         self._icons: list[ft.Control] = []
+        self._labels: list[ft.Text] = []
 
         for idx, (_mod_idx, label_key, glyph) in enumerate(destinations):
             active = idx == 0
@@ -244,9 +246,20 @@ class MobileNavBar(ft.Container):
                 animate=ft.Animation(MOTION_HOVER_MS, ft.AnimationCurve.EASE_OUT),
             )
             ico = app_icon(glyph, size=22, color=ACCENT if active else TEXT_MUTED, fill=active)
+            # Todas reservan la línea: al cambiar de pestaña nada se desplaza.
+            name = app_text(
+                t(label_key),
+                size=FS_META,
+                color=TEXT_PRIMARY,
+                font_family=FONT_HEADLINE_BOLD,
+                max_lines=1,
+                overflow=ft.TextOverflow.ELLIPSIS,
+                opacity=1.0 if active else 0.0,
+            )
             item = ft.Container(
                 expand=True,
                 height=MOBILE_NAV_BAR_H,
+                padding=ft.Padding.only(bottom=SPACE_1),
                 ink=True,
                 tooltip=t(label_key),
                 on_click=lambda _e, i=idx: self._tap(i),
@@ -254,6 +267,7 @@ class MobileNavBar(ft.Container):
                     controls=[
                         bar,
                         ft.Container(expand=True, alignment=ft.Alignment.CENTER, content=ico),
+                        name,
                     ],
                     spacing=SPACE_0,
                     horizontal_alignment=ft.CrossAxisAlignment.CENTER,
@@ -261,6 +275,7 @@ class MobileNavBar(ft.Container):
             )
             self._bars.append(bar)
             self._icons.append(ico)
+            self._labels.append(name)
             self.destinations.append(item)
 
         self._nav_hairline = fade_hairline(center_color=BORDER_CONTROL, halo_color=ACCENT_HALO)
@@ -308,6 +323,7 @@ class MobileNavBar(ft.Container):
         for i, (_mod_idx, _key, _glyph) in enumerate(self._dests):
             active = i == self._selected_index
             self._bars[i].bgcolor = ACCENT if active else None
+            self._labels[i].opacity = 1.0 if active else 0.0
             ico = self._icons[i]
             ico.color = ACCENT if active else TEXT_MUTED
             ico.font_family = FONT_PHOSPHOR_FILL if active else FONT_PHOSPHOR
