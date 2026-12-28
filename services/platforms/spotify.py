@@ -11,6 +11,7 @@ import sys
 import threading
 import time
 import types
+from contextlib import contextmanager
 from typing import Callable, Optional
 
 from engine.classical import classical_match
@@ -101,9 +102,27 @@ def _stub_missing_spotapi_optionals() -> None:
         sys.modules[root] = mod
 
 
+@contextmanager
+def _without_storage_backends():
+    """Importa ``spotapi`` sin cargar ``pymongo`` ni ``redis`` (unos 17 MB).
+
+    Solo los usa para guardar sesiones en esas bases de datos. Los módulos
+    vacíos se retiran al salir: otro ``import`` recibe los reales.
+    """
+    stubs = [name for name in ("pymongo", "redis") if name not in sys.modules]
+    for name in stubs:
+        sys.modules[name] = types.ModuleType(name)
+    try:
+        yield
+    finally:
+        for name in stubs:
+            sys.modules.pop(name, None)
+
+
 _SPOTIFY_IMPORT_ERROR: str = ""
 try:
-    from spotapi import Artist, BaseClientError, Config, Login, LoginError, PrivatePlaylist, PublicAlbum, PublicPlaylist, Song
+    with _without_storage_backends():
+        from spotapi import Artist, BaseClientError, Config, Login, LoginError, PrivatePlaylist, PublicAlbum, PublicPlaylist, Song
     from spotapi.utils.logger import NoopLogger
     HAS_SPOTIFY = True
 except ImportError as _exc:

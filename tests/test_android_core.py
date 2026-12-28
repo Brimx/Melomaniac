@@ -443,6 +443,22 @@ class MobileSessionTransferTest(unittest.TestCase):
 
 
 class SpotapiOptionalStubsTest(unittest.TestCase):
+    def test_spotify_import_leaves_database_backends_unloaded(self) -> None:
+        import subprocess
+        import sys
+        from pathlib import Path
+
+        code = (
+            "import sys, services.platforms.spotify as sp; "
+            "print(sp.HAS_SPOTIFY, sorted({m.split('.')[0] for m in sys.modules} & {'pymongo', 'redis', 'bson'}))"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", code],
+            cwd=Path(__file__).resolve().parent.parent,
+            capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(result.stdout.strip(), "True []", result.stderr)
+
     def test_stub_missing_spotapi_optionals_injects_only_missing_modules(self) -> None:
         import sys
         from services.platforms import spotify as sp_mod
