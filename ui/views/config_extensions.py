@@ -273,10 +273,11 @@ def _build_where_to_get_callout(view: Any) -> ft.Container:
                             font_family=mono_family("regular"),
                             max_lines=1,
                             overflow=ft.TextOverflow.ELLIPSIS,
-                            expand=True,
                         ),
                     ],
                     spacing=SPACE_2,
+                    run_spacing=SPACE_2,
+                    wrap=True,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
             ],
@@ -291,6 +292,10 @@ def render_extensions_list(view: Any) -> None:
     if col is None:
         return
     exts = getattr(view, "_installed_extensions", None) or []
+    docs_btn = getattr(view, "_extensions_docs_btn", None)
+    if docs_btn is not None:
+        docs_btn.visible = bool(exts)
+        safe_update(docs_btn)
     if not exts:
         col.controls = [_build_where_to_get_callout(view)]
     else:
@@ -799,6 +804,12 @@ def build_extensions_card(view: Any) -> ft.Container:
     from ui.views.config_sections import cfg_card
 
     view._extensions_list_col = ft.Column(spacing=SPACE_2, tight=True)
+    view._extensions_docs_btn = _ghost_btn(
+        t("config.playback.extensions.btn_where"),
+        PIcons.GLOBE,
+        lambda _e: open_external(view._page_ref, EXTENSIONS_DOCS_URL),
+        height=32,
+    )
     render_extensions_list(view)
 
     buttons = ft.Row(
@@ -815,12 +826,7 @@ def build_extensions_card(view: Any) -> ft.Container:
                 lambda _e: open_repositories_dialog(view),
                 height=32,
             ),
-            _ghost_btn(
-                t("config.playback.extensions.btn_where"),
-                PIcons.GLOBE,
-                lambda _e: open_external(view._page_ref, EXTENSIONS_DOCS_URL),
-                height=32,
-            ),
+            view._extensions_docs_btn,
         ],
         spacing=SPACE_2,
         run_spacing=SPACE_2,

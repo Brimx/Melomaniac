@@ -74,8 +74,11 @@ from ui.components.surfaces import reserve_overlay
 
 _COMPACT_PAGE_BP = 1100.0
 _COMPACT_VIEW_BP = 1010.0
+_LANDSCAPE_COMPACT_BP = 680.0
 _WIDE_PAGE_BP = 1440.0
 _WIDE_VIEW_BP = 1320.0
+_NAV_WIDTH_DESKTOP = 210
+_NAV_WIDTH_LANDSCAPE = 176
 _BODY_MAX_W = 780
 _BODY_WIDE_ACERCA_W = 980
 
@@ -111,9 +114,10 @@ class ConfigView(ft.Container):
         if hasattr(page, "services") and isinstance(page.services, list):
             page.services.append(self._picker)
 
-        self._active_section: str = "conexiones"
+        self._active_section: str = "general"
         self._refresh_gen: int = 0
         self._view_width: float = 0.0
+        self._is_landscape_compact: bool = self._is_compact_landscape()
         self._is_compact, self._is_wide = self._compute_breakpoints()
 
         # Caché en memoria de probes asíncronos (sin I/O en __init__)
@@ -232,11 +236,34 @@ class ConfigView(ft.Container):
 
     # ── Responsividad y estructura ─────────────────────────────────────
 
-    def _compute_breakpoints(self, view_width: float = 0.0) -> tuple[bool, bool]:
+    def _page_dimensions(self) -> tuple[float, float]:
         page_w = float(getattr(self._page_ref, "width", 0) or 0)
-        if page_w <= 0:
-            win = getattr(self._page_ref, "window", None)
+        page_h = float(getattr(self._page_ref, "height", 0) or 0)
+        win = getattr(self._page_ref, "window", None)
+        if page_w <= 0 and win is not None:
             page_w = float(getattr(win, "width", 0) or 0)
+        if page_h <= 0 and win is not None:
+            page_h = float(getattr(win, "height", 0) or 0)
+        return page_w, page_h
+
+    def _is_compact_landscape(self, view_width: float = 0.0) -> bool:
+        from ui.mobile import is_compact
+
+        if not is_compact(self._page_ref):
+            return False
+        page_w, page_h = self._page_dimensions()
+        avail_w = view_width if view_width > 0 else page_w
+        return avail_w >= _LANDSCAPE_COMPACT_BP and page_w > page_h > 0
+
+    def _compute_breakpoints(self, view_width: float = 0.0) -> tuple[bool, bool]:
+        from ui.mobile import is_compact
+
+        page_w, page_h = self._page_dimensions()
+        if is_compact(self._page_ref):
+            avail_w = view_width if view_width > 0 else page_w
+            if avail_w >= _LANDSCAPE_COMPACT_BP and page_w > page_h > 0:
+                return False, False
+            return True, False
         if view_width > 0:
             compact = view_width < _COMPACT_VIEW_BP or (0 < page_w < _COMPACT_PAGE_BP)
             wide = (view_width > _WIDE_VIEW_BP or page_w > _WIDE_PAGE_BP) and not compact
@@ -244,6 +271,28 @@ class ConfigView(ft.Container):
         if page_w > 0:
             return page_w < _COMPACT_PAGE_BP, page_w > _WIDE_PAGE_BP
         return False, False
+
+    def _apply_responsive_layout(self, view_width: float = 0.0) -> None:
+        compact, wide = self._compute_breakpoints(view_width)
+        landscape = self._is_compact_landscape(view_width)
+        if (
+            compact == self._is_compact
+            and wide == self._is_wide
+            and landscape == self._is_landscape_compact
+        ):
+            return
+        self._is_compact = compact
+        self._is_wide = wide
+        self._is_landscape_compact = landscape
+        self._rebuild_shell_layout()
+        if self._active_section in ("acerca", "apariencia"):
+            self._rebuild_active_section()
+        safe_update(self)
+
+    def on_page_resize(self) -> None:
+        """Reevalúa breakpoints al rotar o redimensionar la ventana."""
+        self._view_width = 0.0
+        self._apply_responsive_layout(0.0)
 
     def _on_size_change(self, e: ft.LayoutSizeChangeEvent) -> None:
         try:
@@ -253,25 +302,13 @@ class ConfigView(ft.Container):
         if w <= 0:
             return
         self._view_width = w
-        compact, wide = self._compute_breakpoints(w)
-        if compact == self._is_compact and wide == self._is_wide:
-            return
-        self._is_compact = compact
-        self._is_wide = wide
-        self._rebuild_shell_layout()
-        if self._active_section == "acerca":
-            self._rebuild_active_section()
-        safe_update(self)
+        self._apply_responsive_layout(w)
 
     def _build_nav_controls(self, *, horizontal: bool) -> ft.Control:
         self._nav_items = {}
         items: list[ft.Control] = []
-        for sec_id, num, label_key, icon_glyph in CONFIG_SECTIONS:
+        for sec_id, _num, label_key, icon_glyph in CONFIG_SECTIONS:
             active = sec_id == self._active_section
-            num_txt = app_text(
-                num, size=FS_META, color=ACCENT if active else TEXT_MUTED,
-                font_family=mono_family("regular"), visible=not horizontal,
-            )
             ico_ctrl = app_icon(
                 icon_glyph, size=15, color=ACCENT if active else TEXT_MUTED, fill=active,
             )
@@ -281,7 +318,7 @@ class ConfigView(ft.Container):
                 no_wrap=True,
             )
             row = ft.Row(
-                controls=[num_txt, ico_ctrl, lbl_txt] if not horizontal else [ico_ctrl, lbl_txt],
+                controls=[ico_ctrl, lbl_txt],
                 spacing=SPACE_2 if not horizontal else SPACE_1,
                 tight=horizontal,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -302,7 +339,6 @@ class ConfigView(ft.Container):
             )
             self._nav_items[sec_id] = {
                 "btn": btn,
-                "num": num_txt,
                 "icon": ico_ctrl,
                 "label": lbl_txt,
             }
@@ -310,10 +346,7 @@ class ConfigView(ft.Container):
 
         if horizontal:
             cur_meta = next((s for s in CONFIG_SECTIONS if s[0] == self._active_section), CONFIG_SECTIONS[0])
-            _, cur_num, cur_lbl_key, cur_glyph = cur_meta
-            self._compact_nav_num = app_text(
-                cur_num, size=FS_META, color=ACCENT, font_family=mono_family("regular"), no_wrap=True,
-            )
+            _, _cur_num, cur_lbl_key, cur_glyph = cur_meta
             self._compact_nav_ico = app_icon(cur_glyph, size=18, color=ACCENT, fill=True)
             self._compact_nav_lbl = app_text(
                 t(cur_lbl_key), size=13, color=TEXT_PRIMARY, font_family=FONT_HEADLINE_BOLD,
@@ -328,7 +361,6 @@ class ConfigView(ft.Container):
                 on_click=self._open_sections_sheet,
                 content=ft.Row(
                     controls=[
-                        self._compact_nav_num,
                         self._compact_nav_ico,
                         self._compact_nav_lbl,
                         app_icon(PIcons.CARET_DOWN, size=16, color=TEXT_MUTED),
@@ -337,19 +369,24 @@ class ConfigView(ft.Container):
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
             )
+        nav_w = _NAV_WIDTH_LANDSCAPE if self._is_landscape_compact else _NAV_WIDTH_DESKTOP
+        nav_col = ft.Column(
+            controls=[
+                ft.Container(
+                    padding=ft.Padding.only(left=12, bottom=4),
+                    content=kicker(t("config.nav.sections_kicker")),
+                ),
+                *items,
+            ],
+            spacing=SPACE_1,
+            scroll=ft.ScrollMode.AUTO,
+            expand=True,
+        )
+        if self._is_landscape_compact:
+            reserve_overlay(nav_col, self._page_ref)
         return ft.Container(
-            width=210,
-            content=ft.Column(
-                controls=[
-                    ft.Container(
-                        padding=ft.Padding.only(left=12, bottom=4),
-                        content=kicker(t("config.nav.sections_kicker")),
-                    ),
-                    *items,
-                ],
-                spacing=SPACE_1,
-                tight=True,
-            ),
+            width=nav_w,
+            content=nav_col,
         )
 
     def _open_sections_sheet(self, _e=None) -> None:
@@ -385,7 +422,7 @@ class ConfigView(ft.Container):
             self.select_section(sid)
 
         rows: list[ft.Control] = []
-        for sec_id, num, label_key, glyph in CONFIG_SECTIONS:
+        for sec_id, _num, label_key, glyph in CONFIG_SECTIONS:
             active = sec_id == self._active_section
             rows.append(
                 ft.Container(
@@ -399,7 +436,6 @@ class ConfigView(ft.Container):
                     on_click=lambda _ev, sid=sec_id: _pick(sid),
                     content=ft.Row(
                         controls=[
-                            app_text(num, size=FS_META, color=ACCENT if active else TEXT_MUTED, font_family=mono_family("regular")),
                             app_icon(glyph, size=18, color=ACCENT if active else TEXT_MUTED, fill=active),
                             app_text(
                                 t(label_key),
@@ -443,8 +479,7 @@ class ConfigView(ft.Container):
         horizontal = self._is_compact
         if horizontal and hasattr(self, "_compact_nav_lbl"):
             cur_meta = next((s for s in CONFIG_SECTIONS if s[0] == self._active_section), CONFIG_SECTIONS[0])
-            _, cur_num, cur_lbl_key, cur_glyph = cur_meta
-            self._compact_nav_num.value = cur_num
+            _, _cur_num, cur_lbl_key, cur_glyph = cur_meta
             self._compact_nav_ico.value = cur_glyph
             self._compact_nav_lbl.value = t(cur_lbl_key)
         for sec_id, refs in self._nav_items.items():
@@ -456,7 +491,6 @@ class ConfigView(ft.Container):
                 if horizontal
                 else ft.Border.only(left=ft.BorderSide(2.0, ACCENT if active else ft.Colors.TRANSPARENT))
             )
-            refs["num"].color = ACCENT if active else TEXT_MUTED
             refs["icon"].color = ACCENT if active else TEXT_MUTED
             refs["label"].color = TEXT_PRIMARY if active else TEXT_MUTED
             refs["label"].font_family = FONT_HEADLINE if active else FONT_TEXT
@@ -487,12 +521,12 @@ class ConfigView(ft.Container):
 
     def _rebuild_active_section(self) -> None:
         self._body_col.controls = self._build_section_controls(self._active_section)
-        self._body_frame.width = None if self._is_compact else self._body_max_width()
+        self._body_frame.width = None if (self._is_compact or self._is_landscape_compact) else self._body_max_width()
         self._body_align.alignment = ft.Alignment.TOP_CENTER if self._is_wide else ft.Alignment.TOP_LEFT
 
     def _rebuild_shell_layout(self) -> None:
         self._nav_ctrl = self._build_nav_controls(horizontal=self._is_compact)
-        self._body_frame.width = None if self._is_compact else self._body_max_width()
+        self._body_frame.width = None if (self._is_compact or self._is_landscape_compact) else self._body_max_width()
         self._body_align.alignment = ft.Alignment.TOP_CENTER if self._is_wide else ft.Alignment.TOP_LEFT
         if self._is_compact:
             self._layout_host.content = ft.Column(
@@ -504,9 +538,9 @@ class ConfigView(ft.Container):
         else:
             self._layout_host.content = ft.Row(
                 controls=[self._nav_ctrl, self._body_scroll],
-                spacing=SPACE_5,
+                spacing=SPACE_4 if self._is_landscape_compact else SPACE_5,
                 expand=True,
-                vertical_alignment=ft.CrossAxisAlignment.START,
+                vertical_alignment=ft.CrossAxisAlignment.STRETCH,
             )
 
     def _build(self) -> ft.Control:
@@ -532,7 +566,7 @@ class ConfigView(ft.Container):
         )
         self._body_frame = ft.Container(
             content=self._body_col,
-            width=None if self._is_compact else self._body_max_width(),
+            width=None if (self._is_compact or self._is_landscape_compact) else self._body_max_width(),
         )
         self._body_align = ft.Container(
             content=self._body_frame,
@@ -549,7 +583,8 @@ class ConfigView(ft.Container):
         self._rebuild_shell_layout()
 
         body_controls: list[ft.Control] = []
-        if not self._is_compact:
+        is_mobile_hdr = self._is_compact or self._is_landscape_compact
+        if not is_mobile_hdr:
             body_controls.extend([
                 header,
                 ft.Divider(height=1, color=BORDER_MUTED),
@@ -558,7 +593,7 @@ class ConfigView(ft.Container):
 
         return ft.Container(
             expand=True,
-            padding=ft.Padding.all(12 if self._is_compact else 16),
+            padding=ft.Padding.all(12 if is_mobile_hdr else 16),
             content=ft.Column(
                 controls=body_controls,
                 spacing=SPACE_3,

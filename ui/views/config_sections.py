@@ -172,8 +172,14 @@ def cfg_card(
     body.append(ft.Container(height=6))
     for idx, ctrl in enumerate(controls):
         if idx > 0:
-            body.append(ft.Divider(height=1, thickness=1, color=BORDER_ROW))
-            ctrl._separator = body[-1]
+            sep = ft.Divider(
+                height=1,
+                thickness=1,
+                color=BORDER_ROW,
+                visible=getattr(ctrl, "visible", True) is not False,
+            )
+            body.append(sep)
+            ctrl._separator = sep
         body.append(ctrl)
     card = ft.Container(
         bgcolor=BG_SURFACE,
@@ -203,7 +209,7 @@ def set_row_shown(row: ft.Control | None, shown: bool) -> None:
 
 def sync_dependent_rows(view: Any) -> None:
     """En compacto no se enseña lo que depende de una opción apagada."""
-    if not getattr(view, "_is_compact", False):
+    if not (getattr(view, "_is_compact", False) or getattr(view, "_is_landscape_compact", False)):
         return
     glass = settings_store.get_ui_glass_effect()
     floating = settings_store.get_ui_surface_style() == "floating"
@@ -291,7 +297,9 @@ def cfg_badge(label: str, kind: str = "muted") -> ft.Container:
 
 
 def build_general_section(view: Any) -> list[ft.Control]:
-    """Idioma de la interfaz."""
+    """Idioma de la interfaz y preferencias generales de aplicación y ventana."""
+    from ui.mobile import is_android, is_mobile_preview
+
     view._language_seg = app_segmented_toggle(
         [
             ("auto", t("config.appearance.language.auto")),
@@ -301,17 +309,58 @@ def build_general_section(view: Any) -> list[ft.Control]:
         settings_store.get_language(),
         on_change=view._on_language_change,
     )
-    return [cfg_card(
-        t("config.appearance.language.card_title"),
-        t("config.appearance.language.card_subtitle"),
-        [
+    cards: list[ft.Control] = [
+        cfg_card(
+            t("config.appearance.language.card_title"),
+            t("config.appearance.language.card_subtitle"),
+            [
+                cfg_row(
+                    t("config.appearance.language.label"),
+                    t("config.appearance.language.desc"),
+                    view._language_seg,
+                ),
+            ],
+        )
+    ]
+
+    if not is_android(getattr(view, "_page_ref", None)) and not is_mobile_preview():
+        from services import desktop_integration as _di
+
+        app_rows: list[ft.Control] = []
+        if _di.is_autostart_supported():
+            app_rows.append(
+                cfg_row(
+                    t("config.playback.system.autostart_label"),
+                    t("config.playback.system.autostart_desc"),
+                    app_switch(
+                        value=_di.is_autostart_enabled(),
+                        on_change=getattr(view, "_on_autostart_change", lambda _e: None),
+                    ),
+                )
+            )
+            app_rows.append(
+                cfg_row(
+                    t("config.playback.system.background_sync_label"),
+                    t("config.playback.system.background_sync_desc"),
+                    app_switch(
+                        value=settings_store.get_background_sync(),
+                        on_change=getattr(view, "_on_background_sync_change", lambda _e: None),
+                    ),
+                )
+            )
+        app_rows.append(
             cfg_row(
-                t("config.appearance.language.label"),
-                t("config.appearance.language.desc"),
-                view._language_seg,
-            ),
-        ],
-    )]
+                t("config.downloads.queue.tray_label"),
+                t("config.downloads.queue.tray_desc"),
+                app_switch(
+                    value=settings_store.get_close_to_tray(),
+                    on_change=lambda e: view._persist_bool(settings_store.set_close_to_tray, e.control.value),
+                ),
+            )
+        )
+        cards.append(cfg_card(t("config.playback.system.card_title"), "", app_rows))
+
+    return cards
 
 
 # ── Sección 02: Conexiones ─────────────────────────────────────────────
@@ -383,7 +432,7 @@ def build_conexiones_section(view: Any) -> list[ft.Control]:
                 ),
                 layers=1,
                 lift=PAPER_LIFT_SM,
-                border_color=BORDER_MUTED,
+                border_color=BORDER_CONTROL,
                 canto_color=BORDER_LIGHT,
             )
         )
@@ -430,6 +479,15 @@ def build_conexiones_section(view: Any) -> list[ft.Control]:
 
 
 # ── Sección 03: Reproducción ───────────────────────────────────────────
+
+
+def _on_quality_change(view: Any, setter, default: str):
+    def _handler(e) -> None:
+        setter(str(e.control.value or default))
+        if callable(getattr(view, "_changed", None)):
+            view._changed()
+
+    return _handler
 
 
 def build_reproduccion_section(view: Any) -> list[ft.Control]:
@@ -526,7 +584,7 @@ def build_reproduccion_section(view: Any) -> list[ft.Control]:
                     settings_store.get_stream_quality_wifi(),
                     t("config.playback.audio.quality_wifi_label"),
                     width=300,
-                    on_select=lambda e: settings_store.set_stream_quality_wifi(str(e.control.value or "high")),
+                    on_select=_on_quality_change(view, settings_store.set_stream_quality_wifi, "high"),
                 ),
             ),
             *(
@@ -539,8 +597,8 @@ def build_reproduccion_section(view: Any) -> list[ft.Control]:
                             settings_store.get_stream_quality_cellular(),
                             t("config.playback.audio.quality_cellular_label"),
                             width=300,
-                            on_select=lambda e: settings_store.set_stream_quality_cellular(
-                                str(e.control.value or "medium")
+                            on_select=_on_quality_change(
+                                view, settings_store.set_stream_quality_cellular, "medium"
                             ),
                         ),
                     ),
@@ -603,25 +661,6 @@ def build_reproduccion_section(view: Any) -> list[ft.Control]:
             ),
         ),
     ))
-    from services import desktop_integration as _di
-
-    if _di.is_autostart_supported():
-        sistema_rows.append(cfg_row(
-            t("config.playback.system.autostart_label"),
-            t("config.playback.system.autostart_desc"),
-            app_switch(
-                value=_di.is_autostart_enabled(),
-                on_change=getattr(view, "_on_autostart_change", lambda _e: None),
-            ),
-        ))
-        sistema_rows.append(cfg_row(
-            t("config.playback.system.background_sync_label"),
-            t("config.playback.system.background_sync_desc"),
-            app_switch(
-                value=settings_store.get_background_sync(),
-                on_change=getattr(view, "_on_background_sync_change", lambda _e: None),
-            ),
-        ))
     from ui.views.config_extensions import build_extensions_card
 
     extensions_card = build_extensions_card(view)
@@ -711,7 +750,7 @@ def build_descargas_section(view: Any) -> list[ft.Control]:
                     settings_store.get_download_quality(),
                     t("config.downloads.file.quality_label"),
                     width=230,
-                    on_select=lambda e: settings_store.set_download_quality(str(e.control.value or "high")),
+                    on_select=_on_quality_change(view, settings_store.set_download_quality, "high"),
                 ),
             ),
             *(
@@ -769,23 +808,12 @@ def build_descargas_section(view: Any) -> list[ft.Control]:
                     view._dir_reset_btn,
                 ],
                 spacing=SPACE_2,
+                run_spacing=SPACE_2,
+                wrap=True,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
         ],
     )
-
-    from ui.mobile import is_android, is_mobile_preview
-
-    tray_rows = []
-    if not is_android(getattr(view, "_page_ref", None)) and not is_mobile_preview():
-        tray_rows.append(cfg_row(
-            t("config.downloads.queue.tray_label"),
-            t("config.downloads.queue.tray_desc"),
-            app_switch(
-                value=settings_store.get_close_to_tray(),
-                on_change=lambda e: view._persist_bool(settings_store.set_close_to_tray, e.control.value),
-            ),
-        ))
 
     cola_card = cfg_card(
         t("config.downloads.queue.card_title"),
@@ -801,7 +829,6 @@ def build_descargas_section(view: Any) -> list[ft.Control]:
                     ),
                 ),
             ),
-            *tray_rows,
         ],
     )
     return [archivo_card, destino_card, cola_card]
@@ -867,6 +894,8 @@ def build_biblioteca_section(view: Any) -> list[ft.Control]:
                 ft.Row(
                     controls=[view._cache_text, view._cache_btn],
                     spacing=SPACE_3,
+                    run_spacing=SPACE_2,
+                    wrap=True,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
             ),
@@ -1253,6 +1282,7 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
         t("config.appearance.style.grain_desc"),
         view._glass_grain_seg,
     )
+    is_mobile_cfg = bool(getattr(view, "_is_compact", False) or getattr(view, "_is_landscape_compact", False))
     view._mobile_dock_row = (
         cfg_row(
             t("config.appearance.style.dock_label"),
@@ -1260,7 +1290,7 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
             view._mobile_dock_sel,
             stacked=True,
         )
-        if getattr(view, "_is_compact", False)
+        if is_mobile_cfg
         else None
     )
     estilo_card = cfg_card(
@@ -1288,7 +1318,7 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
             view._glass_grain_row,
             *(
                 [view._mobile_dock_row]
-                if getattr(view, "_is_compact", False)
+                if is_mobile_cfg
                 else [
                     cfg_row(
                         t("config.appearance.style.queue_overlay_label"),
@@ -1375,24 +1405,8 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
         ],
     )
 
-    movimiento_link_card = cfg_card(
-        t("config.accessibility.motion.card_title"),
-        "",
-        [
-            cfg_row(
-                t("config.accessibility.motion.reduce_label"),
-                t("config.appearance.motion.desc"),
-                _ghost_btn(
-                    t("config.appearance.motion.go_to_accessibility"), PIcons.ARROW_RIGHT,
-                    lambda _e: view.select_section("accesibilidad"),
-                    width=175, height=34,
-                ),
-            ),
-        ],
-    )
-
     sync_dependent_rows(view)
-    return [tema_card, estilo_card, fondo_card, explicit_card, movimiento_link_card]
+    return [tema_card, estilo_card, fondo_card, explicit_card]
 
 
 # ── Sección 08: Datos ──────────────────────────────────────────────────
@@ -1433,6 +1447,8 @@ def build_datos_section(view: Any) -> list[ft.Control]:
                         _ghost_btn(t("config.data.cache.btn_clear"), PIcons.TRASH, view._on_clear_search_cache, width=110, height=34),
                     ],
                     spacing=SPACE_3,
+                    run_spacing=SPACE_2,
+                    wrap=True,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
             ),
@@ -1445,6 +1461,8 @@ def build_datos_section(view: Any) -> list[ft.Control]:
                         _ghost_btn(t("config.data.cache.btn_clear"), PIcons.TRASH, view._on_clear_releases_cache, width=110, height=34),
                     ],
                     spacing=SPACE_3,
+                    run_spacing=SPACE_2,
+                    wrap=True,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
             ),
@@ -1454,6 +1472,8 @@ def build_datos_section(view: Any) -> list[ft.Control]:
                 ft.Row(
                     controls=[view._local_index_text, view._rebuild_index_btn],
                     spacing=SPACE_3,
+                    run_spacing=SPACE_2,
+                    wrap=True,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
             ),
@@ -1560,6 +1580,8 @@ def build_acerca_section(view: Any, *, wide: bool = False) -> list[ft.Control]:
     view._deps_control_row = ft.Row(
         controls=[view._deps_status_text, view._deps_install_btn],
         spacing=SPACE_2,
+        run_spacing=SPACE_2,
+        wrap=True,
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
         tight=True,
     )
@@ -1631,7 +1653,15 @@ def build_acerca_section(view: Any, *, wide: bool = False) -> list[ft.Control]:
                 t("config.about.feedback.desc"),
                 _ghost_btn(t("config.about.feedback.btn"), PIcons.QUESTION, view._on_open_feedback, width=165, height=34),
             ),
-            cfg_row(t("config.about.environment_label"), "", app_text(env_str, size=11, color=TEXT_MUTED, font_family=mono_family("regular"))),
+            cfg_row(
+                t("config.about.environment_label"),
+                "",
+                ft.Row(
+                    controls=[app_text(env_str, size=11, color=TEXT_MUTED, font_family=mono_family("regular"))],
+                    wrap=True,
+                    tight=True,
+                ),
+            ),
             *(
                 []
                 if on_android

@@ -161,19 +161,23 @@ class ConfigViewTests(unittest.TestCase):
     def test_lazy_section_construction_only_instantiates_active_section(self) -> None:
         page = _mock_page(1280)
         with (
+            patch.object(config_view_mod, "build_general_section", wraps=config_view_mod.build_general_section) as b_gen,
             patch.object(config_view_mod, "build_conexiones_section", wraps=config_view_mod.build_conexiones_section) as b_con,
             patch.object(config_view_mod, "build_reproduccion_section", wraps=config_view_mod.build_reproduccion_section) as b_rep,
             patch.object(config_view_mod, "build_apariencia_section", wraps=config_view_mod.build_apariencia_section) as b_apa,
             patch.object(config_view_mod, "build_acerca_section", wraps=config_view_mod.build_acerca_section) as b_ace,
         ):
             view = ConfigView(page)
-            self.assertEqual(b_con.call_count, 1)
+            self.assertEqual(view._active_section, "general")
+            self.assertEqual(b_gen.call_count, 1)
+            self.assertEqual(b_con.call_count, 0)
             self.assertEqual(b_rep.call_count, 0)
             self.assertEqual(b_apa.call_count, 0)
             self.assertEqual(b_ace.call_count, 0)
 
             view.select_section("apariencia", update=False)
             self.assertEqual(b_apa.call_count, 1)
+            self.assertEqual(b_con.call_count, 0)
             self.assertEqual(b_rep.call_count, 0)
             self.assertEqual(b_ace.call_count, 0)
 
@@ -222,10 +226,8 @@ class ConfigViewTests(unittest.TestCase):
             {s._on_change for s in switches},
             {view._on_scene_blur_change},
         )
-        motion_card = view._body_col.controls[-1]
-        self.assertEqual([c for c in _walk_controls(motion_card) if isinstance(c, (ft.Switch, AppSwitch))], [])
         texts = [getattr(c, "value", "") for c in ap_controls if isinstance(c, ft.Text)]
-        self.assertTrue(any("Ir a Accesibilidad" in str(t) for t in texts))
+        self.assertFalse(any("Ir a Accesibilidad" in str(t) for t in texts))
         # B9: sin tarjeta «Próximamente» ni motivos de deshabilitado en Apariencia.
         self.assertFalse(any("No disponible:" in str(t) for t in texts))
 
@@ -233,6 +235,42 @@ class ConfigViewTests(unittest.TestCase):
         acc_switches = [c for c in _walk_controls(view._body_col) if isinstance(c, (ft.Switch, AppSwitch))]
         # En Accesibilidad tanto Reducir movimiento como Foco reforzado están activos.
         self.assertEqual(sum(1 for sw in acc_switches if not sw.disabled), 2)
+
+    def test_mobile_landscape_uses_narrow_sidebar_and_on_page_resize(self) -> None:
+        from ui.views.config_sections import cfg_card
+
+        page = _mock_page(390, 844)
+        page.platform = ft.PagePlatform.ANDROID
+        view = ConfigView(page)
+        self.assertTrue(view._is_compact)
+        self.assertIsInstance(view._layout_host.content, ft.Column)
+        # Sin numeración 01..09 en el selector compacto ni en navegación lateral
+        nav_texts = [c.value for c in _walk_controls(view._nav_ctrl) if isinstance(c, ft.Text)]
+        self.assertFalse(any(str(v).isdigit() and len(str(v)) == 2 for v in nav_texts))
+
+        # Rotación a horizontal (>= 680 y w > h): pasa a 2 columnas con barra de 176 px
+        page.width = 844.0
+        page.height = 390.0
+        view.on_page_resize()
+        self.assertFalse(view._is_compact)
+        self.assertTrue(view._is_landscape_compact)
+        self.assertIsInstance(view._layout_host.content, ft.Row)
+        self.assertEqual(view._nav_ctrl.width, 176)
+        self.assertIsNone(view._body_frame.width)
+        side_texts = [c.value for c in _walk_controls(view._nav_ctrl) if isinstance(c, ft.Text)]
+        self.assertFalse(any(str(v).isdigit() and len(str(v)) == 2 for v in side_texts))
+
+        # Vuelta a vertical: vuelve a compact=True
+        page.width = 390.0
+        page.height = 844.0
+        view.on_page_resize()
+        self.assertTrue(view._is_compact)
+        self.assertIsInstance(view._layout_host.content, ft.Column)
+
+        # cfg_card oculta el separador si el control inicia visible=False
+        hidden_ctrl = ft.Text("oculto", visible=False)
+        cfg_card("T", "", [ft.Text("a"), hidden_ctrl])
+        self.assertFalse(hidden_ctrl._separator.visible)
 
     def test_native_controls_persist_volume_lyrics_provider_sort_and_theme(self) -> None:
         on_change = MagicMock()
