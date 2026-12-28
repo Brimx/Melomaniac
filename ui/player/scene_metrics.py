@@ -15,5 +15,5 @@ _BODY_PAD_X = 56
 _MINI_COVER_SIZE = 40
 # Móvil girado: alto máximo para usar portada y controles en dos columnas.
 _LANDSCAPE_MAX_H = 520
-_LANDSCAPE_TOP = 22
-_LANDSCAPE_CHROME_H = 88  # tirador + dock + separaciones
+_LANDSCAPE_TOP = 24
+_LANDSCAPE_CHROME_H = 64  # tirador superior + aire vertical (el dock va a la derecha)

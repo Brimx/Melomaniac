@@ -163,14 +163,20 @@ class TestNowPlayingSceneM3(unittest.IsolatedAsyncioTestCase):
                 size(w, h)
                 layout = scene._scene_swipe_detector.content
                 self.assertIsInstance(layout, ft.Row if landscape else ft.Column)
-                # Cada pieza está una sola vez: volumen en la columna o en el dock.
+                # Cada pieza está una sola vez: en horizontal toda la info, controles,
+                # volumen y dock viven en la columna derecha; la portada queda sola a la izquierda.
                 self.assertTrue(contains(layout, scene._play_btn))
                 self.assertTrue(contains(layout, scene._cover_box))
-                self.assertEqual(contains(layout, scene._vol_slider), not landscape)
-                self.assertEqual(contains(scene._mode_dock, scene._vol_slider), landscape)
+                self.assertTrue(contains(layout, scene._vol_slider))
+                self.assertFalse(contains(scene._mode_dock, scene._vol_slider))
                 self.assertTrue(contains(scene._mode_dock, scene._output_device_btn))
+                self.assertEqual(contains(layout, scene._mode_dock), landscape)
+                self.assertEqual(scene._mode_dock in scene._body.content.controls, not landscape)
                 if landscape:
                     self.assertLess(scene._sleeve_stack.height, h - 60)
+                    self.assertGreater(scene._sleeve_stack.width, scene._sleeve_stack.height)
+                    self.assertEqual(layout.controls[0].expand, 1)
+                    self.assertEqual(layout.controls[1].expand, 1)
         finally:
             set_mobile_preview(previous)
 

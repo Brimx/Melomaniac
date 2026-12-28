@@ -130,6 +130,33 @@ def _wants_landscape(scene) -> bool:
     )
 
 
+def _sync_dock_placement(scene, *, landscape: bool, show_right: bool) -> bool:
+    """Ubica ``_mode_dock`` en la columna derecha en horizontal (sin panel abierto) o abajo."""
+    body_col = getattr(scene._body, "content", None)
+    if not isinstance(body_col, ft.Column):
+        return False
+    dock = scene._mode_dock
+    info_col = getattr(scene, "_landscape_info_col", None)
+    dock_in_right = bool(landscape and not show_right and info_col is not None)
+
+    changed = False
+    if dock_in_right:
+        if dock in body_col.controls:
+            body_col.controls.remove(dock)
+            changed = True
+        if dock not in info_col.controls:
+            info_col.controls.append(dock)
+            changed = True
+    else:
+        if info_col is not None and dock in info_col.controls:
+            info_col.controls.remove(dock)
+            changed = True
+        if dock not in body_col.controls:
+            body_col.controls.append(dock)
+            changed = True
+    return changed
+
+
 def _sync_orientation(scene) -> bool:
     """Portada a la izquierda y controles a la derecha al girar; devuelve si cambió."""
     landscape = _wants_landscape(scene)
@@ -137,28 +164,28 @@ def _sync_orientation(scene) -> bool:
         return False
     scene._landscape = landscape
     slot = scene._cover_slot
+    scene._dock_center.content = scene._output_device_btn
     if landscape:
-        slot.expand = None
-        slot.padding = None
+        slot.expand = 1
+        slot.padding = ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_2)
         slot.alignment = ft.Alignment.CENTER
-        # El volumen baja al dock: apilado con el resto no cabe en el alto del móvil.
-        scene._dock_center.content = ft.Row(
-            controls=[ft.Container(content=scene._volume_row, expand=True), scene._output_device_btn],
+        info_col = ft.Column(
+            controls=list(scene._info_controls),
+            expand=True,
             spacing=SPACE_2,
-            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            alignment=ft.MainAxisAlignment.CENTER,
+            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+        )
+        scene._landscape_info_col = info_col
+        info_wrap = ft.Container(
+            expand=1,
+            padding=ft.Padding.only(right=SPACE_2),
+            alignment=ft.Alignment.CENTER,
+            content=info_col,
         )
         content: ft.Control = ft.Row(
-            controls=[
-                slot,
-                ft.Column(
-                    controls=scene._info_controls,
-                    expand=True,
-                    spacing=SPACE_3,
-                    alignment=ft.MainAxisAlignment.CENTER,
-                    horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
-                ),
-            ],
-            spacing=SPACE_5,
+            controls=[slot, info_wrap],
+            spacing=SPACE_4,
             expand=True,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         )
@@ -166,7 +193,7 @@ def _sync_orientation(scene) -> bool:
         slot.expand = True
         slot.padding = ft.Padding.only(top=14)
         slot.alignment = ft.Alignment.TOP_CENTER
-        scene._dock_center.content = scene._output_device_btn
+        scene._landscape_info_col = None
         content = ft.Column(
             controls=scene._portrait_controls,
             spacing=SPACE_1,
@@ -201,35 +228,62 @@ def _apply_right_panel(scene, *, animate: bool = True, publish: bool = True) -> 
     gen = scene._right_gen
 
     rotated = _sync_orientation(scene)
-    scene._sync_mode_dock_styles(update=publish and not rotated)
+    dock_moved = _sync_dock_placement(scene, landscape=scene._landscape, show_right=show)
+    scene._sync_mode_dock_styles(update=publish and not (rotated or dock_moved))
 
-    # En pantallas estrechas escalamos funda + vinilo en eje vertical (disco asomando abajo)
-    # para aprovechar el ancho y mantener simetría horizontal perfecta.
+    # En pantallas estrechas escalamos funda + vinilo: en horizontal el disco
+    # asoma a la derecha de la funda con aire para el scale=1.0 al reproducir;
+    # en vertical asoma por debajo manteniendo simetría horizontal.
     if mobile_compact or (0 < scene._scene_w < 520):
         avail_w = scene._scene_w if scene._scene_w > 0 else float(getattr(scene._page_ref, "width", 390) or 390)
         show_disc = bool(scene._show_disc_setting)
         if scene._landscape:
-            # Alto libre entre el tirador y el dock; el disco asoma por debajo.
-            free_h = scene._scene_h - _LANDSCAPE_CHROME_H
-            cov_sz = int(max(120, min(300, free_h / (1.24 if show_disc else 1.0))))
+            free_h = max(120.0, scene._scene_h - _LANDSCAPE_CHROME_H)
+            half_w = max(140.0, (avail_w - 2 * SPACE_4 - SPACE_4) / 2.0 - 2 * SPACE_3)
+            cov_sz = int(
+                max(
+                    120,
+                    min(
+                        220,
+                        free_h * 0.84,
+                        half_w / (1.24 if show_disc else 1.0),
+                    ),
+                )
+            )
+            art_sz = cov_sz - 2 * _COVER_FRAME_PAD
+            peek = int(round(cov_sz * 0.24)) if show_disc else 0
+            disc_sz = int(round(cov_sz * 0.90))
+            disc_scale = disc_sz / float(_DISC_SIZE)
+            scene._cover_box.width = cov_sz
+            scene._cover_box.height = cov_sz
+            scene._cover_box.top = 0
+            scene._cover_box.left = 0
+            scene._cover_thumb.width = art_sz
+            scene._cover_thumb.height = art_sz
+            scene._disc_holder.visible = show_disc
+            scene._disc_holder.scale = disc_scale
+            scene._disc_holder.left = cov_sz + peek - (_DISC_SIZE * (1.0 + disc_scale) / 2.0)
+            scene._disc_holder.top = (cov_sz - _DISC_SIZE) / 2.0
+            scene._sleeve_stack.width = cov_sz + peek
+            scene._sleeve_stack.height = cov_sz
         else:
             cov_sz = max(196, min(300, int(avail_w - 72)))
-        art_sz = cov_sz - 2 * _COVER_FRAME_PAD
-        peek = int(round(cov_sz * 0.24)) if show_disc else 0
-        disc_sz = int(round(cov_sz * 0.90))
-        disc_scale = disc_sz / float(_DISC_SIZE)
-        scene._cover_box.width = cov_sz
-        scene._cover_box.height = cov_sz
-        scene._cover_box.top = 0
-        scene._cover_box.left = 0
-        scene._cover_thumb.width = art_sz
-        scene._cover_thumb.height = art_sz
-        scene._disc_holder.visible = show_disc
-        scene._disc_holder.scale = disc_scale
-        scene._disc_holder.left = (cov_sz - _DISC_SIZE) / 2.0
-        scene._disc_holder.top = cov_sz + peek - (_DISC_SIZE * (1.0 + disc_scale) / 2.0)
-        scene._sleeve_stack.width = cov_sz
-        scene._sleeve_stack.height = cov_sz + peek
+            art_sz = cov_sz - 2 * _COVER_FRAME_PAD
+            peek = int(round(cov_sz * 0.24)) if show_disc else 0
+            disc_sz = int(round(cov_sz * 0.90))
+            disc_scale = disc_sz / float(_DISC_SIZE)
+            scene._cover_box.width = cov_sz
+            scene._cover_box.height = cov_sz
+            scene._cover_box.top = 0
+            scene._cover_box.left = 0
+            scene._cover_thumb.width = art_sz
+            scene._cover_thumb.height = art_sz
+            scene._disc_holder.visible = show_disc
+            scene._disc_holder.scale = disc_scale
+            scene._disc_holder.left = (cov_sz - _DISC_SIZE) / 2.0
+            scene._disc_holder.top = cov_sz + peek - (_DISC_SIZE * (1.0 + disc_scale) / 2.0)
+            scene._sleeve_stack.width = cov_sz
+            scene._sleeve_stack.height = cov_sz + peek
     else:
         scene._cover_box.width = _COVER_SIZE
         scene._cover_box.height = _COVER_SIZE
@@ -264,7 +318,7 @@ def _apply_right_panel(scene, *, animate: bool = True, publish: bool = True) -> 
         scene._body.padding = ft.Padding.only(
             left=SPACE_4, right=SPACE_4, top=_LANDSCAPE_TOP, bottom=SPACE_2,
         )
-    if rotated and publish:
+    if (rotated or dock_moved) and publish:
         # Un solo parche: las piezas cambian de contenedor entre columna y dock.
         safe_update(scene._body)
     was_left_visible = bool(scene._left_col.visible)

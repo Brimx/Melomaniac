@@ -555,8 +555,14 @@ class NowPlayingScene(ft.Container):
         self._scene_h: float = 0.0
         self._cover_slot = cover_slot
         self._portrait_controls = left_controls
-        self._info_controls: list[ft.Control] = [meta_and_actions, self._progress_row, transport_row]
+        self._info_controls: list[ft.Control] = [
+            meta_and_actions,
+            self._progress_row,
+            transport_row,
+            volume_row,
+        ]
         self._volume_row = volume_row
+        self._landscape_info_col: ft.Column | None = None
 
         from ui.theme import tokens as _tok
 

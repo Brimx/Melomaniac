@@ -64,6 +64,21 @@ def _module_title_for(idx: int) -> str:
     return t(MODULES[idx][0]) if idx in MODULES else "Melomaniac"
 
 
+def _is_landscape_viewport(page: Any) -> bool:
+    """Detecta viewport horizontal compacto (p. ej. teléfono girado)."""
+    w = float(
+        getattr(page, "width", 0)
+        or getattr(getattr(page, "window", None), "width", 0)
+        or 0
+    )
+    h = float(
+        getattr(page, "height", 0)
+        or getattr(getattr(page, "window", None), "height", 0)
+        or 0
+    )
+    return 0 < h < 520 and w > h
+
+
 def bind_android_back(view: ft.View, on_back: Callable[[], str]) -> None:
     """Ask the mobile shell to handle Back before Android exits the root view."""
     async def confirm(_event) -> None:
@@ -228,6 +243,7 @@ class MobileNavBar(ft.Container):
         self._dests = destinations
         self._on_select = on_select
         self._selected_index: int = 0
+        self._compact_height: bool = False
         self.destinations: list[ft.Control] = []
         self._bars: list[ft.Container] = []
         self._icons: list[ft.Control] = []
@@ -299,6 +315,25 @@ class MobileNavBar(ft.Container):
 
         self.refresh_surface_style(update=False)
 
+    def set_compact_height(self, compact: bool, *, update: bool = True) -> bool:
+        """Compacta la barra inferior a 44 px y oculta labels en horizontal."""
+        want = bool(compact)
+        target_h = 44 if want else MOBILE_NAV_BAR_H
+        changed = self._compact_height != want or self.height != target_h
+        self._compact_height = want
+        self.height = target_h
+        for item in self.destinations:
+            if item.height != target_h:
+                item.height = target_h
+                changed = True
+        for lbl in self._labels:
+            if lbl.visible != (not want):
+                lbl.visible = not want
+                changed = True
+        if update and changed:
+            safe_update(self)
+        return changed
+
     def refresh_surface_style(self, *, update: bool = True) -> None:
         from ui.components.surfaces import apply_surface_style
         from ui.theme import tokens as _tok
@@ -354,6 +389,7 @@ class MobileShell(ft.SafeArea):
         self._on_select_module = on_select_module
         self._on_open_profile = on_open_profile
         self._prev_non_config_module: int = HOME_MODULE_IDX
+        self._is_landscape: bool = False
 
         self._route = [getattr(ui, "_current_module", HOME_MODULE_IDX)]
         self._header_title = app_text(
@@ -423,7 +459,7 @@ class MobileShell(ft.SafeArea):
             width=MOBILE_TOUCH_TARGET, height=MOBILE_TOUCH_TARGET, icon_size=22,
             tooltip=t("nav.sections"),
         )
-        header_hairline = fade_hairline(center_color=BORDER_CONTROL, halo_color=ACCENT_HALO)
+        self._header_hairline = fade_hairline(center_color=BORDER_CONTROL, halo_color=ACCENT_HALO)
         self.header = ft.Container(
             height=MOBILE_HEADER_H,
             bgcolor=BG_PANEL,
@@ -446,7 +482,7 @@ class MobileShell(ft.SafeArea):
                             vertical_alignment=ft.CrossAxisAlignment.CENTER,
                         ),
                     ),
-                    header_hairline,
+                    self._header_hairline,
                 ],
                 spacing=SPACE_0,
                 expand=True,
@@ -480,6 +516,22 @@ class MobileShell(ft.SafeArea):
         )
 
         self.sync_module(self._route[0])
+        self.on_page_resize(update=False)
+
+    def on_page_resize(self, *, update: bool = True) -> None:
+        """Compacta cabecera y nav_bar en horizontal sin desmontar _module_stack."""
+        want_landscape = _is_landscape_viewport(self._page_ref)
+        if update and want_landscape == self._is_landscape:
+            return
+        self._is_landscape = want_landscape
+        target_header_h = 42 if want_landscape else MOBILE_HEADER_H
+        changed = self.header.height != target_header_h
+        self.header.height = target_header_h
+        if self.nav_bar.set_compact_height(want_landscape, update=False):
+            changed = True
+        if update and changed:
+            safe_update(self.header)
+            safe_update(self.nav_bar)
 
     def _compose_body_layout(self) -> ft.Control:
         """Con ``floating`` o cristal activo superpone mini reproductor y nav sobre el scroll."""
@@ -487,6 +539,8 @@ class MobileShell(ft.SafeArea):
         from ui.theme import tokens as _tok
 
         apply_surface_style(self.header, kind="mobile_header", is_mobile=True)
+        if getattr(self, "_header_hairline", None) is not None:
+            self._header_hairline.visible = not _tok.ACTIVE_GLASS_EFFECT
         self._sync_header_space()
 
         if _tok.ACTIVE_SURFACE_STYLE == "floating" or _tok.ACTIVE_GLASS_EFFECT:

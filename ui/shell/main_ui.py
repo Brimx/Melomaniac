@@ -359,6 +359,10 @@ class PlaylistManagerUI:
                 library = getattr(self, "_panel_biblioteca", None)
                 if callable(getattr(library, "on_page_resize", None)):
                     library.on_page_resize()
+                for _panel_attr in ("_mobile_shell", "_panel_buscar", "_panel_config"):
+                    _panel = getattr(self, _panel_attr, None)
+                    if callable(getattr(_panel, "on_page_resize", None)):
+                        _panel.on_page_resize()
                 self._sync_skeleton_count()
                 self._sync_dual_view(self.state)
             except Exception:

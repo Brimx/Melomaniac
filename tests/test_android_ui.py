@@ -1075,5 +1075,85 @@ class TestMobileTabNames(unittest.TestCase):
             self.assertEqual(bool(texts), expected)
 
 
+class TestMobileLandscapeLayout(unittest.TestCase):
+    def test_mobile_shell_on_page_resize_compacts_without_replacing_stack(self) -> None:
+        from ui.theme.tokens import MOBILE_HEADER_H, MOBILE_NAV_BAR_H
+
+        page = _fake_page(width=390, height=844)
+        pb = MagicMock()
+        pb.queue = SimpleNamespace(current=None)
+        pb.is_playing = False
+        ui = SimpleNamespace(
+            page=page,
+            player_bar=pb,
+            _current_module=HOME_MODULE_IDX,
+        )
+        stack = ft.Stack(controls=[], expand=True)
+        shell = MobileShell(ui, stack, pb, on_select_module=lambda _i: None)
+        self.assertEqual(shell.header.height, MOBILE_HEADER_H)
+        self.assertEqual(shell.nav_bar.height, MOBILE_NAV_BAR_H)
+        self.assertTrue(all(lbl.visible for lbl in shell.nav_bar._labels))
+
+        # Landscape móvil (844x390)
+        page.width = 844
+        page.height = 390
+        page.window.width = 844
+        page.window.height = 390
+        shell.on_page_resize()
+        self.assertIs(shell._module_stack, stack)
+        self.assertEqual(shell.header.height, 42)
+        self.assertEqual(shell.nav_bar.height, 44)
+        self.assertTrue(all(not lbl.visible for lbl in shell.nav_bar._labels))
+
+        # Volver a vertical (390x844)
+        page.width = 390
+        page.height = 844
+        page.window.width = 390
+        page.window.height = 844
+        shell.on_page_resize()
+        self.assertIs(shell._module_stack, stack)
+        self.assertEqual(shell.header.height, MOBILE_HEADER_H)
+        self.assertEqual(shell.nav_bar.height, MOBILE_NAV_BAR_H)
+        self.assertTrue(all(lbl.visible for lbl in shell.nav_bar._labels))
+
+    def test_search_view_on_page_resize_toggles_single_and_two_rows(self) -> None:
+        from ui.views.search_view import SearchView
+
+        page = _fake_page(width=390, height=844)
+        view = SearchView(page, None, player_bar=MagicMock())
+        self.assertFalse(view._is_landscape_bar)
+        self.assertEqual(view._search_top_row.controls, [view._search_field])
+        self.assertEqual(view._compact_filter_row.controls, [view._platform_btn, view._tabs])
+        self.assertTrue(view._compact_filter_row.visible)
+        self.assertTrue(view._tabs.expand)
+
+        # Landscape móvil (844x390) -> 1 fila
+        page.width = 844
+        page.height = 390
+        page.window.width = 844
+        page.window.height = 390
+        view.on_page_resize()
+        self.assertTrue(view._is_landscape_bar)
+        self.assertEqual(
+            view._search_top_row.controls,
+            [view._search_field, view._platform_btn, view._tabs],
+        )
+        self.assertEqual(view._compact_filter_row.controls, [])
+        self.assertFalse(view._compact_filter_row.visible)
+        self.assertIsNone(view._tabs.expand)
+
+        # Volver a vertical (390x844) -> 2 filas
+        page.width = 390
+        page.height = 844
+        page.window.width = 390
+        page.window.height = 844
+        view.on_page_resize()
+        self.assertFalse(view._is_landscape_bar)
+        self.assertEqual(view._search_top_row.controls, [view._search_field])
+        self.assertEqual(view._compact_filter_row.controls, [view._platform_btn, view._tabs])
+        self.assertTrue(view._compact_filter_row.visible)
+        self.assertTrue(view._tabs.expand)
+
+
 if __name__ == "__main__":
     unittest.main()

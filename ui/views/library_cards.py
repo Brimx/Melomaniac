@@ -155,11 +155,9 @@ def _fill_grid(view, row: ft.Row, items: list, make, key: tuple = ()) -> None:
     row.controls = [make(item) for item in items[:count]]
     view._grid_pending = (row, list(items[count:]), make) if len(items) > count else None
     if view._grid_pending is not None and count < target:
-        coro = _complete_screen(view, view._grid_pending, target)
         try:
-            view._page_ref.run_task(lambda: coro)
+            view._page_ref.run_task(_complete_screen, view, view._grid_pending, target)
         except Exception:
-            coro.close()
             _append_cards(view, target - count)
 
 

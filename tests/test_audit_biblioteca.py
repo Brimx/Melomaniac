@@ -608,7 +608,7 @@ class LibraryGridBatchTests(unittest.TestCase):
         view, row, made, fill, _scroll = self._view(compact=True)
 
         async def main():
-            view._page_ref.run_task = lambda fn: asyncio.ensure_future(fn())
+            view._page_ref.run_task = lambda fn, *args: asyncio.ensure_future(fn(*args))
             fill()
             first = len(row.controls)
             await asyncio.sleep(0.4)

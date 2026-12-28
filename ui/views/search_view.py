@@ -370,9 +370,16 @@ class SearchView(ft.Container):
             fit=ft.StackFit.EXPAND,
         )
 
+        self._compact_filter_row: ft.Row | None = None
+        self._compact_filter_wrap: ft.Container | None = None
+        self._search_top_row: ft.Row | None = None
+        self._compact_mode: bool = False
+        self._is_landscape_bar: bool = False
+
         from ui.mobile import is_compact
 
         compact = is_compact(self._page_ref)
+        self._compact_mode = compact
         if compact:
             # Móvil: selector de plataforma como botón-icono (menú anclado al
             # toque, como el «⋮» de las filas), mismo alto escalado que las
@@ -426,13 +433,12 @@ class SearchView(ft.Container):
             self._results_lv.item_extent = None
             self._results_lv.controls = [self._compact_filter_wrap, self._empty_box]
             self._results_stack.controls = [self._results_lv]
-            controls_header: list[ft.Control] = [
-                ft.Row(
-                    controls=[self._search_field],
-                    spacing=SPACE_2,
-                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                ),
-            ]
+            self._search_top_row = ft.Row(
+                controls=[self._search_field],
+                spacing=SPACE_2,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            )
+            controls_header: list[ft.Control] = [self._search_top_row]
         else:
             from ui.components.context_menu import show_context_menu
 
@@ -561,6 +567,37 @@ class SearchView(ft.Container):
                 expand=True,
             ),
         )
+        self.on_page_resize(update=False)
+
+    def on_page_resize(self, *, update: bool = True) -> None:
+        """En modo compacto, reacomoda la barra de búsqueda en 1 fila en horizontal."""
+        if not self._compact_mode or self._compact_filter_row is None or self._search_top_row is None:
+            return
+        raw_w = float(
+            getattr(self._page_ref, "width", 0)
+            or getattr(getattr(self._page_ref, "window", None), "width", 0)
+            or 0
+        )
+        want_landscape = raw_w >= 640
+        if update and want_landscape == self._is_landscape_bar:
+            return
+        self._is_landscape_bar = want_landscape
+        if want_landscape:
+            self._tabs.set_expand(False)
+            self._compact_filter_row.controls = []
+            self._compact_filter_row.visible = False
+            self._search_top_row.controls = [
+                self._search_field,
+                self._platform_btn,
+                self._tabs,
+            ]
+        else:
+            self._tabs.set_expand(True)
+            self._search_top_row.controls = [self._search_field]
+            self._compact_filter_row.controls = [self._platform_btn, self._tabs]
+            self._compact_filter_row.visible = True
+        if update:
+            safe_update(self)
 
     def focus_query(self) -> None:
         if hasattr(self._search_field, "focus"):
