@@ -83,10 +83,10 @@ class I18nCoreTests(unittest.TestCase):
             self.assertEqual(i18n.get_language(), "es")
 
         with patch("core.i18n.locale.getlocale", return_value=(None, None)):
-            self.assertEqual(i18n.set_language("auto"), "es")
+            self.assertEqual(i18n.set_language("auto"), "en")
 
         with patch("core.i18n.locale.getlocale", side_effect=ValueError("bad locale")):
-            self.assertEqual(i18n.set_language("auto"), "es")
+            self.assertEqual(i18n.set_language("auto"), "en")
 
     @unittest.skipUnless(sys.platform == "win32", "API de Windows")
     def test_windows_auto_uses_interface_language_not_region(self) -> None:
@@ -126,19 +126,19 @@ class I18nCoreTests(unittest.TestCase):
             self.assertEqual(i18n.set_language("auto"), "en")
 
     def test_t_translation_fallback_and_safe_formatting(self) -> None:
-        i18n._CATALOGS["es"] = {
-            "only.es": "Solo español",
-            "greet": "Hola {name}",
-        }
         i18n._CATALOGS["en"] = {
+            "only.en": "Only English",
             "greet": "Hello {name}",
         }
-        i18n.set_language("en")
-        self.assertEqual(i18n.t("greet", name="Ana"), "Hello Ana")
-        self.assertEqual(i18n.t("only.es"), "Solo español")
+        i18n._CATALOGS["es"] = {
+            "greet": "Hola {name}",
+        }
+        i18n.set_language("es")
+        self.assertEqual(i18n.t("greet", name="Ana"), "Hola Ana")
+        self.assertEqual(i18n.t("only.en"), "Only English")
         self.assertEqual(i18n.t("missing.key"), "missing.key")
         # Placeholder faltante no lanza KeyError
-        self.assertEqual(i18n.t("greet", other="x"), "Hello {name}")
+        self.assertEqual(i18n.t("greet", other="x"), "Hola {name}")
 
     def test_bad_format_fields_do_not_block_other_values(self) -> None:
         i18n.set_language("en")
@@ -164,17 +164,17 @@ class I18nCoreTests(unittest.TestCase):
         self.assertEqual(i18n.tn("items.one", "items.other", True, kind="audio"), "1 elemento (audio)")
         self.assertEqual(i18n.tn("items.one", "items.other", 1.0, kind="audio"), "1 elemento (audio)")
 
-    def test_invalid_catalog_is_logged_and_falls_back_to_spanish(self) -> None:
+    def test_invalid_catalog_is_logged_and_falls_back_to_english(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            broken = Path(tmp) / "en.json"
+            broken = Path(tmp) / "es.json"
             broken.write_text('{"invalid": 3}', encoding="utf-8")
-            paths = {"en": [broken, Path(tmp) / "missing.json"], "es": [_I18N_DIR / "es.json"]}
+            paths = {"es": [broken, Path(tmp) / "missing.json"], "en": [_I18N_DIR / "en.json"]}
             with patch.object(i18n, "_candidate_catalog_paths", side_effect=paths.__getitem__):
-                i18n.set_language("en")
+                i18n.set_language("es")
                 with self.assertLogs("core.i18n", level="WARNING") as logs:
-                    self.assertEqual(i18n.t("downloads.queue.cancelled"), "cancelada")
+                    self.assertEqual(i18n.t("downloads.queue.cancelled"), "cancelled")
                 self.assertIn(str(broken), logs.output[0])
-                self.assertIn("'en' unavailable", logs.output[1])
+                self.assertIn("'es' unavailable", logs.output[1])
 
     def test_meipass_catalog_resolution(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

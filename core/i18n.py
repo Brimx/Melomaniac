@@ -4,7 +4,7 @@ core/i18n.py — Motor mínimo de internacionalización (ES / EN)
 Dominio puro sin dependencias de Flet, UI ni servicios. Carga de forma perezosa
 los catálogos JSON en ``resources/i18n/<lang>.json`` (compatible con
 ``sys._MEIPASS`` en builds empaquetados), resuelve ``"auto"`` contra el locale
-del sistema y expone ``t()`` y ``tn()`` con fallback seguro a ``"es"``.
+del sistema y expone ``t()`` y ``tn()`` con fallback seguro a ``"en"``.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from typing import Any
 
 SUPPORTED_LANGUAGES: tuple[str, ...] = ("auto", "es", "en")
 _CATALOG_LANGUAGES: tuple[str, ...] = ("es", "en")
-_DEFAULT_LANGUAGE = "es"
+_DEFAULT_LANGUAGE = "en"
 
 _LOCK = threading.RLock()
 _ACTIVE_LANGUAGE: str | None = None
@@ -198,7 +198,7 @@ def _format_safe(template: str, kwargs: dict[str, Any]) -> str:
 
 
 def t(key: str, **kwargs: Any) -> str:
-    """Traduce ``key`` usando el catálogo activo con fallback a ``es`` y a ``key``."""
+    """Traduce ``key`` usando el catálogo activo con fallback a ``en`` y a ``key``."""
     lang = get_language()
     catalog = _load_catalog(lang)
     text = catalog.get(key)
