@@ -280,6 +280,19 @@ class TestSurfaceStyleHelper(unittest.TestCase):
         self.assertIsNotNone(bar.image)
         tokens.apply_glass_grain_tokens("none")
 
+        # En modo flotante, los bordes exteriores del rail y el panel de cola/letra
+        # se alinean al mismo margen que la barra de reproducción (SPACE_3).
+        float_bar = ft.Container()
+        float_rail = ft.Container()
+        float_queue = ft.Container()
+        apply_surface_style(float_bar, kind="player_bar", surface_style="floating", glass_effect=False, reduce_motion=False)
+        apply_surface_style(float_rail, kind="rail", surface_style="floating", glass_effect=False, reduce_motion=False)
+        apply_surface_style(float_queue, kind="queue_panel", surface_style="floating", glass_effect=False, reduce_motion=False)
+        self.assertEqual(float_rail.margin.left, float_bar.margin.left)
+        self.assertEqual(float_queue.margin.right, float_bar.margin.right)
+        self.assertEqual(float_rail.margin.left, tokens.SPACE_3)
+        self.assertEqual(float_queue.margin.right, tokens.SPACE_3)
+
     def test_apply_surface_style_popover_sheet_and_toast(self) -> None:
         from ui.components.dialogs import notify
 
@@ -423,6 +436,40 @@ class TestGlassSurfaces(unittest.TestCase):
         home_recents._refresh_cont_backdrop(view)
         self.assertIsNone(view._platter_card.image)
 
+    def test_washi_shadows_use_dark_ink_instead_of_cream_bg_deep(self) -> None:
+        from ui.components.surfaces import popover_shadow
+
+        self.addCleanup(tokens.reload_theme_live, None, tokens.ACTIVE_THEME)
+        tokens.reload_theme_live(None, "washi")
+        pop_sh = popover_shadow()
+        bar = ft.Container()
+        apply_surface_style(bar, kind="player_bar", surface_style="floating", glass_effect=True, reduce_motion=False)
+        cream_pop = ft.Colors.with_opacity(tokens.POPOVER_OPACITY, tokens.BG_DEEP)
+        cream_glass = ft.Colors.with_opacity(0.18, tokens.BG_DEEP)
+        self.assertNotEqual(pop_sh.color, cream_pop)
+        self.assertEqual(pop_sh.color, ft.Colors.with_opacity(tokens.POPOVER_OPACITY, tokens.TEXT_PRIMARY))
+        self.assertNotEqual(bar.shadow[0].color, cream_glass)
+        self.assertEqual(bar.shadow[0].color, ft.Colors.with_opacity(0.18, tokens.TEXT_PRIMARY))
+
+    def test_mobile_header_glass_sets_bottom_glass_border(self) -> None:
+        hdr = ft.Container()
+        apply_surface_style(hdr, kind="mobile_header", is_mobile=True, surface_style="docked", glass_effect=True)
+        self.assertIsInstance(hdr.border, ft.Border)
+        self.assertEqual(hdr.border.bottom.color, tokens.GLASS_BORDER)
+        self.assertEqual(hdr.border.bottom.width, 1)
+        apply_surface_style(hdr, kind="mobile_header", is_mobile=True, surface_style="docked", glass_effect=False)
+        self.assertIsNone(hdr.border)
+
+    def test_overlay_clearance_desktop_docked_glass_matches_player_bar_height(self) -> None:
+        from ui.components.surfaces import overlay_clearance
+
+        page = _FakePage()
+        with patch("ui.mobile.is_compact", return_value=False):
+            tokens.reload_appearance_live(None, surface_style="docked", glass_effect=True)
+            self.assertEqual(overlay_clearance(page), tokens.PLAYER_BAR_H)
+            tokens.reload_appearance_live(None, surface_style="floating", glass_effect=True)
+            self.assertEqual(overlay_clearance(page), tokens.PLAYER_BAR_H + tokens.SPACE_3)
+
 
 class TestGlassDialog(unittest.TestCase):
     def _open(self, *, glass: bool, reduce: bool = False) -> ft.AlertDialog:
@@ -512,7 +559,7 @@ class TestConfigAppearanceControls(unittest.TestCase):
             select_section=noop,
         )
         cards = build_apariencia_section(dummy_view)
-        self.assertGreaterEqual(len(cards), 5)
+        self.assertEqual(len(cards), 4)
         self.assertIsNotNone(getattr(dummy_view, "_radius_preset_seg", None))
         self.assertIsNotNone(getattr(dummy_view, "_surface_style_seg", None))
         self.assertIsNotNone(getattr(dummy_view, "_glass_effect_sw", None))

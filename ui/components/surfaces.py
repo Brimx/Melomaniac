@@ -190,12 +190,19 @@ def _status_icon(status: str) -> ft.Control:
 # ── Relieve de papel, selección, chips y foco ─────────────────────
 
 
+def _shadow_base() -> str:
+    """Base oscura real para sombras: en tema claro BG_DEEP es crema y no contrasta."""
+    from ui.theme import tokens as _tok
+
+    return _tok.TEXT_PRIMARY if _tok.is_light_theme() else _tok.BG_DEEP
+
+
 def popover_shadow() -> ft.BoxShadow:
     """Sombra ambiental de menús superpuestos al lienzo."""
     return ft.BoxShadow(
         blur_radius=POPOVER_BLUR,
         spread_radius=POPOVER_SPREAD,
-        color=ft.Colors.with_opacity(POPOVER_OPACITY, BG_DEEP),
+        color=ft.Colors.with_opacity(POPOVER_OPACITY, _shadow_base()),
         offset=ft.Offset(0, POPOVER_OFFSET_Y),
     )
 
@@ -716,7 +723,7 @@ def apply_surface_style(
             blur_radius=24,
             spread_radius=0,
             offset=ft.Offset(0, 8),
-            color=ft.Colors.with_opacity(0.18 if _tok.is_light_theme() else 0.42, _tok.BG_DEEP),
+            color=ft.Colors.with_opacity(0.18 if _tok.is_light_theme() else 0.42, _shadow_base()),
         )
     ]
 
@@ -755,7 +762,7 @@ def apply_surface_style(
         # La barra del reproductor va superpuesta: el rail termina encima de ella.
         bar_zone = _player_bar_zone(floating, glass)
         container.margin = (
-            ft.Margin.only(left=_tok.SPACE_2, top=_tok.SPACE_2, bottom=bar_zone or _tok.SPACE_2)
+            ft.Margin.only(left=_tok.SPACE_3, top=_tok.SPACE_2, bottom=bar_zone or _tok.SPACE_2)
             if floating
             else ft.Margin.only(bottom=bar_zone)
         )
@@ -847,6 +854,9 @@ def apply_surface_style(
     elif kind == "mobile_header":
         container.gradient = None
         container.bgcolor = _tok.GLASS_BG if glass else _tok.BG_PANEL
+        container.border = (
+            ft.Border.only(bottom=ft.BorderSide(1, _tok.GLASS_BORDER)) if glass else None
+        )
         container.image = glass_grain
         container.blur = glass_blur
         container.clip_behavior = ft.ClipBehavior.HARD_EDGE if glass else None
@@ -926,7 +936,7 @@ def apply_surface_style(
         glass = glass and settings_store.get_ui_queue_overlay()
         glass_blur = glass_blur if glass else None
         container.margin = (
-            ft.Margin.only(right=_tok.SPACE_2, top=_tok.SPACE_2, bottom=bar_zone or _tok.SPACE_2)
+            ft.Margin.only(right=_tok.SPACE_3, top=_tok.SPACE_2, bottom=bar_zone or _tok.SPACE_2)
             if floating
             else ft.Margin.only(bottom=bar_zone)
         )
@@ -988,7 +998,9 @@ def overlay_clearance(page) -> float:
         return 0
     if is_compact(page):
         return _tok.MOBILE_MINI_PLAYER_H + _tok.MOBILE_NAV_BAR_H + 2 * _tok.SPACE_2 + 1
-    return _tok.PLAYER_BAR_H + _tok.SPACE_3
+    if _tok.ACTIVE_SURFACE_STYLE == "floating":
+        return _tok.PLAYER_BAR_H + _tok.SPACE_3
+    return _tok.PLAYER_BAR_H
 
 
 def header_clearance(page) -> float:

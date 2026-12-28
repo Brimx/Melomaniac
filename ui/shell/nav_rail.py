@@ -447,6 +447,112 @@ def build_nav_rail(ui) -> None:
     ui._rail_dl_badge_dot = None
     ui._rail_sync_badge = None  # (texto, píldora, punto)
     ui._sync_review_count = 0
+    ui._rail_lib_open = False
+    ui._rail_lib_caret = None
+    ui._rail_lib_submenu = None
+
+    def _jump_library(target: str, pinned_item: dict | None = None) -> None:
+        _select_module(1, reveal=False)
+        lib = getattr(ui, "_panel_biblioteca", None)
+        if lib is None:
+            return
+        if getattr(lib, "_detail", None) is not None and callable(getattr(lib, "_on_back_from_detail", None)):
+            lib._on_back_from_detail()
+        if pinned_item is not None:
+            opener = getattr(ui, "_open_playlist_from_home", None)
+            if callable(opener):
+                from core.library_models import PlaylistSummary
+
+                plat = str(pinned_item.get("platform", ""))
+                pid = str(pinned_item.get("id", ""))
+                known_fn = getattr(lib, "_all_known_summaries_by_key", None)
+                summary = known_fn().get((plat, pid)) if callable(known_fn) else None
+                if summary is None:
+                    summary = PlaylistSummary(
+                        id=pid,
+                        name=str(pinned_item.get("name", "")),
+                        platform=plat,
+                        track_count=None,
+                        cover_urls=[str(pinned_item["cover_url"])] if pinned_item.get("cover_url") else [],
+                    )
+                opener(summary)
+                return
+        if target == "favorites":
+            fav_fn = getattr(lib, "_open_favorite_tracks", None)
+            if callable(fav_fn):
+                fav_fn()
+            return
+        sel_fn = getattr(lib, "_on_platform_select", None)
+        if callable(sel_fn):
+            sel_fn(target)
+
+    def _library_quick_specs() -> list[tuple[str, str, str, dict | None]]:
+        from ui.views.library_catalog_view import ALBUMS_TAB_KEY, ARTISTS_TAB_KEY
+        from ui.views.library_filters import ALL_PLAYLISTS_TAB_KEY
+
+        specs: list[tuple[str, str, str, dict | None]] = [
+            (PIcons.QUEUE, t("library.home.playlists"), ALL_PLAYLISTS_TAB_KEY, None),
+            (PIcons.USERS, t("library.catalog.artists"), ARTISTS_TAB_KEY, None),
+            (PIcons.DISC, t("library.catalog.albums"), ALBUMS_TAB_KEY, None),
+            (PIcons.HEART, t("library.home.favorite_songs"), "favorites", None),
+        ]
+        try:
+            pinned = settings_store.get_pinned_library_items() or []
+        except Exception:
+            pinned = []
+        for item in pinned[:3]:
+            if isinstance(item, dict) and item.get("id") and item.get("name"):
+                specs.append((PIcons.PUSH_PIN, str(item["name"]), "pinned", item))
+        return specs
+
+    def _populate_lib_submenu() -> None:
+        box = ui._rail_lib_submenu
+        if box is None:
+            return
+        sub_rows: list[ft.Control] = []
+        for glyph, lbl, target, pinned_item in _library_quick_specs():
+            sub_rows.append(
+                ft.Container(
+                    height=28,
+                    padding=ft.Padding.symmetric(horizontal=SPACE_2),
+                    border_radius=RADIUS_SHARP,
+                    ink=True,
+                    on_click=lambda _e, tgt=target, pin=pinned_item: _jump_library(tgt, pin),
+                    content=ft.Row(
+                        controls=[
+                            app_icon(glyph, size=14, color=TEXT_MUTED),
+                            ft.Text(
+                                lbl,
+                                size=12,
+                                color=TEXT_MUTED,
+                                font_family=FONT_HEADLINE,
+                                expand=True,
+                                no_wrap=True,
+                                max_lines=1,
+                                overflow=ft.TextOverflow.ELLIPSIS,
+                            ),
+                        ],
+                        spacing=SPACE_2,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                )
+            )
+        col = box.content
+        if isinstance(col, ft.Column):
+            col.controls = sub_rows
+        box.height = len(sub_rows) * 30 + 4 if (ui._rail_lib_open and not ui._rail_collapsed) else 0
+        box.visible = bool(ui._rail_lib_open and not ui._rail_collapsed and sub_rows)
+
+    def _toggle_lib_submenu(_e=None) -> None:
+        if ui._rail_collapsed:
+            return
+        ui._rail_lib_open = not ui._rail_lib_open
+        if ui._rail_lib_caret is not None:
+            ui._rail_lib_caret.value = PIcons.CARET_UP if ui._rail_lib_open else PIcons.CARET_DOWN
+        _populate_lib_submenu()
+        safe_update(ui._nav_rail)
+
+    ui._toggle_lib_submenu = _toggle_lib_submenu
 
     _ACTIVE_TINT = ft.Colors.with_opacity(0.45, ACCENT_HALO)
 
@@ -490,6 +596,21 @@ def build_nav_rail(ui) -> None:
                 ui._rail_dl_badge_text = badge_txt
                 ui._rail_dl_badge_expanded = badge_pill
             label_controls.append(badge_pill)
+        elif mod_idx == 1:
+            caret = app_icon(PIcons.CARET_DOWN, size=13, color=TEXT_MUTED)
+            ui._rail_lib_caret = caret
+            label_controls.append(
+                ft.Container(
+                    width=22,
+                    height=22,
+                    border_radius=RADIUS_SHARP,
+                    alignment=ft.Alignment.CENTER,
+                    ink=True,
+                    tooltip=t("nav.library"),
+                    on_click=_toggle_lib_submenu,
+                    content=caret,
+                )
+            )
 
         label_row = ft.Row(
             label_controls,
@@ -543,7 +664,12 @@ def build_nav_rail(ui) -> None:
                 height=22,
             )
         else:
-            icon_slot = icon
+            icon_slot = ft.Container(
+                content=icon,
+                alignment=ft.Alignment.CENTER,
+                width=22,
+                height=22,
+            )
 
         row = ft.Row(
             [icon_slot, label_box],
@@ -558,7 +684,7 @@ def build_nav_rail(ui) -> None:
             bgcolor=_ACTIVE_TINT if is_sel else ft.Colors.TRANSPARENT,
             border=_item_base_border(mod_idx),
             border_radius=RADIUS_NONE,
-            padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=RAIL_ITEM_PAD_V),
+            padding=ft.Padding.symmetric(horizontal=SPACE_2, vertical=RAIL_ITEM_PAD_V),
             height=RAIL_ITEM_H,
             data=str(mod_idx),
             tooltip=label if ui._rail_collapsed else None,
@@ -613,6 +739,12 @@ def build_nav_rail(ui) -> None:
                 ui._rail_item_refs[i].tooltip = None if expanded else ui._rail_dests[i][1]
         _refresh_rail_downloads_badge(update=False)
         _show_sync_badge(ui._sync_review_count, update=False)
+        if ui._rail_lib_submenu is not None:
+            if not expanded:
+                ui._rail_lib_submenu.visible = False
+                ui._rail_lib_submenu.height = 0
+            elif ui._rail_lib_open:
+                _populate_lib_submenu()
         if update:
             safe_update(ui._nav_rail)
 
@@ -744,6 +876,15 @@ def build_nav_rail(ui) -> None:
     def _divider() -> ft.Divider:
         return ft.Divider(height=SPACE_3, color=BORDER_MUTED)
 
+    ui._rail_lib_submenu = ft.Container(
+        visible=False,
+        height=0,
+        padding=ft.Padding.only(left=SPACE_3 + SPACE_2, top=2, bottom=2),
+        border=ft.Border.only(left=ft.BorderSide(1, BORDER_MUTED)),
+        margin=ft.Margin.only(left=SPACE_3 + 7),
+        content=ft.Column(controls=[], spacing=2, tight=True),
+    )
+
     # Agrupación visual: navegación principal · tu música · operaciones · aplicación.
     order = [mod_idx for mod_idx, *_ in ui._rail_dests[:-1]]
     boundaries = {order.index(module) for module in (LISTENING_MODULE_IDX, 2) if module in order}
@@ -751,7 +892,32 @@ def build_nav_rail(ui) -> None:
     for v_idx, (mod_idx, lbl, ico, sel) in enumerate(ui._rail_dests[:-1]):
         if v_idx in boundaries:
             rail_items.append(_divider())
-        rail_items.append(_rail_item(v_idx, mod_idx, lbl, ico, sel))
+        item_ctrl = _rail_item(v_idx, mod_idx, lbl, ico, sel)
+        if mod_idx == 1:
+            from ui.components.context_menu import ContextMenuAction, wrap_with_context_menu
+
+            def _lib_ctx_actions():
+                return [
+                    ContextMenuAction(
+                        label=lbl_s,
+                        icon=glyph_s,
+                        on_click=lambda tgt=tgt_s, pin=pin_s: _jump_library(tgt, pin),
+                    )
+                    for glyph_s, lbl_s, tgt_s, pin_s in _library_quick_specs()
+                ]
+
+            wrapped = wrap_with_context_menu(
+                item_ctrl,
+                _lib_ctx_actions,
+                title=lbl,
+                get_page=lambda: getattr(ui, "page", None),
+            )
+            wrapped._rail_mod_idx = mod_idx  # type: ignore[attr-defined]
+            wrapped.height = RAIL_ITEM_H
+            rail_items.append(wrapped)
+            rail_items.append(ui._rail_lib_submenu)
+        else:
+            rail_items.append(item_ctrl)
     config_item = _rail_item(len(ui._rail_dests) - 1, *ui._rail_dests[-1])
     rail_items.append(_divider())
 
@@ -876,8 +1042,8 @@ def build_nav_rail(ui) -> None:
     ui._refresh_rail_downloads_badge = _refresh_rail_downloads_badge
 
     profile_avatar_box = ft.Container(
-        width=28,
-        height=28,
+        width=26,
+        height=26,
         bgcolor=ACCENT_HALO,
         border=ft.Border.all(1.0, BORDER_MUTED),
         border_radius=RADIUS_SHARP,
@@ -914,6 +1080,7 @@ def build_nav_rail(ui) -> None:
         ink=True,
         tooltip=t("flow.profile.identity_title"),
         on_click=_open_profile,
+        animate=ft.Animation(MOTION_HOVER_MS, ft.AnimationCurve.EASE_OUT),
         content=ft.Row(
             controls=[profile_avatar_box, profile_label_box],
             spacing=SPACE_0,
@@ -921,13 +1088,20 @@ def build_nav_rail(ui) -> None:
         ),
     )
 
+    def _on_profile_hover(e: ft.HoverEvent) -> None:
+        is_h = e.data == "true" or e.data is True
+        profile_item.bgcolor = BG_HOVER if is_h else ft.Colors.TRANSPARENT
+        safe_update(profile_item)
+
+    profile_item.on_hover = _on_profile_hover
+
     def _refresh_rail_profile(*, update: bool = False) -> None:
         avatar = settings_store.get_profile_avatar()
         nick = settings_store.get_profile_nick()
         profile_nick_txt.value = nick or t("nav.profile_fallback")
         if avatar:
             profile_avatar_box.content = ft.Image(
-                src=avatar, width=28, height=28, cache_width=84, fit=ft.BoxFit.COVER,
+                src=avatar, width=26, height=26, cache_width=84, fit=ft.BoxFit.COVER,
             )
             profile_item.visible = True
         elif nick:

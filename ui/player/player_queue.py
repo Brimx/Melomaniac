@@ -674,17 +674,26 @@ class PlayerQueuePanel(ft.Container):
                     except Exception:
                         pass
 
+        from ui.components.surfaces import apply_surface_style, outer_margin
+        from ui.theme import tokens as _tok
+
+        sheet_body = ft.Container(
+            content=self._body_box,
+            height=sheet_h,
+            bgcolor=BG_PANEL,
+            padding=ft.Padding.only(bottom=SPACE_2),
+        )
+        apply_surface_style(sheet_body, kind="sheet", is_mobile=True)
         sheet = ft.BottomSheet(
             content=ft.SafeArea(
                 avoid_intrusions_top=False,
-                content=ft.Container(
-                    content=self._body_box,
-                    height=sheet_h,
-                    bgcolor=BG_PANEL,
-                    padding=ft.Padding.only(bottom=SPACE_2),
-                ),
+                content=ft.Container(content=sheet_body, padding=outer_margin(sheet_body)),
             ),
-            bgcolor=BG_PANEL,
+            bgcolor=(
+                ft.Colors.TRANSPARENT
+                if (_tok.ACTIVE_SURFACE_STYLE == "floating" or _tok.ACTIVE_GLASS_EFFECT)
+                else BG_PANEL
+            ),
             dismissible=True,
             draggable=True,
             show_drag_handle=True,

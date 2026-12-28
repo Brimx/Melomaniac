@@ -203,6 +203,25 @@ class TestCollapsibleNavRail(unittest.TestCase):
         self.assertTrue(rebuilt._rail_collapsed)
         self.assertEqual(rebuilt._nav_rail.width, RAIL_W_COLLAPSED)
 
+        # Todos los destinos usan ranura de icono uniforme de 22 px centrada en el rail colapsado.
+        from ui.theme.tokens import RAIL_PAD_H, SELECTION_BAR_W
+        inner_w = RAIL_W_COLLAPSED - 2 - 2 * RAIL_PAD_H  # 42 px en flotante (borde 1+1)
+        for cont in rebuilt._rail_item_refs:
+            icon_slot = cont.content.controls[0]
+            self.assertEqual(icon_slot.width, 22)
+            center_x = SELECTION_BAR_W + cont.padding.left + icon_slot.width / 2
+            self.assertEqual(center_x, inner_w / 2)
+
+        # Submenú desplegable de Biblioteca solo se muestra expandido y se oculta al colapsar.
+        rebuilt._toggle_rail()  # expandir
+        self.assertFalse(rebuilt._rail_lib_submenu.visible)
+        rebuilt._toggle_lib_submenu()
+        self.assertTrue(rebuilt._rail_lib_submenu.visible)
+        self.assertGreaterEqual(len(rebuilt._rail_lib_submenu.content.controls), 4)
+        rebuilt._toggle_rail()  # colapsar oculta el submenú sin romper altura
+        self.assertFalse(rebuilt._rail_lib_submenu.visible)
+        self.assertEqual(rebuilt._rail_lib_submenu.height, 0)
+
     def test_profile_opens_music_profile_with_picker_and_identity_callback(self) -> None:
         from ui.shell.main_ui import PlaylistManagerUI
 

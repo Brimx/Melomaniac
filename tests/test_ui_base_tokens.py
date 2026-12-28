@@ -56,6 +56,26 @@ class HelpersTest(unittest.TestCase):
         g = w._ghost_btn("No", None, lambda e: None)
         self.assertEqual(g.style.shape.radius, t.RADIUS_SHARP)
 
+    def test_ghost_btn_inherits_state_colors_and_disabled_border(self):
+        expected_colors = {
+            ft.ControlState.DEFAULT: t.TEXT_MUTED,
+            ft.ControlState.HOVERED: t.TEXT_PRIMARY,
+            ft.ControlState.DISABLED: t.TEXT_DIM,
+        }
+        expected_disabled_side = ft.BorderSide(
+            1, ft.Colors.with_opacity(t.DISABLED_OPACITY, t.BORDER_MUTED)
+        )
+        g_plain = w._ghost_btn("Cancelar", None, lambda e: None)
+        self.assertEqual(g_plain.style.color, expected_colors)
+        self.assertEqual(g_plain.style.side[ft.ControlState.DISABLED], expected_disabled_side)
+        self.assertIsNone(g_plain.content.color)
+
+        g_icon = w._ghost_btn("Cancelar", PIcons.X, lambda e: None)
+        self.assertEqual(g_icon.style.color, expected_colors)
+        self.assertEqual(g_icon.style.side[ft.ControlState.DISABLED], expected_disabled_side)
+        self.assertIsNone(g_icon.content.controls[0].color)
+        self.assertIsNone(g_icon.content.controls[-1].color)
+
     def test_app_switch(self):
         events: list[bool] = []
         sw = w.app_switch(value=False, label="Prueba", on_change=lambda e: events.append(e.control.value))

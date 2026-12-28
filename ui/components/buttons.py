@@ -23,6 +23,7 @@ from ui.theme.tokens import (
     BORDER_CONTROL,
     BORDER_LIGHT,
     BORDER_MUTED,
+    DISABLED_OPACITY,
     MOBILE_TOUCH_TARGET,
     MOTION_HOVER_MS,
     MOTION_PRESS_MS,
@@ -36,6 +37,7 @@ from ui.theme.tokens import (
     SPACE_2,
     SPACE_3,
     SPACE_5,
+    TEXT_DIM,
     TEXT_MUTED,
     TEXT_PRIMARY,
 )
@@ -174,10 +176,12 @@ def _ghost_btn(text: str, icon: str | None, on_click, width=None, height=None, d
         feedback claro sin ser intrusivo.
     """
     is_glyph = bool(icon and len(icon) == 1 and ord(icon) >= 0xE000)
-    lbl = app_text(text, size=13, color=TEXT_MUTED, font_family=FONT_HEADLINE, opacity=1.0)
+    lbl = app_text(text, size=13, color=None, font_family=FONT_HEADLINE, opacity=1.0)
     if is_glyph:
+        icon_ctrl = app_icon(icon, size=18)
+        icon_ctrl.color = None
         btn_content = ft.Row(
-            [app_icon(icon, size=18, color=TEXT_MUTED), lbl],
+            [icon_ctrl, lbl],
             alignment=ft.MainAxisAlignment.CENTER,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
             tight=True,
@@ -205,6 +209,7 @@ def _ghost_btn(text: str, icon: str | None, on_click, width=None, height=None, d
             color={
                 ft.ControlState.DEFAULT: TEXT_MUTED,
                 ft.ControlState.HOVERED: TEXT_PRIMARY,
+                ft.ControlState.DISABLED: TEXT_DIM,
             },
             elevation={
                 ft.ControlState.DEFAULT: PAPER_LIFT_SM,
@@ -217,6 +222,7 @@ def _ghost_btn(text: str, icon: str | None, on_click, width=None, height=None, d
                 ft.ControlState.DEFAULT: ft.BorderSide(1, BORDER_CONTROL),
                 ft.ControlState.HOVERED: ft.BorderSide(1, ACCENT),
                 ft.ControlState.PRESSED: ft.BorderSide(1, ACCENT_DIM),
+                ft.ControlState.DISABLED: ft.BorderSide(1, ft.Colors.with_opacity(DISABLED_OPACITY, BORDER_MUTED)),
             },
             shape=ft.RoundedRectangleBorder(radius=RADIUS_SHARP),
             padding=ft.Padding.symmetric(horizontal=14, vertical=pad_v),
@@ -410,6 +416,7 @@ class SegmentedToggle(ft.Container):
             tight=not self._expand_items,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         )
+        self._row = row
         frame = dict(
             height=eff_height,
             bgcolor=BG_INSET,
@@ -442,6 +449,16 @@ class SegmentedToggle(ft.Container):
         if not touch:
             self._base_height = height
         self._apply_styles()
+
+    def set_expand(self, expand: bool) -> None:
+        """Alterna expansión sin dejar ``expand=False`` ni flex dentro de Row tight."""
+        flag = bool(expand)
+        self._expand_items = flag
+        self.expand = True if flag else None
+        if getattr(self, "_row", None) is not None:
+            self._row.tight = not flag
+        for seg, _txt in self._item_controls.values():
+            seg.expand = True if flag else None
 
     @property
     def disabled(self) -> bool:
