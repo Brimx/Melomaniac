@@ -259,6 +259,9 @@ class TestMedia3AudioBackend(unittest.IsolatedAsyncioTestCase):
         ).read_text(encoding="utf-8")
         app_py = (root / "app.py").read_text(encoding="utf-8")
 
+        # Sesión con ícono propio y apertura de la app al tocar los controles.
+        self.assertIn("setSmallIcon(R.drawable.melomaniac_notification)", media_svc)
+        self.assertIn("setSessionActivity(", media_svc)
         self.assertLess(media_svc.index("exo.playWhenReady = true"), media_svc.index("exo.prepare()"))
         self.assertIn("!preparingNewItem && !exo.playWhenReady", media_svc)
         self.assertIn("com.brimx.jobs.JobService", media_svc)

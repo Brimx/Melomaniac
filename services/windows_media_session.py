@@ -7,6 +7,7 @@ import base64
 import ctypes
 from datetime import timedelta
 
+from core.config import WINDOWS_APP_ID
 from winrt.windows.foundation import Uri
 from winrt.windows.media import (
     MediaPlaybackAutoRepeatMode,
@@ -52,6 +53,9 @@ class WindowsMediaSession:
         if self._controls is not None:
             return True
         self._loop = asyncio.get_running_loop()
+        # Sin este id, Windows ve versions/<v>/Melomaniac.exe, no lo asocia con el
+        # acceso directo del menú Inicio y muestra «Aplicación desconocida».
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(ctypes.c_wchar_p(WINDOWS_APP_ID))
         result = ctypes.windll.combase.RoInitialize(1)
         self._owns_apartment = result in (0, 1)
         if result < 0 and result != -2147417850:  # RPC_E_CHANGED_MODE

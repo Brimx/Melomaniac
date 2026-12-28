@@ -3,6 +3,7 @@ package com.brimx.media3
 import android.app.ActivityManager
 import android.app.ApplicationExitInfo
 import android.app.Notification
+import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -844,7 +845,9 @@ class MelomaniacMediaService : MediaSessionService() {
                 )
             }
         })
-        setMediaNotificationProvider(PlaybackNotificationProvider(DefaultMediaNotificationProvider(this)))
+        val notifications = DefaultMediaNotificationProvider(this)
+        notifications.setSmallIcon(R.drawable.melomaniac_notification)
+        setMediaNotificationProvider(PlaybackNotificationProvider(notifications))
         val exo = Media3AudioEngine.ensurePlayer(this)
         // Envuelve ExoPlayer en ForwardingPlayer para exponer Siguiente/Anterior en la
         // notificación y botones Bluetooth aunque ExoPlayer tenga 1 solo MediaItem activo.
@@ -886,7 +889,17 @@ class MelomaniacMediaService : MediaSessionService() {
         }
         try {
             mediaSession?.release()
-            mediaSession = MediaSession.Builder(this, sessionPlayer).build()
+            val builder = MediaSession.Builder(this, sessionPlayer)
+            // Tocar los controles del sistema abre la app.
+            packageManager.getLaunchIntentForPackage(packageName)?.let { launch ->
+                builder.setSessionActivity(
+                    PendingIntent.getActivity(
+                        this, 0, launch,
+                        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                    )
+                )
+            }
+            mediaSession = builder.build()
         } catch (err: Throwable) {
             Media3AudioEngine.recordError("media_service_create", err)
             mediaSession = null

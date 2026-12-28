@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Silueta de assets/logo/icon-app.svg: Android solo usa el canal alfa. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="184"
+    android:viewportHeight="184">
+    <group android:translateX="92" android:translateY="92">
+        <path android:fillColor="#FFFFFFFF" android:pathData="M0,-8 L-66,-74 L-64,-78 L64,-78 L66,-74 Z" />
+        <path android:fillColor="#FFFFFFFF" android:pathData="M0,8 L-66,74 L-64,78 L64,78 L66,74 Z" />
+        <path android:fillColor="#FFFFFFFF" android:pathData="M-8,0 L-74,-66 L-78,-64 L-78,64 L-74,66 Z" />
+        <path android:fillColor="#80FFFFFF" android:pathData="M8,0 L55,-52 A76,76 0 0 1 55,52 Z" />
+    </group>
+</vector>

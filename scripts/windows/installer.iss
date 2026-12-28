@@ -9,6 +9,8 @@
 #define MyAppPublisher "Melomaniac"
 #define MyAppURL "https://github.com/Brimx/Melomaniac"
 #define MyAppExeName "Melomaniac.exe"
+; Debe coincidir con WINDOWS_APP_ID en core/config.py
+#define MyAppUserModelID "Brimx.Melomaniac"
 ; Layout versionado preparado por scripts/stage_layout.py
 #define MySourceDir "..\..\dist-release\layout-windows\Melomaniac"
 
@@ -52,8 +54,8 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "{#MySourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
-Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; AppUserModelID: "{#MyAppUserModelID}"
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; AppUserModelID: "{#MyAppUserModelID}"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall

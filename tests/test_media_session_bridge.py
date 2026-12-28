@@ -342,6 +342,10 @@ class TestWindowsModes(unittest.IsolatedAsyncioTestCase):
             windll.combase.RoInitialize.return_value = 0
             adapter = runpy.run_path("services/windows_media_session.py")["WindowsMediaSession"](events)
             await adapter.activate()
+            app_id = windll.shell32.SetCurrentProcessExplicitAppUserModelID.call_args.args[0].value
+            installer = Path("scripts/windows/installer.iss").read_text(encoding="utf-8")
+            self.assertIn(f'#define MyAppUserModelID "{app_id}"', installer)
+            self.assertEqual(installer.count('AppUserModelID: "{#MyAppUserModelID}"'), 2)
             try:
                 for repeat, expected in ((RepeatMode.ALL, modes.LIST), (RepeatMode.ONE, modes.TRACK),
                                          (RepeatMode.OFF, modes.NONE)):

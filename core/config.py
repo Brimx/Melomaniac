@@ -12,6 +12,8 @@ from pathlib import Path
 
 # ── Identidad de versión y repositorio (single source) ───────────────
 APP_VERSION: str = "5.12.0"
+# Identidad en Windows: debe coincidir con AppUserModelID en scripts/windows/installer.iss.
+WINDOWS_APP_ID = "Brimx.Melomaniac"
 
 
 def _build_version() -> str:
