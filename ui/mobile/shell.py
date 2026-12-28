@@ -258,11 +258,10 @@ class MobileNavBar(ft.Container):
                 height=3,
                 bgcolor=ACCENT if active else None,
                 border_radius=RADIUS_PILL,
-                margin=ft.Margin.only(top=2),
                 animate=ft.Animation(MOTION_HOVER_MS, ft.AnimationCurve.EASE_OUT),
             )
             ico = app_icon(glyph, size=22, color=ACCENT if active else TEXT_MUTED, fill=active)
-            # Todas reservan la línea: al cambiar de pestaña nada se desplaza.
+            # Todas reservan la línea en vertical: al cambiar de pestaña nada se desplaza.
             name = app_text(
                 t(label_key),
                 size=FS_META,
@@ -274,19 +273,34 @@ class MobileNavBar(ft.Container):
             )
             item = ft.Container(
                 expand=True,
-                height=MOBILE_NAV_BAR_H,
-                padding=ft.Padding.only(bottom=SPACE_1),
                 ink=True,
                 tooltip=t(label_key),
                 on_click=lambda _e, i=idx: self._tap(i),
-                content=ft.Column(
+                content=ft.Stack(
                     controls=[
-                        bar,
-                        ft.Container(expand=True, alignment=ft.Alignment.CENTER, content=ico),
-                        name,
+                        ft.Container(
+                            left=0,
+                            right=0,
+                            top=2,
+                            alignment=ft.Alignment.TOP_CENTER,
+                            content=bar,
+                        ),
+                        ft.Container(
+                            left=0,
+                            right=0,
+                            top=0,
+                            bottom=0,
+                            alignment=ft.Alignment.CENTER,
+                            padding=ft.Padding.only(top=SPACE_1) if not self._compact_height else None,
+                            content=ft.Column(
+                                controls=[ico, name],
+                                spacing=2,
+                                tight=True,
+                                alignment=ft.MainAxisAlignment.CENTER,
+                                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                            ),
+                        ),
                     ],
-                    spacing=SPACE_0,
-                    horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
             )
             self._bars.append(bar)
@@ -316,15 +330,18 @@ class MobileNavBar(ft.Container):
         self.refresh_surface_style(update=False)
 
     def set_compact_height(self, compact: bool, *, update: bool = True) -> bool:
-        """Compacta la barra inferior a 44 px y oculta labels en horizontal."""
+        """Compacta la barra inferior a 44 px y centra los iconos sin labels en horizontal."""
         want = bool(compact)
         target_h = 44 if want else MOBILE_NAV_BAR_H
         changed = self._compact_height != want or self.height != target_h
         self._compact_height = want
         self.height = target_h
+        target_pad = None if want else ft.Padding.only(top=SPACE_1)
         for item in self.destinations:
-            if item.height != target_h:
-                item.height = target_h
+            stack = getattr(item, "content", None)
+            ctrls = getattr(stack, "controls", None) or []
+            if len(ctrls) >= 2 and ctrls[1].padding != target_pad:
+                ctrls[1].padding = target_pad
                 changed = True
         for lbl in self._labels:
             if lbl.visible != (not want):

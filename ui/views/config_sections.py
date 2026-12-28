@@ -320,7 +320,41 @@ def build_general_section(view: Any) -> list[ft.Control]:
                     view._language_seg,
                 ),
             ],
-        )
+        ),
+        cfg_card(
+            t("nav.home"),
+            "",
+            [
+                cfg_row(
+                    t("config.playback.system.resume_label"),
+                    t("config.playback.system.resume_desc"),
+                    app_switch(
+                        value=settings_store.get_resume_on_open(),
+                        on_change=lambda e: view._persist_bool(
+                            settings_store.set_resume_on_open, e.control.value
+                        ),
+                    ),
+                ),
+                cfg_row(
+                    t("config.library.discovery.releases_label"),
+                    t("config.library.discovery.releases_desc"),
+                    app_switch(
+                        value=settings_store.get_home_show_releases(),
+                        on_change=getattr(view, "_on_home_releases_change", None),
+                    ),
+                ),
+                cfg_row(
+                    t("config.about.updates.on_start_label"),
+                    t("config.about.updates.on_start_desc"),
+                    app_switch(
+                        value=settings_store.get_check_updates_on_start(),
+                        on_change=lambda e: view._persist_bool(
+                            settings_store.set_check_updates_on_start, e.control.value
+                        ),
+                    ),
+                ),
+            ],
+        ),
     ]
 
     if not is_android(getattr(view, "_page_ref", None)) and not is_mobile_preview():
@@ -651,21 +685,13 @@ def build_reproduccion_section(view: Any) -> list[ft.Control]:
                 ),
             ),
         ))
-    sistema_rows.append(cfg_row(
-        t("config.playback.system.resume_label"),
-        t("config.playback.system.resume_desc"),
-        app_switch(
-            value=settings_store.get_resume_on_open(),
-            on_change=lambda e: view._persist_bool(
-                settings_store.set_resume_on_open, e.control.value
-            ),
-        ),
-    ))
     from ui.views.config_extensions import build_extensions_card
 
     extensions_card = build_extensions_card(view)
-    sistema_card = cfg_card(t("config.playback.system.card_title"), "", sistema_rows)
-    return [escena_card, audio_card, extensions_card, sistema_card]
+    cards = [escena_card, audio_card, extensions_card]
+    if sistema_rows:
+        cards.append(cfg_card(t("config.playback.system.card_title"), "", sistema_rows))
+    return cards
 
 
 def _stream_quality_options(view: Any, current_value: str) -> list[tuple[str, str]]:
@@ -932,10 +958,6 @@ def build_biblioteca_section(view: Any) -> list[ft.Control]:
         settings_store.get_flow_mix(),
         on_change=getattr(view, "_on_flow_mix_change", None),
     )
-    home_releases_sw = app_switch(
-        value=settings_store.get_home_show_releases(),
-        on_change=getattr(view, "_on_home_releases_change", None),
-    )
     inicio_flow_card = cfg_card(
         t("config.library.discovery.card_title"),
         t("config.library.discovery.card_subtitle"),
@@ -944,11 +966,6 @@ def build_biblioteca_section(view: Any) -> list[ft.Control]:
                 t("config.library.discovery.flow_mix_label"),
                 t("config.library.discovery.flow_mix_desc"),
                 flow_mix_seg,
-            ),
-            cfg_row(
-                t("config.library.discovery.releases_label"),
-                t("config.library.discovery.releases_desc"),
-                home_releases_sw,
             ),
         ],
     )
@@ -1622,16 +1639,6 @@ def build_acerca_section(view: Any, *, wide: bool = False) -> list[ft.Control]:
                 view._update_check_btn,
             ),
             view._update_result_col,
-            cfg_row(
-                t("config.about.updates.on_start_label"),
-                t("config.about.updates.on_start_desc"),
-                app_switch(
-                    value=settings_store.get_check_updates_on_start(),
-                    on_change=lambda e: view._persist_bool(
-                        settings_store.set_check_updates_on_start, e.control.value
-                    ),
-                ),
-            ),
             cfg_row(
                 t("config.about.welcome.label"),
                 t("config.about.welcome.desc"),
