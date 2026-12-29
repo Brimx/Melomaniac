@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from pathlib import Path
+import logging
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest import mock
 
-from services import crash_report
+from services import crash_report, diag_log
 from services.feedback_client import collect_context
 from services.media3_audio_backend import Media3AudioBackend
 
@@ -172,6 +174,114 @@ class TestMedia3DiagnosticsWiring(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(positions, [42000])
         self.assertEqual(await backend.get_current_position(), 42000)
         self.assertEqual(rpc_pos_calls, [])
+
+
+class TestDiagLog(unittest.TestCase):
+    def setUp(self) -> None:
+        diag_log.shutdown_diag_logging(clear_buffer=True)
+
+    def tearDown(self) -> None:
+        diag_log.shutdown_diag_logging(clear_buffer=True)
+
+    def test_redaction_in_ring_buffer_and_rotating_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Path(tmp)
+            diag_log.install_diag_logging(cfg, level=logging.INFO)
+            logger = logging.getLogger("melomaniac.test.redact")
+            logger.warning(
+                "Auth Bearer tok_secret_999 SAPISIDHASH 12345_abc sp_dc=cookie_val "
+                "path=/home/alice/music win=C:\\Users\\bob\\music mail=alice@example.com"
+            )
+
+            recent = diag_log.get_recent_logs(limit=20)
+            self.assertTrue(any("melomaniac.test.redact" in line for line in recent))
+            joined_mem = "\n".join(recent)
+            for secret in (
+                "tok_secret_999",
+                "12345_abc",
+                "cookie_val",
+                "/home/alice/",
+                "C:\\Users\\bob\\",
+                "alice@example.com",
+            ):
+                self.assertNotIn(secret, joined_mem)
+
+            # Cerrar handlers antes de salir del TemporaryDirectory en Windows.
+            log_file = cfg / "melomaniac.log"
+            self.assertTrue(log_file.is_file())
+            file_text = log_file.read_text(encoding="utf-8")
+            self.assertIn("melomaniac.test.redact", file_text)
+            for secret in (
+                "tok_secret_999",
+                "12345_abc",
+                "cookie_val",
+                "/home/alice/",
+                "C:\\Users\\bob\\",
+                "alice@example.com",
+            ):
+                self.assertNotIn(secret, file_text)
+            diag_log.shutdown_diag_logging(clear_buffer=True)
+
+    def test_install_diag_logging_is_idempotent(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Path(tmp)
+            root = logging.getLogger()
+            before = len(root.handlers)
+            diag_log.install_diag_logging(cfg, level=logging.INFO)
+            after_first = len(root.handlers)
+            diag_log.install_diag_logging(cfg, level=logging.INFO)
+            after_second = len(root.handlers)
+
+            self.assertEqual(after_first, before + 2)
+            self.assertEqual(after_second, after_first)
+
+            marker = "idempotency-marker-42"
+            logging.getLogger("melomaniac.test.idem").info(marker)
+            matches = [line for line in diag_log.get_recent_logs() if marker in line]
+            self.assertEqual(len(matches), 1)
+            diag_log.shutdown_diag_logging(clear_buffer=True)
+
+    def test_install_degrades_silently_without_write_permission(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Path(tmp)
+            with mock.patch.object(
+                diag_log,
+                "_SafeRotatingFileHandler",
+                side_effect=PermissionError("read-only"),
+            ):
+                diag_log.install_diag_logging(cfg, level=logging.INFO)
+
+            logging.getLogger("melomaniac.test.ro").info("ring-still-works")
+            recent = diag_log.get_recent_logs()
+            self.assertTrue(any("ring-still-works" in line for line in recent))
+
+    def test_build_diagnostics_text_includes_diag_log_tail_and_audio_diag(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Path(tmp)
+            diag_log.install_diag_logging(cfg, level=logging.INFO)
+            logging.getLogger("melomaniac.audio.mpv").warning(
+                "[ao/wasapi] buffer underrun Bearer secret_abc"
+            )
+            text = crash_report.build_diagnostics_text(
+                audio_backend="MpvAudioBackend",
+                audio_diag={
+                    "backend": "libmpv",
+                    "ao": "wasapi",
+                    "audio_buffer": 0.6,
+                    "cache": "yes",
+                    "demuxer_cache_duration": 18.5,
+                    "paused_for_cache": False,
+                },
+                config_dir=cfg,
+            )
+            self.assertIn("Audio diagnostics: backend=libmpv, ao=wasapi, audio_buffer=0.6", text)
+            self.assertIn("cache=yes", text)
+            self.assertIn("demuxer_cache_duration=18.5", text)
+            self.assertIn("paused_for_cache=False", text)
+            self.assertIn("--- Recent diagnostic log ---", text)
+            self.assertIn("buffer underrun", text)
+            self.assertNotIn("secret_abc", text)
+            diag_log.shutdown_diag_logging(clear_buffer=True)
 
 
 if __name__ == "__main__":

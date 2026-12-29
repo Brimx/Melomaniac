@@ -315,11 +315,33 @@ def build_crash_excerpt(
     return combined[-max_chars:] if len(combined) > max_chars else combined
 
 
+def format_audio_diagnostics(diag: dict[str, Any] | None) -> list[str]:
+    """Formatea métricas del backend de audio de escritorio (p. ej. libmpv)."""
+    if not isinstance(diag, dict) or not diag:
+        return []
+    parts: list[str] = []
+    for key in (
+        "backend",
+        "ao",
+        "audio_buffer",
+        "cache",
+        "demuxer_cache_duration",
+        "paused_for_cache",
+    ):
+        val = diag.get(key)
+        if val is not None and val != "":
+            parts.append(f"{key}={_safe_redact(str(val)).strip()}")
+    if not parts:
+        return []
+    return ["Audio diagnostics: " + ", ".join(parts)]
+
+
 def build_diagnostics_text(
     *,
     log_lines: Sequence[str] | None = None,
     audio_backend: str = "",
     android_diag: dict[str, Any] | None = None,
+    audio_diag: dict[str, Any] | None = None,
     config_dir: Path | None = None,
 ) -> str:
     """Construye el bloque completo de diagnóstico (entorno + tracebacks + log reciente)."""
@@ -336,6 +358,14 @@ def build_diagnostics_text(
         ytdlp_ver = "unavailable"
     ffmpeg_ok = bool(shutil.which("ffmpeg") or resolve_ffmpeg_path())
 
+    if audio_diag is None:
+        try:
+            from services.mpv_audio_backend import get_active_audio_diagnostics
+
+            audio_diag = get_active_audio_diagnostics()
+        except Exception:
+            audio_diag = None
+
     lines = [
         f"Melomaniac: v{BUILD_VERSION}",
         f"Channel: {detect_channel().value}",
@@ -349,6 +379,10 @@ def build_diagnostics_text(
         f"ffmpeg: {'available' if ffmpeg_ok else 'missing'}",
         f"Native reader: {'available' if _native_available() else 'mutagen'}",
     ]
+
+    audio_lines = format_audio_diagnostics(audio_diag)
+    if audio_lines:
+        lines.extend(audio_lines)
 
     android_lines = format_android_diagnostics(android_diag)
     if android_lines:
@@ -370,6 +404,19 @@ def build_diagnostics_text(
         if tail:
             lines.extend(["", "--- Recent session log ---", tail])
 
+    try:
+        from services.diag_log import get_recent_logs
+
+        diag_logs = [str(line).strip() for line in get_recent_logs() if str(line).strip()]
+    except Exception:
+        diag_logs = []
+    if diag_logs:
+        diag_tail = _safe_redact("\n".join(diag_logs)).strip()
+        if len(diag_tail) > _MAX_DIAG_LOG_CHARS:
+            diag_tail = diag_tail[-_MAX_DIAG_LOG_CHARS:]
+        if diag_tail:
+            lines.extend(["", "--- Recent diagnostic log ---", diag_tail])
+
     return "\n".join(lines)
 
 
@@ -379,6 +426,7 @@ __all__ = [
     "crash_log_path",
     "fault_log_path",
     "format_android_diagnostics",
+    "format_audio_diagnostics",
     "install_crash_hooks",
     "prev_fault_log_path",
     "read_last_crash",

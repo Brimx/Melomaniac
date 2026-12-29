@@ -55,11 +55,13 @@ _REDACT_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
     # Slack / OpenAI / Stripe
     (re.compile(r"\bxox[abposr]-[A-Za-z0-9-]{10,}"), _MASK),
     (re.compile(r"\bsk-[A-Za-z0-9_-]{16,}"), _MASK),
-    # Cabeceras Authorization / SAPISIDHASH
+    # Cabeceras Authorization / SAPISIDHASH / Media-User-Token
     (re.compile(r"\bBearer\s+[A-Za-z0-9._~+/-]+=*", re.IGNORECASE), f"Bearer {_MASK}"),
+    (re.compile(r"\bBasic\s+[A-Za-z0-9+/]+=*", re.IGNORECASE), f"Basic {_MASK}"),
     (re.compile(r"\bSAPISIDHASH\s+[A-Za-z0-9_:-]+", re.IGNORECASE), f"SAPISIDHASH {_MASK}"),
+    (re.compile(r"\b(Media-User-Token|APPLE_MUSIC_USER_TOKEN)\s*[:=]\s*[^\s;,]+", re.IGNORECASE), rf"\1={_MASK}"),
     # Cookies sensibles de Spotify / YouTube si aparecieran en logs
-    (re.compile(r"\b(sp_dc|sp_key|SAPISID|__Secure-3PAPISID)=([^;\s]+)"), rf"\1={_MASK}"),
+    (re.compile(r"\b(sp_dc|sp_key|SAPISID|APISID|SID|__Secure-3PAPISID|__Secure-1PAPISID)=([^;\s]+)"), rf"\1={_MASK}"),
     # Rutas con nombre de usuario
     (re.compile(r"(/var/home/)[^/\s\\]+"), rf"\1{_MASK}"),
     (re.compile(r"(/home/)[^/\s\\]+"), rf"\1{_MASK}"),

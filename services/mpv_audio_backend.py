@@ -20,6 +20,7 @@ import tempfile
 import threading
 import time
 import wave
+import weakref
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable
@@ -29,8 +30,49 @@ from core.playback import PlaybackState
 from services.authentication import CONFIG_DIR
 
 _LOG = logging.getLogger(__name__)
+_MPV_LOG = logging.getLogger("melomaniac.audio.mpv")
 _DLL_DIR_REGISTERED = False
 _DLL_LOCK = threading.Lock()
+_ACTIVE_BACKEND_REF: weakref.ref["MpvAudioBackend"] | None = None
+
+_MPV_AUDIO_BUFFER_SECS = 0.6
+_MPV_DEMUXER_MAX_BYTES = "64MiB"
+_MPV_DEMUXER_READAHEAD_SECS = 20
+
+
+def _mpv_log_handler(loglevel: str, component: str, message: str) -> None:
+    """Reenvía avisos y errores de libmpv al logger sin bloquear ni exponer secretos."""
+    lvl = str(loglevel or "").strip().lower()
+    if lvl not in ("warn", "error", "fatal"):
+        return
+    try:
+        text = str(message or "").strip()
+        if not text:
+            return
+        try:
+            from services.crash_report import _safe_redact
+
+            text = _safe_redact(text)
+        except Exception:
+            text = text.replace("\x00", "")
+        comp = str(component or "mpv").strip()
+        if lvl == "warn":
+            _MPV_LOG.warning("[%s] %s", comp, text)
+        elif lvl == "fatal":
+            _MPV_LOG.critical("[%s] %s", comp, text)
+        else:
+            _MPV_LOG.error("[%s] %s", comp, text)
+    except Exception:
+        pass
+
+
+def get_active_audio_diagnostics() -> dict[str, Any] | None:
+    """Devuelve el diagnóstico de la instancia activa de ``MpvAudioBackend``, si existe."""
+    ref = _ACTIVE_BACKEND_REF
+    backend = ref() if ref is not None else None
+    if backend is None or backend._disposed:
+        return None
+    return backend.get_diagnostics()
 
 
 def _register_mpv_dll_dirs() -> None:
@@ -234,6 +276,8 @@ class MpvAudioBackend:
         self._applied_channels: str | None = None
         self._applied_device: str | None = None
         self._mpv: Any = None
+        global _ACTIVE_BACKEND_REF
+        _ACTIVE_BACKEND_REF = weakref.ref(self)
         if not lazy_init:
             self.ensure_initialized()
 
@@ -250,23 +294,83 @@ class MpvAudioBackend:
                     locale.setlocale(locale.LC_NUMERIC, "C")
             except locale.Error:
                 pass
-            self._mpv = mpv.MPV(
-                video=False,
-                ytdl=False,
-                terminal=False,
-                input_default_bindings=False,
-                input_vo_keyboard=False,
-                audio_client_name="Melomaniac",
-                keep_open="no",
-                idle="yes",
-            )
+            base_kwargs: dict[str, Any] = {
+                "video": False,
+                "ytdl": False,
+                "terminal": False,
+                "input_default_bindings": False,
+                "input_vo_keyboard": False,
+                "audio_client_name": "Melomaniac",
+                "keep_open": "no",
+                "idle": "yes",
+            }
+            tuning_kwargs: dict[str, Any] = {
+                "audio_buffer": _MPV_AUDIO_BUFFER_SECS,
+                "cache": "yes",
+                "demuxer_max_bytes": _MPV_DEMUXER_MAX_BYTES,
+                "demuxer_readahead_secs": _MPV_DEMUXER_READAHEAD_SECS,
+                "audio_stream_silence": "yes",
+                "log_handler": _mpv_log_handler,
+            }
+            try:
+                self._mpv = mpv.MPV(**base_kwargs, **tuning_kwargs)
+            except Exception as exc:
+                _LOG.warning(
+                    "libmpv rechazó opciones extendidas (%s); reintentando con fallback seguro",
+                    type(exc).__name__,
+                )
+                try:
+                    self._mpv = mpv.MPV(**base_kwargs, log_handler=_mpv_log_handler)
+                except Exception:
+                    self._mpv = mpv.MPV(**base_kwargs)
+                for opt_name, opt_val in tuning_kwargs.items():
+                    if opt_name == "log_handler":
+                        continue
+                    try:
+                        setattr(self._mpv, opt_name, opt_val)
+                    except Exception:
+                        pass
             self._mpv.volume = round(self._volume * 100.0, 2)
             self._bind_events()
+            global _ACTIVE_BACKEND_REF
+            _ACTIVE_BACKEND_REF = weakref.ref(self)
             pending = self._pending_effects
             self._pending_effects = None
         if pending is not None:
             self.apply_effects(pending)
         return True
+
+    def get_diagnostics(self) -> dict[str, Any]:
+        """Devuelve métricas seguras de estado/buffer de ``libmpv`` sin lanzar excepciones."""
+        def _read_prop(player: Any, *names: str) -> Any:
+            for prop in names:
+                try:
+                    val = getattr(player, prop)
+                except Exception:
+                    continue
+                if val is not None and val != "":
+                    return val
+            return None
+
+        with self._lock:
+            player = None if self._disposed else self._mpv
+            if player is None:
+                return {
+                    "backend": "libmpv",
+                    "ao": None,
+                    "audio_buffer": None,
+                    "cache": None,
+                    "demuxer_cache_duration": None,
+                    "paused_for_cache": None,
+                }
+            return {
+                "backend": "libmpv",
+                "ao": _read_prop(player, "current_ao", "ao"),
+                "audio_buffer": _read_prop(player, "audio_buffer"),
+                "cache": _read_prop(player, "cache"),
+                "demuxer_cache_duration": _read_prop(player, "demuxer_cache_duration"),
+                "paused_for_cache": _read_prop(player, "paused_for_cache"),
+            }
 
     @property
     def src(self) -> str | None:
@@ -551,6 +655,7 @@ class MpvAudioBackend:
         return devices + _native_outputs(found)
 
     def release(self) -> None:
+        global _ACTIVE_BACKEND_REF
         with self._lock:
             if self._disposed:
                 return
@@ -558,6 +663,8 @@ class MpvAudioBackend:
             self._state = PlaybackState.DISPOSED
             player = self._mpv
             self._mpv = None
+            if _ACTIVE_BACKEND_REF is not None and _ACTIVE_BACKEND_REF() is self:
+                _ACTIVE_BACKEND_REF = None
         if player is not None:
             try:
                 player.terminate()
