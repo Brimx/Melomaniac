@@ -41,6 +41,70 @@ class _FakeMPV:
         self.terminated = True
 
 
+class _DeviceFakeMPV(_FakeMPV):
+    """Con lista de salidas, manejadores de eventos y registro de cargas."""
+
+    def __init__(self, **kwargs) -> None:
+        super().__init__(**kwargs)
+        self.audio_device = "auto"
+        self.audio_device_list = [{"name": "auto"}, {"name": "wasapi/presente"}]
+        self.events: dict = {}
+        self.loaded: list[str] = []
+
+    def event_callback(self, name: str):
+        def _decorator(fn):
+            self.events[name] = fn
+            return fn
+
+        return _decorator
+
+    def play(self, src: str) -> None:
+        self.loaded.append(src)
+
+
+class TestMissingOutputDevice(unittest.TestCase):
+    """Una salida guardada que ya no existe no debe saltar canciones."""
+
+    def setUp(self) -> None:
+        with mock.patch.object(mab, "_import_mpv", return_value=SimpleNamespace(MPV=_DeviceFakeMPV)):
+            self.backend = mab.MpvAudioBackend()
+        self.states: list[str] = []
+        self.backend._on_state_change = lambda e: self.states.append(e.state)
+        self.addCleanup(self.backend.release)
+
+    def _fail_output(self) -> None:
+        data = SimpleNamespace(reason=4, error=-14)
+        self.backend._mpv.events["end-file"](SimpleNamespace(data=data))
+
+    def test_missing_saved_device_uses_system_output_and_keeps_preference(self) -> None:
+        from core.audio_effects import AudioEffectsConfig
+
+        cfg = AudioEffectsConfig(audio_device="wasapi/desconectado")
+        self.backend.apply_effects(cfg)
+        self.assertEqual(self.backend._mpv.audio_device, "auto")
+        self.assertEqual(cfg.audio_device, "wasapi/desconectado")
+
+    def test_reconnected_device_is_used_again_on_next_track(self) -> None:
+        self.backend.set_audio_device("wasapi/auriculares")
+        self.assertEqual(self.backend._mpv.audio_device, "auto")
+        self.backend._mpv.audio_device_list.append({"name": "wasapi/auriculares"})
+        self.backend.src = "pista.flac"
+        self.backend.play(0)
+        self.assertEqual(self.backend._mpv.audio_device, "wasapi/auriculares")
+
+    def test_device_lost_while_playing_retries_instead_of_skipping(self) -> None:
+        self.backend.set_audio_device("wasapi/presente")
+        self.backend.src = "pista.flac"
+        self.backend.play(0)
+        self._fail_output()
+        self.assertEqual(self.backend._mpv.audio_device, "auto")
+        self.assertEqual(self.backend._mpv.loaded, ["pista.flac", "pista.flac"])
+        self.assertEqual(self.states, [])
+        # Si la salida del sistema tampoco abre, el error sigue su curso.
+        self._fail_output()
+        self.assertEqual(self.states, ["stopped"])
+
+
 class TestMpvAudioBackend(unittest.TestCase):
     def tearDown(self) -> None:
         mab._ACTIVE_BACKEND_REF = None

@@ -36,6 +36,7 @@ _DLL_LOCK = threading.Lock()
 _ACTIVE_BACKEND_REF: weakref.ref["MpvAudioBackend"] | None = None
 
 _MPV_AUDIO_BUFFER_SECS = 0.6
+_MPV_ERROR_AO_INIT_FAILED = -14
 _MPV_DEMUXER_MAX_BYTES = "64MiB"
 _MPV_DEMUXER_READAHEAD_SECS = 20
 
@@ -268,6 +269,8 @@ class MpvAudioBackend:
         self._paused: bool = False
         self._last_duration_ms: int = 0
         self._pending_start_ms: int = 0
+        self._resume_ms: int = 0
+        self._wanted_device = "auto"
         self._pending_effects: AudioEffectsConfig | None = None
         self._applied_af: str | None = None
         self._applied_rg: str | None = None
@@ -465,7 +468,10 @@ class MpvAudioBackend:
                 self._emit_state(PlaybackState.COMPLETED)
             elif reason == 4:
                 # El fallo puede preceder a file-loaded. No exponer la URL en logs.
-                _LOG.warning("libmpv end-file error=%s", getattr(data, "error", None))
+                error = getattr(data, "error", None)
+                _LOG.warning("libmpv end-file error=%s", error)
+                if error == _MPV_ERROR_AO_INIT_FAILED and self._retry_on_default_output():
+                    return
                 self._emit_state(PlaybackState.STOPPED, force=True)
             elif reason == 3:
                 self._emit_state(PlaybackState.STOPPED)
@@ -489,11 +495,14 @@ class MpvAudioBackend:
                 return
             self._last_duration_ms = 0
             self._pending_start_ms = max(0, int(position_ms or 0))
+            self._resume_ms = self._pending_start_ms
             self._paused = False
             self._mpv.pause = False
             self._mpv.volume = round(self._volume * 100.0, 2)
             # Se fija (o vacía) en cada carga para no mandar un token a otro host.
             # Como lista, mpv no parte los valores que llevan comas.
+            # La salida elegida puede haberse ido o vuelto desde la pista anterior.
+            self._sync_output_device()
             self._mpv.http_header_fields = [f"{k}: {v}" for k, v in self.http_headers.items()]
             self._mpv.play(self.src)
 
@@ -540,7 +549,10 @@ class MpvAudioBackend:
                 return 0
             try:
                 pos = self._mpv.time_pos
-                return max(0, int(float(pos) * 1000)) if pos is not None else 0
+                if pos is None:
+                    return 0
+                self._resume_ms = max(0, int(float(pos) * 1000))
+                return self._resume_ms
             except Exception:
                 return 0
 
@@ -565,14 +577,52 @@ class MpvAudioBackend:
                 except Exception:
                     pass
 
+    def _usable_device(self, device: str) -> str:
+        """``device`` si libmpv lo sigue viendo; si no, ``auto``.
+
+        La preferencia guardada no se toca: al reconectar el aparato vuelve a usarse.
+        """
+        if not device or device == "auto":
+            return "auto"
+        try:
+            names = {item.get("name") for item in self._mpv.audio_device_list or []}
+        except Exception:
+            return device
+        return device if not names or device in names else "auto"
+
+    def _sync_output_device(self) -> None:
+        """Aplica la salida preferida, o la del sistema mientras no esté conectada."""
+        device = self._usable_device(self._wanted_device)
+        if device != self._applied_device:
+            try:
+                self._mpv.audio_device = device
+                self._applied_device = device
+            except Exception:
+                pass
+
+    def _retry_on_default_output(self) -> bool:
+        """La salida elegida desapareció: repite la pista en la del sistema en vez de saltarla."""
+        with self._lock:
+            if self._disposed or self._mpv is None or not self.src:
+                return False
+            try:
+                if str(self._mpv.audio_device or "auto") == "auto":
+                    return False
+                self._mpv.audio_device = "auto"
+                self._applied_device = "auto"
+                self._pending_start_ms = self._resume_ms
+                self._mpv.play(self.src)
+            except Exception:
+                return False
+        _LOG.warning("salida de audio no disponible; se usa la del sistema")
+        return True
+
     def set_audio_device(self, device: str) -> None:
         """Cambia el dispositivo de salida de audio (``auto`` o identificador nativo)."""
         with self._lock:
             if not self._disposed and self._mpv is not None:
-                try:
-                    self._mpv.audio_device = device or "auto"
-                except Exception:
-                    pass
+                self._wanted_device = device or "auto"
+                self._sync_output_device()
 
     def apply_effects(self, cfg: AudioEffectsConfig) -> None:
         """Aplica solo las propiedades cambiadas para evitar reinicios/chirridos del AO."""
@@ -617,13 +667,8 @@ class MpvAudioBackend:
                     self._applied_channels = channels
                 except Exception:
                     pass
-            device = cfg.audio_device or "auto"
-            if device != self._applied_device:
-                try:
-                    self._mpv.audio_device = device
-                    self._applied_device = device
-                except Exception:
-                    pass
+            self._wanted_device = cfg.audio_device or "auto"
+            self._sync_output_device()
 
     def list_audio_devices(self) -> list[tuple[str, str]]:
         """Lista los dispositivos de salida detectados por ``libmpv`` como ``(id, etiqueta)``."""

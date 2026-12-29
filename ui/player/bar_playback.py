@@ -802,8 +802,6 @@ def _load_and_play_current(bar, *, seek_ms: int = 0, _is_retry: bool = False) ->
     bar._cancel_fade()
     bar._pending_seek_ms = None
     bar._expected_playing_stream = cur if cur.is_stream else None
-    if not cur.is_stream:
-        bar._stream_fail_streak = 0
     dur_ms = max(0, int(cur.duration_ms or 0))
     start_pos = max(0, int(seek_ms or 0))
     if dur_ms > 0:

@@ -1116,6 +1116,25 @@ class TestPlayerBarLifecycleAndEdgeCases(unittest.IsolatedAsyncioTestCase):
         self.assertIs(bar.queue.current.track, files[0].track)
         self.assertEqual(bar.audio.src, files[0].path)
 
+    async def test_playing_followed_by_error_stops_after_a_few_skips(self) -> None:
+        import flet_audio as fta
+
+        bar, _calls = self._make_bar()
+        files = self._make_files(8)
+        bar.play_tracks([item.track for item in files])
+        skips = 0
+        # La salida no abre: cada pista anuncia «playing» y se detiene sin avanzar.
+        while skips < 8 and bar._audio_state != fta.AudioState.STOPPED:
+            current = bar.queue.current
+            for state in (fta.AudioState.PLAYING, fta.AudioState.STOPPED):
+                bar._on_state_change(SimpleNamespace(control=bar.audio, state=state))
+            await asyncio.sleep(0.02)
+            if bar.queue.current is current:
+                break
+            skips += 1
+        self.assertGreaterEqual(skips, 1)
+        self.assertLessEqual(skips, 3)
+
     async def test_last_track_not_cut_off_by_crossfade_and_ticker_stays_alive(self) -> None:
         import flet_audio as fta
         from services import settings_store

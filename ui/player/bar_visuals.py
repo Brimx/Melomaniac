@@ -359,6 +359,10 @@ async def _ticker_loop(bar) -> None:
                 ms = _to_ms(pos)
                 if ms > bar._pending_play_start_pos:
                     bar._playback_confirmed_playing = True
+                if ms > bar._pending_play_start_pos + 1000:
+                    # Solo el audio que avanza corta la racha de fallos: «playing» llega
+                    # antes de abrir la salida y la reiniciaba en cada salto.
+                    bar._stream_fail_streak = 0
                 if ms >= 0 and bar._accept_polled_position(ms):
                     bar._position_ms = ms
                     # libmpv no emite eventos de posición: sin esto MPRIS se queda
