@@ -2,6 +2,19 @@
 
 [English](CHANGELOG.md) · **Español**
 
+## 5.13.0 — 2026-12-29
+
+- **Los temas propios ya no fallan.** Al crear o editar un tema en la 5.12.0 aparecía `name 'app_icon_button' is not defined`.
+- **Cierra sesión sin perder tu biblioteca.** Al cerrar sesión, la app pregunta si conservar la caché local de esa plataforma o borrarla.
+- **Más acciones en los menús.** Quita una canción de una playlist, elimina descargas (una o varias, con confirmación) y oculta una canción o un álbum en Flow.
+- **El idioma primero.** El primer arranque pide el idioma antes de montar la app, sin reiniciar, y Config tiene una sección General para cambiarlo. La detección del idioma del sistema funciona en Windows, Android y macOS y, si no hay coincidencia, usa inglés.
+- **Config y diseño móvil.** Config se adapta mejor a ventanas estrechas; en el teléfono, el reproductor, la búsqueda y Biblioteca encajan mejor en horizontal, las áreas táctiles son más grandes y el editor de temas muestra los colores en una cuadrícula de 2×2.
+- **Ajustes visuales.** Inicio usa la misma tarjeta de playlist que Biblioteca, y las barras flotantes, el panel lateral, los accesos rápidos y el cristal quedan alineados.
+- **Controles multimedia del sistema.** Windows y Android muestran Melomaniac con su nombre e icono.
+- **Audio.** Búfer de escritorio más robusto y registro de diagnóstico rotativo, sin credenciales.
+- **Spotify más ligero.** Unos 18 MB menos de memoria en PC y el soporte de Spotify carga en cerca de la mitad del tiempo.
+- **Paquetes de escritorio más pequeños y CJK en Linux.** Se quitan fuentes que no se usaban (unos 108 MB instalados). Los paquetes `.deb`, `.rpm` y de Arch exigen ahora Noto CJK; el AppImage y el `.tar.gz` la incluyen para sistemas sin fuentes japonesas, coreanas ni chinas.
+
 ## 5.12.0 — 2026-12-26
 
 - **Lista de canciones en Android.** Tocar, mantener y el menú ⋮ vuelven a funcionar en playlists, álbumes y carpetas: la lista enviaba sus eventos sin decir de qué canción eran (también en la 5.11.0). Ahora tiene barra de desplazamiento arrastrable.

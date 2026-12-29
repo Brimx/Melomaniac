@@ -1,4 +1,34 @@
 {
+  "5.13.0": {
+    "headline": "Temas arreglados y tu biblioteca se queda",
+    "summary": "Melomaniac 5.13.0 arregla los temas propios, conserva tu biblioteca al cerrar sesión y arranca en tu idioma.",
+    "items": [
+      {
+        "kind": "fix",
+        "icon": "WRENCH",
+        "title": "Los temas propios vuelven a funcionar",
+        "body": "Crear o editar un tema ya no termina en error."
+      },
+      {
+        "kind": "feat",
+        "icon": "DISC",
+        "title": "Cierra sesión sin perder nada",
+        "body": "Elige si conservar o borrar la caché local al cerrar sesión."
+      },
+      {
+        "kind": "feat",
+        "icon": "QUEUE",
+        "title": "Más en tus menús",
+        "body": "Quita canciones de una playlist, elimina descargas y oculta canciones o álbumes en Flow."
+      },
+      {
+        "kind": "improvement",
+        "icon": "SPARKLE",
+        "title": "El idioma primero",
+        "body": "La app pide tu idioma en el primer arranque y se adapta mejor al teléfono en horizontal."
+      }
+    ]
+  },
   "5.12.0": {
     "headline": "Temas propios, nuevo aspecto y mejores coincidencias",
     "summary": "Melomaniac 5.12.0 te deja crear tus temas, ajustar el aspecto de la app y encontrar mejor tus canciones.",

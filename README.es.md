@@ -50,6 +50,8 @@ Aplicación de escritorio y Android para **transferir playlists entre YouTube Mu
 >
 > Los dos están corregidos en la [5.12.0](https://github.com/Brimx/Melomaniac/releases/tag/v5.12.0). En Android, instálala encima de la 5.11.0: no desinstales, o perderás tus datos. Estos fallos no afectan a Windows ni a macOS.
 
+**5.13.0** corrige el error al crear temas propios, permite cerrar sesión conservando tu biblioteca, pide el idioma en el primer arranque y reduce el tamaño de los paquetes de escritorio. Consulta el [historial de cambios](CHANGELOG.es.md).
+
 **5.12.0** hace que las listas de canciones vuelvan a responder en Android y devuelve el sonido a los paquetes de Linux. Añade temas propios, nuevos estilos de esquinas, barras y cristal, gestos para deslizar canciones en Android, un reproductor adaptado al teléfono en horizontal y una Biblioteca mucho más rápida en el móvil. Las canciones se emparejan con más cuidado (sin karaokes ni covers en lugar del original) y los archivos de Exportify, Soundiiz e iTunes conservan artista, título y portadas. Consulta el [historial de cambios](CHANGELOG.es.md).
 
 ## Por qué existe Melomaniac

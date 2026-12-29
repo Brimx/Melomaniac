@@ -1,4 +1,34 @@
 {
+  "5.13.0": {
+    "headline": "Themes fixed and your library stays",
+    "summary": "Melomaniac 5.13.0 fixes custom themes, keeps your library when you sign out and starts in your language.",
+    "items": [
+      {
+        "kind": "fix",
+        "icon": "WRENCH",
+        "title": "Custom themes work again",
+        "body": "Creating or editing a theme no longer ends in an error."
+      },
+      {
+        "kind": "feat",
+        "icon": "DISC",
+        "title": "Sign out, keep your library",
+        "body": "Choose whether to keep or clear the local cache when you sign out."
+      },
+      {
+        "kind": "feat",
+        "icon": "QUEUE",
+        "title": "More in your menus",
+        "body": "Remove songs from a playlist, delete downloads and hide songs or albums from Flow."
+      },
+      {
+        "kind": "improvement",
+        "icon": "SPARKLE",
+        "title": "Language first",
+        "body": "The app asks for your language on first run, and it fits better on phones held sideways."
+      }
+    ]
+  },
   "5.12.0": {
     "headline": "Custom themes, a new look and better matches",
     "summary": "Melomaniac 5.12.0 lets you build your own themes, adjust how the app looks and find your songs more reliably.",

@@ -2,6 +2,19 @@
 
 **English** · [Español](CHANGELOG.es.md)
 
+## 5.13.0 — 2026-12-29
+
+- **Custom themes no longer crash.** Creating or editing a theme in 5.12.0 showed `name 'app_icon_button' is not defined`.
+- **Sign out without losing your library.** Signing out now asks whether to keep the local cache of that platform or clear it.
+- **More actions in menus.** Remove a song from a playlist, delete downloads (one or many, with confirmation) and hide a song or album from Flow.
+- **Language first.** The first run asks for the language before building the app, so no restart is needed, and Settings has a General section for it. System language detection works on Windows, Android and macOS and falls back to English.
+- **Settings and mobile layout.** Settings adapts better to narrow windows; on phones the player, search and Library fit landscape better, touch areas are larger and the theme editor shows its colours in a 2×2 grid.
+- **Visual alignment.** Home uses the same playlist card as Library, and floating bars, the rail, quick access and glass surfaces line up.
+- **System media controls.** Windows and Android show Melomaniac by name and icon.
+- **Audio.** More robust desktop buffering and a rotating diagnostic log with secrets redacted.
+- **Lighter Spotify.** About 18 MB less memory on desktop and Spotify support loads in roughly half the time.
+- **Smaller desktop packages and CJK on Linux.** Unused fonts are gone (about 108 MB installed). The `.deb`, `.rpm` and Arch packages now require Noto CJK; the AppImage and `.tar.gz` include it for systems that have no Japanese, Korean or Chinese fonts.
+
 ## 5.12.0 — 2026-12-26
 
 - **Song list on Android.** Tapping, holding and the ⋮ menu work again in playlists, albums and folders: the list sent its events without saying which song they were for (also in 5.11.0). It now has a draggable scrollbar.
