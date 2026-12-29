@@ -301,6 +301,19 @@ def _on_enhanced_focus_change(view, e=None) -> None:
     view._changed()
 
 
+def _on_high_contrast_change(view, e=None) -> None:
+    from ui.theme.tokens import reload_appearance_live
+
+    val = bool(getattr(e.control, "value", False))
+    settings_store.set_high_contrast(val)
+    reload_appearance_live(view._page_ref, high_contrast=val)
+    notify(
+        view._page_ref,
+        t("config.accessibility.contrast.notify_on") if val else t("config.accessibility.contrast.notify_off"),
+    )
+    view._changed()
+
+
 def _on_ui_scale_change(view, e=None) -> None:
     from ui.components.widgets import apply_accessibility_theme
 

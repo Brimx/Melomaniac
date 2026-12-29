@@ -234,7 +234,7 @@ class ConfigViewTests(unittest.TestCase):
         view.select_section("accesibilidad", update=False)
         acc_switches = [c for c in _walk_controls(view._body_col) if isinstance(c, (ft.Switch, AppSwitch))]
         # En Accesibilidad tanto Reducir movimiento como Foco reforzado están activos.
-        self.assertEqual(sum(1 for sw in acc_switches if not sw.disabled), 2)
+        self.assertEqual(sum(1 for sw in acc_switches if not sw.disabled), 3)
 
     def test_mobile_landscape_uses_narrow_sidebar_and_on_page_resize(self) -> None:
         from ui.views.config_sections import cfg_card

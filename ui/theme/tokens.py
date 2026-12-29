@@ -111,9 +111,11 @@ RADIUS_PRESETS: dict[str, tuple[int, int, int, int]] = {
 GLASS_BG                = "#700D111C"
 GLASS_SURFACE           = "#9E141724"
 GLASS_SIDEBAR           = "#80111420"
-GLASS_BORDER            = "#33FFFFFF"
-GLASS_BORDER_DARK       = "#33FFFFFF"
-GLASS_BORDER_LIGHT      = "#291B1814"
+GLASS_BORDER            = "#1CFFFFFF"
+GLASS_BORDER_DARK       = "#1CFFFFFF"
+GLASS_BORDER_DARK_HC    = "#4DFFFFFF"
+GLASS_BORDER_LIGHT      = "#1A1B1814"
+GLASS_BORDER_LIGHT_HC   = "#471B1814"
 GLASS_BLUR_SIGMA        = 22
 GLASS_BLUR_SIGMA_MOBILE = 18
 
@@ -466,7 +468,11 @@ def _sync_glass_tokens_for_active_theme(theme_id: str) -> None:
     globals()["GLASS_BG"] = _with_alpha_hex(bg_tint, 0.58 if light else 0.44)
     globals()["GLASS_SURFACE"] = _with_alpha_hex(surf_tint, 0.74 if light else 0.62)
     globals()["GLASS_SIDEBAR"] = _with_alpha_hex(side_tint, 0.64 if light else 0.50)
-    globals()["GLASS_BORDER"] = GLASS_BORDER_LIGHT if light else GLASS_BORDER_DARK
+    hc = bool(globals().get("ACTIVE_HIGH_CONTRAST", False))
+    if light:
+        globals()["GLASS_BORDER"] = GLASS_BORDER_LIGHT_HC if hc else GLASS_BORDER_LIGHT
+    else:
+        globals()["GLASS_BORDER"] = GLASS_BORDER_DARK_HC if hc else GLASS_BORDER_DARK
 
 
 def resolve_radius_values(preset_or_sharp: str | int | float | None = None) -> tuple[int, int, int, int]:
@@ -1093,6 +1099,14 @@ def _collect_page_roots(page) -> list:
     return roots
 
 
+def apply_high_contrast_tokens(enabled: bool | None) -> bool:
+    """Actualiza ``ACTIVE_HIGH_CONTRAST`` y sincroniza el borde de cristal."""
+    global ACTIVE_HIGH_CONTRAST
+    ACTIVE_HIGH_CONTRAST = bool(enabled)
+    _sync_glass_tokens_for_active_theme(ACTIVE_THEME)
+    return ACTIVE_HIGH_CONTRAST
+
+
 def reload_appearance_live(
     page,
     *,
@@ -1100,6 +1114,7 @@ def reload_appearance_live(
     surface_style: str | None = None,
     glass_effect: bool | None = None,
     glass_grain: str | None = None,
+    high_contrast: bool | None = None,
 ) -> tuple[str, str]:
     """Aplica forma de bordes, disposición y efecto cristal en vivo sobre ``ui.*`` y la página."""
     old_radii = {k: globals()[k] for k in _RADIUS_TOKEN_KEYS}
@@ -1117,6 +1132,8 @@ def reload_appearance_live(
         apply_glass_tokens(glass_effect)
     if glass_grain is not None:
         apply_glass_grain_tokens(glass_grain)
+    if high_contrast is not None:
+        apply_high_contrast_tokens(high_contrast)
     new_radii = {k: globals()[k] for k in _RADIUS_TOKEN_KEYS}
     radius_map = {
         int(old_radii[k]): int(new_radii[k])
@@ -1169,9 +1186,11 @@ ACTIVE_RADIUS_PRESET = "neo_ukiyo"
 ACTIVE_SURFACE_STYLE = "docked"
 ACTIVE_GLASS_EFFECT = False
 ACTIVE_GLASS_GRAIN = "none"
+ACTIVE_HIGH_CONTRAST = False
 try:
     from services.settings_store import (
         get_custom_themes as _get_saved_custom_themes,
+        get_high_contrast as _get_saved_high_contrast,
         get_theme as _get_saved_theme,
         get_ui_glass_effect as _get_saved_glass_effect,
         get_ui_glass_grain as _get_saved_glass_grain,
@@ -1179,6 +1198,7 @@ try:
         get_ui_surface_style as _get_saved_surface_style,
     )
     register_custom_themes(_get_saved_custom_themes())
+    ACTIVE_HIGH_CONTRAST = bool(_get_saved_high_contrast())
     ACTIVE_THEME = apply_theme_tokens(resolve_effective_theme(_get_saved_theme()))
     ACTIVE_RADIUS_PRESET = apply_radius_tokens(_get_saved_radius_preset())
     ACTIVE_SURFACE_STYLE = apply_surface_tokens(_get_saved_surface_style())
@@ -1191,3 +1211,4 @@ except Exception as _theme_exc:
     ACTIVE_SURFACE_STYLE = "docked"
     ACTIVE_GLASS_EFFECT = False
     ACTIVE_GLASS_GRAIN = "none"
+    ACTIVE_HIGH_CONTRAST = False

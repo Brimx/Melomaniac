@@ -60,6 +60,7 @@ _KEY_SCENE_RIGHT_OPEN = "scene_right_panel_open"
 _KEY_MPRIS_ENABLED = "mpris_enabled"
 _KEY_REDUCE_MOTION = "reduce_motion"
 _KEY_ENHANCED_FOCUS = "enhanced_focus"
+_KEY_HIGH_CONTRAST = "high_contrast"
 _KEY_UI_SCALE = "ui_scale"
 _KEY_FONT_SCALE = "font_scale"
 _KEY_THEME = "theme"
@@ -1177,6 +1178,16 @@ def get_enhanced_focus() -> bool:
 def set_enhanced_focus(enabled: bool) -> None:
     """Persiste la preferencia de foco reforzado."""
     _set_bool(_KEY_ENHANCED_FOCUS, enabled)
+
+
+def get_high_contrast() -> bool:
+    """Refuerza bordes estructurales y contornos de cristal para mayor contraste."""
+    return _get_bool(_KEY_HIGH_CONTRAST, False)
+
+
+def set_high_contrast(enabled: bool) -> None:
+    """Persiste la preferencia de alto contraste."""
+    _set_bool(_KEY_HIGH_CONTRAST, enabled)
 
 
 def _coerce_scale(raw: Any, default: int, valid: tuple[int, ...]) -> int:

@@ -1028,6 +1028,14 @@ def build_accesibilidad_section(view: Any) -> list[ft.Control]:
                 on_change=view._on_enhanced_focus_change,
             ),
         ),
+        cfg_row(
+            t("config.accessibility.contrast.label"),
+            t("config.accessibility.contrast.desc"),
+            app_switch(
+                value=settings_store.get_high_contrast(),
+                on_change=getattr(view, "_on_high_contrast_change", None),
+            ),
+        ),
     ]
     if not on_android:
         foco_rows.append(

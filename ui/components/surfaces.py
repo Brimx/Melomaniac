@@ -672,6 +672,43 @@ def _player_bar_zone(floating: bool, glass: bool) -> float:
     return _tok.PLAYER_BAR_H if glass else 0
 
 
+def structural_border_color() -> str:
+    """Borde estructural sutil por defecto; reforzado (BORDER_CONTROL) en Alto contraste."""
+    from ui.theme import tokens as _tok
+
+    return _tok.BORDER_CONTROL if getattr(_tok, "ACTIVE_HIGH_CONTRAST", False) else _tok.BORDER_MUTED
+
+
+def active_nav_decoration(
+    active: bool,
+    *,
+    bar_width: float = 2.0,
+    inactive_bg: str | None = None,
+    active_bg: str | None = None,
+    neo_radius: float = 0,
+) -> tuple[ft.Border, float, str | None]:
+    """Devuelve ``(border, border_radius, bgcolor)`` para ítems de navegación/config activos.
+
+    - En ``Neo-Ukiyo``: barra vertical izquierda de acento (identidad arquitectónica).
+    - En ``Suave`` / ``Redondo``: píldora redondeada con halo y contorno sutil de acento,
+      evitando el choque de bordes asimétricos con esquinas curvas en Flutter.
+    """
+    from ui.theme import tokens as _tok
+
+    preset = str(getattr(_tok, "ACTIVE_RADIUS_PRESET", "neo_ukiyo") or "neo_ukiyo").lower()
+    if preset in ("soft", "round"):
+        rad = float(_tok.RADIUS_SHARP)
+        if active:
+            ring_alpha = 0.72 if getattr(_tok, "ACTIVE_HIGH_CONTRAST", False) else 0.42
+            bdr = ft.Border.all(1.0, ft.Colors.with_opacity(ring_alpha, _tok.ACCENT))
+            bg = active_bg if active_bg is not None else ft.Colors.with_opacity(0.45, _tok.ACCENT_HALO)
+            return bdr, rad, bg
+        return ft.Border.all(1.0, ft.Colors.TRANSPARENT), rad, inactive_bg
+    bdr = ft.Border.only(left=ft.BorderSide(bar_width, _tok.ACCENT if active else ft.Colors.TRANSPARENT))
+    bg = (active_bg if active_bg is not None else ft.Colors.with_opacity(0.45, _tok.ACCENT_HALO)) if active else inactive_bg
+    return bdr, float(neo_radius), bg
+
+
 def apply_surface_style(
     container: ft.Container,
     *,
@@ -754,7 +791,7 @@ def apply_surface_style(
                 colors=[_tok.BG_SURFACE, _tok.BG_PANEL],
             )
             container.image = None
-            container.border = ft.Border.all(1, _tok.BORDER_CONTROL) if floating else None
+            container.border = ft.Border.all(1, structural_border_color()) if floating else None
             container.shadow = [popover_shadow()] if floating else None
             container.blur = None
             container.clip_behavior = ft.ClipBehavior.ANTI_ALIAS if floating else None
@@ -777,7 +814,7 @@ def apply_surface_style(
         container.bgcolor = _tok.SIDEBAR_BG
         container.image = None
         container.border = (
-            ft.Border.all(1, _tok.BORDER_CONTROL)
+            ft.Border.all(1, structural_border_color())
             if floating
             else ft.Border.only(right=ft.BorderSide(1, _tok.BORDER_MUTED))
         )
@@ -847,7 +884,7 @@ def apply_surface_style(
         else:
             container.bgcolor = _tok.BG_PANEL
             container.image = None
-            container.border = ft.Border.all(1, _tok.BORDER_CONTROL) if floating else None
+            container.border = ft.Border.all(1, structural_border_color()) if floating else None
             container.shadow = [popover_shadow()] if floating else None
             container.blur = None
             container.clip_behavior = ft.ClipBehavior.ANTI_ALIAS if floating else None
@@ -958,7 +995,7 @@ def apply_surface_style(
             container.bgcolor = _tok.BG_PANEL
             container.image = None
             container.border = (
-                ft.Border.all(1, _tok.BORDER_CONTROL)
+                ft.Border.all(1, structural_border_color())
                 if floating
                 else ft.Border.only(left=ft.BorderSide(0.8, _tok.BORDER_MUTED))
             )

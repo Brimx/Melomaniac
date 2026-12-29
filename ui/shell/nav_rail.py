@@ -679,11 +679,31 @@ def build_nav_rail(ui) -> None:
             alignment=ft.MainAxisAlignment.START,
         )
 
+        from ui.components.surfaces import active_nav_decoration
+
+        def _apply_item_chrome(c: ft.Container, m_idx: int) -> None:
+            sel_now = m_idx == ui._current_module
+            bdr, rad, bg = active_nav_decoration(
+                sel_now,
+                bar_width=SELECTION_BAR_W,
+                active_bg=_ACTIVE_TINT,
+                inactive_bg=ft.Colors.TRANSPARENT,
+            )
+            c.border = bdr
+            c.border_radius = rad
+            c.bgcolor = bg
+
+        init_bdr, init_rad, init_bg = active_nav_decoration(
+            is_sel,
+            bar_width=SELECTION_BAR_W,
+            active_bg=_ACTIVE_TINT,
+            inactive_bg=ft.Colors.TRANSPARENT,
+        )
         cont = ft.Container(
             content=row,
-            bgcolor=_ACTIVE_TINT if is_sel else ft.Colors.TRANSPARENT,
-            border=_item_base_border(mod_idx),
-            border_radius=RADIUS_NONE,
+            bgcolor=init_bg,
+            border=init_bdr,
+            border_radius=init_rad,
             padding=ft.Padding.symmetric(horizontal=SPACE_2, vertical=RAIL_ITEM_PAD_V),
             height=RAIL_ITEM_H,
             data=str(mod_idx),
@@ -692,6 +712,8 @@ def build_nav_rail(ui) -> None:
             animate=ft.Animation(MOTION_HOVER_MS, ft.AnimationCurve.EASE_OUT),
             alignment=ft.Alignment.CENTER_LEFT,
         )
+        cont._skip_radius_remap = True  # type: ignore[attr-defined]
+        cont.sync_radius_preset = lambda c=cont, m=mod_idx: _apply_item_chrome(c, m)  # type: ignore[attr-defined]
         cont._rail_icon_ctrl = icon  # type: ignore[attr-defined]
         cont._rail_label_ctrl = txt  # type: ignore[attr-defined]
         cont._rail_mod_idx = mod_idx  # type: ignore[attr-defined]
@@ -922,17 +944,26 @@ def build_nav_rail(ui) -> None:
     rail_items.append(_divider())
 
     def _refresh_rail_selection() -> None:
+        from ui.components.surfaces import active_nav_decoration
+
         for v_idx, ((mod_idx, _lbl, ico, sel), cont) in enumerate(
             zip(ui._rail_dests, ui._rail_item_refs)
         ):
             is_sel = (mod_idx == ui._current_module)
             is_foc = (ui._rail_focus_idx == v_idx)
             try:
-                cont.bgcolor = _ACTIVE_TINT if is_sel else ft.Colors.TRANSPARENT
+                bdr, rad, bg = active_nav_decoration(
+                    is_sel,
+                    bar_width=SELECTION_BAR_W,
+                    active_bg=_ACTIVE_TINT,
+                    inactive_bg=ft.Colors.TRANSPARENT,
+                )
+                cont.bgcolor = bg
+                cont.border_radius = rad
                 if is_foc:
                     apply_region_focus(cont, True, ring_width=FOCUS_RING_WIDTH, inset=True)
                 else:
-                    cont.border = _item_base_border(mod_idx)
+                    cont.border = bdr
                     cont.animate = ft.Animation(MOTION_HOVER_MS, ft.AnimationCurve.EASE_OUT)
                 icon_ctrl = getattr(cont, "_rail_icon_ctrl", None)
                 lbl_ctrl = getattr(cont, "_rail_label_ctrl", None)
@@ -950,6 +981,8 @@ def build_nav_rail(ui) -> None:
     ui._refresh_rail_selection = _refresh_rail_selection  # type: ignore
 
     def _set_rail_focus(visual_idx: int | None, *, update: bool = True) -> None:
+        from ui.components.surfaces import active_nav_decoration
+
         ui._rail_focus_idx = visual_idx
         for v_idx, cont in enumerate(ui._rail_item_refs):
             mod_idx = getattr(cont, "_rail_mod_idx", v_idx)
@@ -957,7 +990,14 @@ def build_nav_rail(ui) -> None:
             if is_foc:
                 apply_region_focus(cont, True, ring_width=FOCUS_RING_WIDTH, inset=True)
             else:
-                cont.border = _item_base_border(mod_idx)
+                bdr, rad, _bg = active_nav_decoration(
+                    mod_idx == ui._current_module,
+                    bar_width=SELECTION_BAR_W,
+                    active_bg=_ACTIVE_TINT,
+                    inactive_bg=ft.Colors.TRANSPARENT,
+                )
+                cont.border = bdr
+                cont.border_radius = rad
                 cont.animate = ft.Animation(MOTION_HOVER_MS, ft.AnimationCurve.EASE_OUT)
         if update:
             safe_update(ui._nav_rail)

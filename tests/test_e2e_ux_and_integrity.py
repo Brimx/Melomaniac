@@ -418,6 +418,66 @@ class TestStaticIntegrityAndI18nGate(unittest.TestCase):
             self.assertGreater(fader._rail.left, fader._knob.left + fader._knob.width)
             self.assertLess(fader._fill.width, fader._knob.left)
 
+    def test_high_contrast_borders_active_nav_and_wcag_text_muted(self) -> None:
+        from ui.components.surfaces import active_nav_decoration, structural_border_color
+        from ui.components.skeletons import PreviewSkeletonRow, SkeletonRow
+        from ui.theme import tokens as tok
+
+        # 1. Bordes estructurales sutiles por defecto vs Alto contraste
+        self.addCleanup(tok.apply_high_contrast_tokens, False)
+        tok.apply_high_contrast_tokens(False)
+        self.assertEqual(structural_border_color(), tok.BORDER_MUTED)
+        self.assertEqual(tok.GLASS_BORDER, tok.GLASS_BORDER_DARK)
+
+        tok.apply_high_contrast_tokens(True)
+        self.assertEqual(structural_border_color(), tok.BORDER_CONTROL)
+        self.assertEqual(tok.GLASS_BORDER, tok.GLASS_BORDER_DARK_HC)
+        tok.apply_high_contrast_tokens(False)
+
+        # 2. Indicador activo: barra izquierda en Neo-Ukiyo vs píldora uniforme en Redondo
+        with patch.object(tok, "ACTIVE_RADIUS_PRESET", "neo_ukiyo"):
+            bdr, rad, _ = active_nav_decoration(True)
+            self.assertEqual(rad, 0.0)
+            self.assertGreater(bdr.left.width, 0.0)
+            self.assertEqual(bdr.right.width, 0.0)
+
+        with patch.object(tok, "ACTIVE_RADIUS_PRESET", "round"), patch.object(tok, "RADIUS_SHARP", 12):
+            bdr, rad, _ = active_nav_decoration(True)
+            self.assertEqual(rad, 12.0)
+            self.assertIsNotNone(bdr.left)
+            self.assertIsNotNone(bdr.right)
+
+        # 3. Skeletons responsive (compacto no desborda en móvil) y color base unificado
+        sk_desktop = SkeletonRow(0, compact=False, reduced_motion=True)
+        sk_mobile = SkeletonRow(0, compact=True, reduced_motion=True)
+        self.assertEqual(len(sk_desktop.content.controls), 7)
+        self.assertEqual(len(sk_mobile.content.controls), 4)
+        p_mobile = PreviewSkeletonRow(0, compact=True, reduced_motion=True)
+        self.assertEqual(len(p_mobile.content.controls), 3)
+        base_colors = {c.span_left.style.color for c in sk_mobile._ascii_cells}
+        self.assertEqual(len(base_colors), 1)
+
+        # 4. WCAG AA (>= 4.5:1) para TEXT_MUTED en los 7 temas integrados
+        def _lum(h: str) -> float:
+            s = h.strip().lstrip("#")
+            if len(s) == 8:
+                s = s[2:]
+            r, g, b = (int(s[i : i + 2], 16) / 255.0 for i in (0, 2, 4))
+            conv = lambda v: v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+            return 0.2126 * conv(r) + 0.7152 * conv(g) + 0.0722 * conv(b)
+
+        def _contrast(a: str, b: str) -> float:
+            la, lb = _lum(a), _lum(b)
+            return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+
+        prev_theme = tok.ACTIVE_THEME
+        self.addCleanup(tok.apply_theme_tokens, prev_theme)
+        for th in ("sala", "bermellon", "matcha", "valvula", "glicina", "hielo", "washi"):
+            tok.apply_theme_tokens(th)
+            self.assertGreaterEqual(_contrast(tok.TEXT_MUTED, tok.BG_PANEL), 4.5, f"{th} BG_PANEL")
+            self.assertGreaterEqual(_contrast(tok.TEXT_MUTED, tok.BG_SURFACE), 4.5, f"{th} BG_SURFACE")
+            self.assertGreaterEqual(_contrast(tok.TEXT_MUTED, tok.BG_LIST), 4.5, f"{th} BG_LIST")
+
 
 if __name__ == "__main__":
     unittest.main()

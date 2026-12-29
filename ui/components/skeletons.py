@@ -10,7 +10,6 @@ import flet as ft
 
 from ui.theme.fonts import mono_family
 from ui.theme.tokens import (
-    ACCENT,
     BG_PANEL,
     BG_SURFACE,
     BORDER_MUTED,
@@ -54,6 +53,20 @@ def _control_page(ctrl: ft.Control | None) -> ft.Page | None:
         return None
 
 
+def _skeleton_base_color() -> str:
+    """Color base uniforme para todos los glifos ASCII del skeleton (legible en oscuro y Washi)."""
+    from ui.theme import tokens as _tok
+
+    return ft.Colors.with_opacity(0.42, _tok.TEXT_MUTED)
+
+
+def _skeleton_accent_color() -> str:
+    """Color de acento vivo del tema activo para la banda del barrido ASCII."""
+    from ui.theme import tokens as _tok
+
+    return _tok.ACCENT
+
+
 class _AsciiCell:
     """Celda monoespaciada de 3 TextSpan que participa en el barrido diagonal de la fila."""
 
@@ -65,24 +78,26 @@ class _AsciiCell:
         *,
         offset: int,
         size: int = FS_META,
-        base_color: str = BORDER_MUTED,
-        accent_color: str = ACCENT,
+        base_color: str | None = None,
+        accent_color: str | None = None,
         text_align: ft.TextAlign = ft.TextAlign.LEFT,
     ) -> None:
         self.base = base
         self.offset = offset
+        resolved_base = base_color or _skeleton_base_color()
+        resolved_accent = accent_color or _skeleton_accent_color()
         font = mono_family("regular")
         self.span_left = ft.TextSpan(
             base,
-            style=ft.TextStyle(color=base_color, font_family=font, size=size),
+            style=ft.TextStyle(color=resolved_base, font_family=font, size=size),
         )
         self.span_band = ft.TextSpan(
             "",
-            style=ft.TextStyle(color=accent_color, font_family=font, size=size),
+            style=ft.TextStyle(color=resolved_accent, font_family=font, size=size),
         )
         self.span_right = ft.TextSpan(
             "",
-            style=ft.TextStyle(color=base_color, font_family=font, size=size),
+            style=ft.TextStyle(color=resolved_base, font_family=font, size=size),
         )
         self.text = ft.Text(
             spans=[self.span_left, self.span_band, self.span_right],
@@ -121,6 +136,8 @@ class _AsciiCell:
 
 def _build_cover_ascii_box(thumb_sz: int, *, lead_offset: int = 0) -> tuple[ft.Container, list[_AsciiCell]]:
     """Bloque ASCII alineado a la miniatura de portada (3 líneas centradas)."""
+    from ui.theme import tokens as _tok
+
     cols = 5 if thumb_sz >= 52 else 4
     lines = (
         _ASCII_BASE_PATTERN[:cols],
@@ -132,7 +149,6 @@ def _build_cover_ascii_box(thumb_sz: int, *, lead_offset: int = 0) -> tuple[ft.C
             line,
             offset=lead_offset + 2 + idx,
             size=FS_META,
-            base_color=DECOR_LINE,
             text_align=ft.TextAlign.CENTER,
         )
         for idx, line in enumerate(lines)
@@ -140,9 +156,9 @@ def _build_cover_ascii_box(thumb_sz: int, *, lead_offset: int = 0) -> tuple[ft.C
     box = ft.Container(
         width=thumb_sz,
         height=thumb_sz,
-        border_radius=RADIUS_SM,
-        bgcolor=BG_SURFACE,
-        border=ft.Border.all(0.5, BORDER_ROW),
+        border_radius=_tok.RADIUS_ART,
+        bgcolor=_tok.BG_SURFACE,
+        border=ft.Border.all(0.5, _tok.BORDER_ROW),
         alignment=ft.Alignment.CENTER,
         content=ft.Column(
             controls=[c.text for c in cells],
@@ -417,34 +433,30 @@ def _build_column_cells(
     sub_len = _ASCII_SUB_LENGTHS[index % len(_ASCII_SUB_LENGTHS)]
     album_len = _ASCII_ALBUM_LENGTHS[index % len(_ASCII_ALBUM_LENGTHS)]
 
-    num_cell = _AsciiCell("░░", offset=lead_offset, size=FS_META, base_color=DECOR_LINE)
+    num_cell = _AsciiCell("░░", offset=lead_offset, size=FS_META)
     thumb_box, cover_cells = _build_cover_ascii_box(thumb_sz, lead_offset=lead_offset)
     title_offset = lead_offset + 6
     title_cell = _AsciiCell(
         _ASCII_BASE_PATTERN[:title_len],
         offset=title_offset,
         size=FS_SM,
-        base_color=BORDER_MUTED,
     )
     sub_cell = _AsciiCell(
         _ASCII_BASE_PATTERN[1 : 1 + sub_len],
         offset=title_offset + 2,
         size=FS_META,
-        base_color=DECOR_LINE,
     )
     album_offset = title_offset + title_len + 2
     album_cell = _AsciiCell(
         _ASCII_BASE_PATTERN[2 : 2 + album_len],
         offset=album_offset,
         size=FS_META,
-        base_color=BORDER_MUTED,
     )
     dur_offset = album_offset + album_len + 2
     dur_cell = _AsciiCell(
         "░░:░░",
         offset=dur_offset,
         size=FS_META,
-        base_color=DECOR_LINE,
         text_align=ft.TextAlign.RIGHT,
     )
 
@@ -467,10 +479,20 @@ def _build_column_cells(
 
 
 class SkeletonRow(_BaseSkeletonRow):
-    """Fila skeleton ASCII alineada a las 7 columnas de Gestión."""
+    """Fila skeleton ASCII alineada a Gestión (adaptativa en móvil compacto)."""
 
-    def __init__(self, _index: int, *, show_album: bool = True, reduced_motion: bool | None = None):
-        chk_cell = _AsciiCell("[░]", offset=0, size=FS_META, base_color=DECOR_LINE)
+    def __init__(
+        self,
+        _index: int,
+        *,
+        show_album: bool = True,
+        compact: bool | None = None,
+        reduced_motion: bool | None = None,
+    ):
+        from ui.components.base import compact_ui
+
+        is_compact = compact_ui() if compact is None else bool(compact)
+        chk_cell = _AsciiCell("[░]", offset=0, size=FS_META)
         self._chk = ft.Container(width=32, alignment=ft.Alignment.CENTER, content=chk_cell.text)
         (
             self._num,
@@ -480,25 +502,38 @@ class SkeletonRow(_BaseSkeletonRow):
             self._dur,
             primary_cell,
             cells,
-        ) = _build_column_cells(_index, thumb_sz=55, num_width=TRACK_POSITION_W, lead_offset=4)
-        self._album.visible = bool(show_album)
+        ) = _build_column_cells(
+            _index,
+            thumb_sz=48 if is_compact else 55,
+            num_width=TRACK_POSITION_W,
+            lead_offset=4,
+        )
+        self._album.visible = bool(show_album) and not is_compact
 
         tail_offset = cells[-1].offset + len(cells[-1].base) + 1
-        status_cell = _AsciiCell("░", offset=tail_offset, size=FS_META, base_color=DECOR_LINE)
+        status_cell = _AsciiCell("░", offset=tail_offset, size=FS_META)
         self._status = ft.Container(width=64, alignment=ft.Alignment.CENTER, content=status_cell.text)
         self._chk_cell = chk_cell
         self._status_cell = status_cell
         cells = [chk_cell, *cells, status_cell]
 
+        if is_compact:
+            row_controls = [self._chk, self._thumb, self._title, self._dur]
+            row_spacing = SPACE_2
+            row_pad = ft.Padding.symmetric(horizontal=12, vertical=4)
+        else:
+            row_controls = [self._chk, self._num, self._thumb, self._title, self._album, self._dur, self._status]
+            row_spacing = SPACE_4
+            row_pad = ft.Padding.symmetric(horizontal=16, vertical=4)
         _row = ft.Row(
-            controls=[self._chk, self._num, self._thumb, self._title, self._album, self._dur, self._status],
-            spacing=SPACE_4,
+            controls=row_controls,
+            spacing=row_spacing,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         )
         super().__init__(
             _index,
             row=_row,
-            padding=ft.Padding.symmetric(horizontal=16, vertical=4),
+            padding=row_pad,
             primary_cell=primary_cell,
             ascii_cells=cells,
             reduced_motion=reduced_motion,
@@ -518,9 +553,12 @@ class SkeletonRow(_BaseSkeletonRow):
 
 
 class PreviewSkeletonRow(_BaseSkeletonRow):
-    """Fila skeleton ASCII espejo de Preview (5 columnas, sin Estado/Sel)."""
+    """Fila skeleton ASCII espejo de Preview (adaptativa en móvil compacto)."""
 
-    def __init__(self, _index: int, *, reduced_motion: bool | None = None):
+    def __init__(self, _index: int, *, compact: bool | None = None, reduced_motion: bool | None = None):
+        from ui.components.base import compact_ui
+
+        is_compact = compact_ui() if compact is None else bool(compact)
         (
             self._num,
             self._thumb,
@@ -529,17 +567,29 @@ class PreviewSkeletonRow(_BaseSkeletonRow):
             self._dur,
             primary_cell,
             cells,
-        ) = _build_column_cells(_index, thumb_sz=55, num_width=TRACK_POSITION_W)
+        ) = _build_column_cells(
+            _index,
+            thumb_sz=48 if is_compact else 55,
+            num_width=TRACK_POSITION_W,
+        )
+        if is_compact:
+            row_controls = [self._thumb, self._title, self._dur]
+            row_spacing = SPACE_2
+            row_pad = ft.Padding.symmetric(horizontal=12, vertical=4)
+        else:
+            row_controls = [self._num, self._thumb, self._title, self._album, self._dur]
+            row_spacing = SPACE_4
+            row_pad = ft.Padding.symmetric(horizontal=16, vertical=4)
 
         _row = ft.Row(
-            controls=[self._num, self._thumb, self._title, self._album, self._dur],
-            spacing=SPACE_4,
+            controls=row_controls,
+            spacing=row_spacing,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         )
         super().__init__(
             _index,
             row=_row,
-            padding=ft.Padding.symmetric(horizontal=16, vertical=4),
+            padding=row_pad,
             primary_cell=primary_cell,
             ascii_cells=cells,
             reduced_motion=reduced_motion,

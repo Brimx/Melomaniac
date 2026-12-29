@@ -323,20 +323,32 @@ class ConfigView(ft.Container):
                 tight=horizontal,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             )
+            from ui.components.surfaces import active_nav_decoration
+
+            if horizontal:
+                btn_bg = ACCENT_HALO if active else ft.Colors.TRANSPARENT
+                btn_bdr = ft.Border.all(0.8, ACCENT if active else BORDER_CONTROL)
+                btn_rad = RADIUS_SHARP
+            else:
+                btn_bdr, btn_rad, btn_bg = active_nav_decoration(
+                    active,
+                    bar_width=2.0,
+                    active_bg=BG_LIST,
+                    inactive_bg=ft.Colors.TRANSPARENT,
+                )
             btn = ft.Container(
                 content=row,
-                bgcolor=ACCENT_HALO if (active and horizontal) else (BG_LIST if active else ft.Colors.TRANSPARENT),
-                border=(
-                    ft.Border.all(0.8, ACCENT if active else BORDER_CONTROL)
-                    if horizontal
-                    else ft.Border.only(left=ft.BorderSide(2.0, ACCENT if active else ft.Colors.TRANSPARENT))
-                ),
-                border_radius=RADIUS_SHARP,
+                bgcolor=btn_bg,
+                border=btn_bdr,
+                border_radius=btn_rad,
                 padding=ft.Padding.symmetric(horizontal=10 if horizontal else 12, vertical=7 if horizontal else 9),
                 data=sec_id,
                 on_click=lambda _e, sid=sec_id: self.select_section(sid),
                 animate=ft.Animation(MOTION_HOVER_MS, ft.AnimationCurve.EASE_OUT),
             )
+            if not horizontal:
+                btn._skip_radius_remap = True  # type: ignore[attr-defined]
+                btn.sync_radius_preset = self._sync_nav_selection  # type: ignore[attr-defined]
             self._nav_items[sec_id] = {
                 "btn": btn,
                 "icon": ico_ctrl,
@@ -422,15 +434,21 @@ class ConfigView(ft.Container):
             self.select_section(sid)
 
         rows: list[ft.Control] = []
+        from ui.components.surfaces import active_nav_decoration
+
         for sec_id, _num, label_key, glyph in CONFIG_SECTIONS:
             active = sec_id == self._active_section
+            sh_bdr, sh_rad, sh_bg = active_nav_decoration(
+                active,
+                bar_width=2.5,
+                active_bg=ACCENT_HALO,
+                inactive_bg=ft.Colors.TRANSPARENT,
+            )
             rows.append(
                 ft.Container(
-                    bgcolor=ACCENT_HALO if active else ft.Colors.TRANSPARENT,
-                    border=ft.Border.only(
-                        left=ft.BorderSide(2.5, ACCENT if active else ft.Colors.TRANSPARENT)
-                    ),
-                    border_radius=RADIUS_SHARP,
+                    bgcolor=sh_bg,
+                    border=sh_bdr,
+                    border_radius=sh_rad,
                     padding=ft.Padding.symmetric(horizontal=SPACE_3, vertical=SPACE_2 + 2),
                     ink=True,
                     on_click=lambda _ev, sid=sec_id: _pick(sid),
@@ -482,15 +500,24 @@ class ConfigView(ft.Container):
             _, _cur_num, cur_lbl_key, cur_glyph = cur_meta
             self._compact_nav_ico.value = cur_glyph
             self._compact_nav_lbl.value = t(cur_lbl_key)
+        from ui.components.surfaces import active_nav_decoration
+
         for sec_id, refs in self._nav_items.items():
             active = sec_id == self._active_section
             btn: ft.Container = refs["btn"]
-            btn.bgcolor = ACCENT_HALO if (active and horizontal) else (BG_LIST if active else ft.Colors.TRANSPARENT)
-            btn.border = (
-                ft.Border.all(0.8, ACCENT if active else BORDER_CONTROL)
-                if horizontal
-                else ft.Border.only(left=ft.BorderSide(2.0, ACCENT if active else ft.Colors.TRANSPARENT))
-            )
+            if horizontal:
+                btn.bgcolor = ACCENT_HALO if active else ft.Colors.TRANSPARENT
+                btn.border = ft.Border.all(0.8, ACCENT if active else BORDER_CONTROL)
+            else:
+                bdr, rad, bg = active_nav_decoration(
+                    active,
+                    bar_width=2.0,
+                    active_bg=BG_LIST,
+                    inactive_bg=ft.Colors.TRANSPARENT,
+                )
+                btn.bgcolor = bg
+                btn.border = bdr
+                btn.border_radius = rad
             refs["icon"].color = ACCENT if active else TEXT_MUTED
             refs["label"].color = TEXT_PRIMARY if active else TEXT_MUTED
             refs["label"].font_family = FONT_HEADLINE if active else FONT_TEXT
@@ -801,6 +828,7 @@ class ConfigView(ft.Container):
     _on_mobile_dock_change = config_preferences._on_mobile_dock_change
     _on_mobile_compact_scroll_change = config_preferences._on_mobile_compact_scroll_change
     _on_enhanced_focus_change = config_preferences._on_enhanced_focus_change
+    _on_high_contrast_change = config_preferences._on_high_contrast_change
     _on_ui_scale_change = config_preferences._on_ui_scale_change
     _on_font_scale_change = config_preferences._on_font_scale_change
 
