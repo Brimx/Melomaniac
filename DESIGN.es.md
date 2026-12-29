@@ -99,7 +99,7 @@ Las decisiones de producto deben conservar legibilidad en listas largas y ventan
 - **Stack Sans Text:** texto general latino.
 - **IBM Plex Sans:** texto cirílico.
 - **IBM Plex Mono:** logs y datos técnicos.
-- **CJK:** se usa cuando hay una fuente compatible disponible; si no, se conserva el fallback del sistema.
+- **CJK:** usa las fuentes del sistema. Solo el AppImage y el `tar.gz` llevan Noto Sans CJK, para sistemas que no tengan ninguna.
 
 La escala tipográfica canónica (`FS_*` en `tokens.py`) es: meta 11 px, pequeña 12 px, cuerpo 14 px, fila 16 px, sección 20 px, página 28 px y display 40 px. Los componentes pueden definir tamaños puntuales cuando su función lo exige, pero los valores compartidos deben salir de esta escala.
 

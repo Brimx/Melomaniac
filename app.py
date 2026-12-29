@@ -326,6 +326,13 @@ async def run_hard_cleanup(
 # Recursos empaquetados: fuentes, logotipo y clave pública de actualizaciones.
 ASSETS_DIR = Path(__file__).resolve().parent / "resources"
 FONTS_DIR  = ASSETS_DIR / "fonts"
+if sys.platform.startswith("linux"):
+    from ui.theme.fonts import enable_linux_cjk_fallback
+
+    enable_linux_cjk_fallback(
+        ASSETS_DIR / "fonts-linux",
+        Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "melomaniac" / "fonts.conf",
+    )
 
 
 def build_oled_theme() -> ft.Theme:

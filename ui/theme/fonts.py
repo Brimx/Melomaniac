@@ -13,7 +13,9 @@ La aplicación usa familias con responsabilidades claras:
 from __future__ import annotations
 
 import os
+import subprocess
 from pathlib import Path
+from xml.sax.saxutils import escape
 
 
 # Aliases usados por Flet. Cada uno se registra contra un archivo estático.
@@ -135,6 +137,43 @@ def _find_cjk_font(fonts_dir: Path) -> Path | None:
         ]
     )
     return next((path for path in candidates if path.is_file()), None)
+
+
+def enable_linux_cjk_fallback(fonts_dir: Path, config_file: Path) -> bool:
+    """Respaldo CJK del AppImage y el tar.gz, que no pueden declarar dependencias.
+
+    Si al sistema le falta japonés, coreano o chino, añade a fontconfig la Noto
+    CJK que viaja en esos paquetes. Debe llamarse antes de arrancar el cliente Flet.
+    """
+    # Un valor propio heredado (reinicio de la app) se regenera; uno ajeno se respeta.
+    if os.environ.get("FONTCONFIG_FILE", str(config_file)) != str(config_file):
+        return False
+    if not any(fonts_dir.glob("NotoSansCJK*.ttc")):
+        return False
+    env = {k: v for k, v in os.environ.items() if k not in ("LD_LIBRARY_PATH", "FONTCONFIG_FILE")}
+    try:
+        if all(
+            subprocess.run(
+                ["fc-list", f":lang={lang}", "file"], env=env, capture_output=True, timeout=10
+            ).stdout.strip()
+            for lang in ("ja", "ko", "zh-cn")
+        ):
+            os.environ.pop("FONTCONFIG_FILE", None)
+            return False
+    except (OSError, subprocess.SubprocessError):
+        pass  # Sin fc-list no se puede saber; añadir la fuente no estorba.
+    try:
+        config_file.parent.mkdir(parents=True, exist_ok=True)
+        config_file.write_text(
+            '<?xml version="1.0"?>\n<!DOCTYPE fontconfig SYSTEM "fonts.dtd">\n<fontconfig>\n'
+            '  <include ignore_missing="yes">/etc/fonts/fonts.conf</include>\n'
+            f"  <dir>{escape(str(fonts_dir))}</dir>\n</fontconfig>\n",
+            encoding="utf-8",
+        )
+    except OSError:
+        return False
+    os.environ["FONTCONFIG_FILE"] = str(config_file)
+    return True
 
 
 def build_font_registry(fonts_dir: Path) -> dict[str, str]:

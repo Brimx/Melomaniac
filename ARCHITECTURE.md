@@ -110,7 +110,7 @@ Melomaniac/
 │   ├── views/                     # home_view.py, library_view.py, playlist_detail_*, downloads_view.py, search_view.py, flow_view.py, insights_view.py, sync_view.py, config_*
 │   ├── player/                    # player_bar.py, bar_layout.py, player_queue.py, now_playing_scene.py, player_mpris.py
 │   └── shell/                     # main_ui.py, main_layout.py, main_actions.py, catalog_panel.py, nav_rail.py, sidebar.py, keymap.py
-├── resources/fonts/               # Stack Sans and IBM Plex fonts; optional CJK
+├── resources/fonts/               # Stack Sans and IBM Plex fonts; CJK uses system fonts
 ├── scripts/                       # Standalone packaging and portable bundle
 │   ├── build_linux.py             # AppImage + tar.gz (SHA-256 digest via GitHub)
 │   ├── build_packages.py          # .deb, .rpm, pacman (nfpm)

@@ -46,9 +46,10 @@ DEPENDS = {
         "libgstreamer-plugins-base1.0-0",
         "libsecret-1-0",
         "ca-certificates",
+        "fonts-noto-cjk",
     ],
-    "rpm": ["gtk3", "mesa-libEGL", "mesa-libGL", "alsa-lib", "libX11", "libxkbcommon", "ffmpeg-free", "zstd", "mpv-libs", "gstreamer1-plugins-base", "libsecret", "ca-certificates"],
-    "archlinux": ["gtk3", "mesa", "alsa-lib", "libx11", "libxkbcommon", "ffmpeg", "zstd", "mpv", "gst-plugins-base-libs", "libsecret", "ca-certificates"],
+    "rpm": ["gtk3", "mesa-libEGL", "mesa-libGL", "alsa-lib", "libX11", "libxkbcommon", "ffmpeg-free", "zstd", "mpv-libs", "gstreamer1-plugins-base", "libsecret", "ca-certificates", "google-noto-sans-cjk-vf-fonts"],
+    "archlinux": ["gtk3", "mesa", "alsa-lib", "libx11", "libxkbcommon", "ffmpeg", "zstd", "mpv", "gst-plugins-base-libs", "libsecret", "ca-certificates", "noto-fonts-cjk"],
 }
 
 # «aur» es el identificador interno del canal pacman; el paquete se distribuye en GitHub.

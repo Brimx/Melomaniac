@@ -1727,6 +1727,7 @@ def build_acerca_section(view: Any, *, wide: bool = False) -> list[ft.Control]:
                                     ("Phosphor", "MIT"),
                                     ("Stack Sans", "OFL-1.1"),
                                     ("IBM Plex", "OFL-1.1"),
+                                    ("Noto Sans CJK", "OFL-1.1"),
                                 ]
                             ],
                             spacing=SPACE_1,

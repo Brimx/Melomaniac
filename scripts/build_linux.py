@@ -31,6 +31,9 @@ from stage_layout import stage  # noqa: E402
 from build_native import build as build_native  # noqa: E402
 from bundle_appimage_runtime import bundle_desktop_runtime  # noqa: E402
 
+# Rutas del paquete fonts-noto-cjk en Debian/Ubuntu (el host de la release).
+CJK_FONT = Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc")
+CJK_LICENSE = Path("/usr/share/doc/fonts-noto-cjk/copyright")
 APPIMAGETOOL_URL = "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
 
 
@@ -275,6 +278,17 @@ def main() -> None:
     if bundled_readline.is_file():
         bundled_readline.unlink()
 
+    # AppImage y tar.gz no declaran dependencias: llevan su propia fuente CJK.
+    # Se retira al final para que .deb, .rpm y pacman no la incluyan.
+    cjk_dir = bundled_app / "_internal" / "resources" / "fonts-linux"
+    if CJK_FONT.is_file():
+        cjk_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(CJK_FONT, cjk_dir / CJK_FONT.name)
+        if CJK_LICENSE.is_file():
+            shutil.copy2(CJK_LICENSE, cjk_dir / "NotoSansCJK.LICENSE")
+    elif args.bundle_desktop_runtime:
+        sys.exit(f"[ERROR] falta {CJK_FONT}: instala fonts-noto-cjk")
+
     # 1. Layout versionado (launcher + versions/<v> + current.json) y tar.gz
     layout = stage(
         bundled_app,
@@ -293,6 +307,7 @@ def main() -> None:
     appimage_name = f"Melomaniac-v{version}-x86_64.AppImage"
     appimage_path = out_dir / appimage_name
     build_appimage(dist_dir, appimage_path, with_desktop_runtime=args.bundle_desktop_runtime)
+    shutil.rmtree(cjk_dir, ignore_errors=True)
 
     # 3. Resumen por consola. GitHub muestra el SHA-256 de cada asset del
     #    release, así que no se publican archivos .txt de hashes.

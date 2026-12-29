@@ -99,7 +99,7 @@ Product decisions should keep long lists and compact windows legible. Cover art 
 - **Stack Sans Text:** general Latin-script text.
 - **IBM Plex Sans:** Cyrillic text.
 - **IBM Plex Mono:** logs and technical data.
-- **CJK:** uses a compatible font when available; otherwise the system fallback remains in place.
+- **CJK:** uses the system fonts. Only the AppImage and `tar.gz` carry Noto Sans CJK, for systems that have none.
 
 The standard type scale (`FS_*` in `tokens.py`) is: meta 11 px, small 12 px, body 14 px, row 16 px, section 20 px, page 28 px, and display 40 px. Components can define a specific size when their function calls for it; shared sizes come from this scale.
 
