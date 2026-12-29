@@ -20,6 +20,7 @@ from ui.components.widgets import (
     safe_update,
     spawn_task,
     title_line_with_explicit,
+    confirm_delete_downloads,
 )
 from ui.theme.fonts import FONT_HEADLINE, FONT_TEXT, mono_family
 from ui.theme.icons import PIcons, app_icon, app_icon_button
@@ -160,10 +161,13 @@ def _delete_downloaded_result_track(view, track: Track) -> None:
         track.source_path = ""
         notify(view._page_ref, t("downloads.delete.deleted_one"))
 
-    try:
-        view._page_ref.run_task(_run)
-    except Exception:
-        spawn_task(_run())
+    def _start() -> None:
+        try:
+            view._page_ref.run_task(_run)
+        except Exception:
+            spawn_task(_run())
+
+    confirm_delete_downloads(view._page_ref, 1, _start)
 
 
 def _build_album_card(

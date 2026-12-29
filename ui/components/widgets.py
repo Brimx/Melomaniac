@@ -59,6 +59,7 @@ from ui.components.dialogs import (  # noqa: F401
     app_dialog,
     show_dialog,
     close_dialog,
+    confirm_delete_downloads,
     notify,
     status_banner,
     make_scroll_collapse_handler,

@@ -46,6 +46,7 @@ from ui.components.widgets import (
     spawn_task,
     tab_underline,
     title_line_with_explicit,
+    confirm_delete_downloads,
 )
 from ui.player.lyrics_pane import (
     _is_reduce_motion,
@@ -331,7 +332,7 @@ def build_queue_row(
                     if page_ref is not None:
                         notify(page_ref, t("downloads.delete.deleted_one"))
 
-                _run_bg(_run)
+                confirm_delete_downloads(page_ref, 1, lambda: _run_bg(_run))
 
             actions.append(
                 ContextMenuAction(

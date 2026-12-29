@@ -45,19 +45,16 @@ from ui.theme.tokens import (
 from ui.components.widgets import (
     _ghost_btn,
     _primary_btn,
-    app_dialog,
     app_text,
     app_text_field,
     apply_paper_relief,
-    close_dialog,
-    dialog_action,
+    confirm_delete_downloads,
     empty_state,
     kicker,
     notify,
     open_external,
     safe_update,
     set_button_text,
-    show_dialog,
     spawn_task,
 )
 from ui.components.context_menu import (
@@ -1508,22 +1505,14 @@ class PlaylistDetailView(ft.Container):
                 self.library_state.notify()
             notify(self._page_ref, t("downloads.delete.deleted_one"))
 
-        self._page_ref.run_task(_run)
+        confirm_delete_downloads(self._page_ref, 1, lambda: self._page_ref.run_task(_run))
 
     def _confirm_delete_downloaded_collection(self, paths: list[str]) -> None:
         from services.library_state import delete_downloaded_tracks
 
         if not paths:
             return
-        dlg_ref: list[ft.AlertDialog] = []
-
-        def _close(_e=None) -> None:
-            if dlg_ref:
-                close_dialog(self._page_ref, dlg_ref[0])
-
-        def _confirm(_e=None) -> None:
-            _close()
-
+        def _delete() -> None:
             async def _run() -> None:
                 if self._release_player_if_active(paths):
                     await asyncio.sleep(0.05)
@@ -1560,18 +1549,7 @@ class PlaylistDetailView(ft.Container):
 
             self._page_ref.run_task(_run)
 
-        body = tn("downloads.delete.confirm_body_one", "downloads.delete.confirm_body_other", len(paths))
-        dlg = app_dialog(
-            title=t("downloads.delete.confirm_title"),
-            content=app_text(body, size=12, color=TEXT_MUTED),
-            actions=[
-                dialog_action(t("config.connections.sign_out.cancel"), _close, kind="muted"),
-                dialog_action(t("downloads.delete.confirm_btn"), _confirm, kind="danger"),
-            ],
-            page=self._page_ref,
-        )
-        dlg_ref.append(dlg)
-        show_dialog(self._page_ref, dlg)
+        confirm_delete_downloads(self._page_ref, len(paths), _delete)
 
     def _remove_track_from_manifest(self, track: Track, display_index: int) -> None:
         from engine.local_manifests import remove_track_from_manifest

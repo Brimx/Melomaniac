@@ -18,14 +18,10 @@ from services.playlist_profile import (
 from ui.components.context_menu import ContextMenuAction
 from ui.components.playlist_card import PlaylistCard
 from ui.components.widgets import (
-    app_dialog,
-    app_text,
-    close_dialog,
-    dialog_action,
+    confirm_delete_downloads,
     notify,
     safe_update,
     section_label,
-    show_dialog,
     spawn_task,
 )
 from ui.theme.fonts import FONT_HEADLINE_BOLD
@@ -150,15 +146,7 @@ def _confirm_delete_card_downloads(view, paths: list[str]) -> None:
 
     if not paths:
         return
-    dlg_ref: list[ft.AlertDialog] = []
-
-    def _close(_e=None) -> None:
-        if dlg_ref:
-            close_dialog(view._page_ref, dlg_ref[0])
-
-    def _confirm(_e=None) -> None:
-        _close()
-
+    def _delete() -> None:
         async def _run() -> None:
             pb = getattr(view, "player_bar", None)
             cur = getattr(getattr(pb, "queue", None), "current", None) if pb is not None else None
@@ -193,18 +181,7 @@ def _confirm_delete_card_downloads(view, paths: list[str]) -> None:
         except Exception:
             spawn_task(_run())
 
-    body = tn("downloads.delete.confirm_body_one", "downloads.delete.confirm_body_other", len(paths))
-    dlg = app_dialog(
-        title=t("downloads.delete.confirm_title"),
-        content=app_text(body, size=12, color=TEXT_MUTED),
-        actions=[
-            dialog_action(t("config.connections.sign_out.cancel"), _close, kind="muted"),
-            dialog_action(t("downloads.delete.confirm_btn"), _confirm, kind="danger"),
-        ],
-        page=view._page_ref,
-    )
-    dlg_ref.append(dlg)
-    show_dialog(view._page_ref, dlg)
+    confirm_delete_downloads(view._page_ref, len(paths), _delete)
 
 
 def _card_width(view) -> int:

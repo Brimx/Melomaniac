@@ -425,5 +425,22 @@ class TrackMenusCoverageTests(unittest.TestCase):
         self.assertIn(t("flow.menu.exclude_album"), labels)
 
 
+class SingleDeleteConfirmationTest(unittest.TestCase):
+    def test_single_delete_waits_for_confirmation(self) -> None:
+        from ui.components import dialogs
+        from ui.views.playlist_detail_view import PlaylistDetailView
+
+        view = SimpleNamespace(_page_ref=MagicMock())
+        track = SimpleNamespace(source_path="C:/descargas/cancion.flac")
+        with patch.object(dialogs, "show_dialog") as show, patch.object(dialogs, "close_dialog"):
+            PlaylistDetailView._delete_downloaded_track(view, track)
+            view._page_ref.run_task.assert_not_called()
+            cancel, confirm = dialogs.dialog_actions(show.call_args.args[1])
+            cancel.on_click(None)
+            view._page_ref.run_task.assert_not_called()
+            confirm.on_click(None)
+            view._page_ref.run_task.assert_called_once()
+
+
 if __name__ == "__main__":
     unittest.main()

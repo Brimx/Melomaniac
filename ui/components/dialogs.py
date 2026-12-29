@@ -7,8 +7,9 @@ from typing import Any
 
 import flet as ft
 
-from core.i18n import t
+from core.i18n import t, tn
 from ui.components.base import control_page, safe_update
+from ui.components.scaling import app_text
 from ui.theme.fonts import FONT_HEADLINE, FONT_HEADLINE_BOLD, FONT_TEXT, mono_family
 from ui.theme.icons import PIcons, app_icon
 from ui.theme.tokens import (
@@ -366,6 +367,29 @@ def close_dialog(page: ft.Page, dlg: ft.AlertDialog | None) -> None:
             page.update()
         except Exception:
             pass
+
+
+def confirm_delete_downloads(page: ft.Page, count: int, on_confirm) -> None:
+    """Pide confirmación antes de borrar ``count`` descargas: el borrado no se deshace."""
+
+    def _close(_e=None) -> None:
+        close_dialog(page, dlg)
+
+    def _confirm(_e=None) -> None:
+        close_dialog(page, dlg)
+        on_confirm()
+
+    body = tn("downloads.delete.confirm_body_one", "downloads.delete.confirm_body_other", count)
+    dlg = app_dialog(
+        title=t("downloads.delete.confirm_title"),
+        content=app_text(body, size=12, color=TEXT_MUTED),
+        actions=[
+            dialog_action(t("config.connections.sign_out.cancel"), _close, kind="muted"),
+            dialog_action(t("downloads.delete.confirm_btn"), _confirm, kind="danger"),
+        ],
+        page=page,
+    )
+    show_dialog(page, dlg)
 
 
 def notify(
