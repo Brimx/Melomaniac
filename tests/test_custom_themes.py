@@ -116,7 +116,7 @@ class EditorTests(unittest.TestCase):
         # Texto casi igual al fondo: ``derive_palette`` lo corrige; el acento ya se lee.
         dim = {"id": "custom:dim", "name": "Dim", "bg": "#101010", "surface": "#202020",
                "accent": "#30A0F0", "text": "#222222"}
-        page = SimpleNamespace(show_dialog=lambda _d: None, width=390.0, platform=None)
+        page = SimpleNamespace(show_dialog=lambda _d: None, width=1200.0, platform=None)
         view = SimpleNamespace(_page_ref=page, _on_apply_theme=lambda: None, _selected_theme_id=dim["id"])
         with patch.object(settings_store, "get_custom_themes", return_value=[dim]):
             dlg = theme_editor.open_theme_editor(view, dim["id"])
@@ -127,12 +127,73 @@ class EditorTests(unittest.TestCase):
 
         roles = scroll.content.controls[0].content.controls[1].controls[0].controls
         rows = {}
-        for key, row in zip(custom.CORE_KEYS, [r for r in roles]):
+        for key, row in zip(custom.CORE_KEYS, roles):
             head, desc, notice = row.content.controls[1].controls
             rows[key] = (head.controls[1], desc, notice)
         self.assertEqual([k for k, v in rows.items() if v[2].visible], ["text"])
         self.assertEqual(rows["accent"][1].color, tk.TEXT_PRIMARY)  # fila seleccionada
         self.assertEqual(rows["bg"][1].color, tk.TEXT_MUTED)
+
+    def test_compact_uses_2x2_grid_and_full_width_picker_panel(self):
+        import flet as ft
+        from ui.views import theme_editor
+
+        dim = {"id": "custom:dim", "name": "Dim", "bg": "#101010", "surface": "#202020",
+               "accent": "#30A0F0", "text": "#222222"}
+        page = SimpleNamespace(show_dialog=lambda _d: None, width=390.0, platform=None)
+        view = SimpleNamespace(_page_ref=page, _on_apply_theme=lambda: None, _selected_theme_id=dim["id"])
+        with patch.object(settings_store, "get_custom_themes", return_value=[dim]):
+            dlg = theme_editor.open_theme_editor(view, dim["id"])
+        preview, scroll = dlg.content.content.controls
+        self.assertIsNotNone(preview.content)
+        self.assertTrue(scroll.expand and scroll.expand_loose)
+        self.assertFalse(dlg.scrollable)
+
+        editor = scroll.content.controls[0].content.controls[1]
+        self.assertIsInstance(editor, ft.Column)
+        roles_grid, picker_panel = editor.controls
+        # Rejilla 2x2: 2 filas de 2 celdas con expand=True y muestra 24x24.
+        self.assertEqual(len(roles_grid.controls), 2)
+        cells = []
+        for grid_row in roles_grid.controls:
+            self.assertIsInstance(grid_row, ft.Row)
+            self.assertEqual(len(grid_row.controls), 2)
+            for cell in grid_row.controls:
+                self.assertTrue(cell.expand)
+                swatch, body = cell.content.controls
+                self.assertEqual((swatch.width, swatch.height), (24, 24))
+                self.assertEqual(len(body.controls), 2)  # nombre + hex, sin descripción repetida
+                cells.append(cell)
+        # picker_panel sin ancho fijo estrecho en compacto.
+        self.assertIsNone(picker_panel.width)
+        # Descripción contextual y aviso único en cabecera de picker_panel.
+        _head, meta, picker = picker_panel.content.controls
+        active_desc, active_note = meta.controls
+        self.assertTrue(bool(active_desc.value))
+        self.assertFalse(active_note.visible)  # acento no ajustado
+        # El ColorField encaja en el ancho útil del panel móvil (390 - 32 - 32 - 26 = 300).
+        self.assertEqual(picker.width, 300)
+        # Al seleccionar "text" (última celda), el aviso de ajuste se muestra en cabecera.
+        cells[3].on_click(None)
+        self.assertTrue(active_note.visible)
+        self.assertNotEqual(active_desc.value, "")
+
+    def test_desktop_keeps_4_row_column_layout(self):
+        import flet as ft
+        from ui.theme import tokens as tk
+        from ui.views import theme_editor
+
+        page = SimpleNamespace(show_dialog=lambda _d: None, width=1200.0, platform=None)
+        view = SimpleNamespace(_page_ref=page, _on_apply_theme=lambda: None, _selected_theme_id="sala")
+        with patch.object(settings_store, "get_custom_themes", return_value=[]):
+            dlg = theme_editor.open_theme_editor(view, "sala")
+        scroll = dlg.content.content.controls[1]
+        editor = scroll.content.controls[0].content.controls[1]
+        self.assertIsInstance(editor, ft.Row)
+        roles_col, picker_panel = editor.controls
+        self.assertIsInstance(roles_col, ft.Column)
+        self.assertEqual(len(roles_col.controls), 4)
+        self.assertEqual(picker_panel.width, theme_editor._PICKER_W + 2 * tk.SPACE_3 + 2)
 
     def test_creating_a_theme_never_overwrites_the_selected_one(self):
         from ui.views import theme_editor

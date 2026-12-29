@@ -121,6 +121,22 @@ def open_theme_editor(view, theme_id: str | None = None, *, create: bool = False
         value=existing["name"] if existing else t("config.theme.custom.default_name"),
     )
     compact = is_compact(page)
+    if compact:
+        raw_w = 0.0
+        if page is not None:
+            try:
+                raw_w = float(
+                    getattr(page, "width", 0)
+                    or getattr(getattr(page, "window", None), "width", 0)
+                    or 0
+                )
+            except (TypeError, ValueError):
+                raw_w = 0.0
+        eff_screen = raw_w if raw_w > 0 else 390.0
+        dialog_w = max(240.0, eff_screen - max(float(tk.MOBILE_DIALOG_MARGIN), 28.0) - 32.0)
+        picker_w = int(max(200.0, dialog_w - 2 * tk.SPACE_3 - 2))
+    else:
+        picker_w = _PICKER_W
     preview_host = ft.Container()
     active = {"key": "accent"}
     rows: dict[str, ft.Container] = {}
@@ -131,20 +147,35 @@ def open_theme_editor(view, theme_id: str | None = None, *, create: bool = False
 
     def refresh(*, update: bool = True) -> None:
         palette = custom.derive_palette(*(colors[k] for k in custom.CORE_KEYS))
+        adjusted = {
+            key: palette[token][-6:] != colors[key][-6:]
+            for key, token in (("accent", "ACCENT"), ("text", "TEXT_PRIMARY"))
+        }
         for key, row in rows.items():
             selected = key == active["key"]
             swatches[key].bgcolor = codes[key].value = colors[key]
             row.bgcolor = tk.ACCENT_HALO if selected else None
             row.border = ft.Border.all(1, tk.ACCENT if selected else tk.BORDER_MUTED)
             # Sobre el halo de selección el gris no llega a 4,5:1.
-            codes[key].color = descs[key].color = tk.TEXT_PRIMARY if selected else tk.TEXT_MUTED
-            notes[key].color = tk.TEXT_PRIMARY if selected else tk.WARNING
-        for key, token in (("accent", "ACCENT"), ("text", "TEXT_PRIMARY")):
-            notes[key].visible = palette[token][-6:] != colors[key][-6:]
-        role.value = t(f"config.theme.custom.{active['key']}")
+            codes[key].color = tk.TEXT_PRIMARY if selected else tk.TEXT_MUTED
+            if key in descs:
+                descs[key].color = tk.TEXT_PRIMARY if selected else tk.TEXT_MUTED
+            if key in notes:
+                notes[key].color = tk.TEXT_PRIMARY if selected else tk.WARNING
+                notes[key].visible = adjusted.get(key, False)
+        cur_key = active["key"]
+        role.value = t(f"config.theme.custom.{cur_key}")
+        if compact:
+            active_desc.value = t(f"config.theme.custom.{cur_key}_desc")
+            active_note.visible = adjusted.get(cur_key, False)
         preview_host.content = _preview(palette, compact=compact)
         if update:
-            for control in (*rows.values(), role, preview_host):
+            targets = (
+                (*rows.values(), role, active_desc, active_note, preview_host)
+                if compact
+                else (*rows.values(), role, preview_host)
+            )
+            for control in targets:
                 safe_update(control)
 
     def set_color(value: object, *, from_field: bool = False) -> None:
@@ -167,57 +198,86 @@ def open_theme_editor(view, theme_id: str | None = None, *, create: bool = False
         safe_update(code_field)
         refresh()
 
-    picker = ColorField(colors["accent"], set_color, width=_PICKER_W)
+    picker = ColorField(colors["accent"], set_color, width=picker_w)
     picker.set_samples(_samples("accent"))
     role = app_text("", size=tk.FS_BODY, color=tk.TEXT_PRIMARY, font_family=FONT_HEADLINE)
+    active_desc = app_text("", size=tk.FS_META, color=tk.TEXT_MUTED, font_family=FONT_TEXT)
+    active_note = app_text(
+        t("config.theme.custom.adjusted"), size=tk.FS_META, color=tk.WARNING,
+        font_family=FONT_TEXT, visible=False,
+    )
     code_field = app_text_field(
         value=colors["accent"], width=112,
         on_change=lambda e: set_color(e.control.value, from_field=True),
     )
+    swatch_size = 24 if compact else 32
     for key in custom.CORE_KEYS:
         swatches[key] = ft.Container(
-            width=32, height=32, border_radius=tk.RADIUS_SHARP, border=ft.Border.all(1, tk.BORDER_CONTROL),
+            width=swatch_size, height=swatch_size, border_radius=tk.RADIUS_SHARP,
+            border=ft.Border.all(1, tk.BORDER_CONTROL),
         )
         codes[key] = app_text("", size=tk.FS_META, color=tk.TEXT_MUTED, font_family=mono_family("regular"))
-        descs[key] = app_text(
-            t(f"config.theme.custom.{key}_desc"), size=tk.FS_META, color=tk.TEXT_MUTED, font_family=FONT_TEXT,
-            max_lines=1 if compact else None, overflow=ft.TextOverflow.ELLIPSIS if compact else None,
-        )
-        notes[key] = app_text(
-            t("config.theme.custom.adjusted"), size=tk.FS_META, color=tk.WARNING,
-            font_family=FONT_TEXT, visible=False,
-        )
+        if compact:
+            cell_body: ft.Control = ft.Column([
+                app_text(
+                    t(f"config.theme.custom.{key}"), size=tk.FS_SM, color=tk.TEXT_PRIMARY,
+                    font_family=FONT_HEADLINE, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS,
+                ),
+                codes[key],
+            ], spacing=0, tight=True, expand=True)
+        else:
+            descs[key] = app_text(
+                t(f"config.theme.custom.{key}_desc"), size=tk.FS_META, color=tk.TEXT_MUTED, font_family=FONT_TEXT,
+            )
+            notes[key] = app_text(
+                t("config.theme.custom.adjusted"), size=tk.FS_META, color=tk.WARNING,
+                font_family=FONT_TEXT, visible=False,
+            )
+            cell_body = ft.Column([
+                ft.Row([
+                    app_text(t(f"config.theme.custom.{key}"), size=tk.FS_SM, color=tk.TEXT_PRIMARY,
+                             font_family=FONT_HEADLINE, expand=True),
+                    codes[key],
+                ]),
+                descs[key],
+                notes[key],
+            ], spacing=0, tight=True, expand=True)
         rows[key] = ft.Container(
             ink=True,
+            expand=True if compact else None,
             tooltip=t("config.theme.custom.pick"),
             border_radius=tk.RADIUS_SHARP,
             padding=tk.SPACE_2,
             on_click=lambda _e, k=key: select(k),
             content=ft.Row([
                 swatches[key],
-                ft.Column([
-                    ft.Row([
-                        app_text(t(f"config.theme.custom.{key}"), size=tk.FS_SM, color=tk.TEXT_PRIMARY,
-                                 font_family=FONT_HEADLINE, expand=True),
-                        codes[key],
-                    ]),
-                    descs[key],
-                    notes[key],
-                ], spacing=0, tight=True, expand=True),
+                cell_body,
             ], spacing=tk.SPACE_2, vertical_alignment=ft.CrossAxisAlignment.CENTER),
         )
-    roles_col = ft.Column(list(rows.values()), spacing=tk.SPACE_2, tight=True)
+    if compact:
+        keys = custom.CORE_KEYS
+        roles_col = ft.Column([
+            ft.Row([rows[keys[0]], rows[keys[1]]], spacing=tk.SPACE_2),
+            ft.Row([rows[keys[2]], rows[keys[3]]], spacing=tk.SPACE_2),
+        ], spacing=tk.SPACE_2, tight=True)
+    else:
+        roles_col = ft.Column(list(rows.values()), spacing=tk.SPACE_2, tight=True)
+    picker_header: list[ft.Control] = [
+        ft.Row([role, code_field], alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+               vertical_alignment=ft.CrossAxisAlignment.CENTER),
+    ]
+    if compact:
+        picker_header.append(ft.Column([active_desc, active_note], spacing=tk.SPACE_1, tight=True))
     picker_panel = ft.Container(
         bgcolor=tk.BG_INSET,
         border=ft.Border.all(1, tk.BORDER_MUTED),
         border_radius=tk.RADIUS_SM,
         padding=tk.SPACE_3,
-        width=_PICKER_W + 2 * tk.SPACE_3 + 2,
+        width=None if compact else _PICKER_W + 2 * tk.SPACE_3 + 2,
         content=ft.Column([
-            ft.Row([role, code_field], alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                   vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            *picker_header,
             picker,
-        ], spacing=tk.SPACE_3, tight=True),
+        ], spacing=tk.SPACE_2 if compact else tk.SPACE_3, tight=True),
     )
     editor: ft.Control
     if compact:
