@@ -375,7 +375,7 @@ class TestRc4SignOutClearsLibrarySection(unittest.TestCase):
                     patch("ui.views.config_connections.notify"),
                     patch("ui.views.config_connections.safe_update"),
                 ):
-                    asyncio.run(config_connections._sign_out_platform_async(view, "Spotify"))
+                    asyncio.run(config_connections._sign_out_platform_async(view, "Spotify", clear_cache=True))
 
                 # Snapshot remoto de Spotify limpio en memoria y en disco; YouTube intacto; Local visible.
                 self.assertEqual(lib_state.get_playlists("Spotify"), [])
@@ -448,9 +448,12 @@ class TestRc4SignOutClearsLibrarySection(unittest.TestCase):
                 playlist_cache.save("Apple Music", "p.priv1", meta, [tr], account_ref="acc_am")
                 playlist_cache.save("Spotify", "sp1", meta, _make_tracks(1, platform="Spotify"))
 
-                # Al marcar Apple Music como cerrada y arrancar LibraryState, se purga todo lo de Apple
+                # Arrancar con la sesión cerrada conserva la caché («Solo cerrar sesión»);
+                # «Cerrar y borrar caché» es lo que purga todo lo de Apple.
                 settings_store.set_platform_signed_out("Apple Music", True)
                 lib_state = LibraryState(service=None)
+                self.assertIsNotNone(playlist_cache.load("Apple Music", "p.priv1"))
+                lib_state.clear_platform_snapshot("Apple Music")
                 self.assertEqual(lib_state.get_playlists("Apple Music"), [])
                 self.assertIsNone(playlist_cache.load("Apple Music", "p.priv1"))
                 self.assertIsNone(playlist_cache.load("Apple Music", "p.priv1", account_ref="acc_am"))
@@ -472,7 +475,10 @@ class TestRc4SignOutClearsLibrarySection(unittest.TestCase):
                     auth_session_hint={"Apple Music": ""},
                     notify=MagicMock(),
                 )
-                self.assertEqual(visible_library_sources(app_state, lib_state), [LOCAL_LIBRARY_LABEL])
+                # Con caché la pestaña sigue visible; «Verificar» sin credenciales la limpia.
+                self.assertEqual(
+                    visible_library_sources(app_state, lib_state), ["Apple Music", LOCAL_LIBRARY_LABEL]
+                )
 
                 auth_mgr = SimpleNamespace(
                     state=app_state,
