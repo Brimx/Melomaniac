@@ -99,6 +99,7 @@ class FlowFeedback:
     rejected: frozenset[str] = frozenset()
     artist_seeds: frozenset[str] = frozenset()
     excluded_artists: frozenset[str] = frozenset()
+    excluded_albums: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -223,12 +224,55 @@ def _excluded_artist_keys(feedback: FlowFeedback) -> frozenset[str]:
     return frozenset(key for name in feedback.excluded_artists if (key := artist_key(name)))
 
 
+def _excluded_album_matchers(feedback: FlowFeedback) -> tuple[frozenset[str], frozenset[tuple[str, str]]]:
+    album_only: set[str] = set()
+    artist_albums: set[tuple[str, str]] = set()
+    for raw in feedback.excluded_albums:
+        text = str(raw or "").strip()
+        if not text:
+            continue
+        if "::" in text:
+            art_part, alb_part = text.split("::", 1)
+            art_k = artist_key(art_part)
+            alb_k = artist_key(alb_part)
+            if art_k and alb_k:
+                artist_albums.add((art_k, alb_k))
+            elif alb_k:
+                album_only.add(alb_k)
+        else:
+            alb_k = artist_key(text)
+            if alb_k:
+                album_only.add(alb_k)
+    return frozenset(album_only), frozenset(artist_albums)
+
+
+def _is_album_excluded(
+    track: Track,
+    album_only: frozenset[str],
+    artist_albums: frozenset[tuple[str, str]],
+) -> bool:
+    if not album_only and not artist_albums:
+        return False
+    alb_k = artist_key(track.album)
+    if not alb_k:
+        return False
+    if alb_k in album_only:
+        return True
+    if artist_albums:
+        if (artist_key(track.artist), alb_k) in artist_albums:
+            return True
+        if track.album_artist and (artist_key(track.album_artist), alb_k) in artist_albums:
+            return True
+    return False
+
+
 def _build_profile(
     catalog: dict[str, Track], favorites: dict[str, Track], seeds: dict[str, Track],
     records: list[_Listen], feedback: FlowFeedback, now: datetime,
     playlist_weights: Mapping[str, float],
 ) -> FlowProfile:
     excluded_artists = _excluded_artist_keys(feedback)
+    excluded_alb_only, excluded_art_albs = _excluded_album_matchers(feedback)
     contribution: dict[tuple[str, str, object], Counter[str]] = defaultdict(Counter)
     skip_days: dict[tuple[str, object], float] = defaultdict(float)
     skips: Counter[str] = Counter()
@@ -237,6 +281,8 @@ def _build_profile(
     counts = Counter()
     for item in records:
         if excluded_artists and artist_key(item.track.artist) in excluded_artists:
+            continue
+        if _is_album_excluded(item.track, excluded_alb_only, excluded_art_albs):
             continue
         if item.counted:
             counts[item.source] += 1
@@ -277,7 +323,7 @@ def _build_profile(
         for ref, entry_track in entries.items():
             if ref not in feedback.rejected and (
                 not excluded_artists or artist_key(entry_track.artist) not in excluded_artists
-            ):
+            ) and not _is_album_excluded(entry_track, excluded_alb_only, excluded_art_albs):
                 weights[ref] += weight
                 provenance[ref].add(source)
     favorite_keys = {key for track in favorites.values() for key in _library_recording_keys(track)}
@@ -285,6 +331,7 @@ def _build_profile(
         track = catalog.get(ref)
         if (track and ref not in favorites and ref not in feedback.rejected and weight > 0
                 and (not excluded_artists or artist_key(track.artist) not in excluded_artists)
+                and not _is_album_excluded(track, excluded_alb_only, excluded_art_albs)
                 and favorite_keys.isdisjoint(_library_recording_keys(track))):
             weights[ref] += weight
             provenance[ref].add("playlist")
@@ -296,6 +343,7 @@ def _build_profile(
         for ref, value in sorted(weights.items(), key=lambda item: (-item[1], item[0]))
         if value > 0 and ref in details and details[ref].artist
         and (not excluded_artists or artist_key(details[ref].artist) not in excluded_artists)
+        and not _is_album_excluded(details[ref], excluded_alb_only, excluded_art_albs)
     )
     return FlowProfile(
         affinities, frozenset(item.ref for item in records) | frozenset(favorites),
@@ -437,11 +485,14 @@ def _rank(
             missing.remove(artist)
     references = [(entry, describe(entry.recording_ref, entry.track)) for entry in anchors]
     excluded_artists = _excluded_artist_keys(feedback)
+    excluded_alb_only, excluded_art_albs = _excluded_album_matchers(feedback)
     ranked = []
     for ref, track in candidates.items():
         if ref in feedback.hidden or ref in feedback.rejected:
             continue
         if excluded_artists and artist_key(track.artist) in excluded_artists:
+            continue
+        if _is_album_excluded(track, excluded_alb_only, excluded_art_albs):
             continue
         candidate = describe(ref, track)
         related_artist = related.get(candidate.artist_ref or candidate.artist)
@@ -525,10 +576,12 @@ def _rotation(
             counts[event.ref] += 1
     result = []
     excluded_artists = _excluded_artist_keys(feedback)
+    excluded_alb_only, excluded_art_albs = _excluded_album_matchers(feedback)
     for ref, count in counts.items():
         track = candidates.get(ref)
         if (track and len(dates[ref]) >= 2 and ref not in feedback.hidden and ref not in feedback.rejected
-                and (not excluded_artists or artist_key(track.artist) not in excluded_artists)):
+                and (not excluded_artists or artist_key(track.artist) not in excluded_artists)
+                and not _is_album_excluded(track, excluded_alb_only, excluded_art_albs)):
             reason = FlowReason("rotation", str(len(dates[ref])), track, tuple(sorted(sources[ref])))
             result.append(FlowRecommendation(track, float(count), reason))
     return sorted(result, key=lambda item: (-item.score, recording_ref(item.track)))
@@ -708,10 +761,12 @@ class FlowCatalog:
         if not artist_ref and len(verified) > 1:
             return ()
         selected = artist_ref or next(iter(verified), "")
+        excluded_alb_only, excluded_art_albs = _excluded_album_matchers(self._feedback)
         rows = (
             FlowRecommendation(track, 1.0, FlowReason("artist_station", artist, track, ("seed",)))
             for ref, track in sorted(matches.items()) if self._artist_refs.get(ref, "") == selected
             and ref in self._discoverable and ref not in self._feedback.hidden and ref not in self._feedback.rejected
+            and not _is_album_excluded(track, excluded_alb_only, excluded_art_albs)
         )
         return tuple(islice(rows, max(0, limit)))
 

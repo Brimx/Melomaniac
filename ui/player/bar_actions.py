@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 
 from core.i18n import t
 from core.models import Track
 from core.playback import PlayableTrack
 from services import settings_store
-from ui.components.widgets import notify, safe_update
+from ui.components.widgets import notify, safe_update, spawn_task
 from ui.theme.icons import PIcons, set_icon_button_state
 from ui.theme.tokens import ACCENT, TEXT_MUTED
 
@@ -108,6 +109,8 @@ def download_active_track(bar) -> bool:
 
 def build_active_track_actions(bar) -> list:
     """Acciones unificadas de la pista activa para barra PC (E5) y Reproduciendo (E2)."""
+    from services import favorites_store
+    from services.flow import FlowService
     from ui.components.context_menu import ContextMenuAction
     from ui.components.widgets import open_external
 
@@ -118,11 +121,26 @@ def build_active_track_actions(bar) -> list:
     src_path = getattr(cur, "path", "") or getattr(tr, "source_path", "") or ""
     is_local = bool(src_path and not getattr(cur, "is_stream", False) and os.path.isfile(src_path))
     plat = str(getattr(tr, "platform", "") or "")
+    is_fav = False
+    try:
+        is_fav = bool(
+            favorites_store.is_favorite_track(
+                cur,
+                source_path="" if getattr(cur, "is_stream", False) else (cur.path or ""),
+            )
+        )
+    except Exception:
+        is_fav = False
     actions: list[ContextMenuAction] = [
         ContextMenuAction(
             t("player.radio.start"),
             icon=PIcons.BROADCAST,
             on_click=lambda track=tr: bar.start_radio(track),
+        ),
+        ContextMenuAction(
+            t("player.bar.favorite_remove") if is_fav else t("player.bar.favorite_add"),
+            icon=PIcons.HEART,
+            on_click=lambda: _on_favorite_click(bar),
         ),
     ]
     artist_name = str(getattr(tr, "artist", "") or "").strip()
@@ -166,6 +184,69 @@ def build_active_track_actions(bar) -> list:
                 t("playlist_detail.menu.open_origin"),
                 icon=PIcons.ARROW_SQUARE_OUT,
                 on_click=lambda url=tr.source_url: open_external(bar._page_ref, url),
+            )
+        )
+
+    def _run_bg(coro_fn) -> None:
+        page_ref = getattr(bar, "_page_ref", None)
+        if page_ref is not None and callable(getattr(page_ref, "run_task", None)):
+            try:
+                page_ref.run_task(coro_fn)
+                return
+            except Exception:
+                pass
+        spawn_task(coro_fn())
+
+    def _flow_svc():
+        st = getattr(bar, "_app_state", None)
+        return getattr(getattr(st, "insights", None), "flow", None) or FlowService()
+
+    def _hide_in_flow(track=tr) -> None:
+        async def _run() -> None:
+            changed = await asyncio.to_thread(_flow_svc().set_feedback, "hidden", track, active=True)
+            if changed:
+                notify(bar._page_ref, t("flow.feedback.hidden", song=track.name))
+
+        _run_bg(_run)
+
+    def _exclude_artist(art=artist_name) -> None:
+        async def _run() -> None:
+            changed = await asyncio.to_thread(_flow_svc().set_artist_excluded, art, active=True)
+            if changed:
+                notify(bar._page_ref, t("flow.profile.artist_excluded_notice", artist=art))
+
+        _run_bg(_run)
+
+    def _exclude_album(alb=album_name, art=artist_name) -> None:
+        async def _run() -> None:
+            changed = await asyncio.to_thread(_flow_svc().set_album_excluded, alb, art, active=True)
+            if changed:
+                notify(bar._page_ref, t("flow.profile.album_excluded_notice", album=alb))
+
+        _run_bg(_run)
+
+    actions.append(
+        ContextMenuAction(
+            t("flow.menu.hide_track"),
+            icon=PIcons.EYE_SLASH,
+            on_click=_hide_in_flow,
+            divider_before=True,
+        )
+    )
+    if artist_name:
+        actions.append(
+            ContextMenuAction(
+                t("flow.menu.exclude_artist"),
+                icon=PIcons.EYE_SLASH,
+                on_click=_exclude_artist,
+            )
+        )
+    if album_name:
+        actions.append(
+            ContextMenuAction(
+                t("flow.menu.exclude_album"),
+                icon=PIcons.EYE_SLASH,
+                on_click=_exclude_album,
             )
         )
     idx = getattr(bar.queue, "pos", -1)

@@ -17,7 +17,16 @@ from services.authentication import (
     read_env_values,
     read_spotify_cookies,
 )
-from ui.components.widgets import notify, safe_update
+from ui.components.widgets import (
+    app_dialog,
+    app_text,
+    close_dialog,
+    dialog_action,
+    notify,
+    safe_update,
+    show_dialog,
+)
+from ui.theme.tokens import TEXT_MUTED
 from ui.views.config_sections import cfg_badge
 
 
@@ -341,13 +350,45 @@ async def _verify_platform_async(view, platform: str) -> None:
 
 
 def _on_sign_out_platform(view, platform: str) -> None:
-    try:
-        view._page_ref.run_task(view._sign_out_platform_async, platform)
-    except Exception:
-        asyncio.create_task(view._sign_out_platform_async(platform))
+    def _launch_sign_out(*, clear_cache: bool) -> None:
+        try:
+            view._page_ref.run_task(view._sign_out_platform_async, platform, clear_cache=clear_cache)
+        except Exception:
+            asyncio.create_task(view._sign_out_platform_async(platform, clear_cache=clear_cache))
+
+    dlg_ref: list[ft.AlertDialog] = []
+
+    def _close(_e=None) -> None:
+        if dlg_ref:
+            close_dialog(view._page_ref, dlg_ref[0])
+
+    def _on_only(_e=None) -> None:
+        _close()
+        _launch_sign_out(clear_cache=False)
+
+    def _on_clear(_e=None) -> None:
+        _close()
+        _launch_sign_out(clear_cache=True)
+
+    dlg = app_dialog(
+        title=t("config.connections.sign_out.title", platform=platform),
+        content=app_text(
+            t("config.connections.sign_out.body", platform=platform),
+            size=12,
+            color=TEXT_MUTED,
+        ),
+        actions=[
+            dialog_action(t("config.connections.sign_out.cancel"), _close, kind="muted"),
+            dialog_action(t("config.connections.sign_out.clear_cache"), _on_clear, kind="danger"),
+            dialog_action(t("config.connections.sign_out.only"), _on_only, kind="primary"),
+        ],
+        page=view._page_ref,
+    )
+    dlg_ref.append(dlg)
+    show_dialog(view._page_ref, dlg)
 
 
-async def _sign_out_platform_async(view, platform: str) -> None:
+async def _sign_out_platform_async(view, platform: str, *, clear_cache: bool = False) -> None:
     from collections.abc import Mapping
     from services.authentication import clear_platform_credentials
 
@@ -365,12 +406,13 @@ async def _sign_out_platform_async(view, platform: str) -> None:
         cl = clients[platform]
         if callable(getattr(cl, "cleanup", None)):
             cl.cleanup()
-    lib_state = getattr(view, "_library_state", None)
-    if lib_state is not None and callable(getattr(lib_state, "clear_platform_snapshot", None)):
-        try:
-            lib_state.clear_platform_snapshot(platform)
-        except Exception:
-            pass
+    if clear_cache:
+        lib_state = getattr(view, "_library_state", None)
+        if lib_state is not None and callable(getattr(lib_state, "clear_platform_snapshot", None)):
+            try:
+                lib_state.clear_platform_snapshot(platform)
+            except Exception:
+                pass
     if view._auth_manager is not None:
         st = getattr(view._auth_manager, "state", None)
         if st is not None and hasattr(st, "auth_session_ok"):

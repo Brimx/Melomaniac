@@ -39,9 +39,11 @@ from ui.components.widgets import (
     app_segmented_toggle,
     app_text,
     empty_state,
+    notify,
     safe_update,
     section_label,
     selection_border,
+    spawn_task,
     tab_underline,
     title_line_with_explicit,
 )
@@ -224,6 +226,120 @@ def build_queue_row(
                     label=t("playlist_detail.menu.edit_metadata"),
                     icon=PIcons.PENCIL_SIMPLE,
                     on_click=lambda it=item: player_bar.open_metadata_editor_for_item(it),
+                )
+            )
+        page_ref = getattr(player_bar, "_page_ref", None)
+
+        def _run_bg(coro_fn) -> None:
+            if page_ref is not None and callable(getattr(page_ref, "run_task", None)):
+                try:
+                    page_ref.run_task(coro_fn)
+                    return
+                except Exception:
+                    pass
+            spawn_task(coro_fn())
+
+        def _flow_svc():
+            from services.flow import FlowService
+
+            st = getattr(player_bar, "_app_state", None)
+            return getattr(getattr(st, "insights", None), "flow", None) or FlowService()
+
+        def _hide_in_flow(track=tr) -> None:
+            async def _run() -> None:
+                changed = await asyncio.to_thread(_flow_svc().set_feedback, "hidden", track, active=True)
+                if changed and page_ref is not None:
+                    notify(page_ref, t("flow.feedback.hidden", song=track.name))
+
+            _run_bg(_run)
+
+        def _exclude_artist(art=str(getattr(tr, "artist", "") or "").strip()) -> None:
+            if not art:
+                return
+
+            async def _run() -> None:
+                changed = await asyncio.to_thread(_flow_svc().set_artist_excluded, art, active=True)
+                if changed and page_ref is not None:
+                    notify(page_ref, t("flow.profile.artist_excluded_notice", artist=art))
+
+            _run_bg(_run)
+
+        actions.append(
+            ContextMenuAction(
+                label=t("flow.menu.hide_track"),
+                icon=PIcons.EYE_SLASH,
+                on_click=_hide_in_flow,
+                divider_before=bool(actions),
+            )
+        )
+        tr_artist = str(getattr(tr, "artist", "") or "").strip()
+        if tr_artist:
+            actions.append(
+                ContextMenuAction(
+                    label=t("flow.menu.exclude_artist"),
+                    icon=PIcons.EYE_SLASH,
+                    on_click=lambda a=tr_artist: _exclude_artist(a),
+                )
+            )
+        from services.library_state import delete_downloaded_track, is_managed_download
+
+        if (
+            not bool(getattr(item, "is_stream", False))
+            and item.path
+            and is_managed_download(item.path)
+        ):
+            def _delete_download(target_item=item, target_path=item.path) -> None:
+                async def _run() -> None:
+                    target_real = os.path.normcase(os.path.realpath(target_path))
+                    cur = getattr(getattr(player_bar, "queue", None), "current", None)
+                    cur_path = str(getattr(cur, "path", "") or "") if cur is not None else ""
+                    if (
+                        cur is not None
+                        and not getattr(cur, "is_stream", False)
+                        and cur_path
+                        and os.path.normcase(os.path.realpath(cur_path)) == target_real
+                    ):
+                        stop_fn = getattr(player_bar, "stop", None) or getattr(player_bar, "_stop_playback", None)
+                        if callable(stop_fn):
+                            stop_fn()
+                            await asyncio.sleep(0.05)
+                    deleted = await asyncio.to_thread(delete_downloaded_track, target_path)
+                    if not deleted:
+                        if page_ref is not None:
+                            notify(page_ref, t("downloads.delete.none_deleted"), kind="warn")
+                        return
+                    if hasattr(player_bar, "remove_queue_index"):
+                        try:
+                            ordered = list(player_bar.queue.ordered_tracks())
+                            live_pos = next(
+                                (
+                                    idx
+                                    for idx, qit in enumerate(ordered)
+                                    if qit is target_item
+                                    or (
+                                        not getattr(qit, "is_stream", False)
+                                        and getattr(qit, "path", "")
+                                        and os.path.normcase(os.path.realpath(qit.path)) == target_real
+                                    )
+                                ),
+                                None,
+                            )
+                            if live_pos is not None:
+                                player_bar.remove_queue_index(live_pos)
+                        except Exception:
+                            pass
+                    if page_ref is not None:
+                        notify(page_ref, t("downloads.delete.deleted_one"))
+
+                _run_bg(_run)
+
+            actions.append(
+                ContextMenuAction(
+                    label=t("downloads.delete.action_single"),
+                    icon=PIcons.TRASH,
+                    danger=True,
+                    on_click=_delete_download,
+                    divider_before=True,
                 )
             )
         return actions

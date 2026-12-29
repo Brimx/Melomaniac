@@ -6,10 +6,11 @@ Independiente de AppState, no contamina transfer. Observer simple.
 from __future__ import annotations
 
 import asyncio
+import os
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Dict, Optional
+from typing import Callable, Dict, Iterable, Optional
 
 from core.config import LOCAL_LIBRARY_LABEL, PLATFORM_ORDER, PLAYLIST_CACHE_MAX_UNVERIFIED_S
 from core.library_models import LibraryLoadState, LibrarySnapshot, PlaylistSummary
@@ -23,6 +24,142 @@ from engine.parsers import _folder_cover, _sidecar_data_uri
 from services import playlist_cache, settings_store
 from services.circuit_breaker import RateLimitError
 from services.sync_identity import account_id_for
+
+
+def _resolve_managed_download_root(download_dir: str | Path | None = None) -> Path:
+    from engine.download_paths import resolve_download_dir
+
+    preferred = (
+        download_dir
+        if download_dir is not None
+        else (settings_store.get_download_dir() or None)
+    )
+    return resolve_download_dir(preferred, create=False)
+
+
+def is_managed_download(
+    path: str | Path | None,
+    *,
+    download_dir: str | Path | None = None,
+) -> bool:
+    """Devuelve True si ``path`` es un archivo existente dentro de la carpeta de descargas."""
+    from engine.download_paths import is_path_inside_dir
+
+    if not path:
+        return False
+    try:
+        path_str = os.fspath(path)
+    except TypeError:
+        return False
+    if not path_str or not os.path.isfile(path_str):
+        return False
+    base = _resolve_managed_download_root(download_dir)
+    return is_path_inside_dir(path_str, base)
+
+
+def delete_downloaded_tracks(
+    paths: Iterable[str | Path],
+    *,
+    download_dir: str | Path | None = None,
+    manifests_dir: str | Path | None = None,
+) -> int:
+    """Elimina archivos descargados dentro de la carpeta de descargas de forma segura.
+
+    Nunca borra archivos fuera de ``resolve_download_dir()``, elimina el ``.lrc``
+    hermano si existe, limpia carpetas hijas vacías (nunca la raíz de descargas),
+    limpia ``source_path`` en manifiestos locales y actualiza el índice local.
+    """
+    from engine.download_paths import is_path_inside_dir
+    from engine.local_manifests import clear_source_paths_in_manifests
+    from services.local_index import save_shared_index, shared_index
+
+    base = _resolve_managed_download_root(download_dir)
+    base_real = os.path.normcase(os.path.realpath(str(base)))
+    seen: set[str] = set()
+    deleted_paths: list[str] = []
+    candidate_dirs: set[Path] = set()
+
+    for raw in paths:
+        if not raw:
+            continue
+        try:
+            p_str = os.fspath(raw)
+        except TypeError:
+            continue
+        if not is_managed_download(p_str, download_dir=base):
+            continue
+        norm_real = os.path.normcase(os.path.realpath(p_str))
+        if norm_real in seen:
+            continue
+        seen.add(norm_real)
+        file_path = Path(p_str)
+        try:
+            file_path.unlink()
+        except OSError:
+            continue
+        deleted_paths.append(p_str)
+        candidate_dirs.add(file_path.parent)
+
+        lrc_path = file_path.with_suffix(".lrc")
+        if lrc_path.is_file() and is_path_inside_dir(lrc_path, base):
+            try:
+                lrc_path.unlink()
+            except OSError:
+                pass
+
+        try:
+            shared_index().drop(p_str)
+        except Exception:
+            pass
+
+    if not deleted_paths:
+        return 0
+
+    for start_dir in sorted(candidate_dirs, key=lambda d: len(d.parts), reverse=True):
+        cur = start_dir
+        while True:
+            try:
+                cur_real = os.path.normcase(os.path.realpath(str(cur)))
+            except OSError:
+                break
+            if cur_real == base_real or not is_path_inside_dir(cur, base):
+                break
+            try:
+                if any(cur.iterdir()):
+                    break
+                cur.rmdir()
+            except OSError:
+                break
+            cur = cur.parent
+
+    try:
+        clear_source_paths_in_manifests(deleted_paths, manifests_dir=manifests_dir)
+    except Exception:
+        pass
+    try:
+        save_shared_index(include_thumbnails=False)
+    except Exception:
+        pass
+    return len(deleted_paths)
+
+
+def delete_downloaded_track(
+    path: str | Path | None,
+    *,
+    download_dir: str | Path | None = None,
+    manifests_dir: str | Path | None = None,
+) -> bool:
+    """Wrapper para eliminar un único archivo descargado gestionado."""
+    if not path:
+        return False
+    return (
+        delete_downloaded_tracks(
+            [path],
+            download_dir=download_dir,
+            manifests_dir=manifests_dir,
+        )
+        > 0
+    )
 
 
 def visible_library_sources(app_state=None, library_state=None) -> list[str]:
@@ -40,11 +177,6 @@ def visible_library_sources(app_state=None, library_state=None) -> list[str]:
     visible: list[str] = []
     for plat in sorted(PLATFORM_ORDER, key=str.casefold):
         has_session = auth_ok.get(plat) is True
-        if not has_session and (
-            settings_store.is_platform_signed_out(plat)
-            or no_creds.get(plat) is True
-        ):
-            continue
         has_cache = False
         if library_state is not None:
             try:
@@ -54,6 +186,8 @@ def visible_library_sources(app_state=None, library_state=None) -> list[str]:
                 has_cache = False
         if has_session or has_cache:
             visible.append(plat)
+        elif settings_store.is_platform_signed_out(plat) or no_creds.get(plat) is True:
+            continue
     visible.append(LOCAL_LIBRARY_LABEL)
     return visible
 
@@ -96,13 +230,8 @@ class LibraryState:
         self._sync_inflight: Dict[str, asyncio.Task] = {}
         self._detail_inflight: dict[tuple, asyncio.Task] = {}
         self._hydrating: set[tuple] = set()
-        for plat in PLATFORM_ORDER:
-            if settings_store.is_platform_signed_out(plat):
-                snap = self._snapshots.get(plat)
-                if snap is not None and (snap.items or snap.synced_at or snap.account_ref):
-                    self._snapshots[plat] = LibrarySnapshot(platform=plat)
-                    clear_library_platform(plat)
-                    playlist_cache.clear_platform(plat)
+        # Nota: no purgar snapshots en __init__ solo por is_platform_signed_out;
+        # «Solo cerrar sesión» conserva la caché local y «Cerrar y borrar caché» la limpia explícitamente.
 
     # Observer
     def subscribe(self, cb: Callable[[], None]) -> None:

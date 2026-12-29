@@ -63,7 +63,7 @@ class FlowService:
             if any(
                 not isinstance(data.get(field, []), list)
                 or not all(isinstance(item, str) for item in data.get(field, []))
-                for field in ("hidden", "rejected", "artist_seeds", "excluded_artists")
+                for field in ("hidden", "rejected", "artist_seeds", "excluded_artists", "excluded_albums")
             ):
                 self._backup_corrupt_feedback("campos inválidos")
                 return FlowFeedback()
@@ -71,6 +71,7 @@ class FlowService:
                 frozenset(data.get("hidden", ())), frozenset(data.get("rejected", ())),
                 frozenset(data.get("artist_seeds", ())),
                 frozenset(data.get("excluded_artists", ())),
+                frozenset(data.get("excluded_albums", ())),
             )
 
     def set_feedback(self, kind: str, track: Track, *, active: bool = True) -> bool:
@@ -128,6 +129,41 @@ class FlowService:
             self._write_feedback(replace(feedback, excluded_artists=updated))
             return True
 
+    @staticmethod
+    def _album_entry_key(entry: str) -> tuple[str, str]:
+        text = str(entry or "").strip()
+        if "::" in text:
+            art_part, alb_part = text.split("::", 1)
+            return artist_key(art_part), artist_key(alb_part)
+        return "", artist_key(text)
+
+    def set_album_excluded(self, album: str, artist: str = "", *, active: bool = True) -> bool:
+        """Excluye o vuelve a permitir un álbum en el perfil y las sugerencias de Flow."""
+        clean_album = " ".join(str(album or "").strip().split())
+        clean_artist = " ".join(str(artist or "").strip().split())
+        alb_key = artist_key(clean_album)
+        art_key = artist_key(clean_artist)
+        if not alb_key:
+            return False
+        target_key = (art_key, alb_key)
+        stored = f"{clean_artist}::{clean_album}" if art_key else clean_album
+        with _FEEDBACK_LOCK:
+            feedback = self.feedback(strict=True)
+            previous = feedback.excluded_albums
+            exists = any(self._album_entry_key(item) == target_key for item in previous)
+            if active:
+                if exists:
+                    return False
+                updated = previous | {stored}
+            else:
+                if not exists:
+                    return False
+                updated = frozenset(
+                    item for item in previous if self._album_entry_key(item) != target_key
+                )
+            self._write_feedback(replace(feedback, excluded_albums=updated))
+            return True
+
     def clear_track_feedback(self) -> int:
         """Restaura todas las pistas ocultas o rechazadas. Devuelve cuántas se limpiaron."""
         with _FEEDBACK_LOCK:
@@ -152,6 +188,7 @@ class FlowService:
                     "version": 1, "hidden": sorted(feedback.hidden), "rejected": sorted(feedback.rejected),
                     "artist_seeds": sorted(feedback.artist_seeds),
                     "excluded_artists": sorted(feedback.excluded_artists),
+                    "excluded_albums": sorted(feedback.excluded_albums),
                 }, handle, ensure_ascii=False)
                 handle.flush()
                 os.fsync(handle.fileno())

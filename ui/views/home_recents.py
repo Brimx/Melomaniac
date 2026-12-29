@@ -13,9 +13,10 @@ from core.i18n import t
 from core.library_models import PlaylistSummary
 from core.models import Track
 from services import settings_store
+from ui.components.context_menu import ContextMenuAction, wrap_with_context_menu
 from ui.components.playlist_card import PlaylistCard
 from ui.components.song_row import _thumb_content_for, update_thumb_content
-from ui.components.widgets import apply_paper_relief, safe_update, spawn_task
+from ui.components.widgets import apply_paper_relief, notify, safe_update, spawn_task
 from ui.theme.fonts import font_family_for, mono_family
 from ui.theme.icons import PIcons
 from ui.theme.tokens import (
@@ -344,12 +345,9 @@ def _build_favorite_track_card(view, entry: dict[str, Any]) -> ft.Container:
     title = str(entry.get("name") or t("home.favorites.untitled"))
     artist = str(entry.get("artist") or t("home.favorites.unknown_artist"))
 
-    def _play_fav(_e=None) -> None:
-        pb = view.player_bar
-        if pb is None:
-            return
+    def _build_track_obj() -> Track:
         src = str(entry.get("source_path") or "")
-        tr = Track(
+        return Track(
             id=str(entry.get("id") or ""),
             name=title,
             artist=artist,
@@ -362,37 +360,85 @@ def _build_favorite_track_card(view, entry: dict[str, Any]) -> ft.Container:
             source_path=src,
             source_url=str(entry.get("source_url") or ""),
         )
-        if src and os.path.isfile(src):
+
+    def _play_fav(_e=None) -> None:
+        pb = view.player_bar
+        if pb is None:
+            return
+        tr = _build_track_obj()
+        if tr.source_path and os.path.isfile(tr.source_path):
             pb.play_single_track(tr)
         else:
             pb.play_tracks([tr])
+
+    def _toggle_fav_card() -> None:
+        from services import favorites_store
+
+        tr = _build_track_obj()
+        try:
+            marked = favorites_store.toggle_favorite_track(tr)
+        except Exception as exc:
+            notify(view._page_ref, t("player.bar.favorite_error", error=exc), kind="error")
+            return
+        pb = getattr(view, "player_bar", None)
+        if pb is not None:
+            for name in ("_sync_ui", "_notify_listeners"):
+                if callable(getattr(pb, name, None)):
+                    getattr(pb, name)()
+        key = "player.bar.favorite_added" if marked else "player.bar.favorite_removed"
+        notify(view._page_ref, t(key, title=title))
+        view._sync_favorites()
+
+    def _fav_card_actions() -> list[ContextMenuAction]:
+        from services import favorites_store
+
+        tr = _build_track_obj()
+        is_fav = False
+        try:
+            is_fav = bool(favorites_store.is_favorite_track(tr))
+        except Exception:
+            is_fav = True
+        return [
+            ContextMenuAction(
+                t("player.bar.favorite_remove") if is_fav else t("player.bar.favorite_add"),
+                icon=PIcons.HEART,
+                on_click=_toggle_fav_card,
+            ),
+        ]
+
+    card_body = ft.Column(
+        controls=[
+            cover_box,
+            ft.Text(
+                title,
+                size=FS_SM,
+                color=TEXT_PRIMARY,
+                font_family=font_family_for(title, "semibold"),
+                max_lines=1,
+                overflow=ft.TextOverflow.ELLIPSIS,
+            ),
+            ft.Text(
+                artist,
+                size=FS_META,
+                color=TEXT_MUTED,
+                font_family=mono_family("regular"),
+                max_lines=1,
+                overflow=ft.TextOverflow.ELLIPSIS,
+            ),
+        ],
+        spacing=SPACE_1,
+        tight=True,
+    )
 
     return ft.Container(
         width=_RECENT_CARD_W,
         ink=True,
         on_click=_play_fav,
-        content=ft.Column(
-            controls=[
-                cover_box,
-                ft.Text(
-                    title,
-                    size=FS_SM,
-                    color=TEXT_PRIMARY,
-                    font_family=font_family_for(title, "semibold"),
-                    max_lines=1,
-                    overflow=ft.TextOverflow.ELLIPSIS,
-                ),
-                ft.Text(
-                    artist,
-                    size=FS_META,
-                    color=TEXT_MUTED,
-                    font_family=mono_family("regular"),
-                    max_lines=1,
-                    overflow=ft.TextOverflow.ELLIPSIS,
-                ),
-            ],
-            spacing=SPACE_1,
-            tight=True,
+        content=wrap_with_context_menu(
+            card_body,
+            _fav_card_actions,
+            title=title,
+            get_page=lambda: view._page_ref,
         ),
     )
 
@@ -519,32 +565,59 @@ def _build_recent_album_card(view, entry: dict[str, Any]) -> ft.Container:
         border_color=BORDER_MUTED,
         canto_color=BORDER_LIGHT,
     )
+    def _exclude_album() -> None:
+        from services.flow import FlowService
+
+        async def _run() -> None:
+            st = getattr(view, "app_state", None)
+            flow = getattr(getattr(st, "insights", None), "flow", None) or FlowService()
+            changed = await asyncio.to_thread(flow.set_album_excluded, name, artist, active=True)
+            if changed:
+                notify(view._page_ref, t("flow.profile.album_excluded_notice", album=name))
+
+        try:
+            view._page_ref.run_task(_run)
+        except Exception:
+            spawn_task(_run())
+
+    album_body = ft.Column(
+        controls=[
+            cover_box,
+            ft.Text(
+                name,
+                size=FS_SM,
+                color=TEXT_PRIMARY,
+                font_family=font_family_for(name, "semibold"),
+                max_lines=1,
+                overflow=ft.TextOverflow.ELLIPSIS,
+            ),
+            ft.Text(
+                meta_txt,
+                size=FS_META,
+                color=TEXT_MUTED,
+                font_family=mono_family("regular"),
+                max_lines=1,
+                overflow=ft.TextOverflow.ELLIPSIS,
+            ),
+        ],
+        spacing=SPACE_1,
+        tight=True,
+    )
     return ft.Container(
         width=_RECENT_CARD_W,
         ink=True,
         on_click=lambda _, n=name, a=artist, p=platform: view._open_recent_album(n, a, p),
-        content=ft.Column(
-            controls=[
-                cover_box,
-                ft.Text(
-                    name,
-                    size=FS_SM,
-                    color=TEXT_PRIMARY,
-                    font_family=font_family_for(name, "semibold"),
-                    max_lines=1,
-                    overflow=ft.TextOverflow.ELLIPSIS,
-                ),
-                ft.Text(
-                    meta_txt,
-                    size=FS_META,
-                    color=TEXT_MUTED,
-                    font_family=mono_family("regular"),
-                    max_lines=1,
-                    overflow=ft.TextOverflow.ELLIPSIS,
-                ),
+        content=wrap_with_context_menu(
+            album_body,
+            lambda: [
+                ContextMenuAction(
+                    t("flow.menu.exclude_album"),
+                    icon=PIcons.EYE_SLASH,
+                    on_click=_exclude_album,
+                )
             ],
-            spacing=SPACE_1,
-            tight=True,
+            title=name,
+            get_page=lambda: view._page_ref,
         ),
     )
 

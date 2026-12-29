@@ -26,6 +26,7 @@ __all__ = [
     "PLAYLIST_MANIFEST_NAME",
     "check_external_dependencies",
     "ffmpeg_available",
+    "is_path_inside_dir",
     "open_in_file_manager",
     "playlist_folder_name",
     "read_playlist_manifest",
@@ -170,6 +171,23 @@ def resolve_download_dir(preferred: Path | str | None = None, *, create: bool = 
     if create:
         target.mkdir(parents=True, exist_ok=True)
     return target
+
+
+def is_path_inside_dir(path: Path | str, base_dir: Path | str) -> bool:
+    """Devuelve True si ``path`` está estrictamente dentro de ``base_dir``.
+
+    Resuelve symlinks con ``os.path.realpath`` y normaliza mayúsculas/minúsculas
+    en Windows con ``os.path.normcase`` antes de comparar con ``commonpath``.
+    """
+    if not path or not base_dir:
+        return False
+    try:
+        real_path = os.path.normcase(os.path.realpath(os.fspath(path)))
+        real_base = os.path.normcase(os.path.realpath(os.fspath(base_dir)))
+        common = os.path.commonpath([real_path, real_base])
+    except (OSError, ValueError, TypeError):
+        return False
+    return common == real_base and real_path != real_base
 
 
 def open_in_file_manager(path: Path | str) -> bool:

@@ -512,6 +512,12 @@ def mutate_local_manifest(
         prefix = len(previous_tracks)
         if prefix == len(raw["tracks"]) and payload["tracks"][:prefix] == previous_tracks:
             payload["tracks"][:prefix] = raw["tracks"]
+        else:
+            # Preservar source_path de pistas sobrevivientes cuando se reordena o elimina.
+            for row, tr in zip(payload["tracks"], manifest.tracks):
+                sp = str(getattr(tr, "source_path", "") or "").strip()
+                if sp and "source_path" not in row:
+                    row["source_path"] = sp
         manifest._revision = _write_manifest_json(target, {**raw, **payload})
         return manifest, True
 
@@ -964,3 +970,93 @@ def append_tracks_to_manifest(
 
     manifest, _ = mutate_local_manifest(identifier, append, manifests_dir=manifests_dir)
     return manifest, added
+
+
+def remove_track_from_manifest(
+    identifier: str | Path,
+    *,
+    index: int | None = None,
+    track_id: str | None = None,
+    manifests_dir: Path | str | None = None,
+) -> tuple[Optional[LocalPlaylistManifest], bool]:
+    """Quita una pista de un manifiesto local editable por índice o ``track_id``.
+
+    Si se indican ambos y ``index`` apunta a otra pista distinta de ``track_id``,
+    busca primero por ``track_id`` para evitar borrar la entrada equivocada tras
+    una edición concurrente.
+    """
+    tid = str(track_id or "").strip()
+
+    def _remove(manifest: LocalPlaylistManifest) -> bool:
+        tracks = manifest.tracks
+        if index is not None and 0 <= index < len(tracks):
+            if not tid or str(tracks[index].id or "").strip() == tid:
+                tracks.pop(index)
+                return True
+        if tid:
+            for pos, tr in enumerate(tracks):
+                if str(tr.id or "").strip() == tid:
+                    tracks.pop(pos)
+                    return True
+        return False
+
+    return mutate_local_manifest(identifier, _remove, manifests_dir=manifests_dir)
+
+
+def clear_source_paths_in_manifests(
+    paths: Iterable[str | Path],
+    *,
+    manifests_dir: Path | str | None = None,
+) -> int:
+    """Limpia ``source_path`` en manifiestos locales que apunten a archivos borrados."""
+    targets: set[str] = set()
+    for raw in paths:
+        if not raw:
+            continue
+        raw_str = os.fspath(raw)
+        targets.add(os.path.normcase(os.path.abspath(raw_str)))
+        try:
+            targets.add(os.path.normcase(os.path.realpath(raw_str)))
+        except OSError:
+            pass
+    if not targets:
+        return 0
+
+    base = get_local_manifests_dir(manifests_dir)
+    if not base.is_dir():
+        return 0
+    try:
+        files = sorted(base.iterdir())
+    except OSError:
+        return 0
+
+    cleared = 0
+    for entry_path in files:
+        if entry_path.suffix.lower() != ".json" or not entry_path.is_file():
+            continue
+        try:
+            with _manifest_write_lock(entry_path):
+                manifest, data = _read_manifest(entry_path)
+                if manifest is None:
+                    continue
+                changed = False
+                for row in data.get("tracks", ()):
+                    if not isinstance(row, dict):
+                        continue
+                    sp = str(row.get("source_path") or "").strip()
+                    if not sp:
+                        continue
+                    norm_abs = os.path.normcase(os.path.abspath(sp))
+                    try:
+                        norm_real = os.path.normcase(os.path.realpath(sp))
+                    except OSError:
+                        norm_real = norm_abs
+                    if norm_abs in targets or norm_real in targets:
+                        row.pop("source_path", None)
+                        changed = True
+                        cleared += 1
+                if changed:
+                    _write_manifest_json(entry_path, data)
+        except OSError:
+            continue
+    return cleared

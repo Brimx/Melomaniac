@@ -45,15 +45,19 @@ from ui.theme.tokens import (
 from ui.components.widgets import (
     _ghost_btn,
     _primary_btn,
+    app_dialog,
     app_text,
     app_text_field,
     apply_paper_relief,
+    close_dialog,
+    dialog_action,
     empty_state,
     kicker,
     notify,
     open_external,
     safe_update,
     set_button_text,
+    show_dialog,
     spawn_task,
 )
 from ui.components.context_menu import (
@@ -825,6 +829,17 @@ class PlaylistDetailView(ft.Container):
                     on_click=self._open_folder,
                 )
             )
+        managed_paths = self._managed_download_paths()
+        if managed_paths:
+            actions.append(
+                ContextMenuAction(
+                    t("downloads.delete.action_many", n=len(managed_paths)),
+                    icon=PIcons.TRASH,
+                    danger=True,
+                    on_click=lambda paths=list(managed_paths): self._confirm_delete_downloaded_collection(paths),
+                    divider_before=True,
+                )
+            )
         if self._on_remove_cb is not None:
             rm_label = (
                 t("playlist_detail.btn.remove_from_library")
@@ -1381,6 +1396,219 @@ class PlaylistDetailView(ft.Container):
                     getattr(pb, name)()
         key = "player.bar.favorite_added" if marked else "player.bar.favorite_removed"
         notify(self._page_ref, t(key, title=track.name))
+
+    def _flow_service(self):
+        from services.flow import FlowService
+
+        insights = getattr(self.app_state, "insights", None)
+        flow = getattr(insights, "flow", None)
+        return flow if flow is not None else FlowService()
+
+    def _hide_track_in_flow(self, track: Track) -> None:
+        async def _run() -> None:
+            flow = self._flow_service()
+            changed = await asyncio.to_thread(flow.set_feedback, "hidden", track, active=True)
+            if changed:
+                notify(self._page_ref, t("flow.feedback.hidden", song=track.name))
+
+        self._page_ref.run_task(_run)
+
+    def _exclude_artist_in_flow(self, artist: str) -> None:
+        if not artist:
+            return
+
+        async def _run() -> None:
+            flow = self._flow_service()
+            changed = await asyncio.to_thread(flow.set_artist_excluded, artist, active=True)
+            if changed:
+                notify(self._page_ref, t("flow.profile.artist_excluded_notice", artist=artist))
+
+        self._page_ref.run_task(_run)
+
+    def _exclude_album_in_flow(self, album: str, artist: str = "") -> None:
+        if not album:
+            return
+
+        async def _run() -> None:
+            flow = self._flow_service()
+            changed = await asyncio.to_thread(flow.set_album_excluded, album, artist, active=True)
+            if changed:
+                notify(self._page_ref, t("flow.profile.album_excluded_notice", album=album))
+
+        self._page_ref.run_task(_run)
+
+    def _managed_download_paths(self) -> list[str]:
+        from engine.download_paths import is_path_inside_dir
+        from services.library_state import _resolve_managed_download_root
+
+        base = _resolve_managed_download_root()
+        seen: set[str] = set()
+        paths: list[str] = []
+        for tr in self._tracks:
+            sp = str(getattr(tr, "source_path", "") or "").strip()
+            if not sp or not self._has_file_by_id.get(id(tr), True):
+                continue
+            if not is_path_inside_dir(sp, base):
+                continue
+            key = os.path.normcase(os.path.realpath(sp))
+            if key not in seen:
+                seen.add(key)
+                paths.append(sp)
+        return paths
+
+    def _release_player_if_active(self, paths: list[str]) -> bool:
+        pb = self.player_bar
+        cur = getattr(getattr(pb, "queue", None), "current", None) if pb is not None else None
+        if cur is None or not paths:
+            return False
+        cur_path = str(getattr(cur, "path", "") or getattr(getattr(cur, "track", None), "source_path", "") or "")
+        if not cur_path or getattr(cur, "is_stream", False):
+            return False
+        try:
+            cur_real = os.path.normcase(os.path.realpath(cur_path))
+            targets = {os.path.normcase(os.path.realpath(p)) for p in paths if p}
+        except OSError:
+            return False
+        if cur_real not in targets:
+            return False
+        stop_fn = getattr(pb, "stop", None) or getattr(pb, "_stop_playback", None)
+        if callable(stop_fn):
+            stop_fn()
+            return True
+        return False
+
+    def _delete_downloaded_track(self, track: Track) -> None:
+        from services.library_state import delete_downloaded_track
+
+        sp = str(getattr(track, "source_path", "") or "").strip()
+        if not sp:
+            return
+
+        async def _run() -> None:
+            if self._release_player_if_active([sp]):
+                await asyncio.sleep(0.05)
+            deleted = await asyncio.to_thread(delete_downloaded_track, sp)
+            if not deleted:
+                notify(self._page_ref, t("downloads.delete.none_deleted"), kind="warn")
+                return
+            track.source_path = ""
+            self._has_file_by_id[id(track)] = False
+            if self._is_local and not self._is_manifest:
+                self._tracks = [tr for tr in self._tracks if tr is not track]
+                self.summary.track_count = len(self._tracks)
+                self._count.value = tn(
+                    "playlist_detail.header.tracks_one",
+                    "playlist_detail.header.tracks_other",
+                    len(self._tracks),
+                )
+            self._update_header_play_count(self._has_file_by_id)
+            if not self._unmounted and not self._loading:
+                self._render_visible_tracks(update_ui=True)
+            if self.library_state is not None and callable(getattr(self.library_state, "notify", None)):
+                self.library_state.notify()
+            notify(self._page_ref, t("downloads.delete.deleted_one"))
+
+        self._page_ref.run_task(_run)
+
+    def _confirm_delete_downloaded_collection(self, paths: list[str]) -> None:
+        from services.library_state import delete_downloaded_tracks
+
+        if not paths:
+            return
+        dlg_ref: list[ft.AlertDialog] = []
+
+        def _close(_e=None) -> None:
+            if dlg_ref:
+                close_dialog(self._page_ref, dlg_ref[0])
+
+        def _confirm(_e=None) -> None:
+            _close()
+
+            async def _run() -> None:
+                if self._release_player_if_active(paths):
+                    await asyncio.sleep(0.05)
+                removed = await asyncio.to_thread(delete_downloaded_tracks, paths)
+                if removed <= 0:
+                    notify(self._page_ref, t("downloads.delete.none_deleted"), kind="warn")
+                    return
+                deleted_keys = {os.path.normcase(os.path.realpath(p)) for p in paths if p and not os.path.isfile(p)}
+                kept: list[Track] = []
+                for tr in self._tracks:
+                    sp = str(getattr(tr, "source_path", "") or "").strip()
+                    if sp and os.path.normcase(os.path.realpath(sp)) in deleted_keys:
+                        tr.source_path = ""
+                        self._has_file_by_id[id(tr)] = False
+                        if self._is_local and not self._is_manifest:
+                            continue
+                    kept.append(tr)
+                self._tracks = kept
+                self.summary.track_count = len(self._tracks)
+                self._count.value = tn(
+                    "playlist_detail.header.tracks_one",
+                    "playlist_detail.header.tracks_other",
+                    len(self._tracks),
+                )
+                self._update_header_play_count(self._has_file_by_id)
+                if not self._unmounted and not self._loading:
+                    self._render_visible_tracks(update_ui=True)
+                if self.library_state is not None and callable(getattr(self.library_state, "notify", None)):
+                    self.library_state.notify()
+                notify(
+                    self._page_ref,
+                    tn("downloads.delete.deleted_one", "downloads.delete.deleted_other", removed),
+                )
+
+            self._page_ref.run_task(_run)
+
+        body = tn("downloads.delete.confirm_body_one", "downloads.delete.confirm_body_other", len(paths))
+        dlg = app_dialog(
+            title=t("downloads.delete.confirm_title"),
+            content=app_text(body, size=12, color=TEXT_MUTED),
+            actions=[
+                dialog_action(t("config.connections.sign_out.cancel"), _close, kind="muted"),
+                dialog_action(t("downloads.delete.confirm_btn"), _confirm, kind="danger"),
+            ],
+            page=self._page_ref,
+        )
+        dlg_ref.append(dlg)
+        show_dialog(self._page_ref, dlg)
+
+    def _remove_track_from_manifest(self, track: Track, display_index: int) -> None:
+        from engine.local_manifests import remove_track_from_manifest
+
+        if not self._is_manifest:
+            return
+        try:
+            real_idx: int | None = next(i for i, tr in enumerate(self._tracks) if tr is track)
+        except StopIteration:
+            real_idx = max(0, display_index - 1) if display_index > 0 else None
+
+        async def _run() -> None:
+            _manifest, removed = await asyncio.to_thread(
+                remove_track_from_manifest,
+                self.summary.id,
+                index=real_idx,
+                track_id=str(getattr(track, "id", "") or "") or None,
+            )
+            if not removed:
+                return
+            self._tracks = [tr for tr in self._tracks if tr is not track]
+            self._has_file_by_id.pop(id(track), None)
+            self._selected_ids.discard(id(track))
+            self.summary.track_count = len(self._tracks)
+            self._count.value = tn(
+                "playlist_detail.header.tracks_one",
+                "playlist_detail.header.tracks_other",
+                len(self._tracks),
+            )
+            self._update_header_play_count(self._has_file_by_id)
+            if not self._unmounted and not self._loading:
+                self._render_visible_tracks(update_ui=True)
+            if self.library_state is not None and callable(getattr(self.library_state, "notify", None)):
+                self.library_state.notify()
+            notify(self._page_ref, t("playlist_detail.notify.removed_from_playlist", name=track.name))
+
+        self._page_ref.run_task(_run)
 
     def _play_next_track(self, track: Track) -> None:
         pb = self.player_bar

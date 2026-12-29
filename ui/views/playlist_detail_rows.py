@@ -12,7 +12,8 @@ from core.i18n import t
 from core.models import Track
 from core.playback import is_streamable_track
 from engine.download_paths import open_in_file_manager
-from services import settings_store
+from services import favorites_store, settings_store
+from services.library_state import is_managed_download
 from ui.components.context_menu import ContextMenuAction, build_context_menu_button, wrap_with_context_menu
 from ui.components.song_row import ITEM_H, _thumb_content_for
 from ui.components.widgets import safe_update, selection_border, title_line_with_explicit
@@ -163,6 +164,19 @@ def build_track_context_actions(
             icon=PIcons.BROADCAST,
             on_click=lambda: player.start_radio(track),
         ))
+    if hasattr(view, "_toggle_favorite_track"):
+        is_fav = False
+        try:
+            is_fav = bool(favorites_store.is_favorite_track(track))
+        except Exception:
+            is_fav = False
+        actions.append(
+            ContextMenuAction(
+                t("player.bar.favorite_remove") if is_fav else t("player.bar.favorite_add"),
+                icon=PIcons.HEART,
+                on_click=lambda tr=track: view._toggle_favorite_track(tr),
+            )
+        )
     if hasattr(view, "_add_track_to_playlist"):
         actions.append(
             ContextMenuAction(
@@ -203,6 +217,51 @@ def build_track_context_actions(
                 t("playlist_detail.menu.open_in_platform"),
                 icon=PIcons.ARROW_SQUARE_OUT,
                 on_click=lambda: view._launch(track.source_url or ""),
+            )
+        )
+    if hasattr(view, "_hide_track_in_flow"):
+        actions.append(
+            ContextMenuAction(
+                t("flow.menu.hide_track"),
+                icon=PIcons.EYE_SLASH,
+                on_click=lambda tr=track: view._hide_track_in_flow(tr),
+                divider_before=bool(actions),
+            )
+        )
+    if tr_artist and hasattr(view, "_exclude_artist_in_flow"):
+        actions.append(
+            ContextMenuAction(
+                t("flow.menu.exclude_artist"),
+                icon=PIcons.EYE_SLASH,
+                on_click=lambda a=tr_artist: view._exclude_artist_in_flow(a),
+            )
+        )
+    if tr_album and hasattr(view, "_exclude_album_in_flow"):
+        actions.append(
+            ContextMenuAction(
+                t("flow.menu.exclude_album"),
+                icon=PIcons.EYE_SLASH,
+                on_click=lambda alb=tr_album, a=tr_artist: view._exclude_album_in_flow(alb, a),
+            )
+        )
+    if bool(getattr(view, "_is_manifest", False)) and hasattr(view, "_remove_track_from_manifest"):
+        actions.append(
+            ContextMenuAction(
+                t("playlist_detail.menu.remove_from_playlist"),
+                icon=PIcons.TRASH,
+                danger=True,
+                on_click=lambda tr=track, idx=index: view._remove_track_from_manifest(tr, idx),
+                divider_before=bool(actions),
+            )
+        )
+    if has_disk and is_managed_download(track.source_path) and hasattr(view, "_delete_downloaded_track"):
+        actions.append(
+            ContextMenuAction(
+                t("downloads.delete.action_single"),
+                icon=PIcons.TRASH,
+                danger=True,
+                on_click=lambda tr=track: view._delete_downloaded_track(tr),
+                divider_before=not bool(getattr(view, "_is_manifest", False)),
             )
         )
     if view._selection_mode:

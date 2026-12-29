@@ -17,7 +17,17 @@ from services.playlist_profile import (
 )
 from ui.components.context_menu import ContextMenuAction
 from ui.components.playlist_card import PlaylistCard
-from ui.components.widgets import notify, safe_update, section_label, spawn_task
+from ui.components.widgets import (
+    app_dialog,
+    app_text,
+    close_dialog,
+    dialog_action,
+    notify,
+    safe_update,
+    section_label,
+    show_dialog,
+    spawn_task,
+)
 from ui.theme.fonts import FONT_HEADLINE_BOLD
 from ui.theme.icons import PIcons, app_icon_button
 from ui.theme.tokens import (
@@ -99,6 +109,102 @@ def _on_send_card_to_gestion(view, summary) -> None:
             view._on_open_gestion(summary.name, list(tracks))
 
     spawn_task(_load_and_send())
+
+
+def _managed_paths_for_card(view, summary, *, is_local_item: bool, is_manifest_item: bool) -> list[str]:
+    import os
+    from engine.download_paths import is_path_inside_dir
+    from engine.parsers import list_audio_files
+    from services.library_state import _resolve_managed_download_root, is_managed_download
+
+    paths: list[str] = []
+    seen: set[str] = set()
+    base = _resolve_managed_download_root()
+    if is_manifest_item:
+        manifest = view.library_state.load_local_manifest(summary.id)
+        for tr in getattr(manifest, "tracks", ()) or ():
+            sp = str(getattr(tr, "source_path", "") or "").strip()
+            if sp and is_path_inside_dir(sp, base) and is_managed_download(sp):
+                key = os.path.normcase(os.path.realpath(sp))
+                if key not in seen:
+                    seen.add(key)
+                    paths.append(sp)
+    elif is_local_item and summary.id and os.path.isdir(summary.id):
+        # Cortocircuito: nunca recorrer carpetas fuera del directorio de descargas en el hilo UI.
+        folder_real = os.path.normcase(os.path.realpath(summary.id))
+        base_real = os.path.normcase(os.path.realpath(base))
+        if folder_real != base_real and not is_path_inside_dir(summary.id, base):
+            return []
+        for fp in list_audio_files(summary.id):
+            if is_path_inside_dir(fp, base):
+                key = os.path.normcase(os.path.realpath(fp))
+                if key not in seen:
+                    seen.add(key)
+                    paths.append(fp)
+    return paths
+
+
+def _confirm_delete_card_downloads(view, paths: list[str]) -> None:
+    import os
+    from services.library_state import delete_downloaded_tracks
+
+    if not paths:
+        return
+    dlg_ref: list[ft.AlertDialog] = []
+
+    def _close(_e=None) -> None:
+        if dlg_ref:
+            close_dialog(view._page_ref, dlg_ref[0])
+
+    def _confirm(_e=None) -> None:
+        _close()
+
+        async def _run() -> None:
+            pb = getattr(view, "player_bar", None)
+            cur = getattr(getattr(pb, "queue", None), "current", None) if pb is not None else None
+            stopped = False
+            if cur is not None and not getattr(cur, "is_stream", False):
+                cur_path = str(getattr(cur, "path", "") or getattr(getattr(cur, "track", None), "source_path", "") or "")
+                if cur_path:
+                    try:
+                        targets = {os.path.normcase(os.path.realpath(p)) for p in paths if p}
+                        if os.path.normcase(os.path.realpath(cur_path)) in targets:
+                            stop_fn = getattr(pb, "stop", None) or getattr(pb, "_stop_playback", None)
+                            if callable(stop_fn):
+                                stop_fn()
+                                stopped = True
+                    except OSError:
+                        pass
+            if stopped:
+                await asyncio.sleep(0.05)
+            removed = await asyncio.to_thread(delete_downloaded_tracks, paths)
+            if removed <= 0:
+                notify(view._page_ref, t("downloads.delete.none_deleted"), kind="warn")
+                return
+            if getattr(view, "library_state", None) is not None:
+                view.library_state.notify()
+            notify(
+                view._page_ref,
+                tn("downloads.delete.deleted_one", "downloads.delete.deleted_other", removed),
+            )
+
+        try:
+            view._page_ref.run_task(_run)
+        except Exception:
+            spawn_task(_run())
+
+    body = tn("downloads.delete.confirm_body_one", "downloads.delete.confirm_body_other", len(paths))
+    dlg = app_dialog(
+        title=t("downloads.delete.confirm_title"),
+        content=app_text(body, size=12, color=TEXT_MUTED),
+        actions=[
+            dialog_action(t("config.connections.sign_out.cancel"), _close, kind="muted"),
+            dialog_action(t("downloads.delete.confirm_btn"), _confirm, kind="danger"),
+        ],
+        page=view._page_ref,
+    )
+    dlg_ref.append(dlg)
+    show_dialog(view._page_ref, dlg)
 
 
 def _card_width(view) -> int:
@@ -284,17 +390,34 @@ def _wrap_card(
         ]
 
     def card_actions():
-        if not can_set_profile_inclusion(summary):
-            return extra_card_actions
-        included = profile_weight(summary) > 0
-        return [
-            *extra_card_actions,
-            ContextMenuAction(
-                t("library.profile.include"),
-                icon=PIcons.CHECK_CIRCLE if included else PIcons.CIRCLE,
-                on_click=lambda: toggle_profile_inclusion(summary),
-            ),
-        ]
+        actions = list(extra_card_actions)
+        if can_set_profile_inclusion(summary):
+            included = profile_weight(summary) > 0
+            actions.append(
+                ContextMenuAction(
+                    t("library.profile.include"),
+                    icon=PIcons.CHECK_CIRCLE if included else PIcons.CIRCLE,
+                    on_click=lambda: toggle_profile_inclusion(summary),
+                )
+            )
+        if is_local_item or is_manifest_item:
+            managed_paths = _managed_paths_for_card(
+                view,
+                summary,
+                is_local_item=is_local_item,
+                is_manifest_item=is_manifest_item,
+            )
+            if managed_paths:
+                actions.append(
+                    ContextMenuAction(
+                        t("downloads.delete.action_many", n=len(managed_paths)),
+                        icon=PIcons.TRASH,
+                        danger=True,
+                        on_click=lambda paths=managed_paths: _confirm_delete_card_downloads(view, paths),
+                        divider_before=bool(actions),
+                    )
+                )
+        return actions
 
     card = PlaylistCard(
         summary,

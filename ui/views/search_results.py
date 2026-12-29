@@ -55,6 +55,117 @@ def _search_thumb(img_url: str, *, box: int = 44, icon_size: int = 18) -> ft.Con
     )
 
 
+def _flow_service_for(view):
+    from services.flow import FlowService
+
+    st = getattr(view, "app_state", None)
+    flow = getattr(getattr(st, "insights", None), "flow", None)
+    return flow if flow is not None else FlowService()
+
+
+def _exclude_album_in_flow(view, album: str, artist: str = "") -> None:
+    if not album:
+        return
+
+    async def _run() -> None:
+        changed = await asyncio.to_thread(
+            _flow_service_for(view).set_album_excluded, album, artist, active=True
+        )
+        if changed:
+            notify(view._page_ref, t("flow.profile.album_excluded_notice", album=album))
+
+    try:
+        view._page_ref.run_task(_run)
+    except Exception:
+        spawn_task(_run())
+
+
+def _hide_track_in_flow(view, track: Track) -> None:
+    async def _run() -> None:
+        changed = await asyncio.to_thread(
+            _flow_service_for(view).set_feedback, "hidden", track, active=True
+        )
+        if changed:
+            notify(view._page_ref, t("flow.feedback.hidden", song=track.name))
+
+    try:
+        view._page_ref.run_task(_run)
+    except Exception:
+        spawn_task(_run())
+
+
+def _exclude_artist_in_flow(view, artist: str) -> None:
+    if not artist:
+        return
+
+    async def _run() -> None:
+        changed = await asyncio.to_thread(
+            _flow_service_for(view).set_artist_excluded, artist, active=True
+        )
+        if changed:
+            notify(view._page_ref, t("flow.profile.artist_excluded_notice", artist=artist))
+
+    try:
+        view._page_ref.run_task(_run)
+    except Exception:
+        spawn_task(_run())
+
+
+def _toggle_favorite_result_track(view, track: Track) -> None:
+    from services import favorites_store
+
+    try:
+        marked = favorites_store.toggle_favorite_track(track)
+    except Exception as exc:
+        notify(view._page_ref, t("player.bar.favorite_error", error=exc), kind="error")
+        return
+    pb = getattr(view, "player_bar", None)
+    if pb is not None:
+        for name in ("_sync_ui", "_notify_listeners"):
+            if callable(getattr(pb, name, None)):
+                getattr(pb, name)()
+    key = "player.bar.favorite_added" if marked else "player.bar.favorite_removed"
+    notify(view._page_ref, t(key, title=track.name))
+
+
+def _delete_downloaded_result_track(view, track: Track) -> None:
+    import os
+    from services.library_state import delete_downloaded_track
+
+    sp = str(getattr(track, "source_path", "") or "").strip()
+    if not sp:
+        return
+
+    async def _run() -> None:
+        pb = getattr(view, "player_bar", None)
+        cur = getattr(getattr(pb, "queue", None), "current", None) if pb is not None else None
+        stopped = False
+        if cur is not None and not getattr(cur, "is_stream", False):
+            cur_path = str(getattr(cur, "path", "") or getattr(getattr(cur, "track", None), "source_path", "") or "")
+            if cur_path:
+                try:
+                    if os.path.normcase(os.path.realpath(cur_path)) == os.path.normcase(os.path.realpath(sp)):
+                        stop_fn = getattr(pb, "stop", None) or getattr(pb, "_stop_playback", None)
+                        if callable(stop_fn):
+                            stop_fn()
+                            stopped = True
+                except OSError:
+                    pass
+        if stopped:
+            await asyncio.sleep(0.05)
+        deleted = await asyncio.to_thread(delete_downloaded_track, sp)
+        if not deleted:
+            notify(view._page_ref, t("downloads.delete.none_deleted"), kind="warn")
+            return
+        track.source_path = ""
+        notify(view._page_ref, t("downloads.delete.deleted_one"))
+
+    try:
+        view._page_ref.run_task(_run)
+    except Exception:
+        spawn_task(_run())
+
+
 def _build_album_card(
     view,
     alb: dict,
@@ -99,6 +210,16 @@ def _build_album_card(
                 on_click=lambda xid=aid, xname=aname, xp=platform: spawn_task(
                     view._send_album_to_gestion(xp, xid, xname)
                 ),
+            )
+        )
+    alb_artist = str(alb.get("artist") or "").strip()
+    if aname:
+        extra.append(
+            ContextMenuAction(
+                t("flow.menu.exclude_album"),
+                icon=PIcons.EYE_SLASH,
+                on_click=lambda xname=aname, xa=alb_artist: _exclude_album_in_flow(view, xname, xa),
+                divider_before=bool(extra),
             )
         )
     return PlaylistCard(
@@ -310,6 +431,9 @@ def _build_song_result_row(
     )
 
     def _ctx_actions() -> list[ContextMenuAction]:
+        from services import favorites_store
+        from services.library_state import is_managed_download
+
         items: list[ContextMenuAction] = []
         if view.player_bar is not None:
             items.extend([
@@ -334,7 +458,17 @@ def _build_song_result_row(
                     on_click=lambda: view._enqueue_track(tr),
                 ),
             ])
+        is_fav = False
+        try:
+            is_fav = bool(favorites_store.is_favorite_track(tr))
+        except Exception:
+            is_fav = False
         items.extend([
+            ContextMenuAction(
+                t("player.bar.favorite_remove") if is_fav else t("player.bar.favorite_add"),
+                icon=PIcons.HEART,
+                on_click=lambda track=tr: _toggle_favorite_result_track(view, track),
+            ),
             ContextMenuAction(
                 t("search.menu.add_to_playlist"),
                 icon=PIcons.PLAYLIST,
@@ -368,6 +502,40 @@ def _build_song_result_row(
                     on_click=lambda alb=tr.album, a=tr.artist, p=platform: spawn_task(
                         view._open_album_by_name(p, alb, a)
                     ),
+                )
+            )
+        items.append(
+            ContextMenuAction(
+                t("flow.menu.hide_track"),
+                icon=PIcons.EYE_SLASH,
+                on_click=lambda track=tr: _hide_track_in_flow(view, track),
+                divider_before=True,
+            )
+        )
+        if tr.artist:
+            items.append(
+                ContextMenuAction(
+                    t("flow.menu.exclude_artist"),
+                    icon=PIcons.EYE_SLASH,
+                    on_click=lambda a=tr.artist: _exclude_artist_in_flow(view, a),
+                )
+            )
+        if tr.album:
+            items.append(
+                ContextMenuAction(
+                    t("flow.menu.exclude_album"),
+                    icon=PIcons.EYE_SLASH,
+                    on_click=lambda alb=tr.album, a=tr.artist: _exclude_album_in_flow(view, alb, a),
+                )
+            )
+        if tr.source_path and is_managed_download(tr.source_path):
+            items.append(
+                ContextMenuAction(
+                    t("downloads.delete.action_single"),
+                    icon=PIcons.TRASH,
+                    danger=True,
+                    on_click=lambda track=tr: _delete_downloaded_result_track(view, track),
+                    divider_before=True,
                 )
             )
         return items

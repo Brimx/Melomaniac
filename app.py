@@ -314,6 +314,12 @@ async def run_hard_cleanup(
                 await asyncio.to_thread(service_inst.cleanup_sessions)
         except Exception:  # pylint: disable=broad-exception-caught
             pass
+
+        try:
+            from services.diag_log import shutdown_diag_logging
+            shutdown_diag_logging()
+        except Exception:  # pylint: disable=broad-exception-caught
+            pass
     finally:
         shutdown_event.set()
 
@@ -390,8 +396,10 @@ async def main(page: ft.Page) -> None:
             install_crash_hooks,
             record_asyncio_exception,
         )
+        from services.diag_log import install_diag_logging
 
         install_crash_hooks(config_dir)
+        install_diag_logging(config_dir)
         load_runtime_env()
         i18n.set_language(settings_store.get_language())
         # ──────────────────────────────────────────────────────────────
@@ -560,14 +568,8 @@ async def main(page: ft.Page) -> None:
             no_creds = getattr(state, "auth_no_credentials", None) or {}
             for platform in state.PLATFORMS:
                 if state.auth_session_ok.get(platform) is not True:
-                    if (
-                        _ss.is_platform_signed_out(platform)
-                        or no_creds.get(platform) is True
-                    ) and callable(getattr(library_state, "clear_platform_snapshot", None)):
-                        try:
-                            library_state.clear_platform_snapshot(platform)
-                        except Exception:
-                            pass
+                    # Conservar la caché local cuando el usuario cerró sesión sin borrar datos;
+                    # la purga explícita se hace desde Config -> Conexiones si elige borrar caché.
                     continue
                 snapshot = await library_state.sync_source(platform)
                 if snapshot.state == LibraryLoadState.READY:
