@@ -38,7 +38,7 @@ from ui.components.widgets import (
 )
 from ui.shell.keymap import SHORTCUTS
 from ui.theme.fonts import FONT_HEADLINE, FONT_HEADLINE_BOLD, FONT_TEXT, mono_family
-from ui.theme.icons import PIcons, app_icon
+from ui.theme.icons import PIcons, app_icon, app_icon_button
 from ui.components.option_previews import OptionPreviews
 from ui.views.theme_editor import open_theme_editor
 from ui.theme.tokens import (
