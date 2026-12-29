@@ -1,8 +1,14 @@
 {
   "5.13.0": {
-    "headline": "Temas arreglados y tu biblioteca se queda",
-    "summary": "Melomaniac 5.13.0 arregla los temas propios, conserva tu biblioteca al cerrar sesión y arranca en tu idioma.",
+    "headline": "Temas y reproducción arreglados",
+    "summary": "Melomaniac 5.13.0 arregla los temas propios y los saltos de canciones, conserva tu biblioteca al cerrar sesión y arranca en tu idioma.",
     "items": [
+      {
+        "kind": "fix",
+        "icon": "SPARKLE",
+        "title": "Las canciones ya no se saltan solas",
+        "body": "Si tu salida de audio no está conectada, la música suena por la del sistema y vuelve a la tuya al conectarla."
+      },
       {
         "kind": "fix",
         "icon": "WRENCH",
@@ -26,6 +32,18 @@
         "icon": "SPARKLE",
         "title": "El idioma primero",
         "body": "La app pide tu idioma en el primer arranque y se adapta mejor al teléfono en horizontal."
+      },
+      {
+        "kind": "improvement",
+        "icon": "SLIDERS_HORIZONTAL",
+        "title": "Config y teléfono más cómodos",
+        "body": "Sección General con el idioma, reproductor y Biblioteca mejor en horizontal y botones más fáciles de tocar."
+      },
+      {
+        "kind": "improvement",
+        "icon": "DISC",
+        "title": "Descargas más ligeras",
+        "body": "Los paquetes de PC pesan bastante menos y los controles del sistema muestran Melomaniac con su icono."
       }
     ]
   },

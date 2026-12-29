@@ -1,8 +1,14 @@
 {
   "5.13.0": {
-    "headline": "Themes fixed and your library stays",
-    "summary": "Melomaniac 5.13.0 fixes custom themes, keeps your library when you sign out and starts in your language.",
+    "headline": "Themes and playback fixed",
+    "summary": "Melomaniac 5.13.0 fixes custom themes and runaway skipping, keeps your library when you sign out and starts in your language.",
     "items": [
+      {
+        "kind": "fix",
+        "icon": "SPARKLE",
+        "title": "Songs no longer skip on their own",
+        "body": "If your audio output is not connected, music uses the system one and goes back to yours when you plug it in."
+      },
       {
         "kind": "fix",
         "icon": "WRENCH",
@@ -26,6 +32,18 @@
         "icon": "SPARKLE",
         "title": "Language first",
         "body": "The app asks for your language on first run, and it fits better on phones held sideways."
+      },
+      {
+        "kind": "improvement",
+        "icon": "SLIDERS_HORIZONTAL",
+        "title": "Easier settings and phone layout",
+        "body": "A General section holds the language, the player and Library fit landscape better and buttons are easier to tap."
+      },
+      {
+        "kind": "improvement",
+        "icon": "DISC",
+        "title": "Lighter downloads",
+        "body": "Desktop packages are much smaller and system media controls show Melomaniac with its icon."
       }
     ]
   },

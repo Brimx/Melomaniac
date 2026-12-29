@@ -10,6 +10,7 @@ La versión estable documentada es `5.13.0`. El detalle técnico está en [`CHAN
 
 [Descargar Melomaniac 5.13.0](https://github.com/Brimx/Melomaniac/releases/tag/v5.13.0)
 
+- **Las canciones ya no se saltan en cadena.** Si la salida de audio elegida no está conectada (auriculares con cable o Bluetooth, por ejemplo), la música suena por la del sistema y vuelve a la tuya cuando regresa. Los fallos repetidos ahora detienen la cola.
 - **Los temas propios ya no fallan.** Al crear o editar un tema en la 5.12.0 aparecía `name 'app_icon_button' is not defined`.
 - **Cierra sesión sin perder tu biblioteca.** Al cerrar sesión, la app pregunta si conservar la caché local de esa plataforma o borrarla.
 - **Más acciones en los menús.** Quita una canción de una playlist, elimina descargas (una o varias, con confirmación) y oculta una canción o un álbum en Flow.

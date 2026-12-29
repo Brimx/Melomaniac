@@ -10,6 +10,7 @@ The current documented stable version is `5.13.0`. See the [changelog](CHANGELOG
 
 [Download Melomaniac 5.13.0](https://github.com/Brimx/Melomaniac/releases/tag/v5.13.0)
 
+- **Songs no longer skip through the queue.** If the chosen audio output is not connected (wired or Bluetooth headphones, for instance), music plays on the system output and returns to yours when it is back. Repeated failures now stop the queue.
 - **Custom themes no longer crash.** Creating or editing a theme in 5.12.0 showed `name 'app_icon_button' is not defined`.
 - **Sign out without losing your library.** Signing out now asks whether to keep the local cache of that platform or clear it.
 - **More actions in menus.** Remove a song from a playlist, delete downloads (one or many, with confirmation) and hide a song or album from Flow.
