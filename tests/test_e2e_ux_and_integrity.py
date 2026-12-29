@@ -1,0 +1,423 @@
+"""tests/test_e2e_ux_and_integrity.py — E2E de gestos/dock/radio + integridad de imports/i18n."""
+
+from __future__ import annotations
+
+import ast
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+import flet as ft
+
+from core.models import Track
+from core.playback import PlayQueue, PlayableTrack
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _fake_page(width: int = 390, height: int = 844, platform: str = "android") -> MagicMock:
+    page = MagicMock()
+    page.width = width
+    page.height = height
+    page.window = SimpleNamespace(width=width, height=height)
+    page.platform = platform
+    page.overlay = []
+    page.services = []
+    page.controls = []
+    page.update = MagicMock()
+    page.show_dialog = MagicMock()
+    page._on_mobile_scroll = None
+    return page
+
+
+class TestMiniPlayerAndDesktopGesturesE2E(unittest.TestCase):
+    """E2E: long-press, clic derecho y swipe horizontal en MobileMiniPlayer y PlayerBar."""
+
+    def _make_bar(self, page: MagicMock, track: Track | None = None) -> SimpleNamespace:
+        queue = PlayQueue()
+        if track is not None:
+            queue.set_tracks([PlayableTrack(track=track, path="", container="m4a", codec="aac", is_stream=True)])
+        bar = SimpleNamespace(
+            _page_ref=page,
+            queue=queue,
+            is_playing=True,
+            _position_ms=30_000,
+            _duration_ms=180_000,
+            _app_state=None,
+            _on_play_pause_click=MagicMock(),
+            _on_next_click=MagicMock(),
+            _on_prev_click=MagicMock(),
+            open_now_playing_scene=MagicMock(),
+            start_radio=MagicMock(),
+            download_active_track=MagicMock(),
+            subscribe=MagicMock(),
+            subscribe_position=MagicMock(),
+            subscribe_disc=MagicMock(),
+            unsubscribe=MagicMock(),
+            unsubscribe_position=MagicMock(),
+            unsubscribe_disc=MagicMock(),
+            disc_should_spin=lambda: True,
+        )
+        from ui.player.bar_actions import build_active_track_actions
+
+        bar.build_active_track_actions = lambda: build_active_track_actions(bar)
+        return bar
+
+    def test_mini_player_long_press_opens_context_menu_with_haptic(self) -> None:
+        from ui.mobile.mini_player import MobileMiniPlayer
+
+        page = _fake_page()
+        tr = Track(name="Nude", artist="Radiohead", album="In Rainbows", duration="4:15", img_url="", platform="spotify", id="t1")
+        bar = self._make_bar(page, tr)
+        mini = MobileMiniPlayer(page, bar)
+
+        with (
+            patch("ui.components.context_menu.show_context_menu") as show_menu,
+            patch("ui.components.widgets.haptic") as mock_haptic,
+        ):
+            mini._on_long_press(None)
+
+        mock_haptic.assert_called_once_with(page, "medium")
+        show_menu.assert_called_once()
+        args, kwargs = show_menu.call_args
+        self.assertIs(args[0], page)
+        self.assertEqual(kwargs.get("title"), "Nude")
+        actions = args[1]() if callable(args[1]) else args[1]
+        self.assertGreaterEqual(len(actions), 3)
+
+    def test_mini_player_long_press_empty_queue_is_noop(self) -> None:
+        from ui.mobile.mini_player import MobileMiniPlayer
+
+        page = _fake_page()
+        bar = self._make_bar(page, None)
+        mini = MobileMiniPlayer(page, bar)
+
+        with patch("ui.components.context_menu.show_context_menu") as show_menu:
+            mini._on_long_press(None)
+
+        show_menu.assert_not_called()
+
+    def test_mini_player_horizontal_swipe_next_prev_and_threshold(self) -> None:
+        from ui.mobile.mini_player import MobileMiniPlayer
+
+        page = _fake_page()
+        tr = Track(name="Reckoner", artist="Radiohead", album="In Rainbows", duration="4:50", img_url="", platform="spotify", id="t2")
+        bar = self._make_bar(page, tr)
+        mini = MobileMiniPlayer(page, bar)
+
+        with patch("ui.components.widgets.haptic") as mock_haptic:
+            # Swipe izquierda -> siguiente pista
+            mini._on_horizontal_drag_end(SimpleNamespace(primary_velocity=-420.0))
+            bar._on_next_click.assert_called_once()
+            # Swipe derecha -> pista anterior
+            mini._on_horizontal_drag_end(SimpleNamespace(primary_velocity=380.0))
+            bar._on_prev_click.assert_called_once()
+            # Arrastre lento -> ignorado
+            mini._on_horizontal_drag_end(SimpleNamespace(primary_velocity=90.0))
+            self.assertEqual(bar._on_next_click.call_count, 1)
+            self.assertEqual(bar._on_prev_click.call_count, 1)
+            self.assertEqual(mock_haptic.call_count, 2)
+
+    def test_desktop_bar_right_click_opens_anchored_menu(self) -> None:
+        from ui.player.bar_layout import _assemble_bar_row
+
+        page = _fake_page(width=1280, height=800, platform="windows")
+        tr = Track(name="Weird Fishes", artist="Radiohead", album="In Rainbows", duration="5:18", img_url="", platform="spotify", id="t3")
+        bar = self._make_bar(page, tr)
+        bar._center_host = ft.Container()
+        bar._fav_btn = ft.Container()
+        bar._metadata_btn = ft.Container()
+        bar._track_menu_btn = ft.Container()
+        bar._title_txt = ft.Text("Weird Fishes")
+        bar._page_ref = page
+
+        _assemble_bar_row(bar, ft.Stack(), ft.Container(), ft.Row())
+        self.assertIsInstance(bar._track_info_gesture, ft.GestureDetector)
+
+        evt = SimpleNamespace(global_position=SimpleNamespace(x=180.0, y=740.0))
+        with patch("ui.components.context_menu.show_context_menu") as show_menu:
+            bar._track_info_gesture.on_secondary_tap_down(evt)
+
+        show_menu.assert_called_once()
+        _, kwargs = show_menu.call_args
+        self.assertEqual(kwargs.get("x"), 180.0)
+        self.assertEqual(kwargs.get("y"), 740.0)
+        self.assertEqual(kwargs.get("title"), "Weird Fishes")
+
+
+class TestMobileScrollDockAndRetapE2E(unittest.TestCase):
+    """E2E: compactado del dock móvil al hacer scroll, guardias a11y y re-tap en nav."""
+
+    def _make_shell(self, *, surface: str = "floating", glass: bool = False, reduce_motion: bool = False, width: int = 390, height: int = 844):
+        from ui.mobile.shell import MobileShell
+        from ui.theme import tokens as tok
+
+        page = _fake_page(width=width, height=height, platform="android")
+        home_body = SimpleNamespace(scroll_to=MagicMock())
+        ui_stub = SimpleNamespace(
+            page=page,
+            state=None,
+            _current_module=4,
+            _panel_inicio=SimpleNamespace(_body=home_body),
+            _panel_biblioteca=None,
+            _panel_buscar=None,
+            _panel_flow=None,
+            _entity_view=None,
+        )
+        stack = ft.Stack(controls=[ft.Container(data="module_host", content=ft.Stack(controls=[]))])
+        with (
+            patch.object(tok, "ACTIVE_SURFACE_STYLE", surface),
+            patch.object(tok, "ACTIVE_GLASS_EFFECT", glass),
+            patch("services.settings_store.get_reduce_motion", return_value=reduce_motion),
+            patch("services.settings_store.get_mobile_dock_joined", return_value=False),
+        ):
+            shell = MobileShell(ui_stub, stack, None, on_select_module=MagicMock())
+        return shell, page, ui_stub
+
+    def test_scroll_down_compacts_and_scroll_up_or_tap_expands(self) -> None:
+        from ui.theme import tokens as tok
+
+        shell, page, _ = self._make_shell(surface="floating", reduce_motion=False)
+        self.assertEqual(page._on_mobile_scroll, shell.on_content_scroll)
+        self.assertFalse(shell._dock_compacted)
+
+        with (
+            patch.object(tok, "ACTIVE_SURFACE_STYLE", "floating"),
+            patch.object(tok, "ACTIVE_GLASS_EFFECT", False),
+            patch("services.settings_store.get_reduce_motion", return_value=False),
+            patch("services.settings_store.get_mobile_dock_joined", return_value=False),
+        ):
+            shell.on_content_scroll(SimpleNamespace(pixels=20.0))
+            shell.on_content_scroll(SimpleNamespace(pixels=80.0))
+            self.assertTrue(shell._dock_compacted)
+            # Verifica capas animadas Tier A con márgenes simétricos y cero margin duplicado
+            self.assertTrue(shell._dock_anim_mode)
+            self.assertIsNone(shell._compact_nav_btn.margin)
+            self.assertIsNone(shell.mini_player.margin)
+            self.assertEqual(shell._nav_layer.opacity, 0.0)
+            self.assertEqual(shell._compact_pill_layer.opacity, 1.0)
+            self.assertEqual(shell._nav_layer.left, shell._nav_layer.right)
+            self.assertGreater(shell._mini_layer.left, shell._nav_layer.left)
+
+            # Tocar la cápsula compacta restaura la barra completa conservando márgenes laterales
+            with patch("ui.components.widgets.haptic"):
+                shell._on_expand_dock_tap()
+            self.assertFalse(shell._dock_compacted)
+            self.assertEqual(shell._nav_layer.opacity, 1.0)
+            self.assertEqual(shell._compact_pill_layer.opacity, 0.0)
+            self.assertEqual(shell._mini_layer.left, shell._nav_layer.left)
+
+            # Volver a bajar compacta, subir expande
+            shell.on_content_scroll(SimpleNamespace(pixels=140.0))
+            self.assertTrue(shell._dock_compacted)
+            shell.on_content_scroll(SimpleNamespace(pixels=100.0))
+            self.assertFalse(shell._dock_compacted)
+
+    def test_scroll_dock_respects_reduce_motion_docked_and_landscape(self) -> None:
+        from ui.theme import tokens as tok
+
+        # 1. Reduce motion activo -> nunca compacta
+        shell, _, _ = self._make_shell(surface="floating", reduce_motion=True)
+        with (
+            patch.object(tok, "ACTIVE_SURFACE_STYLE", "floating"),
+            patch("services.settings_store.get_reduce_motion", return_value=True),
+        ):
+            shell.on_content_scroll(SimpleNamespace(pixels=120.0))
+            self.assertFalse(shell._dock_compacted)
+
+        # 2. Modo docked sin cristal -> nunca compacta
+        shell_d, _, _ = self._make_shell(surface="docked", glass=False)
+        with (
+            patch.object(tok, "ACTIVE_SURFACE_STYLE", "docked"),
+            patch.object(tok, "ACTIVE_GLASS_EFFECT", False),
+            patch("services.settings_store.get_reduce_motion", return_value=False),
+        ):
+            shell_d.on_content_scroll(SimpleNamespace(pixels=120.0))
+            self.assertFalse(shell_d._dock_compacted)
+
+        # 3. Horizontal -> nunca compacta
+        shell_l, _, _ = self._make_shell(surface="floating", width=844, height=390)
+        with (
+            patch.object(tok, "ACTIVE_SURFACE_STYLE", "floating"),
+            patch("services.settings_store.get_reduce_motion", return_value=False),
+        ):
+            shell_l.on_content_scroll(SimpleNamespace(pixels=120.0))
+            self.assertFalse(shell_l._dock_compacted)
+
+        # 4. Preferencia de Config apagada -> nunca compacta
+        shell_off, _, _ = self._make_shell(surface="floating")
+        with (
+            patch.object(tok, "ACTIVE_SURFACE_STYLE", "floating"),
+            patch("services.settings_store.get_reduce_motion", return_value=False),
+            patch("services.settings_store.get_mobile_compact_nav_on_scroll", return_value=False),
+        ):
+            shell_off.on_content_scroll(SimpleNamespace(pixels=120.0))
+            self.assertFalse(shell_off._dock_compacted)
+
+    def test_retap_active_tab_closes_detail_or_scrolls_top(self) -> None:
+        shell, _, ui_stub = self._make_shell(surface="floating")
+        closed = MagicMock()
+        ui_stub._entity_view = SimpleNamespace(visible=True, _on_detail_back=closed)
+
+        with patch("ui.components.widgets.haptic"):
+            shell._on_nav_reselect(0)
+        closed.assert_called_once()
+
+
+class TestRadioStationsAndGhostDisabledE2E(unittest.TestCase):
+    """E2E: radio toast + badge en Cola + recent_radios + _ghost_btn disabled."""
+
+    def test_radio_start_persists_recent_and_shows_queue_badge(self) -> None:
+        from services import settings_store
+        from ui.player import bar_radio
+        from ui.player.player_queue import PlayerQueuePanel
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = os.path.join(tmp, "settings.json")
+            with patch.object(settings_store, "SETTINGS_JSON", cfg):
+                page = _fake_page(width=1280, height=800, platform="windows")
+                queue = PlayQueue()
+                bar = SimpleNamespace(
+                    _page_ref=page,
+                    queue=queue,
+                    _context_autoplay=None,
+                    _radio_request=None,
+                    _radio_seed=None,
+                    _last_radio_seed=None,
+                    _active_radio_label="",
+                    _effective_autoplay=lambda: True,
+                    _reset_radio_context=lambda: bar_radio._reset_radio_context(bar),
+                    _load_and_play_current=MagicMock(),
+                    subscribe=MagicMock(),
+                    subscribe_position=MagicMock(),
+                    unsubscribe=MagicMock(),
+                    unsubscribe_position=MagicMock(),
+                    is_playing=False,
+                    _position_ms=0,
+                    _duration_ms=0,
+                )
+                tr = Track(name="Jigsaw Falling Into Place", artist="Radiohead", album="In Rainbows", duration="4:09", img_url="", platform="spotify", id="r1")
+
+                with (
+                    patch("ui.player.bar_radio.build_playable_for_track", return_value=PlayableTrack(track=tr, path="", container="m4a", codec="aac", is_stream=True)),
+                    patch("ui.player.bar_radio.notify") as mock_notify,
+                ):
+                    bar_radio.start_radio(bar, tr)
+
+                mock_notify.assert_called_once()
+                self.assertEqual(bar._active_radio_label, "Jigsaw Falling Into Place")
+                recents = settings_store.get_recent_radios()
+                self.assertEqual(len(recents), 1)
+                self.assertEqual(recents[0]["name"], "Jigsaw Falling Into Place")
+
+                panel = PlayerQueuePanel(page, bar)
+                panel._refresh_queue_view(update=False)
+                self.assertTrue(panel._radio_badge.visible)
+                self.assertIn("Jigsaw Falling Into Place", panel._radio_badge_txt.value)
+
+                # Al limpiar contexto radio, el badge desaparece
+                bar_radio._reset_radio_context(bar)
+                panel._refresh_queue_view(update=False)
+                self.assertFalse(panel._radio_badge.visible)
+
+                # Eliminar del historial reciente
+                self.assertTrue(settings_store.remove_recent_radio("Jigsaw Falling Into Place", "Radiohead"))
+                self.assertEqual(settings_store.get_recent_radios(), [])
+
+    def test_ghost_btn_disabled_has_distinct_opacity_and_color(self) -> None:
+        from ui.components.buttons import _ghost_btn
+        from ui.theme.tokens import DISABLED_OPACITY
+
+        enabled = _ghost_btn("Ok", None, lambda _e: None, disabled=False)
+        disabled = _ghost_btn("Ok", None, lambda _e: None, disabled=True)
+        self.assertEqual(enabled.opacity, 1.0)
+        self.assertEqual(disabled.opacity, DISABLED_OPACITY)
+        self.assertNotEqual(
+            disabled.style.color[ft.ControlState.DEFAULT],
+            disabled.style.color[ft.ControlState.DISABLED],
+        )
+
+
+class TestStaticIntegrityAndI18nGate(unittest.TestCase):
+    """Gate anti-regresión: claves i18n completas y módulos UI importables sin errores."""
+
+    def test_all_literal_i18n_keys_in_modified_areas_exist_in_es_and_en(self) -> None:
+        es = json.loads((REPO_ROOT / "resources" / "i18n" / "es.json").read_text(encoding="utf-8"))
+        en = json.loads((REPO_ROOT / "resources" / "i18n" / "en.json").read_text(encoding="utf-8"))
+
+        target_files = [
+            REPO_ROOT / "ui" / "mobile" / "mini_player.py",
+            REPO_ROOT / "ui" / "mobile" / "shell.py",
+            REPO_ROOT / "ui" / "player" / "bar_layout.py",
+            REPO_ROOT / "ui" / "player" / "bar_radio.py",
+            REPO_ROOT / "ui" / "player" / "player_queue.py",
+            REPO_ROOT / "ui" / "views" / "library_sections.py",
+            REPO_ROOT / "ui" / "views" / "config_sections.py",
+            REPO_ROOT / "ui" / "components" / "buttons.py",
+        ]
+        missing: list[str] = []
+        for path in target_files:
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Call):
+                    continue
+                fn = node.func
+                name = fn.id if isinstance(fn, ast.Name) else (fn.attr if isinstance(fn, ast.Attribute) else "")
+                if name == "t" and node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
+                    key = node.args[0].value
+                    if key not in es or key not in en:
+                        missing.append(f"{path.name}:{node.lineno} -> {key}")
+                elif name == "tn" and len(node.args) >= 2:
+                    for arg in node.args[:2]:
+                        if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                            if arg.value not in es or arg.value not in en:
+                                missing.append(f"{path.name}:{node.lineno} -> {arg.value}")
+        self.assertEqual(missing, [], f"Claves i18n faltantes: {missing}")
+
+    def test_dotted_folder_names_not_truncated_and_unused_deps_absent(self) -> None:
+        from engine.download_paths import resolve_download_dir
+
+        with tempfile.TemporaryDirectory() as tmp:
+            for folder in ("Dr. Dre", "AC.DC", "Vol. 2"):
+                target = Path(tmp) / folder
+                resolved = resolve_download_dir(target, create=False)
+                self.assertEqual(resolved, target)
+            audio_file = Path(tmp) / "track.mp3"
+            self.assertEqual(resolve_download_dir(audio_file, create=False), Path(tmp))
+
+        reqs = (REPO_ROOT / "requirements.txt").read_text(encoding="utf-8").lower()
+        self.assertNotIn("pymongo==", reqs)
+        self.assertNotIn("redis==", reqs)
+
+    def test_fader_slider_adapts_radius_and_knob_across_presets(self) -> None:
+        from ui.player.bar_layout import NeoVolumeFader
+        from ui.theme import tokens as tok
+
+        with patch.object(tok, "ACTIVE_RADIUS_PRESET", "neo_ukiyo"):
+            fader = NeoVolumeFader(value=0.5, width=160, knob_width=8, knob_height=18)
+            self.assertEqual(fader._rail.border_radius, tok.RADIUS_NONE)
+            self.assertEqual(fader._knob.border_radius, tok.RADIUS_NONE)
+            self.assertEqual(fader._knob.width, 8.0)
+
+        with patch.object(tok, "ACTIVE_RADIUS_PRESET", "soft"), patch.object(tok, "RADIUS_SHARP", 8):
+            fader.sync_radius_preset()
+            self.assertEqual(fader._rail.border_radius, tok.RADIUS_PILL)
+            self.assertEqual(fader._knob.border_radius, 8)
+            self.assertEqual(fader._knob.width, 8.0)
+
+        with patch.object(tok, "ACTIVE_RADIUS_PRESET", "round"):
+            fader.sync_radius_preset()
+            self.assertEqual(fader._rail.border_radius, tok.RADIUS_PILL)
+            self.assertEqual(fader._fill.border_radius, tok.RADIUS_PILL)
+            self.assertEqual(fader._knob.border_radius, tok.RADIUS_PILL)
+            self.assertEqual(fader._knob.width, 4.0)
+            self.assertGreater(fader._rail.left, fader._knob.left + fader._knob.width)
+            self.assertLess(fader._fill.width, fader._knob.left)
+
+
+if __name__ == "__main__":
+    unittest.main()

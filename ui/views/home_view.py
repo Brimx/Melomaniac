@@ -625,8 +625,12 @@ class HomeView(ft.Container):
             tight=True,
         )
 
+        from ui.mobile.shell import notify_mobile_scroll
+
         self._body = ft.ListView(
             scroll=ft.ScrollMode.ALWAYS,
+            on_scroll=lambda e: notify_mobile_scroll(self._page_ref, e),
+            scroll_interval=120,
             controls=[
                 self._hero,
                 ft.Container(

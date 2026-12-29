@@ -282,6 +282,12 @@ def _on_mobile_dock_change(view, e=None) -> None:
     view._changed()
 
 
+def _on_mobile_compact_scroll_change(view, e=None) -> None:
+    enabled = bool(getattr(e.control, "value", True)) if e is not None else True
+    settings_store.set_mobile_compact_nav_on_scroll(enabled)
+    view._changed()
+
+
 def _on_enhanced_focus_change(view, e=None) -> None:
     from ui.components.widgets import apply_accessibility_theme
 

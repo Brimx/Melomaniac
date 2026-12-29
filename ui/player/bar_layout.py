@@ -1092,6 +1092,7 @@ class NeoVolumeFader(ft.Container):
         self._value = self._clamp(value)
         self._track_width = float(width) if width else 120.0
         self._track_height = float(track_height)
+        self._base_knob_width = float(knob_width)
         self._knob_width = float(knob_width)
         self._knob_height = float(knob_height)
         self._hit_height = float(hit_height)
@@ -1112,6 +1113,7 @@ class NeoVolumeFader(ft.Container):
             bgcolor=ACCENT,
             border_radius=RADIUS_NONE,
         )
+        self._fill._skip_radius_remap = True
         self._knob = ft.Container(
             width=self._knob_width,
             height=self._knob_height,
@@ -1121,19 +1123,22 @@ class NeoVolumeFader(ft.Container):
             left=0,
             top=(self._hit_height - self._knob_height) / 2,
         )
+        self._knob._skip_radius_remap = True
         self._rail = ft.Container(
             height=self._track_height,
             bgcolor=BG_SURFACE,
             border=ft.Border.all(1, BORDER_MUTED),
             border_radius=RADIUS_NONE,
-            alignment=ft.Alignment.CENTER_LEFT,
-            content=self._fill,
+            clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
             left=0,
             right=0,
             top=(self._hit_height - self._track_height) / 2,
         )
+        self._rail._skip_radius_remap = True
+        self._fill.left = 0
+        self._fill.top = (self._hit_height - self._track_height) / 2
         self._stack = ft.Stack(
-            controls=[self._rail, *self._ticks, self._knob],
+            controls=[self._rail, self._fill, *self._ticks, self._knob],
             height=self._hit_height,
             width=width,
             expand=True if expand else None,
@@ -1159,6 +1164,37 @@ class NeoVolumeFader(ft.Container):
             tooltip=self._fmt_tooltip(self._value),
             on_size_change=self._on_size_change,
         )
+        self.sync_radius_preset()
+
+    def sync_radius_preset(self) -> None:
+        """Adapta track y perilla al preset activo (Neo-Ukiyo / Suave / Material 3 en Redondo)."""
+        from ui.theme import tokens as _tok
+
+        preset = str(getattr(_tok, "ACTIVE_RADIUS_PRESET", "neo_ukiyo") or "neo_ukiyo").lower()
+        self._m3_split = preset == "round"
+        if self._m3_split:
+            # Estilo Material 3 (2024): perilla vertical tipo cápsula (4 px) con hueco a cada lado.
+            self._rail.border_radius = RADIUS_PILL
+            self._fill.border_radius = RADIUS_PILL
+            self._knob.border_radius = RADIUS_PILL
+            self._knob.bgcolor = ACCENT
+            self._knob.border = None
+            self._knob_width = 4.0
+        elif preset == "soft":
+            self._rail.border_radius = RADIUS_PILL
+            self._fill.border_radius = RADIUS_PILL
+            self._knob.border_radius = _tok.RADIUS_SHARP
+            self._knob.bgcolor = TEXT_PRIMARY
+            self._knob.border = ft.Border.all(0.8, ACCENT)
+            self._knob_width = self._base_knob_width
+        else:
+            self._rail.border_radius = RADIUS_NONE
+            self._fill.border_radius = RADIUS_NONE
+            self._knob.border_radius = RADIUS_NONE
+            self._knob.bgcolor = TEXT_PRIMARY
+            self._knob.border = ft.Border.all(0.8, ACCENT)
+            self._knob_width = self._base_knob_width
+        self._knob.width = self._knob_width
         self._sync_geometry()
 
     @staticmethod
@@ -1193,9 +1229,20 @@ class NeoVolumeFader(ft.Container):
         kw = self._knob_width
         w = max(float(kw), self._track_width)
         usable = max(0.0, w - kw)
-        fill_w = min(w, w * self._value)
-        self._fill.width = fill_w
-        self._knob.left = max(0.0, min(usable, usable * self._value))
+        knob_x = max(0.0, min(usable, usable * self._value))
+        self._knob.left = knob_x
+        if getattr(self, "_m3_split", False):
+            gap = 4.0
+            self._fill.left = 0.0
+            self._fill.width = max(0.0, knob_x - gap)
+            rail_left = min(w, knob_x + kw + gap)
+            self._rail.left = rail_left
+            self._rail.right = 0.0
+        else:
+            self._rail.left = 0.0
+            self._rail.right = 0.0
+            self._fill.left = 0.0
+            self._fill.width = min(w, w * self._value)
         for tick, stop in zip(self._ticks, self._stops):
             tick.left = max(0.0, min(w - 1, usable * stop + kw / 2 - 0.5))
 
@@ -1294,7 +1341,7 @@ def _build_volume_and_queue_section(bar) -> ft.Row:
     bar._queue_btn = ft.Container(
         bgcolor=OVERLAY_08,
         border=ft.Border.all(1, BORDER_MUTED),
-        border_radius=RADIUS_NONE,
+        border_radius=RADIUS_SHARP,
         padding=ft.Padding.symmetric(horizontal=SPACE_2, vertical=SPACE_0),
         height=32,
         alignment=ft.Alignment.CENTER,
@@ -1325,7 +1372,7 @@ def _build_volume_and_queue_section(bar) -> ft.Row:
         height=22,
         padding=ft.Padding.symmetric(horizontal=SPACE_1, vertical=0),
         border=ft.Border.all(0.8, ft.Colors.TRANSPARENT),
-        border_radius=RADIUS_NONE,
+        border_radius=RADIUS_SHARP,
         alignment=ft.Alignment.CENTER,
         ink=True,
         visible=False,
@@ -1349,7 +1396,7 @@ def _build_volume_and_queue_section(bar) -> ft.Row:
             width=28,
             height=28,
             alignment=ft.Alignment.CENTER,
-            border_radius=RADIUS_NONE,
+            border_radius=RADIUS_SHARP,
             tooltip=t("player.audio.output_device"),
         ),
     )
@@ -1373,8 +1420,31 @@ def _assemble_bar_row(
     # Laterales con el mismo peso: el transporte queda centrado respecto al
     # ancho de la ventana y el centro (CAVA + progreso) crece con expand.
     bar._center_host.expand = 4
+    def _on_track_secondary_tap(e) -> None:
+        if getattr(getattr(bar, "queue", None), "current", None) is None:
+            return
+        from ui.components.context_menu import show_context_menu
+
+        pos = getattr(e, "global_position", None)
+        show_context_menu(
+            bar._page_ref,
+            bar.build_active_track_actions,
+            title=getattr(getattr(bar, "_title_txt", None), "value", None) or None,
+            x=getattr(pos, "x", None),
+            y=getattr(pos, "y", None),
+        )
+
+    bar._track_info_gesture = ft.GestureDetector(
+        content=ft.Row(
+            controls=[thumb_wrap, meta_col],
+            spacing=SPACE_1,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            tight=True,
+        ),
+        on_secondary_tap_down=_on_track_secondary_tap,
+    )
     left_row = ft.Row(
-        controls=[thumb_wrap, meta_col, bar._fav_btn, bar._metadata_btn, bar._track_menu_btn],
+        controls=[bar._track_info_gesture, bar._fav_btn, bar._metadata_btn, bar._track_menu_btn],
         spacing=SPACE_1,
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
         tight=True,

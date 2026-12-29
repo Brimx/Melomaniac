@@ -181,10 +181,14 @@ class FlowView(ft.Container):
             self._body_col,
             width=self._editorial_width(),
         )
+        from ui.mobile.shell import notify_mobile_scroll
+
         self.content = ft.Column(
             [self._body_wrap],
             expand=True,
             scroll=ft.ScrollMode.AUTO,
+            on_scroll=lambda e: notify_mobile_scroll(self._page_ref, e),
+            scroll_interval=120,
             horizontal_alignment=ft.CrossAxisAlignment.STRETCH if compact_shell else ft.CrossAxisAlignment.CENTER,
         )
         reserve_overlay(self.content, page)

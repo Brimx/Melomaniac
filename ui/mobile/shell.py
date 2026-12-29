@@ -18,7 +18,7 @@ from typing import Any, Callable
 import flet as ft
 
 from core.i18n import t
-from ui.components.widgets import app_text, close_dialog, fade_hairline, safe_update
+from ui.components.widgets import app_text, close_dialog, fade_hairline, safe_update, spawn_task
 from ui.mobile.mini_player import MobileMiniPlayer
 from ui.shell.nav_rail import (
     ACTIVITY_MODULE_IDX, FLOW_MODULE_IDX, HOME_MODULE_IDX, LISTENING_MODULE_IDX,
@@ -36,9 +36,13 @@ from ui.theme.tokens import (
     FS_BODY,
     FS_META,
     MOBILE_HEADER_H,
+    MOBILE_MINI_PLAYER_H,
     MOBILE_NAV_BAR_H,
     MOBILE_TOUCH_TARGET,
+    MOTION_ENTER_MS,
     MOTION_HOVER_MS,
+    MOTION_PANEL_MS,
+    RADIUS_PILL,
     RADIUS_SHARP,
     SPACE_0,
     SPACE_1,
@@ -231,6 +235,18 @@ def handle_mobile_back(ui: Any) -> str:
     return "exit"
 
 
+SCROLL_COMPACT_DOWN_PX = 48.0
+SCROLL_EXPAND_UP_PX = 24.0
+SCROLL_TOP_PX = 16.0
+
+
+def notify_mobile_scroll(page: Any, event: Any) -> None:
+    """Reenvía un evento de scroll al MobileShell si está montado en ``page``."""
+    cb = getattr(page, "_on_mobile_scroll", None) if page is not None else None
+    if callable(cb):
+        cb(event)
+
+
 class MobileNavBar(ft.Container):
     """Barra inferior plana Neo-Ukiyo solo-iconos (sin labels ni píldora Material)."""
 
@@ -239,9 +255,11 @@ class MobileNavBar(ft.Container):
         destinations: tuple[tuple[int, str, str], ...],
         *,
         on_select: Callable[[int], None],
+        on_reselect: Callable[[int], None] | None = None,
     ) -> None:
         self._dests = destinations
         self._on_select = on_select
+        self._on_reselect = on_reselect
         self._selected_index: int = 0
         self._compact_height: bool = False
         self.destinations: list[ft.Control] = []
@@ -250,7 +268,6 @@ class MobileNavBar(ft.Container):
 
         for idx, (_mod_idx, label_key, glyph) in enumerate(destinations):
             active = idx == 0
-            from ui.theme.tokens import RADIUS_PILL
 
             bar = ft.Container(
                 width=24,
@@ -353,7 +370,10 @@ class MobileNavBar(ft.Container):
         changed = int(idx) != self._selected_index
         self.selected_index = idx
         if not changed:
-            self._on_select(idx)
+            if self._on_reselect is not None:
+                self._on_reselect(idx)
+            else:
+                self._on_select(idx)
             return
         self._on_select(idx)
 
@@ -480,7 +500,32 @@ class MobileShell(ft.SafeArea):
         self.nav_bar = MobileNavBar(
             MOBILE_NAV_DESTS,
             on_select=self._on_nav_idx,
+            on_reselect=self._on_nav_reselect,
         )
+        self._dock_compacted: bool = False
+        self._scroll_last_px: float = 0.0
+        self._scroll_accum: float = 0.0
+        self._dock_slot: ft.Container | None = None
+        self._dock_anim_mode: bool = False
+        self._dock_pad: tuple[float, float, float] = (0.0, 0.0, 0.0)
+        self._nav_layer: ft.Container | None = None
+        self._compact_pill_layer: ft.Container | None = None
+        self._mini_layer: ft.Container | None = None
+        self._compact_nav_icon = app_icon(PIcons.HOUSE, size=22, color=ACCENT, fill=True)
+        self._compact_nav_btn = ft.Container(
+            width=MOBILE_TOUCH_TARGET,
+            height=MOBILE_TOUCH_TARGET,
+            alignment=ft.Alignment.CENTER,
+            ink=True,
+            tooltip=t("nav.home"),
+            on_click=self._on_expand_dock_tap,
+            content=self._compact_nav_icon,
+        )
+        if self._page_ref is not None:
+            try:
+                setattr(self._page_ref, "_on_mobile_scroll", self.on_content_scroll)
+            except Exception:
+                pass
         self._module_stack = module_stack
         # ``module_stack`` trae la textura de fondo y, encima, las vistas: solo
         # estas bajan bajo la cabecera; la textura sigue detrás del cristal.
@@ -515,9 +560,81 @@ class MobileShell(ft.SafeArea):
         self.header.height = target_header_h
         if self.nav_bar.set_compact_height(want_landscape, update=False):
             changed = True
+        if want_landscape and self._dock_compacted:
+            self.set_dock_compacted(False, update=update)
         if update and changed:
             safe_update(self.header)
             safe_update(self.nav_bar)
+
+    def _can_compact_dock(self) -> bool:
+        """El compactado al hacer scroll solo aplica en floating/glass, vertical y sin movimiento reducido."""
+        from services import settings_store
+        from ui.theme import tokens as _tok
+
+        if self._is_landscape:
+            return False
+        if not (_tok.ACTIVE_SURFACE_STYLE == "floating" or _tok.ACTIVE_GLASS_EFFECT):
+            return False
+        try:
+            if settings_store.get_reduce_motion():
+                return False
+            if not settings_store.get_mobile_compact_nav_on_scroll():
+                return False
+        except Exception:
+            pass
+        return True
+
+    def on_content_scroll(self, event_or_pixels: Any) -> bool:
+        """Compacta el dock al bajar (>48 px) y lo expande al subir (>24 px) o llegar arriba."""
+        if not self._can_compact_dock():
+            if self._dock_compacted:
+                return self.set_dock_compacted(False)
+            return False
+        raw = event_or_pixels if isinstance(event_or_pixels, (int, float)) else getattr(event_or_pixels, "pixels", 0.0)
+        try:
+            pixels = max(0.0, float(raw or 0.0))
+        except (TypeError, ValueError):
+            return False
+        if pixels <= SCROLL_TOP_PX:
+            self._scroll_last_px = pixels
+            self._scroll_accum = 0.0
+            return self.set_dock_compacted(False)
+        delta = pixels - self._scroll_last_px
+        self._scroll_last_px = pixels
+        if delta > 0.0:
+            self._scroll_accum = delta if self._scroll_accum < 0.0 else self._scroll_accum + delta
+            if self._scroll_accum >= SCROLL_COMPACT_DOWN_PX:
+                self._scroll_accum = 0.0
+                return self.set_dock_compacted(True)
+        elif delta < 0.0:
+            self._scroll_accum = delta if self._scroll_accum > 0.0 else self._scroll_accum + delta
+            if self._scroll_accum <= -SCROLL_EXPAND_UP_PX:
+                self._scroll_accum = 0.0
+                return self.set_dock_compacted(False)
+        return False
+
+    def set_dock_compacted(self, compacted: bool, *, update: bool = True) -> bool:
+        """Alterna el dock inferior entre barra completa y cápsula compacta + mini-player."""
+        want = bool(compacted) and self._can_compact_dock()
+        if want == self._dock_compacted:
+            return False
+        self._dock_compacted = want
+        slot = self._dock_slot
+        if slot is not None:
+            if self._dock_anim_mode:
+                self._apply_dock_layer_geometry()
+            else:
+                slot.content = self._build_dock_inner()
+            if update:
+                safe_update(slot)
+        return True
+
+    def _on_expand_dock_tap(self, _e=None) -> None:
+        from ui.components.widgets import haptic
+
+        haptic(self._page_ref, "selection")
+        self._scroll_accum = 0.0
+        self.set_dock_compacted(False)
 
     def _compose_body_layout(self) -> ft.Control:
         """Con ``floating`` o cristal activo superpone mini reproductor y nav sobre el scroll."""
@@ -568,19 +685,171 @@ class MobileShell(ft.SafeArea):
             if view.margin != margin:
                 view.margin = margin
 
+    def _style_compact_pill(self, pill_h: int) -> tuple[float, float, float]:
+        from ui.components.surfaces import apply_surface_style, outer_margin
+        from ui.theme import tokens as _tok
+
+        self._compact_nav_btn.width = pill_h
+        self._compact_nav_btn.height = pill_h
+        apply_surface_style(self._compact_nav_btn, kind="mobile_nav", is_mobile=True)
+        pad = outer_margin(self._compact_nav_btn)
+        if _tok.ACTIVE_RADIUS_PRESET == "round" and (
+            _tok.ACTIVE_SURFACE_STYLE == "floating" or _tok.ACTIVE_GLASS_EFFECT
+        ):
+            self._compact_nav_btn.border_radius = RADIUS_PILL
+        if pad is None:
+            return (0.0, 0.0, 0.0)
+        return (float(pad.left or 0.0), float(pad.right or 0.0), float(pad.bottom or 0.0))
+
+    def _apply_dock_layer_geometry(self) -> None:
+        """Posiciona las 3 capas del dock para animación Tier A en GPU (1 patch)."""
+        if self._dock_slot is None or self._nav_layer is None or self._compact_pill_layer is None or self._mini_layer is None:
+            return
+        visible = bool(self.mini_player.visible)
+        compact = bool(self._dock_compacted and self._can_compact_dock())
+        pill_h = MOBILE_MINI_PLAYER_H if visible else MOBILE_NAV_BAR_H
+        pad_l, pad_r, pad_b = self._style_compact_pill(pill_h)
+        self._dock_pad = (pad_l, pad_r, pad_b)
+
+        if compact:
+            self._nav_layer.left = pad_l
+            self._nav_layer.right = pad_r
+            self._nav_layer.bottom = max(0.0, pad_b - 16.0)
+            self._nav_layer.opacity = 0.0
+            self._nav_layer.ignore_interactions = True
+
+            self._compact_pill_layer.left = pad_l
+            self._compact_pill_layer.bottom = pad_b
+            self._compact_pill_layer.opacity = 1.0
+            self._compact_pill_layer.scale = 1.0
+            self._compact_pill_layer.ignore_interactions = False
+
+            self._mini_layer.left = pad_l + pill_h + SPACE_2
+            self._mini_layer.right = pad_r
+            self._mini_layer.bottom = pad_b
+            self._mini_layer.visible = visible
+            self._dock_slot.height = pad_b + pill_h + 2
+        else:
+            self._nav_layer.left = pad_l
+            self._nav_layer.right = pad_r
+            self._nav_layer.bottom = pad_b
+            self._nav_layer.opacity = 1.0
+            self._nav_layer.ignore_interactions = False
+
+            self._compact_pill_layer.left = pad_l
+            self._compact_pill_layer.bottom = pad_b
+            self._compact_pill_layer.opacity = 0.0
+            self._compact_pill_layer.scale = 0.82
+            self._compact_pill_layer.ignore_interactions = True
+
+            self._mini_layer.left = pad_l
+            self._mini_layer.right = pad_r
+            self._mini_layer.bottom = pad_b + MOBILE_NAV_BAR_H + SPACE_2
+            self._mini_layer.visible = visible
+            self._dock_slot.height = (
+                pad_b + MOBILE_NAV_BAR_H + (SPACE_2 + MOBILE_MINI_PLAYER_H if visible else 0) + 2
+            )
+
     def _compose_dock(self) -> ft.Control:
-        """Barras inferiores superpuestas: dos cápsulas o, si se elige, una sola."""
+        """Contenedor animado Tier A para el dock inferior superpuesto."""
         from services import settings_store
         from ui.components.surfaces import apply_surface_style, outer_margin
         from ui.theme import tokens as _tok
 
-        visible = bool(self.mini_player.visible)
-        if not settings_store.get_mobile_dock_joined():
+        if not hasattr(self, "_compact_nav_btn"):
+            visible = bool(self.mini_player.visible)
+            if not settings_store.get_mobile_dock_joined():
+                self._mini_companion = ft.Container(
+                    content=self.mini_player, padding=outer_margin(self.mini_player), visible=visible,
+                )
+                nav = ft.Container(content=self.nav_bar, padding=outer_margin(self.nav_bar))
+                return ft.Column([self._mini_companion, nav], spacing=SPACE_0, tight=True)
             self._mini_companion = ft.Container(
-                content=self.mini_player, padding=outer_margin(self.mini_player), visible=visible,
+                height=1,
+                visible=visible,
+                bgcolor=_tok.GLASS_BORDER if _tok.ACTIVE_GLASS_EFFECT else _tok.BORDER_MUTED,
             )
-            nav = ft.Container(content=self.nav_bar, padding=outer_margin(self.nav_bar))
-            return ft.Column([self._mini_companion, nav], spacing=SPACE_0, tight=True)
+            dock = apply_surface_style(
+                ft.Container(content=ft.Column(
+                    [self.mini_player, self._mini_companion, self.nav_bar], spacing=SPACE_0, tight=True,
+                )),
+                kind="mobile_dock",
+                is_mobile=True,
+            )
+            return ft.Container(content=dock, padding=outer_margin(dock))
+
+        self._dock_slot = ft.Container(
+            animate=ft.Animation(MOTION_PANEL_MS, ft.AnimationCurve.EASE_IN_OUT),
+        )
+        if not settings_store.get_mobile_dock_joined():
+            self._dock_anim_mode = True
+            if hasattr(self.mini_player, "refresh_surface_style"):
+                self.mini_player.refresh_surface_style(update=False)
+            self.mini_player.margin = None
+            if hasattr(self.nav_bar, "refresh_surface_style"):
+                self.nav_bar.refresh_surface_style(update=False)
+            self.nav_bar.margin = None
+            pos_anim = ft.Animation(MOTION_PANEL_MS, ft.AnimationCurve.EASE_IN_OUT)
+            fade_anim = ft.Animation(MOTION_ENTER_MS, ft.AnimationCurve.EASE_OUT)
+            self._nav_layer = ft.Container(
+                content=self.nav_bar,
+                animate_position=pos_anim,
+                animate_opacity=fade_anim,
+            )
+            self._compact_pill_layer = ft.Container(
+                content=self._compact_nav_btn,
+                animate_position=pos_anim,
+                animate_opacity=fade_anim,
+                animate_scale=fade_anim,
+            )
+            self._mini_layer = ft.Container(
+                content=self.mini_player,
+                animate_position=pos_anim,
+                animate_opacity=fade_anim,
+            )
+            self._mini_companion = self._mini_layer
+            self._dock_slot.content = ft.Stack(
+                controls=[self._nav_layer, self._compact_pill_layer, self._mini_layer],
+                clip_behavior=ft.ClipBehavior.NONE,
+                expand=True,
+            )
+            self._apply_dock_layer_geometry()
+            return self._dock_slot
+
+        self._dock_anim_mode = False
+        self._nav_layer = None
+        self._compact_pill_layer = None
+        self._mini_layer = None
+        self._dock_slot.content = self._build_dock_inner()
+        return self._dock_slot
+
+    def _build_dock_inner(self) -> ft.Control:
+        """Dock unido (cuando ``mobile_dock_joined`` está activo)."""
+        from ui.components.surfaces import apply_surface_style, outer_margin
+        from ui.theme import tokens as _tok
+
+        visible = bool(self.mini_player.visible)
+        if self._dock_compacted and self._can_compact_dock():
+            pill_h = MOBILE_MINI_PLAYER_H if visible else MOBILE_NAV_BAR_H
+            pad_l, pad_r, pad_b = self._style_compact_pill(pill_h)
+            self.mini_player.refresh_surface_style(update=False)
+            self.mini_player.margin = None
+            self._mini_companion = ft.Container(
+                content=self.mini_player,
+                expand=True,
+                visible=visible,
+            )
+            row = ft.Row(
+                controls=[self._compact_nav_btn, self._mini_companion],
+                spacing=SPACE_2,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            )
+            return ft.Container(content=row, padding=ft.Padding(pad_l, 0, pad_r, pad_b))
+
+        self.mini_player.refresh_surface_style(update=False)
+        self.nav_bar.refresh_surface_style(update=False)
+        self.mini_player.margin = None
+        self.nav_bar.margin = None
         self._mini_companion = ft.Container(
             height=1,
             visible=visible,
@@ -596,6 +865,10 @@ class MobileShell(ft.SafeArea):
         return ft.Container(content=dock, padding=outer_margin(dock))
 
     def _sync_mini_companion(self, visible: bool) -> None:
+        if self._dock_anim_mode and self._dock_slot is not None:
+            self._apply_dock_layer_geometry()
+            safe_update(self._dock_slot)
+            return
         companion = self._mini_companion
         if companion is not None and companion.visible != visible:
             companion.visible = visible
@@ -679,6 +952,74 @@ class MobileShell(ft.SafeArea):
             self._prev_non_config_module = mod_idx
             self._on_select_module(mod_idx)
 
+    def _on_nav_reselect(self, idx: int) -> None:
+        """Re-tocar la pestaña activa cierra detalle abierto o sube la vista al inicio."""
+        from ui.components.widgets import haptic
+
+        haptic(self._page_ref, "selection")
+        self._scroll_last_px = 0.0
+        self._scroll_accum = 0.0
+        self.set_dock_compacted(False)
+        if not (0 <= idx < len(MOBILE_NAV_DESTS)):
+            return
+        mod_idx = MOBILE_NAV_DESTS[idx][0]
+        entity = getattr(self._ui, "_entity_view", None)
+        if entity is not None and bool(getattr(entity, "visible", False)):
+            closer = getattr(entity, "_on_detail_back", None)
+            if callable(closer):
+                closer()
+                return
+        if mod_idx == 1:
+            lib = getattr(self._ui, "_panel_biblioteca", None)
+            if lib is not None and getattr(lib, "_detail", None) is not None:
+                closer = (
+                    getattr(lib, "_on_back_from_detail", None)
+                    or getattr(lib, "close_detail", None)
+                    or getattr(lib, "_close_detail", None)
+                )
+                if callable(closer):
+                    closer()
+                    return
+        elif mod_idx == SEARCH_MODULE_IDX:
+            search = getattr(self._ui, "_panel_buscar", None)
+            detail_box = getattr(search, "_detail_box", None) if search is not None else None
+            if detail_box is not None and bool(getattr(detail_box, "visible", False)):
+                closer = getattr(search, "_on_detail_back", None) or getattr(search, "_close_detail", None)
+                if callable(closer):
+                    closer()
+                    return
+        self._scroll_active_module_top(mod_idx)
+
+    def _scroll_active_module_top(self, mod_idx: int) -> None:
+        target = None
+        if mod_idx == HOME_MODULE_IDX:
+            target = getattr(getattr(self._ui, "_panel_inicio", None), "_body", None)
+        elif mod_idx == 1:
+            lib = getattr(self._ui, "_panel_biblioteca", None)
+            if lib is not None:
+                cat = getattr(lib, "_catalog_pane", None)
+                target = (
+                    getattr(lib, "_catalog_list", None)
+                    if cat is not None and bool(getattr(cat, "visible", False))
+                    else getattr(lib, "_grid", None)
+                )
+        elif mod_idx == SEARCH_MODULE_IDX:
+            target = getattr(getattr(self._ui, "_panel_buscar", None), "_results_lv", None)
+        elif mod_idx == FLOW_MODULE_IDX:
+            target = getattr(getattr(self._ui, "_panel_flow", None), "content", None)
+        if target is None or not hasattr(target, "scroll_to"):
+            return
+
+        async def _to_top() -> None:
+            try:
+                await target.scroll_to(offset=0, duration=MOTION_PANEL_MS)
+            except Exception:
+                pass
+
+        coro = _to_top()
+        if spawn_task(coro) is None:
+            coro.close()
+
     def _on_nav_change(self, e) -> None:
         try:
             idx = int(getattr(e.control, "selected_index", 0))
@@ -750,12 +1091,19 @@ class MobileShell(ft.SafeArea):
             )
         if module_idx in _SECONDARY:
             self.nav_bar.selected_index = -1
+            self._compact_nav_icon.value = PIcons.HOUSE
+            self._compact_nav_btn.tooltip = t("nav.home")
         else:
             for nav_pos, (mod_idx, _key, _glyph) in enumerate(MOBILE_NAV_DESTS):
                 if mod_idx == module_idx:
                     self._prev_non_config_module = mod_idx
                     self.nav_bar.selected_index = nav_pos
+                    self._compact_nav_icon.value = _glyph
+                    self._compact_nav_btn.tooltip = t(_key)
                     break
+        self._scroll_last_px = 0.0
+        self._scroll_accum = 0.0
+        self.set_dock_compacted(False, update=True)
         safe_update(self.header)
         safe_update(self.nav_bar)
 

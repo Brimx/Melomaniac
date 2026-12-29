@@ -799,6 +799,7 @@ class ConfigView(ft.Container):
     _on_glass_grain_change = config_preferences._on_glass_grain_change
     _on_queue_overlay_change = config_preferences._on_queue_overlay_change
     _on_mobile_dock_change = config_preferences._on_mobile_dock_change
+    _on_mobile_compact_scroll_change = config_preferences._on_mobile_compact_scroll_change
     _on_enhanced_focus_change = config_preferences._on_enhanced_focus_change
     _on_ui_scale_change = config_preferences._on_ui_scale_change
     _on_font_scale_change = config_preferences._on_font_scale_change

@@ -123,6 +123,10 @@ def run_flet_pack(root: Path, native_artifact: Path | None = None) -> None:
         "--",
         "--collect-data",
         "ytmusicapi",
+        "--exclude-module",
+        "pymongo",
+        "--exclude-module",
+        "redis",
     ]
     env = os.environ.copy()
     env["FLET_DESKTOP_FLAVOR"] = "light"

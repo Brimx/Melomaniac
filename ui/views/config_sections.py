@@ -1310,6 +1310,19 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
         if is_mobile_cfg
         else None
     )
+    view._mobile_compact_scroll_sw = app_switch(
+        value=settings_store.get_mobile_compact_nav_on_scroll(),
+        on_change=getattr(view, "_on_mobile_compact_scroll_change", None),
+    )
+    view._mobile_compact_scroll_row = (
+        cfg_row(
+            t("config.appearance.style.compact_scroll_label"),
+            t("config.appearance.style.compact_scroll_desc"),
+            view._mobile_compact_scroll_sw,
+        )
+        if is_mobile_cfg
+        else None
+    )
     estilo_card = cfg_card(
         t("config.appearance.style.card_title"),
         t("config.appearance.style.card_subtitle"),
@@ -1334,7 +1347,7 @@ def build_apariencia_section(view: Any) -> list[ft.Control]:
             ),
             view._glass_grain_row,
             *(
-                [view._mobile_dock_row]
+                [view._mobile_dock_row, view._mobile_compact_scroll_row]
                 if is_mobile_cfg
                 else [
                     cfg_row(

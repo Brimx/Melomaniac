@@ -37,7 +37,6 @@ from ui.theme.tokens import (
     SPACE_2,
     SPACE_3,
     SPACE_5,
-    TEXT_DIM,
     TEXT_MUTED,
     TEXT_PRIMARY,
 )
@@ -199,6 +198,7 @@ def _ghost_btn(text: str, icon: str | None, on_click, width=None, height=None, d
         icon=btn_icon,
         on_click=on_click,
         disabled=disabled,
+        opacity=DISABLED_OPACITY if disabled else 1.0,
         style=ft.ButtonStyle(
             bgcolor={
                 ft.ControlState.DEFAULT: BG_SURFACE,
@@ -209,7 +209,7 @@ def _ghost_btn(text: str, icon: str | None, on_click, width=None, height=None, d
             color={
                 ft.ControlState.DEFAULT: TEXT_MUTED,
                 ft.ControlState.HOVERED: TEXT_PRIMARY,
-                ft.ControlState.DISABLED: TEXT_DIM,
+                ft.ControlState.DISABLED: ft.Colors.with_opacity(DISABLED_OPACITY, TEXT_MUTED),
             },
             elevation={
                 ft.ControlState.DEFAULT: PAPER_LIFT_SM,

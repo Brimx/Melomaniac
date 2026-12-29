@@ -114,7 +114,6 @@ class MobileMiniPlayer(ft.Container):
         )
 
         body_tap = ft.Container(
-            expand=True,
             ink=True,
             padding=ft.Padding.only(left=SPACE_3, right=SPACE_2),
             on_click=self._on_open_now_playing,
@@ -133,10 +132,17 @@ class MobileMiniPlayer(ft.Container):
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
         )
+        self._body_gesture = ft.GestureDetector(
+            content=body_tap,
+            expand=True,
+            on_long_press=self._on_long_press,
+            on_secondary_tap_down=self._on_secondary_tap_down,
+            on_horizontal_drag_end=self._on_horizontal_drag_end,
+        )
 
         content_row = ft.Row(
             controls=[
-                body_tap,
+                self._body_gesture,
                 self._play_btn,
                 self._next_btn,
             ],
@@ -208,6 +214,60 @@ class MobileMiniPlayer(ft.Container):
         pb = self._player_bar
         if pb is not None and hasattr(pb, "_on_next_click"):
             pb._on_next_click(None)
+
+    def _on_prev_track(self, _e=None) -> None:
+        from ui.components.widgets import haptic
+
+        haptic(self._page_ref, "light")
+        pb = self._player_bar
+        if pb is not None and hasattr(pb, "_on_prev_click"):
+            pb._on_prev_click(None)
+
+    def _on_horizontal_drag_end(self, e) -> None:
+        vel = getattr(e, "primary_velocity", None)
+        if vel is None:
+            vel_obj = getattr(e, "velocity", None)
+            vel = getattr(vel_obj, "x", 0.0) if vel_obj is not None else 0.0
+        try:
+            speed = float(vel or 0.0)
+        except (TypeError, ValueError):
+            return
+        if speed <= -240.0:
+            self._on_next_track()
+        elif speed >= 240.0:
+            self._on_prev_track()
+
+    def _open_track_menu(self, *, x: float | None = None, y: float | None = None) -> None:
+        pb = self._player_bar
+        queue = getattr(pb, "queue", None) if pb is not None else None
+        if getattr(queue, "current", None) is None:
+            return
+        from ui.components.context_menu import show_context_menu
+        from ui.components.widgets import haptic
+
+        haptic(self._page_ref, "medium")
+        actions_fn = getattr(pb, "build_active_track_actions", None)
+        if not callable(actions_fn):
+            from ui.player.bar_actions import build_active_track_actions
+
+            actions_fn = lambda: build_active_track_actions(pb)
+        show_context_menu(
+            self._page_ref,
+            actions_fn,
+            title=self._title_text.value or None,
+            x=x,
+            y=y,
+        )
+
+    def _on_long_press(self, _e=None) -> None:
+        self._open_track_menu()
+
+    def _on_secondary_tap_down(self, e) -> None:
+        pos = getattr(e, "global_position", None)
+        self._open_track_menu(
+            x=getattr(pos, "x", None),
+            y=getattr(pos, "y", None),
+        )
 
     def _on_open_now_playing(self, _e=None) -> None:
         pb = self._player_bar

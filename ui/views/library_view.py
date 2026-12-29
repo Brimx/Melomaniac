@@ -325,12 +325,18 @@ class LibraryView(ft.Container):
 
         self._playlists_row = ft.Row(wrap=True, spacing=SPACE_3, run_spacing=SPACE_3)
         self._grid_row = ft.Row(wrap=True, spacing=SPACE_3, run_spacing=SPACE_3)
+        from ui.mobile.shell import notify_mobile_scroll
+
+        def _on_grid_scroll_wrap(e) -> None:
+            library_cards._on_grid_scroll(self, e)
+            notify_mobile_scroll(self._page_ref, e)
+
         self._grid = ft.ListView(
             controls=[self._grid_row],
             expand=True,
             spacing=SPACE_3,
             visible=True,
-            on_scroll=lambda e: library_cards._on_grid_scroll(self, e),
+            on_scroll=_on_grid_scroll_wrap,
             scroll_interval=120,
         )
         reserve_overlay(self._grid, self._page_ref)
@@ -341,6 +347,8 @@ class LibraryView(ft.Container):
             spacing=SPACE_3,
             cache_extent=360,
             scroll=ft.ScrollMode.ALWAYS,
+            on_scroll=lambda e: notify_mobile_scroll(self._page_ref, e),
+            scroll_interval=120,
         )
         reserve_overlay(self._catalog_list, self._page_ref)
         self._catalog_stack = ft.Stack(

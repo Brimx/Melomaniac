@@ -39,6 +39,24 @@ def start_radio(bar, track: Track) -> None:
         return
     bar._reset_radio_context()
     bar._radio_seed = seed.track
+    seed_name = (getattr(seed.track, "name", "") or "").strip()
+    seed_artist = (getattr(seed.track, "artist", "") or "").strip()
+    bar._active_radio_label = seed_name or seed_artist
+    if seed_name:
+        try:
+            settings_store.record_recent_radio(
+                seed_name,
+                seed_artist,
+                platform=str(getattr(seed.track, "platform", "") or ""),
+                track_id=str(getattr(seed.track, "id", "") or ""),
+                img_url=str(getattr(seed.track, "img_url", "") or ""),
+                source_path=str(getattr(seed, "path", "") or getattr(seed.track, "source_path", "") or ""),
+                source_url=str(getattr(seed.track, "source_url", "") or ""),
+            )
+        except Exception:
+            pass
+    if bar._active_radio_label:
+        notify(bar._page_ref, t("player.radio.started", seed=bar._active_radio_label))
     bar.queue.set_tracks([seed])
     bar._load_and_play_current()
 
@@ -48,6 +66,7 @@ def _reset_radio_context(bar) -> None:
     bar._radio_request = None
     bar._radio_seed = None
     bar._last_radio_seed = None
+    bar._active_radio_label = ""
 
 
 def _radio_track_started(bar, item: PlayableTrack) -> None:

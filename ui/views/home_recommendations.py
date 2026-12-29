@@ -22,7 +22,7 @@ from ui.theme.tokens import (
     FS_META,
     FS_SM,
     PAPER_LIFT_SM,
-    RADIUS_SHARP,
+    RADIUS_SM,
     SPACE_1,
     TEXT_MUTED,
     TEXT_PRIMARY,
@@ -401,7 +401,7 @@ def _build_release_item_card(
         height=_RECENT_CARD_W,
         bgcolor=BG_SURFACE,
         border=ft.Border.all(0.8, BORDER_MUTED),
-        border_radius=RADIUS_SHARP,
+        border_radius=RADIUS_SM,
         clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
         content=_thumb_content_for(cover_url, box=_RECENT_CARD_W, icon_size=28),
     )
@@ -455,7 +455,7 @@ def _build_rotation_card(
         height=_RECENT_CARD_W,
         bgcolor=BG_SURFACE,
         border=ft.Border.all(0.8, BORDER_MUTED),
-        border_radius=RADIUS_SHARP,
+        border_radius=RADIUS_SM,
         clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
         content=_thumb_content_for(cover_override or str(track.img_url or ""), box=_RECENT_CARD_W, icon_size=28),
     )

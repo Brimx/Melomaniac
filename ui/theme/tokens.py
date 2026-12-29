@@ -980,6 +980,13 @@ def _remap_control_radii(roots: list, radius_map: dict[int, int]) -> int:
         seen.add(nid)
         if getattr(node, "_skip_radius_remap", False):
             continue
+        sync_preset = getattr(node, "sync_radius_preset", None)
+        if callable(sync_preset):
+            try:
+                sync_preset()
+                updated += 1
+            except Exception:
+                pass
         try:
             br = getattr(node, "border_radius", None)
             if br is not None:

@@ -13,7 +13,7 @@ from core.library_models import LibraryLoadState
 from core.models import PlaylistMeta
 from services import settings_store
 from ui.components.widgets import app_text, apply_paper_relief, safe_update, section_label, spawn_task
-from ui.theme.fonts import FONT_HEADLINE, FONT_HEADLINE_BOLD, mono_family
+from ui.theme.fonts import FONT_HEADLINE, FONT_HEADLINE_BOLD, FONT_TEXT, mono_family
 from ui.theme.icons import PIcons, app_icon, app_icon_button
 from ui.theme.tokens import (
     ACCENT,
@@ -24,9 +24,11 @@ from ui.theme.tokens import (
     BORDER_MUTED,
     FS_META,
     PAPER_LIFT_SM,
+    RADIUS_SHARP,
     RADIUS_SM,
     ROW_DIVIDER_W,
     SPACE_0,
+    SPACE_1,
     SPACE_2,
     SPACE_3,
     TEXT_MUTED,
@@ -447,6 +449,7 @@ def _refresh_home(view) -> None:
                 recent_items.append(s)
             if len(recent_items) >= 6:
                 break
+    recent_radios = settings_store.get_recent_radios()
     home_sig = (
         tuple(
             (
@@ -483,6 +486,7 @@ def _refresh_home(view) -> None:
             )
             for s in recent_items
         ),
+        tuple((r["name"], r["artist"]) for r in recent_radios),
         view._card_width(),
     )
     if home_sig == view._last_home_sig and view._grid.controls:
@@ -526,6 +530,82 @@ def _refresh_home(view) -> None:
                 run_spacing=SPACE_3,
             )
         )
+
+    if recent_radios:
+        from core.models import Track
+
+        def _launch_radio(entry: dict) -> None:
+            pb = getattr(view, "player_bar", None)
+            if pb is None or not hasattr(pb, "start_radio"):
+                return
+            tr = Track(
+                name=entry["name"],
+                artist=entry["artist"],
+                album="",
+                duration="",
+                img_url=entry.get("img_url") or "",
+                platform=entry.get("platform") or "local",
+                id=entry.get("id") or "",
+                source_path=entry.get("source_path") or "",
+                source_url=entry.get("source_url") or "",
+            )
+            pb.start_radio(tr)
+
+        def _remove_radio(entry: dict) -> None:
+            if settings_store.remove_recent_radio(entry["name"], entry["artist"]):
+                view._last_home_sig = None
+                _refresh_home(view)
+                safe_update(view._grid)
+
+        radio_chips: list[ft.Control] = []
+        for entry in recent_radios:
+            label = entry["name"] if not entry["artist"] else f"{entry['name']} · {entry['artist']}"
+            radio_chips.append(
+                ft.Container(
+                    bgcolor=BG_SURFACE,
+                    border=ft.Border.all(1, BORDER_CONTROL),
+                    border_radius=RADIUS_SHARP,
+                    padding=ft.Padding.only(left=SPACE_3, right=SPACE_1, top=SPACE_1, bottom=SPACE_1),
+                    content=ft.Row(
+                        controls=[
+                            ft.Container(
+                                ink=True,
+                                on_click=lambda _e, en=entry: _launch_radio(en),
+                                content=ft.Row(
+                                    controls=[
+                                        app_icon(PIcons.BROADCAST, size=14, color=ACCENT),
+                                        app_text(
+                                            label,
+                                            size=12,
+                                            color=TEXT_PRIMARY,
+                                            font_family=FONT_TEXT,
+                                            max_lines=1,
+                                            overflow=ft.TextOverflow.ELLIPSIS,
+                                        ),
+                                    ],
+                                    spacing=SPACE_2,
+                                    tight=True,
+                                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                ),
+                            ),
+                            app_icon_button(
+                                PIcons.X,
+                                icon_color=TEXT_MUTED,
+                                size=13,
+                                width=26,
+                                height=26,
+                                tooltip=t("player.radio.recent_remove"),
+                                on_click=lambda _e, en=entry: _remove_radio(en),
+                            ),
+                        ],
+                        spacing=SPACE_1,
+                        tight=True,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                )
+            )
+        sections.append(section_label(t("player.radio.recent_section")))
+        sections.append(ft.Row(controls=radio_chips, wrap=True, spacing=SPACE_2, run_spacing=SPACE_2))
 
     view._grid.controls = sections
 

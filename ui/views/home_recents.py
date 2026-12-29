@@ -27,7 +27,7 @@ from ui.theme.tokens import (
     FS_SM,
     HOME_CONTINUAR_ART,
     PAPER_LIFT_SM,
-    RADIUS_SHARP,
+    RADIUS_SM,
     SPACE_1,
     TEXT_MUTED,
     TEXT_PRIMARY,
@@ -331,7 +331,7 @@ def _build_favorite_track_card(view, entry: dict[str, Any]) -> ft.Container:
         height=_RECENT_CARD_W,
         bgcolor=BG_SURFACE,
         border=ft.Border.all(0.8, BORDER_MUTED),
-        border_radius=RADIUS_SHARP,
+        border_radius=RADIUS_SM,
         clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
         content=_thumb_content_for(cover_url, box=_RECENT_CARD_W, icon_size=28),
     )
@@ -554,7 +554,7 @@ def _build_recent_album_card(view, entry: dict[str, Any]) -> ft.Container:
         height=_RECENT_CARD_W,
         bgcolor=BG_SURFACE,
         border=ft.Border.all(0.8, BORDER_MUTED),
-        border_radius=RADIUS_SHARP,
+        border_radius=RADIUS_SM,
         clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
         content=_thumb_content_for(cover_url, box=_RECENT_CARD_W, icon_size=28),
     )

@@ -327,7 +327,7 @@ jobs:
         env:
           FLET_DESKTOP_FLAVOR: light
         run: |
-          python -m flet_cli.cli pack app.py --onedir --name Melomaniac -i resources\icon.ico --add-data "resources;resources" --add-data "LICENSE;." --add-binary "native\melomaniac_native.pyd;." --hidden-import "mutagen" --hidden-import "mpv" -y --pyinstaller-build-args="--collect-data=ytmusicapi"
+          python -m flet_cli.cli pack app.py --onedir --name Melomaniac -i resources\icon.ico --add-data "resources;resources" --add-data "LICENSE;." --add-binary "native\melomaniac_native.pyd;." --hidden-import "mutagen" --hidden-import "mpv" -y --pyinstaller-build-args="--collect-data=ytmusicapi" --pyinstaller-build-args="--exclude-module=pymongo" --pyinstaller-build-args="--exclude-module=redis"
 
       - name: Bundle libmpv-2.dll for desktop audio
         run: |
@@ -460,7 +460,9 @@ jobs:
             --hidden-import "mutagen" \
             --hidden-import "mpv" \
             -y \
-            --pyinstaller-build-args="--collect-data=ytmusicapi"
+            --pyinstaller-build-args="--collect-data=ytmusicapi" \
+            --pyinstaller-build-args="--exclude-module=pymongo" \
+            --pyinstaller-build-args="--exclude-module=redis"
 
       - name: Create macOS DMG
         run: |

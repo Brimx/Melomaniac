@@ -70,6 +70,7 @@ _KEY_UI_GLASS_GRAIN = "ui_glass_grain"
 _KEY_UI_QUEUE_OVERLAY = "ui_queue_overlay"
 _KEY_CUSTOM_THEMES = "custom_themes"
 _KEY_MOBILE_DOCK_JOINED = "ui_mobile_dock_joined"
+_KEY_MOBILE_COMPACT_NAV_SCROLL = "ui_mobile_compact_nav_scroll"
 _KEY_LANGUAGE = "language"
 _KEY_BG_TEXTURE = "bg_texture"
 _KEY_BG_TEXTURE_INTENSITY = "bg_texture_intensity"
@@ -88,12 +89,14 @@ _KEY_STREAM_WITHOUT_DOWNLOAD = "stream_without_download"
 _KEY_LAST_PLAYBACK = "last_playback"
 _KEY_RECENT_PLAYLISTS = "recent_playlists"
 _KEY_RECENT_ALBUMS = "recent_albums"
+_KEY_RECENT_RADIOS = "recent_radios"
 _KEY_LIBRARY_SORT_ORDER = "library_sort_order"
 _KEY_PLAYLIST_PROFILE = "playlist_profile"
 _KEY_CHECK_UPDATES_ON_START = "check_updates_on_start"
 _KEY_FFMPEG_AUTO_INSTALL_FAIL_DATE = "ffmpeg_auto_install_fail_date"
 _RECENT_PLAYLISTS_MAX = 24
 _RECENT_ALBUMS_MAX = 12
+_RECENT_RADIOS_MAX = 8
 
 _VALID_REPEAT = ("off", "all", "one")
 _VALID_QUEUE_TABS = ("cola", "letra")
@@ -707,6 +710,129 @@ def record_recent_album(
         save_settings(data)
 
 
+def _recent_radio_key(name: str, artist: str) -> tuple[str, str]:
+    return (str(name or "").strip().casefold(), str(artist or "").strip().casefold())
+
+
+def get_recent_radios() -> list[dict[str, Any]]:
+    """Devuelve hasta 8 estaciones de radio recientes (más nueva primero)."""
+    raw = load_settings().get(_KEY_RECENT_RADIOS)
+    if not isinstance(raw, list):
+        return []
+    cleaned: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "").strip()
+        artist = str(item.get("artist") or "").strip()
+        if not name:
+            continue
+        key = _recent_radio_key(name, artist)
+        if key in seen:
+            continue
+        seen.add(key)
+        try:
+            ts = float(item.get("ts") or 0.0)
+        except (TypeError, ValueError):
+            ts = 0.0
+        cleaned.append(
+            {
+                "name": name,
+                "artist": artist,
+                "platform": str(item.get("platform") or "").strip(),
+                "id": str(item.get("id") or "").strip(),
+                "img_url": str(item.get("img_url") or "").strip(),
+                "source_path": str(item.get("source_path") or "").strip(),
+                "source_url": str(item.get("source_url") or "").strip(),
+                "ts": ts,
+            }
+        )
+        if len(cleaned) >= _RECENT_RADIOS_MAX:
+            break
+    return cleaned
+
+
+def record_recent_radio(
+    name: str,
+    artist: str = "",
+    *,
+    platform: str = "",
+    track_id: str = "",
+    img_url: str = "",
+    source_path: str = "",
+    source_url: str = "",
+) -> None:
+    """Registra una semilla de radio reciente (máx. 8, deduplicada por nombre+artista)."""
+    clean_name = str(name or "").strip()
+    clean_artist = str(artist or "").strip()
+    if not clean_name:
+        return
+    target_key = _recent_radio_key(clean_name, clean_artist)
+    with _LOCK:
+        data = load_settings()
+        existing = data.get(_KEY_RECENT_RADIOS)
+        entries: list[dict[str, Any]] = [
+            {
+                "name": clean_name,
+                "artist": clean_artist,
+                "platform": str(platform or "").strip(),
+                "id": str(track_id or "").strip(),
+                "img_url": str(img_url or "").strip(),
+                "source_path": str(source_path or "").strip(),
+                "source_url": str(source_url or "").strip(),
+                "ts": time.time(),
+            }
+        ]
+        if isinstance(existing, list):
+            for item in existing:
+                if not isinstance(item, dict):
+                    continue
+                en = str(item.get("name") or "").strip()
+                ea = str(item.get("artist") or "").strip()
+                if not en or _recent_radio_key(en, ea) == target_key:
+                    continue
+                entries.append(
+                    {
+                        "name": en,
+                        "artist": ea,
+                        "platform": str(item.get("platform") or "").strip(),
+                        "id": str(item.get("id") or "").strip(),
+                        "img_url": str(item.get("img_url") or "").strip(),
+                        "source_path": str(item.get("source_path") or "").strip(),
+                        "source_url": str(item.get("source_url") or "").strip(),
+                        "ts": item.get("ts") or 0.0,
+                    }
+                )
+                if len(entries) >= _RECENT_RADIOS_MAX:
+                    break
+        data[_KEY_RECENT_RADIOS] = entries
+        save_settings(data)
+
+
+def remove_recent_radio(name: str, artist: str = "") -> bool:
+    """Elimina una estación de radio del historial reciente."""
+    target_key = _recent_radio_key(name, artist)
+    if not target_key[0]:
+        return False
+    with _LOCK:
+        data = load_settings()
+        existing = data.get(_KEY_RECENT_RADIOS)
+        if not isinstance(existing, list):
+            return False
+        kept = [
+            item
+            for item in existing
+            if isinstance(item, dict)
+            and _recent_radio_key(str(item.get("name") or ""), str(item.get("artist") or "")) != target_key
+        ]
+        if len(kept) == len(existing):
+            return False
+        data[_KEY_RECENT_RADIOS] = kept
+        save_settings(data)
+        return True
+
+
 def get_shuffle() -> bool:
     """Estado de reproducción aleatoria (por defecto False)."""
     return _get_bool(_KEY_SHUFFLE, False)
@@ -1214,6 +1340,18 @@ def set_mobile_dock_joined(enabled: bool) -> None:
     with _LOCK:
         data = load_settings()
         data[_KEY_MOBILE_DOCK_JOINED] = bool(enabled)
+        save_settings(data)
+
+
+def get_mobile_compact_nav_on_scroll() -> bool:
+    """En móvil (flotante/cristal), compacta la barra inferior al desplazarse."""
+    return _coerce_bool(load_settings().get(_KEY_MOBILE_COMPACT_NAV_SCROLL), True)
+
+
+def set_mobile_compact_nav_on_scroll(enabled: bool) -> None:
+    with _LOCK:
+        data = load_settings()
+        data[_KEY_MOBILE_COMPACT_NAV_SCROLL] = bool(enabled)
         save_settings(data)
 
 

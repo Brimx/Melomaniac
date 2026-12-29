@@ -21,7 +21,7 @@ from core.i18n import t, tn
 from core.playback import PlayableTrack
 from services import settings_store
 from ui.theme.fonts import (
-    FONT_TEXT, font_family_for,
+    FONT_TEXT, font_family_for, mono_family,
 )
 from ui.theme.icons import PIcons, app_icon, app_icon_button, set_icon_button_state
 from ui.components.context_menu import ContextMenuAction, wrap_with_context_menu
@@ -589,6 +589,31 @@ class PlayerQueuePanel(ft.Container):
             ),
         )
 
+        self._radio_badge_txt = app_text(
+            "",
+            size=FS_META,
+            color=ACCENT,
+            font_family=mono_family("regular"),
+            max_lines=1,
+            overflow=ft.TextOverflow.ELLIPSIS,
+        )
+        self._radio_badge = ft.Container(
+            visible=False,
+            bgcolor=ACCENT_HALO,
+            border=ft.Border.all(1, ACCENT),
+            border_radius=RADIUS_SHARP,
+            padding=ft.Padding.symmetric(horizontal=SPACE_2, vertical=2),
+            content=ft.Row(
+                controls=[
+                    app_icon(PIcons.BROADCAST, size=12, color=ACCENT),
+                    self._radio_badge_txt,
+                ],
+                spacing=SPACE_1,
+                tight=True,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+        )
+
         self._cola_view = ft.Column(
             controls=[
                 ft.Row(
@@ -597,6 +622,7 @@ class PlayerQueuePanel(ft.Container):
                             controls=[
                                 section_label(t("player.queue.section_queue")),
                                 self._count_txt,
+                                self._radio_badge,
                             ],
                             spacing=SPACE_1,
                             expand=True,
@@ -960,7 +986,8 @@ class PlayerQueuePanel(ft.Container):
         self._autoplay_btn.icon_text.font_family = FONT_TEXT
         self._autoplay_btn.border = ft.Border.all(1, ACCENT if ap_on else BORDER_MUTED)
         self._autoplay_btn.tooltip = t("player.radio.on" if ap_on else "player.radio.off")
-        queue_sig = (base_sig, self._queue_section, ap_on, self._render_limit)
+        radio_label = str(getattr(self.player_bar, "_active_radio_label", "") or "").strip()
+        queue_sig = (base_sig, self._queue_section, ap_on, self._render_limit, radio_label)
         if not self._queue_dirty and queue_sig == self._last_queue_sig:
             return
         self._queue_dirty = False
@@ -971,6 +998,10 @@ class PlayerQueuePanel(ft.Container):
             "player.queue.track_count_other",
             len(items),
         )
+        show_radio_badge = bool(radio_label and items)
+        self._radio_badge.visible = show_radio_badge
+        if show_radio_badge:
+            self._radio_badge_txt.value = t("player.radio.badge", seed=radio_label)
         self._clear_btn.disabled = not items
 
         if not items:
