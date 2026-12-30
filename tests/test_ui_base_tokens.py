@@ -60,7 +60,7 @@ class HelpersTest(unittest.TestCase):
         expected_colors = {
             ft.ControlState.DEFAULT: t.TEXT_MUTED,
             ft.ControlState.HOVERED: t.TEXT_PRIMARY,
-            ft.ControlState.DISABLED: t.TEXT_DIM,
+            ft.ControlState.DISABLED: ft.Colors.with_opacity(t.DISABLED_OPACITY, t.TEXT_MUTED),
         }
         expected_disabled_side = ft.BorderSide(
             1, ft.Colors.with_opacity(t.DISABLED_OPACITY, t.BORDER_MUTED)
@@ -98,7 +98,7 @@ class HelpersTest(unittest.TestCase):
         sw_disabled = w.app_switch(value=True, disabled=True, on_change=lambda e: events.append(e.control.value))
         self.assertTrue(sw_disabled.value)
         self.assertTrue(sw_disabled.disabled)
-        self.assertEqual(sw_disabled.opacity, 0.45)
+        self.assertEqual(sw_disabled.opacity, t.DISABLED_OPACITY)
         sw_disabled._box.on_click(None)
         self.assertTrue(sw_disabled.value)
         self.assertEqual(events, [True])
