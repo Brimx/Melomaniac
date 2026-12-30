@@ -277,6 +277,180 @@ class TestReleasesService(unittest.TestCase):
                 fallback = fetch_artist_images(["Justice"], cache_path=None, session=_FakeSession({}))
                 self.assertEqual(fallback, {"justice": "https://img/legacy.jpg"})
 
+    def test_deezer_http_200_error_payload_is_not_cached_and_recovers(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_path = Path(tmp) / "releases_cache.json"
+            state = {"calls": 0}
+
+            class _Session:
+                def get(self, url, params=None, timeout=6.0):
+                    state["calls"] += 1
+                    if "search/artist" in url:
+                        if state["calls"] == 1:
+                            return _FakeResp({"error": {"type": "Exception", "message": "Quota", "code": 4}})
+                        return _FakeResp({"data": [{"id": 27, "name": "Daft Punk"}]})
+                    return _FakeResp({"data": [{
+                        "id": 1, "title": "Fresh Single", "release_date": "2026-12-10",
+                        "record_type": "single", "cover_big": "https://img/fresh.jpg",
+                    }]})
+
+            first = fetch_recent_releases(
+                ["Daft Punk"], cache_path=cache_path, today=date(2026, 12, 20), session=_Session()
+            )
+            self.assertEqual(first, [])
+            self.assertFalse(cache_path.exists())
+
+            second = fetch_recent_releases(
+                ["Daft Punk"], cache_path=cache_path, today=date(2026, 12, 20), session=_Session()
+            )
+            self.assertEqual([r.title for r in second], ["Fresh Single"])
+            self.assertTrue(cache_path.exists())
+
+    def test_artist_match_handles_accents_and_collaborations(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_path = Path(tmp) / "releases_cache.json"
+
+            class _Session:
+                def get(self, url, params=None, timeout=6.0):
+                    if "search/artist" in url:
+                        q = (params or {}).get("q", "")
+                        if q == "beéle":
+                            return _FakeResp({"data": [{"id": 7, "name": "Beele"}]})
+                        if q == "Canserbero & Apache":
+                            return _FakeResp({"data": [
+                                {"id": 8, "name": "Apache" * 1},
+                                {"id": 9, "name": "Canserbero"},
+                            ]})
+                        return _FakeResp({"data": []})
+                    if "/artist/7/albums" in url:
+                        return _FakeResp({"data": [{
+                            "id": 70, "title": "Beéle Single", "release_date": "2026-12-12",
+                            "record_type": "single", "cover_big": "https://img/b.jpg",
+                        }]})
+                    if "/artist/9/albums" in url:
+                        return _FakeResp({"data": [{
+                            "id": 90, "title": "Canserbero Album", "release_date": "2026-12-11",
+                            "record_type": "album", "cover_big": "https://img/c.jpg",
+                        }]})
+                    return _FakeResp({"data": []})
+
+            got = fetch_recent_releases(
+                ["beéle", "Canserbero & Apache"],
+                cache_path=cache_path,
+                today=date(2026, 12, 20),
+                session=_Session(),
+            )
+            self.assertEqual({(r.artist, r.title) for r in got}, {
+                ("Beele", "Beéle Single"),
+                ("Canserbero", "Canserbero Album"),
+            })
+            saved = json.loads(cache_path.read_text(encoding="utf-8"))["artists"]
+            self.assertTrue(saved["beéle"]["items"])
+            self.assertTrue(saved["canserbero & apache"]["items"])
+
+    def test_album_pagination_collects_singles_beyond_first_page(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_path = Path(tmp) / "releases_cache.json"
+            calls: list[str] = []
+            next_url = "https://api.deezer.com/artist/5/albums?limit=100&index=100"
+
+            class _Session:
+                def get(self, url, params=None, timeout=6.0):
+                    calls.append(url)
+                    if "search/artist" in url:
+                        return _FakeResp({"data": [{"id": 5, "name": "Prolific"}]})
+                    if url == next_url:
+                        return _FakeResp({"data": [{
+                            "id": 52, "title": "New Single", "release_date": "2026-12-15",
+                            "record_type": "single", "cover_big": "https://img/s.jpg",
+                        }]})
+                    return _FakeResp({
+                        "data": [{
+                            "id": 1, "title": "Old Album", "release_date": "2020-01-01",
+                            "record_type": "album", "cover_big": "https://img/a.jpg",
+                        }],
+                        "next": next_url,
+                    })
+
+            got = fetch_recent_releases(
+                ["Prolific"], cache_path=cache_path, today=date(2026, 12, 20), session=_Session()
+            )
+            self.assertEqual([r.title for r in got], ["New Single"])
+            self.assertIn(next_url, calls)
+
+    def test_more_than_eight_artists_rotate_and_keep_cache(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_path = Path(tmp) / "releases_cache.json"
+            artists = [f"Artist {i}" for i in range(20)]
+            calls = {"n": 0}
+
+            class _Session:
+                def get(self, url, params=None, timeout=6.0):
+                    calls["n"] += 1
+                    if "search/artist" in url:
+                        q = (params or {}).get("q", "")
+                        idx = int(q.split()[-1])
+                        return _FakeResp({"data": [{"id": idx + 1, "name": q}]})
+                    idx = int(url.split("/artist/")[1].split("/")[0]) - 1
+                    return _FakeResp({"data": [{
+                        "id": idx + 1000,
+                        "title": f"Release {idx}",
+                        "release_date": "2026-12-10",
+                        "record_type": "single",
+                        "cover_big": f"https://img/{idx}.jpg",
+                    }]})
+
+            fetch_recent_releases(
+                artists, limit=20, cache_path=cache_path, today=date(2026, 12, 20), session=_Session()
+            )
+            saved = json.loads(cache_path.read_text(encoding="utf-8"))["artists"]
+            self.assertEqual(len(saved), 16)
+            calls_after_first = calls["n"]
+
+            second = fetch_recent_releases(
+                artists, limit=20, cache_path=cache_path, today=date(2026, 12, 20), session=_Session()
+            )
+            saved = json.loads(cache_path.read_text(encoding="utf-8"))["artists"]
+            self.assertEqual(len(saved), 20)
+            self.assertEqual(len(second), 20)
+            self.assertEqual(calls["n"] - calls_after_first, 8)
+
+            calls_before_third = calls["n"]
+            fetch_recent_releases(
+                artists, limit=20, cache_path=cache_path, today=date(2026, 12, 20), session=_Session()
+            )
+            self.assertEqual(calls["n"], calls_before_third)
+
+    def test_empty_lookup_uses_short_ttl_and_retries(self) -> None:
+        import time as _time
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_path = Path(tmp) / "releases_cache.json"
+            state = {"found": False}
+
+            class _Session:
+                def get(self, url, params=None, timeout=6.0):
+                    if "search/artist" in url:
+                        if not state["found"]:
+                            return _FakeResp({"data": []})
+                        return _FakeResp({"data": [{"id": 3, "name": "Ghost"}]})
+                    return _FakeResp({"data": [{
+                        "id": 33, "title": "Found Single", "release_date": "2026-12-10",
+                        "record_type": "single", "cover_big": "https://img/g.jpg",
+                    }]})
+
+            first = fetch_recent_releases(
+                ["Ghost"], cache_path=cache_path, today=date(2026, 12, 20), session=_Session()
+            )
+            self.assertEqual(first, [])
+            data = json.loads(cache_path.read_text(encoding="utf-8"))
+            data["artists"]["ghost"]["ts"] = _time.time() - 7 * 3600
+            cache_path.write_text(json.dumps(data), encoding="utf-8")
+            state["found"] = True
+            second = fetch_recent_releases(
+                ["Ghost"], cache_path=cache_path, today=date(2026, 12, 20), session=_Session()
+            )
+            self.assertEqual([r.title for r in second], ["Found Single"])
+
 
 if __name__ == "__main__":
     unittest.main()

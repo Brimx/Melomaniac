@@ -164,6 +164,8 @@ class HomeView(ft.Container):
         self._disposed = False
         self._recs_loading = False
         self._recs_dirty = True
+        self._recs_gen = 0
+        self._recs_timer_started = False
         self._last_recs_inputs_sig: tuple | None = None
         self._last_recs_at: float = 0.0
         self._station_loading = False
@@ -1016,7 +1018,7 @@ class HomeView(ft.Container):
 
     @staticmethod
     def _collect_release_seed_artists(result: Any) -> tuple[list[str], set[tuple[str, str]]]:
-        """Reúne artistas del perfil, favoritos y playlists cacheadas (no solo locales)."""
+        """Reúne favoritos y artistas del perfil (sin recortar a los primeros ocho)."""
         artists: list[str] = []
         seen: set[str] = set()
         owned: set[tuple[str, str]] = set()
@@ -1030,14 +1032,8 @@ class HomeView(ft.Container):
                 seen.add(key)
                 artists.append(name)
 
-        profile = getattr(result, "profile", None)
-        for entry in tuple(getattr(profile, "affinities", ()) or ()):
-            tr = getattr(entry, "track", None)
-            if tr is not None:
-                _add_artist(getattr(tr, "artist", ""))
-                if getattr(tr, "artist", "") and getattr(tr, "album", ""):
-                    owned.add((str(tr.artist), str(tr.album)))
-
+        # Los favoritos van primero: son la señal explícita y antes quedaban
+        # fuera cuando el perfil ya tenía ocho artistas.
         try:
             from services import favorites_store
             for fav in favorites_store.list_favorite_tracks():
@@ -1049,7 +1045,15 @@ class HomeView(ft.Container):
         except Exception:
             pass
 
-        return artists[:8], owned
+        profile = getattr(result, "profile", None)
+        for entry in tuple(getattr(profile, "affinities", ()) or ()):
+            tr = getattr(entry, "track", None)
+            if tr is not None:
+                _add_artist(getattr(tr, "artist", ""))
+                if getattr(tr, "artist", "") and getattr(tr, "album", ""):
+                    owned.add((str(tr.artist), str(tr.album)))
+
+        return artists[:120], owned
 
     @staticmethod
     def _resolve_tracks_missing_covers(entries: list[tuple[str, Track]]) -> dict[str, str]:

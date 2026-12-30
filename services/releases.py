@@ -8,6 +8,7 @@ import re
 import tempfile
 import threading
 import time
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -28,11 +29,16 @@ _REISSUE = re.compile(
     re.I,
 )
 _CACHE_VERSION = 1
+_RELEASES_ENTRY_VERSION = 2
 _DEFAULT_TTL_S = 86400.0
 _ARTIST_IMAGE_TTL_S = 7 * 86400.0
 _ARTIST_IMAGE_MISS_TTL_S = 6 * 3600.0
-_MAX_ARTISTS_PER_REFRESH = 8
+_MAX_ARTISTS_PER_REFRESH = 16
 _MAX_PER_ARTIST = 2
+_ALBUM_PAGE_LIMIT = 100
+_MAX_ALBUM_PAGES = 5
+_MAX_ITEMS_PER_ARTIST = 150
+_EMPTY_TTL_S = 6 * 3600.0
 _ARTIST_IMAGE_MEM: dict[str, str] = {}
 _ARTIST_IMAGE_MISS_MEM: dict[tuple[Path, str], float] = {}
 _CACHE_LOCK = threading.RLock()
@@ -52,6 +58,82 @@ class ArtistRelease:
 
 def _norm_album(text: str) -> str:
     return " ".join(re.sub(r"[^\w\s]", " ", (text or "").casefold()).split())
+
+
+def _match_key(text: str) -> str:
+    """Clave de comparación tolerante a tildes, signos y mayúsculas."""
+    normalized = unicodedata.normalize("NFKD", str(text or ""))
+    folded = "".join(ch for ch in normalized if not unicodedata.combining(ch))
+    cleaned = re.sub(r"[^0-9a-zA-Z]+", " ", folded.casefold())
+    return " ".join(cleaned.split()) or artist_key(text)
+
+
+_ARTIST_SPLIT = re.compile(
+    r"\s*(?:&|,|;|/|\bfeat\.?\b|\bft\.?\b|\bwith\b|\band\b|\by\b|\sx\s)\s*",
+    re.I,
+)
+
+
+def _artist_aliases(name: str) -> list[str]:
+    aliases: list[str] = []
+    full = _match_key(name)
+    if full:
+        aliases.append(full)
+    for part in _ARTIST_SPLIT.split(str(name or "")):
+        key = _match_key(part)
+        if len(key) >= 2 and key not in aliases:
+            aliases.append(key)
+    return aliases
+
+
+def _match_deezer_artist(rows: Sequence[object], artist_name: str) -> tuple[object | None, str]:
+    aliases = _artist_aliases(artist_name)
+    if not aliases:
+        return None, artist_name
+    full = aliases[0]
+    exact: tuple[object | None, str] = (None, artist_name)
+    partial: tuple[object | None, str, int] = (None, artist_name, 0)
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        raw_name = str(row.get("name") or "").strip()
+        key = _match_key(raw_name)
+        if not key:
+            continue
+        if key == full:
+            return row, raw_name
+        if key in aliases[1:] and len(key) > partial[2]:
+            partial = (row, raw_name, len(key))
+    if partial[0] is not None:
+        return partial[0], partial[1]
+    return exact
+
+
+def _deezer_json(resp, context: str) -> dict:
+    if not getattr(resp, "ok", False):
+        raise RuntimeError(f"{context} HTTP {getattr(resp, 'status_code', '?')}")
+    try:
+        payload = resp.json()
+    except Exception as exc:
+        raise RuntimeError(f"{context}: JSON inválido") from exc
+    if not isinstance(payload, dict):
+        raise RuntimeError(f"{context}: respuesta inválida")
+    error = payload.get("error")
+    if error:
+        if isinstance(error, dict):
+            message = error.get("message") or error.get("type") or "error"
+            raise RuntimeError(f"{context}: {message} ({error.get('code', '?')})")
+        raise RuntimeError(f"{context}: {error}")
+    return payload
+
+
+def _entry_ts(entry: object) -> float:
+    if not isinstance(entry, dict):
+        return 0.0
+    try:
+        return float(entry.get("ts") or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
 
 
 def _parse_iso_date(raw: str) -> date | None:
@@ -140,26 +222,19 @@ def _fetch_deezer_artist_info(
     timeout: float = 5.0,
 ) -> tuple[int | None, str, str]:
     """Devuelve ``(artist_id, canonical_name, picture_url)`` desde Deezer."""
-    want_key = artist_key(artist_name)
-    if not want_key:
+    if not artist_key(artist_name):
         return None, artist_name, ""
     resp = session.get(_DEEZER_ARTIST_SEARCH, params={"q": artist_name, "limit": 5}, timeout=timeout)
-    if not resp.ok:
-        raise RuntimeError(f"Deezer artist search HTTP {resp.status_code}")
-    rows = (resp.json() or {}).get("data") or []
-    best = None
-    for row in rows:
-        if not isinstance(row, dict):
-            continue
-        if artist_key(str(row.get("name") or "")) == want_key:
-            best = row
-            break
-    if best is None:
+    payload = _deezer_json(resp, "Deezer artist search")
+    rows = payload.get("data") or []
+    if not isinstance(rows, list):
+        raise RuntimeError("Deezer artist search: data inválido")
+    best, cname = _match_deezer_artist(rows, artist_name)
+    if best is None or not isinstance(best, dict):
         return None, artist_name, ""
     aid = best.get("id")
-    cname = str(best.get("name") or artist_name)
     pic = str(best.get("picture_big") or best.get("picture_medium") or best.get("picture") or "").strip()
-    return (int(aid) if aid is not None else None), cname, pic
+    return (int(aid) if aid is not None else None), cname or artist_name, pic
 
 
 def fetch_artist_images(
@@ -264,41 +339,44 @@ def _fetch_deezer_artist_releases(
     session: requests.Session,
     timeout: float = 6.0,
 ) -> list[dict]:
-    want_key = artist_key(artist_name)
-    if not want_key:
+    if not artist_key(artist_name):
         return []
     resp = session.get(_DEEZER_ARTIST_SEARCH, params={"q": artist_name, "limit": 5}, timeout=timeout)
-    if not resp.ok:
-        raise RuntimeError(f"Deezer artist search HTTP {resp.status_code}")
-    rows = (resp.json() or {}).get("data") or []
-    artist_id = None
-    canonical_name = artist_name
-    for row in rows:
-        if not isinstance(row, dict):
-            continue
-        name = str(row.get("name") or "").strip()
-        if artist_key(name) == want_key and row.get("id"):
-            artist_id = row["id"]
-            canonical_name = name
-            break
-    if artist_id is None:
+    payload = _deezer_json(resp, "Deezer artist search")
+    rows = payload.get("data") or []
+    if not isinstance(rows, list):
+        raise RuntimeError("Deezer artist search: data inválido")
+    best, canonical_name = _match_deezer_artist(rows, artist_name)
+    if best is None or not isinstance(best, dict) or not best.get("id"):
         return []
-    alb_resp = session.get(
-        _DEEZER_ARTIST_ALBUMS.format(artist_id=artist_id),
-        params={"limit": 20},
-        timeout=timeout,
-    )
-    if not alb_resp.ok:
-        raise RuntimeError(f"Deezer artist albums HTTP {alb_resp.status_code}")
-    items = (alb_resp.json() or {}).get("data") or []
+    artist_id = best["id"]
+    raw_items: list[dict] = []
+    url: str | None = _DEEZER_ARTIST_ALBUMS.format(artist_id=artist_id)
+    params: dict | None = {"limit": _ALBUM_PAGE_LIMIT}
+    for _page in range(_MAX_ALBUM_PAGES):
+        if not url:
+            break
+        alb_resp = session.get(url, params=params, timeout=timeout)
+        payload = _deezer_json(alb_resp, "Deezer artist albums")
+        page_items = payload.get("data")
+        if not isinstance(page_items, list):
+            raise RuntimeError("Deezer artist albums: data inválido")
+        raw_items.extend(item for item in page_items if isinstance(item, dict))
+        next_url = payload.get("next")
+        url = str(next_url) if isinstance(next_url, str) and next_url else None
+        params = None
     out: list[dict] = []
-    for item in items:
-        if not isinstance(item, dict):
-            continue
+    seen_ids: set[str] = set()
+    for item in raw_items:
         title = str(item.get("title") or "").strip()
         rdate = str(item.get("release_date") or "").strip()
         if not title or not _parse_iso_date(rdate):
             continue
+        rid = str(item.get("id") or "")
+        dedupe_key = rid or f"{title.casefold()}|{rdate}"
+        if dedupe_key in seen_ids:
+            continue
+        seen_ids.add(dedupe_key)
         img = str(item.get("cover_big") or item.get("cover_medium") or item.get("cover") or "").strip()
         out.append({
             "artist": canonical_name,
@@ -306,9 +384,10 @@ def _fetch_deezer_artist_releases(
             "release_date": rdate,
             "record_type": _normalize_record_type(item.get("record_type")),
             "img_url": img,
-            "release_id": str(item.get("id") or ""),
+            "release_id": rid,
         })
-    return out
+    out.sort(key=lambda row: row.get("release_date") or "", reverse=True)
+    return out[:_MAX_ITEMS_PER_ARTIST]
 
 
 def fetch_recent_releases(
@@ -339,28 +418,40 @@ def fetch_recent_releases(
             continue
         seen_keys.add(key)
         unique_artists.append((key, name))
-        if len(unique_artists) >= _MAX_ARTISTS_PER_REFRESH:
-            break
+    if not unique_artists:
+        return []
 
     use_legacy = cache_path is None
     path = Path(cache_path) if cache_path is not None else RELEASES_CACHE_JSON
     owned = {(artist_key(a), _norm_album(alb)) for a, alb in owned_albums if a and alb}
 
     raw_items: list[dict] = []
-    to_fetch: list[tuple[str, str, dict | None]] = []
+    stale_artists: list[tuple[str, str, dict | None]] = []
     with _CACHE_LOCK:
         cache = _load_cache_with_legacy(path, allow_legacy=use_legacy)
         for key, name in unique_artists:
             entry = cache.get(key)
+            items = entry.get("items") if isinstance(entry, dict) and isinstance(entry.get("items"), list) else None
+            ts = _entry_ts(entry)
+            age = now_ts - ts
+            effective_ttl = ttl_s if items else min(ttl_s, _EMPTY_TTL_S)
             fresh = (
-                isinstance(entry, dict)
-                and isinstance(entry.get("items"), list)
-                and (now_ts - float(entry.get("ts") or 0.0)) < ttl_s
+                items is not None
+                and ts > 0
+                and 0 <= age < effective_ttl
+                and entry.get("v") == _RELEASES_ENTRY_VERSION
             )
             if fresh:
-                raw_items.extend(entry["items"])
+                raw_items.extend(items)
             else:
-                to_fetch.append((key, name, entry if isinstance(entry, dict) else None))
+                stale_artists.append((key, name, entry if isinstance(entry, dict) else None))
+
+    # Los más viejos (o sin caché) primero; el resto conserva su caché vencida mientras rota.
+    stale_artists.sort(key=lambda row: _entry_ts(row[2]))
+    to_fetch = stale_artists[:_MAX_ARTISTS_PER_REFRESH]
+    for _key, _name, stale_entry in stale_artists[_MAX_ARTISTS_PER_REFRESH:]:
+        if stale_entry is not None and isinstance(stale_entry.get("items"), list):
+            raw_items.extend(stale_entry["items"])
 
     updates: dict[str, dict] = {}
     if to_fetch:
@@ -370,10 +461,11 @@ def fetch_recent_releases(
             for key, name, stale_entry in to_fetch:
                 try:
                     fetched = _fetch_deezer_artist_releases(name, session=http, timeout=timeout)
-                    updates[key] = {"ts": now_ts, "items": fetched}
+                    updates[key] = {"v": _RELEASES_ENTRY_VERSION, "ts": now_ts, "items": fetched}
                     raw_items.extend(fetched)
-                except Exception:
-                    # Si falla la red, usar caché vencida si existe
+                except Exception as exc:
+                    _logger.warning("No se pudieron obtener lanzamientos de %s: %s", name, exc)
+                    # Si falla la red, usar caché vencida si existe y no marcarla fresca
                     if stale_entry is not None and isinstance(stale_entry.get("items"), list):
                         raw_items.extend(stale_entry["items"])
         finally:

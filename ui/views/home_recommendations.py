@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from typing import Any, Sequence
 
@@ -28,6 +29,8 @@ from ui.theme.tokens import (
     TEXT_PRIMARY,
 )
 from ui.views.home_recents import _RECENT_CARD_W, _RECENT_LIMIT
+
+_logger = logging.getLogger(__name__)
 
 
 def _compute_recs_inputs_sig(view) -> tuple:
@@ -109,6 +112,27 @@ def _compute_recs_inputs_sig(view) -> tuple:
             except Exception:
                 excluded = ()
 
+    # El perfil de Flow cambia al escuchar: su firma liviana invalida las recomendaciones.
+    history_sig: tuple = ()
+    try:
+        from services import authentication as _auth
+        parts = []
+        for path in (
+            getattr(_auth, "PLAY_HISTORY_JSONL", None),
+            getattr(_auth, "LISTENING_DB", None),
+            getattr(_auth, "FLOW_FEEDBACK_JSON", None),
+        ):
+            if path is None:
+                continue
+            try:
+                st = path.stat()
+                parts.append((path.name, st.st_mtime_ns, st.st_size))
+            except OSError:
+                parts.append((path.name, 0, 0))
+        history_sig = tuple(parts)
+    except Exception:
+        history_sig = ()
+
     return (
         tuple(lib_parts),
         fav_count,
@@ -117,10 +141,37 @@ def _compute_recs_inputs_sig(view) -> tuple:
         flow_mix,
         flow_sources,
         excluded,
+        history_sig,
     )
 
 
+def _ensure_recs_timer(view) -> None:
+    if getattr(view, "_recs_timer_started", False):
+        return
+    run_task = getattr(view._page_ref, "run_task", None)
+    if not callable(run_task):
+        return
+    view._recs_timer_started = True
+
+    async def _timer_loop() -> None:
+        try:
+            while not getattr(view, "_disposed", False):
+                await asyncio.sleep(60)
+                if not getattr(view, "_disposed", False) and getattr(view, "visible", False):
+                    _schedule_home_recommendations(view)
+        except asyncio.CancelledError:
+            pass
+        finally:
+            view._recs_timer_started = False
+
+    try:
+        run_task(_timer_loop)
+    except Exception:
+        view._recs_timer_started = False
+
+
 def _schedule_home_recommendations(view) -> None:
+    _ensure_recs_timer(view)
     if view._disposed or view._recs_loading:
         return
     insights = getattr(view.app_state, "insights", None)
@@ -152,6 +203,8 @@ async def _load_home_recommendations(view) -> None:
         return
     inputs_sig = view._compute_recs_inputs_sig()
     view._recs_loading = True
+    view._recs_gen = int(getattr(view, "_recs_gen", 0) or 0) + 1
+    generation = view._recs_gen
     try:
         def _fetch():
             from services import favorites_store
@@ -221,11 +274,20 @@ async def _load_home_recommendations(view) -> None:
 
         result, foryou_items, live_releases, resolved_covers = await asyncio.to_thread(_fetch)
     except Exception:
+        _logger.warning("No se pudieron cargar las recomendaciones de Inicio", exc_info=True)
         view._recs_dirty = True
         return
     finally:
         view._recs_loading = False
-    if view._disposed:
+    if view._disposed or generation != int(getattr(view, "_recs_gen", 0) or 0):
+        return
+    if inputs_sig != view._compute_recs_inputs_sig():
+        # Llegaron cambios mientras se calculaba: descartar y recalcular.
+        view._recs_dirty = True
+        try:
+            view._schedule_home_recommendations()
+        except Exception:
+            pass
         return
     if resolved_covers:
         view._resolved_track_covers.update(resolved_covers)
@@ -365,6 +427,7 @@ def _apply_home_recommendations(
                 str(getattr(tr, "release_date", "") or ""),
             ))
 
+    merged_releases.sort(key=lambda row: row[5] or "", reverse=True)
     rel_sig = tuple(merged_releases)
     if rel_sig != view._last_releases_sig:
         view._last_releases_sig = rel_sig
