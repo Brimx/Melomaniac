@@ -8,6 +8,7 @@ error estable y la coerción de entradas locales de ``build_local_tracks``.
 from __future__ import annotations
 
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -54,8 +55,8 @@ class DownloadWithoutFfmpegTest(unittest.TestCase):
         download_paths._ffmpeg_path_cache = self._original
 
     def test_returns_stable_error_code(self) -> None:
-        with mock.patch.object(downloader, "search_video_id") as search:
-            result = downloader.download_audio({"name": "X", "artist": "Y"})
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(downloader, "search_video_id") as search:
+            result = downloader.download_audio({"name": "X", "artist": "Y"}, destination_dir=tmp)
         self.assertFalse(result.ok)
         self.assertEqual(result.code, DOWNLOAD_ERROR_NO_FFMPEG)
         self.assertIn("FFmpeg", result.error)
@@ -67,8 +68,6 @@ class SkipExistingTest(unittest.TestCase):
     """«Omitir existentes»: no rebuscar ni sobrescribir lo ya descargado."""
 
     def setUp(self) -> None:
-        import tempfile
-
         self._original = download_paths._ffmpeg_path_cache
         download_paths._ffmpeg_path_cache = "/usr/bin/ffmpeg"  # preflight pasa
         self.tmp = tempfile.TemporaryDirectory()

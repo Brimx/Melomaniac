@@ -821,24 +821,48 @@ def build_descargas_section(view: Any) -> list[ft.Control]:
         t("config.downloads.dest.btn_reset"), PIcons.ARROWS_CLOCKWISE, view._on_reset_dir, width=125, height=34,
     )
     view._dir_reset_btn.visible = bool(settings_store.get_download_dir())
+    change_dir_btn = _ghost_btn(
+        t("config.downloads.dest.btn_change"), PIcons.PENCIL_SIMPLE, view._on_pick_dir, width=115, height=34,
+    )
+    compact_dir = bool(getattr(view, "_is_compact", False) or getattr(view, "_is_landscape_compact", False))
+    if compact_dir:
+        dest_ctrl: ft.Control = ft.Column(
+            controls=[
+                ft.Row(
+                    controls=[
+                        app_icon(PIcons.FOLDER, size=18, color=TEXT_MUTED),
+                        view._dir_text,
+                    ],
+                    spacing=SPACE_2,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+                ft.Row(
+                    controls=[change_dir_btn, view._dir_reset_btn],
+                    spacing=SPACE_2,
+                    run_spacing=SPACE_2,
+                    wrap=True,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+            ],
+            spacing=SPACE_2,
+            tight=True,
+        )
+    else:
+        dest_ctrl = ft.Row(
+            controls=[
+                app_icon(PIcons.FOLDER, size=18, color=TEXT_MUTED),
+                view._dir_text,
+                change_dir_btn,
+                view._dir_reset_btn,
+            ],
+            spacing=SPACE_2,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        )
 
     destino_card = cfg_card(
         t("config.downloads.dest.card_title"),
         t("config.downloads.dest.card_subtitle"),
-        [
-            ft.Row(
-                controls=[
-                    app_icon(PIcons.FOLDER, size=18, color=TEXT_MUTED),
-                    view._dir_text,
-                    _ghost_btn(t("config.downloads.dest.btn_change"), PIcons.PENCIL_SIMPLE, view._on_pick_dir, width=115, height=34),
-                    view._dir_reset_btn,
-                ],
-                spacing=SPACE_2,
-                run_spacing=SPACE_2,
-                wrap=True,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            ),
-        ],
+        [dest_ctrl],
     )
 
     cola_card = cfg_card(

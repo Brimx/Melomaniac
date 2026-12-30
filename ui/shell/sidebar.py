@@ -143,7 +143,6 @@ def build_sidebar(ui) -> None:
         label_style=ft.TextStyle(color=TEXT_MUTED, size=FS_META, font_family=FONT_HEADLINE),
         text_style=ft.TextStyle(color=TEXT_PRIMARY, size=FS_SM, font_family=FONT_TEXT),
         content_padding=ft.Padding.symmetric(horizontal=SPACE_2, vertical=0),
-        expand=True,
     )
 
     def _apply_source_change(val: str) -> None:
@@ -469,18 +468,25 @@ def build_sidebar(ui) -> None:
         visible=False,
     )
 
-    sidebar_col = ft.Column(
+    sidebar_scroll = ft.Column(
         controls=[
             platform_section,
             ui._playlist_divider,
             ui._playlist_section,
             ui._rl_banner,
-            ft.Container(expand=True),
+        ],
+        spacing=SPACE_3,
+        scroll=ft.ScrollMode.ADAPTIVE,
+        expand=True,
+    )
+
+    sidebar_col = ft.Column(
+        controls=[
+            sidebar_scroll,
             ui._sidebar_actions_divider,
             ui._sidebar_actions_section,
         ],
         spacing=SPACE_3,
-        scroll=ft.ScrollMode.ADAPTIVE,
         expand=True,
     )
 

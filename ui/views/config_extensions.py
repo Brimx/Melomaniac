@@ -344,7 +344,6 @@ def open_extension_credentials_dialog(view: Any, ext: Any) -> None:
             hint_text=label,
             password=is_secret,
             can_reveal_password=is_secret,
-            expand=True,
         )
         inputs[key] = tf
         controls.append(tf)
@@ -381,7 +380,12 @@ def open_extension_credentials_dialog(view: Any, ext: Any) -> None:
 
     dlg = app_dialog(
         t("config.playback.extensions.creds_title", name=ext.name),
-        ft.Column(controls=controls, spacing=SPACE_2, tight=True),
+        ft.Column(
+            controls=controls,
+            spacing=SPACE_2,
+            tight=True,
+            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+        ),
         [
             dialog_action(t("config.dialog.close"), lambda _e: close_dialog(view._page_ref, dlg), kind="muted"),
             dialog_action(t("config.playback.extensions.btn_save"), _on_save, kind="primary"),
@@ -574,21 +578,17 @@ def open_personal_server_dialog(view: Any, _e=None) -> None:
     name_field = app_text_field(
         value="Navidrome / OpenSubsonic",
         hint_text=t("config.playback.extensions.server_name_hint"),
-        expand=True,
     )
     url_field = app_text_field(
         hint_text=t("config.playback.extensions.server_url_hint"),
-        expand=True,
     )
     user_field = app_text_field(
         hint_text=t("config.playback.extensions.server_user_hint"),
-        expand=True,
     )
     pass_field = app_text_field(
         hint_text=t("config.playback.extensions.server_pass_hint"),
         password=True,
         can_reveal_password=True,
-        expand=True,
     )
     status_txt = app_text("", size=FS_META, color=TEXT_MUTED, font_family=FONT_TEXT)
     dlg_ref: list[ft.AlertDialog | None] = [None]
@@ -627,6 +627,7 @@ def open_personal_server_dialog(view: Any, _e=None) -> None:
         ],
         spacing=SPACE_2,
         tight=True,
+        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
     )
     dlg = app_dialog(
         t("config.playback.extensions.server_title"),
@@ -648,11 +649,9 @@ def open_add_extension_dialog(view: Any, _e=None) -> None:
     """Diálogo para instalar una extensión declarativa desde URL o archivo local."""
     url_field = app_text_field(
         hint_text=t("config.playback.extensions.url_hint"),
-        expand=True,
     )
     sha_field = app_text_field(
         hint_text=t("config.playback.extensions.sha_hint"),
-        expand=True,
     )
     status_txt = app_text("", size=FS_META, color=TEXT_MUTED, font_family=FONT_TEXT)
     busy_flag = [False]
@@ -774,6 +773,7 @@ def open_add_extension_dialog(view: Any, _e=None) -> None:
         ],
         spacing=SPACE_2,
         tight=True,
+        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
     )
     dlg = app_dialog(
         t("config.playback.extensions.dialog_title"),

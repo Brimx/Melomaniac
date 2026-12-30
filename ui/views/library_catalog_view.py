@@ -359,7 +359,7 @@ def build_catalog_card(
     card = ft.Container(
         key=f"cat_card_{group.kind}_{group.key}",
         width=None if expand else _CARD_W,
-        expand=expand,
+        expand=True if expand else None,
         bgcolor=BG_SURFACE,
         border=ft.Border.all(1, BORDER_MUTED),
         border_radius=RADIUS_SM,

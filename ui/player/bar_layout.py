@@ -674,7 +674,7 @@ def _build_now_playing_section(bar) -> tuple[ft.Stack, ft.Container]:
                 bar._title_row,
                 ft.Row(
                     controls=[
-                        ft.Container(content=bar._artist_txt, expand=False),
+                        ft.Container(content=bar._artist_txt),
                         bar._badge_box,
                     ],
                     spacing=SPACE_1,

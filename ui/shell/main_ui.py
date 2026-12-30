@@ -948,7 +948,17 @@ class PlaylistManagerUI:
         rail = getattr(self, "_nav_rail", None)
         if rail is not None:
             apply_surface_style(rail, kind="rail", is_mobile=False)
+            refresh_sel = getattr(self, "_refresh_rail_selection", None)
+            if callable(refresh_sel):
+                refresh_sel()
             safe_update(rail)
+        cfg = getattr(self, "_panel_config", None)
+        if cfg is not None and hasattr(cfg, "_sync_nav_selection"):
+            try:
+                cfg._sync_nav_selection()
+                safe_update(cfg)
+            except Exception:
+                pass
         pq = getattr(self, "player_queue", None)
         if pq is not None and hasattr(pq, "refresh_surface_style"):
             pq.refresh_surface_style(update=True)

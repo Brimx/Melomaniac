@@ -527,6 +527,8 @@ class LayoutController:
 
         compact_hdr = is_compact(ui.page)
         if compact_hdr:
+            for box, _, _ in ui._step_items:
+                box.expand = None
             ui._steps_strip.scroll = ft.ScrollMode.AUTO
             ui._playlist_title.expand = True
             title_row: ft.Control = ft.Column(

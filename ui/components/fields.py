@@ -264,7 +264,7 @@ def platform_select(
                     font_family=FONT_MEDIUM,
                     max_lines=1,
                     overflow=ft.TextOverflow.ELLIPSIS,
-                    expand=expand,
+                    expand=True if expand else None,
                 ),
                 app_icon(PIcons.CARET_DOWN, size=14, color=TEXT_MUTED),
             ],

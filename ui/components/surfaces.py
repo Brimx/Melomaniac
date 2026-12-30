@@ -816,7 +816,7 @@ def apply_surface_style(
         container.border = (
             ft.Border.all(1, structural_border_color())
             if floating
-            else ft.Border.only(right=ft.BorderSide(1, _tok.BORDER_MUTED))
+            else ft.Border.only(right=ft.BorderSide(1, structural_border_color()))
         )
         container.shadow = [popover_shadow()] if floating else None
         container.blur = None
@@ -997,7 +997,7 @@ def apply_surface_style(
             container.border = (
                 ft.Border.all(1, structural_border_color())
                 if floating
-                else ft.Border.only(left=ft.BorderSide(0.8, _tok.BORDER_MUTED))
+                else ft.Border.only(left=ft.BorderSide(0.8, structural_border_color()))
             )
             container.shadow = [popover_shadow()] if floating else None
             container.blur = None

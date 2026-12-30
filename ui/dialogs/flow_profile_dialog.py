@@ -347,7 +347,7 @@ def show_flow_profile_dialog(
             )
             feedback_row.content = ft.Row(
                 [
-                    app_text(label, T.FS_SM, T.TEXT_MUTED, expand=True),
+                    app_text(label, T.FS_SM, T.TEXT_MUTED),
                     _ghost_btn(
                         t("flow.profile.restore_hidden"),
                         PIcons.ARROWS_COUNTER_CLOCKWISE,

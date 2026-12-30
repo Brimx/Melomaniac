@@ -168,7 +168,7 @@ class AppState:
         # ──────────────────────────────────────────────────────────────
         
         self.playlist_id:   str         = ""
-        self.playlist_name: str         = "Cargar una playlist"
+        self.playlist_name: str         = t("manage.header.load_playlist")
         self.playlist_description: str  = ""
         self.tracks:        list[Track] = []
         # SOURCE|RESULT §6,11 — fuente inmutable, result observable
@@ -639,7 +639,7 @@ class AppState:
         self.cancel_lazy_scan()
         self._load_gen += 1
         self.playlist_id   = ""
-        self.playlist_name = "Cargar una playlist"
+        self.playlist_name = t("manage.header.load_playlist")
         self.playlist_description = ""
         self.tracks        = []
         self.source_tracks = []

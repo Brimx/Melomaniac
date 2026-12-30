@@ -1134,6 +1134,15 @@ def reload_appearance_live(
         apply_glass_grain_tokens(glass_grain)
     if high_contrast is not None:
         apply_high_contrast_tokens(high_contrast)
+        new_glass_border = globals()["GLASS_BORDER"]
+        for mod_name, mod in list(sys.modules.items()):
+            if mod is None or mod_name == __name__:
+                continue
+            if mod_name != "ui" and not mod_name.startswith("ui."):
+                continue
+            mod_dict = getattr(mod, "__dict__", None)
+            if isinstance(mod_dict, dict) and "GLASS_BORDER" in mod_dict:
+                mod_dict["GLASS_BORDER"] = new_glass_border
     new_radii = {k: globals()[k] for k in _RADIUS_TOKEN_KEYS}
     radius_map = {
         int(old_radii[k]): int(new_radii[k])

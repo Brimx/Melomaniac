@@ -869,12 +869,19 @@ class MobileShell(ft.SafeArea):
             self._apply_dock_layer_geometry()
             safe_update(self._dock_slot)
             return
+        if self._dock_compacted and self._dock_slot is not None:
+            self._dock_slot.content = self._build_dock_inner()
+            safe_update(self._dock_slot)
+            return
         companion = self._mini_companion
         if companion is not None and companion.visible != visible:
             companion.visible = visible
             safe_update(companion)
 
     def refresh_surface_chrome(self, *, update: bool = True) -> None:
+        self._dock_compacted = False
+        self._scroll_last_px = 0.0
+        self._scroll_accum = 0.0
         self.mini_player.refresh_surface_style(update=False)
         self.nav_bar.refresh_surface_style(update=False)
         self._mini_companion = None
@@ -1104,6 +1111,7 @@ class MobileShell(ft.SafeArea):
         self._scroll_last_px = 0.0
         self._scroll_accum = 0.0
         self.set_dock_compacted(False, update=True)
+        safe_update(self._compact_nav_btn)
         safe_update(self.header)
         safe_update(self.nav_bar)
 

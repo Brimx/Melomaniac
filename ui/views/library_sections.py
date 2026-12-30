@@ -574,13 +574,16 @@ def _refresh_home(view) -> None:
                                 content=ft.Row(
                                     controls=[
                                         app_icon(PIcons.BROADCAST, size=14, color=ACCENT),
-                                        app_text(
-                                            label,
-                                            size=12,
-                                            color=TEXT_PRIMARY,
-                                            font_family=FONT_TEXT,
-                                            max_lines=1,
-                                            overflow=ft.TextOverflow.ELLIPSIS,
+                                        ft.Container(
+                                            max_width=240,
+                                            content=app_text(
+                                                label,
+                                                size=12,
+                                                color=TEXT_PRIMARY,
+                                                font_family=FONT_TEXT,
+                                                max_lines=1,
+                                                overflow=ft.TextOverflow.ELLIPSIS,
+                                            ),
                                         ),
                                     ],
                                     spacing=SPACE_2,

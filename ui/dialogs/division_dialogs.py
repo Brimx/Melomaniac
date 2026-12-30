@@ -104,7 +104,6 @@ class DivisionController:
                             else e.control.value,
                         ),
                         height=34,
-                        expand=True,
                     )
                 except Exception:
                     _seg = ft.Dropdown(

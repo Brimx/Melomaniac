@@ -591,7 +591,6 @@ class NowPlayingScene(ft.Container):
             font_family=FONT_TEXT,
             max_lines=1,
             overflow=ft.TextOverflow.ELLIPSIS,
-            expand=True,
         )
         self._mini_play_btn = app_icon_button(
             PIcons.PLAY,

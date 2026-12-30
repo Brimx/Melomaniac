@@ -387,9 +387,9 @@ def show_group_dialog(page: ft.Page, state) -> None:
         alb_limit = ft.Text("", size=FS_META, color=TEXT_MUTED, font_family=FONT_TEXT)
         song_limit = ft.Text("", size=FS_META, color=TEXT_MUTED, font_family=FONT_TEXT)
 
-        art_lv = ft.ListView(height=140, spacing=SPACE_1, padding=ft.Padding.all(4), expand=False)
-        alb_lv = ft.ListView(height=140, spacing=SPACE_1, padding=ft.Padding.all(4), expand=False)
-        song_lv = ft.ListView(height=170, spacing=SPACE_1, padding=ft.Padding.all(4), expand=False)  # más grande para canciones
+        art_lv = ft.ListView(height=140, spacing=SPACE_1, padding=ft.Padding.all(4))
+        alb_lv = ft.ListView(height=140, spacing=SPACE_1, padding=ft.Padding.all(4))
+        song_lv = ft.ListView(height=170, spacing=SPACE_1, padding=ft.Padding.all(4))  # más grande para canciones
 
         # headers dinámicos para contador
         art_header = ft.Text(t("dialogs.organize.artists_header", count=len(st["artists"])), size=11, color=TEXT_PRIMARY)

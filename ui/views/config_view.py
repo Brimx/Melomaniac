@@ -285,7 +285,7 @@ class ConfigView(ft.Container):
         self._is_wide = wide
         self._is_landscape_compact = landscape
         self._rebuild_shell_layout()
-        if self._active_section in ("acerca", "apariencia"):
+        if self._active_section in ("acerca", "apariencia", "descargas"):
             self._rebuild_active_section()
         safe_update(self)
 

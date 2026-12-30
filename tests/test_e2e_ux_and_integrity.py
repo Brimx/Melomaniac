@@ -478,6 +478,92 @@ class TestStaticIntegrityAndI18nGate(unittest.TestCase):
             self.assertGreaterEqual(_contrast(tok.TEXT_MUTED, tok.BG_SURFACE), 4.5, f"{th} BG_SURFACE")
             self.assertGreaterEqual(_contrast(tok.TEXT_MUTED, tok.BG_LIST), 4.5, f"{th} BG_LIST")
 
+    def test_all_ui_internal_imports_resolve_without_missing_symbols(self) -> None:
+        """Recorre todo ui/ por AST y valida que cada `from X import sym` interno existe."""
+        import importlib
+
+        internal_roots = ("ui.", "core.", "services.", "engine.")
+        os_specific = {
+            "services.macos_media_session",
+            "services.linux_tray",
+            "services.mpris_service",
+            "services.smtc_service",
+        }
+        broken: list[str] = []
+        mod_cache: dict[str, object] = {}
+        for py_file in sorted((REPO_ROOT / "ui").rglob("*.py")):
+            tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.ImportFrom) or not node.module or node.level != 0:
+                    continue
+                if not node.module.startswith(internal_roots) or node.module in os_specific:
+                    continue
+                try:
+                    mod = mod_cache.get(node.module)
+                    if mod is None:
+                        mod = mod_cache[node.module] = importlib.import_module(node.module)
+                except Exception as exc:
+                    broken.append(f"{py_file.relative_to(REPO_ROOT)}:{node.lineno} import {node.module} -> {exc}")
+                    continue
+                for alias in node.names:
+                    if alias.name == "*":
+                        continue
+                    if not hasattr(mod, alias.name):
+                        try:
+                            importlib.import_module(f"{node.module}.{alias.name}")
+                        except Exception:
+                            broken.append(
+                                f"{py_file.relative_to(REPO_ROOT)}:{node.lineno} missing {node.module}.{alias.name}"
+                            )
+        self.assertEqual(broken, [], f"Imports internos rotos en ui/: {broken}")
+
+    def test_all_new_settings_persist_roundtrip_and_apply_live(self) -> None:
+        """Valida persistencia en disco y efecto en vivo de los toggles nuevos."""
+        from services import settings_store
+        from ui.theme import tokens as tok
+        from ui.mobile.shell import MobileShell
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = os.path.join(tmp, "settings.json")
+            with patch.object(settings_store, "SETTINGS_JSON", cfg):
+                # 1. high_contrast roundtrip + sync live de GLASS_BORDER
+                self.addCleanup(tok.apply_high_contrast_tokens, False)
+                settings_store.set_high_contrast(True)
+                self.assertTrue(settings_store.get_high_contrast())
+                tok.reload_appearance_live(None, high_contrast=True)
+                self.assertTrue(tok.ACTIVE_HIGH_CONTRAST)
+                self.assertEqual(tok.GLASS_BORDER, tok.GLASS_BORDER_DARK_HC)
+
+                settings_store.set_high_contrast(False)
+                self.assertFalse(settings_store.get_high_contrast())
+                tok.reload_appearance_live(None, high_contrast=False)
+                self.assertFalse(tok.ACTIVE_HIGH_CONTRAST)
+                self.assertEqual(tok.GLASS_BORDER, tok.GLASS_BORDER_DARK)
+
+                # 2. mobile_compact_nav_on_scroll roundtrip + reset de _dock_compacted al refrescar
+                settings_store.set_mobile_compact_nav_on_scroll(False)
+                self.assertFalse(settings_store.get_mobile_compact_nav_on_scroll())
+                settings_store.set_mobile_compact_nav_on_scroll(True)
+                self.assertTrue(settings_store.get_mobile_compact_nav_on_scroll())
+
+                page = _fake_page(width=390, height=844, platform="android")
+                ui_stub = SimpleNamespace(
+                    page=page, state=None, _current_module=4,
+                    _panel_inicio=None, _panel_biblioteca=None, _panel_buscar=None, _panel_flow=None, _entity_view=None,
+                )
+                stack = ft.Stack(controls=[ft.Container(data="module_host", content=ft.Stack(controls=[]))])
+                with (
+                    patch.object(tok, "ACTIVE_SURFACE_STYLE", "floating"),
+                    patch.object(tok, "ACTIVE_GLASS_EFFECT", False),
+                    patch("services.settings_store.get_reduce_motion", return_value=False),
+                    patch("services.settings_store.get_mobile_dock_joined", return_value=False),
+                ):
+                    shell = MobileShell(ui_stub, stack, None, on_select_module=MagicMock())
+                    shell.set_dock_compacted(True, update=False)
+                    self.assertTrue(shell._dock_compacted)
+                    shell.refresh_surface_chrome(update=False)
+                    self.assertFalse(shell._dock_compacted)
+
 
 if __name__ == "__main__":
     unittest.main()

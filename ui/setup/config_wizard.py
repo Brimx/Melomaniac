@@ -688,6 +688,7 @@ class ConfigWizard:
             notify(self.page, t("setup.wizard.session_code.none_found"), kind="error")
             self._safe_dialog_update()
 
+        self._session_code_field.expand = None
         transfer_box = ft.Container(
             bgcolor=BG_INSET,
             border=ft.Border.all(0.8, BORDER_MUTED),
