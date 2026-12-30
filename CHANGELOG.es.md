@@ -2,6 +2,15 @@
 
 [English](CHANGELOG.md) · **Español**
 
+## 5.14.0 — 2026-12-30
+
+- **Gestos en el reproductor.** En móvil, mantener pulsado el mini reproductor abre su menú de acciones con respuesta háptica y deslizar horizontalmente salta a la canción siguiente/anterior; en escritorio, clic derecho en la barra abre el menú contextual anclado.
+- **Barra móvil compactable al desplazarte y re-toque.** En modo flotante, bajar por la vista compacta la barra de navegación dejando Inicio (píldora circular en modo Redondo) y bajando el mini reproductor; subir o tocar la expande, volver a tocar la pestaña activa cierra el detalle o vuelve arriba, y el comportamiento se activa/desactiva en **Configuración → Apariencia**.
+- **Estaciones de radio recientes.** Iniciar una radio desde una canción muestra aviso de confirmación, marca la cola con insignia de radio y guarda las radios recientes como accesos rápidos en Inicio de Biblioteca.
+- **Bordes más sutiles y Alto contraste en vivo.** Los divisores de paneles y cristal usan bordes estructurales menos marcados por defecto, con un interruptor **Alto contraste** en vivo en **Configuración → Accesibilidad**. Los elementos activos de navegación adoptan píldoras en Suave y Redondo, los deslizadores adoptan estilo Material 3 en Redondo, las portadas de Inicio siguen `RADIUS_SM` y los skeletons de carga se adaptan a escritorio y móvil con color de acento unificado y contraste WCAG AA en los 7 temas.
+- **Endurecimiento de layout, concurrencia y ciclo de vida.** Corregidas trampas de `Expanded` y `BoxDecoration` no uniforme en Flutter que podían dejar vistas en blanco en Config, Gestión, diálogos, sheets y telemetría; marshaling de eventos de red al loop asyncio en descargas; liberación de lock antes de dormir en el limitador de Apple Music; estados `disabled` reactivos y guarda de clic en `app_icon_button`, `AppSwitch` y `_ghost_btn`; recuperación de controles ante errores de escritura en el reparador de etiquetas; parada de animaciones en `will_unmount()` y movimiento reducido en Novedades; actualizaciones seguras en el onboarding; y retirada de `pymongo`/`redis` de `requirements.txt` y empaquetado.
+- **Gates de verificación en CI/CD y E2E.** Añadidos `ci.yml` y `scripts/ci_release_gate.py` (validación `pyflakes` de nombres sin definir, consistencia de versión, presencia de `whats_new` y paridad i18n completa), bloqueo de builds de release si falla `unit-tests`, y ampliación de pruebas E2E headless y de trampas de layout Flutter.
+
 ## 5.13.0 — 2026-12-29
 
 - **Las canciones ya no se saltan en cadena.** Si la salida de audio elegida no está conectada (auriculares con cable o Bluetooth, por ejemplo), la música suena por la del sistema y vuelve a la tuya cuando regresa. Los fallos repetidos ahora detienen la cola.

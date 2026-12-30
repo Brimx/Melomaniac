@@ -1,4 +1,46 @@
 {
+  "5.14.0": {
+    "headline": "Gestures, compact dock, high contrast and Round polish",
+    "summary": "Melomaniac 5.14.0 adds player gestures, a scroll-compacting mobile bar with tap-to-top, recent radios, live High Contrast, Material 3 sliders and stability fixes.",
+    "items": [
+      {
+        "kind": "feat",
+        "icon": "SPARKLE",
+        "title": "Player gestures",
+        "body": "On phones, long-press the mini player for quick actions with haptics or swipe left and right to skip tracks; on desktop, right-click the player bar."
+      },
+      {
+        "kind": "feat",
+        "icon": "SLIDERS_HORIZONTAL",
+        "title": "Compact mobile bar and tap-to-top",
+        "body": "While scrolling in floating mode, the bar tucks into a Home pill (circular in Round mode) and shifts the mini player down. Tapping the active tab again closes detail or scrolls to top; toggle it in Appearance."
+      },
+      {
+        "kind": "feat",
+        "icon": "DISC",
+        "title": "Recent radios at a tap",
+        "body": "Radios started from a song stay saved as quick chips in Library Home and show their own badge in the queue."
+      },
+      {
+        "kind": "feat",
+        "icon": "SPARKLE",
+        "title": "Live High Contrast and cleaner borders",
+        "body": "Panels and glass use softer dividers by default, Settings → Accessibility adds a live High Contrast toggle and muted text meets WCAG AA contrast across all 7 themes."
+      },
+      {
+        "kind": "improvement",
+        "icon": "SLIDERS_HORIZONTAL",
+        "title": "Cohesive Soft & Round styles and adaptive loading",
+        "body": "Material 3 sliders in Round mode, pill active indicators in Soft and Round, Home covers matching your corner style and loading skeletons that follow your accent and screen size."
+      },
+      {
+        "kind": "fix",
+        "icon": "WRENCH",
+        "title": "Steadier views, buttons and dialogs",
+        "body": "Fixed blank-view layout traps in Settings, Manage and dialogs, disabled buttons still firing clicks and stalls when switching networks or repairing tags."
+      }
+    ]
+  },
   "5.13.0": {
     "headline": "Themes and playback fixed",
     "summary": "Melomaniac 5.13.0 fixes custom themes and runaway skipping, keeps your library when you sign out and starts in your language.",

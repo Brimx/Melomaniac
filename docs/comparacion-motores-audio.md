@@ -1,5 +1,7 @@
 # Comparación de motores de audio
 
+> **Estado actual (desde 5.10–5.14):** esta nota conserva la comparativa original de 2026-12-13. En producción, escritorio ya usa `libmpv` (`services/mpv_audio_backend.py`) con cliente Flet `light`, y Android usa la extensión nativa `flet-media3-audio` (`extensions/flet_media3_audio/`, Media3 1.11.2) junto con `flet-media-session`.
+
 Melomaniac mantiene `flet-audio 1.1.4` para reproducir. En Android, `flutter_media_session 3.3.1` publica estado y recibe comandos. Una sesión activa publica espera hasta 20 segundos mientras se prepara la pista siguiente. La cola, la selección de la próxima pista y la actualización de URLs siguen en Python. La sesión del sistema puede mantenerse mientras suena una pista y aun así perder la transición a la siguiente si el proceso que administra la cola queda suspendido.
 
 | Opción | Qué resuelve | Integración en Melomaniac |

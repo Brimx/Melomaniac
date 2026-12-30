@@ -46,16 +46,29 @@ jobs:
 
       - name: Install Python dependencies
         run: |
-          uv pip install --system -r requirements.txt
+          uv pip install --system -r requirements.txt pyflakes
 
       - name: Compile check
         run: python -m compileall -q app.py core engine services ui scripts
+
+      - name: Release, pyflakes, whats_new and i18n gate
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG_ARG="v${{ github.event.inputs.version }}"
+          else
+            TAG_ARG="${GITHUB_REF_NAME}"
+          fi
+          python scripts/ci_release_gate.py --tag "$TAG_ARG"
+
+      - name: Flutter layout traps & E2E integrity gate
+        run: python -m unittest tests.test_expand_false_wrap tests.test_e2e_ux_and_integrity -v
 
       - name: Run unittest suite
         run: python -m unittest discover -s tests -t .
 
   build-linux:
     name: Build Linux (AppImage & tar.gz)
+    needs: [unit-tests]
     if: github.event_name != 'workflow_dispatch' || !inputs.android_only
     # Compilar con la misma glibc (2.35) que usa el catálogo de AppImage.
     runs-on: ubuntu-22.04
@@ -277,6 +290,7 @@ jobs:
 
   build-windows:
     name: Build Windows (Setup.exe & portable .zip)
+    needs: [unit-tests]
     if: github.event_name != 'workflow_dispatch' || !inputs.android_only
     runs-on: windows-latest
     steps:
@@ -398,6 +412,7 @@ jobs:
 
   build-macos:
     name: Build macOS (Apple Silicon .dmg)
+    needs: [unit-tests]
     if: github.event_name != 'workflow_dispatch' || !inputs.android_only
     # Las dylib de Homebrew exigen como mínimo el macOS donde se compilan:
     # construir en la versión soportada más antigua y probar también en la nueva.

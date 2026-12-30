@@ -50,6 +50,8 @@ Desktop and Android application to **transfer playlists between YouTube Music, A
 >
 > Both are fixed in [5.12.0](https://github.com/Brimx/Melomaniac/releases/tag/v5.12.0). On Android, install it over 5.11.0: do not uninstall, or you will lose your data. Windows and macOS are not affected by these bugs.
 
+**5.14.0** adds player gestures (long-press actions with haptics and horizontal swipe on mobile, right-click on desktop), a scroll-compacting mobile dock with tap-to-top, recent radios in Library Home, subtler borders with live **High Contrast**, pill active indicators and Material 3 sliders in Round mode, adaptive loading skeletons and a full UI/concurrency stability pass. See the [changelog](CHANGELOG.md).
+
 **5.13.0** fixes the error when creating custom themes, lets you sign out while keeping your library, asks for the language on first run and makes desktop packages smaller. See the [changelog](CHANGELOG.md).
 
 **5.12.0** makes song lists on Android respond again and brings sound back to the Linux packages. It adds your own themes, new corner, bar and glass styles, swipe gestures on Android, a player layout for landscape and a much faster Library on phones. Songs are matched more carefully (no karaoke or covers instead of the original), and playlist files from Exportify, Soundiiz and iTunes keep artist, title and covers. See the [changelog](CHANGELOG.md).

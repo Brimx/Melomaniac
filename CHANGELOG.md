@@ -2,6 +2,15 @@
 
 **English** · [Español](CHANGELOG.es.md)
 
+## 5.14.0 — 2026-12-30
+
+- **Player gestures.** On mobile, long-pressing the mini player opens its track actions menu with haptic feedback and swiping horizontally skips to the next/previous track; on desktop, right-clicking the player bar opens the anchored context menu.
+- **Scroll-compacting mobile dock & re-tap.** In floating mode, scrolling down smoothly compacts the navigation bar into a Home button (circular pill in Round mode) while shifting the mini player down; scrolling up or tapping expands it, re-tapping the active tab closes detail or scrolls to top, and the behavior can be toggled in **Settings → Appearance**.
+- **Recent radio stations.** Starting a radio from a track shows a confirmation notice, marks the queue with a radio badge, and saves recent radios as quick chips in Library Home.
+- **Subtle structural borders & live High Contrast.** Panel and glass dividers use lower-opacity structural borders by default, with a live **High Contrast** toggle in **Settings → Accessibility**. Active navigation items adapt to pill containers in Soft and Round presets, sliders adopt Material 3 styling in Round mode, Home covers follow `RADIUS_SM`, and loading skeletons adapt cleanly to desktop and compact screens with unified accent color and WCAG AA contrast across all 7 themes.
+- **UI layout, concurrency & lifecycle hardening.** Fixed Flutter `Expanded` and non-uniform `BoxDecoration` layout traps that could render blank views in Settings, Manage, dialogs, sheets and telemetry; marshaled worker-thread network events onto the asyncio loop in downloads; released locks before sleeping in Apple Music rate limiting; fixed dynamic `disabled` states and click guards on `app_icon_button`, `AppSwitch` and `_ghost_btn`; recovered controls on write errors in the tag repair dialog; stopped animations in `will_unmount()` and respected reduced motion in What's New; guarded async onboarding updates; and removed unused `pymongo`/`redis` packages from `requirements.txt` and PyInstaller builds.
+- **CI/CD & E2E verification gates.** Added automated `ci.yml` and `scripts/ci_release_gate.py` (checking `pyflakes` for undefined names, version consistency, `whats_new` presence, and full i18n parity), gated desktop/mobile release builds behind `unit-tests`, and expanded headless E2E and Flutter layout-trap tests.
+
 ## 5.13.0 — 2026-12-29
 
 - **Songs no longer skip through the queue.** If the chosen audio output is not connected (wired or Bluetooth headphones, for instance), music plays on the system output and returns to yours when it is back. Repeated failures now stop the queue.

@@ -1,4 +1,46 @@
 {
+  "5.14.0": {
+    "headline": "Gestos, barra compacta, alto contraste y acabado Redondo",
+    "summary": "Melomaniac 5.14.0 suma gestos en el reproductor, barra móvil que se compacta al desplazarte, radios recientes, Alto contraste en vivo, deslizadores Material 3 y correcciones de estabilidad.",
+    "items": [
+      {
+        "kind": "feat",
+        "icon": "SPARKLE",
+        "title": "Gestos en el reproductor",
+        "body": "En el móvil, mantén pulsado el mini reproductor para abrir sus acciones con vibración o desliza a izquierda y derecha para cambiar de canción; en PC, clic derecho sobre la barra."
+      },
+      {
+        "kind": "feat",
+        "icon": "SLIDERS_HORIZONTAL",
+        "title": "Barra móvil compacta y toque para volver arriba",
+        "body": "Al bajar en modo flotante, la barra se recoge dejando Inicio (en píldora circular en Redondo) y baja el mini reproductor. Tocar otra vez la pestaña activa cierra el detalle o vuelve al principio; configurable en Apariencia."
+      },
+      {
+        "kind": "feat",
+        "icon": "DISC",
+        "title": "Radios recientes a un toque",
+        "body": "Las radios que inicias desde una canción quedan guardadas como accesos rápidos en Inicio de Biblioteca y muestran su propia insignia en la cola."
+      },
+      {
+        "kind": "feat",
+        "icon": "SPARKLE",
+        "title": "Alto contraste en vivo y bordes más limpios",
+        "body": "Los paneles y el cristal usan líneas más suaves por defecto, Config → Accesibilidad añade el modo Alto contraste al instante y el texto secundario mejora su legibilidad en los 7 temas."
+      },
+      {
+        "kind": "improvement",
+        "icon": "SLIDERS_HORIZONTAL",
+        "title": "Suave y Redondo más coherentes y carga adaptable",
+        "body": "Deslizadores estilo Material 3 en modo Redondo, opción activa en píldora en Suave y Redondo, portadas de Inicio acordes a tus esquinas y pantallas de carga que respetan el acento y cada resolución."
+      },
+      {
+        "kind": "fix",
+        "icon": "WRENCH",
+        "title": "Pantallas, botones y diálogos más estables",
+        "body": "Corregidas vistas que podían quedarse en blanco en Config, Gestión o diálogos, botones deshabilitados que seguían respondiendo y bloqueos al cambiar de red o reparar etiquetas."
+      }
+    ]
+  },
   "5.13.0": {
     "headline": "Temas y reproducción arreglados",
     "summary": "Melomaniac 5.13.0 arregla los temas propios y los saltos de canciones, conserva tu biblioteca al cerrar sesión y arranca en tu idioma.",
