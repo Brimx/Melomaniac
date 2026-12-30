@@ -145,33 +145,7 @@ def _compute_recs_inputs_sig(view) -> tuple:
     )
 
 
-def _ensure_recs_timer(view) -> None:
-    if getattr(view, "_recs_timer_started", False):
-        return
-    run_task = getattr(view._page_ref, "run_task", None)
-    if not callable(run_task):
-        return
-    view._recs_timer_started = True
-
-    async def _timer_loop() -> None:
-        try:
-            while not getattr(view, "_disposed", False):
-                await asyncio.sleep(60)
-                if not getattr(view, "_disposed", False) and getattr(view, "visible", False):
-                    _schedule_home_recommendations(view)
-        except asyncio.CancelledError:
-            pass
-        finally:
-            view._recs_timer_started = False
-
-    try:
-        run_task(_timer_loop)
-    except Exception:
-        view._recs_timer_started = False
-
-
 def _schedule_home_recommendations(view) -> None:
-    _ensure_recs_timer(view)
     if view._disposed or view._recs_loading:
         return
     insights = getattr(view.app_state, "insights", None)
@@ -458,7 +432,33 @@ def _build_release_item_card(
     type_key = f"home.release.type.{record_type if record_type in ('album', 'ep', 'single') else 'album'}"
     type_label = t(type_key)
     date_short = release_date[:7] if len(release_date) >= 7 else release_date
-    meta = " · ".join(part for part in (artist, type_label, date_short) if part)
+    meta = " · ".join(part for part in (artist, type_label) if part)
+    thumb = _thumb_content_for(cover_url, box=_RECENT_CARD_W, icon_size=28)
+    if date_short:
+        cover_content = ft.Stack(
+            controls=[
+                ft.Container(content=thumb, width=_RECENT_CARD_W, height=_RECENT_CARD_W),
+                ft.Container(
+                    content=ft.Text(
+                        date_short,
+                        size=FS_META,
+                        color=TEXT_PRIMARY,
+                        font_family=mono_family("regular"),
+                        no_wrap=True,
+                    ),
+                    right=4,
+                    bottom=4,
+                    padding=ft.Padding.symmetric(horizontal=4, vertical=1),
+                    bgcolor=BG_SURFACE,
+                    border=ft.Border.all(0.8, BORDER_MUTED),
+                    border_radius=RADIUS_SM,
+                ),
+            ],
+            width=_RECENT_CARD_W,
+            height=_RECENT_CARD_W,
+        )
+    else:
+        cover_content = thumb
     cover_box = ft.Container(
         width=_RECENT_CARD_W,
         height=_RECENT_CARD_W,
@@ -466,7 +466,7 @@ def _build_release_item_card(
         border=ft.Border.all(0.8, BORDER_MUTED),
         border_radius=RADIUS_SM,
         clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
-        content=_thumb_content_for(cover_url, box=_RECENT_CARD_W, icon_size=28),
+        content=cover_content,
     )
     apply_paper_relief(
         cover_box,

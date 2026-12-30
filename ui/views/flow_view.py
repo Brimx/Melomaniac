@@ -818,10 +818,20 @@ class FlowView(ft.Container):
                 else:
                     # Nunca sobreescribir con el cover exacto de una canción destacada arriba.
                     img_url = "" if str(track.img_url or "").strip() in top_song_urls else track.img_url
-            cards.append(ft.Column([
+            card_controls = [
                 self._cover_button(img_url, group.label, T.HOME_CONTINUAR_ART, callback),
                 _text(group.label, T.FS_SM, lines=2),
-            ], width=T.HOME_CONTINUAR_ART + T.SPACE_3, spacing=T.SPACE_2, tight=True))
+            ]
+            if releases:
+                release_date = str(getattr(track, "release_date", "") or "").strip()
+                if release_date:
+                    card_controls.append(_text(release_date[:7], T.FS_META, lines=1, muted=True))
+            cards.append(ft.Column(
+                card_controls,
+                width=T.HOME_CONTINUAR_ART + T.SPACE_3,
+                spacing=T.SPACE_2,
+                tight=True,
+            ))
         return ft.Column([
             app_text(t("flow.releases" if releases else "flow.albums" if album else "flow.artists"), T.FS_SEC, font_family=FONT_HEADLINE_MEDIUM),
             ft.Row(cards, scroll=ft.ScrollMode.AUTO, spacing=T.SPACE_3, vertical_alignment=ft.CrossAxisAlignment.START),

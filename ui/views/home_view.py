@@ -165,7 +165,6 @@ class HomeView(ft.Container):
         self._recs_loading = False
         self._recs_dirty = True
         self._recs_gen = 0
-        self._recs_timer_started = False
         self._last_recs_inputs_sig: tuple | None = None
         self._last_recs_at: float = 0.0
         self._station_loading = False
