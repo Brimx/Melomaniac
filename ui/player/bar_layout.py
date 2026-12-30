@@ -540,6 +540,9 @@ class VinylDisc(ft.Stack):
         # Widget nuevo en Flutter: hay que repetir el saludo.
         self._driver.restart()
 
+    def will_unmount(self) -> None:
+        self._driver.stop()
+
     def refresh_spin(self) -> None:
         """Relanza el giro a cadencia 1x desde el ángulo visual actual."""
         self._driver.refresh()

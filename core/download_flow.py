@@ -353,6 +353,27 @@ class DownloadRunner:
 
     def _on_network_change(self, net_state) -> None:
         """Pausa descargas al entrar en red medida y las reanuda al volver a red no medida."""
+        # NetworkMonitor puede invocar desde un hilo worker (p. ej. network-state-linux):
+        # cruzar al loop asyncio de la UI si estamos fuera de él.
+        try:
+            asyncio.get_running_loop()
+            self._apply_network_change(net_state)
+            return
+        except RuntimeError:
+            pass
+        task = getattr(self._state, "_download_task", None)
+        loop = task.get_loop() if task is not None and not task.done() else None
+        if loop is not None and loop.is_running():
+            loop.call_soon_threadsafe(self._apply_network_change, net_state)
+            return
+        # Sin loop activo en curso: solo permitir pausa segura sin asyncio.create_task.
+        from services import settings_store
+
+        if settings_store.get_download_only_unmetered() and net_state.metered:
+            if self._state.download_state == TransferState.RUNNING:
+                self._paused_by_network = True
+
+    def _apply_network_change(self, net_state) -> None:
         from services import settings_store
 
         if not settings_store.get_download_only_unmetered():

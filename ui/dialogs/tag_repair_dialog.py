@@ -412,7 +412,17 @@ def open_tag_repair_dialog(
                         pass
                 return ok_count, err_count
 
-            ok_count, err_count = await asyncio.to_thread(_write_all)
+            try:
+                ok_count, err_count = await asyncio.to_thread(_write_all)
+            except Exception as exc:
+                state["applying"] = False
+                for ctrl in (sw_prefix, sw_split, sw_invert, sw_noise, sw_fields, toggle_all_btn, cancel_btn, apply_btn):
+                    ctrl.disabled = False
+                    safe_update(ctrl)
+                _render_proposals(update_ui=True)
+                safe_update(dlg_ref[0])
+                notify(page, f"{t('dialogs.tag_repair.errors_suffix')}: {exc}", kind="error")
+                return
             state["applying"] = False
             close_dialog(page, dlg_ref[0])
             if ok_count > 0:

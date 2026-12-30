@@ -84,10 +84,7 @@ class TelemetryDrawer:
             min_height=_TELE_PANEL_H,
             max_height=_TELE_PANEL_H,
             bgcolor=BG_PANEL,
-            border=ft.Border(
-                top=ft.BorderSide(0.8, BORDER_LIGHT),
-                right=ft.BorderSide(0.8, BORDER_LIGHT),
-            ),
+            border=ft.Border.all(0.8, BORDER_LIGHT),
             border_radius=ft.BorderRadius.only(top_right=12),
             clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
             animate_size=_TELE_ANIM,
@@ -111,11 +108,7 @@ class TelemetryDrawer:
             bottom=0, left=0,
             bgcolor=BG_PANEL,
             border_radius=ft.BorderRadius.only(top_left=12, top_right=12),
-            border=ft.Border(
-                top=ft.BorderSide(0.8, BORDER_LIGHT),
-                left=ft.BorderSide(0.8, BORDER_LIGHT),
-                right=ft.BorderSide(0.8, BORDER_LIGHT),
-            ),
+            border=ft.Border.all(0.8, BORDER_LIGHT),
             on_click=self._toggle,
             ink=True,
             alignment=ft.Alignment.CENTER,
@@ -213,7 +206,6 @@ class TelemetryDrawer:
                     opacity=1.0,
                 ),
                 padding=ft.Padding.symmetric(horizontal=8, vertical=5),
-                border_radius=ft.BorderRadius.only(top_left=5, top_right=5),
                 bgcolor=BG_HOVER if active else ft.Colors.TRANSPARENT,
                 border=ft.Border(bottom=ft.BorderSide(
                     1.5 if active else 0, ACCENT if active else ft.Colors.TRANSPARENT

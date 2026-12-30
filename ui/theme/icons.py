@@ -280,7 +280,26 @@ def app_icon_button(
         if tooltip
         else text_ctrl
     )
-    btn = ft.Container(
+    from ui.theme.tokens import DISABLED_OPACITY
+
+    def _safe_click(e):
+        if btn.disabled:
+            return
+        if callable(on_click):
+            return on_click(e)
+        return None
+
+    class _AppIconButton(ft.Container):
+        @property
+        def disabled(self) -> bool:
+            return bool(getattr(self, "_disabled_val", False))
+
+        @disabled.setter
+        def disabled(self, value: bool) -> None:
+            self._disabled_val = bool(value)
+            self.opacity = DISABLED_OPACITY if self._disabled_val else 1.0
+
+    btn = _AppIconButton(
         content=inner_content,
         alignment=ft.Alignment(0, 0),
         width=width,
@@ -292,11 +311,12 @@ def app_icon_button(
         tooltip=tooltip,
         visible=visible,
         disabled=disabled,
+        opacity=DISABLED_OPACITY if disabled else 1.0,
         clip_behavior=ft.ClipBehavior.NONE,
         scale=1.0,
         animate_scale=ft.Animation(MOTION_HOVER_MS, ft.AnimationCurve.EASE_OUT) if hover_scale != 1.0 else None,
         animate=ft.Animation(MOTION_HOVER_MS, ft.AnimationCurve.EASE_OUT) if (hover_bgcolor or hover_border) else None,
-        on_click=on_click,
+        on_click=_safe_click if on_click is not None else None,
         on_hover=_handle_hover,
     )
     # Guarda referencia al texto interno para mutaciones dinámicas de icono/color

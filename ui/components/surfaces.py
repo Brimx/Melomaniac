@@ -17,7 +17,6 @@ from ui.theme.icons import PIcons, app_icon
 from ui.theme.tokens import (
     ACCENT,
     ACCENT_HALO,
-    BG_DEEP,
     BG_SURFACE,
     BORDER_CONTROL,
     BORDER_LIGHT,
@@ -913,22 +912,15 @@ def apply_surface_style(
         if glass:
             container.bgcolor = _tok.GLASS_SURFACE
             container.image = glass_grain
-            container.border = (
-                ft.Border.all(1, _tok.GLASS_BORDER)
-                if floating
-                else ft.Border.only(top=ft.BorderSide(1, _tok.GLASS_BORDER))
-            )
+            # Flutter BoxDecoration exige borde uniforme cuando border_radius != 0.
+            container.border = ft.Border.all(1, _tok.GLASS_BORDER)
             container.shadow = glass_shadow
             container.blur = glass_blur
             container.clip_behavior = ft.ClipBehavior.ANTI_ALIAS
         else:
             container.bgcolor = _tok.BG_SURFACE
             container.image = None
-            container.border = (
-                ft.Border.all(1, _tok.BORDER_CONTROL)
-                if floating
-                else ft.Border.only(top=ft.BorderSide(1, _tok.BORDER_CONTROL))
-            )
+            container.border = ft.Border.all(1, _tok.BORDER_CONTROL)
             container.shadow = [popover_shadow()]
             container.blur = None
             container.clip_behavior = ft.ClipBehavior.ANTI_ALIAS

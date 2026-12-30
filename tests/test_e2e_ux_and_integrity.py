@@ -565,5 +565,230 @@ class TestStaticIntegrityAndI18nGate(unittest.TestCase):
                     self.assertFalse(shell._dock_compacted)
 
 
+class TestStabilityConcurrencyAndLifecycleE2E(unittest.TestCase):
+    """Regresión para disabled states, concurrencia sin bloqueo, BoxDecoration y ciclo de vida."""
+
+    def test_app_icon_button_disabled_init_mutation_and_click_guard(self) -> None:
+        from ui.theme.icons import PIcons, app_icon_button
+        from ui.theme.tokens import DISABLED_OPACITY
+
+        clicked: list[object] = []
+        btn = app_icon_button(PIcons.PLAY, on_click=clicked.append, disabled=True)
+        self.assertTrue(btn.disabled)
+        self.assertEqual(btn.opacity, DISABLED_OPACITY)
+        btn.on_click(SimpleNamespace())
+        self.assertEqual(clicked, [])
+
+        btn.disabled = False
+        self.assertFalse(btn.disabled)
+        self.assertEqual(btn.opacity, 1.0)
+        btn.on_click(SimpleNamespace())
+        self.assertEqual(len(clicked), 1)
+
+        btn.disabled = True
+        self.assertEqual(btn.opacity, DISABLED_OPACITY)
+        btn.on_click(SimpleNamespace())
+        self.assertEqual(len(clicked), 1)
+
+    def test_app_switch_disabled_mutation_updates_opacity(self) -> None:
+        from ui.components.buttons import AppSwitch
+
+        sw = AppSwitch(value=True, disabled=False)
+        self.assertFalse(sw.disabled)
+        self.assertEqual(sw.opacity, 1.0)
+
+        sw.disabled = True
+        self.assertTrue(sw.disabled)
+        self.assertEqual(sw.opacity, 0.45)
+
+        sw.disabled = False
+        self.assertFalse(sw.disabled)
+        self.assertEqual(sw.opacity, 1.0)
+
+    def test_apple_request_limiter_does_not_hold_lock_while_sleeping(self) -> None:
+        import threading
+        from services.platforms.apple import AppleRequestLimiter
+
+        limiter = AppleRequestLimiter()
+        entered_sleep = threading.Event()
+        release_sleep = threading.Event()
+
+        def _fake_sleep(secs: float) -> None:
+            entered_sleep.set()
+            release_sleep.wait(timeout=2.0)
+
+        limiter.penalize(5)
+        with patch("services.platforms.apple.time.sleep", side_effect=_fake_sleep):
+            t = threading.Thread(target=limiter.wait_turn, daemon=True)
+            t.start()
+            self.assertTrue(entered_sleep.wait(timeout=1.5), "wait_turn no entró a sleep")
+            # Mientras wait_turn duerme, otro hilo debe poder adquirir el lock vía penalize() sin bloquearse.
+            penalize_done = threading.Event()
+
+            def _do_penalize() -> None:
+                limiter.penalize(1)
+                penalize_done.set()
+
+            t2 = threading.Thread(target=_do_penalize, daemon=True)
+            t2.start()
+            self.assertTrue(penalize_done.wait(timeout=1.0), "penalize() se bloqueó esperando self._lock")
+            # Permitir que wait_turn termine limpiando cooldown
+            with limiter._lock:
+                limiter._cooldown_until = 0.0
+            release_sleep.set()
+            t.join(timeout=2.0)
+            t2.join(timeout=2.0)
+
+    def test_download_runner_network_change_is_thread_safe_from_worker(self) -> None:
+        import asyncio
+        import threading
+        from core.download_flow import DownloadRunner
+
+        state = MagicMock()
+        state.download_queue = []
+        runner = DownloadRunner(state)
+        called_from_loop: list[bool] = []
+
+        async def _scenario() -> None:
+            loop = asyncio.get_running_loop()
+            # Simular _download_task activa en el loop para que call_soon_threadsafe lo encuentre
+            hold = asyncio.Event()
+            state._download_task = asyncio.create_task(hold.wait())
+            orig_apply = runner._apply_network_change
+
+            def _spy_apply(net_state) -> None:
+                called_from_loop.append(asyncio.get_running_loop() is loop)
+                orig_apply(net_state)
+
+            runner._apply_network_change = _spy_apply  # type: ignore[method-assign]
+            err: list[Exception] = []
+
+            def _worker() -> None:
+                try:
+                    runner._on_network_change(SimpleNamespace(metered=False, connected=True))
+                except Exception as exc:
+                    err.append(exc)
+
+            th = threading.Thread(target=_worker, daemon=True)
+            th.start()
+            th.join(timeout=2.0)
+            await asyncio.sleep(0.05)
+            hold.set()
+            await state._download_task
+            self.assertEqual(err, [])
+            self.assertEqual(called_from_loop, [True])
+
+        asyncio.run(_scenario())
+
+    def test_box_decoration_uniform_borders_on_rounded_surfaces(self) -> None:
+        from tests.test_expand_false_wrap import find_flutter_layout_traps
+        from ui.components.surfaces import apply_surface_style
+        from ui.components.telemetry import TelemetryDrawer
+        from ui.theme import tokens as tok
+
+        # 1. apply_surface_style kind='sheet' en docked con border_radius > 0
+        c = ft.Container(width=300, height=120)
+        with patch.object(tok, "ACTIVE_SURFACE_STYLE", "docked"), patch.object(tok, "RADIUS_SM", 8):
+            apply_surface_style(c, kind="sheet")
+        self.assertEqual(find_flutter_layout_traps(c, label="sheet_docked"), [])
+
+        # 2. TelemetryDrawer y su handle/panel con border_radius=12
+        page = _fake_page(width=1280, height=800, platform="windows")
+        tp = TelemetryDrawer(page)
+        self.assertEqual(find_flutter_layout_traps(tp._overlay_panel, label="telemetry_panel"), [])
+        self.assertEqual(find_flutter_layout_traps(tp.container, label="telemetry_container"), [])
+
+    def test_animation_lifecycle_will_unmount_and_whats_new_reduce_motion(self) -> None:
+        from core.whats_new import WhatsNewHistoryEntry, WhatsNewItem, WhatsNewRelease
+        from ui.dialogs.whats_new_dialog import ReleasePager
+        from ui.player.bar_layout import VinylDisc
+        from ui.setup.onboarding_bg import OnboardingBackground
+
+        # 1. VinylDisc.will_unmount detiene su driver
+        disc = VinylDisc(size=44)
+        disc._driver = MagicMock()
+        disc.will_unmount()
+        disc._driver.stop.assert_called_once()
+
+        # 2. OnboardingBackground.will_unmount detiene su loop
+        bg = OnboardingBackground(reduced_motion=True)
+        bg.stop = MagicMock()
+        bg.will_unmount()
+        bg.stop.assert_called_once()
+
+        # 3. ReleasePager respeta reduce_motion=True (duration=0)
+        entry = WhatsNewHistoryEntry(
+            release=WhatsNewRelease(
+                version="5.14.0",
+                headline="Novedades",
+                summary="Test",
+                items=(WhatsNewItem(kind="feat", title="A", body="B"),),
+            ),
+            is_current=True,
+            unseen=False,
+        )
+        with patch("services.settings_store.get_reduce_motion", return_value=True):
+            pager = ReleasePager([entry])
+        self.assertEqual(pager._switcher.duration, 0)
+        self.assertEqual(pager._switcher.reverse_duration, 0)
+
+    def test_tag_repair_dialog_recovers_controls_on_write_error(self) -> None:
+        import asyncio
+        from core.models import Track
+        from ui.dialogs.tag_repair_dialog import open_tag_repair_dialog
+
+        page = _fake_page(width=1280, height=800, platform="windows")
+        shown: list[ft.AlertDialog] = []
+        page.show_dialog.side_effect = shown.append
+        scheduled: list[object] = []
+
+        def _capture_task(coro):
+            scheduled.append(coro)
+            return MagicMock()
+
+        track = Track(
+            id="1",
+            name="Song",
+            artist="Artist",
+            album="Album",
+            duration="3:00",
+            img_url="",
+            platform="Local",
+            source_path="C:/fake/song.mp3",
+        )
+        prop = SimpleNamespace(
+            path="C:/fake/song.mp3",
+            filename="song.mp3",
+            before={"title": "01 - Song"},
+            after={"title": "Song"},
+            changed_fields=("title",),
+            reasons=("strip_prefix",),
+            has_changes=True,
+        )
+
+        with (
+            patch("ui.dialogs.tag_repair_dialog.spawn_task", side_effect=_capture_task),
+            patch("os.path.isfile", return_value=True),
+            patch("engine.audio_metadata.read_audio_metadata", return_value={"title": "01 - Song"}),
+            patch("ui.dialogs.tag_repair_dialog.propose_metadata_repair", return_value=prop),
+            patch("engine.audio_metadata.write_audio_metadata", side_effect=OSError("disk full")),
+            patch("ui.dialogs.tag_repair_dialog.notify") as mock_notify,
+        ):
+            open_tag_repair_dialog(page, [track])
+            self.assertEqual(len(shown), 1)
+            # Ejecutar _scan_disk
+            self.assertEqual(len(scheduled), 1)
+            asyncio.run(scheduled.pop(0))
+            dlg = shown[0]
+            apply_btn = dlg.actions[-1]
+            # Simular clic en Aplicar
+            apply_btn.on_click(SimpleNamespace())
+            self.assertEqual(len(scheduled), 1)
+            asyncio.run(scheduled.pop(0))
+            # Tras fallo en escritura, los botones deben volver a habilitarse (no quedarse congelados)
+            self.assertFalse(apply_btn.disabled)
+            mock_notify.assert_called()
+
+
 if __name__ == "__main__":
     unittest.main()

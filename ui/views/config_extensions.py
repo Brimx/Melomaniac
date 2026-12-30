@@ -52,14 +52,11 @@ from ui.theme.tokens import (
     FS_BODY,
     FS_META,
     FS_ROW,
-    FS_SEC,
     FS_SM,
-    RADIUS_SHARP,
     RADIUS_SM,
     SPACE_1,
     SPACE_2,
     SPACE_3,
-    SPACE_4,
     SUCCESS,
     TEXT_MUTED,
     TEXT_PRIMARY,
@@ -701,7 +698,8 @@ def open_add_extension_dialog(view: Any, _e=None) -> None:
                 dialog_title=t("config.playback.extensions.pick_title"),
                 allowed_extensions=["json", "zip"],
             )
-        except Exception:
+        except Exception as exc:
+            notify(view._page_ref, t("config.common.picker_error", error=exc), kind="error")
             files = None
         if not files:
             return

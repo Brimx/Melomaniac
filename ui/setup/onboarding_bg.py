@@ -325,6 +325,9 @@ class OnboardingBackground(cv.Canvas):
             if self._task is None or self._task.done():
                 self._task = asyncio.create_task(self.run())
 
+    def will_unmount(self) -> None:
+        self.stop()
+
     def start(self) -> None:
         self._running = True
         if self._reduced_motion or not self._window_focused:

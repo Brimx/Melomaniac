@@ -419,7 +419,7 @@ def show_context_menu(
         )
         menu_card = ft.Container(
             bgcolor=BG_SURFACE,
-            border=ft.Border.only(top=ft.BorderSide(1, BORDER_CONTROL)),
+            border=ft.Border.all(1, BORDER_CONTROL),
             border_radius=ft.BorderRadius.only(
                 top_left=RADIUS_SM,
                 top_right=RADIUS_SM,

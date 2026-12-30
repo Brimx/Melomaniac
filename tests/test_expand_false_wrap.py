@@ -23,6 +23,55 @@ from unittest.mock import MagicMock, patch
 import flet as ft
 
 
+def _max_border_radius(br: object) -> float:
+    if br is None:
+        return 0.0
+    if isinstance(br, (int, float)):
+        return float(br)
+    vals = [
+        float(getattr(br, attr, 0.0) or 0.0)
+        for attr in ("top_left", "top_right", "bottom_left", "bottom_right")
+        if isinstance(getattr(br, attr, None), (int, float))
+    ]
+    return max(vals) if vals else 0.0
+
+
+def _border_breaks_rounded_box(border: object, br: object) -> bool:
+    """Detecta bordes incompatibles con border_radius en Flutter BoxDecoration.
+
+    - Borde parcial (ej. ``ft.Border.only(top=...)``: algún lado con width == 0 y otro > 0)
+      con cualquier ``border_radius > 0``.
+    - Borde no uniforme en presets redondeados (``border_radius > 3``).
+    """
+    max_r = _max_border_radius(br)
+    if max_r <= 0.0 or not isinstance(border, ft.Border):
+        return False
+    sides = (
+        getattr(border, "top", None),
+        getattr(border, "right", None),
+        getattr(border, "bottom", None),
+        getattr(border, "left", None),
+    )
+    normalized = []
+    widths = []
+    for s in sides:
+        if s is None:
+            normalized.append((0.0, None))
+            widths.append(0.0)
+        else:
+            w = float(getattr(s, "width", 0.0) or 0.0)
+            c = getattr(s, "color", None) if w > 0.0 else None
+            normalized.append((w, c))
+            widths.append(w)
+    if len(set(normalized)) <= 1:
+        return False
+    has_zero_side = any(w <= 0.0 for w in widths)
+    has_pos_side = any(w > 0.0 for w in widths)
+    if has_zero_side and has_pos_side:
+        return True
+    return max_r > 3.0
+
+
 def find_flutter_layout_traps(
     root: ft.Control | None,
     *,
@@ -59,6 +108,10 @@ def find_flutter_layout_traps(
             issues.append(f"{path} ({cls_name}): expand={exp!r} dentro de {parent_scroll_axis} con scroll")
         if unbounded_v and exp is not None and parent_scroll_axis is None and not parent_wrap:
             issues.append(f"{path} ({cls_name}): expand={exp!r} en Column con altura no acotada")
+        if _border_breaks_rounded_box(getattr(node, "border", None), getattr(node, "border_radius", None)):
+            issues.append(
+                f"{path} ({cls_name}): Border no uniforme con border_radius > 0 (rompe BoxDecoration en Flutter)"
+            )
 
         has_fixed_h = isinstance(getattr(node, "height", None), (int, float))
         is_row = isinstance(node, ft.Row)

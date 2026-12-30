@@ -82,18 +82,21 @@ class AppleRequestLimiter:
         self._lock = threading.Lock()
 
     def wait_turn(self) -> None:
-        with self._lock:
-            now = time.monotonic()
-            # Lo enviado hace más de ``pause`` ya no forma parte de la ráfaga.
-            while self._sent and now - self._sent[0] >= self.pause:
-                self._sent.popleft()
-            delay = max(0.0, self._next_allowed - now)
-            if len(self._sent) >= self.burst:
-                delay = max(delay, float(self.pause))
-                self._sent.clear()
-            if delay:
-                time.sleep(delay)
-            self._sent.append(time.monotonic())
+        while True:
+            with self._lock:
+                now = time.monotonic()
+                # Lo enviado hace más de ``pause`` ya no forma parte de la ráfaga.
+                while self._sent and now - self._sent[0] >= self.pause:
+                    self._sent.popleft()
+                delay = max(0.0, self._next_allowed - now)
+                if len(self._sent) >= self.burst:
+                    delay = max(delay, float(self.pause))
+                    self._sent.clear()
+                if delay <= 0.0:
+                    self._sent.append(now)
+                    return
+            # Dormir fuera del lock para no bloquear ``penalize()`` ni otros hilos.
+            time.sleep(delay)
 
     def penalize(self, seconds: int) -> None:
         with self._lock:

@@ -652,6 +652,17 @@ class AppSwitch(ft.Row):
         self.opacity = 0.45 if self.disabled else 1.0
 
     @property
+    def disabled(self) -> bool:
+        return bool(getattr(self, "_disabled_val", False))
+
+    @disabled.setter
+    def disabled(self, val: bool) -> None:
+        self._disabled_val = bool(val)
+        self.opacity = 0.45 if self._disabled_val else 1.0
+        if hasattr(self, "_box") and hasattr(self, "_thumb"):
+            self._sync_visuals()
+
+    @property
     def value(self) -> bool:
         return self._value
 

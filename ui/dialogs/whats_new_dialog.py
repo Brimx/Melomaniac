@@ -205,8 +205,17 @@ class ReleasePager:
             spacing=SPACE_2,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         )
+        from services import settings_store as _ss
+
+        rm = False
+        try:
+            rm = bool(_ss.get_reduce_motion())
+        except Exception:
+            rm = False
         self._switcher = ft.AnimatedSwitcher(
-            ft.Container(), duration=MOTION_ENTER_MS, reverse_duration=MOTION_EXIT_MS,
+            ft.Container(),
+            duration=0 if rm else MOTION_ENTER_MS,
+            reverse_duration=0 if rm else MOTION_EXIT_MS,
             transition=ft.AnimatedSwitcherTransition.FADE,
         )
         self.body = ft.Container(
