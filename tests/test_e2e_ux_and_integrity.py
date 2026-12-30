@@ -485,6 +485,7 @@ class TestStaticIntegrityAndI18nGate(unittest.TestCase):
         internal_roots = ("ui.", "core.", "services.", "engine.")
         os_specific = {
             "services.macos_media_session",
+            "services.windows_media_session",
             "services.linux_tray",
             "services.mpris_service",
             "services.smtc_service",
