@@ -982,9 +982,15 @@ def _refresh_catalog(view, tab_key: str) -> None:
         art_box=art_box,
         use_letter_headers=use_letter_headers,
     )
+    from ui.components.surfaces import reserve_overlay
+
     show_scrubber = use_letter_headers and len(letters) >= 2
     compact = is_compact(view._page_ref)
-    view._catalog_list.padding = ft.Padding.only(right=(34 if compact else 30) if show_scrubber else 0)
+    reserve_overlay(
+        view._catalog_list,
+        view._page_ref,
+        base=ft.Padding.only(right=(34 if compact else 30) if show_scrubber else 0),
+    )
     _CATALOG_INITIAL_ROWS = 8
     _CATALOG_CHUNK_ROWS = 8
     _is_stale = lambda g=gen, k=tab_key: (

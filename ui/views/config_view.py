@@ -394,8 +394,7 @@ class ConfigView(ft.Container):
             scroll=ft.ScrollMode.AUTO,
             expand=True,
         )
-        if self._is_landscape_compact:
-            reserve_overlay(nav_col, self._page_ref)
+        reserve_overlay(nav_col, self._page_ref)
         return ft.Container(
             width=nav_w,
             content=nav_col,
@@ -888,10 +887,16 @@ class ConfigView(ft.Container):
 
     # ── Utilidades comunes ─────────────────────────────────────────────
 
-    def _changed(self) -> None:
+    def _changed(self, *, visual_only: bool = False) -> None:
         if self._on_change is not None:
             try:
-                self._on_change()
+                if visual_only:
+                    try:
+                        self._on_change(visual_only=True)
+                    except TypeError:
+                        self._on_change()
+                else:
+                    self._on_change()
             except Exception:
                 pass
 

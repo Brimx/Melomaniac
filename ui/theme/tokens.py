@@ -984,7 +984,7 @@ def _remap_control_radii(roots: list, radius_map: dict[int, int]) -> int:
         if nid in seen:
             continue
         seen.add(nid)
-        if getattr(node, "_skip_radius_remap", False):
+        if getattr(node, "_skip_radius_remap", False) or getattr(node, "_frozen", False):
             continue
         sync_preset = getattr(node, "sync_radius_preset", None)
         if callable(sync_preset):
@@ -1115,6 +1115,7 @@ def reload_appearance_live(
     glass_effect: bool | None = None,
     glass_grain: str | None = None,
     high_contrast: bool | None = None,
+    update: bool = True,
 ) -> tuple[str, str]:
     """Aplica forma de bordes, disposición y efecto cristal en vivo sobre ``ui.*`` y la página."""
     old_radii = {k: globals()[k] for k in _RADIUS_TOKEN_KEYS}
@@ -1185,7 +1186,8 @@ def reload_appearance_live(
             page.dark_theme = theme
         except Exception:
             pass
-        safe_update(page)
+        if update:
+            safe_update(page)
 
     return resolved_radius, resolved_surface
 

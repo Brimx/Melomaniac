@@ -791,6 +791,117 @@ class TestStabilityConcurrencyAndLifecycleE2E(unittest.TestCase):
             self.assertFalse(apply_btn.disabled)
             mock_notify.assert_called()
 
+    def test_song_row_rebuild_does_not_freeze_on_diff(self) -> None:
+        from flet.controls.object_patch import ObjectPatch
+        from core.models import Track
+        from ui.components.song_row import SongRow
+
+        tr = Track(id="t1", name="Song", artist="Artist", album="Album", duration="3:00", img_url="", platform="Spotify")
+        r1 = SongRow(tr, 1, lambda _id: None)
+        r2 = SongRow(tr, 1, lambda _id: None)
+        self.assertNotEqual(r1.key, r2.key)
+        ObjectPatch.from_diff([r1], [r2], control_cls=ft.Control)
+        self.assertFalse(getattr(r2, "_frozen", False))
+        r2.bgcolor = "#121212"
+        self.assertEqual(r2.bgcolor, "#121212")
+
+    def test_catalog_rows_rebuild_does_not_freeze_on_diff(self) -> None:
+        from flet.controls.object_patch import ObjectPatch
+        from core.library_catalog import CatalogGroup
+        from core.models import Track
+        from ui.views.library_catalog_view import build_catalog_sectioned_rows
+
+        tr = Track(id="t1", name="Song", artist="Artist A", album="Alb", duration="3:00", img_url="", platform="Local")
+        grp = CatalogGroup(
+            kind="artists",
+            key="artist_a",
+            label="Artist A",
+            subtitle="",
+            year="",
+            cover_urls=[],
+            tracks=[tr],
+        )
+        cache: dict = {}
+        rows1, _, _ = build_catalog_sectioned_rows(
+            [grp], cols=2, art_box=120, use_letter_headers=False,
+            on_open=lambda _g: None, card_cache=cache,
+        )
+        rows2, _, _ = build_catalog_sectioned_rows(
+            [grp], cols=2, art_box=120, use_letter_headers=False,
+            on_open=lambda _g: None, card_cache=cache,
+        )
+        ObjectPatch.from_diff(rows1, rows2, control_cls=ft.Control)
+        self.assertFalse(getattr(rows2[0], "_frozen", False))
+        # Una tercera pasada reutilizando card_cache no debe fallar al actualizar on_click
+        rows3, _, _ = build_catalog_sectioned_rows(
+            [grp], cols=2, art_box=120, use_letter_headers=False,
+            on_open=lambda _g: None, card_cache=cache,
+        )
+        self.assertEqual(len(rows3), 1)
+
+    def test_reserve_overlay_deduplicates_base_and_supports_glass_only_and_margin(self) -> None:
+        from ui.components import surfaces
+        from ui.theme import tokens as tok
+
+        page = _fake_page(width=1280, height=800, platform="windows")
+        lv = ft.ListView(padding=ft.Padding.only(right=0))
+        drawer = ft.Container(margin=ft.Margin.all(0))
+
+        with (
+            patch.object(tok, "ACTIVE_SURFACE_STYLE", "docked"),
+            patch.object(tok, "ACTIVE_GLASS_EFFECT", True),
+        ):
+            surfaces.reserve_overlay(lv, page)
+            self.assertEqual(lv.padding.bottom, tok.PLAYER_BAR_H)
+            # Re-registrar con nuevo padding derecho debe conservar bottom y no duplicar entrada
+            surfaces.reserve_overlay(lv, page, base=ft.Padding.only(right=30))
+            self.assertEqual(lv.padding.right, 30)
+            self.assertEqual(lv.padding.bottom, tok.PLAYER_BAR_H)
+            lv_entries = [e for e in surfaces._OVERLAY_TARGETS if e[0]() is lv]
+            self.assertEqual(len(lv_entries), 1)
+
+            surfaces.reserve_overlay(drawer, page, use_margin=True)
+            self.assertEqual(drawer.margin.bottom, tok.PLAYER_BAR_H)
+
+        with (
+            patch.object(tok, "ACTIVE_SURFACE_STYLE", "docked"),
+            patch.object(tok, "ACTIVE_GLASS_EFFECT", False),
+        ):
+            surfaces.refresh_overlay_clearance()
+            self.assertEqual(lv.padding.right, 30)
+            self.assertEqual(lv.padding.bottom, 0)
+            self.assertEqual(drawer.margin.bottom, 0)
+
+    def test_visual_only_config_change_batches_chrome_without_refreshing_data_panels(self) -> None:
+        from ui.shell.main_ui import PlaylistManagerUI
+        from ui.theme import tokens as tok
+
+        page = _fake_page(width=1280, height=800, platform="windows")
+        data_panel = MagicMock()
+        config_panel = MagicMock()
+        synced: list[bool] = []
+        ui_stub = SimpleNamespace(
+            page=page,
+            _bg_texture_layer=ft.Container(),
+            _nav_rail=ft.Container(),
+            _panel_config=config_panel,
+            _module_panels=[data_panel, config_panel],
+            player_queue=MagicMock(),
+            player_bar=MagicMock(_now_playing_scene=None),
+            _sync_desktop_body_layout=lambda: synced.append(True),
+            _mobile_shell=None,
+        )
+        ui_stub.refresh_surface_chrome = PlaylistManagerUI.refresh_surface_chrome.__get__(ui_stub, SimpleNamespace)
+
+        with patch.object(tok, "ACTIVE_SURFACE_STYLE", "floating"):
+            PlaylistManagerUI._on_config_changed(ui_stub, visual_only=True)
+
+        self.assertEqual(synced, [True])
+        ui_stub.player_bar.refresh_surface_style.assert_called_once_with(update=False)
+        ui_stub.player_queue.refresh_surface_style.assert_called_once_with(update=False)
+        data_panel.refresh.assert_not_called()
+        page.update.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

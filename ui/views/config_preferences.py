@@ -227,8 +227,8 @@ def _on_radius_preset_change(view, e) -> None:
         raw = next(iter(e.control.selected), "neo_ukiyo")
     val = str(raw or "neo_ukiyo").strip().lower()
     settings_store.set_ui_radius_preset(val)
-    reload_appearance_live(view._page_ref, radius_preset=val)
-    view._changed()
+    reload_appearance_live(view._page_ref, radius_preset=val, update=False)
+    view._changed(visual_only=True)
 
 
 def _on_surface_style_change(view, e) -> None:
@@ -239,9 +239,9 @@ def _on_surface_style_change(view, e) -> None:
         raw = next(iter(e.control.selected), "docked")
     val = str(raw or "docked").strip().lower()
     settings_store.set_ui_surface_style(val)
-    reload_appearance_live(view._page_ref, surface_style=val)
+    reload_appearance_live(view._page_ref, surface_style=val, update=False)
     _sync_rows(view)
-    view._changed()
+    view._changed(visual_only=True)
 
 
 def _on_glass_effect_change(view, e=None) -> None:
@@ -249,12 +249,11 @@ def _on_glass_effect_change(view, e=None) -> None:
 
     val = bool(getattr(e.control, "value", False)) if e is not None else False
     settings_store.set_ui_glass_effect(val)
-    reload_appearance_live(view._page_ref, glass_effect=val)
+    reload_appearance_live(view._page_ref, glass_effect=val, update=False)
     if getattr(view, "_glass_grain_seg", None) is not None:
         view._glass_grain_seg.disabled = not val
-        safe_update(view._glass_grain_seg)
     _sync_rows(view)
-    view._changed()
+    view._changed(visual_only=True)
 
 
 def _on_glass_grain_change(view, e) -> None:
@@ -267,25 +266,25 @@ def _on_glass_grain_change(view, e) -> None:
         raw = next(iter(e.control.selected), "none")
     val = str(raw or "none").strip().lower()
     settings_store.set_ui_glass_grain(val)
-    reload_appearance_live(view._page_ref, glass_grain=val)
-    view._changed()
+    reload_appearance_live(view._page_ref, glass_grain=val, update=False)
+    view._changed(visual_only=True)
 
 
 def _on_queue_overlay_change(view, e=None) -> None:
     val = bool(getattr(e.control, "value", False)) if e is not None else False
     settings_store.set_ui_queue_overlay(val)
-    view._changed()
+    view._changed(visual_only=True)
 
 
 def _on_mobile_dock_change(view, e=None) -> None:
     settings_store.set_mobile_dock_joined(bool(getattr(e.control, "value", False)))
-    view._changed()
+    view._changed(visual_only=True)
 
 
 def _on_mobile_compact_scroll_change(view, e=None) -> None:
     enabled = bool(getattr(e.control, "value", True)) if e is not None else True
     settings_store.set_mobile_compact_nav_on_scroll(enabled)
-    view._changed()
+    view._changed(visual_only=True)
 
 
 def _on_enhanced_focus_change(view, e=None) -> None:
@@ -306,12 +305,12 @@ def _on_high_contrast_change(view, e=None) -> None:
 
     val = bool(getattr(e.control, "value", False))
     settings_store.set_high_contrast(val)
-    reload_appearance_live(view._page_ref, high_contrast=val)
+    reload_appearance_live(view._page_ref, high_contrast=val, update=False)
     notify(
         view._page_ref,
         t("config.accessibility.contrast.notify_on") if val else t("config.accessibility.contrast.notify_off"),
     )
-    view._changed()
+    view._changed(visual_only=True)
 
 
 def _on_ui_scale_change(view, e=None) -> None:

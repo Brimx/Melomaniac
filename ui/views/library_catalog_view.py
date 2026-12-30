@@ -9,6 +9,7 @@ el adaptador ``PlaylistSummary`` + ``loader`` para abrir cualquier grupo en
 from __future__ import annotations
 
 import asyncio
+import itertools
 from pathlib import Path
 from typing import Any, Callable
 
@@ -78,6 +79,7 @@ CATALOG_TAB_META: dict[str, tuple[str, str]] = {
 
 _CARD_W = 168
 _ART_BOX = 148
+_CATALOG_KEY_SEQ = itertools.count(1)
 
 
 def default_sort_for_kind(kind: str) -> str:
@@ -251,7 +253,7 @@ def build_catalog_card(
     """Construye una tarjeta aislada para un Artista, Álbum, Género o Año."""
     is_artist = group.kind == "artists"
     art_holder = ft.Container(
-        key=f"cat_art_{group.kind}_{group.key}",
+        key=f"cat_art_{next(_CATALOG_KEY_SEQ)}_{group.kind}_{group.key}",
         width=art_box,
         height=art_box,
         alignment=ft.Alignment.CENTER,
@@ -266,12 +268,12 @@ def build_catalog_card(
         cached = cached_artist_photo_path(group.label)
         if cached is not None:
             art_holder.content = _img_widget(
-                str(cached), art_box, key=f"artist_{akey}_{cached}"
+                str(cached), art_box, key=f"artist_{next(_CATALOG_KEY_SEQ)}_{akey}"
             )
         else:
             if group.cover_urls:
                 art_holder.content = _img_widget(
-                    group.cover_urls[0], art_box, key=f"artist_fb_{akey}_{group.cover_urls[0]}"
+                    group.cover_urls[0], art_box, key=f"artist_fb_{next(_CATALOG_KEY_SEQ)}_{akey}"
                 )
             else:
                 art_holder.content = _placeholder_art("artists", group.label, art_box)
@@ -357,7 +359,7 @@ def build_catalog_card(
         )
 
     card = ft.Container(
-        key=f"cat_card_{group.kind}_{group.key}",
+        key=f"cat_card_{next(_CATALOG_KEY_SEQ)}_{group.kind}_{group.key}",
         width=None if expand else _CARD_W,
         expand=True if expand else None,
         bgcolor=BG_SURFACE,
@@ -494,7 +496,7 @@ def materialize_catalog_rows(
                 on_context_actions is not None,
             )
             cached = card_cache.get(cache_key)
-            if cached is not None:
+            if cached is not None and not getattr(cached, "_frozen", False):
                 cached.on_click = lambda _e, grp=g: on_open(grp)
                 return cached
         card = build_catalog_card(
@@ -521,7 +523,7 @@ def materialize_catalog_rows(
             row_ctrls.append(ft.Container(expand=True))
         row_key = "_".join(g.key for g in chunk)
         row_box = ft.Container(
-            key=f"cat_row_{row_key}",
+            key=f"cat_row_{next(_CATALOG_KEY_SEQ)}_{row_key}",
             height=row_h,
             content=ft.Row(controls=row_ctrls, spacing=SPACE_3),
         )
@@ -681,6 +683,9 @@ def build_alphabet_scrubber(
             ),
         ),
     )
+    from ui.components.surfaces import reserve_overlay
+
+    reserve_overlay(strip, page)
     return strip, bubble
 
 
@@ -713,9 +718,11 @@ async def hydrate_artist_photos(
         if holder_key is not None and holder_key != expected_key:
             continue
         if path is not None and path.is_file() and not is_stale():
+            if getattr(holder, "_frozen", False):
+                continue
             box = int(getattr(holder, "_art_box", _ART_BOX) or _ART_BOX)
             holder.content = _img_widget(
-                str(path), box, key=f"artist_{expected_key}_{path}"
+                str(path), box, key=f"artist_{next(_CATALOG_KEY_SEQ)}_{expected_key}"
             )
             safe_update(holder)
 

@@ -1040,44 +1040,106 @@ def header_clearance(page) -> float:
     return _tok.MOBILE_HEADER_H if _tok.ACTIVE_GLASS_EFFECT and is_compact(page) else 0
 
 
-def _apply_clearance(control, base, page, header: bool = False) -> None:
+def _normalize_padding(val) -> ft.Padding:
+    if isinstance(val, ft.Padding):
+        return val
+    if isinstance(val, (int, float)):
+        return ft.Padding.all(float(val))
+    return ft.Padding.all(0)
+
+
+def _normalize_margin(val) -> ft.Margin:
+    if isinstance(val, ft.Margin):
+        return val
+    if isinstance(val, (int, float)):
+        return ft.Margin.all(float(val))
+    return ft.Margin.all(0)
+
+
+def _apply_clearance(control, base, page, header: bool = False, use_margin: bool = False) -> None:
+    if getattr(control, "_frozen", False):
+        return
     extra = 0 if header else overlay_clearance(page)
     top = header_clearance(page) if header else 0
-    if isinstance(control, ft.Column):
+    if use_margin:
+        mar = _normalize_margin(base)
+        control.margin = (
+            ft.Margin(mar.left, mar.top + top, mar.right, mar.bottom + extra)
+            if extra or top
+            else base
+        )
+    elif isinstance(control, ft.Column):
         control.controls = [c for c in control.controls if c.data != "overlay_spacer"]
         if extra:
             control.controls.append(ft.Container(height=extra, data="overlay_spacer"))
     elif hasattr(control, "bottom_padding"):
-        control.bottom_padding = base + extra
+        control.bottom_padding = (base or 0) + extra
     else:
-        pad = base or ft.Padding.all(0)
+        pad = _normalize_padding(base)
         control.padding = (
-            ft.Padding(pad.left, pad.top + top, pad.right, pad.bottom + extra) if extra or top else base
+            ft.Padding(pad.left, pad.top + top, pad.right, pad.bottom + extra)
+            if extra or top
+            else base
         )
 
 
-def reserve_overlay(control, page) -> None:
+def _upsert_overlay_target(control, base, page, header: bool, use_margin: bool) -> None:
+    alive = []
+    replaced = False
+    for entry in _OVERLAY_TARGETS:
+        ref = entry[0]
+        existing = ref()
+        if existing is None:
+            continue
+        if existing is control and entry[3] == header:
+            alive.append((ref, base, page, header, use_margin))
+            replaced = True
+        else:
+            alive.append(entry)
+    if not replaced:
+        alive.append((weakref.ref(control), base, page, header, use_margin))
+    _OVERLAY_TARGETS[:] = alive
+
+
+_UNSET = object()
+
+
+def reserve_overlay(control, page, *, base=_UNSET, use_margin: bool = False) -> None:
     """Deja al final de ``control`` el hueco que tapan las barras superpuestas."""
-    attr = "bottom_padding" if hasattr(control, "bottom_padding") else "padding"
-    base = None if isinstance(control, ft.Column) else getattr(control, attr, None)
-    _OVERLAY_TARGETS.append((weakref.ref(control), base, page, False))
-    _apply_clearance(control, base, page)
+    if base is _UNSET:
+        if use_margin:
+            resolved_base = getattr(control, "margin", None)
+        elif isinstance(control, ft.Column):
+            resolved_base = None
+        else:
+            attr = "bottom_padding" if hasattr(control, "bottom_padding") else "padding"
+            resolved_base = getattr(control, attr, None)
+    else:
+        resolved_base = base
+    _upsert_overlay_target(control, resolved_base, page, False, use_margin)
+    _apply_clearance(control, resolved_base, page, header=False, use_margin=use_margin)
 
 
 def reserve_header(container: ft.Container, page) -> None:
     """Baja el contenido de ``container`` bajo la cabecera móvil, sin mover su fondo."""
-    _OVERLAY_TARGETS.append((weakref.ref(container), container.padding, page, True))
-    _apply_clearance(container, container.padding, page, header=True)
+    _upsert_overlay_target(container, container.padding, page, True, False)
+    _apply_clearance(container, container.padding, page, header=True, use_margin=False)
 
 
-def refresh_overlay_clearance() -> None:
+def refresh_overlay_clearance(*, update: bool = True) -> None:
     """Reaplica los márgenes tras cambiar la disposición."""
     alive = []
-    for ref, base, page, header in _OVERLAY_TARGETS:
+    for entry in _OVERLAY_TARGETS:
+        ref, base, page, header = entry[0], entry[1], entry[2], entry[3]
+        use_margin = entry[4] if len(entry) > 4 else False
         control = ref()
         if control is None:
             continue
-        alive.append((ref, base, page, header))
-        _apply_clearance(control, base, page, header)
-        safe_update(control)
+        alive.append((ref, base, page, header, use_margin))
+        try:
+            _apply_clearance(control, base, page, header, use_margin=use_margin)
+            if update:
+                safe_update(control)
+        except RuntimeError:
+            continue
     _OVERLAY_TARGETS[:] = alive

@@ -1129,6 +1129,7 @@ class LayoutController:
                 ui._telemetry.container,
             ]
         )
+        reserve_overlay(ui._telemetry.container, ui.page, use_margin=True)
         ui._content = ft.Container(
             expand=True,
             bgcolor=ft.Colors.TRANSPARENT,
@@ -1376,45 +1377,64 @@ class LayoutController:
             vertical_alignment=ft.CrossAxisAlignment.STRETCH,
         )
 
-        def _compose_desktop_body() -> ft.Control:
-            # Superpuesta, la cola tapa el contenido (y el cristal tiene qué difuminar);
-            # si no, va en la fila y lo empuja.
+        # Layout desktop permanente en un único Stack: evita reemplazar el
+        # contenedor raíz (Column <-> Stack) al alternar Acoplado/Flotante,
+        # lo que en Flet 1.1.2 desmonta y remonta todo el subárbol de la app
+        # en medio del click y puede congelar la UI.
+        ui._docked_bar_spacer = ft.Container(height=0)
+        ui._queue_overlay_slot = ft.Container(
+            right=0,
+            top=0,
+            bottom=0,
+            visible=False,
+        )
+        ui._player_bar_overlay = ft.Container(
+            left=0,
+            right=0,
+            bottom=0,
+            content=ui.player_bar,
+        )
+
+        def _sync_desktop_body_layout() -> None:
             overlay_queue = settings_store.get_ui_queue_overlay()
             bar_overlaid = (
                 _tok.ACTIVE_SURFACE_STYLE == "floating" or _tok.ACTIVE_GLASS_EFFECT
             )
             row = ui._desktop_main_row
-            if overlay_queue and ui.player_queue in row.controls:
-                row.controls.remove(ui.player_queue)
-            elif not overlay_queue and ui.player_queue not in row.controls:
-                row.controls.append(ui.player_queue)
-            layers: list[ft.Control] = [row]
             if overlay_queue:
-                layers.append(
-                    ft.Container(
-                        right=0, top=0, bottom=0,
-                        padding=outer_margin(ui.player_queue), content=ui.player_queue,
-                    )
-                )
-            if bar_overlaid:
-                layers.append(
-                    ft.Container(
-                        left=0, right=0, bottom=0,
-                        padding=outer_margin(ui.player_bar), content=ui.player_bar,
-                    )
-                )
-            body = ft.Stack(controls=layers, expand=True, fit=ft.StackFit.EXPAND)
-            if bar_overlaid:
-                return body
-            return ft.Column(
-                controls=[body if overlay_queue else row, ui.player_bar],
-                spacing=SPACE_0,
-                expand=True,
-            )
+                if ui.player_queue in row.controls:
+                    row.controls.remove(ui.player_queue)
+                ui._queue_overlay_slot.padding = outer_margin(ui.player_queue)
+                if ui._queue_overlay_slot.content is not ui.player_queue:
+                    ui._queue_overlay_slot.content = ui.player_queue
+                ui._queue_overlay_slot.visible = True
+            else:
+                if ui._queue_overlay_slot.content is not None:
+                    ui._queue_overlay_slot.content = None
+                ui._queue_overlay_slot.padding = None
+                ui._queue_overlay_slot.visible = False
+                if ui.player_queue not in row.controls:
+                    row.controls.append(ui.player_queue)
 
-        ui._compose_desktop_body = _compose_desktop_body
+            ui._docked_bar_spacer.height = 0 if bar_overlaid else _tok.PLAYER_BAR_H
+            ui._player_bar_overlay.padding = outer_margin(ui.player_bar)
+
+        _sync_desktop_body_layout()
+        ui._sync_desktop_body_layout = _sync_desktop_body_layout
         ui._desktop_body_host = ft.Container(
-            content=_compose_desktop_body(),
+            content=ft.Stack(
+                controls=[
+                    ft.Column(
+                        controls=[ui._desktop_main_row, ui._docked_bar_spacer],
+                        spacing=SPACE_0,
+                        expand=True,
+                    ),
+                    ui._queue_overlay_slot,
+                    ui._player_bar_overlay,
+                ],
+                expand=True,
+                fit=ft.StackFit.EXPAND,
+            ),
             expand=True,
         )
 

@@ -22,6 +22,7 @@ Fecha: 2026
 
 from __future__ import annotations
 
+import itertools
 from typing import Any, Callable, Sequence
 
 import flet as ft
@@ -254,6 +255,9 @@ def build_preview_row(track: Track, index: int) -> ft.Container:
     return row
 
 
+
+
+_SONG_ROW_KEY_SEQ = itertools.count(1)
 
 
 class SongRow(ft.Container):
@@ -524,7 +528,7 @@ class SongRow(ft.Container):
         )
 
         super().__init__(
-            key=f"sr_{index}_{track.id}",
+            key=f"sr_{next(_SONG_ROW_KEY_SEQ)}_{index}_{track.id}",
             height=ITEM_H,
             padding=ft.Padding.symmetric(horizontal=16, vertical=0),
             border=ft.Border.only(bottom=ft.BorderSide(ROW_DIVIDER_W, BORDER_ROW)),

@@ -940,65 +940,74 @@ class PlaylistManagerUI:
                 roots.append(scene)
         return roots
 
-    def refresh_surface_chrome(self) -> None:
+    def refresh_surface_chrome(self, *, update: bool = True) -> None:
         """Reaplica el estilo de superficie (acoplado/flotante/cristal) al cromo montado."""
         from ui.components.surfaces import apply_surface_style, refresh_overlay_clearance
 
-        refresh_overlay_clearance()
+        refresh_overlay_clearance(update=False)
         rail = getattr(self, "_nav_rail", None)
         if rail is not None:
             apply_surface_style(rail, kind="rail", is_mobile=False)
             refresh_sel = getattr(self, "_refresh_rail_selection", None)
             if callable(refresh_sel):
                 refresh_sel()
-            safe_update(rail)
         cfg = getattr(self, "_panel_config", None)
         if cfg is not None and hasattr(cfg, "_sync_nav_selection"):
             try:
                 cfg._sync_nav_selection()
-                safe_update(cfg)
             except Exception:
                 pass
         pq = getattr(self, "player_queue", None)
         if pq is not None and hasattr(pq, "refresh_surface_style"):
-            pq.refresh_surface_style(update=True)
+            pq.refresh_surface_style(update=False)
         pb = getattr(self, "player_bar", None)
         if pb is not None and hasattr(pb, "refresh_surface_style"):
-            pb.refresh_surface_style(update=True)
+            pb.refresh_surface_style(update=False)
         scene = getattr(pb, "_now_playing_scene", None) if pb is not None else None
         if scene is not None and hasattr(scene, "refresh_surface_style"):
-            scene.refresh_surface_style(update=True)
+            scene.refresh_surface_style(update=False)
         for panel in getattr(self, "_module_panels", []) or []:
             if hasattr(panel, "refresh_surface_style"):
                 try:
-                    panel.refresh_surface_style(update=True)
+                    panel.refresh_surface_style(update=False)
                 except Exception:
                     pass
             detail = getattr(panel, "_detail", None)
             if getattr(detail, "_sticky_bar", None) is not None:
-                detail.refresh_surface_style(update=True)
-        desktop_host = getattr(self, "_desktop_body_host", None)
-        compose_desktop = getattr(self, "_compose_desktop_body", None)
-        if desktop_host is not None and callable(compose_desktop):
-            desktop_host.content = compose_desktop()
-            safe_update(desktop_host)
+                detail.refresh_surface_style(update=False)
+        sync_desktop = getattr(self, "_sync_desktop_body_layout", None)
+        if callable(sync_desktop):
+            sync_desktop()
+        else:
+            desktop_host = getattr(self, "_desktop_body_host", None)
+            compose_desktop = getattr(self, "_compose_desktop_body", None)
+            if desktop_host is not None and callable(compose_desktop):
+                desktop_host.content = compose_desktop()
         ms = getattr(self, "_mobile_shell", None)
         if ms is not None and hasattr(ms, "refresh_surface_chrome"):
-            ms.refresh_surface_chrome(update=True)
+            ms.refresh_surface_chrome(update=False)
+        if update:
+            safe_update(self.page)
 
-    def _on_config_changed(self) -> None:
+    def _on_config_changed(self, *, visual_only: bool = False) -> None:
         """Propaga un cambio de preferencias a las vistas que las leen.
 
         Descargas lee el formato por defecto en su constructor, así que hay
         que refrescarla para que un cambio en Config se vea al volver.
+        Cuando ``visual_only=True`` (forma, acoplado/flotante, cristal, alto
+        contraste), actualiza únicamente el cromo visual en un solo parche sin
+        reconstruir los módulos de datos ocultos.
         """
         from ui.shell.nav_rail import apply_bg_texture
 
         bg_layer = getattr(self, "_bg_texture_layer", None)
         apply_bg_texture(bg_layer)
+        if visual_only:
+            self.refresh_surface_chrome(update=True)
+            return
         if bg_layer is not None:
             safe_update(bg_layer)
-        self.refresh_surface_chrome()
+        self.refresh_surface_chrome(update=True)
         refresh_rail_prof = getattr(self, "_refresh_rail_profile", None)
         if callable(refresh_rail_prof):
             try:

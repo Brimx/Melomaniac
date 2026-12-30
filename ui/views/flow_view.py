@@ -698,9 +698,10 @@ class FlowView(ft.Container):
             info.expand = True
             cover.width = T.FLOW_ART_SIZE
             layout = ft.Row([cover, info], spacing=T.SPACE_5, vertical_alignment=ft.CrossAxisAlignment.CENTER)
+        self._panel_gen = getattr(self, "_panel_gen", 0) + 1
         panel = ft.Container(
             layout,
-            key=recording_ref(track), padding=T.SPACE_4, bgcolor=T.BG_PANEL, border_radius=T.RADIUS_SHARP,
+            key=f"flow_{self._panel_gen}_{recording_ref(track)}", padding=T.SPACE_4, bgcolor=T.BG_PANEL, border_radius=T.RADIUS_SHARP,
         )
         apply_paper_relief(panel, border_color=T.BORDER_MUTED)
         self._card_gesture.content.content = panel
