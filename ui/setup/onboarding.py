@@ -43,6 +43,7 @@ from ui.components.widgets import (
     notify,
     organize_dropdown,
     paper_shadow,
+    safe_update,
     spawn_task,
 )
 
@@ -929,7 +930,7 @@ class OnboardingView(ft.Container):
             settings_store.set_download_dir(path)
             if self.dir_text is not None:
                 self.dir_text.value = self.download_dir()
-                self.dir_text.update()
+                safe_update(self.dir_text)
 
     async def pick_avatar(self, e=None) -> None:
         try:
@@ -974,7 +975,7 @@ class OnboardingView(ft.Container):
                               self._on_finish if last else self._on_next, width=next_w, height=next_h)
         )
         if not initial:
-            self.update()
+            safe_update(self)
 
     async def _enter(self, direction: int) -> None:
         """Entrada escalonada de los elementos del paso actual."""
@@ -1000,7 +1001,7 @@ class OnboardingView(ft.Container):
                 return
             self._body.opacity = 0
             self._body.offset = ft.Offset(-delta * ONBOARDING_SLIDE, 0)
-            self._body.update()
+            safe_update(self._body)
             await asyncio.sleep(MOTION_ENTER_MS / 1000)
             self._index = target
             # Posiciona el lado de entrada sin animar y luego anima a 0.
@@ -1012,7 +1013,7 @@ class OnboardingView(ft.Container):
             self._body.animate_offset = anim
             self._body.offset = ft.Offset(0, 0)
             self._body.opacity = 1
-            self._body.update()
+            safe_update(self._body)
             await self._enter(delta)
         finally:
             self._busy = False

@@ -639,7 +639,7 @@ class AppSwitch(ft.Row):
             tight=True,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
             disabled=disabled,
-            opacity=0.45 if disabled else 1.0,
+            opacity=DISABLED_OPACITY if disabled else 1.0,
         )
 
     def _thumb_left(self) -> int:
@@ -649,7 +649,7 @@ class AppSwitch(ft.Row):
         self._box.border = ft.Border.all(1, ACCENT if self._value else BORDER_CONTROL)
         self._thumb.bgcolor = ACCENT if self._value else TEXT_MUTED
         self._thumb.left = self._thumb_left()
-        self.opacity = 0.45 if self.disabled else 1.0
+        self.opacity = DISABLED_OPACITY if self.disabled else 1.0
 
     @property
     def disabled(self) -> bool:
@@ -658,7 +658,7 @@ class AppSwitch(ft.Row):
     @disabled.setter
     def disabled(self, val: bool) -> None:
         self._disabled_val = bool(val)
-        self.opacity = 0.45 if self._disabled_val else 1.0
+        self.opacity = DISABLED_OPACITY if self._disabled_val else 1.0
         if hasattr(self, "_box") and hasattr(self, "_thumb"):
             self._sync_visuals()
 

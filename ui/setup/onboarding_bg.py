@@ -309,9 +309,11 @@ class OnboardingBackground(cv.Canvas):
         try:
             while True:
                 await asyncio.sleep(step)
+                if self.page is None:
+                    break
                 self._frame(step)
                 self.update()
-        except (asyncio.CancelledError, RuntimeError):
+        except (asyncio.CancelledError, RuntimeError, AssertionError):
             pass
 
     def set_window_focused(self, focused: bool) -> None:

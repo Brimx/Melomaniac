@@ -592,6 +592,7 @@ class TestStabilityConcurrencyAndLifecycleE2E(unittest.TestCase):
 
     def test_app_switch_disabled_mutation_updates_opacity(self) -> None:
         from ui.components.buttons import AppSwitch
+        from ui.theme.tokens import DISABLED_OPACITY
 
         sw = AppSwitch(value=True, disabled=False)
         self.assertFalse(sw.disabled)
@@ -599,7 +600,7 @@ class TestStabilityConcurrencyAndLifecycleE2E(unittest.TestCase):
 
         sw.disabled = True
         self.assertTrue(sw.disabled)
-        self.assertEqual(sw.opacity, 0.45)
+        self.assertEqual(sw.opacity, DISABLED_OPACITY)
 
         sw.disabled = False
         self.assertFalse(sw.disabled)
