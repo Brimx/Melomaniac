@@ -42,6 +42,9 @@ Desktop and Android application to **transfer playlists between YouTube Music, A
 
 ---
 
+> [!NOTE]
+> **Happy holidays!** 🎄 Melomaniac is taking a break for the holidays. We'll be back after New Year with more changes. Thanks for listening in 2026!
+
 > [!IMPORTANT]
 > **If you use 5.11.0 on Android or Linux, you need to update.** Two serious bugs affect it:
 >

@@ -42,6 +42,9 @@ Aplicación de escritorio y Android para **transferir playlists entre YouTube Mu
 
 ---
 
+> [!NOTE]
+> **¡Felices fiestas!** 🎄 Melomaniac se toma un descanso por las fiestas. Volvemos después de año nuevo con más cambios. ¡Gracias por escuchar en 2026!
+
 > [!IMPORTANT]
 > **Si usas la 5.11.0 en Android o Linux, necesitas actualizar.** Tiene dos fallos graves:
 >
