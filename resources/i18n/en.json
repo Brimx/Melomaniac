@@ -2598,7 +2598,7 @@
   "setup.onboarding.nav.next": "Next",
   "setup.onboarding.nav.skip": "Skip",
   "setup.onboarding.nav.start": "Get started",
-  "setup.onboarding.player.lyrics_desc": "Live lyrics during playback, with .lrc saving or embedded in your downloads.",
+  "setup.onboarding.player.lyrics_desc": "Live lyrics that light up word by word when the song supports it, with .lrc saving or embedded in your downloads.",
   "setup.onboarding.player.lyrics_title": "Synced lyrics",
   "setup.onboarding.player.radio_desc": "∞ extends the queue when it ends. Use Start radio in a track menu to hear similar songs.",
   "setup.onboarding.player.radio_title": "Autoplay and radio",

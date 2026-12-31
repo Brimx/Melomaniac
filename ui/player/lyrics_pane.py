@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import threading
+import time
 from bisect import bisect_right
 from typing import Any
 
@@ -35,6 +36,8 @@ _SOURCE_LABELS = {
     "cache": "player.lyrics.source_cache",
     "lrclib": "player.lyrics.source_lrclib",
 }
+_WORD_BACKSTEP_MS = 400  # retroceso menor = vaivén del reloj, no un salto
+_WORD_MAX_AHEAD_MS = 600  # cuánto se estima sin una posición real nueva
 
 
 def _read_setting(getter_name: str, key: str, default: Any) -> Any:
@@ -102,6 +105,14 @@ class LyricsPane(ft.Container):
         self._error_msg = ""
         self._active_idx = -1
         self._line_times: list[int] = []
+        self._line_words: list[tuple] = []
+        self._has_words = False
+        self._word_row = -1  # fila pintada con spans
+        self._word_idx = -1
+        self._painted_ms = 0
+        self._anchor = (0, 0.0)  # (posición real, time.monotonic)
+        self._word_gen = 0
+        self._word_clock_gen = -1  # generación de la tarea viva
         self._scroll_request: tuple[str, int] | None = None
         self._scroll_pending = False
         self._defer_publish = False
@@ -228,6 +239,7 @@ class LyricsPane(ft.Container):
         self._scroll_request = None
         self._fetch_gen += 1
         self._translate_gen += 1
+        self._word_gen += 1
         if hasattr(settings_store, "unsubscribe"):
             settings_store.unsubscribe(self._on_lyrics_settings_changed)
 
@@ -248,10 +260,12 @@ class LyricsPane(ft.Container):
                 self._defer_publish = False
         else:
             self._scroll_request = None
+            self._word_gen += 1
 
     def release_controls(self) -> None:
         """Libera los controles de versos de Flutter al cerrar el panel (conserva ``_lyrics_cache``)."""
         self._scroll_request = None
+        self._reset_words()
         if not self._scroll_col.controls and not self._line_controls:
             return
         self._scroll_col.controls = []
@@ -362,6 +376,8 @@ class LyricsPane(ft.Container):
                 kwargs["allow_netease"] = allow_ne
             if "raise_on_error" in params:
                 kwargs["raise_on_error"] = True
+            if "want_words" in params:
+                kwargs["want_words"] = True
             if force_reload:
                 accepts_use_cache = "use_cache" in params or any(
                     p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
@@ -456,6 +472,7 @@ class LyricsPane(ft.Container):
 
     def _render_state(self, kind: str) -> None:
         self._scroll_request = None
+        self._reset_words()
         self._status = kind
         self._active_idx = -1
         self._line_controls.clear()
@@ -663,6 +680,7 @@ class LyricsPane(ft.Container):
 
     def _render_plain(self, lines: list[str], source: str, *, translations: list[str] | None = None) -> None:
         self._scroll_request = None
+        self._reset_words()
         self._status = "plain"
         self._active_idx = -1
         self._line_controls.clear()
@@ -720,6 +738,9 @@ class LyricsPane(ft.Container):
         self._line_times = []
         self._scroll_request = None
         self._line_controls.clear()
+        self._reset_words()
+        self._line_words = [tuple(getattr(line, "words", ()) or ()) for line in lines]
+        self._has_words = any(self._line_words)
         self._row_gen += 1
         self._row_key_prefix = f"lyr{self._row_gen}"
         size = 24 if self._large else 15
@@ -791,14 +812,30 @@ class LyricsPane(ft.Container):
     def _on_position(self, pos_ms: int, _dur_ms: int) -> None:
         if not self._actively_visible:
             return
+        self._anchor = (pos_ms, time.monotonic())
         self.sync_position(pos_ms, force=False)
+        self._ensure_word_clock()
 
     def sync_position(self, pos_ms: int, *, force: bool = False, new_rows: bool = False) -> None:
         if self._status != "synced" or not self._line_controls:
             return
+        words_on = self._has_words and not _is_reduce_motion()
+        if words_on:
+            if force:
+                self._anchor = (pos_ms, time.monotonic())
+            elif 0 < self._painted_ms - pos_ms < _WORD_BACKSTEP_MS:
+                return
+            self._painted_ms = pos_ms
         idx = bisect_right(self._line_times, pos_ms) - 1
         previous = self._active_idx
+        word_rows = self._paint_words(idx if words_on else -1, pos_ms)
         if idx == previous and not force:
+            # Avance de palabra: solo viaja el texto afectado.
+            if word_rows and self._can_publish():
+                try:
+                    self.page.update(*(self._line_controls[i][1] for i in word_rows))
+                except Exception:
+                    self._safe_update()
             return
         self._active_idx = idx
         changed: list[ft.Control] = []
@@ -839,9 +876,12 @@ class LyricsPane(ft.Container):
                     txt.font_family = font_family_for(raw_text, "bold") if i == idx else font_family_for(raw_text)
                 changed.append(row)
 
+        for i in word_rows:
+            if self._line_controls[i][0] not in changed:
+                changed.append(self._line_controls[i][0])
         if new_rows:
             self._safe_update()
-        elif changed and self._actively_visible and not self._defer_publish and is_mounted(self):
+        elif changed and self._can_publish():
             if len(changed) > 6:
                 # Flet envía un patch por control: en un seek largo es más
                 # barato un único diff de la columna que cientos de envíos.
@@ -858,6 +898,94 @@ class LyricsPane(ft.Container):
                 self._request_scroll(target, 0 if force or _is_reduce_motion() else MOTION_PANEL_MS)
         elif idx < 0 and previous >= 0 and self._actively_visible:
             self._request_scroll(f"{self._row_key_prefix}_top", 0)
+
+    def _can_publish(self) -> bool:
+        return self._actively_visible and not self._defer_publish and is_mounted(self)
+
+    def _reset_words(self) -> None:
+        """Olvida las palabras pintadas e invalida el reloj en curso."""
+        self._word_gen += 1
+        self._line_words = []
+        self._has_words = False
+        self._word_row = self._word_idx = -1
+        self._painted_ms = 0
+
+    def _paint_words(self, idx: int, pos_ms: int) -> list[int]:
+        """Pinta por palabras la fila ``idx`` (-1: ninguna). Devuelve las filas tocadas."""
+        words = self._line_words[idx] if 0 <= idx < len(self._line_words) else ()
+        target = idx if words else -1
+        word_idx = bisect_right([w.time_ms for w in words], pos_ms) - 1
+        if target == self._word_row and (target < 0 or word_idx == self._word_idx):
+            return []
+        touched: list[int] = []
+        if self._word_row >= 0 and self._word_row != target:
+            _row, txt, raw_text, _ms = self._line_controls[self._word_row]
+            txt.spans = []
+            txt.value = raw_text
+            touched.append(self._word_row)
+        if target >= 0:
+            txt = self._line_controls[target][1]
+            # Se calcula al pintar: el cambio de tema reescribe los tokens del módulo.
+            pending = ft.Colors.with_opacity(0.62, TEXT_PRIMARY)
+            colors = [TEXT_PRIMARY if i <= word_idx else pending for i in range(len(words))]
+            if target != self._word_row:
+                txt.value = ""
+                txt.spans = [
+                    ft.TextSpan(text=w.text, style=ft.TextStyle(color=c))
+                    for w, c in zip(words, colors)
+                ]
+            else:
+                for span, color in zip(txt.spans, colors):
+                    if span.style.color != color:
+                        span.style = ft.TextStyle(color=color)
+            touched.append(target)
+        self._word_row, self._word_idx = target, word_idx
+        return touched
+
+    def _word_clock_ok(self, gen: int) -> bool:
+        bar = self.player_bar
+        return bool(
+            gen == self._word_gen
+            and self._status == "synced"
+            and self._has_words
+            and self._actively_visible
+            and getattr(bar, "is_playing", False)
+            and not getattr(bar, "_ui_suspended", False)
+            and not getattr(bar, "_scrubbing", False)
+            and not _is_reduce_motion()
+        )
+
+    def _ensure_word_clock(self) -> None:
+        gen = self._word_gen
+        if self._word_clock_gen == gen or not self._word_clock_ok(gen):
+            return
+        if spawn_task(self._run_word_clock(gen)) is not None:
+            self._word_clock_gen = gen
+
+    async def _run_word_clock(self, gen: int) -> None:
+        """Estima la posición entre los avisos del reproductor (cada 250 ms)."""
+        try:
+            while self._word_clock_ok(gen):
+                get_fx = getattr(self.player_bar, "get_audio_effects", None)
+                speed = float(get_fx().speed) if callable(get_fx) else 1.0
+                anchor_ms, anchor_at = self._anchor
+                ahead = (time.monotonic() - anchor_at) * 1000.0 * speed
+                pos = anchor_ms + int(min(ahead, _WORD_MAX_AHEAD_MS))
+                self.sync_position(pos)
+                await asyncio.sleep(self._word_wait_s(max(pos, self._painted_ms), speed, ahead))
+        finally:
+            if self._word_clock_gen == gen:
+                self._word_clock_gen = -1
+
+    def _word_wait_s(self, pos_ms: int, speed: float, ahead_ms: float) -> float:
+        """Segundos hasta la próxima palabra o línea, entre 20 y 500 ms."""
+        if ahead_ms >= _WORD_MAX_AHEAD_MS:
+            return 0.1  # tope alcanzado: esperar la posición real sin girar en vacío
+        limits = self._line_times[self._active_idx + 1 : self._active_idx + 2]
+        if 0 <= self._word_row == self._active_idx:
+            limits += [w.time_ms for w in self._line_words[self._word_row][self._word_idx + 1 :][:1]]
+        wait = (min(limits) - pos_ms) / speed / 1000.0 if limits else 0.5
+        return min(0.5, max(0.02, wait))
 
     def _request_scroll(self, target: str, duration: int) -> None:
         # Coalesce mientras se monta el panel o llegan varios seeks; no

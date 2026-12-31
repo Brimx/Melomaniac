@@ -28,7 +28,7 @@ LRCLIB_GET_URL = "https://lrclib.net/api/get"
 LRCLIB_SEARCH_URL = "https://lrclib.net/api/search"
 # Respaldo complementario: endpoints públicos anónimos de NetEase Cloud Music.
 NETEASE_SEARCH_URL = "https://music.163.com/api/search/get"
-NETEASE_LYRIC_URL = "https://music.163.com/api/song/lyric"
+NETEASE_LYRIC_URL = "https://music.163.com/api/song/lyric/v1"
 _NETEASE_HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -41,6 +41,9 @@ _USER_AGENT = f"Melomaniac/{APP_VERSION} (https://github.com/Brimx/Melomaniac)"
 _NEGATIVE_CACHE_TTL_S = 86400
 _DEFAULT_RETRY_AFTER_S = 60.0
 _MAX_CACHE_FILES = 500
+# Palabra por palabra: margen de duración y espera de las consultas extra.
+_WORDS_DURATION_S = 2.0
+_WORDS_TIMEOUT_S = 5.0
 
 _TS_RE = re.compile(r"\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]")
 _NETEASE_TS_RE = re.compile(r"\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?(?:-\d+)?\]")
@@ -52,6 +55,9 @@ _CREDIT_ONLY_RE = re.compile(
     r")",
     re.IGNORECASE,
 )
+_YAML_KEY_RE = re.compile(r"^( *)(- +)?([A-Za-z_]+):(?: +(.*?))? *$")
+_YRC_LINE_RE = re.compile(r"^\[(\d+),\d+\](.*)$")
+_YRC_WORD_RE = re.compile(r"\((\d+),\d+,\d+\)")
 
 
 def _is_credit_only_line(text: str) -> bool:
@@ -98,9 +104,16 @@ def get_last_error() -> str:
 
 
 @dataclass(frozen=True)
+class LyricWord:
+    time_ms: int
+    text: str  # conserva su espacio final si el proveedor lo trae
+
+
+@dataclass(frozen=True)
 class LyricLine:
     time_ms: int
     text: str
+    words: tuple[LyricWord, ...] = ()
 
 
 @dataclass
@@ -110,6 +123,7 @@ class LyricsResult:
     synced: bool = False
     instrumental: bool = False
     source: str = ""  # "local_lrc" | "embedded" | "cache" | "lrclib" | "netease" | ""
+    words_checked: bool = False  # ya se buscó palabra por palabra sin fallos técnicos
 
     def to_lrc(self) -> str:
         """Serializa las líneas sincronizadas a formato .lrc."""
@@ -150,6 +164,215 @@ def parse_lrc(raw: str) -> list[LyricLine]:
             parsed.append(LyricLine(time_ms=total_ms, text=text))
     parsed.sort(key=lambda item: item.time_ms)
     return parsed
+
+
+def _has_words(lines: Sequence[LyricLine]) -> bool:
+    return any(line.words for line in lines)
+
+
+def _valid_words(text: str, words: Sequence[LyricWord]) -> bool:
+    """Las palabras cubren el texto de la línea (sin contar espacios) y no retroceden."""
+    if not words:
+        return False
+    if "".join("".join(w.text for w in words).split()) != "".join(text.split()):
+        return False
+    return all(a.time_ms <= b.time_ms for a, b in zip(words, words[1:]))
+
+
+def _yaml_scalar(raw: str) -> str:
+    if raw.startswith("'"):
+        if len(raw) < 2 or not raw.endswith("'"):
+            raise ValueError("comilla sin cerrar")
+        return raw[1:-1].replace("''", "'")
+    if raw.startswith('"'):
+        return str(json.loads(raw))
+    if not raw or raw[0] in "&*!{[%@`":
+        raise ValueError("escalar no soportado")
+    return raw
+
+
+def _parse_lyricsfile(raw: Any) -> list[LyricLine]:
+    """Lector mínimo de la sección ``lines:`` del YAML ``lyricsfile`` de LRCLIB.
+
+    No es un parser YAML: lo que no entiende deja esa línea sin palabras.
+    """
+    rows: list[list[Any]] = []  # [columna de la clave, con guion, clave, valor]
+    in_lines = False
+    for line in str(raw or "").splitlines():
+        if not in_lines:
+            in_lines = line.rstrip() == "lines:"
+            continue
+        if not line.strip():
+            continue
+        if line[0] not in " -":
+            break
+        indent = len(line) - len(line.lstrip(" "))
+        if rows and rows[-1][3] and indent > rows[-1][0]:
+            rows[-1][3] += " " + line.strip()  # valor partido en varias líneas
+            continue
+        match = _YAML_KEY_RE.match(line)
+        if match:
+            dash = match.group(2) or ""
+            rows.append([len(match.group(1)) + len(dash), bool(dash), match.group(3), match.group(4) or ""])
+        else:
+            rows.append([indent, False, None, ""])
+
+    items: list[dict[str, Any]] = []
+    list_col = next((row[0] for row in rows if row[1]), 0)
+    for col, dash, key, value in rows:
+        if dash and col <= list_col:
+            items.append({"fields": {}, "words": [], "bad": False})
+            target = items[-1]["fields"]
+        elif not items:
+            continue
+        elif dash:
+            items[-1]["words"].append({})
+            target = items[-1]["words"][-1]
+        elif col <= list_col:
+            target = items[-1]["fields"]
+        elif items[-1]["words"]:
+            target = items[-1]["words"][-1]
+        else:
+            items[-1]["bad"] = True
+            continue
+        if key is None:
+            items[-1]["bad"] = True
+            continue
+        # Bloques ``>-``/``|-``: el texto son las líneas siguientes ya unidas.
+        target[key] = re.sub(r"^[>|][-+]? ", "", value)
+
+    lines: list[LyricLine] = []
+    for item in items:
+        try:
+            text = _yaml_scalar(item["fields"]["text"]).strip()
+            start = int(item["fields"]["start_ms"])
+        except (KeyError, ValueError):
+            continue
+        words: tuple[LyricWord, ...] = ()
+        if not item["bad"]:
+            try:
+                words = tuple(
+                    LyricWord(int(w["start_ms"]), _yaml_scalar(w["text"])) for w in item["words"]
+                )
+            except (KeyError, ValueError):
+                words = ()
+        lines.append(LyricLine(start, text, words if _valid_words(text, words) else ()))
+    return lines
+
+
+def _parse_yrc(raw: Any) -> list[LyricLine]:
+    """Líneas ``yrc`` de NetEase: ``[inicio,dur](inicio,dur,0)palabra …`` en ms absolutos."""
+    lines: list[LyricLine] = []
+    for row in str(raw or "").splitlines():
+        match = _YRC_LINE_RE.match(row.strip())
+        if not match:
+            continue  # líneas JSON de créditos y similares
+        parts = _YRC_WORD_RE.split(match.group(2))
+        words = tuple(
+            LyricWord(int(parts[i]), parts[i + 1]) for i in range(1, len(parts) - 1, 2) if parts[i + 1]
+        )
+        text = "".join(w.text for w in words).strip()
+        if text:
+            lines.append(
+                LyricLine(int(match.group(1)), text, words if _valid_words(text, words) else ())
+            )
+    return lines
+
+
+def _merge_key(text: str) -> str:
+    return "".join(ch for ch in text.casefold() if ch.isalnum())
+
+
+def _ends_word(token: str) -> bool:
+    """Tras ``token`` hay corte de palabra: espacio, signo o escritura sin espacios."""
+    return not token[-1:].isalnum() or "\u2e80" <= token[-1:] <= "\u9fff"
+
+
+def _align_words(lines: Sequence[LyricLine], worded: Sequence[LyricLine]) -> list[LyricLine]:
+    """``lines`` con sus tiempos y textos; los tiempos por palabra salen del flujo de ``worded``.
+
+    No depende de cómo corte las líneas cada fuente: se busca cada línea en la
+    secuencia de caracteres de todas las palabras.
+    """
+    chars: list[str] = []
+    times: list[int] = []
+    starts: set[int] = set()
+    ends: set[int] = set()
+    for source in worded:
+        boundary = True
+        for word in source.words:
+            key = _merge_key(word.text)
+            if not key:
+                boundary = True
+                continue
+            if boundary or word.text[:1].isspace() or "\u2e80" <= key[0] <= "\u9fff":
+                starts.add(len(chars))
+                if chars:
+                    ends.add(len(chars) - 1)
+            chars.extend(key)
+            times.extend([word.time_ms] * len(key))
+            boundary = _ends_word(word.text)
+        if chars:
+            ends.add(len(chars) - 1)
+    stream = "".join(chars)
+
+    aligned: list[LyricLine] = []
+    for line in lines:
+        key = _merge_key(line.text)
+        best: int | None = None
+        pos = stream.find(key) if key and not line.words else -1
+        while pos >= 0:
+            if (
+                pos in starts
+                and pos + len(key) - 1 in ends
+                and (best is None or abs(times[pos] - line.time_ms) < abs(times[best] - line.time_ms))
+            ):
+                best = pos
+            pos = stream.find(key, pos + 1)
+        if best is not None and abs(times[best] - line.time_ms) <= 1000:
+            words: list[LyricWord] = []
+            offset = 0
+            for token in line.text.split():
+                words.append(LyricWord(times[best + min(offset, len(key) - 1)], token + " "))
+                offset += len(_merge_key(token))
+            if _valid_words(line.text, words):
+                line = LyricLine(line.time_ms, line.text, tuple(words))
+        aligned.append(line)
+    return aligned
+
+
+def _adopt_worded(lines: Sequence[LyricLine], worded: Sequence[LyricLine]) -> list[LyricLine]:
+    """Letra del proveedor: si casi todo ``worded`` trae palabras, mandan sus líneas.
+
+    Del LRC solo se conservan las pausas (líneas vacías) que caen en un hueco.
+    Si no llega al 80 %, se alinean las palabras sobre las líneas del LRC.
+    """
+    texted = [line for line in worded if line.text]
+    size = lambda rows: sum(len(_merge_key(row.text)) for row in rows)  # noqa: E731
+    if (
+        not lines
+        or not texted
+        or sum(bool(line.words) for line in texted) < 0.8 * len(texted)
+        or size(texted) < 0.8 * size(lines)  # archivo incompleto: no recortar la letra
+    ):
+        return _align_words(lines, worded)
+    adopted = sorted(
+        (line for line in texted if not _is_credit_only_line(line.text)),
+        key=lambda line: line.time_ms,
+    )
+    if not adopted:
+        return list(lines)
+    starts = [line.time_ms for line in adopted]
+    pauses = []
+    for line in lines:
+        i = bisect_right(starts, line.time_ms) - 1
+        if line.text or i < 0:
+            continue
+        previous = adopted[i]
+        sung_until = previous.words[-1].time_ms if previous.words else previous.time_ms
+        if line.time_ms > sung_until and line.time_ms not in starts:
+            pauses.append(line)
+    return sorted(adopted + pauses, key=lambda line: line.time_ms)
 
 
 def _format_ts(ms: int) -> str:
@@ -310,13 +533,34 @@ def _read_cache(key: str) -> tuple[bool, LyricsResult | None]:
         return False, None
     if lines and not plain:
         plain = "\n".join(line.text for line in lines if line.text)
+    lines = _restore_words(lines, data.get("words"))
     return True, LyricsResult(
         lines=lines,
         plain_text=plain,
         synced=bool(lines),
         instrumental=instrumental,
         source="cache",
+        words_checked=bool(data.get("words_checked")),
     )
+
+
+def _restore_words(lines: list[LyricLine], stored: Any) -> list[LyricLine]:
+    """Devuelve sus palabras a las líneas leídas del LRC (que trunca a centésimas)."""
+    pending: dict[int, list[tuple[int, tuple[LyricWord, ...]]]] = {}
+    try:
+        for line_ms, pairs in stored or []:
+            words = tuple(LyricWord(int(ms), str(text)) for ms, text in pairs)
+            pending.setdefault(int(line_ms) // 10, []).append((int(line_ms), words))
+    except (TypeError, ValueError):
+        return lines
+    restored: list[LyricLine] = []
+    for line in lines:
+        queue = pending.get(line.time_ms // 10)
+        if queue and _valid_words(line.text, queue[0][1]):
+            line_ms, words = queue.pop(0)
+            line = LyricLine(line_ms, line.text, words)
+        restored.append(line)
+    return restored
 
 
 def _prune_lyrics_cache(max_files: int = _MAX_CACHE_FILES) -> None:
@@ -349,6 +593,25 @@ def _write_cache(key: str, payload: dict[str, Any]) -> None:
                 tmp.unlink()
         except OSError:
             pass
+
+
+def _write_result(key: str, result: LyricsResult, synced_raw: str = "") -> None:
+    payload: dict[str, Any] = {
+        "synced_lyrics": synced_raw or result.to_lrc(),
+        "plain_lyrics": result.plain_text,
+        "instrumental": result.instrumental,
+        "cached_at": time.time(),
+    }
+    words = [
+        [line.time_ms, [[w.time_ms, w.text] for w in line.words]]
+        for line in result.lines
+        if line.words
+    ]
+    if words:
+        payload["words"] = words
+    if words or result.words_checked:
+        payload["words_checked"] = True
+    _write_cache(key, payload)
 
 
 def _parse_retry_after(header_value: str | None) -> float:
@@ -388,13 +651,17 @@ def _saturated(resp) -> bool:
 
 
 def _netease_candidates(
-    title: str, artist: str, duration_ms: int, songs: list[Any]
+    title: str,
+    artist: str,
+    duration_ms: int,
+    songs: list[Any],
+    max_diff_s: float = _DURATION_MISMATCH_S,
 ) -> list[tuple[float, Any]]:
     """Candidatas NetEase aceptables, de mejor a peor.
 
     Matching estricto (el catálogo abunda en covers): título por núcleo
     (``core_title``) con similitud alta, artista compatible y duración a
-    ±12 s si se conoce. Los covers de otro artista caen por el artista; los
+    ±12 s si se conoce (un margen menor exige además conocerla). Los covers de otro artista caen por el artista; los
     marcados como tales en el nombre (原唱/翻唱/cover) se descartan.
     """
     from engine.normalizer import core_title
@@ -430,8 +697,10 @@ def _netease_candidates(
         cand_dur = song.get("duration")
         if duration_ms > 0 and isinstance(cand_dur, (int, float)) and cand_dur > 0:
             dur_diff_s = abs(float(cand_dur) - float(duration_ms)) / 1000.0
-            if dur_diff_s > _DURATION_MISMATCH_S:
+            if dur_diff_s > max_diff_s:
                 continue
+        elif max_diff_s < _DURATION_MISMATCH_S:
+            continue
         scored.append((title_sim + artist_sim - dur_diff_s, song))
     scored.sort(key=lambda pair: pair[0], reverse=True)
     return scored
@@ -443,6 +712,8 @@ def _fetch_netease_lyrics(
     duration_ms: int,
     *,
     timeout_s: float = 10.0,
+    max_diff_s: float = _DURATION_MISMATCH_S,
+    require_words: bool = False,
 ) -> tuple[LyricsResult | None, bool]:
     """Letra en NetEase (búsqueda → LRC) como respaldo de LRCLIB.
 
@@ -478,7 +749,7 @@ def _fetch_netease_lyrics(
     result = parsed.get("result")
     if isinstance(result, dict) and isinstance(result.get("songs"), list):
         songs = result["songs"]
-    candidates = _netease_candidates(title, artist, duration_ms, songs)
+    candidates = _netease_candidates(title, artist, duration_ms, songs, max_diff_s)
     if not candidates:
         return None, True
 
@@ -487,7 +758,10 @@ def _fetch_netease_lyrics(
         try:
             lyric_resp = requests.get(
                 NETEASE_LYRIC_URL,
-                params={"os": "pc", "id": song["id"], "lv": -1, "kv": -1, "tv": -1},
+                params={
+                    "id": song["id"], "cp": "false",
+                    "lv": 0, "tv": 0, "rv": 0, "kv": 0, "yv": 0, "ytv": 0, "yrv": 0,
+                },
                 headers=_NETEASE_HEADERS,
                 timeout=timeout_s,
                 verify=android_tls_verify(),
@@ -523,6 +797,10 @@ def _fetch_netease_lyrics(
             continue
         if not lines and len([row for row in plain.splitlines() if row.strip()]) < 2:
             continue
+        yrc = str(((lyric_data.get("yrc") or {}).get("lyric")) or "")
+        lines = _adopt_worded(lines, _parse_yrc(yrc))
+        if require_words and not _has_words(lines):
+            continue
         return LyricsResult(
             lines=lines,
             plain_text=plain,
@@ -533,6 +811,86 @@ def _fetch_netease_lyrics(
     if saw_failure:
         _set_last_error(get_last_error() or "Respuesta incompleta de NetEase para letras.")
     return None, not saw_failure
+
+
+def _lrclib_word_version(title: str, artist: str, target_s: float) -> tuple[LyricsResult | None, bool]:
+    """Una sola búsqueda en LRCLIB de una versión con palabras. Devuelve ``(resultado, sin_fallos)``."""
+    from core.platform import android_tls_verify
+
+    with _retry_lock:
+        if time.monotonic() < _retry_after_until:
+            return None, False
+    resp = requests.get(
+        LRCLIB_SEARCH_URL,
+        params={"track_name": title, "artist_name": artist},
+        headers={"User-Agent": _USER_AGENT},
+        timeout=_WORDS_TIMEOUT_S,
+        verify=android_tls_verify(),
+    )
+    if resp.status_code == 404:
+        return None, True
+    if _saturated(resp) or resp.status_code != 200:
+        return None, False
+    items = resp.json()
+    if not isinstance(items, list):
+        return None, False
+    wanted = title.casefold().strip()
+    close = sorted(
+        (
+            (abs(float(c["duration"]) - target_s), i, c)
+            for i, c in enumerate(items)
+            if isinstance(c, dict)
+            and c.get("hasWordSync")
+            and str(c.get("trackName") or c.get("name") or "").casefold().strip() == wanted
+            and isinstance(c.get("duration"), (int, float))
+        ),
+    )
+    for diff, _i, cand in close:
+        if diff > _WORDS_DURATION_S:
+            break
+        lines = _adopt_worded(
+            parse_lrc(str(cand.get("syncedLyrics") or "")),
+            _parse_lyricsfile(cand.get("lyricsfile")),
+        )
+        if _has_words(lines):
+            plain = str(cand.get("plainLyrics") or "").strip() or "\n".join(
+                line.text for line in lines if line.text
+            )
+            return LyricsResult(lines=lines, plain_text=plain, synced=True, source="lrclib"), True
+    return None, True
+
+
+def _upgrade_words(
+    result: LyricsResult, title: str, artist: str, duration_ms: int, *, allow_netease: bool
+) -> None:
+    """Intenta cambiar la letra por frase por una con palabras. Nunca lanza ni deja error."""
+    if duration_ms <= 0:
+        result.words_checked = True
+        return
+    previous_error = get_last_error()
+    found: LyricsResult | None = None
+    ok = True
+    try:
+        found, ok = _lrclib_word_version(title, artist, duration_ms / 1000.0)
+    except Exception:  # noqa: BLE001 - la letra ya obtenida manda
+        ok = False
+    if found is None and allow_netease:
+        try:
+            found, definitive = _fetch_netease_lyrics(
+                title,
+                artist,
+                duration_ms,
+                timeout_s=_WORDS_TIMEOUT_S,
+                max_diff_s=_WORDS_DURATION_S,
+                require_words=True,
+            )
+            ok = ok and definitive
+        except Exception:  # noqa: BLE001
+            ok = False
+    if found is not None:
+        result.lines, result.plain_text, result.source = found.lines, found.plain_text, found.source
+    result.words_checked = ok or found is not None
+    _set_last_error(previous_error)
 
 
 def fetch_lyrics(
@@ -547,8 +905,12 @@ def fetch_lyrics(
     allow_netease: bool = True,
     timeout_s: float = 10.0,
     raise_on_error: bool = False,
+    want_words: bool = False,
 ) -> LyricsResult | None:
-    """Consulta caché en ``config/lyrics/``, luego LRCLIB (respetando ``Retry-After``) y, si no hay letra utilizable, el respaldo NetEase."""
+    """Consulta caché en ``config/lyrics/``, luego LRCLIB (respetando ``Retry-After``) y, si no hay letra utilizable, el respaldo NetEase.
+
+    ``want_words`` permite consultas extra para conseguir tiempos por palabra.
+    """
     _set_last_error("")
     q_title, q_artist, q_album, q_duration_ms = _extract_query(
         track, title, artist, album, duration_ms
@@ -560,10 +922,46 @@ def fetch_lyrics(
     if use_cache:
         hit, cached = _read_cache(key)
         if hit:
+            if not (
+                want_words and allow_network and cached is not None
+                and cached.synced and not cached.words_checked
+            ):
+                return cached
+            # Entrada anterior a las palabras: se consulta de nuevo sin arriesgar la cacheada.
+            try:
+                fresh = fetch_lyrics(
+                    title=q_title, artist=q_artist, album=q_album, duration_ms=q_duration_ms,
+                    use_cache=False, allow_netease=allow_netease, timeout_s=timeout_s,
+                    want_words=True,
+                )
+            except Exception:  # noqa: BLE001
+                fresh = None
+                _set_last_error("fallo")
+            failed = bool(get_last_error())
+            _set_last_error("")
+            if fresh is not None and fresh.synced:
+                _write_result(key, fresh)
+                return fresh
+            if not failed:
+                cached.words_checked = True
+                _write_result(key, cached)
             return cached
 
     if not allow_network:
         return None
+
+    def _finish(result: LyricsResult, synced_raw: str = "") -> LyricsResult:
+        if want_words and result.synced:
+            if _has_words(result.lines):
+                result.words_checked = True
+            else:
+                _upgrade_words(
+                    result, q_title, q_artist, q_duration_ms, allow_netease=allow_netease
+                )
+        if use_cache:
+            # Con palabras las líneas pueden ser otras que las del LRC original.
+            _write_result(key, result, "" if _has_words(result.lines) else synced_raw)
+        return result
 
     with _retry_lock:
         cooldown_until = _retry_after_until
@@ -574,17 +972,7 @@ def fetch_lyrics(
                 q_title, q_artist, q_duration_ms, timeout_s=timeout_s
             )
             if netease_result is not None:
-                if use_cache:
-                    _write_cache(
-                        key,
-                        {
-                            "synced_lyrics": netease_result.to_lrc(),
-                            "plain_lyrics": netease_result.plain_text,
-                            "instrumental": False,
-                            "cached_at": time.time(),
-                        },
-                    )
-                return netease_result
+                return _finish(netease_result)
             if get_last_error():
                 if raise_on_error:
                     raise LyricsFetchError(get_last_error())
@@ -642,17 +1030,7 @@ def fetch_lyrics(
                     q_title, q_artist, q_duration_ms, timeout_s=timeout_s
                 )
                 if netease_result is not None:
-                    if use_cache:
-                        _write_cache(
-                            key,
-                            {
-                                "synced_lyrics": netease_result.to_lrc(),
-                                "plain_lyrics": netease_result.plain_text,
-                                "instrumental": False,
-                                "cached_at": time.time(),
-                            },
-                        )
-                    return netease_result
+                    return _finish(netease_result)
             if not definitive_404 or not netease_definitive:
                 _set_last_error(get_last_error() or "Respuesta incompleta del proveedor de letras.")
                 if raise_on_error:
@@ -704,6 +1082,7 @@ def fetch_lyrics(
             q_title, q_artist, target_s, timeout_s=timeout_s
         )
         if better_lyrics is not None:
+            body = better_lyrics
             synced_raw = str(better_lyrics.get("syncedLyrics") or "")
             plain = str(better_lyrics.get("plainLyrics") or "").strip()
             lines = parse_lrc(synced_raw)
@@ -716,21 +1095,7 @@ def fetch_lyrics(
             q_title, q_artist, q_duration_ms, timeout_s=timeout_s
         )
         if netease_result is not None:
-            synced_raw = netease_result.to_lrc()
-            plain = netease_result.plain_text
-            lines = netease_result.lines
-            instrumental = False
-            if use_cache:
-                _write_cache(
-                    key,
-                    {
-                        "synced_lyrics": synced_raw,
-                        "plain_lyrics": plain,
-                        "instrumental": False,
-                        "cached_at": time.time(),
-                    },
-                )
-            return netease_result
+            return _finish(netease_result)
 
     if not lines and not plain and not instrumental:
         return None
@@ -738,23 +1103,15 @@ def fetch_lyrics(
     if lines and not plain:
         plain = "\n".join(line.text for line in lines if line.text)
 
-    if use_cache:
-        _write_cache(
-            key,
-            {
-                "synced_lyrics": synced_raw,
-                "plain_lyrics": plain,
-                "instrumental": instrumental,
-                "cached_at": time.time(),
-            },
-        )
-
-    return LyricsResult(
-        lines=lines,
-        plain_text=plain,
-        synced=bool(lines),
-        instrumental=instrumental,
-        source="lrclib",
+    return _finish(
+        LyricsResult(
+            lines=_adopt_worded(lines, _parse_lyricsfile(body.get("lyricsfile"))),
+            plain_text=plain,
+            synced=bool(lines),
+            instrumental=instrumental,
+            source="lrclib",
+        ),
+        synced_raw,
     )
 
 
@@ -978,12 +1335,26 @@ def get_lyrics(
     allow_network: bool = True,
     allow_netease: bool = True,
     raise_on_error: bool = False,
+    want_words: bool = False,
 ) -> LyricsResult | None:
     """Orden: ``.lrc`` local -> tags embebidos -> caché ``config/lyrics/`` -> LRCLIB (y NetEase opcional)."""
     _set_last_error("")
     if audio_path:
         local = load_local_lyrics(audio_path)
         if local is not None:
+            if want_words and local.synced and not _has_words(local.lines):
+                # La letra local manda: del proveedor solo se toman las palabras.
+                try:
+                    other = fetch_lyrics(
+                        track, title=title, artist=artist, album=album, duration_ms=duration_ms,
+                        use_cache=use_cache, allow_network=allow_network,
+                        allow_netease=allow_netease, want_words=True,
+                    )
+                    if other is not None:
+                        local.lines = _align_words(local.lines, other.lines)
+                except Exception:  # noqa: BLE001
+                    pass
+                _set_last_error("")
             return local
     return fetch_lyrics(
         track,
@@ -995,6 +1366,7 @@ def get_lyrics(
         allow_network=allow_network,
         allow_netease=allow_netease,
         raise_on_error=raise_on_error,
+        want_words=want_words,
     )
 
 

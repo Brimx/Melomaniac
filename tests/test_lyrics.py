@@ -18,6 +18,7 @@ from engine.downloader import _apply_lyrics
 from services import lyrics as lyrics_svc
 from services.lyrics import (
     LyricLine,
+    LyricWord,
     LyricsResult,
     active_line_index,
     fetch_lyrics,
@@ -452,6 +453,204 @@ class TestLrclibFetchAndCache(unittest.TestCase):
         self.assertFalse(res.instrumental)
         self.assertTrue(res.synced)
         self.assertIn("Subiendo el nivel", res.plain_text)
+
+
+_LYRICSFILE = """version: '1.0'
+metadata:
+  title: Prueba
+lines:
+- text: Uno dos
+  start_ms: 4520
+  end_ms: 7800
+  words:
+  - text: 'Uno '
+    start_ms: 4520
+  - text: dos
+    start_ms: 5131
+    end_ms: 5400
+- text: Otra
+  start_ms: 7800
+  words: []
+plain: |-
+  Uno dos
+"""
+
+
+def _word_resp(payload=None, status=200):
+    return MagicMock(status_code=status, headers={}, json=lambda: payload)
+
+
+def _word_item(duration=120, **extra):
+    return {
+        "trackName": "Song", "duration": duration, "hasWordSync": True,
+        "syncedLyrics": "[00:04.52]Uno dos\n[00:07.80]Otra",
+        "plainLyrics": "Uno dos\nOtra", "lyricsfile": _LYRICSFILE, **extra,
+    }
+
+
+_PHRASE = {"syncedLyrics": "[00:04.52]Uno dos", "plainLyrics": "Uno dos", "duration": 120}
+_KW = dict(title="Song", artist="Artist", duration_ms=120_000)
+
+
+class TestWordParsers(unittest.TestCase):
+    def test_lyricsfile_reads_words_and_empty_list(self) -> None:
+        first, second = lyrics_svc._parse_lyricsfile(_LYRICSFILE)
+        self.assertEqual((first.time_ms, first.text), (4520, "Uno dos"))
+        self.assertEqual(first.words, (LyricWord(4520, "Uno "), LyricWord(5131, "dos")))
+        self.assertEqual(second, LyricLine(7800, "Otra"))
+
+    def test_lyricsfile_quotes_continuation_indent_and_key_order(self) -> None:
+        raw = (
+            "lines:\n"
+            "  - words:\n"
+            "      - start_ms: 10\n"
+            "        text: 'it''s '\n"
+            '      - text: "a\\tb"\n'
+            "        start_ms: 20\n"
+            "    text: 'it''s\n"
+            "      a\\tb'\n"
+            "    start_ms: 10\n"
+        )
+        # La comilla simple no escapa: el texto de línea no coincide y queda sin palabras.
+        self.assertEqual(lyrics_svc._parse_lyricsfile(raw)[0].words, ())
+        fixed = raw.replace("    text: 'it''s\n      a\\tb'\n", '    text: "it\'s\n      a\\tb"\n')
+        line = lyrics_svc._parse_lyricsfile(fixed)[0]
+        self.assertEqual([w.text for w in line.words], ["it's ", "a\tb"])
+
+    def test_lyricsfile_garbage_never_raises(self) -> None:
+        for raw in (None, "", "lines:\n- ???\n", "lines:\n- text: 'abierta\n", "\x00\n: :"):
+            self.assertEqual(lyrics_svc._parse_lyricsfile(raw), [])
+        broken = _LYRICSFILE.replace("start_ms: 5131", "start_ms: nunca")
+        self.assertEqual(lyrics_svc._parse_lyricsfile(broken)[0].words, ())
+
+    def test_yrc_ignores_credits(self) -> None:
+        raw = '{"t":0,"c":[]}\n[1000,900](1000,400,0)Uno (1400,500,0)(dos)\n'
+        self.assertEqual(
+            lyrics_svc._parse_yrc(raw),
+            [LyricLine(1000, "Uno (dos)", (LyricWord(1000, "Uno "), LyricWord(1400, "(dos)")))],
+        )
+
+    def test_incomplete_worded_file_does_not_cut_lyrics(self) -> None:
+        lines = [LyricLine(i * 1000, f"verso numero {i}") for i in range(10)]
+        word = lyrics_svc.LyricWord(0, "verso numero 0")
+        worded = [LyricLine(0, "verso numero 0", (word,))]
+        result = lyrics_svc._adopt_worded(lines, worded)
+        self.assertEqual([line.text for line in result], [line.text for line in lines])
+        self.assertTrue(result[0].words)
+
+    def test_provider_lines_are_adopted_and_keep_pause(self) -> None:
+        def _line(ms: int, text: str) -> LyricLine:
+            words = tuple(LyricWord(ms + i * 100, w + " ") for i, w in enumerate(text.split()))
+            return LyricLine(ms, text, words)
+
+        worded = [_line(1000, "uno dos tres"), _line(9000, "cuatro")]
+        lrc = [LyricLine(1000, "uno"), LyricLine(1050, ""), LyricLine(1100, "dos tres"),
+               LyricLine(5000, ""), LyricLine(9000, "cuatro")]
+        self.assertEqual(
+            lyrics_svc._adopt_worded(lrc, worded), [worded[0], LyricLine(5000, ""), worded[1]]
+        )
+
+    def test_local_lines_with_other_cut_get_words(self) -> None:
+        worded = [LyricLine(1000, "Uno dos tres cuatro", (
+            LyricWord(1000, "Uno "), LyricWord(1500, "dos "),
+            LyricWord(2000, "tres "), LyricWord(2500, "cuatro"),
+        ))]
+        local = [LyricLine(1100, "UNO, dos"), LyricLine(2100, "tres - cuatro"), LyricLine(9000, "uno dos")]
+        first, second, far = lyrics_svc._align_words(local, worded)
+        self.assertEqual(first.words, (LyricWord(1000, "UNO, "), LyricWord(1500, "dos ")))
+        self.assertEqual([w.time_ms for w in second.words], [2000, 2500, 2500])
+        self.assertEqual((second.time_ms, second.text, far.words), (2100, "tres - cuatro", ()))
+
+    def test_short_key_does_not_match_inside_a_word(self) -> None:
+        worded = [LyricLine(1000, "Johnny", (LyricWord(1000, "J"), LyricWord(1100, "oh"), LyricWord(1200, "nny")))]
+        self.assertEqual(lyrics_svc._align_words([LyricLine(1000, "oh")], worded)[0].words, ())
+
+    def test_cache_roundtrip_with_repeated_lines(self) -> None:
+        lines = [
+            LyricLine(ms, "Eco", (LyricWord(ms, "Eco"),)) for ms in (1005, 1007, 2000)
+        ]
+        with tempfile.TemporaryDirectory() as tmp, patch.object(lyrics_svc, "CACHE_DIR", Path(tmp)):
+            lyrics_svc._write_result("k", LyricsResult(lines=lines, plain_text="Eco", synced=True))
+            self.assertEqual(lyrics_svc._read_cache("k")[1].lines, lines)
+
+
+class TestWordFetch(unittest.TestCase):
+    def setUp(self) -> None:
+        reset_rate_limit()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.addCleanup(reset_rate_limit)
+        self.dir = Path(tmp.name)
+        patcher = patch.object(lyrics_svc, "CACHE_DIR", self.dir)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _get(self, search, get=None):
+        def _dispatch(url, **_kw):
+            if "music.163.com" in url:
+                return _word_resp({"result": {"songs": []}})
+            if url == lyrics_svc.LRCLIB_SEARCH_URL:
+                if isinstance(search, Exception):
+                    raise search
+                return _word_resp(search)
+            return _word_resp(get or _PHRASE)
+
+        return patch("services.lyrics.requests.get", side_effect=_dispatch)
+
+    def test_upgrade_by_search_and_cache_roundtrip(self) -> None:
+        with self._get([_word_item(121)]) as mock_get:
+            res = fetch_lyrics(**_KW, want_words=True)
+            self.assertEqual(mock_get.call_count, 2)
+            cached = fetch_lyrics(**_KW, want_words=True)
+            self.assertEqual(mock_get.call_count, 2)
+        self.assertEqual(len(res.lines[0].words), 2)
+        self.assertEqual(cached.source, "cache")
+        self.assertEqual(cached.lines, res.lines)
+        self.assertTrue(cached.words_checked)
+
+    def test_upgrade_rejects_far_duration(self) -> None:
+        with self._get([_word_item(123)]):
+            res = fetch_lyrics(**_KW, want_words=True)
+        self.assertEqual(res.lines, [LyricLine(4520, "Uno dos")])
+        self.assertTrue(res.words_checked)
+
+    def test_upgrade_failure_keeps_lyrics(self) -> None:
+        with self._get(requests.Timeout("t")):
+            res = fetch_lyrics(**_KW, want_words=True, raise_on_error=True)
+        self.assertEqual(res.lines, [LyricLine(4520, "Uno dos")])
+        self.assertFalse(res.words_checked)
+        self.assertEqual(lyrics_svc.get_last_error(), "")
+
+    def test_without_want_words_no_extra_requests_but_free_words_cached(self) -> None:
+        with self._get([], get=_word_item()) as mock_get:
+            fetch_lyrics(**_KW)
+            self.assertEqual(mock_get.call_count, 1)
+            self.assertTrue(fetch_lyrics(**_KW).lines[0].words)
+        with self._get([_word_item()]) as mock_get:
+            fetch_lyrics(title="Other", artist="Artist", duration_ms=120_000)
+            self.assertEqual(mock_get.call_count, 1)
+
+    def test_old_entry_revalidates_and_falls_back_to_cache(self) -> None:
+        with self._get([]):
+            fetch_lyrics(**_KW)
+        with patch("services.lyrics.requests.get", side_effect=requests.Timeout("t")) as mock_get:
+            res = fetch_lyrics(**_KW, want_words=True, raise_on_error=True)
+            self.assertTrue(mock_get.called)
+        self.assertEqual((res.source, res.lines), ("cache", [LyricLine(4520, "Uno dos")]))
+        self.assertEqual(lyrics_svc.get_last_error(), "")
+        with self._get([_word_item()]):
+            self.assertTrue(fetch_lyrics(**_KW, want_words=True).lines[0].words)
+
+    def test_local_lyrics_take_only_words(self) -> None:
+        audio = self.dir / "a.mp3"
+        audio.with_suffix(".lrc").write_text("[00:04.60]UNO DOS\n", encoding="utf-8")
+        with self._get([], get=_word_item()) as mock_get:
+            plain = get_lyrics(audio_path=audio, **_KW)
+            self.assertEqual(mock_get.call_count, 0)
+            res = get_lyrics(audio_path=audio, **_KW, want_words=True)
+        self.assertEqual(plain.lines, [LyricLine(4600, "UNO DOS")])
+        self.assertEqual((res.source, res.lines[0].time_ms, res.lines[0].text), ("local_lrc", 4600, "UNO DOS"))
+        self.assertEqual(len(res.lines[0].words), 2)
 
 
 class TestDownloaderOptInLyrics(unittest.TestCase):

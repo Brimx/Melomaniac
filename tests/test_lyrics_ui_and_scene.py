@@ -19,6 +19,7 @@ from PIL import Image
 from core.models import Track
 from core.playback import PlayableTrack, PlayQueue
 from services import settings_store
+from services.lyrics import LyricLine, LyricsResult, LyricWord
 from ui.player.cover_art import (
     _OLED_MAX_Y,
     _rgb_luminance_y,
@@ -27,6 +28,7 @@ from ui.player.cover_art import (
 from ui.player.now_playing_scene import NowPlayingScene
 from ui.player.player_bar import PlayerBar
 from ui.player.player_queue import LyricsPane
+from ui.theme.tokens import TEXT_PRIMARY
 
 
 @dataclass(frozen=True)
@@ -563,6 +565,86 @@ class TestLyricsPaneAndSync(unittest.TestCase):
             fake_svc.get_lyrics.assert_called_once()
 
         asyncio.run(_run())
+
+
+class TestLyricsPaneWords(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        self.reduce = False
+        for patcher in (
+            mock.patch("ui.player.lyrics_pane._is_reduce_motion", side_effect=lambda: self.reduce),
+            mock.patch("ui.player.lyrics_pane.is_mounted", return_value=True),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.updates: list = []
+        page = _FakePage()
+        self.bar = SimpleNamespace(
+            queue=PlayQueue([]), position_ms=0, duration_ms=180_000,
+            is_playing=True, _lyrics_cache={}, seek_to=lambda _ms: None,
+        )
+        self.pane = LyricsPane(page, self.bar, initially_visible=True)
+        self.addCleanup(self.pane.dispose)
+        fake_page = mock.patch.object(
+            LyricsPane, "page", new_callable=mock.PropertyMock,
+            return_value=SimpleNamespace(update=lambda *c: self.updates.append(c)),
+        )
+        fake_page.start()
+        self.addCleanup(fake_page.stop)
+        words = (LyricWord(1000, "Uno "), LyricWord(2000, "dos "), LyricWord(3000, "tres"))
+        self.pane._apply_result(LyricsResult(
+            lines=[LyricLine(1000, "Uno dos tres", words), LyricLine(9000, "Fin")], synced=True,
+        ))
+
+    def _sung(self) -> int:
+        txt = self.pane._line_controls[0][1]
+        return sum(span.style.color == TEXT_PRIMARY for span in txt.spans)
+
+    def test_spans_only_on_active_line(self) -> None:
+        first, last = (row[1] for row in self.pane._line_controls)
+        self.assertFalse(first.spans)
+        self.pane.sync_position(1500)
+        self.assertEqual((first.value, self._sung(), len(first.spans)), ("", 1, 3))
+        self.assertFalse(last.spans)
+        self.pane.sync_position(9100)
+        self.assertEqual((first.value, list(first.spans)), ("Uno dos tres", []))
+
+    def test_word_step_updates_only_that_text(self) -> None:
+        self.pane.sync_position(1500)
+        self.updates.clear()
+        self.pane.sync_position(2100)
+        self.assertEqual(self._sung(), 2)
+        self.assertEqual(self.updates, [(self.pane._line_controls[0][1],)])
+
+    def test_small_backstep_ignored_seek_applied(self) -> None:
+        self.pane.sync_position(3100)
+        self.pane.sync_position(2900)
+        self.assertEqual(self._sung(), 3)
+        self.pane.sync_position(1100)
+        self.assertEqual(self._sung(), 1)
+
+    def test_reduce_motion_has_no_spans(self) -> None:
+        self.reduce = True
+        self.pane.sync_position(2100)
+        txt = self.pane._line_controls[0][1]
+        self.assertEqual((txt.value, list(txt.spans or [])), ("Uno dos tres", []))
+
+    async def test_clock_advances_between_positions_and_stops(self) -> None:
+        for stop in ("pause", "hide"):
+            self.bar.is_playing = True
+            self.pane._actively_visible = True
+            self.pane._painted_ms = 0
+            self.pane._on_position(1900, 180_000)
+            clock = self.pane._word_clock_gen
+            self.pane._on_position(1900, 180_000)
+            self.assertEqual(self.pane._word_clock_gen, clock)
+            await asyncio.sleep(0.25)
+            self.assertEqual(self._sung(), 2, stop)
+            if stop == "pause":
+                self.bar.is_playing = False
+            else:
+                self.pane.set_active_visibility(False)
+            await asyncio.sleep(0.6)
+            self.assertEqual(self.pane._word_clock_gen, -1, stop)
 
 
 class TestAmbientExtractionAndNowPlayingScene(unittest.TestCase):
