@@ -815,6 +815,7 @@ class ConfigView(ft.Container):
     _on_scene_blur_change = config_preferences._on_scene_blur_change
     _on_flow_mix_change = config_preferences._on_flow_mix_change
     _on_home_releases_change = config_preferences._on_home_releases_change
+    _on_discord_presence_change = config_preferences._on_discord_presence_change
     _on_explicit_badge_change = config_preferences._on_explicit_badge_change
     _on_language_change = config_preferences._on_language_change
     _on_theme_change = config_preferences._on_theme_change

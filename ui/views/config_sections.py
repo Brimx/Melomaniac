@@ -19,6 +19,7 @@ from core.config import APP_VERSION, AUDIO_FORMATS, PLATFORM_ORDER
 from core.i18n import t
 from services import settings_store
 from services.network_state import supports_metered_network_detection
+from ui.player import player_discord
 
 
 def _supports_metered_network(view: Any) -> bool:
@@ -509,7 +510,21 @@ def build_conexiones_section(view: Any) -> list[ft.Control]:
     if is_android(getattr(view, "_page_ref", None)) or is_mobile_preview():
         return list(provider_cards)
 
-    return [*provider_cards, browser_card]
+    cards = [*provider_cards, browser_card]
+    if player_discord.is_available(getattr(view, "_page_ref", None)):
+        cards.append(cfg_card(
+            t("config.connections.integrations.card_title"),
+            "",
+            [cfg_row(
+                t("config.connections.integrations.discord_label"),
+                t("config.connections.integrations.discord_desc"),
+                app_switch(
+                    value=settings_store.get_discord_presence(),
+                    on_change=getattr(view, "_on_discord_presence_change", None),
+                ),
+            )],
+        ))
+    return cards
 
 
 # ── Sección 03: Reproducción ───────────────────────────────────────────

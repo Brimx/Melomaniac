@@ -58,6 +58,7 @@ _KEY_SCENE_AMBIENT_BG = "scene_ambient_bg"
 _KEY_SCENE_BLUR_BG = "scene_blur_bg"
 _KEY_SCENE_RIGHT_OPEN = "scene_right_panel_open"
 _KEY_MPRIS_ENABLED = "mpris_enabled"
+_KEY_DISCORD_PRESENCE = "discord_presence"
 _KEY_REDUCE_MOTION = "reduce_motion"
 _KEY_ENHANCED_FOCUS = "enhanced_focus"
 _KEY_HIGH_CONTRAST = "high_contrast"
@@ -890,6 +891,15 @@ def get_download_skip_existing() -> bool:
 def set_download_skip_existing(enabled: bool) -> None:
     """Persiste si las descargas omiten pistas ya existentes."""
     _set_bool(_KEY_DOWNLOAD_SKIP_EXISTING, enabled)
+
+
+def get_discord_presence() -> bool:
+    """Publicar lo que suena en Discord; opt-in porque lo ven terceros."""
+    return _get_bool(_KEY_DISCORD_PRESENCE, False)
+
+
+def set_discord_presence(enabled: bool) -> None:
+    _set_bool(_KEY_DISCORD_PRESENCE, enabled)
 
 
 def get_covers_online() -> bool:

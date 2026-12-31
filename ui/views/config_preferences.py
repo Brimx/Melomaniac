@@ -24,6 +24,14 @@ def _persist_bool(view, setter: Callable[[bool], None], value: Any) -> None:
     view._changed()
 
 
+def _on_discord_presence_change(view, e=None) -> None:
+    enabled = bool(e.control.value)
+    settings_store.set_discord_presence(enabled)
+    if view.player_bar is not None:
+        view.player_bar.set_discord_presence(enabled)
+    view._changed()
+
+
 def _on_lyrics_provider_change(view, e=None) -> None:
     sel = list(getattr(e.control, "selected", None) or [])
     if sel:

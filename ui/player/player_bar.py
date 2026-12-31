@@ -46,6 +46,7 @@ from ui.components.widgets import (
     safe_update,
 )
 from ui.player.bar_layout import build_player_bar_layout
+from ui.player.player_discord import DiscordPresenceController
 from ui.player.player_media_session import MediaSessionController
 from ui.player.player_mpris import MprisController
 from ui.player import (
@@ -140,6 +141,7 @@ class PlayerBar(ft.Container):
         self._dbus_mpris = dbus_mpris
         self._mpris = MprisController(self)
         self._media_session = MediaSessionController(self)
+        self._discord = DiscordPresenceController(self)
 
         # Preferencias persistidas (con fallback si aún no existen)
         init_vol = float(getattr(settings_store, "get_volume", lambda: 1.0)())
@@ -648,6 +650,8 @@ class PlayerBar(ft.Container):
         if method == "seek" and self.listening:
             self.listening.boundary()
         self._schedule_audio(getattr(audio, method), *args)
+        if method == "seek":
+            self._discord.notify()
 
     # ── API pública de reproducción y cola ─────────────────────────────
 
@@ -799,6 +803,7 @@ class PlayerBar(ft.Container):
         if self.listening:
             self.listening.finish("stop")
         self._media_session.end_transition()
+        self._discord.end_transition()
         self._reset_radio_context()
         self._radio_listen_pause()
         self._cancel_fade()
@@ -856,6 +861,7 @@ class PlayerBar(ft.Container):
         if self._dbus_mpris is not None:
             self._dbus_mpris.stop()
         self._disposed = True
+        self._discord.close()
         if self._spectrum_cancel is not None:
             self._spectrum_cancel.set()
             self._spectrum_cancel = None
@@ -968,6 +974,7 @@ class PlayerBar(ft.Container):
             self._duration_ms = ms
             if not self._scrubbing:
                 self._update_progress_visual(self._position_ms)
+            self._discord.notify()
 
     def _on_position_change(self, e: fta.AudioPositionChangeEvent) -> None:
         if not self._is_active_audio_event(e):
@@ -1024,6 +1031,7 @@ class PlayerBar(ft.Container):
                 self.listening.boundary()
             self._update_progress_visual(self._position_ms)
             self._media_session.notify()
+            self._discord.notify()
 
     def _on_state_change(self, e: fta.AudioStateChangeEvent) -> None:
         if not self._is_active_audio_event(e):
@@ -1120,6 +1128,7 @@ class PlayerBar(ft.Container):
                 self._spawn_ui_task(_apply_post_play_seek())
         if state == fta.AudioState.COMPLETED:
             self._media_session.begin_transition()
+            self._discord.begin_transition()
         if state is fta.AudioState.PLAYING:
             if self._radio_started_at is None:
                 self._radio_started_at = time.monotonic()
@@ -1134,6 +1143,7 @@ class PlayerBar(ft.Container):
                 self._audio_state = fta.AudioState.PLAYING
                 self._media_session.end_transition()
                 self._media_session.notify()
+                self._discord.notify()
                 self._call_audio("play", 0)
                 self._ensure_ticker()
                 self._sync_ui()
@@ -1232,8 +1242,13 @@ class PlayerBar(ft.Container):
     def _notify_mpris(self) -> None:
         self._mpris.notify()
         self._media_session.notify()
+        self._discord.notify()
 
     def _notify_mpris_playing(self, playable_or_track: PlayableTrack | Track) -> None:
         self._mpris.notify_playing(playable_or_track)
         self._media_session.end_transition()
         self._media_session.notify_playing(playable_or_track)
+        self._discord.notify()
+
+    def set_discord_presence(self, enabled: bool) -> None:
+        self._discord.set_enabled(enabled)

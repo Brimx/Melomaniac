@@ -50,6 +50,8 @@ async def _on_reset_settings(view, e=None) -> None:
     if not confirmed:
         return
     await asyncio.to_thread(settings_store.reset_settings)
+    if view.player_bar is not None:
+        view.player_bar.set_discord_presence(settings_store.get_discord_presence())
     view._rebuild_active_section()
     safe_update(view)
     view._schedule_probe()

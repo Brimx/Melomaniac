@@ -749,6 +749,7 @@ def _load_and_play_current(bar, *, seek_ms: int = 0, _is_retry: bool = False) ->
                 cur = promoted
         if cur.is_stream and cur.is_stream_expired():
             bar._media_session.begin_transition()
+            bar._discord.begin_transition()
             bar._cancel_fade()
             bar._pending_seek_ms = None
             bar._expected_playing_stream = None

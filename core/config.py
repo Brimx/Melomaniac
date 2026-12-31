@@ -49,6 +49,10 @@ FEEDBACK_MAX_LOG_CHARS: int = 4000
 FEEDBACK_MAX_LAST_ACTION_CHARS: int = 300
 FEEDBACK_DEFAULT_LOG_LINES: int = 40
 
+# ── Discord Rich Presence ────────────────────────────────────────────
+# Application ID público (no es secreto). Vacío: la función no se muestra ni conecta.
+DISCORD_APP_ID: str = "1588277243468062824"
+
 # ── Plataformas (single source para core, services y UI) ────────────
 PLATFORM_ORDER: tuple[str, ...] = (
     "YouTube Music",

@@ -25,6 +25,7 @@ from core import i18n
 from core.i18n import t
 from services import settings_store
 from ui.components.skeletons import is_reduced_motion
+from ui.player import player_discord
 from ui.theme.fonts import FONT_HEADLINE, FONT_TEXT, mono_family
 from ui.theme.icons import PIcons, app_icon
 from ui.setup.onboarding_bg import OnboardingBackground, OnboardingDiscoBackground
@@ -299,6 +300,9 @@ def _step_system(view: "OnboardingView") -> list[ft.Control]:
         _feature(PIcons.INFO, t("setup.onboarding.system.about_title"),
                  t("setup.onboarding.system.about_desc")),
     ]
+    if player_discord.is_available(view._page_ref):
+        features.append(_feature(PIcons.BROADCAST, t("setup.onboarding.system.discord_title"),
+                                 t("setup.onboarding.system.discord_desc")))
 
     action_slot = ft.Container()
 
