@@ -148,6 +148,9 @@ MOTION_KICK_MARGIN_MS = 400  # espera extra del acuse antes de reintentar
 MOTION_KICK_RETRY_MAX_MS = 1500  # tope entre reintentos sin acuse
 MOTION_AMBIENT_DRIFT_MS = (14000, 19000, 23000)  # tramo de cada mancha ambiental
 MOTION_AMBIENT_FADE_MS = 1200  # fundido de color de las manchas al cambiar de canción
+LYRIC_WORD_RISE    = 0.10   # subida de la palabra al cantarse (fracción de su alto)
+LYRIC_WORD_FILL_MIN_MS = 120  # relleno letra a letra: tope inferior, se ve aun en sílabas rápidas
+LYRIC_WORD_FILL_MAX_MS = 900  # relleno letra a letra: tope superior en notas largas
 AMBIENT_BLOB_PX    = 112    # lado del PNG de cada mancha antes de ampliarlo
 AMBIENT_ASCII_ALPHA = 0.35  # arte ASCII: textura apenas perceptible bajo las manchas
 

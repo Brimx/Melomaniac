@@ -15,12 +15,17 @@ from core.i18n import t
 from core.playback import PlayableTrack
 from services import settings_store
 from ui.components.widgets import app_text, empty_state, is_mounted, safe_update, spawn_task
-from ui.theme.fonts import font_family_for, mono_family
+from ui.theme.fonts import classify_script, font_family_for, mono_family
 from ui.theme.icons import PIcons, app_icon
 from ui.theme.tokens import (
     ACCENT,
     BORDER_MUTED,
     FS_META,
+    LYRIC_WORD_FILL_MAX_MS,
+    LYRIC_WORD_FILL_MIN_MS,
+    LYRIC_WORD_RISE,
+    MOTION_ENTER_MS,
+    MOTION_HOVER_MS,
     MOTION_PANEL_MS,
     RADIUS_SHARP,
     SPACE_1,
@@ -38,6 +43,26 @@ _SOURCE_LABELS = {
 }
 _WORD_BACKSTEP_MS = 400  # retroceso menor = vaivén del reloj, no un salto
 _WORD_MAX_AHEAD_MS = 600  # cuánto se estima sin una posición real nueva
+_WORD_MOUNT_S = 0.03  # la animación implícita solo corre sobre un widget ya construido
+
+
+def _group_units(words: tuple) -> tuple[tuple[int, str], ...]:
+    """Une sílabas en palabras (wrap no las parte); cada token CJK/kana va solo."""
+    units: list[tuple[int, str]] = []
+    start, text = 0, ""
+    for w in words:
+        cjk = classify_script(w.text) == "cjk"
+        if cjk and text:
+            units.append((start, text))
+            text = ""
+        start = start if text else w.time_ms
+        text += w.text
+        if cjk or text[-1:].isspace():
+            units.append((start, text))
+            text = ""
+    if text:
+        units.append((start, text))
+    return tuple(units)
 
 
 def _read_setting(getter_name: str, key: str, default: Any) -> Any:
@@ -107,8 +132,12 @@ class LyricsPane(ft.Container):
         self._line_times: list[int] = []
         self._line_words: list[tuple] = []
         self._has_words = False
-        self._word_row = -1  # fila pintada con spans
+        self._word_row = -1  # fila pintada por palabras
         self._word_idx = -1
+        self._word_hold = 0.0  # no animar antes de que Flutter monte la fila
+        self._word_size = 0
+        self._units: list[tuple[ft.Container, ft.Container, ft.Container]] = []
+        self._line_slots: list[ft.Container | None] = []  # hueco del verso con palabras
         self._painted_ms = 0
         self._anchor = (0, 0.0)  # (posición real, time.monotonic)
         self._word_gen = 0
@@ -239,7 +268,7 @@ class LyricsPane(ft.Container):
         self._scroll_request = None
         self._fetch_gen += 1
         self._translate_gen += 1
-        self._word_gen += 1
+        self._reset_words()
         if hasattr(settings_store, "unsubscribe"):
             settings_store.unsubscribe(self._on_lyrics_settings_changed)
 
@@ -261,6 +290,7 @@ class LyricsPane(ft.Container):
         else:
             self._scroll_request = None
             self._word_gen += 1
+            self._units = []  # al volver, sync forzado reconstruye la fila
 
     def release_controls(self) -> None:
         """Libera los controles de versos de Flutter al cerrar el panel (conserva ``_lyrics_cache``)."""
@@ -739,12 +769,13 @@ class LyricsPane(ft.Container):
         self._scroll_request = None
         self._line_controls.clear()
         self._reset_words()
-        self._line_words = [tuple(getattr(line, "words", ()) or ()) for line in lines]
+        self._line_words = [_group_units(getattr(line, "words", ()) or ()) for line in lines]
         self._has_words = any(self._line_words)
         self._row_gen += 1
         self._row_key_prefix = f"lyr{self._row_gen}"
         size = 24 if self._large else 15
         tr_size = 15 if self._large else 11
+        self._word_size = size
         pad_top = 140 if self._large else 110
         pad_bottom = 260 if self._large else 180
         seek_fn = getattr(self.player_bar, "seek_to", None)
@@ -766,6 +797,8 @@ class LyricsPane(ft.Container):
             )
             tr_str = translations[idx] if translations and idx < len(translations) else ""
             tr_txt: ft.Text | None = None
+            slot = ft.Container(content=txt) if self._line_words[idx] else None
+            self._line_slots.append(slot)
             if tr_str:
                 tr_txt = app_text(
                     tr_str,
@@ -774,12 +807,12 @@ class LyricsPane(ft.Container):
                     font_family=font_family_for(tr_str),
                 )
                 row_body: ft.Control = ft.Column(
-                    controls=[txt, tr_txt],
+                    controls=[slot or txt, tr_txt],
                     spacing=2,
                     tight=True,
                 )
             else:
-                row_body = txt
+                row_body = slot or txt
             # Atenuación directa en color (0 saveLayer en Flutter; evita 40-80 AnimatedOpacity)
             row = ft.Container(
                 key=ft.ScrollKey(f"{self._row_key_prefix}_{idx}"),
@@ -828,12 +861,12 @@ class LyricsPane(ft.Container):
             self._painted_ms = pos_ms
         idx = bisect_right(self._line_times, pos_ms) - 1
         previous = self._active_idx
-        word_rows = self._paint_words(idx if words_on else -1, pos_ms)
+        painted = self._paint_words(idx if words_on else -1, pos_ms, force)
         if idx == previous and not force:
-            # Avance de palabra: solo viaja el texto afectado.
-            if word_rows and self._can_publish():
+            # Avance de palabra: solo viaja la unidad afectada.
+            if painted and self._can_publish():
                 try:
-                    self.page.update(*(self._line_controls[i][1] for i in word_rows))
+                    self.page.update(*painted)
                 except Exception:
                     self._safe_update()
             return
@@ -876,9 +909,9 @@ class LyricsPane(ft.Container):
                     txt.font_family = font_family_for(raw_text, "bold") if i == idx else font_family_for(raw_text)
                 changed.append(row)
 
-        for i in word_rows:
-            if self._line_controls[i][0] not in changed:
-                changed.append(self._line_controls[i][0])
+        for ctrl in painted:
+            if ctrl not in changed:
+                changed.append(ctrl)
         if new_rows:
             self._safe_update()
         elif changed and self._can_publish():
@@ -906,41 +939,103 @@ class LyricsPane(ft.Container):
         """Olvida las palabras pintadas e invalida el reloj en curso."""
         self._word_gen += 1
         self._line_words = []
+        self._line_slots = []
+        self._units = []
         self._has_words = False
         self._word_row = self._word_idx = -1
         self._painted_ms = 0
 
-    def _paint_words(self, idx: int, pos_ms: int) -> list[int]:
-        """Pinta por palabras la fila ``idx`` (-1: ninguna). Devuelve las filas tocadas."""
-        words = self._line_words[idx] if 0 <= idx < len(self._line_words) else ()
-        target = idx if words else -1
-        word_idx = bisect_right([w.time_ms for w in words], pos_ms) - 1
-        if target == self._word_row and (target < 0 or word_idx == self._word_idx):
+    def _paint_words(self, idx: int, pos_ms: int, force: bool) -> list[ft.Control]:
+        """Pinta por palabras la fila ``idx`` (-1: ninguna). Devuelve lo que hay que publicar."""
+        units = self._line_words[idx] if 0 <= idx < len(self._line_words) else ()
+        target = idx if units else -1
+        word_idx = bisect_right([u[0] for u in units], pos_ms) - 1
+        same = target == self._word_row
+        if same and target < 0:
             return []
-        touched: list[int] = []
-        if self._word_row >= 0 and self._word_row != target:
-            _row, txt, raw_text, _ms = self._line_controls[self._word_row]
-            txt.spans = []
-            txt.value = raw_text
-            touched.append(self._word_row)
-        if target >= 0:
-            txt = self._line_controls[target][1]
-            # Se calcula al pintar: el cambio de tema reescribe los tokens del módulo.
-            pending = ft.Colors.with_opacity(0.62, TEXT_PRIMARY)
-            colors = [TEXT_PRIMARY if i <= word_idx else pending for i in range(len(words))]
-            if target != self._word_row:
-                txt.value = ""
-                txt.spans = [
-                    ft.TextSpan(text=w.text, style=ft.TextStyle(color=c))
-                    for w, c in zip(words, colors)
-                ]
-            else:
-                for span, color in zip(txt.spans, colors):
-                    if span.style.color != color:
-                        span.style = ft.TextStyle(color=color)
-            touched.append(target)
+        # Solo se anima reproduciendo; seek forzado, panel recién abierto o pausa: completo.
+        live = not force and self._word_clock_ok(self._word_gen)
+        if same and not force and word_idx >= self._word_idx and (live or word_idx == self._word_idx):
+            if word_idx == self._word_idx or time.monotonic() < self._word_hold:
+                return []
+            boxes = [
+                self._sing(i, MOTION_HOVER_MS if i < word_idx else self._fill_ms(i))
+                for i in range(self._word_idx + 1, word_idx + 1)
+            ]
+            self._word_idx = word_idx
+            return boxes
+
+        touched: list[ft.Control] = []
+        if self._word_row >= 0 and not same:
+            row, txt, _raw, _ms = self._line_controls[self._word_row]
+            self._line_slots[self._word_row].content = txt
+            touched.append(row)
         self._word_row, self._word_idx = target, word_idx
+        self._units = []
+        self._word_hold = 0.0
+        if target >= 0:
+            # Línea que acaba de empezar: se monta pendiente y el reloj arranca las palabras.
+            if not same and live and pos_ms - self._line_times[target] <= _WORD_MAX_AHEAD_MS:
+                self._word_idx = -1
+                self._word_hold = time.monotonic() + _WORD_MOUNT_S
+            self._line_slots[target].content = self._build_units(target, self._word_idx)
+            touched.append(self._line_controls[target][0])
         return touched
+
+    def _build_units(self, row: int, sung: int) -> ft.Row:
+        """Fila de palabras; hasta ``sung`` ya rellenas. Cada una: texto tenue + recorte brillante."""
+        family = font_family_for(self._line_controls[row][2], "bold")
+        # Se lee al construir: el cambio de tema reescribe los tokens del módulo.
+        bright = TEXT_PRIMARY
+        dim = ft.Colors.with_opacity(0.62, TEXT_PRIMARY)
+        rise = ft.Animation(MOTION_ENTER_MS, ft.AnimationCurve.EASE_OUT)
+        for i, (_ms, word) in enumerate(self._line_words[row]):
+            done = i <= sung
+            fill = ft.Animation(self._fill_ms(i, row), ft.AnimationCurve.LINEAR)
+            text, lit = (
+                app_text(word, size=self._word_size, color=c, font_family=family, no_wrap=True)
+                for c in (dim, bright)
+            )
+            # El recorte entra desde la izquierda y el texto va al revés: se queda quieto.
+            inner = ft.Container(lit, offset=ft.Offset(0 if done else 1, 0), animate_offset=fill)
+            clip = ft.Container(
+                inner,
+                clip_behavior=ft.ClipBehavior.HARD_EDGE,
+                offset=ft.Offset(0 if done else -1, 0),
+                animate_offset=fill,
+            )
+            box = ft.Container(
+                ft.Stack([text, clip]),
+                offset=ft.Offset(0, 0 if done else LYRIC_WORD_RISE),
+                animate_offset=rise,
+            )
+            self._units.append((box, clip, inner))
+        return ft.Row([u[0] for u in self._units], wrap=True, spacing=0, run_spacing=0)
+
+    def _sing(self, i: int, ms: int) -> ft.Container:
+        box, clip, inner = self._units[i]
+        clip.animate_offset = inner.animate_offset = ft.Animation(ms, ft.AnimationCurve.LINEAR)
+        clip.offset = ft.Offset(0, 0)
+        inner.offset = ft.Offset(0, 0)
+        box.offset = ft.Offset(0, 0)
+        return box
+
+    def _fill_ms(self, i: int, row: int | None = None) -> int:
+        """Duración del relleno: hasta la palabra (o línea) siguiente, con topes."""
+        row = self._word_row if row is None else row
+        units = self._line_words[row]
+        if i + 1 < len(units):
+            span = units[i + 1][0] - units[i][0]
+        elif row + 1 < len(self._line_times):
+            span = self._line_times[row + 1] - units[i][0]
+        else:
+            span = LYRIC_WORD_FILL_MAX_MS
+        span = min(LYRIC_WORD_FILL_MAX_MS, max(LYRIC_WORD_FILL_MIN_MS, span))
+        return int(span / self._speed())
+
+    def _speed(self) -> float:
+        get_fx = getattr(self.player_bar, "get_audio_effects", None)
+        return float(get_fx().speed) if callable(get_fx) else 1.0
 
     def _word_clock_ok(self, gen: int) -> bool:
         bar = self.player_bar
@@ -966,8 +1061,7 @@ class LyricsPane(ft.Container):
         """Estima la posición entre los avisos del reproductor (cada 250 ms)."""
         try:
             while self._word_clock_ok(gen):
-                get_fx = getattr(self.player_bar, "get_audio_effects", None)
-                speed = float(get_fx().speed) if callable(get_fx) else 1.0
+                speed = self._speed()
                 anchor_ms, anchor_at = self._anchor
                 ahead = (time.monotonic() - anchor_at) * 1000.0 * speed
                 pos = anchor_ms + int(min(ahead, _WORD_MAX_AHEAD_MS))
@@ -983,7 +1077,7 @@ class LyricsPane(ft.Container):
             return 0.1  # tope alcanzado: esperar la posición real sin girar en vacío
         limits = self._line_times[self._active_idx + 1 : self._active_idx + 2]
         if 0 <= self._word_row == self._active_idx:
-            limits += [w.time_ms for w in self._line_words[self._word_row][self._word_idx + 1 :][:1]]
+            limits += [u[0] for u in self._line_words[self._word_row][self._word_idx + 1 :][:1]]
         wait = (min(limits) - pos_ms) / speed / 1000.0 if limits else 0.5
         return min(0.5, max(0.02, wait))
 

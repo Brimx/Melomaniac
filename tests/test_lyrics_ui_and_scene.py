@@ -27,8 +27,9 @@ from ui.player.cover_art import (
 )
 from ui.player.now_playing_scene import NowPlayingScene
 from ui.player.player_bar import PlayerBar
+from ui.player.lyrics_pane import _group_units
 from ui.player.player_queue import LyricsPane
-from ui.theme.tokens import TEXT_PRIMARY
+from ui.theme.tokens import MOTION_HOVER_MS
 
 
 @dataclass(frozen=True)
@@ -596,37 +597,86 @@ class TestLyricsPaneWords(unittest.IsolatedAsyncioTestCase):
         ))
 
     def _sung(self) -> int:
+        return sum(clip.offset.x == 0 for _box, clip, _inner in self.pane._units)
+
+    def _start(self, pos: int = 1100) -> None:
+        """Activa la línea reproduciendo y pasa la espera de montaje."""
+        self.pane.sync_position(pos)
+        self.pane._word_hold = 0.0
+        self.pane.sync_position(pos)
+
+    def test_units_only_on_active_line_and_back_to_single_text(self) -> None:
         txt = self.pane._line_controls[0][1]
-        return sum(span.style.color == TEXT_PRIMARY for span in txt.spans)
-
-    def test_spans_only_on_active_line(self) -> None:
-        first, last = (row[1] for row in self.pane._line_controls)
-        self.assertFalse(first.spans)
-        self.pane.sync_position(1500)
-        self.assertEqual((first.value, self._sung(), len(first.spans)), ("", 1, 3))
-        self.assertFalse(last.spans)
+        slot = self.pane._line_slots[0]
+        self.assertIs(slot.content, txt)
+        self.assertIsNone(self.pane._line_slots[1])
+        self.pane.sync_position(1100)
+        self.assertIsInstance(slot.content, ft.Row)
+        self.assertEqual((len(self.pane._units), self._sung()), (3, 0))  # monta pendiente
+        self.pane.sync_position(1150)
+        self.assertEqual(self._sung(), 0)  # aún sin construir en el cliente
+        self.pane._word_hold = 0.0
+        self.pane.sync_position(1200)
+        self.assertEqual(self._sung(), 1)
         self.pane.sync_position(9100)
-        self.assertEqual((first.value, list(first.spans)), ("Uno dos tres", []))
+        self.assertIs(slot.content, txt)
+        self.assertEqual((txt.value, self.pane._units), ("Uno dos tres", []))
 
-    def test_word_step_updates_only_that_text(self) -> None:
-        self.pane.sync_position(1500)
+    def test_word_step_updates_only_that_unit(self) -> None:
+        self._start()
         self.updates.clear()
         self.pane.sync_position(2100)
+        box, clip, inner = self.pane._units[1]
+        self.assertEqual(self.updates, [(box,)])
+        self.assertEqual((box.offset.y, clip.offset.x, inner.offset.x), (0, 0, 0))
+        self.assertEqual(clip.animate_offset.duration, 900)
         self.assertEqual(self._sung(), 2)
-        self.assertEqual(self.updates, [(self.pane._line_controls[0][1],)])
+
+    def test_late_tick_completes_skipped_words_quickly(self) -> None:
+        self._start()
+        self.updates.clear()
+        self.pane.sync_position(3100)
+        boxes = tuple(u[0] for u in self.pane._units[1:])
+        self.assertEqual(self.updates, [boxes])
+        self.assertEqual(self.pane._units[1][1].animate_offset.duration, MOTION_HOVER_MS)
+        self.assertEqual(self.pane._units[2][1].animate_offset.duration, 900)
+
+    def test_seek_and_pause_show_words_complete(self) -> None:
+        self.pane.sync_position(2100)  # entra a media línea
+        self.assertEqual(self._sung(), 2)
+        self.bar.is_playing = False
+        self.pane.sync_position(3100)
+        self.assertEqual(self._sung(), 3)
 
     def test_small_backstep_ignored_seek_applied(self) -> None:
+        self._start()
         self.pane.sync_position(3100)
         self.pane.sync_position(2900)
         self.assertEqual(self._sung(), 3)
         self.pane.sync_position(1100)
         self.assertEqual(self._sung(), 1)
 
-    def test_reduce_motion_has_no_spans(self) -> None:
+    def test_fill_duration_limits_and_speed(self) -> None:
+        self._start()
+        self.pane._line_words[0] = ((1000, "a "), (1050, "b "), (8700, "c"))
+        self.assertEqual([self.pane._fill_ms(i) for i in range(3)], [120, 900, 300])
+        self.bar.get_audio_effects = lambda: SimpleNamespace(speed=1.5)
+        self.assertEqual(self.pane._fill_ms(2), 200)
+
+    def test_syllables_group_and_cjk_split(self) -> None:
+        words = tuple(
+            LyricWord(i, text) for i, text in enumerate(("Ho", "la ", "mun", "do", "世", "界", "fin"))
+        )
+        self.assertEqual(
+            _group_units(words),
+            ((0, "Hola "), (2, "mundo"), (4, "世"), (5, "界"), (6, "fin")),
+        )
+
+    def test_reduce_motion_has_no_units(self) -> None:
         self.reduce = True
         self.pane.sync_position(2100)
-        txt = self.pane._line_controls[0][1]
-        self.assertEqual((txt.value, list(txt.spans or [])), ("Uno dos tres", []))
+        self.assertIs(self.pane._line_slots[0].content, self.pane._line_controls[0][1])
+        self.assertEqual(self.pane._units, [])
 
     async def test_clock_advances_between_positions_and_stops(self) -> None:
         for stop in ("pause", "hide"):
