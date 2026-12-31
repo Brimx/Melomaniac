@@ -1,4 +1,28 @@
 {
+  "5.14.1": {
+    "headline": "Arreglos de Gestión, disposición y lanzamientos",
+    "summary": "La 5.14.1 corrige la barra de Transferir en el móvil, el cambio de disposición en PC y los nuevos lanzamientos.",
+    "items": [
+      {
+        "kind": "fix",
+        "icon": "WRENCH",
+        "title": "Transferir siempre a la vista",
+        "body": "En el móvil, la barra de Transferir ya no queda tapada con barras flotantes o cristal y sigue su mismo estilo."
+      },
+      {
+        "kind": "fix",
+        "icon": "SLIDERS_HORIZONTAL",
+        "title": "Cambiar de disposición en PC",
+        "body": "Pasar entre acoplado, flotante y cristal es estable y se aplica de una sola vez."
+      },
+      {
+        "kind": "fix",
+        "icon": "DISC",
+        "title": "Nuevos lanzamientos más completos",
+        "body": "Entran más sencillos y EP, los artistas coinciden mejor y cada tarjeta muestra su fecha."
+      }
+    ]
+  },
   "5.14.0": {
     "headline": "Gestos, barra compacta, alto contraste y acabado Redondo",
     "summary": "Melomaniac 5.14.0 suma gestos en el reproductor, barra móvil que se compacta al desplazarte, radios recientes, Alto contraste en vivo, deslizadores Material 3 y correcciones de estabilidad.",

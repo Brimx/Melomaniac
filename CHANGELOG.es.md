@@ -2,6 +2,12 @@
 
 [English](CHANGELOG.md) · **Español**
 
+## 5.14.1 — 2026-12-31
+
+- **Botón Transferir en el móvil.** Con barras flotantes o efecto cristal, la barra de **Transferir** y ⋮ de Gestión quedaba tapada por el mini reproductor y la navegación. Ahora va encima de ellos, sigue su forma y su cristal, y se ajusta si no suena nada o el dock se compacta.
+- **Cambiar la disposición en PC.** Pasar entre acoplado, flotante y cristal ya no reconstruye toda la ventana, lo que podía congelar la interfaz; los cambios de apariencia se aplican de una sola vez.
+- **Nuevos lanzamientos en Inicio.** Los errores de Deezer ya no se guardan como resultados vacíos, los artistas coinciden sin acentos y en colaboraciones, entran los sencillos y EP más allá de los primeros 20, las recomendaciones se actualizan según lo que escuchas y las tarjetas muestran su fecha.
+
 ## 5.14.0 — 2026-12-30
 
 - **Gestos en el reproductor.** En móvil, mantener pulsado el mini reproductor abre su menú de acciones con respuesta háptica y deslizar horizontalmente salta a la canción siguiente/anterior; en escritorio, clic derecho en la barra abre el menú contextual anclado.

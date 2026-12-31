@@ -2,6 +2,12 @@
 
 **English** · [Español](CHANGELOG.es.md)
 
+## 5.14.1 — 2026-12-31
+
+- **Transfer button on phones.** With floating bars or the glass effect, the **Transfer** and ⋮ bar in Manage was hidden behind the mini player and navigation. It now rests on top of them, follows their shape and glass style, and adjusts when nothing is playing or the dock compacts.
+- **Changing bar layout on desktop.** Switching between docked, floating and glass no longer rebuilds the whole window, which could freeze the interface; appearance changes are applied in a single update.
+- **New releases on Home.** Deezer errors are no longer cached as empty results, artists match without accents and in collaborations, singles and EPs beyond the first 20 are included, recommendations refresh as you listen and release cards show their date.
+
 ## 5.14.0 — 2026-12-30
 
 - **Player gestures.** On mobile, long-pressing the mini player opens its track actions menu with haptic feedback and swiping horizontally skips to the next/previous track; on desktop, right-clicking the player bar opens the anchored context menu.

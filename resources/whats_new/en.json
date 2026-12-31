@@ -1,4 +1,28 @@
 {
+  "5.14.1": {
+    "headline": "Manage, bar layout and new releases fixes",
+    "summary": "5.14.1 fixes the Transfer bar on phones, bar layout changes on desktop and new releases.",
+    "items": [
+      {
+        "kind": "fix",
+        "icon": "WRENCH",
+        "title": "Transfer stays in view",
+        "body": "On phones, the Transfer bar is no longer hidden with floating or glass bars and matches their style."
+      },
+      {
+        "kind": "fix",
+        "icon": "SLIDERS_HORIZONTAL",
+        "title": "Changing bar layout on desktop",
+        "body": "Switching between docked, floating and glass is stable and applied in one go."
+      },
+      {
+        "kind": "fix",
+        "icon": "DISC",
+        "title": "More complete new releases",
+        "body": "More singles and EPs, better artist matching and a date on every card."
+      }
+    ]
+  },
   "5.14.0": {
     "headline": "Gestures, compact dock, high contrast and Round polish",
     "summary": "Melomaniac 5.14.0 adds player gestures, a scroll-compacting mobile bar with tap-to-top, recent radios, live High Contrast, Material 3 sliders and stability fixes.",
