@@ -903,5 +903,36 @@ class TestStabilityConcurrencyAndLifecycleE2E(unittest.TestCase):
         page.update.assert_called_once()
 
 
+class TestMobileManageFooterE2E(unittest.TestCase):
+    """La barra real de Transferir sigue al dock en cada disposición y alto."""
+
+    def test_footer_styles_height_and_layout(self):
+        from core.state import AppState
+        from ui.components import surfaces
+        from tests.test_expand_false_wrap import find_flutter_layout_traps
+        from ui.mobile.manage_mobile import MobileManageView
+        from ui.theme import tokens
+
+        for width, height in ((390, 844), (1280, 800)):
+            for style, glass in (("docked", False), ("docked", True), ("floating", False), ("floating", True)):
+                page = SimpleNamespace(width=width, height=height, overlay=[], services=[], update=MagicMock())
+                ui = MagicMock(page=page, state=AppState(service=None), _content=ft.Container())
+                with patch.object(tokens, "ACTIVE_SURFACE_STYLE", style), \
+                        patch.object(tokens, "ACTIVE_GLASS_EFFECT", glass), \
+                        patch.object(surfaces, "_MOBILE_DOCK_H", None):
+                    view = MobileManageView(ui)
+                    surfaces.set_mobile_dock_height(115)
+                    spacers = [c.height for c in view.controls if c.data == "overlay_spacer"]
+                    if style == "docked" and not glass:
+                        self.assertEqual(spacers, [])
+                    else:
+                        self.assertEqual(spacers, [115 if width < 600 else surfaces.overlay_clearance(page)])
+                    pad = view._action_dock.padding
+                    self.assertEqual(bool(pad and pad.bottom), style == "floating")
+                    self.assertIsNone(view._action_bar.margin)
+                    view.refresh_surface_style(update=False)
+                    self.assertEqual(find_flutter_layout_traps(view), [])
+
+
 if __name__ == "__main__":
     unittest.main()

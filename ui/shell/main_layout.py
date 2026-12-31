@@ -679,6 +679,7 @@ class LayoutController:
             on_scroll=getattr(ui, "_on_gestion_list_scroll", None),
             scroll_interval=120,
         )
+        ui._list_view._compact_parent_reserves = True
         reserve_overlay(ui._list_view, ui.page)
         _sf = dict(left=0, top=0, right=0, bottom=0)
         ui._list_view_wrap = ft.Container(
@@ -766,6 +767,7 @@ class LayoutController:
             scroll=ft.ScrollMode.ALWAYS,
             padding=ft.Padding.only(bottom=20),
         )
+        ui._preview_list_view._compact_parent_reserves = True
         reserve_overlay(ui._preview_list_view, ui.page)
         ui._preview_count = ft.Text(
             "", size=FS_META, color=TEXT_MUTED, font_family=mono_family("regular"), opacity=1.0
@@ -1129,6 +1131,7 @@ class LayoutController:
                 ui._telemetry.container,
             ]
         )
+        ui._telemetry.container._compact_parent_reserves = True
         reserve_overlay(ui._telemetry.container, ui.page, use_margin=True)
         ui._content = ft.Container(
             expand=True,

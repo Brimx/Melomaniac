@@ -1017,6 +1017,21 @@ def apply_surface_style(
 # En flotante o cristal el reproductor y la navegación van encima del
 # contenido: cada zona con scroll (o pie fijo) reserva su alto al final.
 _OVERLAY_TARGETS: list[tuple] = []
+# Alto real del dock móvil (lo publica el shell); solo lo usan los pies fijos,
+# que no pueden permitirse el margen holgado de las listas.
+_MOBILE_DOCK_H: float | None = None
+
+
+def set_mobile_dock_height(height: float) -> None:
+    global _MOBILE_DOCK_H
+    if height == _MOBILE_DOCK_H:
+        return
+    _MOBILE_DOCK_H = height
+    for ref, base, page, header, use_margin in list(_OVERLAY_TARGETS):
+        control = ref()
+        if control is not None and getattr(control, "_exact_dock", False):
+            _apply_clearance(control, base, page, header, use_margin=use_margin)
+            safe_update(control)
 
 
 def overlay_clearance(page) -> float:
@@ -1057,9 +1072,15 @@ def _normalize_margin(val) -> ft.Margin:
 
 
 def _apply_clearance(control, base, page, header: bool = False, use_margin: bool = False) -> None:
+    from ui.mobile import is_compact
+
     if getattr(control, "_frozen", False):
         return
     extra = 0 if header else overlay_clearance(page)
+    if getattr(control, "_compact_parent_reserves", False) and is_compact(page):
+        extra = 0
+    if extra and _MOBILE_DOCK_H is not None and getattr(control, "_exact_dock", False) and is_compact(page):
+        extra = _MOBILE_DOCK_H
     top = header_clearance(page) if header else 0
     if use_margin:
         mar = _normalize_margin(base)

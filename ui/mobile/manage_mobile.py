@@ -19,6 +19,7 @@ import flet as ft
 from core.i18n import t
 from core.models import LoadState, Track
 from ui.components.song_row import _thumb_content_for, update_thumb_content
+from ui.components.surfaces import apply_surface_style, outer_margin, reserve_overlay
 from ui.components.widgets import (
     _primary_btn,
     app_text,
@@ -326,16 +327,35 @@ class MobileManageView(ft.Column):
             ),
         )
 
+        self._action_dock = ft.Container(content=self._action_bar)
+        self._style_action_bar()
         super().__init__(
             controls=[
                 self._summary_bar,
                 ft.Container(content=ui._content, expand=True),
-                self._action_bar,
+                self._action_dock,
             ],
             spacing=SPACE_0,
             expand=True,
         )
+        # La barra de Transferir es un pie fijo: el hueco del dock va debajo de
+        # ella, y las listas de Gestión no lo repiten en compacto.
+        self._exact_dock = True
+        reserve_overlay(self, self._page_ref)
         self.sync_from_state()
+
+    def _style_action_bar(self) -> None:
+        """La barra sigue la disposición y el cristal del dock sobre el que va."""
+        bar = self._action_bar
+        apply_surface_style(bar, kind="mobile_dock", is_mobile=True)
+        if bar.border is None:
+            bar.border = ft.Border.only(top=ft.BorderSide(1, BORDER_MUTED))
+        self._action_dock.padding = outer_margin(bar)
+
+    def refresh_surface_style(self, *, update: bool = True) -> None:
+        self._style_action_bar()
+        if update:
+            safe_update(self._action_dock)
 
     def open_source_dest_sheet(self) -> None:
         """Abre el BottomSheet compacto «Fuente y destino» (sin redundancias con Gestión)."""

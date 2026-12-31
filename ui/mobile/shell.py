@@ -535,6 +535,7 @@ class MobileShell(ft.SafeArea):
         # Lo que acompaña al mini reproductor (línea o margen) y se oculta con él.
         self._mini_companion: ft.Container | None = None
         self.mini_player.on_visibility = self._sync_mini_companion
+        self._publish_dock_height()
         self._body = ft.Container(
             bgcolor=None,
             expand=True,
@@ -562,6 +563,7 @@ class MobileShell(ft.SafeArea):
             changed = True
         if want_landscape and self._dock_compacted:
             self.set_dock_compacted(False, update=update)
+        self._publish_dock_height()
         if update and changed:
             safe_update(self.header)
             safe_update(self.nav_bar)
@@ -619,6 +621,7 @@ class MobileShell(ft.SafeArea):
         if want == self._dock_compacted:
             return False
         self._dock_compacted = want
+        self._publish_dock_height()
         slot = self._dock_slot
         if slot is not None:
             if self._dock_anim_mode:
@@ -864,7 +867,25 @@ class MobileShell(ft.SafeArea):
         )
         return ft.Container(content=dock, padding=outer_margin(dock))
 
+    def _publish_dock_height(self) -> None:
+        """Alto que el dock superpuesto ocupa ahora mismo, para los pies fijos."""
+        from services import settings_store
+        from ui.components.surfaces import set_mobile_dock_height
+        from ui.theme import tokens as _tok
+
+        visible = bool(self.mini_player.visible)
+        nav_h = self.nav_bar.height or MOBILE_NAV_BAR_H
+        gap = SPACE_2 if _tok.ACTIVE_SURFACE_STYLE == "floating" else 0
+        if self._dock_compacted and self._can_compact_dock():
+            height = (MOBILE_MINI_PLAYER_H if visible else MOBILE_NAV_BAR_H) + gap
+        elif settings_store.get_mobile_dock_joined():
+            height = nav_h + (MOBILE_MINI_PLAYER_H + 1 if visible else 0) + gap
+        else:
+            height = nav_h + gap + (MOBILE_MINI_PLAYER_H + gap if visible else 0)
+        set_mobile_dock_height(height)
+
     def _sync_mini_companion(self, visible: bool) -> None:
+        self._publish_dock_height()
         if self._dock_anim_mode and self._dock_slot is not None:
             self._apply_dock_layer_geometry()
             safe_update(self._dock_slot)
@@ -886,6 +907,7 @@ class MobileShell(ft.SafeArea):
         self.nav_bar.refresh_surface_style(update=False)
         self._mini_companion = None
         self._body.content = self._compose_body_layout()
+        self._publish_dock_height()
         if update:
             safe_update(self._body)
 

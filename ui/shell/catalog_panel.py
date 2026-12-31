@@ -163,6 +163,7 @@ class CatalogController:
             scroll=ft.ScrollMode.ALWAYS,
             padding=ft.Padding.only(bottom=12),
         )
+        ui._catalog_results_lv._compact_parent_reserves = True
         reserve_overlay(ui._catalog_results_lv, ui.page)
         return ft.Container(
             visible=False,

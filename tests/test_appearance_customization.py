@@ -590,5 +590,32 @@ class TestConfigAppearanceControls(unittest.TestCase):
         self.assertEqual([r.visible for r in rows], [False, True, True])
 
 
+class TestMobileManageFooterClearance(unittest.TestCase):
+    """La barra de Transferir queda sobre el dock; sus listas no repiten el hueco."""
+
+    def test_compact_parent_reserves_once(self):
+        import flet as ft
+
+        from ui.components import surfaces
+        from ui.theme import tokens
+
+        compact = SimpleNamespace(width=390, height=844)
+        desktop = SimpleNamespace(width=1280, height=800)
+        with patch.object(tokens, "ACTIVE_SURFACE_STYLE", "floating"), \
+                patch.object(tokens, "ACTIVE_GLASS_EFFECT", True):
+            for page, is_small in ((compact, True), (desktop, False)):
+                footer = ft.Container(height=64)
+                column = ft.Column([ft.ListView(), footer])
+                lv = ft.ListView(padding=ft.Padding.only(bottom=20))
+                lv._compact_parent_reserves = True
+                surfaces.reserve_overlay(column, page)
+                surfaces.reserve_overlay(lv, page)
+                extra = surfaces.overlay_clearance(page)
+                self.assertGreater(extra, 0)
+                self.assertEqual(column.controls[-1].height, extra)
+                self.assertIs(column.controls[-2], footer)
+                self.assertEqual(lv.padding.bottom, 20 if is_small else 20 + extra)
+
+
 if __name__ == "__main__":
     unittest.main()
