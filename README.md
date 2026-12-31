@@ -129,9 +129,18 @@ I later added a local library and a built-in player. I use Linux and wanted to l
 
 ---
 
+## Code signing policy
+
+Windows code signing has been requested from [SignPath Foundation](https://signpath.org/) and is pending approval. Current Windows builds are not signed.
+
+- **Authors, reviewers and approver:** [Brimx](https://github.com/Brimx). Only the maintainer approves releases.
+- **Privacy:** [privacy policy](https://melomaniac.dev/en/#privacidad).
+
+---
+
 ## Legal notice and license
 
-- **GPL-3.0 code:** Melomaniac is distributed under the GNU General Public License v3.0 (see [`LICENSE`](LICENSE)). The license covers the software, not any music content.
+- **GPL-3.0 code:** Melomaniac is distributed under the GNU General Public License, version 3 only (see [`LICENSE`](LICENSE)). The license covers the software, not any music content.
 - **Personal use:** the Downloads feature is for strictly personal, non-commercial use. Do not distribute, sell, publish, or make downloaded audio available to third parties, and do not use it for commercial purposes.
 - **No content hosting:** Melomaniac does not host, provide, or redistribute copyrighted music content.
 - **User responsibility:** you are responsible for ensuring that any content you obtain, store, or use through Melomaniac is authorized, and for complying with the Terms of YouTube, YouTube Music, Apple Music, and Spotify, as well as applicable local law (including Colombian law: Ley 23 de 1982 and Ley 1915 de 2018).
