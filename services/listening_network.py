@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from hashlib import md5
@@ -61,6 +62,33 @@ def _json(http: httpx.Client, method: str, url: str, **kwargs) -> dict:
     if response.status_code >= 400 and "error" not in body:
         raise ListeningNetworkError("waiting")
     return body
+
+
+def listenbrainz_username(http: httpx.Client, token: str) -> str:
+    """Valida un token pegado y devuelve su usuario. Distingue token, red y límite."""
+    import httpx
+
+    if not re.fullmatch(r"[!-~]{1,200}", token):
+        raise ListeningNetworkError("session")
+    try:
+        response = http.get(f"{_LB_API}/validate-token", headers={"Authorization": f"Token {token}"},
+                            timeout=15.0, follow_redirects=False)
+    except httpx.HTTPError:
+        raise ListeningNetworkError("offline") from None
+    if response.status_code == 429:
+        raise ListeningNetworkError("limited")
+    if response.status_code in (400, 401, 403):
+        raise ListeningNetworkError("session")
+    try:
+        body = response.json() if response.status_code == 200 else None
+    except ValueError:
+        body = None
+    if not isinstance(body, dict):
+        raise ListeningNetworkError("waiting")
+    name = body.get("user_name")
+    if body.get("valid") is not True or not isinstance(name, str) or not name.strip():
+        raise ListeningNetworkError("session")
+    return name.strip()
 
 
 def _integer(value: object, default: int = -1) -> int:

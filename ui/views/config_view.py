@@ -69,7 +69,7 @@ from ui.views.config_sections import (
     build_general_section,
     build_reproduccion_section,
 )
-from ui.views import config_connections, config_preferences, config_storage, config_system
+from ui.views import config_connections, config_integrations, config_preferences, config_storage, config_system
 from ui.components.surfaces import reserve_overlay
 
 _COMPACT_PAGE_BP = 1100.0
@@ -692,6 +692,7 @@ class ConfigView(ft.Container):
         if self._active_section == "biblioteca" and self._local_folders_col is not None:
             self._render_local_folders_list()
         if self._active_section == "conexiones":
+            config_integrations.schedule_load(self)
             if self._browser_dd is not None:
                 self._browser_dd.value = settings_store.get_preferred_browser() or "__auto__"
             for plat in PLATFORM_ORDER:

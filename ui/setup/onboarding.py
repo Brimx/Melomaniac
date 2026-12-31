@@ -410,6 +410,11 @@ def _step_connect(view: "OnboardingView") -> list[ft.Control]:
             t("setup.onboarding.connect.manual_title"),
             t("setup.onboarding.connect.manual_desc"),
         ),
+        _feature(
+            PIcons.WAVEFORM,
+            t("setup.onboarding.connect.integrations_title"),
+            t("setup.onboarding.connect.integrations_desc"),
+        ),
         ft.Row(controls=[
             _primary_btn(t("setup.onboarding.connect.configure_btn"), PIcons.GEAR,
                          view.connect, width=240, height=40),

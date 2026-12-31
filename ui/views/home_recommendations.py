@@ -121,6 +121,7 @@ def _compute_recs_inputs_sig(view) -> tuple:
             getattr(_auth, "PLAY_HISTORY_JSONL", None),
             getattr(_auth, "LISTENING_DB", None),
             getattr(_auth, "FLOW_FEEDBACK_JSON", None),
+            getattr(_auth, "INTEGRATIONS_JSON", None),
         ):
             if path is None:
                 continue

@@ -16,6 +16,7 @@ from services.flow import FlowService
 from services.listening_import import PERSONAL_EXPORTS, personal_export_ref, save_personal_export
 from services.listening_recorder import ListeningRecorder
 from services.listening_store import ListeningStore
+from services.listening_sync import ListeningSync
 from services.play_history import PlayHistory
 from services.scrobbling import ScrobbleOutbox
 
@@ -107,19 +108,22 @@ class MusicInsights:
         self.recorder = ListeningRecorder(self.history)
         self.imports = ListeningStore(authentication.LISTENING_DB)
         self.flow = FlowService(authentication.FLOW_FEEDBACK_JSON)
+        self.sync = ListeningSync(self)
 
     def _enqueue(self, event: ListenEvent):
         if self.imports.path.exists() and settings_store.get_record_listening():
-            ScrobbleOutbox(self.imports).enqueue_enabled(event)
+            if ScrobbleOutbox(self.imports).enqueue_enabled(event):
+                self.sync.wake()
 
     def start(self):
         if settings_store.get_record_listening():
             self.recorder.enable(on_append=self._enqueue)
+        self.sync.start()
 
     def set_recording(self, enabled: bool):
         if enabled is True:
             settings_store.set_record_listening(True)
-            self.start()
+            self.recorder.enable(on_append=self._enqueue)
         else:
             try:
                 settings_store.set_record_listening(False)
@@ -169,14 +173,29 @@ class MusicInsights:
         if not self.imports.path.exists():
             return []
         return [row.source_id for row in self.imports.history_sources()
-                if row.source_id in PERSONAL_EXPORTS and row.account_ref == personal_export_ref(row.source_id)
-                and (not statistics or row.allow_stats)]
+                if row.account_ref == self.account_ref(row.source_id) and (not statistics or row.allow_stats)]
+
+    def account_ref(self, source_id):
+        """Cuenta visible de cada fuente externa; ``None`` si la fuente no se admite."""
+        if source_id in PERSONAL_EXPORTS:
+            return personal_export_ref(source_id)
+        if source_id != "statsfm":
+            return None
+        connected = authentication.read_integrations().get("statsfm", {}).get("account_ref")
+        if connected or not self.imports.path.exists():
+            return connected
+        # Datos conservados al desconectar.
+        return next((row.account_ref for row in self.imports.history_sources() if row.source_id == "statsfm"), None)
 
     def save_listening_import(self, preview):
         return save_personal_export(self.imports, preview)
 
     def delete_listening_import(self, source_id):
-        self.imports.disconnect(source_id, personal_export_ref(source_id), keep_data=False)
+        if source_id == "statsfm":
+            # Sin desconectar, la siguiente actualización volvería a importar lo borrado.
+            self.sync.disconnect_statsfm(delete_data=True)
+        else:
+            self.imports.disconnect(source_id, personal_export_ref(source_id), keep_data=False)
 
     def listening(self, *, source=None, start=None, end=None, zone=None):
         events = () if source and source[0] == "spotify_export" else self._events("stats", source)
@@ -189,8 +208,8 @@ class MusicInsights:
             if not self.imports.path.exists():
                 return []
             source_id, account = source
-            manual = source_id in PERSONAL_EXPORTS and account == personal_export_ref(source_id)
-            return list(self.imports.iter_events(purpose="history" if manual else "stats", source_id=source_id,
+            own = account == self.account_ref(source_id)
+            return list(self.imports.iter_events(purpose="history" if own else "stats", source_id=source_id,
                                                  account_ref=account, limit=limit, offset=offset))
         return sorted(self.history.read(), key=lambda event: event.started_at_utc,
                       reverse=True)[offset:offset + limit]
@@ -226,8 +245,15 @@ class MusicInsights:
     def catalog(self, candidates=None, *, seeds=(), external_source=None,
                 use_local=True, now: datetime | None = None, extra_candidates=(),
                 artist_refs=None, related=None, **features):
-        """Un único historial externo elegido para cubrir el período previo al registro local."""
+        """Un historial externo para Flow; por defecto, el de stats.fm conectado.
+
+        stats.fm no recoge lo reproducido en Melomaniac, así que no se recorta. Las demás
+        fuentes solo cubren el período anterior al registro local.
+        """
         sources = settings_store.get_flow_sources()
+        if external_source is None and sources.get("statsfm", True):
+            account = authentication.read_integrations().get("statsfm", {}).get("account_ref")
+            external_source = ("statsfm", account) if account else None
         use_local = bool(use_local and sources.get("local_listening", True))
         use_favorites = sources.get("favorites", True)
         use_playlists = sources.get("playlists", True)
@@ -254,7 +280,7 @@ class MusicInsights:
             for event_id, event in self.imports.iter_identified(
                 purpose="flow", source_id=external_source[0], account_ref=external_source[1]
             ):
-                if first is None or event.happened_at_utc < first:
+                if external_source[0] == "statsfm" or first is None or event.happened_at_utc < first:
                     rows.append({**event.to_dict(), "event_id": event_id})
         return self.flow.catalog(candidates, favorites=favorites, seeds=seeds, listens=rows,
                                  now=now, artist_refs=artist_refs, related=related,

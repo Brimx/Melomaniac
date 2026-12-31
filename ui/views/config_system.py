@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -40,6 +41,8 @@ from ui.theme.tokens import (
     WARNING,
 )
 
+_logger = logging.getLogger(__name__)
+
 
 async def _on_reset_settings(view, e=None) -> None:
     confirmed = await view._ask_confirm(
@@ -49,6 +52,13 @@ async def _on_reset_settings(view, e=None) -> None:
     )
     if not confirmed:
         return
+    # El registro vuelve a estar apagado: detiene la captura y revoca los envíos. Las cuentas se conservan.
+    insights = getattr(getattr(view, "app_state", None), "insights", None)
+    if insights is not None:
+        try:
+            await asyncio.to_thread(insights.set_recording, False)
+        except Exception as exc:  # pylint: disable=broad-exception-caught
+            _logger.warning("No se pudo detener el registro (%s)", type(exc).__name__)
     await asyncio.to_thread(settings_store.reset_settings)
     if view.player_bar is not None:
         view.player_bar.set_discord_presence(settings_store.get_discord_presence())

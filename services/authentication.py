@@ -97,6 +97,8 @@ TRANSFER_HISTORY_JSONL = CONFIG_DIR / "transfer_history.jsonl"
 PLAY_HISTORY_JSONL = CONFIG_DIR / "play_history.jsonl"
 LISTENING_DB = CONFIG_DIR / "listening.sqlite3"
 FLOW_FEEDBACK_JSON = CONFIG_DIR / "flow_feedback.json"
+# Cuentas de servicios opcionales (ListenBrainz, stats.fm). Contiene un token.
+INTEGRATIONS_JSON = CONFIG_DIR / "integrations.json"
 TRANSFER_REPORTS_DIR = CONFIG_DIR / "transfer_reports"
 
 BROWSER_JSON_FIXED: dict[str, str] = {
@@ -262,6 +264,33 @@ def write_spotify_cookies(identifier: str, sp_dc: str, sp_key: str) -> None:
         "cookies": cookies_map,
     }
     write_credential_bytes(SPOTIFY_COOKIES_JSON, json.dumps(data, indent=4, ensure_ascii=False).encode())
+
+
+def read_integrations() -> dict[str, dict]:
+    """Cuentas conectadas por servicio. Un archivo ausente o dañado equivale a ninguna."""
+    try:
+        data = json.loads(INTEGRATIONS_JSON.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {name: value for name, value in data.items() if isinstance(value, dict)}
+
+
+def write_integration(name: str, value: dict | None) -> None:
+    """Guarda o, con ``None``, borra la cuenta de un servicio."""
+    with credential_lock:
+        data = read_integrations()
+        if value is None:
+            if data.pop(name, None) is None:
+                return
+        else:
+            data[name] = value
+        if not data:
+            INTEGRATIONS_JSON.unlink(missing_ok=True)
+            return
+        INTEGRATIONS_JSON.parent.mkdir(parents=True, exist_ok=True)
+        write_credential_bytes(INTEGRATIONS_JSON, json.dumps(data, ensure_ascii=False).encode())
 
 
 def clear_platform_credentials(platform: str) -> None:

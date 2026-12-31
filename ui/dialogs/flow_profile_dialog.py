@@ -10,6 +10,7 @@ import flet as ft
 from core.config import LOCAL_LIBRARY_LABEL
 from core.i18n import t, tn
 from services import settings_store
+from services.authentication import read_integrations
 from services.playlist_profile import toggle_profile_inclusion
 from ui.components.widgets import (
     _ghost_btn,
@@ -33,6 +34,7 @@ _SOURCE_ITEMS = (
     ("local_listening", "flow.source.local"),
     ("favorites", "home.section.favorites"),
     ("playlists", "flow.source.playlist"),
+    ("statsfm", "insights.source.statsfm"),
 )
 
 
@@ -237,7 +239,10 @@ def show_flow_profile_dialog(
         settings_store.set_flow_source(key, enabled)
         _mark_dirty()
 
+    connected_statsfm = "statsfm" in read_integrations()
     for key, label_key in _SOURCE_ITEMS:
+        if key == "statsfm" and not connected_statsfm:
+            continue
         source_rows.append(_make_source_switch(key, label_key))
 
     sources_section = _section_card(t("flow.profile.sources_title"), source_rows)

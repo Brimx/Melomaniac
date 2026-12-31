@@ -132,6 +132,13 @@ class ListeningStore:
         with self._connect() as db:
             return self._source_row(db, opaque_ref(source_id), opaque_ref(account_ref))
 
+    def count(self, source_id: str, account_ref: str) -> int:
+        with self._connect() as db:
+            return db.execute(
+                "SELECT COUNT(*) FROM external_events WHERE source_id = ? AND account_ref = ?",
+                (opaque_ref(source_id), opaque_ref(account_ref)),
+            ).fetchone()[0]
+
     def history_sources(self) -> list[ListeningSource]:
         with self._connect() as db:
             return [ListeningSource(source, account, generation, True, bool(stats), bool(flow), cursor)

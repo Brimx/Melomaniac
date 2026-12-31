@@ -188,6 +188,22 @@ def parse_listenbrainz(row: object, account_ref: str) -> ExternalListen | None:
     )
 
 
+def parse_statsfm(stream: Mapping, track: Mapping | None, account_ref: str) -> ExternalListen | None:
+    """Une una escucha de stats.fm ya validada con los metadatos de su pista."""
+    if track is None:
+        return None
+    spotify, apple = track["spotify"], track["apple"]
+    provider, track_id = (("Spotify", spotify) if spotify else ("Apple Music", apple) if apple
+                          else ("statsfm", stream["track_id"]))
+    albums = track["albums"]
+    return _listen(
+        "statsfm", account_ref, stream["ended"], track["name"] or stream["name"], track["artists"],
+        album=albums.get(stream["album_id"]) or next(iter(albums.values()), ""),
+        provider=provider, track_id=str(track_id), source_event_id=stream["id"],
+        anchor="ended", precision="minute", played_ms=stream["played_ms"], duration_ms=track["duration_ms"],
+    )
+
+
 def parse_lastfm(row: object, account_ref: str) -> ExternalListen | None:
     if not isinstance(row, dict) or not isinstance(date := row.get("date"), dict):
         return None

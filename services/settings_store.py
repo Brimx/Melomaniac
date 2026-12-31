@@ -122,6 +122,7 @@ _DEFAULT_FLOW_SOURCES = {
     "local_listening": True,
     "favorites": True,
     "playlists": True,
+    "statsfm": True,
 }
 VALID_UI_SCALES = (80, 90, 100, 115, 130, 150)
 VALID_FONT_SCALES = (90, 100, 110, 120, 130)

@@ -11,7 +11,7 @@ from core.activity import change_parts
 from core.i18n import t, tn
 from core.listening import ExternalListen
 from services import settings_store
-from services.listening_import import personal_export_ref
+from services.listening_import import PERSONAL_EXPORTS, personal_export_ref
 from ui.components.surfaces import reserve_overlay
 from ui.components.widgets import (
     _ghost_btn, _primary_btn, app_dialog, app_segmented_control, app_text, apply_paper_relief, close_dialog,
@@ -184,7 +184,10 @@ class InsightsView(ft.Container):
         sources = insights.listening_import_sources(statistics=self._mode == "statistics")
         if source != "local" and source not in sources:
             source, offset = "local", 0
-        query = {} if source == "local" else {"source": (source, personal_export_ref(source))}
+        query = {}
+        if source != "local":
+            account = personal_export_ref(source) if source in PERSONAL_EXPORTS else insights.account_ref(source)
+            query["source"] = (source, account)
         if self._mode == "listening":
             return (sources, source, offset, settings_store.get_record_listening(),
                     insights.listening_page(limit=_PAGE_SIZE + 1, offset=offset, **query))
@@ -353,8 +356,12 @@ class InsightsView(ft.Container):
                 await self._mutate(self._state.insights.delete_local_listens, all_history=True)
 
         label = t("insights.import.delete" if source else "insights.privacy.delete")
-        warning = (t("insights.import.delete_warning", source=source_label(source)) if source
-                   else t("insights.privacy.delete_warning"))
+        if source == "statsfm":
+            warning = t("insights.import.delete_statsfm_warning")
+        elif source:
+            warning = t("insights.import.delete_warning", source=source_label(source))
+        else:
+            warning = t("insights.privacy.delete_warning")
         dialog = app_dialog(label, _text(warning),
                             [dialog_action(t("dialogs.common.cancel"), cancel, "muted"),
                              dialog_action(t("insights.privacy.delete_confirm"), delete, "danger")],

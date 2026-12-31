@@ -451,7 +451,7 @@ class TestFlow(TestCase):
         ):
             self.assertEqual(
                 settings_store.get_flow_sources(),
-                {"local_listening": True, "favorites": True, "playlists": True},
+                {"local_listening": True, "favorites": True, "playlists": True, "statsfm": True},
             )
             full_artists = {a.track.artist for a in insights.catalog(now=NOW).profile.affinities}
             self.assertEqual(full_artists, {"FavArtist", "PlArtist", "LocalArtist"})

@@ -201,6 +201,13 @@ async def run_hard_cleanup(
         except Exception:  # pylint: disable=broad-exception-caught
             pass
 
+        try:
+            sync = getattr(getattr(state_inst, "insights", None), "sync", None)
+            if sync is not None:
+                await asyncio.to_thread(sync.stop)
+        except Exception:  # pylint: disable=broad-exception-caught
+            pass
+
         if background_jobs is not None:
             try:
                 await background_jobs.close()

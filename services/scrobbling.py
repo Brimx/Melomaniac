@@ -155,6 +155,20 @@ class ScrobbleOutbox:
                 for provider, account_ref, activated, generation in rows
             )
 
+    def is_enabled(self, provider: str, account_ref: str) -> bool:
+        with self.store._connect() as db:
+            row = self._permission(db, self._key(provider, account_ref))
+            return bool(row and row[0])
+
+    def next_ready(self, provider: str, account_ref: str) -> int | None:
+        """Instante del próximo envío reintentable. Un token rechazado no programa reintentos."""
+        with self.store._connect() as db:
+            return db.execute(
+                "SELECT MIN(ready_at) FROM scrobble_outbox WHERE provider = ? AND account_ref = ? "
+                "AND event IS NOT NULL AND state IN ('pending','waiting','sending','uncertain')",
+                self._key(provider, account_ref),
+            ).fetchone()[0]
+
     def state(self, provider: str, account_ref: str, attempt_id: str) -> str | None:
         with self.store._connect() as db:
             row = db.execute(

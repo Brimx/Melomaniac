@@ -20,6 +20,7 @@ from core.i18n import t
 from services import settings_store
 from services.network_state import supports_metered_network_detection
 from ui.player import player_discord
+from ui.views import config_integrations
 
 
 def _supports_metered_network(view: Any) -> bool:
@@ -507,23 +508,20 @@ def build_conexiones_section(view: Any) -> list[ft.Control]:
     )
     from ui.mobile import is_android, is_mobile_preview
 
-    if is_android(getattr(view, "_page_ref", None)) or is_mobile_preview():
-        return list(provider_cards)
-
-    cards = [*provider_cards, browser_card]
-    if player_discord.is_available(getattr(view, "_page_ref", None)):
-        cards.append(cfg_card(
-            t("config.connections.integrations.card_title"),
-            "",
-            [cfg_row(
-                t("config.connections.integrations.discord_label"),
-                t("config.connections.integrations.discord_desc"),
-                app_switch(
-                    value=settings_store.get_discord_presence(),
-                    on_change=getattr(view, "_on_discord_presence_change", None),
-                ),
-            )],
+    mobile = is_android(getattr(view, "_page_ref", None)) or is_mobile_preview()
+    integrations: list[ft.Control] = []
+    if not mobile and player_discord.is_available(getattr(view, "_page_ref", None)):
+        integrations.append(cfg_row(
+            t("config.connections.integrations.discord_label"),
+            t("config.connections.integrations.discord_desc"),
+            app_switch(
+                value=settings_store.get_discord_presence(),
+                on_change=getattr(view, "_on_discord_presence_change", None),
+            ),
         ))
+    integrations.append(config_integrations.build_accounts(view))
+    cards = list(provider_cards) if mobile else [*provider_cards, browser_card]
+    cards.append(cfg_card(t("config.connections.integrations.card_title"), "", integrations))
     return cards
 
 
