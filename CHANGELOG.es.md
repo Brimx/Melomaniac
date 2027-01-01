@@ -9,6 +9,8 @@
 - **Letra.** El barrido por palabra ya no se detiene y las palabras no se dibujan dos veces.
 - **Controles durante un cambio de pista.** Pausar, saltar y las teclas multimedia se respetan mientras carga la pista siguiente.
 - **Acciones de la pista.** El menú ofrece **Quitar de Favoritos** en una canción ya marcada, y **Quitar de la cola** sobre la canción actual hace sonar la siguiente.
+- **Flow, más variedad.** Como mucho 3 canciones por artista y 2 por disco mientras haya alternativas. Al guardar, descargar u ocultar una recomendación solo cambia ese hueco y, si es posible, entra otro artista.
+- **Flow, «Completa el álbum» y descargas.** Una fila nueva reúne los discos que tienes a medias, y cada recomendación se puede descargar desde su tarjeta. Lo ya descargado deja de recomendarse aunque Biblioteca no lo haya indexado.
 
 ## 5.14.1 — 2026-12-31
 

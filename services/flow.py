@@ -30,6 +30,11 @@ class FlowService:
         self._roots = ()
         self._last_catalog_id: int | None = None
         self._last_catalog_inputs: dict | None = None
+        # Guardadas en esta sesión: la caché de una playlist remota tarda en saberlo.
+        self._saved: list[Track] = []
+
+    def mark_saved(self, track: Track) -> None:
+        self._saved.append(track)
 
     def _backup_corrupt_feedback(self, reason: str) -> None:
         path = self.feedback_path
@@ -213,7 +218,7 @@ class FlowService:
         listens_tuple = tuple(listens)
         seeds_tuple = tuple(seeds)
         exclude_tuple = tuple(exclude)
-        lib_tuple = tuple(library_tracks)
+        lib_tuple = (*library_tracks, *self._saved)
         pw_copy = dict(playlist_weights) if playlist_weights is not None else None
         result = FlowCatalog(
             cand_tuple, favorites=fav_tuple, listens=listens_tuple, seeds=seeds_tuple, now=now,
@@ -262,7 +267,7 @@ class FlowService:
             recording_aliases=snap["recording_aliases"],
             related=related,
             exclude=snap["exclude"],
-            library_tracks=snap["library_tracks"],
+            library_tracks=(*snap["library_tracks"], *self._saved),
             playlist_weights=snap["playlist_weights"],
         )
 

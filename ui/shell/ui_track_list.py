@@ -797,7 +797,7 @@ def _on_row_enqueue(ui, track: Track) -> None:
             notify(ui.page, t("manage.player.added_to_queue", name=track.name))
 
 
-def _on_row_add_to_playlist(ui, track: Track) -> None:
+def _on_row_add_to_playlist(ui, track: Track, on_saved=None) -> None:
     """Abre el diálogo unificado «Añadir a playlist…» para la pista."""
     from ui.dialogs.add_to_playlist_dialog import show_add_to_playlist_dialog
 
@@ -806,6 +806,7 @@ def _on_row_add_to_playlist(ui, track: Track) -> None:
         [track],
         app_state=ui.state,
         library_state=getattr(ui, "library_state", None),
+        on_saved=on_saved,
     )
 
 

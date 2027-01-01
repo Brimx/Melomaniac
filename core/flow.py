@@ -22,6 +22,10 @@ _CATALOG_DATES = frozenset({"apple music", "spotify"})
 FLOW_MIXES = ("familiar", "balanced", "exploratory")
 DEFAULT_FLOW_MIX = "balanced"
 FLOW_SHELF_SIZE = 10
+# Tope de canciones de un mismo artista y de un mismo disco en una lista. Solo se
+# supera para que la lista no baje de FLOW_SHELF_SIZE cuando faltan alternativas.
+FLOW_MAX_PER_ARTIST = 3
+FLOW_MAX_PER_ALBUM = 2
 
 # En descubrimiento solo hay grabaciones nuevas. 1 = artista conocido, 2 = nuevo.
 _DISCOVERY_PATTERNS = {
@@ -91,6 +95,8 @@ class FlowResult:
     albums: tuple[FlowGroup, ...]
     rotation: tuple[FlowRecommendation, ...]
     new_releases: tuple[FlowGroup, ...]
+    # Discos que el usuario ya empezó y a los que les faltan canciones.
+    completions: tuple[FlowGroup, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -516,20 +522,74 @@ def _rank(
     return sorted(ranked, key=lambda item: (-item.score, recording_ref(item.track)))
 
 
-def _alternate(recommendations: Iterable[FlowRecommendation], limit: int) -> tuple[FlowRecommendation, ...]:
-    def pair(item: FlowRecommendation) -> tuple[str, str]:
-        return artist_key(item.track.artist), artist_key(item.reason.reference.artist)
+def _spread_keys(item: FlowRecommendation) -> tuple[str, tuple[str, str] | None]:
+    """Artista y disco a efectos de variedad; sin nombre de disco no hay disco que repetir."""
+    album = _library_album(item.track)
+    return artist_key(item.track.artist), album if album[1] else None
 
+
+class _Quota:
+    """Cuenta artistas y discos ya presentes en una lista."""
+
+    def __init__(self, items: Iterable[FlowRecommendation] = ()) -> None:
+        self.artists: Counter = Counter()
+        self.albums: Counter = Counter()
+        for item in items:
+            self.add(item)
+
+    def add(self, item: FlowRecommendation) -> None:
+        artist, album = _spread_keys(item)
+        self.artists[artist] += 1
+        if album:
+            self.albums[album] += 1
+
+    def fits(self, item: FlowRecommendation, extra: int = 0) -> bool:
+        artist, album = _spread_keys(item)
+        return (self.artists[artist] < FLOW_MAX_PER_ARTIST + extra
+                and (not album or self.albums[album] < FLOW_MAX_PER_ALBUM + extra))
+
+
+def _alternate(recommendations: Iterable[FlowRecommendation], limit: int) -> tuple[FlowRecommendation, ...]:
     pool = list(recommendations)
     result = []
-    artists, origins = Counter(), Counter()
-    keys = [pair(item) for item in pool]
+    artists, albums, origins = Counter(), Counter(), Counter()
+    keys = [(*_spread_keys(item), artist_key(item.reason.reference.artist)) for item in pool]
     for _ in range(min(max(0, limit), len(pool))):
-        index = min(range(len(keys)), key=lambda i: (artists[keys[i][0]], origins[keys[i][1]]))
-        artist, origin = keys.pop(index)
+        index = min(range(len(keys)), key=lambda i: (
+            artists[keys[i][0]], albums[keys[i][1]] if keys[i][1] else 0, origins[keys[i][2]],
+        ))
+        artist, album, origin = keys.pop(index)
         artists[artist] += 1
+        albums[album] += 1
         origins[origin] += 1
         result.append(pool.pop(index))
+    return tuple(result)
+
+
+def _interleave(
+    queues: Mapping[int, Iterable[FlowRecommendation]], pattern: tuple[int, ...], limit: int,
+) -> tuple[FlowRecommendation, ...]:
+    """Recorre el patrón de mezcla saltando lo que supera el tope por artista o disco."""
+    pending = {index: list(queue) for index, queue in queues.items()}
+    result: list[FlowRecommendation] = []
+    quota = _Quota()
+    extra, stop = 0, limit
+    while len(result) < stop and any(pending.values()):
+        before = len(result)
+        for index in pattern:
+            queue = pending.get(index, [])
+            position = next((i for i, item in enumerate(queue) if quota.fits(item, extra)), None)
+            if position is None:
+                continue
+            item = queue.pop(position)
+            quota.add(item)
+            result.append(item)
+            if len(result) == stop:
+                break
+        if len(result) == before:
+            # Nadie más cabe en el tope: repetir solo hasta no dejar la lista casi vacía.
+            stop = min(limit, FLOW_SHELF_SIZE)
+            extra += 1
     return tuple(result)
 
 
@@ -621,9 +681,11 @@ class FlowCatalog:
         self._related = dict(related or {})
         # Lo que ya está en la biblioteca sigue alimentando el perfil, pero no se
         # recomienda: Flow debe descubrir, no repetir la colección del usuario.
-        excluded = frozenset(exclude)
+        self._excluded_refs = frozenset(exclude)
         library_tracks = tuple(library_tracks)
-        owned_recordings = {key for track in library_tracks for key in _library_recording_keys(track)}
+        self._owned_recordings = {
+            key for track in library_tracks for key in _library_recording_keys(track)
+        }
         self._owned_albums = {key for key in map(_library_album, library_tracks) if all(key)}
         library_catalog = _catalog(library_tracks)
         self._acoustics = dict(acoustics or {})
@@ -655,8 +717,7 @@ class FlowCatalog:
             self._records, feedback, self._now, playlist_weights or {},
         )
         self._discoverable = {
-            ref: track for ref, track in self._candidates.items()
-            if ref not in excluded and owned_recordings.isdisjoint(_library_recording_keys(track))
+            ref: track for ref, track in self._candidates.items() if self._is_missing(ref, track)
         }
         self._ranked = _rank(self._discoverable, self.profile, feedback, self._acoustics,
                              self._artist_refs, self._related)
@@ -681,16 +742,93 @@ class FlowCatalog:
             self.profile.known_recordings, self._now,
         ))
 
+    def own(self, track: Track) -> None:
+        """Da por propia una grabación recién guardada, sin reconstruir el catálogo."""
+        self._owned_recordings.update(_library_recording_keys(track))
+        album = _library_album(track)
+        if all(album):
+            self._owned_albums.add(album)
+
+        def missing(item: FlowRecommendation) -> bool:
+            return self._is_missing(recording_ref(item.track), item.track)
+
+        self._discoverable = {r: t for r, t in self._discoverable.items() if self._is_missing(r, t)}
+        self._ranked = list(filter(missing, self._ranked))
+        self._buckets = tuple(list(filter(missing, bucket)) for bucket in self._buckets)
+        self._release_pool = {
+            r: t for r, t in self._release_pool.items()
+            if self._is_missing(r, t) and _library_album(t) not in self._owned_albums
+        }
+
+    def _is_missing(self, ref: str, track: Track) -> bool:
+        """La biblioteca aún no tiene esta grabación."""
+        return (ref not in self._excluded_refs
+                and self._owned_recordings.isdisjoint(_library_recording_keys(track)))
+
+    def _still_wanted(self, item: FlowRecommendation) -> bool:
+        ref = recording_ref(item.track)
+        feedback = self._feedback
+        return (
+            self._is_missing(ref, item.track)
+            and ref not in feedback.hidden and ref not in feedback.rejected
+            and artist_key(item.track.artist) not in _excluded_artist_keys(feedback)
+            and not _is_album_excluded(item.track, *_excluded_album_matchers(feedback))
+        )
+
+    def _hold(
+        self, keep: tuple[FlowRecommendation, ...], songs: tuple[FlowRecommendation, ...], limit: int,
+    ) -> tuple[FlowRecommendation, ...]:
+        """Conserva la lista en pantalla y solo cambia los huecos.
+
+        Cada canción que deja de servir (ya guardada, oculta o excluida) se
+        sustituye en su misma posición, si es posible por otro artista y disco.
+        """
+        slots: list[FlowRecommendation | None] = [
+            item if self._still_wanted(item) else None for item in keep[:limit]
+        ]
+        used = {recording_ref(item.track) for item in keep}
+        spare = [
+            item for item in (*songs, *self._discovery())
+            if recording_ref(item.track) not in used
+        ]
+        spare = list({recording_ref(item.track): item for item in spare}.values())
+        quota = _Quota(item for item in slots if item)
+        for position, old in enumerate(keep[:limit]):
+            if slots[position] or not spare:
+                continue
+            artist, album = _spread_keys(old)
+
+            def preference(index: int) -> tuple:
+                other_artist, other_album = _spread_keys(spare[index])
+                return (other_artist == artist or bool(album) and other_album == album,
+                        not quota.fits(spare[index]), index)
+
+            item = spare.pop(min(range(len(spare)), key=preference))
+            quota.add(item)
+            slots[position] = item
+        result = [item for item in slots if item]
+        # Si la lista venía corta y ahora hay más, se añaden al final.
+        for item in spare:
+            if len(result) >= min(limit, len(songs)):
+                break
+            if quota.fits(item):
+                quota.add(item)
+                result.append(item)
+        return tuple(result)
+
     def _discovery(self) -> list[FlowRecommendation]:
         return [
             item for item in self._ranked if recording_ref(item.track) not in self.profile.known_recordings
         ]
 
     def build(self, limit: int = 25, *, mix: str = DEFAULT_FLOW_MIX,
-              previous: frozenset[str] = frozenset()) -> FlowResult:
+              previous: frozenset[str] = frozenset(),
+              keep: tuple[FlowRecommendation, ...] = ()) -> FlowResult:
         fresh = self._discovery()
         limit = max(0, limit)
         songs = self.station("discovery", limit, mix=mix, previous=previous)
+        if keep:
+            songs = self._hold(tuple(keep), songs, limit)
         featured = {recording_ref(item.track) for item in songs}
         grouped = [*songs, *(item for item in fresh if recording_ref(item.track) not in featured)]
         releases = _rank(self._release_pool, self.profile, self._feedback, self._acoustics,
@@ -711,11 +849,14 @@ class FlowCatalog:
         visible = {artist_key(group.label) for group in artists[:FLOW_SHELF_SIZE]}
         album_pool = [item for item in grouped if _library_album(item.track) not in self._owned_albums]
         album_pool.sort(key=lambda item: artist_key(item.track.artist) in visible)
+        # _ranked ya excluye ocultos, rechazados y lo que el usuario tiene.
+        missing = [item for item in self._ranked if _library_album(item.track) in self._owned_albums]
         return FlowResult(
             self.profile, songs, artists,
             _groups(album_pool, album=True, limit=limit, artist_refs=self._artist_refs),
             _alternate(_rotation(self._records, self._candidates, self._feedback, self._now), limit),
             _groups(releases, album=True, limit=limit, artist_refs=self._artist_refs),
+            _groups(missing, album=True, limit=limit, artist_refs=self._artist_refs),
         )
 
     def station(
@@ -736,19 +877,11 @@ class FlowCatalog:
                 fresh, repeats = [], []
                 for item in pool:
                     (repeats if recording_ref(item.track) in previous else fresh).append(item)
-                queue = deque(_alternate(fresh, limit))
-                queue.extend(_alternate(repeats, limit - len(queue)))
+                # Colas completas: el tope puede saltarse muchas de las primeras.
+                queues[index] = (*_alternate(fresh, len(fresh)), *_alternate(repeats, len(repeats)))
             else:
-                queue = deque(_alternate(pool, limit))
-            queues[index] = queue
-        result = []
-        while len(result) < limit and any(queues.values()):
-            for index in pattern:
-                if queues.get(index):
-                    result.append(queues[index].popleft())
-                    if len(result) == limit:
-                        break
-        return tuple(result)
+                queues[index] = _alternate(pool, len(pool))
+        return _interleave(queues, pattern, limit)
 
     def artist_station(
         self, artist: str, limit: int = 25, *, artist_ref: str = "",

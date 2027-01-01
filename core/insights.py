@@ -100,6 +100,19 @@ def library_collections(*, snapshots=None, verified_details=None, for_flow=False
     return groups, files
 
 
+def _downloaded_tracks():
+    """Lo que hay en la carpeta de descargas, esté o no ya indexado por Biblioteca."""
+    from engine.download_paths import resolve_download_dir
+    from engine.parsers import scan_audio_folder
+    from services.local_index import save_shared_index, shared_index
+
+    folder = resolve_download_dir(settings_store.get_download_dir() or None, create=False)
+    # El índice evita releer etiquetas de los archivos que no cambiaron.
+    tracks = scan_audio_folder(str(folder), index=shared_index())
+    save_shared_index()
+    return tracks
+
+
 class MusicInsights:
     def __init__(self, journal: JobJournal, *, session_details=dict):
         self._session_details = session_details
@@ -258,7 +271,7 @@ class MusicInsights:
         use_favorites = sources.get("favorites", True)
         use_playlists = sources.get("playlists", True)
         favorites = favorites_store.favorite_tracks_for_flow() if use_favorites else ()
-        library_tracks = favorites_store.favorite_tracks_for_exclusion()
+        library_tracks = [*favorites_store.favorite_tracks_for_exclusion(), *_downloaded_tracks()]
         playlist_weights = {}
         groups, _ = library_collections(
             for_flow=True, verified_details=self._session_details(),

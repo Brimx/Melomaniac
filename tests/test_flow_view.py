@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 
 import flet as ft
 
+from core.i18n import t
 from core.models import Track
 from engine.flow import artist_key
 from services.flow import FlowService
@@ -195,6 +196,88 @@ class FlowViewTest(IsolatedAsyncioTestCase):
         await self.finish_task()
         self.assertEqual([item.track for item in self.view._result.songs], [self.first, self.second])
         self.assertIs(self.view._current().track, self.second)
+
+    async def test_download_uses_the_shared_queue_and_replaces_the_song_in_place(self):
+        queued = []
+
+        def download(tracks, **kw):
+            async def finish():
+                tracks[0].source_path = "cancion.mp3"
+            queued.append((list(tracks), kw))
+            return asyncio.create_task(finish())
+
+        self.view._state.download_tracks = download
+        self.view.refresh()
+        await self.finish_task()
+        button = self.view._switcher.content.content.controls[1].controls[-1].controls[2]
+        self.assertEqual(button.tooltip, t("components.song_row.action_download"))
+        with (patch("ui.views.flow_view.settings_store.get_download_dir", return_value="destino"),
+              patch("ui.views.flow_view.notify") as notice):
+            button.on_click(None)
+            await self.tasks.pop()
+        self.assertEqual(queued, [([self.first], {"destination_dir": "destino"})])
+        notice.assert_called_once()
+        self.assertEqual(self.tasks, [])
+        self.assertEqual([item.track for item in self.view._result.songs], [self.second])
+
+    async def test_failed_download_start_keeps_the_song(self):
+        self.view.refresh()
+        await self.finish_task()
+        self.view._state.download_tracks = Mock(side_effect=OSError("sin espacio"))
+        with (patch("ui.views.flow_view.settings_store.get_download_dir", return_value=""),
+              patch("ui.views.flow_view.notify") as notice):
+            self.view._download(self.first)
+            await self.finish_task()
+        self.assertEqual(notice.call_args.kwargs, {"kind": "error"})
+        self.assertEqual(self.tasks, [])
+        self.assertIs(self.view._current().track, self.first)
+
+    async def test_compact_card_keeps_text_only_on_the_main_action(self):
+        self.page.width = 390
+        self.view.refresh()
+        await self.finish_task()
+        actions = self.view._switcher.content.content.controls[1].controls[-1].controls
+        self.assertEqual(
+            [control.tooltip for control in actions[1:3]],
+            [t("components.song_row.action_play"), t("components.song_row.action_download")],
+        )
+        actions[1].on_click(None)
+        self.player.play_tracks.assert_called_once_with([self.first])
+
+    async def test_refresh_button_asks_for_a_new_list_and_reentry_keeps_it(self):
+        flow = self.view._state.insights.flow
+        pool = [self.first, self.second]
+        self.load.side_effect = lambda: flow.catalog(pool, favorites=[self.favorite])
+        self.view.refresh()
+        await self.finish_task()
+        pool[:] = [Track("new", "Otra cosa", "Nueva", "Disco nuevo", "", "", "Spotify", genre="synthwave")]
+        self.view.refresh()
+        await self.finish_task()
+        self.assertEqual([item.track for item in self.view._result.songs[:2]], [self.first, self.second])
+        self.view._rotate_radio()
+        await self.finish_task()
+        self.assertEqual([item.track for item in self.view._result.songs], pool)
+
+    async def test_completion_shelf_opens_the_album_and_hides_when_empty(self):
+        flow = self.view._state.insights.flow
+        missing = Track("missing", "Falta", "Artista", "Álbum", "", "", "Spotify", genre="synthwave")
+        self.load.side_effect = lambda: flow.catalog(
+            [missing], favorites=[self.favorite], library_tracks=[self.favorite],
+        )
+        self.view.refresh()
+        await self.finish_task()
+        title = t("flow.complete_album")
+        sections = [
+            section for section in self.view._supplement.controls
+            if getattr(section.controls[0], "value", None) == title
+        ]
+        self.assertEqual(len(sections), 1)
+        sections[0].controls[1].controls[0].controls[0].content.on_click(None)
+        self.album.assert_called_once_with("Álbum", "Artista", "Spotify")
+        self.load.side_effect = lambda: flow.catalog([self.second], favorites=[self.favorite])
+        self.view.refresh()
+        await self.finish_task()
+        self.assertNotIn(title, [getattr(s.controls[0], "value", None) for s in self.view._supplement.controls])
 
     async def test_empty_profile_exposes_history_and_statistics_without_playback(self):
         self.load.side_effect = None

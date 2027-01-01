@@ -9,6 +9,7 @@ import flet as ft
 from core.flow import FLOW_MIXES, FLOW_SHELF_SIZE, FlowRecommendation, discovery_new_percent
 from core.i18n import t, tn
 from core.music_identity import recording_ref
+from core.models import TransferState
 from engine.flow import artist_key
 from services import settings_store
 from ui.mobile import is_compact
@@ -83,7 +84,7 @@ class FlowView(ft.Container):
         self._page_ref = page
         self._state = state
         self._player = player_bar
-        self._add = on_add or player_bar.open_add_to_playlist
+        self._on_add = on_add
         self._on_artist = on_artist
         self._on_album = on_album
         self._on_listening = on_listening
@@ -104,7 +105,11 @@ class FlowView(ft.Container):
         self._selected = 0
         self._busy = False
         self._pending_refresh = False
+        # Lista en pantalla que la recarga debe conservar; _fresh pide una nueva.
+        self._held: tuple = ()
+        self._fresh = False
         self._undo = []
+        self._before_undo: list[tuple] = []
         self._status = ft.Container()
         self._feedback = ft.Container(visible=False)
         self._skeleton_card: FlowSkeletonCard | None = None
@@ -363,7 +368,8 @@ class FlowView(ft.Container):
         previous = frozenset()
         if self._result and mix != self._rendered_mix:
             previous = frozenset(recording_ref(item.track) for item in self._result.songs)
-        result = catalog.build(mix=mix, previous=previous)
+        keep = self._held if mix == self._rendered_mix else ()
+        result = catalog.build(mix=mix, previous=previous, keep=keep)
         stations = {"personal": catalog.station("personal", mix=mix), "discovery": result.songs}
         return catalog, result, stations, settings_store.get_reduce_motion()
 
@@ -429,6 +435,7 @@ class FlowView(ft.Container):
     def _rotate_radio(self, _event=None):
         if not self._busy:
             self._radio_turn += 1
+            self._fresh = True
             self._expanded.clear()
             self.refresh()
 
@@ -510,6 +517,10 @@ class FlowView(ft.Container):
             self._supplement.controls.append(self._rotation(result.rotation))
         if result.new_releases:
             self._supplement.controls.append(self._group_section(result.new_releases, album=True, releases=True))
+        if result.completions:
+            self._supplement.controls.append(
+                self._group_section(result.completions, album=True, title="flow.complete_album"),
+            )
         for groups, album in ((result.artists, False), (result.albums, True)):
             if groups:
                 self._supplement.controls.append(self._group_section(groups, album=album))
@@ -527,8 +538,13 @@ class FlowView(ft.Container):
                 if active:
                     if changed:
                         self._undo.append((kind, track, False))
+                        self._before_undo.append(self._result.songs if self._result else ())
                 elif self._undo:
                     self._undo.pop()
+            # Deshacer devuelve la lista que había antes de ocultar, con la canción en su sitio.
+            restored = self._before_undo.pop() if change and not active and self._before_undo else None
+            self._held = () if self._fresh or not self._result else (restored or self._result.songs)
+            self._fresh = False
             while True:
                 mix = self._mix
                 # 1. Pintar primero el catálogo local si ya tiene canciones; si está vacío
@@ -544,7 +560,9 @@ class FlowView(ft.Container):
                     catalog is None and getattr(self._state, "service", None) is not None
                 )
                 switching_mix = self._rendered_mix is not None and mix != self._rendered_mix
-                painted_local = (bool(result.songs) and not (switching_mix and will_expand_online)) or not will_expand_online
+                # Al conservar la lista, no rellenar el hueco dos veces (local y radio).
+                replacing = switching_mix or (bool(self._held) and not change)
+                painted_local = (bool(result.songs) and not (replacing and will_expand_online)) or not will_expand_online
                 if painted_local:
                     self._stop_skeleton_pulse()
                     self._apply_loaded_state(local_cat, result, stations, reduced_motion, mix)
@@ -584,6 +602,7 @@ class FlowView(ft.Container):
         finally:
             self._stop_skeleton_pulse()
             self._busy = False
+            self._held = ()
             if self._pending_refresh:
                 self._pending_refresh = False
                 self.refresh()
@@ -665,12 +684,19 @@ class FlowView(ft.Container):
         sources = " · ".join(_source_name(source) for source in item.reason.sources)
         if sources:
             details.append(_text(t("flow.reason.sources", sources=sources), T.FS_SM, muted=True))
+        play = lambda _: self._player.play_tracks([track])
         details.append(ft.Row(
             [
                 _primary_btn(t("components.song_row.action_add_playlist"), PIcons.PLUS,
-                             lambda _: self._add(track), height=T.ACTION_BTN_H),
-                _ghost_btn(t("components.song_row.action_play"), PIcons.PLAY,
-                           lambda _: self._player.play_tracks([track]), height=T.ACTION_BTN_H),
+                             lambda _: self._add_to_playlist(track), height=T.ACTION_BTN_H),
+                # En compacto solo el botón principal lleva texto.
+                app_icon_button(PIcons.PLAY, play, tooltip=t("components.song_row.action_play"),
+                                width=T.MOBILE_TOUCH_TARGET, height=T.MOBILE_TOUCH_TARGET)
+                if compact else
+                _ghost_btn(t("components.song_row.action_play"), PIcons.PLAY, play, height=T.ACTION_BTN_H),
+                app_icon_button(PIcons.DOWNLOAD_SIMPLE, lambda _: self._download(track),
+                                tooltip=t("components.song_row.action_download"),
+                                width=T.MOBILE_TOUCH_TARGET, height=T.MOBILE_TOUCH_TARGET),
                 ft.Container(expand=True),
                 build_context_menu_button([
                     ContextMenuAction(t("flow.artist_station", artist=track.artist), PIcons.BROADCAST,
@@ -749,6 +775,46 @@ class FlowView(ft.Container):
                 )
             self._alternatives.controls = alt_controls
 
+    def _download(self, track) -> None:
+        async def _run() -> None:
+            running = getattr(self._state, "download_state", None) == TransferState.RUNNING
+            try:
+                task = self._state.download_tracks(
+                    [track], destination_dir=settings_store.get_download_dir(),
+                )
+            except Exception as exc:  # noqa: BLE001
+                notify(self._page_ref, t("search.notify.download_start_error", error=exc), kind="error")
+                return
+            key = "search.notify.queued_tracks" if running else "search.notify.downloading_tracks"
+            notify(self._page_ref, tn(f"{key}_one", f"{key}_other", 1))
+            await task
+            # Con el archivo en disco ya es suya.
+            if track.source_path:
+                self._saved(track)
+
+        self._page_ref.run_task(_run)
+
+    def _add_to_playlist(self, track) -> None:
+        if self._on_add:
+            self._on_add(track, on_saved=lambda: self._saved(track))
+        else:
+            self._player.open_add_to_playlist(track)
+
+    def _saved(self, track) -> None:
+        """Cambia solo el hueco de la canción guardada, sin releer nada ni volver a la red."""
+        self._state.insights.flow.mark_saved(track)
+        if self._busy:
+            self._pending_refresh = True
+        elif self._result and self._catalog:
+            # Oculta, la vista se repinta al volver: refresh() ya la verá como propia.
+            if not self.visible:
+                return
+            self._catalog.own(track)
+            self._held = self._result.songs
+            snapshot = self._build_snapshot(self._catalog, self._rendered_mix)
+            self._held = ()
+            self._apply_loaded_state(*snapshot, self._rendered_mix)
+
     @staticmethod
     def _cover_button(url, name, box, callback, *, selected=False):
         button = _ghost_btn(name, None, callback)
@@ -795,7 +861,7 @@ class FlowView(ft.Container):
             ft.Row(cards, scroll=ft.ScrollMode.AUTO, spacing=T.SPACE_3, vertical_alignment=ft.CrossAxisAlignment.START),
         ], spacing=T.SPACE_2)
 
-    def _group_section(self, groups, *, album: bool, releases=False) -> ft.Column:
+    def _group_section(self, groups, *, album: bool, releases=False, title="") -> ft.Column:
         cards = []
         top_song_urls = {
             str(item.track.img_url or "").strip()
@@ -833,7 +899,8 @@ class FlowView(ft.Container):
                 tight=True,
             ))
         return ft.Column([
-            app_text(t("flow.releases" if releases else "flow.albums" if album else "flow.artists"), T.FS_SEC, font_family=FONT_HEADLINE_MEDIUM),
+            app_text(t(title or ("flow.releases" if releases else "flow.albums" if album else "flow.artists")),
+                     T.FS_SEC, font_family=FONT_HEADLINE_MEDIUM),
             ft.Row(cards, scroll=ft.ScrollMode.AUTO, spacing=T.SPACE_3, vertical_alignment=ft.CrossAxisAlignment.START),
         ], spacing=T.SPACE_2)
 
@@ -890,7 +957,9 @@ class FlowView(ft.Container):
 
         self._page_ref.run_task(_open)
 
-    def _on_profile_changed(self) -> None:
+    def _on_profile_changed(self, *, keep: bool = False) -> None:
+        self._fresh = not keep
+        self._before_undo.clear()
         self._base_catalog = None
         self._expanded.clear()
         self._undo.clear()
@@ -910,7 +979,7 @@ class FlowView(ft.Container):
             )
             if changed:
                 notify(self._page_ref, t("flow.profile.artist_excluded_notice", artist=artist))
-                self._on_profile_changed()
+                self._on_profile_changed(keep=True)
 
         self._page_ref.run_task(_apply)
 

@@ -12,6 +12,7 @@ from unittest import TestCase, mock
 from core.listening import EndReason, ExternalListen, ListenEvent
 from core.models import Track
 from core.music_identity import recording_ref, source_ref
+from core.flow import FLOW_MAX_PER_ALBUM, FLOW_MAX_PER_ARTIST, FLOW_SHELF_SIZE
 from engine.flow import AcousticFeatures, listening_weight, shuffle_indices
 from services import settings_store
 from services.flow import FlowService
@@ -65,8 +66,8 @@ class TestFlow(TestCase):
         self.assertEqual(empty, ())
 
     def test_flow_mix_changes_station_composition_and_keeps_discovery_new(self):
-        known = [track(f"known{i}") for i in range(6)]
-        familiar = [track(f"familiar{i}") for i in range(6)]
+        known = [track(f"known{i}", f"Origen {i}") for i in range(6)]
+        familiar = [track(f"familiar{i}", f"Origen {i}") for i in range(6)]
         exploratory = [track(f"new{i}", f"Otro {i}", album="Otro") for i in range(6)]
         catalog = self.service.catalog([*familiar, *exploratory], favorites=known, now=NOW)
         buckets = {item.id: index for index, bucket in enumerate((known, familiar, exploratory)) for item in bucket}
@@ -85,14 +86,14 @@ class TestFlow(TestCase):
         self.assertIn(catalog.build(1, mix="exploratory").songs[0].track, exploratory)
 
     def test_discovery_mix_ratios_and_replacement(self):
-        known = [track("favorite")]
-        same = [track(f"same{i}") for i in range(40)]
+        known = [track(f"favorite{i}", f"Origen {i}") for i in range(20)]
+        same = [track(f"same{i}", f"Origen {i % 20}", album=f"Disco {i}") for i in range(40)]
         other = [track(f"new{i}", f"Artist {i}") for i in range(40)]
         catalog = self.service.catalog(same + other, favorites=known, now=NOW)
         previous = frozenset()
         for mix, expected in (("balanced", 10), ("familiar", 4), ("exploratory", 16)):
             songs = catalog.build(20, mix=mix, previous=previous).songs
-            self.assertEqual(sum(s.track.artist != "Origen" for s in songs), expected)
+            self.assertEqual(sum(not s.track.artist.startswith("Origen") for s in songs), expected)
             refs = frozenset(recording_ref(s.track) for s in songs)
             self.assertEqual(len(refs), 20)
             self.assertTrue(previous.isdisjoint(refs))
@@ -465,3 +466,84 @@ class TestFlow(TestCase):
 
             with self.assertRaises(ValueError):
                 settings_store.set_flow_source("invalid", True)
+
+
+class TestFlowVariety(TestCase):
+    def setUp(self):
+        folder = self.enterContext(TemporaryDirectory())
+        self.service = FlowService(Path(folder) / "feedback.json")
+        self.favorite = track("favorito", album="Propio")
+
+    def catalog(self, candidates, **kw):
+        kw.setdefault("favorites", [self.favorite])
+        kw.setdefault("library_tracks", kw["favorites"])
+        return self.service.catalog(candidates, now=NOW, **kw)
+
+    def others(self, count):
+        return [track(f"otra{i}", f"Banda {i}", album=f"LP {i}") for i in range(count)]
+
+    def test_caps_per_artist_and_album_while_others_exist(self):
+        same = [track(f"mia{i}", album=f"Disco {i // 5}") for i in range(20)]
+        catalog = self.catalog(same + self.others(30))
+        for mix in ("familiar", "balanced", "exploratory"):
+            songs = [row.track for row in catalog.build(mix=mix).songs]
+            self.assertEqual(len(songs), 25)
+            self.assertEqual(sum(t.artist == "Origen" for t in songs), FLOW_MAX_PER_ARTIST)
+        mine = [t for t in songs if t.artist == "Origen"]
+        self.assertEqual(len({t.album for t in mine}), FLOW_MAX_PER_ARTIST)
+
+    def test_album_cap_and_affinity_order(self):
+        disc = [track(f"c{i}", "Solista", album="Único") for i in range(5)]
+        songs = self.catalog(disc + self.others(15)).build().songs
+        self.assertEqual(sum(row.track.album == "Único" for row in songs), FLOW_MAX_PER_ALBUM)
+        self.assertEqual([row.score for row in songs], sorted((row.score for row in songs), reverse=True))
+
+    def test_without_alternatives_repeats_only_up_to_a_shelf(self):
+        same = [track(f"mia{i}", album=f"Disco {i}") for i in range(30)]
+        self.assertEqual(len(self.catalog(same).build().songs), FLOW_SHELF_SIZE)
+        short = self.catalog(same[:7] + self.others(2)).build().songs
+        self.assertEqual(len(short), 9)
+        # La estación de un artista no lleva tope.
+        self.assertEqual(len(self.catalog(same).artist_station("Origen")), 25)
+
+    def test_replacement_keeps_positions_and_changes_artist_and_album(self):
+        pool = [track(f"mia{i}", album=f"Disco {i}") for i in range(6)] + self.others(30)
+        before = self.catalog(pool).build().songs
+        for position, removed in enumerate(before):
+            owned = [self.favorite, removed.track]
+            after = self.catalog(pool, library_tracks=owned).build(keep=before).songs
+            self.assertEqual(len(after), len(before))
+            new = after[position].track
+            self.assertNotIn(new, [row.track for row in before])
+            self.assertNotEqual(new.artist, removed.track.artist)
+            self.assertNotEqual(new.album, removed.track.album)
+            self.assertEqual(
+                [row.track for i, row in enumerate(after) if i != position],
+                [row.track for i, row in enumerate(before) if i != position],
+            )
+
+    def test_replacement_survives_a_different_pool_and_honours_feedback(self):
+        before = self.catalog(self.others(6)).build().songs
+        self.service.set_feedback("rejected", before[1].track)
+        self.service.set_artist_excluded(before[2].track.artist)
+        after = self.catalog([track("nueva", "Reciente", album="Hoy")]).build(keep=before).songs
+        kept = [before[i].track for i in (0, 3, 4, 5)]
+        self.assertEqual([after[i].track for i in (0, 2, 3, 4)], kept)
+        self.assertEqual(after[1].track.name, "nueva")
+        self.assertEqual(len(after), 5)
+
+    def test_completion_shelf_lists_one_card_per_started_album(self):
+        owned = [self.favorite, track("tengo", "Solista", album="Empezado")]
+        missing = [track("falta1", "Solista", album="Empezado"), track("falta2", "Solista", album="Empezado")]
+        other = track("ajena", "Solista", album="Sin empezar")
+        catalog = self.catalog([*missing, other], favorites=owned)
+        result = catalog.build()
+        self.assertEqual([group.label for group in result.completions], ["Empezado"])
+        self.assertEqual([group.label for group in result.albums], ["Sin empezar"])
+        self.assertEqual(self.catalog([other]).build().completions, ())
+        for rejected in missing:
+            self.service.set_feedback("hidden", rejected)
+        self.assertEqual(self.catalog(missing, favorites=owned).build().completions, ())
+        self.service.clear_track_feedback()
+        self.service.set_album_excluded("Empezado", "Solista")
+        self.assertEqual(self.catalog(missing, favorites=owned).build().completions, ())

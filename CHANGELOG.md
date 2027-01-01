@@ -9,6 +9,8 @@
 - **Lyrics.** The word sweep no longer stalls and words are no longer drawn twice.
 - **Playback controls while a track changes.** Pause, seek and media keys are now honoured while the next track is loading.
 - **Track actions.** The menu now offers **Remove from Favorites** for a song you already marked, and **Remove from queue** on the current song starts the next one.
+- **Flow, more variety.** At most 3 songs per artist and 2 per album while there are alternatives. Saving, downloading or hiding a recommendation only changes that slot and, when possible, brings in another artist.
+- **Flow, "Complete the album" and downloads.** A new shelf gathers the albums you only have in part, and each recommendation can be downloaded from its card. Downloaded songs are no longer recommended, even before the Library has indexed them.
 
 ## 5.14.1 — 2026-12-31
 

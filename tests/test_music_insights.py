@@ -7,11 +7,15 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import wave
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
+
+from mutagen.id3 import TALB, TIT2, TPE1
+from mutagen.wave import WAVE
 
 from core.activity import activity_page
 from core.insights import MusicInsights
@@ -23,7 +27,7 @@ from core.playlist_sync import PlaylistRef, SyncLink, SyncResult, SyncStatus
 from core.statistics import Collection, inventory, listening_statistics
 from core.sync_runtime import EXIT, run_scheduled
 from core.transfer import TransferIssue, TransferReport, append_resolution_log, append_transfer_log
-from services import authentication, favorites_store, settings_store
+from services import authentication, favorites_store, local_index, settings_store
 from services.sync_identity import AccountVerifier, account_id_for
 
 
@@ -157,6 +161,44 @@ class TestProjections(unittest.TestCase):
             self.assertTrue(batch.resumable)
             self.assertEqual(batch.counts, {"confirmed": 1, "paused": 1})
             self.assertEqual(activity_page(journal, path, runs=[run], offset=1, limit=1), rows[1:2])
+
+
+class TestDownloadedIsOwned(unittest.TestCase):
+    def test_a_finished_download_is_no_longer_recommended(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root / "descargas"
+            folder.mkdir()
+            wanted = Track("yt1", "Recién bajada", "Banda", "Disco", "", "", "YouTube Music", genre="rock")
+            with (patch.object(settings_store, "SETTINGS_JSON", root / "settings.json"),
+                  patch.object(authentication, "FLOW_FEEDBACK_JSON", root / "feedback.json"),
+                  patch.object(authentication, "PLAY_HISTORY_JSONL", root / "history.jsonl"),
+                  patch.object(authentication, "LISTENING_DB", root / "listening.sqlite3"),
+                  patch.object(local_index, "LOCAL_INDEX_JSON", root / "index.json"),
+                  patch.object(local_index, "LOCAL_THUMBNAILS_JSON", root / "thumbs.json"),
+                  patch.object(local_index, "_index", None)):
+                settings_store.set_download_dir(folder)
+                insights = MusicInsights(JobJournal(root / "jobs.sqlite3"))
+                self.addCleanup(insights.recorder.close)
+                catalog = insights.catalog([wanted])
+                self.assertIn(recording_ref(wanted), catalog._discoverable)
+                _tagged_wav(folder / "Banda - Recién bajada.wav", wanted)
+                catalog = insights.catalog([wanted])
+                self.assertNotIn(recording_ref(wanted), catalog._discoverable)
+
+
+def _tagged_wav(path, track):
+    with wave.open(str(path), "wb") as audio:
+        audio.setnchannels(1)
+        audio.setsampwidth(2)
+        audio.setframerate(8000)
+        audio.writeframes(b"\0\0" * 800)
+    tagged = WAVE(str(path))
+    tagged.add_tags()
+    tagged.tags.add(TIT2(encoding=3, text=track.name))
+    tagged.tags.add(TPE1(encoding=3, text=track.artist))
+    tagged.tags.add(TALB(encoding=3, text=track.album))
+    tagged.save()
 
 
 class TestRecorder(unittest.TestCase):
