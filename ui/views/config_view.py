@@ -20,6 +20,7 @@ import flet as ft
 from core.config import PLATFORM_ORDER
 from core.i18n import t, tn
 from services import settings_store
+from services.ui_hibernation import remember_scroll
 from services.authentication import (
     CONFIG_DIR,
     RELEASES_CACHE_JSON,
@@ -395,6 +396,7 @@ class ConfigView(ft.Container):
             expand=True,
         )
         reserve_overlay(nav_col, self._page_ref)
+        remember_scroll(nav_col)
         return ft.Container(
             width=nav_w,
             content=nav_col,
@@ -606,6 +608,7 @@ class ConfigView(ft.Container):
         )
         self._layout_host = ft.Container(expand=True)
         reserve_overlay(self._body_scroll, self._page_ref)
+        remember_scroll(self._body_scroll)
         self._rebuild_shell_layout()
 
         body_controls: list[ft.Control] = []

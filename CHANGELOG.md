@@ -4,6 +4,7 @@
 
 ## Unreleased
 
+- **Music in the tray (desktop).** With **Keep in the tray on close** enabled and a song loaded, closing the window now shuts down the graphics process and frees its memory while playback, queue, equalizer, system media controls, Discord and downloads carry on. Opening it again brings back the same view, size and position.
 - **Mini player (desktop).** The window shrinks to a pill, card or cover view, or opens into a panel with **Lyrics**, **Queue** and **Actions** tabs. Open it from the player bar or with Ctrl+Shift+M. It stays on top on Windows, macOS and X11; on Wayland the crossed pin shows how to set it up on your desktop, with a rule to copy for Hyprland, Niri, Sway, labwc and Wayfire.
 - **Word-by-word lyrics.** Synced lyrics light up and lift each word as it is sung, when the song has word timings.
 - **Lyrics.** The word sweep no longer stalls and words are no longer drawn twice.

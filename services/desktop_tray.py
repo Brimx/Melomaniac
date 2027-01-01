@@ -10,6 +10,8 @@ from core.i18n import get_language, set_language, t
 
 
 BACKGROUND_FLAG = "--background"
+# Reinicio de rescate: restaurar la sesión una vez.
+RESTORE_ENV = "MELOMANIAC_RESTORE_SESSION"
 
 
 def command():
@@ -41,19 +43,35 @@ async def launch(config_dir):
     return process
 
 
-def start_background(config_dir):
-    """Deja el residente sin ventana al cerrar la aplicación."""
-    env = dict(os.environ, MELOMANIAC_CONFIG_DIR=str(config_dir))
+def _spawn_detached(args, env):
     if getattr(sys, "frozen", False):
         env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
     kwargs = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {"start_new_session": True}
-    subprocess.Popen([*command(), BACKGROUND_FLAG, get_language()], stdin=subprocess.DEVNULL,
+    subprocess.Popen([*command(), *args], stdin=subprocess.DEVNULL,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env, **kwargs)
 
 
-async def wait_for_handoff(process, state):
-    """Durante un lote en curso el dueño de la cola conserva los trabajos."""
+def start_background(config_dir):
+    """Deja el residente sin ventana al cerrar la aplicación."""
+    _spawn_detached([BACKGROUND_FLAG, get_language()], dict(os.environ, MELOMANIAC_CONFIG_DIR=str(config_dir)))
+
+
+def relaunch(args=()):
+    """Arranca otra vez la app; espera a que esta suelte el bloqueo de instancia."""
+    from services.updater import RELAUNCH_ENV
+
+    # La nueva debe retomar la cola aunque «reanudar al abrir» esté apagado.
+    _spawn_detached(list(args), dict(os.environ, **{RELAUNCH_ENV: "1", RESTORE_ENV: "1"}))
+
+
+async def wait_for_handoff(process, state, wake=None):
+    """Durante un lote en curso el dueño de la cola conserva los trabajos.
+
+    Con ``wake`` (app hibernada) no se suelta el control: se espera a que alguien
+    pida volver o salir, desde la bandeja o desde la propia app.
+    """
     action = asyncio.create_task(process.stdout.readline())
+    asked = [action] if wake is None else [action, wake]
     initial = len(getattr(state, "download_done", ()))
     try:
         while True:
@@ -61,10 +79,17 @@ async def wait_for_handoff(process, state):
                     *getattr(getattr(state, "playlist_sync", None), "active_runs", ())]
             active = [job for job in jobs if job is not None and not job.done()]
             if not active:
+                if wake is None:
+                    break
+                count = len(getattr(state, "download_done", ())) - initial
+                if count > 0:
+                    process.stdin.write(f"completed {count}\n".encode("ascii"))
+                    initial += count
+            done, _ = await asyncio.wait([*active, *asked], return_when=asyncio.FIRST_COMPLETED)
+            if not done.isdisjoint(asked):
                 break
-            done, _ = await asyncio.wait([*active, action], return_when=asyncio.FIRST_COMPLETED)
-            if action in done:
-                break
+        if wake is not None and wake.done():
+            return wake.result()
         if action.done():
             choice = action.result().strip()
             return choice.decode("ascii") if choice in (b"open", b"downloads", b"quit") else "open"

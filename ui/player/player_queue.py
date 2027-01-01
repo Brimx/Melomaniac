@@ -20,6 +20,7 @@ import flet as ft
 from core.i18n import t, tn
 from core.playback import PlayableTrack
 from services import settings_store
+from services.ui_hibernation import remember_scroll
 from ui.theme.fonts import (
     FONT_TEXT, font_family_for, mono_family,
 )
@@ -564,6 +565,8 @@ class PlayerQueuePanel(ft.Container):
             padding=ft.Padding.symmetric(horizontal=SPACE_1, vertical=SPACE_1),
             visible=False,
         )
+        remember_scroll(self._list_view)
+        remember_scroll(self._history_list)
 
         self._section_empty_txt = app_text(
             "",

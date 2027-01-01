@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 from core.models import Track
 from core.playback import PlayableTrack, PlaybackState, RepeatMode, normalize_playback_state
-from services import settings_store
+from services import settings_store, ui_hibernation
 
 if TYPE_CHECKING:
     from services.mpris_service import MPRISService
@@ -62,6 +62,8 @@ class MprisController:
         page = self._player._page_ref
 
         async def _to_front() -> None:
+            if ui_hibernation.request("open"):
+                return
             page.window.visible = True
             page.window.minimized = False
             page.update()
@@ -75,6 +77,8 @@ class MprisController:
 
     def _quit_window(self) -> None:
         page = self._player._page_ref
+        if ui_hibernation.request("quit"):
+            return
         try:
             if hasattr(page, "window"):
                 # Con prevent_close, app.py recibe "close" y hace el cierre normal.

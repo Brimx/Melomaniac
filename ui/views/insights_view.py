@@ -12,6 +12,7 @@ from core.i18n import t, tn
 from core.listening import ExternalListen
 from services import settings_store
 from services.listening_import import PERSONAL_EXPORTS, personal_export_ref
+from services.ui_hibernation import remember_scroll
 from ui.components.surfaces import reserve_overlay
 from ui.components.widgets import (
     _ghost_btn, _primary_btn, app_dialog, app_segmented_control, app_text, apply_paper_relief, close_dialog,
@@ -109,6 +110,7 @@ class InsightsView(ft.Container):
             links.append(self._source_control)
         self._body = ft.ListView(expand=True, spacing=tk.SPACE_4)
         reserve_overlay(self._body, self._page_ref)
+        remember_scroll(self._body)
         self.content = ft.Column([
             ft.Row([_text(t(f"insights.title.{mode}"), size=tk.FS_PAGE, bold=True, expand=True),
                     refresh_btn], spacing=tk.SPACE_2),

@@ -14,6 +14,7 @@ from core.library_models import LibraryLoadState
 from core.models import PlaylistMeta
 from services import settings_store
 from services.library_state import LibraryState, visible_library_sources
+from services.ui_hibernation import remember_scroll
 from ui.theme.fonts import FONT_HEADLINE, FONT_TEXT, mono_family
 from ui.views.playlist_detail_view import PlaylistDetailView
 from ui.theme.tokens import (
@@ -340,6 +341,7 @@ class LibraryView(ft.Container):
             scroll_interval=120,
         )
         reserve_overlay(self._grid, self._page_ref)
+        remember_scroll(self._grid)
         # Lista virtualizada por filas para Artistas, Álbumes, Géneros y Años:
         # soporta separadores por letra (A-Z #) y salto rápido con barra lateral.
         self._catalog_list = ft.ListView(
@@ -351,6 +353,7 @@ class LibraryView(ft.Container):
             scroll_interval=120,
         )
         reserve_overlay(self._catalog_list, self._page_ref)
+        remember_scroll(self._catalog_list)
         self._catalog_stack = ft.Stack(
             controls=[self._catalog_list],
             expand=True,

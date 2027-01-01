@@ -15,6 +15,7 @@ import os
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 # Punto de referencia para medir el arranque completo (imports + UI) cuando
 # MELOMANIAC_STARTUP_LOG=1. No altera el comportamiento normal.
@@ -83,7 +84,7 @@ import flet as ft
 
 from core import i18n
 from core.i18n import t
-from services import settings_store
+from services import settings_store, ui_hibernation
 from services.authentication import ensure_config_dir, load_runtime_env
 from ui.mobile import (
     is_android,
@@ -865,11 +866,22 @@ async def main(page: ft.Page) -> None:
 
             closing_to_tray = True
             process = None
+            asleep = None
             try:
                 process = await desktop_tray.launch(config_dir)
                 page.window.visible = False
                 page.update()
-                action = await desktop_tray.wait_for_handoff(process, state)
+                bar = getattr(ui, "player_bar", None)
+                if ui_hibernation.can_sleep(bar):
+                    # Sin ventana, la música y los controles siguen en Python.
+                    ui.set_ui_suspended(True)
+                    bar.set_window_focused(False)
+                    state.insights.recorder.checkpoint()
+                    asleep = await ui_hibernation.sleep()
+                action = await desktop_tray.wait_for_handoff(process, state, asleep)
+                if asleep is not None and action != "quit" and not await ui_hibernation.wake(_resume_ui):
+                    await _restart(action)
+                    return
                 if action in ("open", "downloads"):
                     # Desde la bandeja se vuelve siempre a la ventana principal.
                     await ui.mini.exit()
@@ -889,6 +901,9 @@ async def main(page: ft.Page) -> None:
                 await _on_close(None)
             except Exception as exc:
                 state.log(f"[WARN] tray ({type(exc).__name__})")
+                if not await ui_hibernation.wake(_resume_ui):
+                    await _restart("open")
+                    return
                 page.window.visible = True
                 page.update()
                 notify(page, t("config.tray.unavailable"), kind="warn")
@@ -896,6 +911,29 @@ async def main(page: ft.Page) -> None:
                 closing_to_tray = False
                 if process is not None:
                     process.stdin.close()
+
+        def _resume_ui() -> None:
+            """Pone al día la ventana nueva tras hibernar."""
+            ui.set_ui_suspended(False)
+            ui.player_bar.set_window_focused(True)
+            ui.player_bar._sync_ui()
+            # El tema del sistema pudo cambiar sin nadie que avisara.
+            on_brightness = page.on_platform_brightness_change
+            if on_brightness is not None:
+                brightness = page.platform_brightness
+                on_brightness(SimpleNamespace(data=getattr(brightness, "value", brightness)))
+
+        async def _restart(action: str) -> None:
+            """La ventana no volvió: arrancar de nuevo sin perder cola ni posición."""
+            state.log("[WARN] ui: la ventana no volvió; se reinicia la app")
+            from services import desktop_tray
+
+            try:
+                ui.player_bar._persist_playback_state(sync=True, force=True)
+                desktop_tray.relaunch(["--show-downloads"] if action == "downloads" else [])
+            except Exception as exc:
+                state.log(f"[WARN] relaunch ({type(exc).__name__})")
+            await _on_close(None)
 
         async def _on_close(_) -> None:
             """
@@ -963,6 +1001,8 @@ async def main(page: ft.Page) -> None:
                 ui_loop = asyncio.get_running_loop()
 
                 async def _bring_to_front(show_downloads: bool = False) -> None:
+                    if ui_hibernation.request("downloads" if show_downloads else "open"):
+                        return
                     try:
                         page.window.visible = True
                         page.window.minimized = False
@@ -1044,6 +1084,8 @@ if __name__ == "__main__":
         relaunched = os.environ.pop(RELAUNCH_ENV, None) is not None
         if not _SINGLE_INSTANCE.start(downloads=show_dl, wait_s=10.0 if relaunched else 0.0):
             raise SystemExit(0)
+    if not _is_android_startup() and _MOBILE_PREVIEW_SIZE is None:
+        ui_hibernation.install()
     try:
         ft.run(main)
     except (KeyboardInterrupt, asyncio.CancelledError):

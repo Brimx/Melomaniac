@@ -14,6 +14,7 @@ from core.i18n import t, tn
 from core.library_models import PlaylistSummary
 from core.models import Track
 from services import settings_store
+from services.ui_hibernation import remember_scroll
 from ui.components.surfaces import reserve_header, reserve_overlay
 from ui.components.song_row import _thumb_content_for
 from ui.components.widgets import (
@@ -660,6 +661,7 @@ class HomeView(ft.Container):
             expand=True,
         )
         reserve_overlay(self._body, self._page_ref)
+        remember_scroll(self._body)
         reserve_header(self._hero, self._page_ref)
         self.content = self._body
 

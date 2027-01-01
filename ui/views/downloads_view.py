@@ -26,6 +26,7 @@ from core.models import TransferState
 from engine.download_paths import ffmpeg_available, open_in_file_manager, resolve_download_dir
 from engine.parsers import list_audio_files
 from services import settings_store
+from services.ui_hibernation import remember_scroll
 from ui.theme.fonts import (
     FONT_HEADLINE, FONT_HEADLINE_BOLD, FONT_PHOSPHOR, FONT_PHOSPHOR_FILL, FONT_TEXT,
     mono_family,
@@ -401,6 +402,7 @@ class DownloadsView(ft.Container):
             spacing=SPACE_2, expand=True, visible=False,
         )
         reserve_overlay(self._queue_section, self._page_ref)
+        remember_scroll(self._queue_list)
 
         # estado B: historial de la carpeta
         self._play_all_btn = _ghost_btn(
@@ -416,6 +418,7 @@ class DownloadsView(ft.Container):
         self._index_btn.visible = self.library_state is not None
         self._history_list = ft.ListView(expand=True, spacing=SPACE_0, padding=SPACE_0, cache_extent=384, scroll=ft.ScrollMode.ALWAYS)
         reserve_overlay(self._history_list, self._page_ref)
+        remember_scroll(self._history_list)
         self._history_empty = ft.Container(
             expand=True,
             alignment=ft.Alignment.TOP_LEFT,
@@ -435,6 +438,7 @@ class DownloadsView(ft.Container):
             self._missing_col,
         ], spacing=SPACE_3, expand=True, scroll=ft.ScrollMode.AUTO, visible=False)
         reserve_overlay(self._results_panel, self._page_ref)
+        remember_scroll(self._results_panel)
         self._history_stack = ft.Column(
             controls=[self._history_list, self._history_empty],
             expand=True,

@@ -13,6 +13,7 @@ from core.config import PLATFORM_ORDER
 from core.i18n import t, tn
 from core.jobs import opaque_id
 from core.playlist_sync import DownloadTarget, PlaylistRef, SyncBlocked, SyncLink, SyncResult
+from services.ui_hibernation import remember_scroll
 from ui.components.surfaces import reserve_overlay
 from ui.components.widgets import (
     _ghost_btn, _primary_btn, app_dialog, app_text, apply_paper_relief, close_dialog, dialog_action,
@@ -153,6 +154,7 @@ class SyncView(ft.Container):
         self._reviews: dict[str, int] = {}
         self._list = ft.ListView(expand=True, spacing=SPACE_3, scroll=ft.ScrollMode.ALWAYS)
         reserve_overlay(self._list, self._page_ref)
+        remember_scroll(self._list)
         self._operation = ft.Container(
             visible=False,
             bgcolor=BG_INSET,

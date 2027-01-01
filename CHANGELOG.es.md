@@ -4,6 +4,7 @@
 
 ## Sin publicar
 
+- **Música en la bandeja (PC).** Con **Mantener en la bandeja al cerrar** y una canción cargada, cerrar la ventana apaga el proceso gráfico y libera su memoria mientras siguen la reproducción, la cola, el ecualizador, los controles multimedia, Discord y las descargas. Al volver se abre la misma vista, con su tamaño y posición.
 - **Mini reproductor (PC).** La ventana se reduce a píldora, tarjeta o portada, o se abre en un panel con las pestañas **Letra**, **Cola** y **Acciones**. Se abre desde la barra de reproducción o con Ctrl+Mayús+M. Queda siempre encima en Windows, macOS y X11; en Wayland el pin tachado explica cómo activarlo en tu escritorio, con una regla para copiar en Hyprland, Niri, Sway, labwc y Wayfire.
 - **Letra palabra por palabra.** La letra sincronizada ilumina y eleva cada palabra al cantarse, cuando la canción tiene tiempos por palabra.
 - **Letra.** El barrido por palabra ya no se detiene y las palabras no se dibujan dos veces.

@@ -156,6 +156,52 @@ def _work_area(left: float, top: float, width: float, height: float, scale: floa
         return None
 
 
+def normal_rect(pid: int) -> tuple[int, int, int, int] | None:
+    """(x, y, ancho, alto) físicos que tendrá la ventana de ``pid`` al restaurarla; solo Windows."""
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class Placement(ctypes.Structure):
+            _fields_ = [
+                ("length", wintypes.UINT), ("flags", wintypes.UINT), ("showCmd", wintypes.UINT),
+                ("ptMinPosition", wintypes.POINT), ("ptMaxPosition", wintypes.POINT),
+                ("rcNormalPosition", wintypes.RECT),
+            ]
+
+        user32 = ctypes.WinDLL("user32")
+        user32.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
+        user32.SetThreadDpiAwarenessContext.argtypes = [ctypes.c_void_p]
+        user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+        user32.GetWindowPlacement.argtypes = [wintypes.HWND, ctypes.POINTER(Placement)]
+        found: list[tuple[int, int, int, int]] = []
+
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        def each(hwnd, _):
+            owner = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+            if owner.value != pid or not user32.GetWindowTextLengthW(hwnd):
+                return True
+            placement = Placement(length=ctypes.sizeof(Placement))
+            if not user32.GetWindowPlacement(hwnd, ctypes.byref(placement)):
+                return True
+            r = placement.rcNormalPosition
+            found.append((r.left, r.top, r.right - r.left, r.bottom - r.top))
+            return False
+
+        previous = user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))
+        try:
+            user32.EnumWindows(each, 0)
+        finally:
+            user32.SetThreadDpiAwarenessContext(previous)
+        return found[0] if found else None
+    except (OSError, AttributeError):
+        return None
+
+
 def is_position_visible(left: float, top: float, width: float, height: float, scale: float = 1.0) -> bool:
     """``True`` si al menos ``MIN_VISIBLE_PX`` del rectángulo quedan en un área de trabajo."""
     area = _work_area(left, top, width, height, scale)

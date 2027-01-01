@@ -18,6 +18,7 @@ from core.config import LOCAL_LIBRARY_LABEL, PLATFORM_ORDER
 from core.i18n import t, tn
 from core.models import Track, TransferState
 from engine.local_manifests import save_local_manifest
+from services.ui_hibernation import remember_scroll
 from ui.components.surfaces import reserve_overlay
 from ui.views.playlist_sticky_bar import PlaylistStickyBar
 from ui.components.context_menu import (
@@ -150,6 +151,7 @@ class SearchView(ft.Container):
 
         self._results_lv = ft.ListView(expand=True, spacing=0, cache_extent=384, scroll=ft.ScrollMode.ALWAYS)
         reserve_overlay(self._results_lv, page)
+        remember_scroll(self._results_lv)
         self._empty_box = ft.Container(
             expand=True,
             alignment=ft.Alignment.CENTER_LEFT,
@@ -219,6 +221,7 @@ class SearchView(ft.Container):
         )
         self._detail_lv.on_scroll = self._on_detail_scroll
         self._detail_lv.scroll_interval = 120
+        remember_scroll(self._detail_lv)
 
         detail_btn_h = int(scaled_height(40) or 40)
 

@@ -12,12 +12,13 @@ import flet_audio as fta
 from core.platform import is_android
 from core.playback import PlayableTrack, build_playable_track, deserialize_playback_item
 from services import settings_store
+from services.desktop_tray import RESTORE_ENV
 
 _MAX_PERSISTED_QUEUE = 2000
 
 
-def _persist_playback_state(bar, *, sync: bool = False) -> None:
-    if not bool(getattr(settings_store, "get_resume_on_open", lambda: True)()):
+def _persist_playback_state(bar, *, sync: bool = False, force: bool = False) -> None:
+    if not force and not bool(getattr(settings_store, "get_resume_on_open", lambda: True)()):
         return
     cur = bar.queue.current
     if cur is None:
@@ -113,7 +114,8 @@ def _persist_playback_state(bar, *, sync: bool = False) -> None:
 
 def restore_last_playback(bar) -> bool:
     """Restaura la última pista, cola y posición en pausa si ``resume_on_open`` está activo."""
-    if not bool(getattr(settings_store, "get_resume_on_open", lambda: True)()):
+    forced = os.environ.pop(RESTORE_ENV, None) is not None
+    if not forced and not bool(getattr(settings_store, "get_resume_on_open", lambda: True)()):
         return False
     getter = getattr(settings_store, "get_last_playback", None)
     saved = getter() if callable(getter) else {}

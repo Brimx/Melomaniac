@@ -21,6 +21,7 @@ from core.models import Track, filter_tracks
 from core.playback import is_streamable_track
 from engine.download_paths import open_in_file_manager
 from services import settings_store
+from services.ui_hibernation import remember_scroll
 from ui.views.playlist_detail_rows import (
     apply_row_visual_state,
     build_detail_track_row,
@@ -577,6 +578,7 @@ class PlaylistDetailView(ft.Container):
             visible=True,
         )
         reserve_overlay(self._list_view, self._page_ref)
+        remember_scroll(self._list_view)
         self._error_box = ft.Container(visible=False, bgcolor=BG_SURFACE, border=ft.Border.all(0.8, BORDER_MUTED), border_radius=RADIUS_SM, padding=ft.Padding.all(12), content=ft.Column(controls=[
             app_text(t("playlist_detail.error.load_failed"), size=13, color=TEXT_PRIMARY, font_family=FONT_HEADLINE_BOLD),
             app_text("", size=11, color=TEXT_MUTED, font_family=FONT_TEXT),
