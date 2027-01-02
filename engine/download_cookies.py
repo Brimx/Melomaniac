@@ -11,6 +11,25 @@ from typing import Any, Callable, Optional
 from urllib.parse import unquote
 
 
+class _YdlQuietLogger:
+    """Silencia la salida propia de yt-dlp; sus errores se manejan como excepciones."""
+
+    def debug(self, _message: str) -> None:
+        pass
+
+    def info(self, _message: str) -> None:
+        pass
+
+    def warning(self, _message: str) -> None:
+        pass
+
+    def error(self, _message: str) -> None:
+        pass
+
+
+YDL_QUIET_LOGGER = _YdlQuietLogger()
+
+
 # ──────────────────────────────────────────────────────────────────────
 # Cookies de la sesión existente
 # ──────────────────────────────────────────────────────────────────────

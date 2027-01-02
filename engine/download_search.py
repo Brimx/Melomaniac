@@ -26,7 +26,7 @@ import httpx
 import yt_dlp
 
 from core.platform import share_requests_tls, shared_httpx_verify
-from engine.download_cookies import _load_cookie_jar
+from engine.download_cookies import YDL_QUIET_LOGGER, _load_cookie_jar
 from engine.download_matching import (
     MAX_VIDEO_DURATION_S as MAX_VIDEO_DURATION_S,
     _accept_result,
@@ -399,6 +399,7 @@ def _cache_audio_stream(
             "format": fmt_selector,
             "socket_timeout": timeout_s,
             "outtmpl": f"{out_prefix}.%(ext)s",
+            "logger": YDL_QUIET_LOGGER,
         }
         if clients:
             dl_opts["extractor_args"] = {"youtube": {"player_client": clients}}
@@ -597,6 +598,7 @@ def _search_ytdlp_query(
         "socket_timeout": timeout_s,
         "extractor_args": {"youtube": {"player_client": [YOUTUBE_PLAYER_CLIENT]}},
         "default_search": f"ytsearch{result_count}",
+        "logger": YDL_QUIET_LOGGER,
     }
     jar = _load_cookie_jar()
     attempts: list[Any] = [None]
@@ -639,6 +641,7 @@ def _probe_video_info(video_id: str, timeout_s: int = 30) -> dict[str, Any] | No
             "skip_download": True,
             "socket_timeout": timeout_s,
             "extractor_args": {"youtube": {"player_client": list(YTDLP_STREAM_PLAYER_CLIENTS)}},
+            "logger": YDL_QUIET_LOGGER,
         }
         try:
             _ensure_android_tls()
@@ -1232,6 +1235,7 @@ def _resolve_watch_url(
             "format": fmt_selector,
             "socket_timeout": timeout_s,
             "extractor_args": {"youtube": {"player_client": clients}},
+            "logger": YDL_QUIET_LOGGER,
         }
         try:
             _ensure_android_tls()

@@ -64,7 +64,7 @@ from core.config import (
     YTDLP_STREAM_PLAYER_CLIENTS,
 )
 from core.models import Track
-from engine.download_cookies import _apply_cookie_jar, _load_cookie_jar
+from engine.download_cookies import YDL_QUIET_LOGGER, _apply_cookie_jar, _load_cookie_jar
 from engine.download_paths import (
     _target_stem,
     ffmpeg_available,
@@ -214,6 +214,7 @@ def build_audio_opts(
         "no_warnings": True,
         "noplaylist": True,
         "noprogress": True,
+        "logger": YDL_QUIET_LOGGER,
         "socket_timeout": 30,
         "retries": 3,
         "fragment_retries": 3,

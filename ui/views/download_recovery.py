@@ -106,7 +106,7 @@ def _search_ytdlp_query(original: Track, query: str, timeout_s: int = 30) -> dic
     import yt_dlp
 
     from core.config import YOUTUBE_PLAYER_CLIENT
-    from engine.download_cookies import _load_cookie_jar
+    from engine.download_cookies import YDL_QUIET_LOGGER, _load_cookie_jar
     from engine.download_search import SEARCH_RESULT_COUNT, _reject_live, _score_entry
 
     clean_q = (query or "").strip()
@@ -121,6 +121,7 @@ def _search_ytdlp_query(original: Track, query: str, timeout_s: int = 30) -> dic
         "socket_timeout": timeout_s,
         "extractor_args": {"youtube": {"player_client": [YOUTUBE_PLAYER_CLIENT]}},
         "default_search": f"ytsearch{SEARCH_RESULT_COUNT}",
+        "logger": YDL_QUIET_LOGGER,
     }
     jar = _load_cookie_jar()
     try:

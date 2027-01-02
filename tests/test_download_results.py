@@ -1740,6 +1740,31 @@ class StreamStrategyOrderTest(unittest.TestCase):
         ordered_cookies = download_search._ordered_stream_strategies(jar)
         self.assertEqual([i for i, _, _ in ordered_cookies], [3, 0, 1, 2])
 
+    def test_ytdlp_calls_use_quiet_logger(self) -> None:
+        from engine import download_cookies
+
+        opts = downloader.build_audio_opts(out_stem=str(Path("track")), audio_format="m4a", cookies=False)
+        self.assertIs(opts.get("logger"), download_cookies.YDL_QUIET_LOGGER)
+        captured: list[dict] = []
+
+        class FakeYDL:
+            def __init__(self, opts):
+                captured.append(opts)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def extract_info(self, *_args, **_kwargs):
+                raise RuntimeError("stop")
+
+        with mock.patch("engine.download_search.yt_dlp.YoutubeDL", FakeYDL):
+            download_search._search_ytdlp_query("query", 5)
+        self.assertTrue(captured)
+        self.assertTrue(all(o.get("logger") is download_cookies.YDL_QUIET_LOGGER for o in captured))
+
 
 class ReviewCandidateCoverTest(unittest.TestCase):
     def test_manual_pick_carries_a_cover(self) -> None:
