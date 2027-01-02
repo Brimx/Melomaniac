@@ -99,9 +99,11 @@ class ConfigView(ft.Container):
         library_state=None,
         on_open_wizard=None,
         player_bar=None,
+        app_state=None,
     ) -> None:
         super().__init__(expand=True, bgcolor=ft.Colors.TRANSPARENT, on_size_change=self._on_size_change)
         self._page_ref = page
+        self.app_state = app_state
         self._on_change = on_change
         self._on_welcome = on_welcome
         self._on_feedback = on_feedback

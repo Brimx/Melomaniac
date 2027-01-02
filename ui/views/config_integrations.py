@@ -170,7 +170,9 @@ def _ask_recording(view: Any) -> None:
         close_dialog(view._page_ref, dialog)
 
         def activate() -> None:
-            view.app_state.insights.set_recording(True)
+            insights = getattr(getattr(view, "app_state", None), "insights", None)
+            if insights is not None:
+                insights.set_recording(True)
             _sync(view).enable_sending()
 
         await _operate(view, activate)

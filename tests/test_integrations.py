@@ -350,6 +350,28 @@ class CardTests(_Base, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await config_integrations._operate(view, operation), (False, None))
         operation.assert_not_called()
 
+    async def test_real_config_view_loads_integration_accounts(self):
+        import ast
+        from pathlib import Path
+        from ui.views.config_view import ConfigView
+
+        layout = (Path(__file__).resolve().parent.parent / "ui" / "shell" / "main_layout.py").read_text(encoding="utf-8")
+        calls = [n for n in ast.walk(ast.parse(layout))
+                 if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "ConfigView"]
+        self.assertTrue(calls)
+        self.assertTrue(any("app_state" in {kw.arg for kw in c.keywords} for c in calls),
+                        "main_layout no pasa app_state a ConfigView")
+
+        page = MagicMock(platform=None)
+        page.run_task.side_effect = lambda fn, *args: None
+        view = ConfigView(page, app_state=SimpleNamespace(insights=self.insights))
+        card = config_integrations.build_accounts(view)
+        await config_integrations.load(view)
+        texts = self.texts(card)
+        self.assertIn("ListenBrainz", texts)
+        self.assertIn("stats.fm", texts)
+        self.assertNotIn("Cargando…", texts)
+
     def test_section_builds_on_desktop_and_android(self):
         for android in (False, True):
             view = MagicMock(app_state=SimpleNamespace(insights=self.insights))
@@ -361,6 +383,106 @@ class CardTests(_Base, unittest.IsolatedAsyncioTestCase):
                 view._browser_note_value.return_value = ""
                 config_sections.build_conexiones_section(view)
             accounts.assert_called_once_with(view)
+
+
+class PersistenceAndFlowTests(_Base):
+    def test_accounts_survive_shutdown_and_restart(self):
+        self.server.stream(1)
+        self.insights.set_recording(True)
+        self.sync.connect_listenbrainz(TOKEN)
+        self.sync.connect_statsfm("ana")
+        self.assertEqual(self.sync.refresh_statsfm(), (1, 0))
+        self.sync.stop()
+        self.insights.recorder.close()
+
+        restarted = MusicInsights(JobJournal(self.folder / "jobs.sqlite3"))
+        sync = ListeningSync(restarted, http_factory=self.server.client, clock=lambda: self.now)
+        restarted.sync = sync
+        self.addCleanup(sync.stop)
+        self.addCleanup(restarted.recorder.close)
+        status = sync.status()
+        self.assertEqual(status["listenbrainz"], {"username": "oyente", "sending": True})
+        self.assertEqual(status["statsfm"]["username"], "ana")
+        self.assertEqual(status["statsfm"]["count"], 1)
+        self.assertIn(TOKEN, authentication.INTEGRATIONS_JSON.read_text(encoding="utf-8"))
+        self.assertEqual(sync.refresh_statsfm(), (0, 0))
+
+    def test_frozen_windows_config_dir_is_in_user_profile(self):
+        import os
+        import sys
+
+        appdata = self.folder / "AppData" / "Roaming"
+        install = self.folder / "Program Files" / "Melomaniac"
+        env = {"APPDATA": str(appdata), "MELOMANIAC_CONFIG_DIR": ""}
+        with (
+            patch.dict(os.environ, env, clear=False),
+            patch.object(sys, "frozen", True, create=True),
+            patch.object(sys, "platform", "win32"),
+            patch.object(authentication, "resolve_install_root", return_value=install),
+            patch.object(authentication, "get_storage_data_dir", return_value=None),
+            patch.object(Path, "home", return_value=self.folder / "home"),
+        ):
+            self.assertEqual(authentication._resolve_config_dir(), appdata / "Melomaniac")
+
+    def test_connecting_statsfm_does_not_override_flow_settings_or_local_history(self):
+        from core.flow import _read_listens
+
+        settings_store.set_flow_source("favorites", False)
+        expected_sources = settings_store.get_flow_sources()
+        self.insights.history.append(_play("local-1", datetime(2026, 1, 1, tzinfo=timezone.utc)))
+        history_bytes = authentication.PLAY_HISTORY_JSONL.read_bytes()
+        self.server.stream(1)
+        self.sync.connect_statsfm("ana")
+        self.sync.refresh_statsfm()
+        self.assertEqual(settings_store.get_flow_sources(), expected_sources)
+        self.assertEqual(authentication.PLAY_HISTORY_JSONL.read_bytes(), history_bytes)
+
+        ref = account_reference("statsfm", "u1")
+        rows = [{**e.to_dict(), "counted": e.counted, "source": "local"} for e in self.insights._events("flow")]
+        rows += [{**e.to_dict(), "event_id": eid}
+                 for eid, e in self.insights.imports.iter_identified(
+                     purpose="flow", source_id="statsfm", account_ref=ref)]
+        records = _read_listens(rows, {}, datetime.now(timezone.utc), {})
+        self.assertEqual({record.source for record in records}, {"local", "statsfm"})
+
+    def test_failed_reconnect_preserves_saved_account(self):
+        self.server.stream(1)
+        self.sync.connect_statsfm("ana")
+        self.sync.refresh_statsfm()
+        self.server.fail = "users"
+        with self.assertRaises(ListeningNetworkError) as raised:
+            self.sync.connect_statsfm("ana")
+        self.assertEqual(raised.exception.state, "offline")
+        status = self.sync.status()["statsfm"]
+        self.assertEqual(status["username"], "ana")
+        self.assertEqual(status["count"], 1)
+        self.server.fail = None
+        self.assertEqual(self.sync.refresh_statsfm(), (0, 0))
+
+    def test_endpoint_status_contract_without_following_redirects(self):
+        cases = [
+            (httpx.Response(404, json={}), "missing"),
+            (httpx.Response(403, json={}), "private"),
+            (httpx.Response(503, json={}), "waiting"),
+            (httpx.Response(301, headers={"Location": "https://evil.test"}), "waiting"),
+            (httpx.Response(200, text="not json"), "waiting"),
+        ]
+        for response, state in cases:
+            client = httpx.Client(transport=httpx.MockTransport(lambda _r, res=response: res))
+            try:
+                with self.assertRaises(ListeningNetworkError) as raised:
+                    statsfm.StatsFMClient(client).user("ana")
+                self.assertEqual(raised.exception.state, state)
+            finally:
+                client.close()
+        client = httpx.Client(transport=httpx.MockTransport(
+            lambda _r: httpx.Response(429, headers={"Retry-After": "0"})))
+        try:
+            with self.assertRaises(ListeningNetworkError) as raised:
+                statsfm.StatsFMClient(client).user("ana")
+            self.assertEqual(raised.exception.state, "limited")
+        finally:
+            client.close()
 
 
 if __name__ == "__main__":

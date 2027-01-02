@@ -1308,6 +1308,7 @@ class LayoutController:
                 on_welcome=lambda: ui.on_show_welcome and ui.on_show_welcome(),
                 on_feedback=ui.open_feedback,
                 player_bar=getattr(ui, "player_bar", None),
+                app_state=ui.state,
             )
         except Exception as exc:
             try:
