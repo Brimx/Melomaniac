@@ -2,7 +2,7 @@
 
 [English](CHANGELOG.md) · **Español**
 
-## Sin publicar
+## 5.15.1 — 2027-01-01
 
 - **Letras.** Los marcadores de instrumental de NetEase como «纯音乐，请欣赏» ahora se reconocen como pista instrumental en lugar de mostrarse como letra, incluidas las entradas ya guardadas en la caché de letras.
 - **Flow, «Completa el álbum».** Abrir un álbum desde la fila ahora muestra solo las canciones que te faltan; el detalle del álbum marca las canciones que ya tienes en tu biblioteca y las omite al descargar.

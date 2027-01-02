@@ -1,5 +1,5 @@
 """
-core/config.py — Melomaniac v5.15.0 — Configuración Centralizada
+core/config.py — Melomaniac v5.15.1 — Configuración Centralizada
 ══════════════════════════════════════════════════════════════════
 Fuente única para constantes compartidas (regla 1).
 Centraliza el orden de plataformas, concurrencia y parámetros de servicios
@@ -11,7 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 
 # ── Identidad de versión y repositorio (single source) ───────────────
-APP_VERSION: str = "5.15.0"
+APP_VERSION: str = "5.15.1"
 # Identidad en Windows: debe coincidir con AppUserModelID en scripts/windows/installer.iss.
 WINDOWS_APP_ID = "Brimx.Melomaniac"
 

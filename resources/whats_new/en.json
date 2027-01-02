@@ -1,4 +1,22 @@
 {
+  "5.15.1": {
+    "headline": "Lyrics and Complete the album fixes",
+    "summary": "5.15.1 recognizes NetEase instrumental tracks and makes Complete the album aware of the songs you already have.",
+    "items": [
+      {
+        "kind": "fix",
+        "icon": "WRENCH",
+        "title": "No fake lyrics on instrumentals",
+        "body": "NetEase no longer shows “纯音乐，请欣赏” as lyrics: the track is marked as instrumental."
+      },
+      {
+        "kind": "fix",
+        "icon": "DISC",
+        "title": "Complete the album for real",
+        "body": "Opening an album from the shelf now lists only the songs you are missing; songs you already own are marked in the album details and skipped when downloading."
+      }
+    ]
+  },
   "5.15.0": {
     "headline": "Mini player, word-by-word lyrics, integrations and tray music",
     "summary": "5.15.0 adds the always-on-top mini player, word-by-word lyrics, Discord, ListenBrainz and stats.fm, tray music and more Flow variety.",

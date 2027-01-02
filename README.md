@@ -50,6 +50,8 @@ Desktop and Android application to **transfer playlists between YouTube Music, A
 >
 > Both are fixed in [5.12.0](https://github.com/Brimx/Melomaniac/releases/tag/v5.12.0). On Android, install it over 5.11.0: do not uninstall, or you will lose your data. Windows and macOS are not affected by these bugs.
 
+**5.15.1** fixes NetEase instrumental lyrics and makes Flow's Complete the album shelf aware of the songs you already own. See the [changelog](CHANGELOG.md).
+
 **5.15.0** adds an always-on-top mini player, word-by-word synced lyrics, Discord Rich Presence, ListenBrainz and stats.fm integrations, a richer tray menu with music hibernation, and Flow variety with album completion and downloads. See the [changelog](CHANGELOG.md).
 
 **5.14.0** adds player gestures (long-press actions with haptics and horizontal swipe on mobile, right-click on desktop), a scroll-compacting mobile dock with tap-to-top, recent radios in Library Home, subtler borders with live **High Contrast**, pill active indicators and Material 3 sliders in Round mode, adaptive loading skeletons and a full UI/concurrency stability pass. See the [changelog](CHANGELOG.md).

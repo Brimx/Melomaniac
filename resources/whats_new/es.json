@@ -1,4 +1,22 @@
 {
+  "5.15.1": {
+    "headline": "Arreglos de letras y «Completa el álbum»",
+    "summary": "La 5.15.1 reconoce las pistas instrumentales de NetEase y hace que «Completa el álbum» sepa qué canciones ya tienes.",
+    "items": [
+      {
+        "kind": "fix",
+        "icon": "WRENCH",
+        "title": "Instrumentales sin letra falsa",
+        "body": "NetEase ya no muestra «纯音乐，请欣赏» como letra: la pista se marca como instrumental."
+      },
+      {
+        "kind": "fix",
+        "icon": "DISC",
+        "title": "Completa el álbum de verdad",
+        "body": "Al abrir un álbum desde la fila solo aparecen las canciones que faltan; las que ya tienes se marcan en el detalle y no se vuelven a descargar."
+      }
+    ]
+  },
   "5.15.0": {
     "headline": "Mini reproductor, letra por palabra, integraciones y música en la bandeja",
     "summary": "La 5.15.0 suma el mini reproductor siempre encima, letra palabra por palabra, Discord, ListenBrainz y stats.fm, música en la bandeja y más variedad en Flow.",

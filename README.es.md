@@ -50,6 +50,8 @@ Aplicación de escritorio y Android para **transferir playlists entre YouTube Mu
 >
 > Los dos están corregidos en la [5.12.0](https://github.com/Brimx/Melomaniac/releases/tag/v5.12.0). En Android, instálala encima de la 5.11.0: no desinstales, o perderás tus datos. Estos fallos no afectan a Windows ni a macOS.
 
+**5.15.1** corrige las letras instrumentales de NetEase y hace que «Completa el álbum» de Flow sepa qué canciones ya tienes. Consulta el [historial de cambios](CHANGELOG.es.md).
+
 **5.15.0** añade un mini reproductor siempre encima, letra sincronizada palabra por palabra, Discord Rich Presence, integraciones con ListenBrainz y stats.fm, un menú de bandeja con controles y música en hibernación, y más variedad en Flow con «Completa el álbum» y descargas. Consulta el [historial de cambios](CHANGELOG.es.md).
 
 **5.14.0** añade gestos en el reproductor (mantener pulsado con vibración y deslizar en móvil, clic derecho en escritorio), barra móvil compactable al desplazarte con re-toque para subir, radios recientes en Inicio de Biblioteca, bordes más sutiles con **Alto contraste** en vivo, indicadores en píldora y deslizadores Material 3 en Redondo, skeletons adaptables y una auditoría a fondo de estabilidad y concurrencia. Consulta el [historial de cambios](CHANGELOG.es.md).
