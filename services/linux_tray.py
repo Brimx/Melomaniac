@@ -50,7 +50,7 @@ class Menu(ServiceInterface):
         super().__init__("com.canonical.dbusmenu")
         self.tray = tray
         self.revision = 1
-        self.ids = ("root", "open", "downloads", "sync", "pause", "quit")
+        self.ids = ("root", "track", "open", "downloads", "playpause", "prev", "next", "sync", "pause", "quit")
 
     @dbus_property(access=_READ)
     def Version(self) -> "u":
@@ -66,8 +66,12 @@ class Menu(ServiceInterface):
 
     @method()
     def GetLayout(self, parent: "i", depth: "i", properties: "as") -> "u(ia{sv}av)":
-        children = [Variant("(ia{sv}av)", [self.ids.index(action), {"label": Variant("s", label)}, []])
-                    for action, label in self.tray.actions()]
+        children = []
+        for action, label in self.tray.actions():
+            props = {"label": Variant("s", label)}
+            if action == "track":
+                props["enabled"] = Variant("b", False)
+            children.append(Variant("(ia{sv}av)", [self.ids.index(action), props, []]))
         return [self.revision, [parent, {"children-display": Variant("s", "submenu")}, children]]
 
     @method()

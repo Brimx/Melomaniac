@@ -1,5 +1,6 @@
 """Entrega de la ventana al residente de escritorio. Sin importaciones de Flet."""
 import asyncio
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -64,16 +65,78 @@ def relaunch(args=()):
     _spawn_detached(list(args), dict(os.environ, **{RELAUNCH_ENV: "1", RESTORE_ENV: "1"}))
 
 
-async def wait_for_handoff(process, state, wake=None):
+_PLAYBACK_COMMANDS = {
+    "playpause": "_on_play_pause_click",
+    "prev": "_on_prev_click",
+    "next": "_on_next_click",
+}
+
+
+def _playback_state(player) -> dict:
+    """Estado que la bandeja usa para su menú de reproducción."""
+    current = getattr(getattr(player, "queue", None), "current", None)
+    track = getattr(current, "track", None)
+    name = str(getattr(track, "name", "") or "").strip()
+    artist = str(getattr(track, "artist", "") or "").strip()
+    label = f"{name} — {artist}" if name and artist else name or artist
+    if len(label) > 60:
+        label = label[:59] + "…"
+    return {"playing": bool(getattr(player, "wants_playback", False)), "label": label}
+
+
+async def wait_for_handoff(process, state, wake=None, player=None, *, poll_s: float = 0.5):
     """Durante un lote en curso el dueño de la cola conserva los trabajos.
 
     Con ``wake`` (app hibernada) no se suelta el control: se espera a que alguien
-    pida volver o salir, desde la bandeja o desde la propia app.
+    pida volver o salir, desde la bandeja o desde la propia app. Con ``player``
+    la bandeja recibe la pista y los controles de reproducción siguen vivos.
     """
     action = asyncio.create_task(process.stdout.readline())
     asked = [action] if wake is None else [action, wake]
     initial = len(getattr(state, "download_done", ()))
+    sent: tuple | None = None
+    poller: asyncio.Task | None = None
+
+    async def _send(line: str) -> None:
+        process.stdin.write((line + "\n").encode("utf-8"))
+        drain = getattr(process.stdin, "drain", None)
+        if callable(drain):
+            try:
+                await drain()
+            except Exception:
+                pass
+
+    async def _push_state(*, force: bool = False) -> None:
+        nonlocal sent
+        if player is None:
+            return
+        try:
+            payload = _playback_state(player)
+        except Exception:
+            return
+        key = (payload["playing"], payload["label"])
+        if not force and key == sent:
+            return
+        sent = key
+        await _send("state " + json.dumps(payload, ensure_ascii=False))
+
+    async def _poll_state() -> None:
+        while True:
+            await asyncio.sleep(poll_s)
+            await _push_state()
+
+    def _play(command: str) -> None:
+        method = getattr(player, _PLAYBACK_COMMANDS[command], None)
+        if callable(method):
+            try:
+                method()
+            except Exception:
+                pass
+
     try:
+        await _push_state(force=True)
+        if player is not None:
+            poller = asyncio.create_task(_poll_state())
         while True:
             jobs = [getattr(state, "_download_task", None),
                     *getattr(getattr(state, "playlist_sync", None), "active_runs", ())]
@@ -83,24 +146,37 @@ async def wait_for_handoff(process, state, wake=None):
                     break
                 count = len(getattr(state, "download_done", ())) - initial
                 if count > 0:
-                    process.stdin.write(f"completed {count}\n".encode("ascii"))
+                    await _send(f"completed {count}")
                     initial += count
             done, _ = await asyncio.wait([*active, *asked], return_when=asyncio.FIRST_COMPLETED)
-            if not done.isdisjoint(asked):
+            if wake is not None and wake in done:
+                return wake.result()
+            if action in done:
+                raw = action.result().strip()
+                line = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw or "")
+                line = line.strip()
+                if line in _PLAYBACK_COMMANDS and player is not None:
+                    _play(line)
+                    await _push_state(force=True)
+                    action = asyncio.create_task(process.stdout.readline())
+                    asked[0] = action
+                    continue
+                if wake is not None and wake.done():
+                    return wake.result()
+                return line if line in ("open", "downloads", "quit") else "open"
+            if not active and wake is None:
                 break
         if wake is not None and wake.done():
             return wake.result()
-        if action.done():
-            choice = action.result().strip()
-            return choice.decode("ascii") if choice in (b"open", b"downloads", b"quit") else "open"
         count = len(getattr(state, "download_done", ())) - initial
         if count > 0:
-            process.stdin.write(f"completed {count}\n".encode("ascii"))
+            await _send(f"completed {count}")
         return "detach"
     finally:
-        if not action.done():
-            action.cancel()
-            await asyncio.gather(action, return_exceptions=True)
+        for task in (poller, action):
+            if task is not None and not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
 
 
 class Tray:
@@ -117,6 +193,8 @@ class Tray:
         self.icon_path = Path(__file__).resolve().parents[1] / "resources" / "icon.png"
         self._lock = threading.Lock()
         self._closing = False
+        self.playing = False
+        self.track_label = ""
 
     def notify(self, key, **values):
         try:
@@ -125,9 +203,30 @@ class Tray:
             # Las notificaciones del escritorio son opcionales.
             pass
 
+    def _update_state(self, raw: str) -> None:
+        try:
+            payload = json.loads(raw)
+        except ValueError:
+            return
+        if not isinstance(payload, dict):
+            return
+        self.playing = bool(payload.get("playing"))
+        self.track_label = str(payload.get("label") or "")
+        self.refresh()
+
     def actions(self):
-        items = [("open", t("config.tray.open")), ("downloads", t("nav.downloads"))]
-        if not self.attached:
+        items = []
+        if self.attached and self.track_label:
+            items.append(("track", self.track_label))
+        items += [("open", t("config.tray.open")), ("downloads", t("nav.downloads"))]
+        if self.attached:
+            if self.track_label:
+                items += [
+                    ("playpause", t("player.mini.pause" if self.playing else "player.mini.play")),
+                    ("prev", t("config.tray.previous")),
+                    ("next", t("config.tray.next")),
+                ]
+        else:
             items.append(("pause", t("config.tray.resume" if self.runtime.paused else "config.tray.pause")))
             if not self.runtime.paused:
                 items.append(("sync", t("config.tray.sync")))
@@ -139,6 +238,9 @@ class Tray:
             if self._closing:
                 return
             if self.attached:
+                if action in _PLAYBACK_COMMANDS:
+                    print(action, flush=True)
+                    return
                 if action not in ("open", "downloads", "quit"):
                     return
                 self._closing = True
@@ -167,12 +269,21 @@ class Tray:
 
         def transfer():
             self.notify("config.tray.active")
-            line = sys.stdin.readline().strip()
-            while line.startswith("completed "):
-                count = line.removeprefix("completed ")
-                if count.isdecimal():
-                    self.notify("config.tray.completed", count=count)
-                line = sys.stdin.readline().strip()
+            line = ""
+            while True:
+                raw = sys.stdin.readline()
+                if not raw:
+                    break
+                line = raw.strip()
+                if line.startswith("completed "):
+                    count = line.removeprefix("completed ")
+                    if count.isdecimal():
+                        self.notify("config.tray.completed", count=count)
+                    continue
+                if line.startswith("state "):
+                    self._update_state(line[6:])
+                    continue
+                break
             with self._lock:
                 if self._closing:
                     return
@@ -193,6 +304,8 @@ class Tray:
         from PIL import Image
 
         def item(action, label):
+            if action == "track":
+                return pystray.MenuItem(label, None, enabled=False)
             return pystray.MenuItem(label, lambda: self.select(action), default=action == "open")
 
         with Image.open(self.icon_path) as image:

@@ -427,6 +427,98 @@ class HandoffTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(await desktop_tray.wait_for_handoff(FakeTray(), SimpleNamespace()), "detach")
 
+    async def test_tray_playback_commands_and_state(self):
+        from types import SimpleNamespace
+
+        class FakePlayer:
+            def __init__(self):
+                self.wants_playback = True
+                self.clicks = []
+                self.queue = SimpleNamespace(current=SimpleNamespace(
+                    track=SimpleNamespace(name="Bags", artist="Clairo")))
+
+            def _on_play_pause_click(self):
+                self.clicks.append("playpause")
+                self.wants_playback = not self.wants_playback
+
+            def _on_next_click(self):
+                self.clicks.append("next")
+                self.queue.current = SimpleNamespace(track=SimpleNamespace(name="Sofia", artist="Clairo"))
+
+            def _on_prev_click(self):
+                self.clicks.append("prev")
+
+        tray, wake = FakeTray(), asyncio.get_running_loop().create_future()
+        player = FakePlayer()
+        waiting = asyncio.create_task(desktop_tray.wait_for_handoff(
+            tray, SimpleNamespace(), wake, player, poll_s=0.02))
+        await asyncio.sleep(0.02)
+        self.assertIn(b'state {"playing": true, "label": "Bags \xe2\x80\x94 Clairo"}\n', tray.written)
+        tray.lines.put_nowait(b"playpause\n")
+        await asyncio.sleep(0.02)
+        self.assertEqual(player.clicks, ["playpause"])
+        self.assertIn(b'state {"playing": false, "label": "Bags \xe2\x80\x94 Clairo"}\n', tray.written)
+        tray.lines.put_nowait(b"next\n")
+        await asyncio.sleep(0.02)
+        self.assertEqual(player.clicks, ["playpause", "next"])
+        self.assertIn(b'state {"playing": false, "label": "Sofia \xe2\x80\x94 Clairo"}\n', tray.written)
+        tray.lines.put_nowait(b"open\n")
+        self.assertEqual(await asyncio.wait_for(waiting, 1), "open")
+
+    def test_tray_menu_offers_playback_controls_when_attached(self):
+        from types import SimpleNamespace
+
+        from core.i18n import t
+
+        tray = desktop_tray.Tray(Path(tempfile.gettempdir()))
+        tray.attached = True
+        tray.playing = True
+        tray.track_label = "Bags — Clairo"
+        actions = dict(tray.actions())
+        self.assertEqual(actions["track"], "Bags — Clairo")
+        self.assertEqual(actions["playpause"], t("player.mini.pause"))
+        self.assertEqual(actions["prev"], t("config.tray.previous"))
+        self.assertEqual(actions["next"], t("config.tray.next"))
+        self.assertNotIn("sync", actions)
+        tray.playing = False
+        self.assertEqual(dict(tray.actions())["playpause"], t("player.mini.play"))
+        tray.attached = False
+        tray.runtime = SimpleNamespace(paused=False)
+        background = dict(tray.actions())
+        self.assertIn("sync", background)
+        self.assertNotIn("playpause", background)
+        self.assertNotIn("track", background)
+
+    def test_tray_select_playback_keeps_attached(self):
+        import io
+
+        tray = desktop_tray.Tray(Path(tempfile.gettempdir()))
+        tray.attached = True
+        stopped = []
+        tray.stop = lambda: stopped.append(True)
+        buffer = io.StringIO()
+        with patch("sys.stdout", buffer):
+            tray.select("next")
+        self.assertEqual(buffer.getvalue().strip(), "next")
+        self.assertEqual(stopped, [])
+        buffer = io.StringIO()
+        with patch("sys.stdout", buffer):
+            tray.select("quit")
+        self.assertEqual(buffer.getvalue().strip(), "quit")
+        self.assertEqual(stopped, [True])
+
+    def test_tray_update_state_refreshes_menu(self):
+        tray = desktop_tray.Tray(Path(tempfile.gettempdir()))
+        tray.attached = True
+        refreshed = []
+        tray.refresh = lambda: refreshed.append(True)
+        tray._update_state('{"playing": true, "label": "Bags — Clairo"}')
+        self.assertTrue(tray.playing)
+        self.assertEqual(tray.track_label, "Bags — Clairo")
+        self.assertEqual(refreshed, [True])
+        tray._update_state("no-json")
+        self.assertEqual(tray.track_label, "Bags — Clairo")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -878,7 +878,7 @@ async def main(page: ft.Page) -> None:
                     bar.set_window_focused(False)
                     state.insights.recorder.checkpoint()
                     asleep = await ui_hibernation.sleep()
-                action = await desktop_tray.wait_for_handoff(process, state, asleep)
+                action = await desktop_tray.wait_for_handoff(process, state, asleep, bar)
                 if asleep is not None and action != "quit" and not await ui_hibernation.wake(_resume_ui):
                     await _restart(action)
                     return
