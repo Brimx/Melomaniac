@@ -273,7 +273,7 @@ class FlowViewTest(IsolatedAsyncioTestCase):
         ]
         self.assertEqual(len(sections), 1)
         sections[0].controls[1].controls[0].controls[0].content.on_click(None)
-        self.album.assert_called_once_with("Álbum", "Artista", "Spotify")
+        self.album.assert_called_once_with("Álbum", "Artista", "Spotify", missing_only=True)
         self.load.side_effect = lambda: flow.catalog([self.second], favorites=[self.favorite])
         self.view.refresh()
         await self.finish_task()

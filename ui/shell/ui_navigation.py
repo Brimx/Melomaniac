@@ -283,7 +283,9 @@ def _navigate_to_artist(ui, artist_name: str, platform: str = "") -> None:
         target.open_artist_by_name(artist_name, platform)
 
 
-def _navigate_to_album(ui, album_name: str, artist_name: str = "", platform: str = "") -> None:
+def _navigate_to_album(
+    ui, album_name: str, artist_name: str = "", platform: str = "", *, missing_only: bool = False,
+) -> None:
     """Cierra la escena si está abierta y muestra el álbum sin mover el rail."""
     pb = getattr(ui, "player_bar", None)
     scene = getattr(pb, "_now_playing_scene", None) if pb is not None else None
@@ -294,7 +296,7 @@ def _navigate_to_album(ui, album_name: str, artist_name: str = "", platform: str
             pass
     target = ui._open_entity_target()
     if target is not None and hasattr(target, "open_album_by_name"):
-        target.open_album_by_name(album_name, artist_name, platform)
+        target.open_album_by_name(album_name, artist_name, platform, missing_only=missing_only)
 
 
 def _open_playlist_from_home(ui, summary) -> None:

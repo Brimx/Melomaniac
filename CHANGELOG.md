@@ -5,6 +5,7 @@
 ## Unreleased
 
 - **Lyrics.** NetEase instrumental placeholders such as “纯音乐，请欣赏” are now recognized as an instrumental track instead of being shown as lyrics, including entries already saved in the lyrics cache.
+- **Flow, "Complete the album".** Opening an album from the shelf now shows only the songs you are missing; album details mark songs already in your library and skip them when downloading.
 
 ## 5.15.0 — 2027-01-01
 

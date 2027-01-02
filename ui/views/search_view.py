@@ -273,11 +273,7 @@ class SearchView(ft.Container):
                 _detail_icon_btn(
                     PIcons.DOWNLOAD_SIMPLE,
                     t("search.detail.download"),
-                    lambda _e: self._download_tracks(
-                        list(self._detail_tracks),
-                        self._detail_title_str,
-                        self._detail_platform,
-                    ),
+                    lambda _e: self._download_detail_tracks(),
                 ),
                 ft.Container(expand=True),
                 self._detail_more_btn,
@@ -846,7 +842,9 @@ class SearchView(ft.Container):
         plat = self._resolve_catalog_platform(platform)
         spawn_task(self._open_artist_by_name(plat, name, push_history=False))
 
-    def open_album_by_name(self, album_name: str, artist_name: str = "", platform: str = "") -> None:
+    def open_album_by_name(
+        self, album_name: str, artist_name: str = "", platform: str = "", *, missing_only: bool = False,
+    ) -> None:
         """Entrada pública para navegar desde cualquier vista al detalle de un álbum."""
         alb = str(album_name or "").strip()
         if not alb:
@@ -854,7 +852,7 @@ class SearchView(ft.Container):
         self._detail_stack.clear()
         self._detail_current = None
         plat = self._resolve_catalog_platform(platform)
-        spawn_task(self._open_album_by_name(plat, alb, artist_name, push_history=False))
+        spawn_task(self._open_album_by_name(plat, alb, artist_name, push_history=False, missing_only=missing_only))
 
     _run_search = search_results._run_search
     _render_results = search_results._render_results
@@ -978,6 +976,21 @@ class SearchView(ft.Container):
             self._page_ref.run_task(_save)
         except Exception:
             spawn_task(_save())
+
+    def _detail_owned(self, track: Track) -> bool:
+        keys = getattr(self, "_detail_owned_keys", frozenset())
+        if not keys:
+            return False
+        from core.flow import _library_recording_keys
+
+        return bool(set(_library_recording_keys(track)) & keys)
+
+    def _download_detail_tracks(self) -> None:
+        missing = [tr for tr in self._detail_tracks if not self._detail_owned(tr)]
+        if not missing:
+            notify(self._page_ref, t("search.notify.all_in_library"))
+            return
+        self._download_tracks(missing, self._detail_title_str, self._detail_platform)
 
     def _download_tracks(self, tracks: list[Track], title: str, platform: str) -> None:
         st = self.app_state

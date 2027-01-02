@@ -227,6 +227,20 @@ class MusicInsights:
         return sorted(self.history.read(), key=lambda event: event.started_at_utc,
                       reverse=True)[offset:offset + limit]
 
+    def owned_recording_keys(self):
+        """Claves normalizadas de grabaciones ya presentes en favoritos, descargas o Biblioteca."""
+        from core.flow import _library_recording_keys
+
+        library_tracks = [*favorites_store.favorite_tracks_for_exclusion(), *_downloaded_tracks()]
+        library_collections(
+            for_flow=True, verified_details=self._session_details(),
+            library_tracks=library_tracks,
+        )
+        keys: set[tuple[str, ...]] = set()
+        for track in library_tracks:
+            keys.update(_library_recording_keys(track))
+        return frozenset(keys)
+
     def flow_profile_playlists(self):
         """Lista las playlists elegibles para incluir o excluir del perfil de Flow."""
         from core.library_store import load_library

@@ -547,3 +547,17 @@ class TestFlowVariety(TestCase):
         self.service.clear_track_feedback()
         self.service.set_album_excluded("Empezado", "Solista")
         self.assertEqual(self.catalog(missing, favorites=owned).build().completions, ())
+
+    def test_completion_knows_playlist_tracks_and_only_offers_missing_ones(self):
+        from_playlist = track("playlist", "Solista", album="Empezado")
+        missing = track("falta", "Solista", album="Empezado")
+        other = track("otra", "Solista", album="Otro")
+        catalog = self.catalog(
+            [from_playlist, missing, other],
+            library_tracks=[self.favorite, from_playlist],
+        )
+        result = catalog.build()
+        self.assertEqual([group.label for group in result.completions], ["Empezado"])
+        self.assertEqual(result.completions[0].representative.track, missing)
+        self.assertNotIn(from_playlist, [group.representative.track for group in result.completions])
+

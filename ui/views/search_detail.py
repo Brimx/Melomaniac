@@ -47,6 +47,25 @@ def _restore_failed_detail(view) -> None:
         view._close_detail()
 
 
+def _track_is_owned(track: Track, owned_keys) -> bool:
+    if not owned_keys:
+        return False
+    from core.flow import _library_recording_keys
+
+    return bool(set(_library_recording_keys(track)) & owned_keys)
+
+
+async def _owned_keys_for(view) -> frozenset:
+    insights = getattr(getattr(view, "app_state", None), "insights", None)
+    fn = getattr(insights, "owned_recording_keys", None)
+    if not callable(fn):
+        return frozenset()
+    try:
+        return await asyncio.to_thread(fn)
+    except Exception:
+        return frozenset()
+
+
 def _show_detail_loading(view, status_msg: str) -> None:
     """Limpia contenido previo del detalle y muestra carga inmediata mientras se consulta."""
     view._detail_loading = True
@@ -81,6 +100,7 @@ async def _open_album(
     *,
     push_history: bool = False,
     _req_seq: int | None = None,
+    missing_only: bool = False,
 ) -> None:
     service = getattr(view.app_state, "service", None)
     fn = getattr(service, "fetch_album_tracks", None) if service is not None else None
@@ -110,7 +130,10 @@ async def _open_album(
     elif not push_history:
         view._detail_stack.clear()
     title = getattr(meta, "name", "") or fallback_name or t("search.detail.album_fallback")
+    owned_keys = await _owned_keys_for(view)
     track_list = list(tracks or ())
+    if missing_only:
+        track_list = [tr for tr in track_list if not _track_is_owned(tr, owned_keys)]
     album_artist = ""
     if track_list:
         album_artist = str(
@@ -129,7 +152,10 @@ async def _open_album(
         )
     except Exception:
         pass
-    view._show_detail(title, track_list, platform=platform, cover=album_cover, item_id=album_id)
+    view._show_detail(
+        title, track_list, platform=platform, cover=album_cover, item_id=album_id,
+        owned_keys=owned_keys, missing_only=missing_only,
+    )
 
 
 async def _open_artist(
@@ -624,6 +650,7 @@ async def _open_album_by_name(
     artist_name: str = "",
     *,
     push_history: bool = True,
+    missing_only: bool = False,
 ) -> None:
     service = getattr(view.app_state, "service", None)
     search_fn = getattr(service, "search_catalog", None) if service is not None else None
@@ -665,6 +692,7 @@ async def _open_album_by_name(
             acov,
             push_history=bool(push_history and was_detail_open),
             _req_seq=req_seq,
+            missing_only=missing_only,
         )
     else:
         view._restore_failed_detail()
@@ -825,8 +853,11 @@ def _show_detail(
     related: list[dict] | None = None,
     is_artist: bool = False,
     artist_subtitle: str = "",
+    owned_keys=frozenset(),
+    missing_only: bool = False,
 ) -> None:
     view._detail_loading = False
+    view._detail_owned_keys = frozenset(owned_keys)
     view._detail_tracks = list(tracks)
     view._detail_albums = list(albums or ())
     view._detail_title_str = title
@@ -850,11 +881,18 @@ def _show_detail(
     view._detail_platform_icon.value = _PLATFORM_ICONS.get(platform, PIcons.MUSIC_NOTE)
     view._detail_platform_badge.tooltip = str(platform or "")
     view._detail_title.value = title
-    view._detail_count.value = tn(
-        "playlist_detail.header.tracks_one",
-        "playlist_detail.header.tracks_other",
-        len(tracks),
-    )
+    if missing_only:
+        view._detail_count.value = tn(
+            "search.detail.missing_one",
+            "search.detail.missing_other",
+            len(tracks),
+        )
+    else:
+        view._detail_count.value = tn(
+            "playlist_detail.header.tracks_one",
+            "playlist_detail.header.tracks_other",
+            len(tracks),
+        )
     inferred_artist = (
         ""
         if is_artist

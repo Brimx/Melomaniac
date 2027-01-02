@@ -416,8 +416,17 @@ def _build_song_result_row(
         max_lines=1,
         overflow=ft.TextOverflow.ELLIPSIS,
     )
+    owned_keys = getattr(view, "_detail_owned_keys", frozenset())
+    owned = False
+    if owned_keys:
+        from core.flow import _library_recording_keys
+
+        owned = bool(set(_library_recording_keys(tr)) & owned_keys)
+    artist_label = tr.artist or platform
+    if owned:
+        artist_label = f"{artist_label} · {t('search.detail.owned')}"
     artist_text = ft.Text(
-        tr.artist or platform,
+        artist_label,
         size=11,
         color=TEXT_MUTED,
         font_family=FONT_TEXT,
@@ -478,11 +487,11 @@ def _build_song_result_row(
                 icon=PIcons.PLAYLIST,
                 on_click=lambda: view._open_add_dialog([tr]),
             ),
-            ContextMenuAction(
+            *([] if owned else [ContextMenuAction(
                 t("search.menu.download_track"),
                 icon=PIcons.DOWNLOAD_SIMPLE,
                 on_click=lambda: view._download_tracks([tr], tr.name, platform),
-            ),
+            )]),
             ContextMenuAction(
                 t("search.menu.load_in_gestion"),
                 icon=PIcons.ARROWS_LEFT_RIGHT,

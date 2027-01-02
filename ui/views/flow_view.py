@@ -521,7 +521,7 @@ class FlowView(ft.Container):
             self._supplement.controls.append(self._group_section(result.new_releases, album=True, releases=True))
         if result.completions:
             self._supplement.controls.append(
-                self._group_section(result.completions, album=True, title="flow.complete_album"),
+                self._group_section(result.completions, album=True, title="flow.complete_album", completion=True),
             )
         for groups, album in ((result.artists, False), (result.albums, True)):
             if groups:
@@ -863,7 +863,7 @@ class FlowView(ft.Container):
             ft.Row(cards, scroll=ft.ScrollMode.AUTO, spacing=T.SPACE_3, vertical_alignment=ft.CrossAxisAlignment.START),
         ], spacing=T.SPACE_2)
 
-    def _group_section(self, groups, *, album: bool, releases=False, title="") -> ft.Column:
+    def _group_section(self, groups, *, album: bool, releases=False, title="", completion=False) -> ft.Column:
         cards = []
         top_song_urls = {
             str(item.track.img_url or "").strip()
@@ -872,11 +872,16 @@ class FlowView(ft.Container):
         }
         for group in groups[:FLOW_SHELF_SIZE]:
             track = group.representative.track
-            callback = (
-                lambda _, track=track: self._on_album(track.album, track.album_artist or track.artist, track.platform)
-            ) if album else (
-                lambda _, track=track: self._on_artist(track.artist, track.platform)
-            )
+            if album and completion:
+                callback = lambda _, track=track: self._on_album(
+                    track.album, track.album_artist or track.artist, track.platform, missing_only=True,
+                )
+            elif album:
+                callback = lambda _, track=track: self._on_album(
+                    track.album, track.album_artist or track.artist, track.platform,
+                )
+            else:
+                callback = lambda _, track=track: self._on_artist(track.artist, track.platform)
             if album:
                 img_url = track.img_url
             else:
