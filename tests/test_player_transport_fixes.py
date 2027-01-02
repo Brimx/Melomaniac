@@ -58,6 +58,11 @@ class _BarCase(unittest.IsolatedAsyncioTestCase):
         self.bar._ensure_ticker = mock.Mock()
         self.bar._schedule_stream_prefetch = mock.Mock()
 
+    async def asyncTearDown(self) -> None:
+        task = getattr(self.bar, "_persist_task", None)
+        if task is not None and not task.done():
+            await asyncio.gather(task, return_exceptions=True)
+
     def _local(self, name: str) -> PlayableTrack:
         path = self.tmp / f"{name}.wav"
         path.write_bytes(b"RIFF")

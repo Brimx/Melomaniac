@@ -98,6 +98,7 @@ class _MiniCase(_BarCase):
     async def asyncTearDown(self) -> None:
         if self.mini.view is not None:
             self.mini.view._cancel_notice()
+        await super().asyncTearDown()
 
 
 class WindowTests(_MiniCase):

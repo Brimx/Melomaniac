@@ -443,6 +443,32 @@ class TestLyricsPaneAndSync(unittest.TestCase):
 
         asyncio.run(_run())
 
+    def test_cancelled_autoscroll_does_not_reschedule(self) -> None:
+        async def _run() -> None:
+            from ui.components.base import _BG_TASKS
+
+            bar = SimpleNamespace(queue=PlayQueue([]), position_ms=0)
+            pane = LyricsPane(SimpleNamespace(), bar, initially_visible=True)
+            with (
+                mock.patch("ui.player.lyrics_pane.is_mounted", return_value=True),
+                mock.patch.object(pane._scroll_col, "scroll_to", new_callable=mock.AsyncMock) as scroll,
+            ):
+                before = set(_BG_TASKS)
+                pane._request_scroll("one", 120)
+                spawned = [task for task in _BG_TASKS if task not in before]
+                self.assertEqual(len(spawned), 1)
+                await asyncio.sleep(0)
+                spawned[0].cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await spawned[0]
+                await asyncio.sleep(0.02)
+                self.assertFalse(pane._scroll_pending)
+                self.assertEqual([task for task in _BG_TASKS if task not in before], [])
+                scroll.assert_not_awaited()
+            pane.dispose()
+
+        asyncio.run(_run())
+
     def test_lyrics_rows_rebuilt_without_freezing(self) -> None:
         """Un segundo render no debe congelar las filas (Flet reconcilia por key)."""
         from flet.controls.object_patch import ObjectPatch

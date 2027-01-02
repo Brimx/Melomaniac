@@ -1102,6 +1102,7 @@ class LyricsPane(ft.Container):
             return
 
         async def _scroll_latest() -> None:
+            cancelled = False
             try:
                 await asyncio.sleep(1 / 60)
                 request = self._scroll_request
@@ -1112,11 +1113,14 @@ class LyricsPane(ft.Container):
                 await self._scroll_col.scroll_to(
                     scroll_key=key, duration=dur, curve=ft.AnimationCurve.EASE_IN_OUT,
                 )
+            except asyncio.CancelledError:
+                cancelled = True
+                raise
             except Exception:
                 pass
             finally:
                 self._scroll_pending = False
-                if self._scroll_request is not None and self._actively_visible:
+                if not cancelled and self._scroll_request is not None and self._actively_visible:
                     self._request_scroll(*self._scroll_request)
 
         self._scroll_pending = True
