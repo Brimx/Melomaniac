@@ -35,10 +35,14 @@ Aplicación de escritorio y Android para **transferir playlists entre YouTube Mu
 **Rendimiento en equipos modestos.** Entre versiones, se trabaja activamente para reducir el tiempo de arranque y el consumo de memoria, y agilizar la carga de bibliotecas, para que Melomaniac funcione bien incluso en equipos con recursos limitados.
 
 <p align="center">
-  <img src="assets/screenshots/demo.gif" alt="Demo de Melomaniac: transferencia y matching" width="720" />
+  <a href="https://melomaniac.dev/#video">
+    <img src="assets/screenshots/promo-video-cover.webp" alt="Ver Melomaniac v5.15 en 54 segundos" width="760" />
+  </a>
 </p>
 
-*Transferencia y comparación de versiones en 14 s. Más capturas y clips en [la web](https://melomaniac.dev/?lang=es).*
+<p align="center">
+  <em>Mira Melomaniac v5.15 en 54 segundos en <a href="https://melomaniac.dev/#video">melomaniac.dev</a> o en <a href="https://youtu.be/D4VmXur4TG4">YouTube</a>.</em>
+</p>
 
 ---
 

@@ -35,10 +35,14 @@ Desktop and Android application to **transfer playlists between YouTube Music, A
 **Performance on low-spec computers.** Between releases, Melomaniac is actively optimized to start faster, use less memory, and load libraries more quickly, so it can run well even on hardware with limited resources.
 
 <p align="center">
-  <img src="assets/screenshots/demo-en.gif" alt="Melomaniac demo: playlist transfer and track matching" width="720" />
+  <a href="https://melomaniac.dev/#video">
+    <img src="assets/screenshots/promo-video-cover.webp" alt="Watch Melomaniac v5.15 in 54 seconds" width="760" />
+  </a>
 </p>
 
-*Playlist transfer and track matching in 14 seconds. More screenshots and clips on [the website](https://melomaniac.dev/?lang=en).*
+<p align="center">
+  <em>Watch Melomaniac v5.15 in 54 seconds on <a href="https://melomaniac.dev/#video">melomaniac.dev</a> or <a href="https://youtu.be/D4VmXur4TG4">YouTube</a>.</em>
+</p>
 
 ---
 
