@@ -317,7 +317,7 @@ def _needs_fast_ticker(bar) -> bool:
             return True
         for cb in list(bar._pos_listeners):
             owner = getattr(cb, "__self__", None)
-            if getattr(owner, "actively_visible", False) and getattr(owner, "_synced", False):
+            if getattr(owner, "actively_visible", False) and getattr(owner, "_status", "") == "synced":
                 return True
     fade_s = int(getattr(settings_store, "get_fade_seconds", lambda: 0)() or 0)
     if (
@@ -673,7 +673,7 @@ def _sync_ui(bar) -> None:
         bar._badge_box.visible = False
         bar._refresh_track_spectrum("")
 
-    bar._play_btn.icon_text.value = PIcons.PAUSE if playing else PIcons.PLAY
+    bar._play_btn.icon_text.value = PIcons.PAUSE if bar.wants_playback else PIcons.PLAY
     bar._play_btn.icon_text.font_family = FONT_PHOSPHOR_FILL
     bar._play_btn.disabled = not has_queue
     bar._play_btn.opacity = 0.4 if not has_queue else 1.0

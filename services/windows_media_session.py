@@ -34,6 +34,7 @@ _STATUSES = {
     "playing": MediaPlaybackStatus.PLAYING,
     "paused": MediaPlaybackStatus.PAUSED,
     "stopped": MediaPlaybackStatus.STOPPED,
+    "buffering": MediaPlaybackStatus.CHANGING,
 }
 
 

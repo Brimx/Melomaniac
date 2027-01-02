@@ -186,6 +186,8 @@ class PlayerBar(ft.Container):
         self._persist_seq: int = 0
         self._persist_lock = threading.Lock()
         self._stream_req_seq: int = 0
+        self._resolving_seq: int | None = None
+        self._resolve_paused: bool = False
         self._prefetch_task: asyncio.Task | None = None
         self._prefetch_seq: int = 0
         self._expected_playing_stream: PlayableTrack | None = None
@@ -380,6 +382,18 @@ class PlayerBar(ft.Container):
     def is_playing(self) -> bool:
         return self._audio_state == fta.AudioState.PLAYING
 
+    @property
+    def resolution_pending(self) -> bool:
+        """Hay una resolución de stream vigente (un stop u otra carga la invalidan)."""
+        return self._resolving_seq == self._stream_req_seq
+
+    @property
+    def wants_playback(self) -> bool:
+        """Intención de sonar: lo que alternan play/pausa, aun sin audio todavía."""
+        if self.resolution_pending:
+            return not self._resolve_paused
+        return self.is_playing
+
     def subscribe(self, cb: Callable[[], None]) -> None:
         if cb not in self._listeners:
             self._listeners.append(cb)
@@ -545,8 +559,8 @@ class PlayerBar(ft.Container):
             self._on_next_click()
         elif act == "previous":
             self._on_prev_click()
-        elif (act == "play" and self._audio_state != fta.AudioState.PLAYING) or (
-            act == "pause" and self._audio_state == fta.AudioState.PLAYING
+        elif (act == "play" and not self.wants_playback) or (
+            act == "pause" and self.wants_playback
         ):
             self._on_play_pause_click()
 
@@ -794,6 +808,7 @@ class PlayerBar(ft.Container):
         )
 
     _refresh_stream_and_play = bar_playback._refresh_stream_and_play
+    _spawn_stream_refresh = bar_playback._spawn_stream_refresh
     _cancel_stream_prefetch = bar_playback._cancel_stream_prefetch
     _upcoming_pending_streams = bar_playback._upcoming_pending_streams
     _schedule_stream_prefetch = bar_playback._schedule_stream_prefetch
@@ -802,6 +817,7 @@ class PlayerBar(ft.Container):
     def _stop_playback(self) -> None:
         if self.listening:
             self.listening.finish("stop")
+        self._on_new_playback()
         self._media_session.end_transition()
         self._discord.end_transition()
         self._reset_radio_context()
@@ -888,6 +904,7 @@ class PlayerBar(ft.Container):
 
     # ── eventos de controles ───────────────────────────────────────────
 
+    _on_new_playback = bar_transport._on_new_playback
     _on_play_pause_click = bar_transport._on_play_pause_click
     _on_prev_click = bar_transport._on_prev_click
     _on_next_click = bar_transport._on_next_click
@@ -1067,14 +1084,11 @@ class PlayerBar(ft.Container):
                 self._expected_playing_stream = None
                 self._stream_req_seq += 1
                 resume_ms = pos_ms if is_mid_track_drop else 0
-                self._spawn_ui_task(
-                    self._refresh_stream_and_play(
-                        cur_item,
-                        self._stream_req_seq,
-                        seek_ms=resume_ms,
-                        is_retry=True,
-                        extension_failed=is_startup_drop,
-                    )
+                self._spawn_stream_refresh(
+                    cur_item,
+                    seek_ms=resume_ms,
+                    is_retry=True,
+                    extension_failed=is_startup_drop,
                 )
                 return
             if is_unexpected_stop:
@@ -1138,6 +1152,7 @@ class PlayerBar(ft.Container):
         if state == fta.AudioState.COMPLETED:
             self._expected_playing_stream = None
             if self.queue.repeat == RepeatMode.ONE and self.queue.current is not None:
+                self._on_new_playback()
                 self._crossfade_triggered = False
                 self._position_ms = 0
                 self._audio_state = fta.AudioState.PLAYING

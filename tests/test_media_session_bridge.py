@@ -86,6 +86,10 @@ class _FakePlayer:
         self._duration_ms = 210_000
         self.actions = []
 
+    @property
+    def wants_playback(self) -> bool:
+        return self._audio_state is fta.AudioState.PLAYING
+
     def _log(self, _msg: str) -> None:
         pass
 

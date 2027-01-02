@@ -1358,10 +1358,12 @@ class NowPlayingScene(ft.Container):
                 self._disc.set_spinning(self._should_spin_disc())
             self._letra_view.refresh_track()
 
-        transport_sig = (playing, has_queue, q.shuffle, q.repeat)
+        # El botón refleja la intención: con el stream resolviéndose ya ofrece pausa.
+        wants = bool(getattr(self.player_bar, "wants_playback", playing))
+        transport_sig = (playing, wants, has_queue, q.shuffle, q.repeat)
         if transport_sig != self._last_transport_sig:
             self._last_transport_sig = transport_sig
-            play_glyph = PIcons.PAUSE if playing else PIcons.PLAY
+            play_glyph = PIcons.PAUSE if wants else PIcons.PLAY
             self._play_btn.icon_text.value = play_glyph
             self._play_btn.icon_text.font_family = FONT_PHOSPHOR_FILL
             self._play_btn.disabled = not has_queue

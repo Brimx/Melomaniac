@@ -40,6 +40,8 @@ _STATUSES = {
     "playing": MPNowPlayingPlaybackStatePlaying,
     "paused": MPNowPlayingPlaybackStatePaused,
     "stopped": MPNowPlayingPlaybackStateStopped,
+    # Sin estado nativo de carga: «sonando» con velocidad 0 conserva los controles.
+    "buffering": MPNowPlayingPlaybackStatePlaying,
 }
 
 

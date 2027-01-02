@@ -137,7 +137,7 @@ class MediaSessionController:
 
     def begin_transition(self) -> None:
         """Conserva la sesión existente mientras se prepara la siguiente pista."""
-        if self._android and self._active and not self._closed and self._transition_task is None:
+        if self._active and not self._closed and self._transition_task is None:
             self._transition_task = self._player._page_ref.run_task(self._expire_transition)
 
     def end_transition(self) -> None:
@@ -220,7 +220,8 @@ class MediaSessionController:
                     if self._active:
                         try:
                             await self._control.set_playback_state(
-                                status="buffering", position_ms=int(p._position_ms or 0),
+                                status="paused" if getattr(p, "_resolve_paused", False) else "buffering",
+                                position_ms=int(p._position_ms or 0),
                             )
                         except Exception as exc:
                             p._log(f"[MediaSession] Falló publicar la transición: {type(exc).__name__}")
@@ -340,7 +341,7 @@ class MediaSessionController:
         if self._closed or not self._active:
             return
         p = self._player
-        playing = normalize_playback_state(p._audio_state) == PlaybackState.PLAYING
+        playing = p.wants_playback
         if action == "play_pause" or (action == "play" and not playing) or (action == "pause" and playing):
             p._on_play_pause_click()
         elif action == "stop":

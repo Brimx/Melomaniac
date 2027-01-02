@@ -959,7 +959,7 @@ class LyricsPane(ft.Container):
             if word_idx == self._word_idx or time.monotonic() < self._word_hold:
                 return []
             boxes = [
-                self._sing(i, MOTION_HOVER_MS if i < word_idx else self._fill_ms(i))
+                self._sing(i, MOTION_HOVER_MS if i < word_idx else self._fill_ms(i, pos_ms=pos_ms))
                 for i in range(self._word_idx + 1, word_idx + 1)
             ]
             self._word_idx = word_idx
@@ -983,7 +983,11 @@ class LyricsPane(ft.Container):
         return touched
 
     def _build_units(self, row: int, sung: int) -> ft.Row:
-        """Fila de palabras; hasta ``sung`` ya rellenas. Cada una: texto tenue + recorte brillante."""
+        """Fila de palabras; hasta ``sung`` ya rellenas.
+
+        Cada una lleva dos recortes complementarios, brillante y tenue. Nunca se superponen:
+        dos capas del mismo texto suman sus bordes y pegan la tilde a la letra.
+        """
         family = font_family_for(self._line_controls[row][2], "bold")
         # Se lee al construir: el cambio de tema reescribe los tokens del módulo.
         bright = TEXT_PRIMARY
@@ -996,32 +1000,40 @@ class LyricsPane(ft.Container):
                 app_text(word, size=self._word_size, color=c, font_family=family, no_wrap=True)
                 for c in (dim, bright)
             )
-            # El recorte entra desde la izquierda y el texto va al revés: se queda quieto.
-            inner = ft.Container(lit, offset=ft.Offset(0 if done else 1, 0), animate_offset=fill)
-            clip = ft.Container(
-                inner,
-                clip_behavior=ft.ClipBehavior.HARD_EDGE,
-                offset=ft.Offset(0 if done else -1, 0),
-                animate_offset=fill,
-            )
+            # Cada recorte se desliza y su texto va al revés: la letra se queda quieta.
+            layers = []
+            for content, shift in ((text, 1 if done else 0), (lit, 0 if done else -1)):
+                inner = ft.Container(content, offset=ft.Offset(-shift, 0), animate_offset=fill)
+                clip = ft.Container(
+                    inner,
+                    clip_behavior=ft.ClipBehavior.HARD_EDGE,
+                    offset=ft.Offset(shift, 0),
+                    animate_offset=fill,
+                )
+                layers.append((clip, inner))
             box = ft.Container(
-                ft.Stack([text, clip]),
+                ft.Stack([clip for clip, _inner in layers]),
                 offset=ft.Offset(0, 0 if done else LYRIC_WORD_RISE),
                 animate_offset=rise,
             )
-            self._units.append((box, clip, inner))
+            self._units.append((box, *layers))
         return ft.Row([u[0] for u in self._units], wrap=True, spacing=0, run_spacing=0)
 
     def _sing(self, i: int, ms: int) -> ft.Container:
-        box, clip, inner = self._units[i]
-        clip.animate_offset = inner.animate_offset = ft.Animation(ms, ft.AnimationCurve.LINEAR)
-        clip.offset = ft.Offset(0, 0)
-        inner.offset = ft.Offset(0, 0)
+        box, *layers = self._units[i]
+        fill = ft.Animation(ms, ft.AnimationCurve.LINEAR)
+        for (clip, inner), shift in zip(layers, (1, 0)):
+            clip.animate_offset = inner.animate_offset = fill
+            clip.offset = ft.Offset(shift, 0)
+            inner.offset = ft.Offset(-shift, 0)
         box.offset = ft.Offset(0, 0)
         return box
 
-    def _fill_ms(self, i: int, row: int | None = None) -> int:
-        """Duración del relleno: hasta la palabra (o línea) siguiente, con topes."""
+    def _fill_ms(self, i: int, row: int | None = None, pos_ms: int = 0) -> int:
+        """Duración del relleno: hasta la palabra (o línea) siguiente, con topes.
+
+        Si la palabra empieza tarde (``pos_ms``), se acorta para no solaparse con la siguiente.
+        """
         row = self._word_row if row is None else row
         units = self._line_words[row]
         if i + 1 < len(units):
@@ -1030,7 +1042,8 @@ class LyricsPane(ft.Container):
             span = self._line_times[row + 1] - units[i][0]
         else:
             span = LYRIC_WORD_FILL_MAX_MS
-        span = min(LYRIC_WORD_FILL_MAX_MS, max(LYRIC_WORD_FILL_MIN_MS, span))
+        span = min(LYRIC_WORD_FILL_MAX_MS, span) - max(0, pos_ms - units[i][0])
+        span = max(LYRIC_WORD_FILL_MIN_MS, span)
         return int(span / self._speed())
 
     def _speed(self) -> float:

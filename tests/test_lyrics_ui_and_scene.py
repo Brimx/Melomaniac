@@ -597,7 +597,7 @@ class TestLyricsPaneWords(unittest.IsolatedAsyncioTestCase):
         ))
 
     def _sung(self) -> int:
-        return sum(clip.offset.x == 0 for _box, clip, _inner in self.pane._units)
+        return sum(clip.offset.x == 0 for _box, _dim, (clip, _inner) in self.pane._units)
 
     def _start(self, pos: int = 1100) -> None:
         """Activa la línea reproduciendo y pasa la espera de montaje."""
@@ -626,10 +626,12 @@ class TestLyricsPaneWords(unittest.IsolatedAsyncioTestCase):
         self._start()
         self.updates.clear()
         self.pane.sync_position(2100)
-        box, clip, inner = self.pane._units[1]
+        box, dim, (clip, inner) = self.pane._units[1]
         self.assertEqual(self.updates, [(box,)])
         self.assertEqual((box.offset.y, clip.offset.x, inner.offset.x), (0, 0, 0))
-        self.assertEqual(clip.animate_offset.duration, 900)
+        # La capa tenue se retira entera: superpuesta, engorda bordes y tildes.
+        self.assertEqual((dim[0].offset.x, dim[1].offset.x), (1, -1))
+        self.assertEqual(clip.animate_offset.duration, 800)  # empezó 100 ms tarde
         self.assertEqual(self._sung(), 2)
 
     def test_late_tick_completes_skipped_words_quickly(self) -> None:
@@ -638,8 +640,8 @@ class TestLyricsPaneWords(unittest.IsolatedAsyncioTestCase):
         self.pane.sync_position(3100)
         boxes = tuple(u[0] for u in self.pane._units[1:])
         self.assertEqual(self.updates, [boxes])
-        self.assertEqual(self.pane._units[1][1].animate_offset.duration, MOTION_HOVER_MS)
-        self.assertEqual(self.pane._units[2][1].animate_offset.duration, 900)
+        self.assertEqual(self.pane._units[1][2][0].animate_offset.duration, MOTION_HOVER_MS)
+        self.assertEqual(self.pane._units[2][2][0].animate_offset.duration, 800)  # empezó 100 ms tarde
 
     def test_seek_and_pause_show_words_complete(self) -> None:
         self.pane.sync_position(2100)  # entra a media línea

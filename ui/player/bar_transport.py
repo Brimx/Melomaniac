@@ -14,12 +14,42 @@ from ui.components.widgets import safe_update
 from ui.theme.tokens import PLAYER_PROGRESS_ANIM_MS
 
 
+def _on_new_playback(bar) -> None:
+    """Empieza otra reproducción: el arrastre y la pausa pedida a la anterior no aplican."""
+    bar._resolve_paused = False
+    for view in (bar, bar._now_playing_scene):
+        if view is not None and view._scrubbing:
+            view._scrubbing = False
+            view._progress_fill.animate = ft.Animation(
+                PLAYER_PROGRESS_ANIM_MS, ft.AnimationCurve.EASE_IN_OUT
+            )
+            bar._last_notified_pos = (-1, -1)
+
+
+def _toggle_resolve_intent(bar) -> None:
+    """Play/pausa mientras se resuelve el stream: cambia la intención sin relanzar nada."""
+    bar._resolve_paused = not bar._resolve_paused
+    if bar._resolve_paused and bar._audio_state == fta.AudioState.PLAYING:
+        # Reintento de un stream caído: el audio atascado no debe arrancar por su cuenta.
+        bar._media_session.begin_transition()
+        bar._discord.begin_transition()
+        bar._call_audio("pause")
+        bar._audio_state = fta.AudioState.STOPPED
+        bar._stop_ticker()
+    bar._sync_ui()
+    bar._notify_listeners()
+    bar._notify_mpris()
+
+
 def _on_play_pause_click(bar, _e=None) -> None:
     cur = bar.queue.current
     if cur is None:
         if bar.queue.order:
             bar.queue.select(0)
             bar._load_and_play_current()
+        return
+    if bar.resolution_pending:
+        _toggle_resolve_intent(bar)
         return
     fade_s = int(getattr(settings_store, "get_fade_seconds", lambda: 0)() or 0)
     if bar._audio_state == fta.AudioState.PLAYING:
@@ -49,7 +79,9 @@ def _on_play_pause_click(bar, _e=None) -> None:
                 else max(0, int(bar._position_ms))
             )
             bar._pending_seek_ms = None
-            bar._load_and_play_current(seek_ms=resume_pos, _is_retry=bool(cur.is_stream))
+            bar._load_and_play_current(
+                seek_ms=resume_pos, _is_retry=bool(cur.is_stream), _same_track=True
+            )
             return
         bar._cancel_fade()
         bar._audio_state = fta.AudioState.PLAYING
@@ -256,11 +288,7 @@ def _on_volume_change(bar, e: ft.ControlEvent) -> None:
         val = float(e.control.value or 0.0)
     except (TypeError, ValueError):
         val = 1.0
-    bar._volume = max(0.0, min(1.0, val))
-    if bar._volume > 0 and bar._muted:
-        bar._muted = False
-    bar._apply_volume(user_initiated=True)
-    bar._sync_volume_icon()
+    bar.set_volume_level(val, persist=False)
 
 
 def _apply_volume(bar, *, user_initiated: bool = False) -> None:

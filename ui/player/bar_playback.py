@@ -434,6 +434,7 @@ def _begin_crossfade_to_next(bar, fade_s: int) -> bool:
         return True
 
     bar._cancel_fade()
+    bar._on_new_playback()
     bar._stream_req_seq += 1
     bar._crossfade_triggered = True
     bar._expected_playing_stream = nxt if nxt.is_stream else None
@@ -510,6 +511,7 @@ def _skip_unresolvable(bar, message: str) -> None:
     max_streak = min(4, max(1, len(bar.queue.order)))
     if (
         bar._stream_fail_streak >= max_streak
+        or getattr(bar, "_resolve_paused", False)  # pidió pausa: la siguiente no debe sonar
         or bar.queue.repeat == RepeatMode.ONE
         or bar.queue.next() is None
     ):
@@ -528,7 +530,27 @@ def _skip_unresolvable(bar, message: str) -> None:
         bar._load_and_play_current()
 
 
+def _spawn_stream_refresh(bar, item: PlayableTrack, **kwargs) -> None:
+    """Lanza la resolución de ``item`` y la marca como vigente para play/pausa."""
+    bar._resolving_seq = bar._stream_req_seq
+    bar._spawn_ui_task(bar._refresh_stream_and_play(item, bar._stream_req_seq, **kwargs))
+
+
 async def _refresh_stream_and_play(
+    bar,
+    item: PlayableTrack,
+    req_seq: int,
+    **kwargs,
+) -> None:
+    try:
+        await _resolve_and_play(bar, item, req_seq, **kwargs)
+    finally:
+        # También si el resolutor falla: play/pausa debe poder reintentar.
+        if getattr(bar, "_resolving_seq", None) == req_seq:
+            bar._resolving_seq = None
+
+
+async def _resolve_and_play(
     bar,
     item: PlayableTrack,
     req_seq: int,
@@ -576,7 +598,7 @@ async def _refresh_stream_and_play(
                 idx = bar.queue._find_track_index(item)
                 if idx >= 0:
                     bar.queue.tracks[idx] = replacement
-                bar._load_and_play_current(seek_ms=seek_ms)
+                bar._load_and_play_current(seek_ms=seek_ms, _same_track=True)
                 return
         err = t(str(info.get("error") or "player.bar.stream_resolve_failed"))
         bar._skip_unresolvable(f"{item.track.name}: {err}")
@@ -588,7 +610,32 @@ async def _refresh_stream_and_play(
     idx = bar.queue._find_track_index(item)
     if idx >= 0:
         bar.queue.tracks[idx] = fresh
-    bar._load_and_play_current(seek_ms=seek_ms, _is_retry=is_retry)
+    if getattr(bar, "_resolve_paused", False):
+        _hold_resolved_paused(bar, fresh, seek_ms)
+        return
+    bar._load_and_play_current(seek_ms=seek_ms, _is_retry=is_retry, _same_track=True)
+
+
+def _hold_resolved_paused(bar, item: PlayableTrack, seek_ms: int) -> None:
+    """Deja la pista resuelta en pausa sin cargarla; Reproducir la carga como al restaurar."""
+    dur_ms = max(0, int(item.duration_ms or 0))
+    pos_ms = max(0, int(seek_ms or 0))
+    if dur_ms > 0:
+        pos_ms = min(pos_ms, max(0, dur_ms - 1000))
+    bar._resolve_paused = False
+    bar._resolving_seq = None
+    bar._position_ms = pos_ms
+    bar._pending_seek_ms = pos_ms
+    bar._duration_ms = dur_ms
+    bar._backend_loaded_src = None
+    bar._audio_state = fta.AudioState.PAUSED
+    bar._stop_ticker()
+    bar._discord.end_transition()
+    bar._sync_ui()
+    bar._notify_listeners()
+    bar._notify_mpris_playing(item)
+    bar._persist_playback_state()
+    bar._schedule_stream_prefetch()
 
 
 def _cancel_stream_prefetch(bar) -> None:
@@ -716,7 +763,11 @@ def _schedule_stream_prefetch(
     bar._prefetch_task = bar._spawn_ui_task(_prefetch())
 
 
-def _load_and_play_current(bar, *, seek_ms: int = 0, _is_retry: bool = False) -> None:
+def _load_and_play_current(
+    bar, *, seek_ms: int = 0, _is_retry: bool = False, _same_track: bool = False
+) -> None:
+    if not _same_track:
+        bar._on_new_playback()
     if bar.listening:
         if _is_retry:
             bar.listening.boundary()
@@ -759,6 +810,8 @@ def _load_and_play_current(bar, *, seek_ms: int = 0, _is_retry: bool = False) ->
                 # El audio anterior no debe seguir sonando mientras se resuelve el siguiente.
                 bar._call_audio("pause")
             bar._audio_state = fta.AudioState.STOPPED
+            # Antes de pintar: el botón y la sesión ya deben saber que hay resolución.
+            bar._resolving_seq = req_seq
             bar._media_session.notify()
             bar._sync_ui()
             try:
@@ -767,9 +820,7 @@ def _load_and_play_current(bar, *, seek_ms: int = 0, _is_retry: bool = False) ->
             except Exception:
                 pass
             bar._notify_listeners()
-            bar._spawn_ui_task(
-                bar._refresh_stream_and_play(cur, req_seq, seek_ms=seek_ms, is_retry=_is_retry)
-            )
+            bar._spawn_stream_refresh(cur, seek_ms=seek_ms, is_retry=_is_retry)
             return
         src = bar._playable_src(cur)
         if src:
@@ -936,14 +987,8 @@ async def _ensure_playback_started(
             bar._expected_playing_stream = None
             bar._stream_req_seq += 1
             bar._log("[AUDIO] Stream sin avance inicial; reintentando resolución.")
-            bar._spawn_ui_task(
-                bar._refresh_stream_and_play(
-                    cur_item,
-                    bar._stream_req_seq,
-                    seek_ms=start_pos,
-                    is_retry=True,
-                    extension_failed=True,
-                )
+            bar._spawn_stream_refresh(
+                cur_item, seek_ms=start_pos, is_retry=True, extension_failed=True
             )
             return
         bar._log("[AUDIO] La reproducción no arrancó a tiempo; revirtiendo a pausa.")

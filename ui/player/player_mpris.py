@@ -59,39 +59,44 @@ class MprisController:
             p._log(f"[MPRIS] No se pudo iniciar: {exc}")
 
     def _raise_window(self) -> None:
+        page = self._player._page_ref
+
+        async def _to_front() -> None:
+            page.window.visible = True
+            page.window.minimized = False
+            page.update()
+            await page.window.to_front()
+
         try:
-            if hasattr(self._player._page_ref, "window"):
-                self._player._page_ref.window.focus()
-        except Exception:  # noqa: BLE001
-            pass
+            if hasattr(page, "window"):
+                page.run_task(_to_front)
+        except Exception as exc:  # noqa: BLE001
+            self._player._log(f"[MPRIS] No se pudo mostrar la ventana: {exc}")
 
     def _quit_window(self) -> None:
+        page = self._player._page_ref
         try:
-            if hasattr(self._player._page_ref, "window"):
-                self._player._page_ref.window.close()
-        except Exception:  # noqa: BLE001
-            pass
+            if hasattr(page, "window"):
+                # Con prevent_close, app.py recibe "close" y hace el cierre normal.
+                page.run_task(page.window.close)
+        except Exception as exc:  # noqa: BLE001
+            self._player._log(f"[MPRIS] No se pudo cerrar la ventana: {exc}")
 
     def _play(self) -> None:
-        if normalize_playback_state(self._player._audio_state) != PlaybackState.PLAYING:
+        if not self._player.wants_playback:
             self._player._on_play_pause_click()
 
     def _pause(self) -> None:
-        if normalize_playback_state(self._player._audio_state) == PlaybackState.PLAYING:
+        if self._player.wants_playback:
             self._player._on_play_pause_click()
 
     def _seek_to(self, target_ms: int) -> None:
         p = self._player
-        if p.queue.current is None:
+        if p.queue.current is None or p._duration_ms <= 0:
             return
-        target_ms = max(0, int(target_ms))
-        if p._duration_ms > 0:
-            target_ms = min(target_ms, p._duration_ms)
-        p._position_ms = target_ms
-        p._call_audio("seek", target_ms)
-        p._update_progress_visual(target_ms)
+        p.seek_to(target_ms)
         if p._dbus_mpris is not None:
-            p._dbus_mpris.notify_seeked(target_ms)
+            p._dbus_mpris.notify_seeked(p._position_ms)
 
     def _seek_by(self, offset_ms: int) -> None:
         self._seek_to(self._player._position_ms + int(offset_ms))
@@ -111,14 +116,8 @@ class MprisController:
 
     def _set_volume(self, value: float) -> None:
         p = self._player
-        p._volume = max(0.0, min(1.0, float(value)))
         p._muted = False
-        p._apply_volume()
-        p._vol_slider.value = p._volume
-        p._sync_volume_icon()
-        set_vol = getattr(settings_store, "set_volume", None)
-        if callable(set_vol):
-            set_vol(p._volume)
+        p.set_volume_level(value, persist=True)
 
     def notify(self) -> None:
         """Sincroniza estado, modos y posición con el servicio MPRIS."""

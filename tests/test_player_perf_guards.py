@@ -104,7 +104,7 @@ class TestPlayerPerfGuards(unittest.TestCase):
 
             class _FakeLyrics:
                 actively_visible = True
-                _synced = True
+                _status = "synced"  # el atributo real de LyricsPane
 
                 def on_pos(self, _p: int, _d: int) -> None:
                     pass
@@ -164,7 +164,7 @@ class TestPlayerPerfGuards(unittest.TestCase):
 
         class _FakeLyrics:
             actively_visible = True
-            _synced = True
+            _status = "synced"  # el atributo real de LyricsPane
 
             def on_pos(self, _p: int, _d: int) -> None:
                 pass
