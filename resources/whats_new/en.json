@@ -1,4 +1,46 @@
 {
+  "5.15.0": {
+    "headline": "Mini player, word-by-word lyrics, integrations and tray music",
+    "summary": "5.15.0 adds the always-on-top mini player, word-by-word lyrics, Discord, ListenBrainz and stats.fm, tray music and more Flow variety.",
+    "items": [
+      {
+        "kind": "feat",
+        "icon": "PLAYLIST",
+        "title": "Mini player",
+        "body": "The window shrinks to a pill, card or cover, or opens a panel with Lyrics, Queue and Actions; press Ctrl+Shift+M."
+      },
+      {
+        "kind": "feat",
+        "icon": "SPARKLE",
+        "title": "Word-by-word lyrics",
+        "body": "Synced lyrics light up and lift each word as it is sung."
+      },
+      {
+        "kind": "feat",
+        "icon": "HEART",
+        "title": "Integrations",
+        "body": "Discord Rich Presence, ListenBrainz scrobbling and stats.fm history for Statistics and Flow, in Settings → Connections."
+      },
+      {
+        "kind": "feat",
+        "icon": "QUEUE",
+        "title": "Music in the tray",
+        "body": "Closing to the tray keeps music playing, and the menu shows the current track with Play/Pause, Previous and Next."
+      },
+      {
+        "kind": "improvement",
+        "icon": "DISC",
+        "title": "More varied Flow",
+        "body": "At most 3 songs per artist and 2 per album, Complete the album, and downloads from each card."
+      },
+      {
+        "kind": "fix",
+        "icon": "WRENCH",
+        "title": "Downloads and controls",
+        "body": "Windows downloads use your Music folder and never Program Files; pause and media keys respond while tracks change."
+      }
+    ]
+  },
   "5.14.1": {
     "headline": "Manage, bar layout and new releases fixes",
     "summary": "5.14.1 fixes the Transfer bar on phones, bar layout changes on desktop and new releases.",

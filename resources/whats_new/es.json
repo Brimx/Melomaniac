@@ -1,4 +1,46 @@
 {
+  "5.15.0": {
+    "headline": "Mini reproductor, letra por palabra, integraciones y música en la bandeja",
+    "summary": "La 5.15.0 suma el mini reproductor siempre encima, letra palabra por palabra, Discord, ListenBrainz y stats.fm, música en la bandeja y más variedad en Flow.",
+    "items": [
+      {
+        "kind": "feat",
+        "icon": "PLAYLIST",
+        "title": "Mini reproductor",
+        "body": "La ventana se vuelve píldora, tarjeta o portada, o un panel con Letra, Cola y Acciones; se abre con Ctrl+Mayús+M."
+      },
+      {
+        "kind": "feat",
+        "icon": "SPARKLE",
+        "title": "Letra palabra por palabra",
+        "body": "La letra sincronizada ilumina y eleva cada palabra al cantarse."
+      },
+      {
+        "kind": "feat",
+        "icon": "HEART",
+        "title": "Integraciones",
+        "body": "Discord Rich Presence, envío a ListenBrainz y lectura de stats.fm para Estadísticas y Flow, en Configuración → Conexiones."
+      },
+      {
+        "kind": "feat",
+        "icon": "QUEUE",
+        "title": "Música en la bandeja",
+        "body": "Al cerrar a la bandeja la música sigue sonando y el menú ofrece la pista actual, Reproducir/Pausar, Anterior y Siguiente."
+      },
+      {
+        "kind": "improvement",
+        "icon": "DISC",
+        "title": "Flow más variado",
+        "body": "Máximo 3 canciones por artista y 2 por disco, «Completa el álbum» y descargas desde cada tarjeta."
+      },
+      {
+        "kind": "fix",
+        "icon": "WRENCH",
+        "title": "Descargas y controles",
+        "body": "Las descargas en Windows usan tu carpeta Música y nunca Program Files; la pausa y las teclas multimedia responden al cambiar de pista."
+      }
+    ]
+  },
   "5.14.1": {
     "headline": "Arreglos de Gestión, disposición y lanzamientos",
     "summary": "La 5.14.1 corrige la barra de Transferir en el móvil, el cambio de disposición en PC y los nuevos lanzamientos.",

@@ -2,16 +2,21 @@
 
 **English** · [Español](CHANGELOG.es.md)
 
-## Unreleased
+## 5.15.0 — 2027-01-01
 
-- **Music in the tray (desktop).** With **Keep in the tray on close** enabled and a song loaded, closing the window now shuts down the graphics process and frees its memory while playback, queue, equalizer, system media controls, Discord and downloads carry on. Opening it again brings back the same view, size and position.
+- **Music in the tray (desktop).** With **Keep in the tray on close** enabled and a song loaded, closing the window now shuts down the graphics process and frees its memory while playback, queue, equalizer, system media controls, Discord and downloads carry on. The tray menu shows the current track and offers Play/Pause, Previous and Next. Opening it again brings back the same view, size and position.
 - **Mini player (desktop).** The window shrinks to a pill, card or cover view, or opens into a panel with **Lyrics**, **Queue** and **Actions** tabs. Open it from the player bar or with Ctrl+Shift+M. It stays on top on Windows, macOS and X11; on Wayland the crossed pin shows how to set it up on your desktop, with a rule to copy for Hyprland, Niri, Sway, labwc and Wayfire.
 - **Word-by-word lyrics.** Synced lyrics light up and lift each word as it is sung, when the song has word timings.
 - **Lyrics.** The word sweep no longer stalls and words are no longer drawn twice.
 - **Playback controls while a track changes.** Pause, seek and media keys are now honoured while the next track is loading.
 - **Track actions.** The menu now offers **Remove from Favorites** for a song you already marked, and **Remove from queue** on the current song starts the next one.
+- **Integrations (Settings → Connections).** Discord Rich Presence shows the current track, artist, album, cover and progress (desktop, off by default). ListenBrainz sends your plays to your account with opt-in consent. stats.fm imports your listening history for Statistics and Flow with separate permissions for each.
 - **Flow, more variety.** At most 3 songs per artist and 2 per album while there are alternatives. Saving, downloading or hiding a recommendation only changes that slot and, when possible, brings in another artist.
 - **Flow, "Complete the album" and downloads.** A new shelf gathers the albums you only have in part, and each recommendation can be downloaded from its card. Downloaded songs are no longer recommended, even before the Library has indexed them.
+- **Downloads on Windows.** The default folder is now `<Music>/Melomaniac` (using the system's Music folder, localized as *Música* where applicable), so it never falls back to `Program Files\...\downloads` (`WinError 5: Access denied`). Existing downloads under Documents are preserved, and unwritable targets fall back to the user profile or a temporary folder.
+- **Integration accounts in Settings.** The ListenBrainz and stats.fm rows no longer stay stuck on "Loading…": Settings now receives the app state needed to read account status.
+- **Cleaner console.** yt-dlp fallback attempts no longer print red errors during playback or downloads; they are handled silently and playback keeps using the direct Innertube path first.
+- **License and code signing.** Added a code signing policy and made the GPL-3.0 license detectable by tools.
 
 ## 5.14.1 — 2026-12-31
 

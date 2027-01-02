@@ -2,16 +2,21 @@
 
 [English](CHANGELOG.md) · **Español**
 
-## Sin publicar
+## 5.15.0 — 2027-01-01
 
-- **Música en la bandeja (PC).** Con **Mantener en la bandeja al cerrar** y una canción cargada, cerrar la ventana apaga el proceso gráfico y libera su memoria mientras siguen la reproducción, la cola, el ecualizador, los controles multimedia, Discord y las descargas. Al volver se abre la misma vista, con su tamaño y posición.
+- **Música en la bandeja (PC).** Con **Mantener en la bandeja al cerrar** y una canción cargada, cerrar la ventana apaga el proceso gráfico y libera su memoria mientras siguen la reproducción, la cola, el ecualizador, los controles multimedia, Discord y las descargas. El menú de la bandeja muestra la pista actual y ofrece Reproducir/Pausar, Anterior y Siguiente. Al volver se abre la misma vista, con su tamaño y posición.
 - **Mini reproductor (PC).** La ventana se reduce a píldora, tarjeta o portada, o se abre en un panel con las pestañas **Letra**, **Cola** y **Acciones**. Se abre desde la barra de reproducción o con Ctrl+Mayús+M. Queda siempre encima en Windows, macOS y X11; en Wayland el pin tachado explica cómo activarlo en tu escritorio, con una regla para copiar en Hyprland, Niri, Sway, labwc y Wayfire.
 - **Letra palabra por palabra.** La letra sincronizada ilumina y eleva cada palabra al cantarse, cuando la canción tiene tiempos por palabra.
 - **Letra.** El barrido por palabra ya no se detiene y las palabras no se dibujan dos veces.
 - **Controles durante un cambio de pista.** Pausar, saltar y las teclas multimedia se respetan mientras carga la pista siguiente.
 - **Acciones de la pista.** El menú ofrece **Quitar de Favoritos** en una canción ya marcada, y **Quitar de la cola** sobre la canción actual hace sonar la siguiente.
+- **Integraciones (Configuración → Conexiones).** Discord Rich Presence muestra la pista actual, artista, álbum, portada y progreso (PC, apagado por defecto). ListenBrainz envía tus escuchas a tu cuenta con consentimiento opt-in. stats.fm importa tu historial de escuchas para Estadísticas y Flow con permisos separados para cada una.
 - **Flow, más variedad.** Como mucho 3 canciones por artista y 2 por disco mientras haya alternativas. Al guardar, descargar u ocultar una recomendación solo cambia ese hueco y, si es posible, entra otro artista.
 - **Flow, «Completa el álbum» y descargas.** Una fila nueva reúne los discos que tienes a medias, y cada recomendación se puede descargar desde su tarjeta. Lo ya descargado deja de recomendarse aunque Biblioteca no lo haya indexado.
+- **Descargas en Windows.** La carpeta por defecto pasa a `<Música>/Melomaniac` (carpeta de música del sistema, *Music* en inglés), así que nunca cae en `Program Files\...\downloads` (`WinError 5: Acceso denegado`). Se conservan las descargas previas en Documentos y, si no se puede escribir, se cae al perfil del usuario o a una carpeta temporal.
+- **Cuentas de integraciones en Configuración.** Las filas de ListenBrainz y stats.fm ya no se quedan en «Cargando…»: Configuración recibe ahora el estado de la app necesario para leer el estado de las cuentas.
+- **Consola más limpia.** Los intentos de respaldo de yt-dlp ya no imprimen errores rojos durante la reproducción o las descargas; se manejan en silencio y la reproducción sigue usando primero la ruta directa de Innertube.
+- **Licencia y firma de código.** Se añadió una política de firma de código y se hizo detectable la licencia GPL-3.0 por herramientas.
 
 ## 5.14.1 — 2026-12-31
 

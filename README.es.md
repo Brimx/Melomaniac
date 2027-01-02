@@ -42,9 +42,6 @@ Aplicación de escritorio y Android para **transferir playlists entre YouTube Mu
 
 ---
 
-> [!NOTE]
-> **¡Felices fiestas!** 🎄 Melomaniac se toma un descanso por las fiestas. Volvemos después de año nuevo con más cambios. ¡Gracias por escuchar en 2026!
-
 > [!IMPORTANT]
 > **Si usas la 5.11.0 en Android o Linux, necesitas actualizar.** Tiene dos fallos graves:
 >
@@ -52,6 +49,8 @@ Aplicación de escritorio y Android para **transferir playlists entre YouTube Mu
 > - **Linux:** el AppImage no reproduce sonido en sistemas basados en Arch, ni con `mpv` instalado. El `.tar.gz` y los paquetes nativos comparten la causa y pueden fallar, según la distribución.
 >
 > Los dos están corregidos en la [5.12.0](https://github.com/Brimx/Melomaniac/releases/tag/v5.12.0). En Android, instálala encima de la 5.11.0: no desinstales, o perderás tus datos. Estos fallos no afectan a Windows ni a macOS.
+
+**5.15.0** añade un mini reproductor siempre encima, letra sincronizada palabra por palabra, Discord Rich Presence, integraciones con ListenBrainz y stats.fm, un menú de bandeja con controles y música en hibernación, y más variedad en Flow con «Completa el álbum» y descargas. Consulta el [historial de cambios](CHANGELOG.es.md).
 
 **5.14.0** añade gestos en el reproductor (mantener pulsado con vibración y deslizar en móvil, clic derecho en escritorio), barra móvil compactable al desplazarte con re-toque para subir, radios recientes en Inicio de Biblioteca, bordes más sutiles con **Alto contraste** en vivo, indicadores en píldora y deslizadores Material 3 en Redondo, skeletons adaptables y una auditoría a fondo de estabilidad y concurrencia. Consulta el [historial de cambios](CHANGELOG.es.md).
 

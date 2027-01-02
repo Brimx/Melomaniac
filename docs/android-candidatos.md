@@ -3,7 +3,7 @@
 Usar el entorno de desarrollo de `requirements.txt`, Python 3.14, Java 17, Flutter y los SDK/NDK indicados en `.github/workflows/build-binaries.yml`. El comando de entrada prepara un proyecto temporal y el wheel Android de SpotAPI con hash de origen fijo. La referencia local de `pyproject.toml` se resuelve dentro de ese entorno temporal. Ejecutar desde el checkout Git.
 
 ```powershell
-python scripts/build_android.py --version 5.14.1 --arch arm64-v8a --output build/apk/Melomaniac-test.apk
+python scripts/build_android.py --version 5.15.0 --arch arm64-v8a --output build/apk/Melomaniac-test.apk
 python scripts/run_android_avd.py --arch x86_64
 ```
 
