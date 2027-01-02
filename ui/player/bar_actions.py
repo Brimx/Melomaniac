@@ -123,12 +123,7 @@ def build_active_track_actions(bar) -> list:
     plat = str(getattr(tr, "platform", "") or "")
     is_fav = False
     try:
-        is_fav = bool(
-            favorites_store.is_favorite_track(
-                cur,
-                source_path="" if getattr(cur, "is_stream", False) else (cur.path or ""),
-            )
-        )
+        is_fav = bool(favorites_store.is_favorite_track(cur))
     except Exception:
         is_fav = False
     actions: list[ContextMenuAction] = [
@@ -149,6 +144,7 @@ def build_active_track_actions(bar) -> list:
         actions.append(
             ContextMenuAction(
                 t("search.btn.view_artist"),
+                opens_app=True,
                 icon=PIcons.MUSIC_NOTES,
                 on_click=lambda a=artist_name, p=plat: bar._on_view_artist(a, p),
             )
@@ -157,6 +153,7 @@ def build_active_track_actions(bar) -> list:
         actions.append(
             ContextMenuAction(
                 t("search.btn.view_album"),
+                opens_app=True,
                 icon=PIcons.DISC,
                 on_click=lambda alb=album_name, a=artist_name, p=plat: bar._on_view_album(alb, a, p),
             )
@@ -165,6 +162,7 @@ def build_active_track_actions(bar) -> list:
         actions.append(
             ContextMenuAction(
                 t("search.detail.add_to_playlist"),
+                opens_app=True,
                 icon=PIcons.PLAYLIST,
                 on_click=lambda: bar._on_add_to_playlist(tr),
                 divider_before=bool(actions),
@@ -255,7 +253,7 @@ def build_active_track_actions(bar) -> list:
             ContextMenuAction(
                 t("player.queue.remove"),
                 icon=PIcons.TRASH,
-                on_click=lambda i=idx: bar._remove_active_from_queue(i),
+                on_click=lambda i=idx: bar.remove_queue_index(i),
                 danger=True,
                 divider_before=True,
             )

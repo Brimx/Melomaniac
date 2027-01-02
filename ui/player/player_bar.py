@@ -487,15 +487,6 @@ class PlayerBar(ft.Container):
     download_active_track = bar_actions.download_active_track
     build_active_track_actions = bar_actions.build_active_track_actions
 
-    def _remove_active_from_queue(self, index: int) -> None:
-        if hasattr(self, "remove_from_queue"):
-            self.remove_from_queue(index)
-            return
-        if 0 <= index < len(self.queue.order):
-            self.queue.remove(index)
-            self._sync_ui()
-            self._notify_listeners()
-
     _title_marquee_can_run = bar_visuals._title_marquee_can_run
     _stop_title_marquee = bar_visuals._stop_title_marquee
     _sync_title_marquee = bar_visuals._sync_title_marquee
@@ -504,6 +495,9 @@ class PlayerBar(ft.Container):
 
     # El ensamblado de la app inyecta el observador. La barra no abre archivos.
     listening = None
+    # Vista del mini reproductor mientras está activo; la barra queda tapada.
+    _mini_view = None
+    _on_open_mini: Callable[[], None] | None = None
 
     def seek_to(self, target_ms: int) -> None:
         """Salta a ``target_ms`` si hay pista cargada con duración conocida."""
@@ -1188,6 +1182,8 @@ class PlayerBar(ft.Container):
     _stop_ticker = bar_visuals._stop_ticker
 
     def _is_scene_covering_bar(self) -> bool:
+        if self._mini_view is not None:
+            return True
         scene = self._now_playing_scene
         return bool(scene is not None and getattr(scene, "is_open", False))
 

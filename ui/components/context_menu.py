@@ -50,6 +50,7 @@ class ContextMenuAction:
     visible: bool = True
     divider_before: bool = False
     heading_before: str | None = None
+    opens_app: bool = False  # abre una vista o un diálogo: no cabe en el mini
 
 
 def _menu_heading(label: str) -> ft.Text:

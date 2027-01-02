@@ -202,8 +202,8 @@ class NowPlayingScene(ft.Container):
             fit=ft.StackFit.EXPAND,
             controls=[self._amb_blur_clip],
         )
-        self._amb_blobs, self._amb_drivers = scene_ambient._build_ambient_blobs()
-        self._amb_size = (0.0, 0.0)
+        self._amb = scene_ambient.AmbientLayer()
+        self._amb_blobs, self._amb_drivers = self._amb.stack, self._amb.drivers
         scene_ambient._layout_ambient(self, self._scene_w or 1280.0, scene_h or 800.0)
 
         # ── Columna izquierda: funda + disco + controles ───────────────

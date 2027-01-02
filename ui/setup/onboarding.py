@@ -193,6 +193,10 @@ def _step_player(view: "OnboardingView") -> list[ft.Control]:
     ]
     if not (is_android(view._page_ref) or is_mobile_preview()):
         items.append(
+            _feature(PIcons.PICTURE_IN_PICTURE, t("setup.onboarding.player.mini_title"),
+                     t("setup.onboarding.player.mini_desc")),
+        )
+        items.append(
             _feature(PIcons.KEY, t("setup.onboarding.player.shortcuts_title"),
                      t("setup.onboarding.player.shortcuts_desc")),
         )

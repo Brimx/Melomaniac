@@ -182,6 +182,12 @@ def fmt_ms(ms: int | None) -> str:
     return f"{minutes}:{seconds:02d}"
 
 
+def mini_view(page: object) -> object | None:
+    """Vista del mini reproductor activo en ``page``; ``None`` en la ventana principal."""
+    view = getattr(page, "_mini_view", None)
+    return view if getattr(view, "is_mini_view", False) is True else None
+
+
 def limit_label(shown: int, total: int) -> str:
     """Texto de ayuda canónico para listas de diálogo truncadas."""
     return (

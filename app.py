@@ -116,9 +116,14 @@ def _mount_scaled(page: ft.Page, content: ft.Control) -> None:
 
     scale_host = ft.Container(content=content, left=0, right=0, top=0, bottom=0)
     page._ui_scale_host = scale_host  # type: ignore[attr-defined]
+    # Capa hermana del mini reproductor: se alterna `visible`, sin mover controles.
+    mini_host = ft.Container(visible=False, left=0, right=0, top=0, bottom=0)
+    page._mini_host = mini_host  # type: ignore[attr-defined]
     sync_ui_scale_viewport(page)
     page.controls.clear()
-    page.add(ft.Stack([scale_host], expand=True, clip_behavior=ft.ClipBehavior.HARD_EDGE))
+    page.add(ft.Stack(
+        [scale_host, mini_host], expand=True, clip_behavior=ft.ClipBehavior.HARD_EDGE
+    ))
 
 
 async def _choose_language(page: ft.Page) -> None:
@@ -844,6 +849,7 @@ async def main(page: ft.Page) -> None:
             nonlocal closing_to_tray
             if _shutdown_once[0] or closing_to_tray:
                 return
+            ui.mini.save_geometry()
             if mobile_size is not None or not settings_store.get_close_to_tray():
                 if mobile_size is None and settings_store.get_background_sync():
                     from services.desktop_tray import start_background
@@ -865,6 +871,8 @@ async def main(page: ft.Page) -> None:
                 page.update()
                 action = await desktop_tray.wait_for_handoff(process, state)
                 if action in ("open", "downloads"):
+                    # Desde la bandeja se vuelve siempre a la ventana principal.
+                    await ui.mini.exit()
                     page.window.visible = True
                     page.window.minimized = False
                     if action == "downloads":
@@ -904,6 +912,9 @@ async def main(page: ft.Page) -> None:
             if ev_name == "close":
                 page.run_task(_close_desktop)
                 return
+            if ev_name == "hide" and ui.mini.transitioning:
+                return  # ocultación del propio cambio de ventana: no se suspende nada
+            ui.mini.on_window_event(ev_name)
             tb = getattr(ui, "_title_bar", None)
             if tb is not None and ev_name in ("maximize", "unmaximize", "restore"):
                 tb.sync_maximized(ev_name == "maximize")
@@ -961,6 +972,7 @@ async def main(page: ft.Page) -> None:
                             if asyncio.iscoroutine(res):
                                 await res
                         if show_downloads:
+                            await ui.mini.exit()
                             ui._select_module(2)
                         page.update()
                     except Exception:

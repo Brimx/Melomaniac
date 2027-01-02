@@ -59,6 +59,7 @@ from core.i18n import t, tn
 from services import settings_store
 from ui.dialogs.transfer_report import TransferReportDialog
 from ui.components.widgets import (
+    mini_view,
     app_text_field,
     close_dialog,
     notify,
@@ -80,6 +81,7 @@ from ui.shell.keymap import (
 )
 from ui.shell.main_actions import ActionsController
 from ui.shell.main_layout import LayoutController, compute_contextual_actions_state
+from ui.shell.mini_mode import MiniMode
 from ui.shell.nav_rail import (
     FLOW_MODULE_IDX, HOME_MODULE_IDX,
 )
@@ -136,6 +138,7 @@ class PlaylistManagerUI:
 
     # Número de filas skeleton mostradas durante carga
     SKELETON_COUNT = 14
+    mini: MiniMode | None = None
     _CONTROLLER_ATTRS = ("_layout", "_actions", "_catalog", "_divisions")
 
     def __getattr__(self, name: str):
@@ -233,6 +236,7 @@ class PlaylistManagerUI:
         self._divisions = DivisionController(self)
         self._actions = ActionsController(self)
         self._catalog = CatalogController(self)
+        self.mini = MiniMode(page, self)
         self._layout = LayoutController(self)
 
         self._build_sidebar()
@@ -274,6 +278,9 @@ class PlaylistManagerUI:
             self.player_bar._on_add_to_playlist = _add_to_playlist
             self.player_bar._on_open_playlist = self._open_playlist_from_home
             self.player_bar._app_state = self.state
+            if self.mini.available():
+                self.player_bar._on_open_mini = self.mini.request_toggle
+                self.player_bar._mini_btn.visible = True
             if hasattr(self.player_bar, "restore_last_playback"):
                 try:
                     self.player_bar.restore_last_playback()
@@ -342,6 +349,11 @@ class PlaylistManagerUI:
         def _on_resize(_):
             from ui.components.widgets import sync_ui_scale_viewport
 
+            if self.mini.active:
+                # La app está oculta: ni recalcula ni se actualiza.
+                self.mini.on_page_resize()
+                return
+
             scale_factor = sync_ui_scale_viewport(self.page)
             self._telemetry.sync_mode()
             try:
@@ -368,7 +380,7 @@ class PlaylistManagerUI:
             except Exception:
                 pass
             self.page.update()
-        page.on_resize = _on_resize
+        page.on_resize = self._on_page_resize = _on_resize
 
         def _on_platform_brightness_change(e=None):
             from ui.shell.nav_rail import apply_bg_texture
@@ -382,6 +394,8 @@ class PlaylistManagerUI:
                 return
             reload_theme_live(self.page, "system")
             apply_bg_texture(getattr(self, "_bg_texture_layer", None))
+            if self.mini.active:
+                self.mini.view.layout(self.page.width, self.page.height, force=True)
             safe_update(self.page)
 
         page.on_platform_brightness_change = _on_platform_brightness_change
@@ -583,7 +597,7 @@ class PlaylistManagerUI:
             pb.set_ui_suspended(want)
         dl = getattr(self, "_panel_descargas", None)
         if dl is not None and hasattr(dl, "set_ui_suspended"):
-            dl.set_ui_suspended(want)
+            dl.set_ui_suspended(want or mini_view(self.page) is not None)
         if not want and getattr(self, "_gestion_dirty", False) and getattr(self, "_current_module", 0) == 0:
             self._on_state_changed()
 
@@ -600,7 +614,7 @@ class PlaylistManagerUI:
                 lib_state = getattr(self, "library_state", None)
                 if lib_state is not None and hasattr(lib_state, "notify"):
                     lib_state.notify()
-        if getattr(self, "_ui_suspended", False):
+        if getattr(self, "_ui_suspended", False) or mini_view(self.page) is not None:
             self._gestion_dirty = True
             return
         refresh_badge = getattr(self, "_refresh_rail_downloads_badge", None)
@@ -938,6 +952,9 @@ class PlaylistManagerUI:
             scene = getattr(pb, "_now_playing_scene", None)
             if scene is not None:
                 roots.append(scene)
+        mini_root = getattr(getattr(self.mini, "view", None), "root", None)
+        if mini_root is not None:
+            roots.append(mini_root)
         return roots
 
     def refresh_surface_chrome(self, *, update: bool = True) -> None:
@@ -1094,7 +1111,8 @@ class PlaylistManagerUI:
         try:
             for rem in range(seconds, 0, -1):
                 banner_text.value = t("manage.circuit.rate_limit", platform=platform, sec=rem)
-                safe_update(banner_text)
+                if mini_view(getattr(self, "page", None)) is None:
+                    safe_update(banner_text)
                 await asyncio.sleep(1)
         finally:
             if getattr(self, "_countdown_task", None) is asyncio.current_task():

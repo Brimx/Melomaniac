@@ -2,6 +2,14 @@
 
 [English](CHANGELOG.md) · **Español**
 
+## Sin publicar
+
+- **Mini reproductor (PC).** La ventana se reduce a píldora, tarjeta o portada, o se abre en un panel con las pestañas **Letra**, **Cola** y **Acciones**. Se abre desde la barra de reproducción o con Ctrl+Mayús+M. Queda siempre encima en Windows, macOS y X11; en Wayland el pin tachado explica cómo activarlo en tu escritorio, con una regla para copiar en Hyprland, Niri, Sway, labwc y Wayfire.
+- **Letra palabra por palabra.** La letra sincronizada ilumina y eleva cada palabra al cantarse, cuando la canción tiene tiempos por palabra.
+- **Letra.** El barrido por palabra ya no se detiene y las palabras no se dibujan dos veces.
+- **Controles durante un cambio de pista.** Pausar, saltar y las teclas multimedia se respetan mientras carga la pista siguiente.
+- **Acciones de la pista.** El menú ofrece **Quitar de Favoritos** en una canción ya marcada, y **Quitar de la cola** sobre la canción actual hace sonar la siguiente.
+
 ## 5.14.1 — 2026-12-31
 
 - **Botón Transferir en el móvil.** Con barras flotantes o efecto cristal, la barra de **Transferir** y ⋮ de Gestión quedaba tapada por el mini reproductor y la navegación. Ahora va encima de ellos, sigue su forma y su cristal, y se ajusta si no suena nada o el dock se compacta.

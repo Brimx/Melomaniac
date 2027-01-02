@@ -245,6 +245,10 @@ def _setup_keyboard_and_regions(ui) -> None:
             fn()
 
     def _on_keyboard_event(e: ft.KeyboardEvent) -> None:
+        mini = getattr(ui, "mini", None)
+        if mini is not None and (mini.active or mini.transitioning):
+            mini.handle_key(e)
+            return
         in_input = is_editable_control(getattr(e, "control", None))
         key_norm = normalize_key(getattr(e, "key", ""))
         if (
@@ -270,6 +274,7 @@ def _setup_keyboard_and_regions(ui) -> None:
             "prev_track": (getattr(pb, "_on_prev_click", None) or (lambda: None)),
             "next_track": (getattr(pb, "_on_next_click", None) or (lambda: None)),
             "toggle_rail": getattr(ui, "_toggle_rail", lambda: None),
+            "toggle_mini": mini.request_toggle if mini is not None else lambda: None,
             "open_feedback": ui.open_feedback,
         }
         dispatch_key_event(e, handlers, in_text_input=in_input)

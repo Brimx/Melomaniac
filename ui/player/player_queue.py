@@ -41,6 +41,7 @@ from ui.components.widgets import (
     empty_state,
     notify,
     safe_update,
+    mini_view,
     section_label,
     selection_border,
     spawn_task,
@@ -1078,7 +1079,7 @@ class PlayerQueuePanel(ft.Container):
                 pass
 
     def refresh(self) -> None:
-        if not self._is_open:
+        if not self._is_open or mini_view(self._page_ref) is not None:
             self._queue_dirty = True
             return
         if self._active_tab != _TAB_COLA:

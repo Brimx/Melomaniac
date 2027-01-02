@@ -8,7 +8,7 @@ from typing import Any
 import flet as ft
 
 from core.i18n import t, tn
-from ui.components.base import control_page, safe_update
+from ui.components.base import control_page, mini_view, safe_update
 from ui.components.scaling import app_text
 from ui.theme.fonts import FONT_HEADLINE, FONT_HEADLINE_BOLD, FONT_TEXT, mono_family
 from ui.theme.icons import PIcons, app_icon
@@ -402,6 +402,11 @@ def notify(
     duration: int | None = None,
 ) -> ft.SnackBar:
     """Toast flotante en esquina inferior derecha con duración máxima garantizada."""
+    mini = mini_view(page)
+    if mini is not None:
+        # Un SnackBar taparía el mini entero: el aviso ocupa su línea de artista.
+        mini.show_notice(msg, kind)
+        return ft.SnackBar(content=ft.Text(msg))
     from ui.components.surfaces import apply_surface_style
     from ui.mobile import is_compact
     from ui.theme import tokens as _tok

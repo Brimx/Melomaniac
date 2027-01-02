@@ -108,6 +108,11 @@ async def _open_playback_review(bar, track: Track, reason: str = "") -> Track | 
     )
     from ui.theme.icons import PIcons
 
+    mini = getattr(bar, "_mini_view", None)
+    # El diálogo no cabe en el mini: espera a que el usuario vuelva a la app.
+    if mini is not None and not await mini.ask_review():
+        return None
+
     loop = asyncio.get_running_loop()
     fut: asyncio.Future[Track | None] = loop.create_future()
     panel_ref: dict[str, AlternativeSearchPanel] = {}

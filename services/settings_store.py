@@ -39,6 +39,7 @@ _KEY_LAST_SEEN_WHATS_NEW = "last_seen_whats_new_version"
 _KEY_QUEUE_OPEN = "queue_panel_open"
 _KEY_QUEUE_TAB = "queue_panel_tab"
 _KEY_LAST_MODULE = "last_active_module"
+_KEY_MINI = "mini_player"
 _KEY_STREAM_QUALITY_WIFI = "stream_quality_wifi"
 _KEY_STREAM_QUALITY_CELLULAR = "stream_quality_cellular"
 _KEY_DOWNLOAD_QUALITY = "download_quality"
@@ -1136,6 +1137,35 @@ def get_scene_ambient_bg() -> bool:
 def set_scene_ambient_bg(enabled: bool) -> None:
     """Persiste el fondo ambiental en la escena Reproduciendo."""
     _set_bool(_KEY_SCENE_AMBIENT_BG, enabled)
+
+
+def get_mini_prefs() -> dict[str, Any]:
+    """Último tamaño (nunca el panel), posición, fijado y avisos de primer plano del mini."""
+    raw = load_settings().get(_KEY_MINI)
+    raw = raw if isinstance(raw, dict) else {}
+    prefs: dict[str, Any] = {
+        "mode": raw.get("mode") if raw.get("mode") in ("pill", "card", "cover") else "card",
+        "pinned": _coerce_bool(raw.get("pinned"), True),
+        # Compositor para el que el usuario dijo «Ya lo configuré», y si ya se avisó.
+        "pin_done": str(raw.get("pin_done") or ""),
+        "pin_notice": _coerce_bool(raw.get("pin_notice"), False),
+    }
+    for key in ("left", "top"):
+        val = raw.get(key)
+        ok = isinstance(val, (int, float)) and not isinstance(val, bool)
+        prefs[key] = float(val) if ok else None
+    return prefs
+
+
+def set_mini_prefs(**changes: Any) -> None:
+    """Fusiona ``changes`` (mode, pinned, left, top, pin_done, pin_notice) sin avisar a los suscriptores."""
+    with _LOCK:
+        data = load_settings()
+        old = data.get(_KEY_MINI) if isinstance(data.get(_KEY_MINI), dict) else {}
+        new = {**old, **changes}
+        if new != old:
+            data[_KEY_MINI] = new
+            save_settings(data, notify=False)
 
 
 def get_scene_blur_bg() -> bool:

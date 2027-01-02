@@ -189,12 +189,44 @@ TITLE_BAR_BTN_W         = 42
 PLAYER_THUMB_SIZE       = 44
 PLAYER_PROGRESS_H       = 4
 PLAYER_PROGRESS_ANIM_MS = RAIL_ITEM_ANIM_MS
+
+# Mini reproductor: tamaños fijos (px lógicos, sin marco y antes de la escala de interfaz).
+MINI_SIZES: dict[str, tuple[int, int]] = {
+    "panel": (360, 560),
+    "cover": (320, 320),
+    "card": (360, 136),
+    "pill": (380, 72),
+}
+MINI_BTN            = 28
+MINI_PLAY_BTN       = 36
+MINI_COVER_PILL     = 56
+MINI_COVER_CARD     = 48
+MINI_VOLUME_W       = 50
+MINI_TIME_W         = 34
+MINI_PROGRESS_H     = 4
+MINI_PROGRESS_HIT   = 24
+MINI_EDGE_H         = 3    # progreso en el borde de la píldora
+MINI_EDGE_HIT       = 12
+MINI_STEP_MS        = 100  # el cliente aplica tamaño y límites en parches separados
+MINI_CHECK_MS       = 300  # comprobación del tamaño aplicado, con un solo reintento
+MINI_NOTICE_MS      = 3000
+MINI_COVER_PANEL    = 44
+MINI_TAB_H          = 30
+MINI_ACTION_H       = 36
+MINI_QUEUE_ROW_H    = 48
+MINI_QUEUE_THUMB    = 36
+MINI_QUEUE_AHEAD    = 10   # filas construidas a cada lado de las visibles
+# Controles sobre la carátula: velo fijo y texto claro en cualquier tema.
+MINI_SCRIM          = "#E6000000"
+MINI_SCRIM_SOFT     = "#CC000000"
+MINI_ON_SCRIM       = "#FFF5F1EA"
+MINI_ON_SCRIM_MUTED = "#FFD5DAE4"
 FADER_KNOB_W            = 4
 FADER_KNOB_H            = 12
 FADER_TRACK_H           = 4
 FADER_HIT_H             = 24
 PLAYER_CENTER_MAX_W     = 560
-PLAYER_BAR_TOOLS_MAX_W  = 268
+PLAYER_BAR_TOOLS_MAX_W  = 300
 # Marquee del título: recorre el nombre largo y vuelve a su inicio.
 PLAYER_TITLE_MARQUEE_SLIDE_MS = 5200
 PLAYER_TITLE_MARQUEE_HOLD_MS  = 1200

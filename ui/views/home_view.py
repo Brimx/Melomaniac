@@ -22,6 +22,7 @@ from ui.components.widgets import (
     apply_paper_relief,
     fmt_ms,
     safe_update,
+    mini_view,
 )
 from ui.shell.nav_rail import FLOW_MODULE_IDX, SYNC_MODULE_IDX
 from ui.theme.fonts import (
@@ -272,14 +273,14 @@ class HomeView(ft.Container):
         super().will_unmount()
 
     def _on_external_change(self) -> None:
-        if not self.visible:
+        if not self.visible or mini_view(self._page_ref) is not None:
             self._home_dirty = True
             return
         self.refresh(update=True)
 
     def _on_player_change(self) -> None:
         self._capture_last_playback(persist=True)
-        if not self.visible:
+        if not self.visible or mini_view(self._page_ref) is not None:
             self._home_dirty = True
             return
         self._sync_continuar(update=True)
@@ -288,7 +289,7 @@ class HomeView(ft.Container):
         if self._last_playback is not None:
             self._last_playback["position_ms"] = int(pos_ms or 0)
             self._last_playback["duration_ms"] = int(dur_ms or 0)
-        if not self.visible:
+        if not self.visible or mini_view(self._page_ref) is not None:
             return
         self._sync_progress_bar(pos_ms, dur_ms, update=True)
 

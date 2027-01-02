@@ -477,6 +477,45 @@ def _sync_volume_icon(bar) -> None:
         pass
 
 
+def ambient_gradient(pair: tuple[str, str] | None) -> ft.LinearGradient:
+    """Degradado lateral con los dos colores de la portada (acento si no los hay)."""
+    from ui.theme.tokens import is_light_theme
+
+    light = is_light_theme()
+    if pair is not None:
+        c1, c2 = pair
+        a1, a2 = (0.28, 0.12) if light else (0.45, 0.20)
+        colors = [
+            ft.Colors.with_opacity(a1, c1),
+            ft.Colors.with_opacity(a2, c2),
+            ft.Colors.TRANSPARENT,
+        ]
+    else:
+        a1 = 0.16 if light else 0.26
+        colors = [
+            ft.Colors.with_opacity(a1, ACCENT),
+            ft.Colors.with_opacity(a1 * 0.45, ACCENT),
+            ft.Colors.TRANSPARENT,
+        ]
+    return ft.LinearGradient(
+        begin=ft.Alignment.CENTER_LEFT,
+        end=ft.Alignment.CENTER_RIGHT,
+        colors=colors,
+        stops=[0.0, 0.55, 1.0],
+    )
+
+
+def load_ambient_pair(img_url: str) -> tuple[bool, tuple[str, str] | None]:
+    """(portada resuelta, colores) para el degradado. Bloquea: llamar en un hilo."""
+    try:
+        cover_src = cover_art.resolve_local_cover(img_url)
+        if cover_src is None:
+            return False, None
+        return True, cover_art.extract_ambient_pair(cover_src, max_y=0.28)
+    except Exception:
+        return False, None
+
+
 def _apply_bar_ambient(
     bar,
     pair: tuple[str, str] | None,
@@ -498,30 +537,7 @@ def _apply_bar_ambient(
             except Exception:
                 pass
         return
-    from ui.theme.tokens import is_light_theme
-
-    light = is_light_theme()
-    if pair is not None:
-        c1, c2 = pair
-        a1, a2 = (0.28, 0.12) if light else (0.45, 0.20)
-        colors = [
-            ft.Colors.with_opacity(a1, c1),
-            ft.Colors.with_opacity(a2, c2),
-            ft.Colors.TRANSPARENT,
-        ]
-    else:
-        a1 = 0.16 if light else 0.26
-        colors = [
-            ft.Colors.with_opacity(a1, ACCENT),
-            ft.Colors.with_opacity(a1 * 0.45, ACCENT),
-            ft.Colors.TRANSPARENT,
-        ]
-    wash.gradient = ft.LinearGradient(
-        begin=ft.Alignment.CENTER_LEFT,
-        end=ft.Alignment.CENTER_RIGHT,
-        colors=colors,
-        stops=[0.0, 0.55, 1.0],
-    )
+    wash.gradient = ambient_gradient(pair)
     wash.opacity = 1.0 if playing else 0.45
     for viz in (getattr(bar, "_viz_left", None), getattr(bar, "_viz_right", None)):
         if viz is not None:
@@ -568,16 +584,7 @@ def _refresh_bar_ambient(bar, img_url: str, *, has_track: bool, playing: bool) -
     gen = bar._ambient_gen
 
     async def _load() -> None:
-        def _worker() -> tuple[bool, tuple[str, str] | None]:
-            try:
-                cover_src = cover_art.resolve_local_cover(img_url)
-                if cover_src is None:
-                    return False, None
-                return True, cover_art.extract_ambient_pair(cover_src, max_y=0.28)
-            except Exception:
-                return False, None
-
-        resolved_ok, pair = await asyncio.to_thread(_worker)
+        resolved_ok, pair = await asyncio.to_thread(load_ambient_pair, img_url)
         if gen != bar._ambient_gen or bar._disposed:
             return
         if resolved_ok:
@@ -607,6 +614,15 @@ def _refresh_bar_ambient(bar, img_url: str, *, has_track: bool, playing: bool) -
 
 def _sync_ui(bar) -> None:
     cur = bar.queue.current
+    mini = bar._mini_view
+    if mini is not None:
+        # La barra está tapada: solo se pinta el mini y al salir se repinta entera.
+        if cur is not None and bar._duration_ms <= 0 and cur.duration_ms > 0:
+            bar._duration_ms = cur.duration_ms
+        mini.refresh()
+        if not bar._scrubbing:
+            bar._update_progress_visual(bar._position_ms)
+        return
     has_queue = bool(bar.queue.order)
     playing = bar._audio_state == fta.AudioState.PLAYING
 

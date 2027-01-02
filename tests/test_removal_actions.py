@@ -414,7 +414,7 @@ class TrackMenusCoverageTests(unittest.TestCase):
             _page_ref=MagicMock(),
             _app_state=None,
             start_radio=MagicMock(),
-            _remove_active_from_queue=MagicMock(),
+            remove_queue_index=MagicMock(),
         )
         with patch("services.favorites_store.is_favorite_track", return_value=False):
             actions = build_active_track_actions(bar)

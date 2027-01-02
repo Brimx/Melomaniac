@@ -60,6 +60,8 @@ class PIcons:
     ARROW_UP = "\ue08e"  # arrow-up
     ARROW_LEFT = "\ue058"  # arrow-left
     ARROW_RIGHT = "\ue06c"  # arrow-right
+    CORNERS_OUT = "\ue1d0"  # corners-out (volver a la ventana principal)
+    PICTURE_IN_PICTURE = "\ue64c"  # picture-in-picture (mini reproductor)
     CARET_DOWN = "\ue136"  # caret-down
     CARET_UP = "\ue13c"  # caret-up
     CARET_LEFT = "\ue138"  # caret-left

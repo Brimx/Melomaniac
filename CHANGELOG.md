@@ -2,6 +2,14 @@
 
 **English** · [Español](CHANGELOG.es.md)
 
+## Unreleased
+
+- **Mini player (desktop).** The window shrinks to a pill, card or cover view, or opens into a panel with **Lyrics**, **Queue** and **Actions** tabs. Open it from the player bar or with Ctrl+Shift+M. It stays on top on Windows, macOS and X11; on Wayland the crossed pin shows how to set it up on your desktop, with a rule to copy for Hyprland, Niri, Sway, labwc and Wayfire.
+- **Word-by-word lyrics.** Synced lyrics light up and lift each word as it is sung, when the song has word timings.
+- **Lyrics.** The word sweep no longer stalls and words are no longer drawn twice.
+- **Playback controls while a track changes.** Pause, seek and media keys are now honoured while the next track is loading.
+- **Track actions.** The menu now offers **Remove from Favorites** for a song you already marked, and **Remove from queue** on the current song starts the next one.
+
 ## 5.14.1 — 2026-12-31
 
 - **Transfer button on phones.** With floating bars or the glass effect, the **Transfer** and ⋮ bar in Manage was hidden behind the mini player and navigation. It now rests on top of them, follows their shape and glass style, and adjusts when nothing is playing or the dock compacts.

@@ -35,6 +35,7 @@ from ui.components.base import (  # noqa: F401
     control_page,
     is_mounted,
     safe_update,
+    mini_view,
     debounce,
     fmt_ms,
     limit_label,

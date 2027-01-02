@@ -24,6 +24,8 @@ def _on_new_playback(bar) -> None:
                 PLAYER_PROGRESS_ANIM_MS, ft.AnimationCurve.EASE_IN_OUT
             )
             bar._last_notified_pos = (-1, -1)
+    if bar._mini_view is not None:
+        bar._mini_view.cancel_scrub()
 
 
 def _toggle_resolve_intent(bar) -> None:

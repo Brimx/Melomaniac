@@ -207,6 +207,12 @@ SHORTCUTS: tuple[Shortcut, ...] = (
         category="playback",
     ),
     Shortcut(
+        action="toggle_mini",
+        description_key="shortcuts.toggle_mini",
+        chords=(KeyChord("m", ctrl=True, shift=True, allow_in_input=True),),
+        category="playback",
+    ),
+    Shortcut(
         action="nav_up",
         description_key="shortcuts.nav_up",
         chords=(KeyChord("Arrow Up", allow_in_input=False),),

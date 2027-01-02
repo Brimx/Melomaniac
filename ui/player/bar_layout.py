@@ -1293,6 +1293,8 @@ class NeoVolumeFader(ft.Container):
 
 
 def _build_volume_and_queue_section(bar) -> ft.Row:
+    from ui.shell.keymap import format_shortcut_hint
+
     # [volumen]
     bar._mute_btn = app_icon_button(
         glyph=PIcons.SPEAKER_HIGH,
@@ -1326,6 +1328,17 @@ def _build_volume_and_queue_section(bar) -> ft.Row:
         on_click=lambda _e: bar._open_lyrics_panel(),
         width=32,
         height=32,
+    )
+    # Visible solo donde el mini existe (lo decide la app al montar la barra).
+    bar._mini_btn = app_icon_button(
+        glyph=PIcons.PICTURE_IN_PICTURE,
+        size=16,
+        icon_color=TEXT_MUTED,
+        tooltip=f"{t('player.mini.open')} ({format_shortcut_hint('toggle_mini')})",
+        on_click=lambda _e: bar._on_open_mini() if bar._on_open_mini else None,
+        width=28,
+        height=28,
+        visible=False,
     )
     bar._queue_icon = app_icon(PIcons.QUEUE, size=16, color=TEXT_PRIMARY)
     bar._queue_count_txt = app_text(
@@ -1407,7 +1420,10 @@ def _build_volume_and_queue_section(bar) -> ft.Row:
     bar._autoplay_btn = None
 
     return ft.Row(
-        controls=[bar._ab_btn, bar._eq_btn, bar._output_device_btn, vol_row, bar._lyrics_btn, bar._queue_btn],
+        controls=[
+            bar._ab_btn, bar._eq_btn, bar._output_device_btn, vol_row,
+            bar._lyrics_btn, bar._queue_btn, bar._mini_btn,
+        ],
         spacing=SPACE_1,
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
         tight=True,

@@ -90,9 +90,77 @@ def _build_ambient_blobs() -> tuple[ft.Stack, list[MotionDriver]]:
     return stack, drivers
 
 
+class AmbientLayer:
+    """Las tres manchas, sus drivers, su tamaño y su generación.
+
+    «Reproduciendo» y el panel del mini reproductor tienen cada uno la suya.
+    """
+
+    def __init__(self) -> None:
+        self.stack, self.drivers = _build_ambient_blobs()
+        self.size = (0.0, 0.0)
+        self.gen = 0
+
+    def layout(self, width: float, height: float, *, force: bool = False, update: bool = True) -> None:
+        """Coloca y dimensiona las manchas según la vista."""
+        if width <= 0 or height <= 0:
+            return
+        if not force and (width, height) == self.size:
+            return
+        self.size = (width, height)
+        for driver, (ax, ay, radius, _alpha, _points) in zip(self.drivers, _BLOBS):
+            side = 2.0 * radius * min(width, height)
+            blob = driver.control
+            blob.left = (ax + 1.0) / 2.0 * width - side / 2.0
+            blob.top = (ay + 1.0) / 2.0 * height - side / 2.0
+            blob.width = blob.height = side
+            driver.motion.unit = (width / side, height / side)
+            image = blob.content.content
+            if isinstance(image, ft.Image):
+                image.width = image.height = side
+        if update:
+            safe_update(self.stack)
+
+    def set_colors(
+        self, pair: tuple[str, str], *, fade_ms: int, force: bool = False, key_suffix: object = ""
+    ) -> None:
+        for driver, png, color in zip(self.drivers, _blob_pngs(pair), _blob_colors(pair)):
+            switcher = driver.control.content
+            switcher.duration = switcher.reverse_duration = fade_ms
+            cur_img = switcher.content
+            same_key = getattr(cur_img, "key", None) == color
+            same_size = (
+                isinstance(cur_img, ft.Image)
+                and cur_img.width == driver.control.width
+                and cur_img.height == driver.control.height
+            )
+            if png is None or (not force and same_key and same_size):
+                continue
+            switcher.content = ft.Image(
+                key=f"{color}_{key_suffix}" if force else color,
+                src=png,
+                width=driver.control.width,
+                height=driver.control.height,
+                fit=ft.BoxFit.FILL,
+                gapless_playback=True,
+            )
+
+    def clear(self) -> None:
+        self.gen += 1
+        for idx, driver in enumerate(self.drivers):
+            switcher = driver.control.content
+            if isinstance(switcher.content, ft.Image):
+                switcher.content = ft.Container(key=f"amb_empty_{idx}_{self.gen}")
+
+    def set_motion(self, active: bool) -> None:
+        """Deriva lenta de las manchas; quietas en su sitio cuando no procede."""
+        for driver in self.drivers:
+            driver.set(active)
+
+
 def _ensure_ambient_layout(scene, *, update: bool = False) -> None:
     """Garantiza dimensiones y posición válidas de las manchas antes de pintarlas."""
-    w, h = getattr(scene, "_amb_size", (0.0, 0.0))
+    w, h = scene._amb.size
     if w <= 0 or h <= 0:
         page = getattr(scene, "_page_ref", None)
         win = getattr(page, "window", None) if page is not None else None
@@ -107,61 +175,17 @@ def _ensure_ambient_layout(scene, *, update: bool = False) -> None:
             or getattr(win, "height", 0)
             or 800.0
         )
-    _layout_ambient(scene, w, h, force=any(d.control.width is None for d in scene._amb_drivers), update=update)
+    scene._amb.layout(w, h, force=any(d.control.width is None for d in scene._amb_drivers), update=update)
 
 
 def _layout_ambient(scene, width: float, height: float, *, force: bool = False, update: bool = True) -> None:
-    """Coloca y dimensiona las manchas según la vista."""
-    if width <= 0 or height <= 0:
-        return
-    if not force and (width, height) == scene._amb_size:
-        return
-    scene._amb_size = (width, height)
-    for driver, (ax, ay, radius, _alpha, _points) in zip(scene._amb_drivers, _BLOBS):
-        side = 2.0 * radius * min(width, height)
-        blob = driver.control
-        blob.left = (ax + 1.0) / 2.0 * width - side / 2.0
-        blob.top = (ay + 1.0) / 2.0 * height - side / 2.0
-        blob.width = blob.height = side
-        driver.motion.unit = (width / side, height / side)
-        image = blob.content.content
-        if isinstance(image, ft.Image):
-            image.width = image.height = side
-    if update:
-        safe_update(scene._amb_blobs)
+    scene._amb.layout(width, height, force=force, update=update)
 
 
 def _set_blob_colors(scene, pair: tuple[str, str], *, force: bool = False) -> None:
     _ensure_ambient_layout(scene, update=False)
     fade_ms = 0 if scene._reduce_motion_setting else MOTION_AMBIENT_FADE_MS
-    for driver, png, color in zip(scene._amb_drivers, _blob_pngs(pair), _blob_colors(pair)):
-        switcher = driver.control.content
-        switcher.duration = switcher.reverse_duration = fade_ms
-        cur_img = switcher.content
-        same_key = getattr(cur_img, "key", None) == color
-        same_size = (
-            isinstance(cur_img, ft.Image)
-            and cur_img.width == driver.control.width
-            and cur_img.height == driver.control.height
-        )
-        if png is None or (not force and same_key and same_size):
-            continue
-        img_key = f"{color}_{scene._open_gen}" if force else color
-        switcher.content = ft.Image(
-            key=img_key,
-            src=png,
-            width=driver.control.width,
-            height=driver.control.height,
-            fit=ft.BoxFit.FILL,
-            gapless_playback=True,
-        )
-
-
-def _clear_blob_colors(scene) -> None:
-    for idx, driver in enumerate(scene._amb_drivers):
-        switcher = driver.control.content
-        if isinstance(switcher.content, ft.Image):
-            switcher.content = ft.Container(key=f"amb_empty_{idx}_{scene._amb_gen}")
+    scene._amb.set_colors(pair, fade_ms=fade_ms, force=force, key_suffix=scene._open_gen)
 
 
 def _apply_ambient_pair(
@@ -189,14 +213,12 @@ def _apply_ambient_pair(
             except Exception:
                 pass
     else:
-        _clear_blob_colors(scene)
+        scene._amb.clear()
     scene._sync_motion_state(publish=publish)
 
 
 def _sync_ambient_motion(scene, active: bool) -> None:
-    """Deriva lenta de las manchas; quietas en su sitio cuando no procede."""
-    for driver in scene._amb_drivers:
-        driver.set(active)
+    scene._amb.set_motion(active)
 
 
 def _apply_ascii_art(scene, ascii_art: str | None, *, publish: bool = True) -> None:
