@@ -2,6 +2,10 @@
 
 **English** · [Español](CHANGELOG.es.md)
 
+## Unreleased
+
+- **Lyrics.** NetEase instrumental placeholders such as “纯音乐，请欣赏” are now recognized as an instrumental track instead of being shown as lyrics, including entries already saved in the lyrics cache.
+
 ## 5.15.0 — 2027-01-01
 
 - **Music in the tray (desktop).** With **Keep in the tray on close** enabled and a song loaded, closing the window now shuts down the graphics process and frees its memory while playback, queue, equalizer, system media controls, Discord and downloads carry on. The tray menu shows the current track and offers Play/Pause, Previous and Next. Opening it again brings back the same view, size and position.

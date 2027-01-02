@@ -854,6 +854,66 @@ class TestNeteaseFallback(unittest.TestCase):
         self.assertIsNotNone(result)
         self.assertEqual(result.source, "netease")
 
+    def test_instrumental_placeholder_is_treated_as_instrumental(self) -> None:
+        search = {"result": {"songs": [
+            {"id": 3, "name": "Bfg Division", "artists": [{"name": "Mick Gordon"}], "duration": 547000}]}}
+        lyric = {"code": 200, "lrc": {"lyric": "[00:00.00]纯音乐，请欣赏"}}
+        with patch.object(lyrics_svc.requests, "get", side_effect=[_fake_resp(200, search), _fake_resp(200, lyric)]):
+            result, definitive = lyrics_svc._fetch_netease_lyrics("Bfg Division", "Mick Gordon", 547_000)
+        self.assertTrue(definitive)
+        self.assertIsNotNone(result)
+        self.assertTrue(result.instrumental)
+        self.assertEqual(result.lines, [])
+        self.assertEqual(result.plain_text, "")
+        self.assertEqual(result.source, "netease")
+
+    def test_placeholder_candidate_does_not_hide_a_later_real_lyric(self) -> None:
+        search = {"result": {"songs": [
+            {"id": 1, "name": "Tema", "artists": [{"name": "Banda"}], "duration": 200000},
+            {"id": 2, "name": "Tema", "artists": [{"name": "Banda"}], "duration": 200000},
+        ]}}
+        placeholder = {"code": 200, "lrc": {"lyric": "[00:00.00]纯音乐，请欣赏"}}
+        real = {"code": 200, "lrc": {"lyric": "[00:01.00]Hola\n[00:05.00]Mundo"}}
+        with patch.object(lyrics_svc.requests, "get", side_effect=[
+            _fake_resp(200, search), _fake_resp(200, placeholder), _fake_resp(200, real),
+        ]):
+            result, definitive = lyrics_svc._fetch_netease_lyrics("Tema", "Banda", 200_000)
+        self.assertTrue(definitive)
+        self.assertIsNotNone(result)
+        self.assertFalse(result.instrumental)
+        self.assertEqual([ln.text for ln in result.lines], ["Hola", "Mundo"])
+
+    def test_word_upgrade_never_erases_existing_lyrics_with_placeholder(self) -> None:
+        result = LyricsResult(
+            lines=[LyricLine(0, "Hola"), LyricLine(1000, "Mundo")],
+            plain_text="Hola\nMundo",
+            synced=True,
+            source="lrclib",
+        )
+        with (
+            patch.object(lyrics_svc, "_lrclib_word_version", return_value=(None, True)),
+            patch.object(
+                lyrics_svc, "_fetch_netease_lyrics",
+                return_value=(LyricsResult(instrumental=True, source="netease"), True),
+            ),
+        ):
+            lyrics_svc._upgrade_words(result, "Tema", "Banda", 200_000, allow_netease=True)
+        self.assertEqual([ln.text for ln in result.lines], ["Hola", "Mundo"])
+        self.assertEqual(result.plain_text, "Hola\nMundo")
+        self.assertFalse(result.instrumental)
+        self.assertEqual(result.source, "lrclib")
+
+    def test_cached_instrumental_placeholder_is_normalized(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(lyrics_svc, "CACHE_DIR", Path(tmp)):
+                lyrics_svc._write_result("placeholder", LyricsResult(plain_text="纯音乐，请欣赏", source="netease"))
+                hit, cached = lyrics_svc._read_cache("placeholder")
+        self.assertTrue(hit)
+        self.assertIsNotNone(cached)
+        self.assertTrue(cached.instrumental)
+        self.assertEqual(cached.plain_text, "")
+        self.assertEqual(cached.lines, [])
+
 
 if __name__ == "__main__":
     unittest.main()

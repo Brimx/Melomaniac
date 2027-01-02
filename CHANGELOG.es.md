@@ -2,6 +2,10 @@
 
 [English](CHANGELOG.md) · **Español**
 
+## Sin publicar
+
+- **Letras.** Los marcadores de instrumental de NetEase como «纯音乐，请欣赏» ahora se reconocen como pista instrumental en lugar de mostrarse como letra, incluidas las entradas ya guardadas en la caché de letras.
+
 ## 5.15.0 — 2027-01-01
 
 - **Música en la bandeja (PC).** Con **Mantener en la bandeja al cerrar** y una canción cargada, cerrar la ventana apaga el proceso gráfico y libera su memoria mientras siguen la reproducción, la cola, el ecualizador, los controles multimedia, Discord y las descargas. El menú de la bandeja muestra la pista actual y ofrece Reproducir/Pausar, Anterior y Siguiente. Al volver se abre la misma vista, con su tamaño y posición.

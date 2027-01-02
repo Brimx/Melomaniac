@@ -55,6 +55,14 @@ _CREDIT_ONLY_RE = re.compile(
     r")",
     re.IGNORECASE,
 )
+_INSTRUMENTAL_PLACEHOLDER_RE = re.compile(
+    r"^(?:"
+    r"纯音乐(?:[，,。.!！\s]*请(?:您)?(?:欣赏|聆听))?|"
+    r"(?:此|这)歌曲为(?:没有填词|无词)的?纯音乐(?:[，,。\s]*(?:请(?:您)?(?:欣赏|聆听)))?|"
+    r"instrumental(?:\s+music)?"
+    r")$",
+    re.IGNORECASE,
+)
 _YAML_KEY_RE = re.compile(r"^( *)(- +)?([A-Za-z_]+):(?: +(.*?))? *$")
 _YRC_LINE_RE = re.compile(r"^\[(\d+),\d+\](.*)$")
 _YRC_WORD_RE = re.compile(r"\((\d+),\d+,\d+\)")
@@ -65,6 +73,17 @@ def _is_credit_only_line(text: str) -> bool:
     if not cleaned:
         return True
     return bool(_CREDIT_ONLY_RE.match(cleaned))
+
+
+def _is_instrumental_placeholder(text: str) -> bool:
+    cleaned = _NETEASE_TS_RE.sub("", text or "").strip().strip("。.!！?？ ")
+    return bool(cleaned) and bool(_INSTRUMENTAL_PLACEHOLDER_RE.match(cleaned))
+
+
+def _only_instrumental_placeholder(lines: Sequence[LyricLine], plain: str) -> bool:
+    texts = [ln.text for ln in lines if ln.text] if lines else [row for row in plain.splitlines() if row.strip()]
+    texts = [text for text in texts if not _is_credit_only_line(text)]
+    return bool(texts) and all(_is_instrumental_placeholder(text) for text in texts)
 
 
 def _has_usable_lyrics_text(lines: Sequence[LyricLine], plain: str) -> bool:
@@ -527,6 +546,10 @@ def _read_cache(key: str) -> tuple[bool, LyricsResult | None]:
     plain = str(data.get("plain_lyrics") or "").strip()
     instrumental = bool(data.get("instrumental", False))
     lines = parse_lrc(synced_raw)
+    if not instrumental and _only_instrumental_placeholder(lines, plain):
+        instrumental = True
+        lines = []
+        plain = ""
     if not lines and not plain and not instrumental:
         return False, None
     if not instrumental and not _has_usable_lyrics_text(lines, plain):
@@ -754,6 +777,7 @@ def _fetch_netease_lyrics(
         return None, True
 
     saw_failure = False
+    saw_instrumental = False
     for _score, song in candidates[:3]:
         try:
             lyric_resp = requests.get(
@@ -793,6 +817,11 @@ def _fetch_netease_lyrics(
             ]
             cleaned_rows = [row for row in cleaned_rows if row and not _is_credit_only_line(row)]
             plain = "\n".join(cleaned_rows)
+        if _only_instrumental_placeholder(lines, plain):
+            if require_words:
+                continue
+            saw_instrumental = True
+            continue
         if not _has_usable_lyrics_text(lines, plain):
             continue
         if not lines and len([row for row in plain.splitlines() if row.strip()]) < 2:
@@ -806,6 +835,14 @@ def _fetch_netease_lyrics(
             plain_text=plain,
             synced=bool(lines),
             instrumental=False,
+            source="netease",
+        ), True
+    if saw_instrumental:
+        return LyricsResult(
+            lines=[],
+            plain_text="",
+            synced=False,
+            instrumental=True,
             source="netease",
         ), True
     if saw_failure:
@@ -887,7 +924,7 @@ def _upgrade_words(
             ok = ok and definitive
         except Exception:  # noqa: BLE001
             ok = False
-    if found is not None:
+    if found is not None and not found.instrumental and (found.lines or found.plain_text):
         result.lines, result.plain_text, result.source = found.lines, found.plain_text, found.source
     result.words_checked = ok or found is not None
     _set_last_error(previous_error)
