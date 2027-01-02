@@ -242,6 +242,31 @@ class TestAppStateMergeSources(unittest.TestCase):
         self.assertEqual(state.transfer_total, 0)
         self.assertEqual(notifications, 1)
 
+    def test_set_dual_mode_lista_preserves_show_dual_for_source_view(self) -> None:
+        """Cambiar de Doble a Lista conserva show_dual para mostrar source_tracks y _mode_bar."""
+        state = AppState(service=None)
+        state.source_tracks = [_make_track("a"), _make_track("b")]
+        state.tracks = [_make_track("b"), _make_track("a")]
+        state.show_dual = True
+        state.dual_mode = "doble"
+
+        state.set_dual_mode("lista")
+        self.assertEqual(state.dual_mode, "lista")
+        self.assertTrue(state.show_dual)
+
+        state.set_dual_mode("preview")
+        self.assertEqual(state.dual_mode, "preview")
+        self.assertTrue(state.show_dual)
+
+        state.set_show_dual(False)
+        self.assertFalse(state.show_dual)
+        self.assertEqual(state.dual_mode, "lista")
+
+        # Sin vista dual activa, elegir lista no la enciende
+        state.set_dual_mode("lista")
+        self.assertFalse(state.show_dual)
+        self.assertEqual(state.dual_mode, "lista")
+
 
 class TestShuffleFromContext(unittest.TestCase):
     def test_no_flet_imported(self) -> None:

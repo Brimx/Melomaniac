@@ -444,8 +444,11 @@ class AppState:
         if mode not in ("lista", "doble", "preview"):
             return
         self.dual_mode = mode
-        # lista = solo lista; doble/preview requieren vista dual activa (§25-26)
-        self.show_dual = mode in ("doble", "preview")
+        # doble/preview activan vista dual; volver a lista conserva show_dual
+        # mientras exista una transformación activa para mostrar source_tracks
+        # y mantener visible el selector Lista|Doble|Preview (§25-26).
+        if mode in ("doble", "preview"):
+            self.show_dual = True
         self.notify()
 
     def set_show_dual(self, show: bool) -> None:
