@@ -121,8 +121,9 @@ APPLE_PAGE_SIZE: int = 100
 DEFAULT_COOLDOWN: int = 60
 
 # ── Descargas (yt-dlp como librería) ─────────────────────────────────
-# Directorio de caché de audio. Se resuelve contra ~/Documentos/Melomaniac
-# con fallback a ./downloads si Documentos no existe (misma lógica que Exports).
+# Directorio de caché de audio. En escritorio se resuelve contra <Música>/Melomaniac
+# (conservando ~/Documentos/Melomaniac/Descargas si ya existía); en Android usa el
+# almacenamiento de la app y en portable cae a ./downloads.
 DOWNLOADS_DIR_NAME: str = "Descargas"
 # Formatos de audio ofrecidos. Solo audio: nunca se conserva el contenedor
 # de video que entrega YouTube.

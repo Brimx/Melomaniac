@@ -131,12 +131,54 @@ _KNOWN_FILE_SUFFIXES = frozenset({
 })
 
 
+def _frozen_appdata_downloads() -> Path:
+    """Carpeta de descargas del perfil cuando la app corre instalada.
+
+    Espejo de los directorios de ``services.authentication._resolve_config_dir``
+    sin importar ``services`` desde ``engine``: nunca se escribe bajo la carpeta
+    de instalación (por ejemplo ``C:\\Program Files\\...``).
+    """
+    custom = os.environ.get("MELOMANIAC_CONFIG_DIR")
+    if custom:
+        return Path(custom).expanduser() / "downloads"
+    if sys.platform == "win32":
+        appdata = os.environ.get("APPDATA")
+        base = Path(appdata) if appdata else Path.home() / "AppData" / "Roaming"
+        return base / "Melomaniac" / "downloads"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "Melomaniac" / "downloads"
+    xdg = os.environ.get("XDG_CONFIG_HOME")
+    base = Path(xdg) if xdg else Path.home() / ".config"
+    return base / "melomaniac" / "downloads"
+
+
+def _music_dir() -> Path | None:
+    """Carpeta de música del usuario, respetando la carpeta conocida en Windows."""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+
+            buf = ctypes.create_unicode_buffer(260)
+            # CSIDL_MYMUSIC: funciona con nombre localizado (Music/Música) y OneDrive.
+            if ctypes.windll.shell32.SHGetFolderPathW(None, 0x000D, None, 0, buf) == 0 and buf.value:
+                return Path(buf.value)
+        except (OSError, AttributeError):
+            pass
+    home = Path.home()
+    for name in ("Music", "Música", "Musica"):
+        candidate = home / name
+        if candidate.is_dir():
+            return candidate
+    return home / "Music"
+
+
 def resolve_download_dir(preferred: Path | str | None = None, *, create: bool = True) -> Path:
     """Devuelve el directorio de caché de audio, creándolo si no existe.
 
-    Sigue la misma resolución que ``engine.exporters``: prefiere
-    ``~/Documentos/Melomaniac/Descargas`` y cae a ``./downloads`` cuando
-    ``~/Documentos`` no existe (entornos portables).
+    En escritorio usa ``<Música>/Melomaniac`` (carpeta conocida de música del
+    usuario). Conserva ``~/Documentos/Melomaniac/Descargas`` si ya existía de
+    versiones anteriores; si no se puede escribir en Música, cae al perfil del
+    usuario en builds instaladas o a ``./downloads`` en modo portable.
 
     Args:
         preferred: Ruta preferida (directorio o archivo). Vacío usa el default.
@@ -162,14 +204,37 @@ def resolve_download_dir(preferred: Path | str | None = None, *, create: bool = 
                 import tempfile
                 target = Path(tempfile.gettempdir()) / "melomaniac" / "downloads"
     else:
-        preferred_dir = Path.home() / "Documentos" / "Melomaniac" / "Descargas"
-        target = (
-            preferred_dir
-            if preferred_dir.parent.exists()
-            else Path.cwd() / "downloads"
-        )
+        home = Path.home()
+        candidates: list[Path] = []
+        for docs, sub in (("Documentos", "Descargas"), ("Documents", "Downloads")):
+            existing = home / docs / "Melomaniac" / sub
+            if existing.is_dir():
+                candidates.append(existing)
+        music = _music_dir()
+        if music is not None:
+            candidates.append(music / "Melomaniac")
+        if getattr(sys, "frozen", False):
+            candidates.append(_frozen_appdata_downloads())
+        else:
+            candidates.append(Path.cwd() / "downloads")
+        if create:
+            target = candidates[-1]
+            for candidate in candidates:
+                try:
+                    candidate.mkdir(parents=True, exist_ok=True)
+                except OSError:
+                    continue
+                target = candidate
+                break
+        else:
+            target = candidates[0]
     if create:
-        target.mkdir(parents=True, exist_ok=True)
+        try:
+            target.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            import tempfile
+            target = Path(tempfile.gettempdir()) / "melomaniac" / "downloads"
+            target.mkdir(parents=True, exist_ok=True)
     return target
 
 
