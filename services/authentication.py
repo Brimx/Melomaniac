@@ -18,12 +18,9 @@ import threading
 from contextlib import contextmanager
 from pathlib import Path
 
-from dotenv import dotenv_values, load_dotenv, set_key, unset_key
-
 from core.config import PLATFORM_ORDER
 from core.i18n import t
 from core.platform import get_storage_cache_dir, get_storage_data_dir
-from services.updater import resolve_install_root
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 
@@ -54,6 +51,8 @@ def _resolve_config_dir() -> Path:
         return storage_data / "config"
 
     if getattr(sys, "frozen", False):
+        from services.updater import resolve_install_root
+
         install_root = resolve_install_root()
         portable_config = install_root / "config"
         portable_flag = install_root / "portable.flag"
@@ -140,6 +139,8 @@ def ensure_cache_dir(subdir: str | None = None) -> Path:
 
 def load_runtime_env(*, override: bool = False) -> None:
     """Load only ``config/.env`` into the current process environment."""
+    from dotenv import load_dotenv
+
     ensure_config_dir()
     load_dotenv(str(ENV_FILE), override=override)
 
@@ -221,12 +222,16 @@ def write_browser_json(authorization: str = "", cookie: str = "") -> None:
 
 def read_env_values() -> dict[str, str]:
     """Return the configured Apple Music values."""
+    from dotenv import dotenv_values
+
     raw = dotenv_values(str(ENV_FILE)) if ENV_FILE.exists() else {}
     return {key: raw.get(key, "") or "" for key in ENV_KEYS_ALL}
 
 
 def write_env_values(values: dict[str, str]) -> None:
     """Upsert the supported Apple Music values in ``config/.env``."""
+    from dotenv import set_key
+
     ensure_config_dir()
     with credential_lock:
         with _credential_update(ENV_FILE) as staged:

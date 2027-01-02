@@ -418,7 +418,7 @@ class PersistenceAndFlowTests(_Base):
             patch.dict(os.environ, env, clear=False),
             patch.object(sys, "frozen", True, create=True),
             patch.object(sys, "platform", "win32"),
-            patch.object(authentication, "resolve_install_root", return_value=install),
+            patch("services.updater.resolve_install_root", return_value=install),
             patch.object(authentication, "get_storage_data_dir", return_value=None),
             patch.object(Path, "home", return_value=self.folder / "home"),
         ):

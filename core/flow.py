@@ -10,6 +10,7 @@ from math import log1p
 from typing import Iterable, Mapping
 import re
 
+from core.config import DEFAULT_FLOW_MIX, FLOW_MIXES
 from core.models import Track
 from core.music_identity import recording_ref, source_ref
 from engine.flow import (
@@ -19,8 +20,6 @@ from engine.normalizer import normalize_isrc
 
 _REISSUE = re.compile(r"remaster|reissue|reedici[oó]n|anniversary|deluxe|expanded|re.recording", re.I)
 _CATALOG_DATES = frozenset({"apple music", "spotify"})
-FLOW_MIXES = ("familiar", "balanced", "exploratory")
-DEFAULT_FLOW_MIX = "balanced"
 FLOW_SHELF_SIZE = 10
 # Tope de canciones de un mismo artista y de un mismo disco en una lista. Solo se
 # supera para que la lista no baje de FLOW_SHELF_SIZE cuando faltan alternativas.

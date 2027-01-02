@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
-from core.flow import DEFAULT_FLOW_MIX, FLOW_MIXES
+from core.config import DEFAULT_FLOW_MIX, FLOW_MIXES
 from core.i18n import SUPPORTED_LANGUAGES, normalize_language
 from services.authentication import CONFIG_DIR, SETTINGS_JSON, ensure_config_dir
 

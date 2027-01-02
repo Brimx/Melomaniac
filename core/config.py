@@ -120,6 +120,10 @@ APPLE_PAGE_SIZE: int = 100
 # ── Defaults ─────────────────────────────────────────────────────────
 DEFAULT_COOLDOWN: int = 60
 
+# ── Flow ─────────────────────────────────────────────────────────────
+FLOW_MIXES: tuple[str, ...] = ("familiar", "balanced", "exploratory")
+DEFAULT_FLOW_MIX: str = "balanced"
+
 # ── Descargas (yt-dlp como librería) ─────────────────────────────────
 # Directorio de caché de audio. En escritorio se resuelve contra <Música>/Melomaniac
 # (conservando ~/Documentos/Melomaniac/Descargas si ya existía); en Android usa el
