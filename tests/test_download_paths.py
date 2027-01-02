@@ -71,6 +71,7 @@ class ResolveDownloadDirTests(unittest.TestCase):
             with (
                 patch.dict(os.environ, {"APPDATA": str(appdata), "MELOMANIAC_CONFIG_DIR": ""}, clear=False),
                 patch.object(sys, "frozen", True, create=True),
+                patch.object(sys, "platform", "win32"),
                 patch.object(download_paths, "_music_dir", return_value=music),
                 patch.object(Path, "home", return_value=home),
                 patch.object(Path, "mkdir", _mkdir),

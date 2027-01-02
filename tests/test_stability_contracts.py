@@ -49,7 +49,7 @@ class TestCredentialWrites(unittest.TestCase):
     def test_apple_update_is_all_or_nothing(self):
         auth.ENV_FILE.write_text("other=keep", encoding="utf-8")
         values = dict.fromkeys(auth.ENV_KEYS_APPLE, "test")
-        with patch.object(auth, "set_key", side_effect=[None, OSError("interrupted")]):
+        with patch("dotenv.set_key", side_effect=[None, OSError("interrupted")]):
             with self.assertRaises(OSError):
                 auth.write_env_values(values)
         self.assertEqual(auth.ENV_FILE.read_bytes(), b"other=keep")
